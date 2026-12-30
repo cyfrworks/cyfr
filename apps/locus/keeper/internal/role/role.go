@@ -106,14 +106,15 @@ type role struct {
 // serving serves a listener until it fails, and answers why.
 type serving func(net.Listener) error
 
-// overHTTP serves handler.
-func overHTTP(handler http.Handler, log *Log) serving {
-	return func(ln net.Listener) error { return Serve(ln, handler, log) }
-}
-
-// overTLS serves handler to whoever takes the role by the certificate of its own.
-func overTLS(handler http.Handler, own *certified.Own, log *Log) serving {
-	return func(ln net.Listener) error { return server(handler, log).ServeTLS(ln, own.Config()) }
+// overTLS serves handler to whoever takes the role by the certificate that keeper
+// makes of a key drawn here, which is renewed until ctx is over.
+func overTLS(ctx context.Context, keeper certified.Keeper, handler http.Handler, log *Log) (serving, error) {
+	own, err := certified.Draw(ctx, keeper, log)
+	if err != nil {
+		return nil, err
+	}
+	go own.Keep(ctx)
+	return func(ln net.Listener) error { return server(handler, log).ServeTLS(ln, own.Config()) }, nil
 }
 
 // roleSettings are what every role's boot reads of its settings: its
@@ -238,12 +239,6 @@ func serveUntil(name string, ln net.Listener, serves serving, k keeperOf, log *L
 	return ExitLost
 }
 
-// Serve serves handler on ln until ln fails, and answers why
-// (server).
-func Serve(ln net.Listener, handler http.Handler, log *Log) error {
-	return server(handler, log).Serve(ln)
-}
-
 // server is what serves handler (listener.NewServer). A handler's panic
 // fails its own request, its connection closed, recovered by net/http and
 // logged as one error line of log's.
@@ -275,8 +270,7 @@ func runtimeService(ctx context.Context, s Settings, k runtime.Keeper, log *Log)
 
 // buildsService is the builds role's service (package builds): its limits from
 // its settings, its builds on its keeper for the homes the keeper knows, the
-// answering count's bound, a table of the nonces its listener saw, and the key it
-// draws for its connections with the keeper's certificate of that.
+// answering count's bound, and a table of the nonces its listener saw.
 func buildsService(ctx context.Context, s roleSettings, k keeperOf, log *Log) (serving, error) {
 	b := s.(BuildsSettings)
 	svc, err := builds.NewService(ctx, builds.ServiceOptions{
@@ -287,12 +281,7 @@ func buildsService(ctx context.Context, s roleSettings, k keeperOf, log *Log) (s
 	if err != nil {
 		return nil, err
 	}
-	own, err := certified.Draw(ctx, k.builds, log)
-	if err != nil {
-		return nil, err
-	}
-	go own.Keep(ctx)
-	return overTLS(svc.Handler(), own, log), nil
+	return overTLS(ctx, k.builds, svc.Handler(), log)
 }
 
 // backendsService is the backends role's service (package backends): a boot of
@@ -306,12 +295,12 @@ func backendsService(ctx context.Context, _ roleSettings, k keeperOf, log *Log) 
 	if err != nil {
 		return nil, err
 	}
-	return overHTTP(backends.New(ctx, backends.Options{
+	return overTLS(ctx, k.backends, backends.New(ctx, backends.Options{
 		Keys: homekeys.New(k.backends, ""), Boot: boot, Reads: reads, Keeper: k.backends,
 		Count:  count.Shared(int64(locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare)),
 		Unread: *locusroles.Backends.Memory.Unread,
 		Log:    log,
-	}).Handler(), log), nil
+	}).Handler(), log)
 }
 
 // What the log is told of connections that TLS did not come about on. Anybody who

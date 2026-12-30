@@ -30,7 +30,8 @@ use super::{
     BackendsKey, Code, ControlHeader, InvokeHeader, MAX_RECV_WAIT_MS, NO_BOOT, Operation,
     OwnerVersion, Route,
 };
-use crate::locus::{Doubt, http, now_ms, random};
+use crate::locus::{Way, http, now_ms, random};
+use crate::ports::LocusRole;
 
 /// Whose word a control message is: one opening of the home, to one start of
 /// the service.
@@ -100,18 +101,17 @@ pub struct Backends {
     /// The last control message's number. The service applies them in this
     /// order, whoever sent them.
     numbered: AtomicU64,
-    /// Whether it knows the home by the secret all of this comes of.
-    doubt: Doubt,
+    pub(crate) way: Way,
 }
 
 impl Backends {
-    pub(crate) fn new(home: HomeId, address: String, key: BackendsKey, doubt: Doubt) -> Self {
+    pub(crate) fn new(home: HomeId, address: String, key: BackendsKey, way: Way) -> Self {
         Self {
             home,
             address,
             key,
             numbered: AtomicU64::new(0),
-            doubt,
+            way,
         }
     }
 
@@ -127,8 +127,8 @@ impl Backends {
         headers.extend(header.map(|header| (AUTH_HEADER, header)));
         let within = Duration::from_millis(within_ms);
         let posted = http::post_heard_early(
-            &self.address,
-            route.path(),
+            self.way.reaches(LocusRole::Backends, &self.address),
+            (&self.address, route.path()),
             &headers,
             body.as_bytes(),
             route.most(),
@@ -140,7 +140,7 @@ impl Backends {
         if let Err(Undone::Refused(refused)) = &heard
             && refused.code == Code::Unauthorized
         {
-            self.doubt.arises();
+            self.way.doubt.arises();
         }
         heard
     }

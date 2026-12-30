@@ -17,6 +17,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/certified"
 	"github.com/cyfr/locus/keeper/internal/stream"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 )
@@ -31,9 +32,12 @@ var checks = map[string]func(address string, loci map[string]ed25519.PublicKey) 
 	"builds": func(address string, loci map[string]ed25519.PublicKey) error {
 		return isHealthy("builds", address+builderprotocol.HealthRoute, builderprotocol.Version, loci)
 	},
+	"backends": func(address string, loci map[string]ed25519.PublicKey) error {
+		return isHealthy("backends", address+locusbackends.HealthRoute, locusbackends.Version, loci)
+	},
 }
 
-// CheckMain is `cyfr-locus role-check runtime|builds <address>:<port>`: 0 where
+// CheckMain is `cyfr-locus role-check runtime|builds|backends <address>:<port>`: 0 where
 // that role there takes the connection its homes make, by what they know this
 // Locus by, and 1 with why where it does not. It names no home, so it is nobody's:
 // the runtime is said no hello, and any other is asked for its health.
@@ -47,7 +51,7 @@ func check(args []string, folder string, stderr io.Writer) int {
 		return ExitUsage
 	}
 	if len(args) != 2 || checks[args[0]] == nil {
-		return usage("usage: cyfr-locus role-check runtime|builds <address>:<port>")
+		return usage("usage: cyfr-locus role-check runtime|builds|backends <address>:<port>")
 	}
 	at, err := netip.ParseAddrPort(args[1])
 	if err != nil {

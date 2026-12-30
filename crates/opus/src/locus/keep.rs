@@ -133,7 +133,7 @@ impl Opus {
                     }
                 }
                 Err(why) => {
-                    locus.hears(&why);
+                    locus.doubt().hears(&why);
                     locus.is(At::Nowhere);
                     // Whether or not it is there, it has ended them by now.
                     if over.elapsed() > ENDS_AFTER {

@@ -53,13 +53,10 @@ const (
 // Server is the server a role's listener is served by.
 type Server struct{ *http.Server }
 
-// Serve serves ln until it fails or is closed, and answers why.
-func (s *Server) Serve(ln net.Listener) error { return s.Server.Serve(accepting{ln}) }
-
 // ServeTLS serves ln, each connection of which is taken by config first, until it
 // fails or is closed, and answers why.
 func (s *Server) ServeTLS(ln net.Listener, config *tls.Config) error {
-	return s.Server.Serve(tls.NewListener(accepting{ln}, config))
+	return s.Serve(tls.NewListener(Accepting(ln), config))
 }
 
 // NewServer is the server a role's listener is served by: HTTP/1.1

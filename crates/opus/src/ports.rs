@@ -50,6 +50,8 @@ pub struct DialedLocus {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum LocusRole {
     Builds,
+    /// The one that runs people's programs.
+    Backends,
 }
 
 impl LocusRole {
@@ -57,6 +59,7 @@ impl LocusRole {
     pub const fn name(self) -> &'static str {
         match self {
             Self::Builds => "builds",
+            Self::Backends => "backends",
         }
     }
 }

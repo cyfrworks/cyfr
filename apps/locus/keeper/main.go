@@ -11,7 +11,7 @@
 //	cyfr-locus serve --role <name>:<uid>:<port>:<pool>[:private][:kept|:floor] [--role …] --pool <name>:<first>-<last>:<relay|routed> [--pool …] --home-root <dir> [--kept-homes <dir>:<first>-<last>] [--homes <role>:<dir>] --guard <socket> [--resolver <ipv4>:<port>] [--self-role <name> …] [-- <command> [args…]]
 //	cyfr-locus guard-control
 //	cyfr-locus guard-check
-//	cyfr-locus role-check runtime|builds <address>:<port>
+//	cyfr-locus role-check runtime|builds|backends <address>:<port>
 //	cyfr-locus guest-check --kept-root <dir> [--kernel-reporting] [--beside] [-- <command> [args…]]
 //	cyfr-locus image-digest
 //	cyfr-locus wall

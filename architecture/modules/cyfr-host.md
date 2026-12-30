@@ -297,7 +297,7 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 
 ### 4.10 The way to Locus
 
-`locus.rs` implements `opus::ports::LocusDial`: the home's one connection to its Locus's runtime, and a connection to the builds role for each question it is asked ([Opus](opus.md) §4.11). Nothing of Locus connects to a home.
+`locus.rs` implements `opus::ports::LocusDial`: the home's one connection to its Locus's runtime, and a connection to the builds or the backends role for each question that is asked ([Opus](opus.md) §4.11). Nothing of Locus connects to a home.
 
 - **Pinned.** The file `identities` names (`locus_homes.json`) says each Locus's Ed25519 key. It is read at every dial, since a Locus writes it as it starts; without it nothing is dialed. A certificate is taken only for a key that is named. Its names, dates, and issuer mean nothing and are not read.
 - **Proved.** TLS 1.3 alone, ALPN `cyfr-locus/5`, Ed25519 as the only signature scheme. `rustls` verifies the handshake's signature under the certificate's key, so whoever shows a Locus's certificate without its private key is refused before the home has said anything.

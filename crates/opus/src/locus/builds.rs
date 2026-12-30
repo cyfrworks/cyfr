@@ -24,7 +24,7 @@ use prima::mac::{Envelope, Field, FieldType, InvalidField, Key};
 use prima::{HomeId, b64};
 
 use super::http::{self, Broken, NoLine};
-use super::{LocusClient, now_ms, random};
+use super::{LocusClient, Way, now_ms, random};
 use crate::ports::{LocusRole, RoleBytes};
 
 /// The version every body and every line carries.
@@ -99,28 +99,30 @@ pub(super) struct Builds {
     pub(super) address: String,
     /// What it holds of the home, which signs each request to it.
     pub(super) key: Key,
+    pub(super) way: Way,
 }
 
 impl Builds {
-    pub(super) const fn new(address: String, key: Key) -> Self {
-        Self { address, key }
+    pub(super) const fn new(address: String, key: Key, way: Way) -> Self {
+        Self { address, key, way }
     }
+}
 
-    /// The header of a request of `home`'s that `body` is.
-    fn signs(
-        &self,
-        home: HomeId,
-        ts: u64,
-        nonce: &str,
-        body: &[u8],
-    ) -> Result<String, InvalidField> {
-        let values = [
-            Field::Text(home.as_str()),
-            Field::Integer(ts),
-            Field::Text(nonce),
-        ];
-        REQUEST.sign(&self.key, &values, body)
-    }
+/// The header of a request of `home`'s that `body` is, under what the role holds
+/// of it.
+fn signs(
+    key: &Key,
+    home: HomeId,
+    ts: u64,
+    nonce: &str,
+    body: &[u8],
+) -> Result<String, InvalidField> {
+    let values = [
+        Field::Text(home.as_str()),
+        Field::Integer(ts),
+        Field::Text(nonce),
+    ];
+    REQUEST.sign(key, &values, body)
 }
 
 /// What an entry is to the role, and the language it builds one from. None
@@ -723,14 +725,14 @@ impl LocusClient {
         let mut headers = vec![("content-type", "application/json".to_owned())];
         if signed {
             let nonce = b64::encode_url(&random::<18>().map_err(|_| UNAVAILABLE)?);
-            let header = role.signs(self.home, now_ms(), &nonce, body.as_bytes());
+            let header = signs(&role.key, self.home, now_ms(), &nonce, body.as_bytes());
             headers.push((AUTH_HEADER, header.map_err(|_| UNAVAILABLE)?));
         }
         let headers: Vec<_> = headers
             .iter()
             .map(|(name, it)| (*name, it.as_str()))
             .collect();
-        let connects = self.reaches(LocusRole::Builds, &role.address);
+        let connects = role.way.reaches(LocusRole::Builds, &role.address);
         Ok(http::open(connects, &role.address, route, &headers, body.as_bytes()).await?)
     }
 
@@ -978,9 +980,8 @@ pub(crate) mod tests {
         let hash = Digest::of(body.as_bytes()).hex();
         let canonical = REQUEST.canonical(&values, &hash).unwrap();
         assert_eq!(canonical, request["canonical"]);
-        let role = Builds::new("locus:4100".to_owned(), derived);
         let home = HomeId::parse(home).unwrap();
-        let header = role.signs(home, ts, nonce, body.as_bytes()).unwrap();
+        let header = signs(&derived, home, ts, nonce, body.as_bytes()).unwrap();
         assert_eq!(header, request["header"]);
         assert!(header.ends_with(request["mac"].as_str().unwrap()));
     }

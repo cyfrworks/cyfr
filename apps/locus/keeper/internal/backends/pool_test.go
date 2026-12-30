@@ -113,7 +113,7 @@ func TestEveryPoolCaseIsAnsweredInTheBackendsWiresCodes(t *testing.T) {
 		t.Fatal(err)
 	}
 	srv := listener.NewServer(svc, stdlog.New(io.Discard, "", 0))
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	prefix := lb.Label + "/pool"
 	codes := map[string]string{"too_large declared": "too_large", "too_large read": "too_large",

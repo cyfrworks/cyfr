@@ -81,8 +81,8 @@ pub(crate) enum At {
 }
 
 /// Whether a Locus may know the home by another secret now than the one it is
-/// asked with, or no more. Each role's client notes it where it hears its answer.
-/// Clones are the same one.
+/// asked with, or no more, or may be another. Each role's client notes it where it
+/// hears its answer. Clones are the same one.
 #[derive(Clone, Default)]
 pub(crate) struct Doubt(Arc<AtomicBool>);
 
@@ -94,6 +94,35 @@ impl Doubt {
     /// Whether there was any, of which there is none after this.
     pub(crate) fn is_taken(&self) -> bool {
         self.0.swap(false, Ordering::Relaxed)
+    }
+
+    /// What is heard of the home's place at a Locus from why that is not reached.
+    fn hears(&self, why: &NoLocus) {
+        match why {
+            NoLocus::Another(_) | NoLocus::Refused(Unwelcome::UnknownHome | Unwelcome::BadMac) => {
+                self.arises();
+            }
+            NoLocus::Unreached(_) | NoLocus::Refused(_) | NoLocus::Silent => {}
+        }
+    }
+}
+
+/// The way to each role of a Locus that is asked over a connection for each
+/// question. Clones are the same one.
+#[derive(Clone)]
+pub(crate) struct Way {
+    dial: Arc<dyn LocusDial>,
+    doubt: Doubt,
+}
+
+impl Way {
+    /// A connection to the role `role`, which listens at `at`.
+    pub(crate) async fn reaches(&self, role: LocusRole, at: &str) -> Result<RoleBytes, Broken> {
+        let reached = self.dial.reaches(role, at).await;
+        reached.map_err(|why| {
+            self.doubt.hears(&why);
+            Broken
+        })
     }
 }
 
@@ -239,14 +268,18 @@ impl LocusClient {
         // A role holds the one key that was made for it of the home's secret,
         // and is asked under that.
         let (given, doubt) = (endpoint.as_ref(), Doubt::default());
+        let way = |its: &LocusEndpoint| Way {
+            dial: its.dial.clone(),
+            doubt: doubt.clone(),
+        };
         let builds = given.and_then(|its| {
             let key = its.root.builds_key();
-            Some(Builds::new(its.builds.clone()?, key))
+            Some(Builds::new(its.builds.clone()?, key, way(its)))
         });
         let backends = given.and_then(|its| {
             let key = BackendsKey::new(its.root.backends_key());
             let address = its.backends.clone()?;
-            Some(Backends::new(home, address, key, doubt.clone()))
+            Some(Backends::new(home, address, key, way(its)))
         });
         // Whoever needs it before the first dial is answered waits for that.
         let at = if has_runs { At::Dialing } else { At::Nowhere };
@@ -313,27 +346,6 @@ impl LocusClient {
     fn greeted(&self) -> MutexGuard<'_, Arc<OnceCell<Arc<Greeting>>>> {
         // Nothing panics while it holds this.
         self.greeting.lock().unwrap_or_else(PoisonError::into_inner)
-    }
-
-    /// A connection to the role `role`, which listens at `at`.
-    pub(crate) async fn reaches(&self, role: LocusRole, at: &str) -> Result<RoleBytes, Broken> {
-        let endpoint = self.endpoint.as_ref().ok_or(Broken)?;
-        let reached = endpoint.dial.reaches(role, at).await;
-        reached.map_err(|why| {
-            self.hears(&why);
-            Broken
-        })
-    }
-
-    /// What is heard of the home's place there from why it is not reached: the
-    /// node may be another by now, or know the home by another secret.
-    pub(crate) fn hears(&self, why: &NoLocus) {
-        match why {
-            NoLocus::Another(_) | NoLocus::Refused(Unwelcome::UnknownHome | Unwelcome::BadMac) => {
-                self.doubt.arises()
-            }
-            NoLocus::Unreached(_) | NoLocus::Refused(_) | NoLocus::Silent => {}
-        }
     }
 
     /// The service that runs the home's programs, or the refusal of a home

@@ -114,7 +114,7 @@ func TestAReplayAtTheWindowsLastMillisecondIsReplayWhateverTheClockReads(t *test
 				t.Fatal(err)
 			}
 			srv := listener.NewServer(svc, stdlog.New(io.Discard, "", 0))
-			go func() { _ = srv.Serve(ln) }()
+			go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 			defer srv.Close()
 			c := &backendstest.Client{Home: vectorHome, Root: root, Base: "http://" + ln.Addr().String(), G: 3, Boot: boot, Now: func() int64 { return ts }}
 			o := c.Owner("ath_a", "mcp_a", 1)

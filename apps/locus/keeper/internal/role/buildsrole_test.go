@@ -22,6 +22,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
+	"github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 	"github.com/cyfr/locus/keeper/internal/wire/locushomes"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
@@ -109,40 +110,60 @@ func homesClient(t *testing.T, role string, folder locushomes.Folder) *http.Clie
 	return &http.Client{Transport: &http.Transport{TLSClientConfig: config, DisableKeepAlives: true}}
 }
 
-// The builds role is there for the homes of its Locus alone, by the certificate
-// its keeper made for that role: nobody is answered in the clear, no home of
-// another Locus takes it for its own, and none takes it for another role.
-func TestTheBuildsRoleIsTakenForThatRoleOfItsLocusAlone(t *testing.T) {
-	keeper, theirs, name := channelPair(t)
-	folder, another := locushomes.Folder(t.TempDir()), locushomes.Folder(t.TempDir())
-	playKeeper(t, "builds", keeper, 2, folder)
-	if _, err := another.Identity(); err != nil {
-		t.Fatal(err)
+// servedRole starts the role of that name for the homes of the Locus of folder, and
+// is where it listens.
+func servedRole(t *testing.T, name string, folder locushomes.Folder) string {
+	t.Helper()
+	keeper, theirs, channel := channelPair(t)
+	playKeeper(t, name, keeper, 2, folder)
+	return strings.TrimPrefix(start(t, roleEnvOf(t, name, channel), name, theirs).ready, "[Locus] "+name+" ready on ")
+}
+
+// roleEnvOf is buildsEnv for the role of that name.
+func roleEnvOf(t *testing.T, name, channel string) map[string]string {
+	t.Helper()
+	of := "LOCUS_" + strings.ToUpper(name)
+	env := buildsEnv(t, channel, map[string]string{of + "_PORT": "0", of + "_BIND": "127.0.0.1"})
+	if name != "builds" {
+		delete(env, "LOCUS_BUILDS_PORT")
+		delete(env, "LOCUS_BUILDS_BIND")
 	}
-	role := start(t, buildsEnv(t, name, nil), "builds", theirs)
-	address := strings.TrimPrefix(role.ready, "[Locus] builds ready on ")
-	var said bytes.Buffer
-	if code := check([]string{"builds", address}, string(folder), &said); code != 0 || said.Len() != 0 {
-		t.Fatalf("the role's check ended %d: %s", code, said.String())
-	}
-	for why, c := range map[string]struct{ role, folder string }{"another Locus's homes": {"builds", string(another)}, "the runtime": {"runtime", string(folder)}} {
-		if code := check([]string{c.role, address}, c.folder, &said); code != 1 {
-			t.Errorf("%s take it for theirs: %d", why, code)
+	return env
+}
+
+// The builds and the backends role are each there for the homes of their Locus
+// alone, by the certificate their keeper made for that role: nobody is answered in
+// the clear, no home of another Locus takes either for its own, and none takes one
+// for another role.
+func TestARoleIsTakenForThatRoleOfItsLocusAlone(t *testing.T) {
+	others := map[string]string{"builds": "backends", "backends": "builds"}
+	for name := range others {
+		folder, another := locushomes.Folder(t.TempDir()), locushomes.Folder(t.TempDir())
+		if _, err := another.Identity(); err != nil {
+			t.Fatal(err)
 		}
-	}
-	asks := func(client *http.Client, scheme string) (int, error) {
-		resp, err := client.Post(scheme+"://"+address+builderprotocol.HealthRoute, "application/json", strings.NewReader(`{"version":4}`))
+		address := servedRole(t, name, folder)
+		var said bytes.Buffer
+		if code := check([]string{name, address}, string(folder), &said); code != 0 || said.Len() != 0 {
+			t.Fatalf("the check of %s ended %d: %s", name, code, said.String())
+		}
+		for why, c := range map[string]struct{ role, folder string }{"another Locus's homes": {name, string(another)},
+			"the runtime's homes": {"runtime", string(folder)}, "the other role's": {others[name], string(folder)}} {
+			if code := check([]string{c.role, address}, c.folder, &said); code != 1 {
+				t.Errorf("%s take %s for theirs: %d", why, name, code)
+			}
+		}
+		route := map[string]string{"builds": builderprotocol.HealthRoute, "backends": locusbackends.HealthRoute}[name]
+		resp, err := http.Post("http://"+address+route, "application/json", strings.NewReader("{}"))
 		if err != nil {
-			return 0, err
+			t.Fatal(err)
 		}
-		defer resp.Body.Close()
-		return resp.StatusCode, nil
-	}
-	if status, err := asks(homesClient(t, "backends", folder), "https"); err == nil {
-		t.Errorf("it is taken for the backends role, and answers %d", status)
-	}
-	if status, err := asks(&http.Client{}, "http"); err != nil || status != http.StatusBadRequest {
-		t.Errorf("in the clear it answers %d, %v", status, err)
+		said.Reset()
+		_, _ = said.ReadFrom(resp.Body)
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusBadRequest || !strings.Contains(said.String(), "HTTPS") {
+			t.Errorf("in the clear %s answers %d %s", name, resp.StatusCode, said.String())
+		}
 	}
 }
 
@@ -183,19 +204,38 @@ func TestStrangersAreToldOfOnceForEachReason(t *testing.T) {
 	}
 }
 
-// A keeper that does not certify the role's key ends the boot.
-func TestABuildsRoleWhoseKeyIsNotCertifiedEndsItsBoot(t *testing.T) {
-	keeper, theirs, name := channelPair(t)
-	go func() {
-		line, err := bufio.NewReader(keeper).ReadBytes('\n')
-		if req, refused := protocol.ParseRequest(line); err == nil && refused == nil {
-			answer, _ := protocol.Encode(protocol.NewError(req.ID, "", protocol.CodeUnavailable))
-			_, _ = keeper.Write(answer)
+// A keeper that does not certify a role's key ends its boot.
+func TestARoleWhoseKeyIsNotCertifiedEndsItsBoot(t *testing.T) {
+	folder := locushomes.Folder(t.TempDir())
+	id, err := folder.Identity()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"builds", "backends"} {
+		keeper, theirs, channel := channelPair(t)
+		go func() {
+			lines := bufio.NewReader(keeper)
+			for {
+				line, err := lines.ReadBytes('\n')
+				if err != nil {
+					return
+				}
+				req, refused := protocol.ParseRequest(line)
+				if refused != nil {
+					continue
+				}
+				var reply any = protocol.NewError(req.ID, "", protocol.CodeUnavailable)
+				if req.Type != protocol.TypeCertify {
+					reply, _ = protocol.HomesReply(folder, id, name, req)
+				}
+				answer, _ := protocol.Encode(reply)
+				_, _ = keeper.Write(answer)
+			}
+		}()
+		stdout, stderr, code := boot(t, roleEnvOf(t, name, channel), name, theirs)
+		if code != ExitStart || stdout != "" || !strings.HasPrefix(stderr, FatalPrefix+"the "+name+" role's service: the keeper did not certify its key: ") {
+			t.Errorf("the boot of %s ended %d, printing %q and %q", name, code, stdout, stderr)
 		}
-	}()
-	stdout, stderr, code := boot(t, buildsEnv(t, name, nil), "builds", theirs)
-	if code != ExitStart || stdout != "" || !strings.HasPrefix(stderr, FatalPrefix+"the builds role's service: the keeper did not certify its key: ") {
-		t.Errorf("the boot ended %d, printing %q and %q", code, stdout, stderr)
 	}
 }
 
@@ -265,7 +305,7 @@ func TestTheBackendsRoleServesTheHomesTheKeeperKnows(t *testing.T) {
 	address := strings.TrimPrefix(role.ready, "[Locus] backends ready on ")
 	hello := func(home, secret string) backendstest.Answer {
 		root, _ := macenvelope.DecodeRoot(secret)
-		c := &backendstest.Client{Home: home, Root: locushomes.RoleKey(root, "backends", ""), Base: "http://" + address, G: 1, CyfrBoot: "boot_1"}
+		c := &backendstest.Client{Home: home, Root: locushomes.RoleKey(root, "backends", ""), Base: "https://" + address, HTTP: homesClient(t, "backends", folder), G: 1, CyfrBoot: "boot_1"}
 		return c.Hello(t)
 	}
 	if a := hello(home.Home, home.Secret); a.Status != 200 || !strings.Contains(a.Raw, `"size":2`) {

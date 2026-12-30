@@ -353,6 +353,7 @@ fn besides_its_locus(said: &str) -> String {
     for whom in [
         "no Locus is reached",
         "its Locus is not reached for builds at",
+        "its Locus is not reached for backends at",
     ] {
         let whom = format!("cyfrd: {whom}");
         let before = more.len();

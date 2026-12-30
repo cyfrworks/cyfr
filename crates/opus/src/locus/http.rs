@@ -10,7 +10,6 @@ use std::time::Duration;
 use tokio::io::{
     AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader,
 };
-use tokio::net::TcpStream;
 
 use crate::ports::RoleBytes;
 
@@ -274,22 +273,28 @@ impl<R: AsyncBufRead + Unpin> Lines<R> {
     }
 }
 
-/// Posts `body` to `path` over `stream` and reads the head of its answer:
-/// the status, and the headers.
-async fn ask<S: AsyncBufRead + AsyncWrite + Unpin>(
-    stream: &mut S,
-    (authority, path): (&str, &str),
-    headers: &[(&str, &str)],
-    body: &[u8],
-) -> Result<(u16, Vec<(String, String)>), Broken> {
+/// The head of a request that posts `length` bytes to `path` of the server at
+/// `authority`.
+fn head((authority, path): (&str, &str), headers: &[(&str, &str)], length: usize) -> String {
     let mut head = format!(
-        "POST {path} HTTP/1.1\r\nhost: {authority}\r\ncontent-length: {}\r\nconnection: close\r\n",
-        body.len()
+        "POST {path} HTTP/1.1\r\nhost: {authority}\r\ncontent-length: {length}\r\nconnection: close\r\n"
     );
     for (name, value) in headers {
         head.push_str(&format!("{name}: {value}\r\n"));
     }
     head.push_str("\r\n");
+    head
+}
+
+/// Posts `body` to `path` over `stream` and reads the head of its answer:
+/// the status, and the headers.
+async fn ask<S: AsyncBufRead + AsyncWrite + Unpin>(
+    stream: &mut S,
+    to: (&str, &str),
+    headers: &[(&str, &str)],
+    body: &[u8],
+) -> Result<(u16, Vec<(String, String)>), Broken> {
+    let head = head(to, headers, body.len());
     let written = async {
         stream.write_all(head.as_bytes()).await?;
         stream.write_all(body).await?;
@@ -318,12 +323,6 @@ pub(crate) async fn open(
     Lines::new(stream, &headers)
 }
 
-/// A connection to `authority` in the clear.
-pub(crate) async fn plain(authority: &str) -> Result<RoleBytes, Broken> {
-    let stream = TcpStream::connect(authority).await.map_err(|_| Broken)?;
-    Ok(Box::new(stream))
-}
-
 /// Posts `body` to `path` of the server at `authority` (`host:port`), on the
 /// connection that `connects` makes, and reads its answer whole: its status and at
 /// most `most` bytes. Anything else within `within`, and nothing at all, is
@@ -350,28 +349,20 @@ pub(crate) async fn post(
 /// As `post`, to a server that may refuse a request by its head: an answer
 /// is heard as it comes, and what is left of the body is then not sent.
 pub(crate) async fn post_heard_early(
-    authority: &str,
-    path: &str,
+    connects: impl Future<Output = Result<RoleBytes, Broken>>,
+    to: (&str, &str),
     headers: &[(&str, &str)],
     body: &[u8],
     most: usize,
     within: Duration,
 ) -> Result<(u16, Vec<u8>), Broken> {
     let asked = async {
-        let mut stream = TcpStream::connect(authority).await.map_err(|_| Broken)?;
-        let (from, mut to) = stream.split();
-        let mut head = format!(
-            "POST {path} HTTP/1.1\r\nhost: {authority}\r\ncontent-length: {}\r\nconnection: close\r\n",
-            body.len()
-        );
-        for (name, value) in headers {
-            head.push_str(&format!("{name}: {value}\r\n"));
-        }
-        head.push_str("\r\n");
+        let (from, mut writes) = tokio::io::split(connects.await?);
+        let head = head(to, headers, body.len());
         let sends = async {
-            to.write_all(head.as_bytes()).await?;
-            to.write_all(body).await?;
-            to.flush().await
+            writes.write_all(head.as_bytes()).await?;
+            writes.write_all(body).await?;
+            writes.flush().await
         };
         let hears = async {
             let mut from = BufReader::new(from);

@@ -159,7 +159,7 @@ class RolesStack(Stack):
     def up(self):
         super().up()
         public = eventually(self.folder.public, "Locus to say who it is", timeout_s=60)
-        self.plane.join(self.port("runtime").removeprefix("http://"), public)
+        self.plane.join(self.port("runtime").removeprefix("https://"), public)
 
     def env(self, **extra):
         return super().env(**{
@@ -168,8 +168,7 @@ class RolesStack(Stack):
         })
 
     def port(self, role):
-        scheme = "https" if role == "builds" else "http"
-        return f"{scheme}://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]
+        return "https://" + self.compose("port", GUARD, str(ROLES[role]["port"])).stdout.strip().splitlines()[0]
 
     def role_pids(self):
         """The role processes, by role, each under the role's uid: cyfr-locus's own `role NAME`

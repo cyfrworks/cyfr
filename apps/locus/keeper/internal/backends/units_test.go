@@ -260,7 +260,7 @@ func handlerPanicChild() {
 	if err != nil {
 		panic(err)
 	}
-	go func() { _ = listener.NewServer(svc, stdlog.New(io.Discard, "", 0)).Serve(ln) }()
+	go func() { _ = listener.NewServer(svc, stdlog.New(io.Discard, "", 0)).Serve(listener.Accepting(ln)) }()
 	req, _ := http.NewRequest(http.MethodPost, "http://"+ln.Addr().String()+lb.ControlRoute, strings.NewReader("{}"))
 	req.Header.Set(macenvelope.AuthHeader, "v1 kind=control")
 	resp, err := http.DefaultClient.Do(req)

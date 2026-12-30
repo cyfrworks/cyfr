@@ -115,6 +115,10 @@ func (c *conn) SetWriteDeadline(at time.Time) error {
 	return c.TCPConn.SetWriteDeadline(at)
 }
 
+// Accepting is ln, whose connections are each ended so where what is written on
+// one is cut short (conn).
+func Accepting(ln net.Listener) net.Listener { return accepting{ln} }
+
 // accepting is a listener whose connections are each a conn.
 type accepting struct{ net.Listener }
 
