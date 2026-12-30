@@ -683,6 +683,14 @@ fn of_operations() -> Vec<Planted> {
             "words label an argument there is none of",
         ),
         (
+            "a label for a member alone",
+            vec![
+                op("args/properties/event", json!({ "$ref": "#/$defs/Event" })),
+                op("words/labels/event.at", json!("When")),
+            ],
+            "words label a member of an argument that has no label",
+        ),
+        (
             "message content names arguments that are not there",
             vec![op(
                 "message_content",
@@ -1615,6 +1623,12 @@ fn what_does_not_contradict_itself_is_not_refused() {
         op("resource", Value::Null),
         op("words/labels", Value::Null),
     ];
+    // A card calls what an argument holds what its catalog does, by its path.
+    let named_within = vec![
+        op("args/properties/event", json!({ "$ref": "#/$defs/Event" })),
+        op("words/labels/event", json!("Event")),
+        op("words/labels/event.at", json!("When")),
+    ];
     // What is only called an athanor names none, and a refusal's word may be
     // what somebody answered.
     let called_one = vec![
@@ -1655,6 +1669,7 @@ fn what_does_not_contradict_itself_is_not_refused() {
         asks_from_a_run,
         a_read,
         called_one,
+        named_within,
         answers_no,
         own_thread,
         vec![op("cases", by_hand)],
