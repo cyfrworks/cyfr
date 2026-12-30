@@ -45,7 +45,9 @@ pub async fn last_decision(sanctum: &Sanctum) -> u64 {
         .core
         .store
         .read(move |tx| core.rows(tx).last_decision(None).map_err(Refusal::from));
-    read.await.expect("the decisions are counted")
+    read.await
+        .expect("the decisions are counted")
+        .unwrap_or_default()
 }
 
 /// Every decision `sanctum` keeps of those after the number `after`, in
