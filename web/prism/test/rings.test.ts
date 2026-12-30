@@ -176,11 +176,14 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
   const filled = first.app.form("secret_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
-  const [name, secret, hosts] = form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement];
-  (form.querySelectorAll("select")[0] as FakeElement).value = kind;
+  const of = form.querySelectorAll("select")[0] as FakeElement;
+  of.value = kind;
+  of.dispatch("change");
+  const [name, secret, hosts] = form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement | undefined];
   name.value = named;
   secret.value = typed;
-  hosts.value = host;
+  // A signing secret is sent nowhere, and is asked for no address.
+  if (hosts) hosts.value = host;
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
 

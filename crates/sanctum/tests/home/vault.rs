@@ -213,11 +213,8 @@ async fn a_credential_that_ended_holds_nothing_again() {
     let listed = answer(home.vault_list(&me, json!({ "entry": KEY })).await);
     assert_eq!(listed["entry"]["entry"]["state"], "revoked");
 
-    let again = a_key("OpenAI", "api_key", KEY, 2);
-    let card = asked(home.put(&me, raw(again.clone())).await);
-    answer(home.signs(&me, &alice(), card).await);
-    let stored = why(home.put(&me, with(card, again)).await);
-    let refused = at(Class::Conflict, "credential_ended", Stage::Handler);
+    let stored = why(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 2))).await);
+    let refused = at(Class::Conflict, "credential_ended", Stage::Fresh);
     assert_eq!(stored, refused);
     assert!(home.teller.asked().is_empty());
 }
@@ -286,6 +283,11 @@ async fn a_credential_is_renamed_and_made_the_default_of_its_provider() {
     let taken = at(Class::Conflict, "entry_taken", Stage::Handler);
     let two = home.update(&me, json!({ "entry": KEY, "name": "Two" }));
     assert_eq!(why(two.await), taken);
+    let two = home.update(&me, json!({ "entry": KEY, "name": "tWO" }));
+    assert_eq!(why(two.await), taken);
+    // It may be spelled another way itself.
+    let own = home.update(&me, json!({ "entry": KEY, "name": "WORK" }));
+    assert_eq!(answer(own.await), updated(KEY));
     let own = home.update(&me, json!({ "entry": KEY, "name": "Work" }));
     assert_eq!(answer(own.await), updated(KEY));
 
@@ -308,6 +310,264 @@ async fn a_credential_is_renamed_and_made_the_default_of_its_provider() {
     }
     // Nothing of it was the teller's to do, but what was stored.
     assert_eq!(home.teller.asked().len(), 3);
+}
+
+/// Credentials that name no provider are beside those for the same host and the
+/// same use alone: making one the default takes it from nothing else.
+#[tokio::test]
+async fn a_default_is_taken_from_no_other_services_credential() {
+    let home = home();
+    let me = home.alice().await;
+    let entries = [1, 2, 3, 4, 5].map(|n| format!("ent_01a09fee-045b-770b-b745-a62792bb880{n}"));
+    let [one, two, other, bot, named] = &entries;
+    let to = |name: &str, kind: &str, entry: &str, revision: u64, host: &str| {
+        let mut args = a_key(name, kind, entry, revision);
+        args["destination"]["hosts"] = json!([host]);
+        args
+    };
+    home.stores(&me, to("One", "api_key", one, 1, "api.one.example"))
+        .await;
+    home.stores(&me, to("Two", "api_key", two, 1, "*.one.example"))
+        .await;
+    home.stores(&me, to("Other", "api_key", other, 1, "api.other.example"))
+        .await;
+    home.stores(&me, to("Bot", "chat", bot, 1, "api.one.example"))
+        .await;
+    let mut its = to("Named", "api_key", named, 1, "api.one.example");
+    its["provider"] = json!("one.example");
+    home.stores(&me, its).await;
+
+    let defaults = async || {
+        let mut first = Vec::new();
+        for entry in &entries {
+            if home.whole(&me, entry).await["default"] == true {
+                first.push(entry.as_str());
+            }
+        }
+        first
+    };
+    for entry in [other, bot, named, one] {
+        answer(
+            home.update(&me, json!({ "entry": entry, "default": true }))
+                .await,
+        );
+    }
+    assert_eq!(
+        defaults().await,
+        [one.as_str(), other.as_str(), bot.as_str(), named.as_str()]
+    );
+    answer(
+        home.update(&me, json!({ "entry": two, "default": true }))
+            .await,
+    );
+    assert_eq!(
+        defaults().await,
+        [two.as_str(), other.as_str(), bot.as_str(), named.as_str()]
+    );
+    // One that is replaced to go elsewhere too is first where it was, unless
+    // another is first there.
+    home.stores(&me, to("Two", "api_key", two, 2, "*.one.example"))
+        .await;
+    assert!(defaults().await.contains(&two.as_str()));
+    let mut both = to("Two", "api_key", two, 3, "*.one.example");
+    both["destination"]["hosts"] = json!(["*.one.example", "api.other.example"]);
+    home.stores(&me, both).await;
+    assert_eq!(
+        defaults().await,
+        [other.as_str(), bot.as_str(), named.as_str()]
+    );
+}
+
+/// Each kind is stored as what the home does with it and as nothing else: a
+/// bundle is for code to see, a key may be, and neither a bundle nor a secret
+/// that signs is sent anywhere. Whatever says otherwise is refused before
+/// anyone is asked to sign for it.
+#[tokio::test]
+async fn each_kind_is_stored_as_what_it_is_for() {
+    let home = home();
+    let me = home.alice().await;
+    let refused = |reason| at(Class::InvalidArgument, reason, Stage::Fresh);
+    // Whether it is sent somewhere, and whether code may see it.
+    for (kind, is_sent, shown) in [
+        ("api_key", true, &[false, true][..]),
+        ("bundle", false, &[true]),
+        ("registry", true, &[false]),
+        ("chat", true, &[false]),
+        ("signing", false, &[false]),
+    ] {
+        for (disclosable, sent) in [(false, true), (false, false), (true, true), (true, false)] {
+            let mut args = a_key("It", kind, KEY, 1);
+            args["disclosable"] = json!(disclosable);
+            if !sent {
+                args.as_object_mut().unwrap().remove("destination");
+            }
+            let on = format!("{kind} {disclosable} {sent}");
+            let came = home.put(&me, raw(args)).await;
+            if !shown.contains(&disclosable) {
+                assert_eq!(why(came), refused("disclosure_unfit"), "{on}");
+            } else if sent != is_sent {
+                assert_eq!(why(came), refused("destination_unfit"), "{on}");
+            } else {
+                asked(came);
+            }
+        }
+    }
+    let mut args = a_key("Pair", "bundle", KEY, 1);
+    args["disclosable"] = json!(true);
+    args.as_object_mut().unwrap().remove("destination");
+    home.stores(&me, args).await;
+    let sealed = home.teller.asked();
+    let Some((Job::Seal { binding, .. }, _)) = sealed.last() else {
+        panic!("it was sealed")
+    };
+    assert_eq!(binding.destination, prima::dest::Destination::nowhere());
+    assert_eq!(home.whole(&me, KEY).await.get("destination"), None);
+    let listed = answer(home.vault_list(&me, json!({})).await);
+    assert_eq!(listed["entries"]["entries"][0]["hosts"], json!([]));
+    // Nor is it given an address after.
+    let to = json!({ "entry": KEY, "destination": to_paths(&["/v1"]) });
+    let widened = at(Class::Forbidden, "binding_widened", Stage::Handler);
+    assert_eq!(why(home.update(&me, to).await), widened);
+}
+
+/// Who can read a credential is on the card that is signed for it, and true of
+/// it: code that sees one can send it past the addresses it is bound to.
+#[tokio::test]
+async fn a_card_says_who_can_read_what_is_stored() {
+    let home = home();
+    let me = home.alice().await;
+    let says = async |kind: &str, disclosable: bool, is_sent: bool| {
+        let mut args = a_key(kind, kind, KEY, 1);
+        args["disclosable"] = json!(disclosable);
+        if !is_sent {
+            args.as_object_mut().unwrap().remove("destination");
+        }
+        let card = home.card(&me, asked(home.put(&me, raw(args)).await)).await;
+        let of = |label: &str| {
+            let mut facts = card.facts.iter();
+            facts
+                .find(|it| it.label == label)
+                .map(|it| it.value.clone())
+        };
+        (of("Who can read it").unwrap(), of("Whom it serves"))
+    };
+    let addresses = "Nobody. CYFR sends it to the addresses here and nowhere else.";
+    assert_eq!(says("api_key", false, true).await.0, addresses);
+    assert_eq!(
+        says("chat", false, true).await,
+        (addresses.to_owned(), None)
+    );
+    let seen = says("api_key", true, true).await.0;
+    assert!(seen.contains("can send it anywhere it may reach"), "{seen}");
+    let bundle = says("bundle", true, false).await.0;
+    assert!(bundle.contains("CYFR sends it nowhere itself"), "{bundle}");
+    let signs = says("signing", false, false).await.0;
+    assert!(signs.contains("compares signatures"), "{signs}");
+}
+
+/// Whoever is asked to sign can have what they sign for: a name that is taken
+/// and a credential that changed are told before.
+#[tokio::test]
+async fn nobody_signs_for_what_the_vault_refuses_as_it_stands() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let taken = at(Class::Conflict, "entry_taken", Stage::Fresh);
+    // A manifest that names a credential means either of these.
+    for name in ["OpenAI", "openai"] {
+        let again = home.put(&me, raw(a_key(name, "api_key", BOT, 1)));
+        assert_eq!(why(again.await), taken, "{name}");
+    }
+    let stale = at(Class::Stale, "revision_not_next", Stage::Fresh);
+    let old = home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1)));
+    assert_eq!(why(old.await), stale);
+    // What came to be so once it was signed is told in the commit.
+    let args = a_key("Work", "api_key", BOT, 1);
+    let card = asked(home.put(&me, raw(args.clone())).await);
+    answer(home.signs(&me, &alice(), card).await);
+    let named = json!({ "entry": KEY, "name": "Work" });
+    answer(home.update(&me, named).await);
+    let taken = at(Class::Conflict, "entry_taken", Stage::Handler);
+    assert_eq!(why(home.put(&me, with(card, args)).await), taken);
+}
+
+/// A credential made the default takes that from what it can stand in for
+/// alone: a bundle, which goes with no request, takes it from no key, and one
+/// that is narrowed in the same call is compared as it is narrowed.
+#[tokio::test]
+async fn a_default_is_compared_as_what_it_will_be() {
+    let home = home();
+    let me = home.alice().await;
+    let hosts = |hosts: &[&str]| {
+        let mut to = to_paths(&[]);
+        to["hosts"] = json!(hosts);
+        to
+    };
+    let first = async |entry: &str| home.whole(&me, entry).await["default"] == true;
+    let third = "ent_01a09fee-045b-770b-b745-a62792bb8797";
+    let mut one = a_key("One", "api_key", KEY, 1);
+    one["destination"] = hosts(&["other.example"]);
+    let mut both = a_key("Both", "api_key", BOT, 1);
+    both["destination"] = hosts(&["one.example", "other.example"]);
+    for args in [one, both] {
+        home.stores(&me, args).await;
+    }
+    answer(
+        home.update(&me, json!({ "entry": KEY, "default": true }))
+            .await,
+    );
+    home.seals();
+    let narrower = json!({
+        "entry": BOT, "default": true, "destination": hosts(&["one.example"]),
+    });
+    answer(home.update(&me, narrower).await);
+    assert!(first(KEY).await && first(BOT).await);
+    // Nor from one that no request could go with instead: by its method, or by
+    // where it is narrowed to.
+    for (revision, method, paths) in [(2, "GET", json!([])), (3, "POST", json!(["/v1", "/v2"]))] {
+        let mut args = a_key("One", "api_key", KEY, revision);
+        args["destination"]["methods"] = json!([method]);
+        args["destination"]["paths"] = paths;
+        home.stores(&me, args).await;
+        let mut args = a_key("Both", "api_key", BOT, 2 * revision - 1);
+        args["destination"]["paths"] = json!(["/v1", "/v3"]);
+        home.stores(&me, args).await;
+        let change = json!({ "entry": KEY, "default": true });
+        answer(home.update(&me, change).await);
+        let mut to = to_paths(&["/v3"]);
+        to["methods"] = json!(["POST"]);
+        home.seals();
+        let change = json!({ "entry": BOT, "default": true, "destination": to });
+        answer(home.update(&me, change).await);
+        assert!(first(KEY).await && first(BOT).await, "{method}");
+    }
+
+    let named = |mut args: Value| {
+        args["provider"] = json!("one.example");
+        args
+    };
+    home.stores(&me, named(a_key("One", "api_key", KEY, 4)))
+        .await;
+    let mut bundle = named(a_key("Pair", "bundle", third, 1));
+    bundle["disclosable"] = json!(true);
+    bundle.as_object_mut().unwrap().remove("destination");
+    home.stores(&me, bundle).await;
+    for entry in [KEY, third] {
+        answer(
+            home.update(&me, json!({ "entry": entry, "default": true }))
+                .await,
+        );
+    }
+    assert!(first(KEY).await, "no request is given a bundle");
+    // Of a key that code may see too, either could be shown.
+    let mut seen = named(a_key("One", "api_key", KEY, 5));
+    seen["disclosable"] = json!(true);
+    home.stores(&me, seen).await;
+    answer(
+        home.update(&me, json!({ "entry": KEY, "default": true }))
+            .await,
+    );
+    assert!(first(KEY).await && !first(third).await);
 }
 
 /// Narrowing has the teller seal the same secret for less, as the next
@@ -557,11 +817,11 @@ async fn a_depleted_home_narrows_a_suspended_credential_and_none_that_ended() {
 async fn a_name_is_free_again_once_its_credential_ended() {
     let home = home();
     let me = home.alice().await;
-    home.keeps_key(&me, lendable("OpenAI", KEY, 1)).await;
     let again = a_key("OpenAI", "api_key", BOT, 1);
     let card = asked(home.put(&me, raw(again.clone())).await);
     answer(home.signs(&me, &alice(), card).await);
-    home.seals();
+    // Another took the name meanwhile.
+    home.keeps_key(&me, lendable("OpenAI", KEY, 1)).await;
     let taken = at(Class::Conflict, "entry_taken", Stage::Handler);
     let stored = home.put(&me, with(card, again.clone())).await;
     assert_eq!(why(stored), taken);
