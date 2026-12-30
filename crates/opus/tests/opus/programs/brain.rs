@@ -275,7 +275,7 @@ async fn whoever_has_the_turn_answers_its_calls_and_its_questions() {
     let replied = brain
         .reply("q", &BrainReply::Chosen("yes".to_owned()))
         .await;
-    assert_eq!(replied, Ok(BrainPosted::Taken));
+    assert_eq!(replied, Ok(opus::BrainReplied::Taken));
     assert_eq!(hears(&mut brain).await, "rests after p");
     assert_eq!(program.heard("answer").len(), 1);
     assert_eq!(program.heard("reply").len(), 1);
@@ -701,10 +701,10 @@ async fn the_service_is_told_which_brain_only_waits() {
     assert!(!home.backends.waits(&process));
 }
 
-/// It began something by itself, as it rests or just before: whoever waits
-/// for that is told once, and the turn that goes on with it hears of it.
+/// It began something by itself, as it rests or just before: the turn that
+/// goes on with it hears of it.
 #[tokio::test]
-async fn a_brain_that_wakes_is_told_of_and_goes_on() {
+async fn a_brain_that_wakes_goes_on() {
     for rests_first in [true, false] {
         let (home, _) = Home::with_brain().await;
         let _speaks = home.speaks();
@@ -722,11 +722,6 @@ async fn a_brain_that_wakes_is_told_of_and_goes_on() {
             assert_eq!(hears(&mut brain).await, "woke");
             assert_eq!(brain.rest().await, None);
         }
-        let woke = home.opus.programs().woke().await;
-        assert_eq!(
-            (woke.person, &*woke.program, woke.thread),
-            (home.me, "thinker", thread(1))
-        );
         let turn = home.turn(2, 1);
         let mut brain = home
             .thinks(&turn, going_on("session-1", &[]))

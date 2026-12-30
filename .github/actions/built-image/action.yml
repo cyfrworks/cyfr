@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 
-# Load an image this run built once, in a job of suites.yml that built it by
-# .github/actions/image-build and set it out as the artifact
-# image-<image>-<architecture>, a `docker save` that zstd compressed. The
-# caller checks the repository out first and needs that job. An older image's
-# tag names the commit it was built from, which the archive then carries.
-name: An image this run built
-description: Download an image a job of this run built and load it under its tag
+# Load an image a job of suites.yml set out once for the others: built by
+# .github/actions/image-build, or a release's (.github/actions/candidate-image),
+# and kept as the artifact image-<image>-<architecture>, a `docker save` that
+# zstd compressed. The caller checks the repository out first and needs that
+# job. An older image's tag names the commit it was built from, which the
+# archive then carries.
+name: An image a job of this run set out
+description: Download an image a job of this run built or pulled and load it under its tag
 inputs:
   image:
     description: "'cyfr' (this tree's home), 'cyfr-old' (an older home) or 'locus-old' (its Locus)"

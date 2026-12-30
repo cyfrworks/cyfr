@@ -62,7 +62,7 @@ impl Home {
     }
 
     /// The number of the last decision.
-    async fn last(&self) -> u64 {
+    pub(super) async fn last(&self) -> u64 {
         testing::last_decision(&self.sanctum).await
     }
 }

@@ -176,11 +176,14 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
   const filled = first.app.form("secret_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
-  const [name, secret, hosts] = form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement];
-  (form.querySelectorAll("select")[0] as FakeElement).value = kind;
+  const of = form.querySelectorAll("select")[0] as FakeElement;
+  of.value = kind;
+  of.dispatch("change");
+  const [name, secret, hosts] = form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement | undefined];
   name.value = named;
   secret.value = typed;
-  hosts.value = host;
+  // A signing secret is sent nowhere, and is asked for no address.
+  if (hosts) hosts.value = host;
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
 
@@ -245,7 +248,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   const filled = first.app.form("pair_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
-  assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "Telegram bot"]);
+  assert.deepEqual(form.querySelectorAll("option").map((option) => option.textContent), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Pair a chat", "Sign");

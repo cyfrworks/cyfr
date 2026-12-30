@@ -20,7 +20,7 @@ import (
 // groupCommandOrder defines the display order within each help group.
 // Every registered command must appear in its group.
 var groupCommandOrder = map[string][]string{
-	"server": {"setup", "up", "setup-link", "access", "down", "update", "backup", "restore", "uninstall", "apparmor-profile"},
+	"server": {"up", "setup-link", "access", "down", "update", "backup", "restore", "uninstall", "apparmor-profile"},
 }
 
 // customUsage renders the help output with commands ordered by workflow

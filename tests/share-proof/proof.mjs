@@ -12,6 +12,7 @@
 import assert from "node:assert/strict";
 
 import { MODELS, Runner, facts, keysOf, refusedFor, world } from "../approval-proof/runs.mjs";
+import { endsInTime } from "../lib/home.mjs";
 import { Cell } from "../release-boot/fixture.mjs";
 
 const [folder, asked] = process.argv.slice(2);
@@ -164,13 +165,29 @@ try {
   assert.deepEqual([(await ana.ends(waits.run)).why, called()], [NONE, []]);
   step("revoked: ended by its owner while somebody is being asked, it is not sent though they say yes");
 
+  // owner
+  await admin.call("shared_thread.add", { thread, person: anaId });
+  const { share: lent } = (await admin.confirmed("share.create", { subject: second, audience: { thread } })).shared;
+  await ana.runs("allow_always");
+  assert.deepEqual([await offers(ana), called()], [[lent], ["other"]]);
+  await ana.session.call("shared_thread.remove", { thread, person: adminId });
+  await ana.session.call("shared_thread.add", { thread, person: beaId });
+  const ends = async () => {
+    for (const runner of [ana, bea]) assert.deepEqual([await offers(runner), (await runner.runs()).why, called()], [[], NONE, []]);
+    assert.equal((await shares(admin)).yours.find((one) => one.share === lent).state, "revoked");
+  };
+  await ends();
+  await ana.session.call("shared_thread.add", { thread, person: adminId });
+  await ends();
+  step("owner: whoever is taken out of a thread shares nothing with those who sit there, then or once they are back");
+
   // denied
   const { share: last } = (await admin.confirmed("share.create", { subject: second, audience: everyone })).shared;
   const waiting = await bea.begins();
   assert.ok(waiting.card, "it asked nobody");
   const account = theirs.identifier;
   assert.equal((await admin.call("door.deny", { account })).denied.person, beaId);
-  assert.equal((await bea.sync.over).revoked !== undefined, true);
+  assert.deepEqual(await endsInTime(bea.sync.over), { revoked: "ended", code: 1000, why: undefined });
   await assert.rejects(bea.session.call("share.list", {}), /not_signed_in/);
   await assert.rejects(cell.signsIn("bea"), /not_admitted/);
   assert.deepEqual([called(), await uses(last)], [[], []]);

@@ -847,8 +847,7 @@ fn nothing_opens_over_what_is_presented() {
     let mut desk = Desk::new();
     let now = desk.now();
     let long = Page::Secret {
-        kinds: Vec::new(),
-        providers: vec![String::new(); 201],
+        kinds: vec![prima::teller::CredentialKind::ApiKey; 201],
     };
     let refused = desk.surface.open_page(place("alice"), long, now).err();
     assert_eq!(refused, Some(Unopened::TooLong));

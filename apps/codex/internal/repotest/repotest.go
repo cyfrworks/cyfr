@@ -73,7 +73,7 @@ func Stack(t testing.TB) []byte {
 		{"seccomp=./apps/locus/keeper/seccomp/container.json", "seccomp=./container.seccomp.json"},
 		{"seccomp=./apps/locus/keeper/seccomp/keeper.json", "seccomp=./keeper.seccomp.json"},
 		{"    profiles: [\"locus\"]\n", ""},
-		{"${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}", "ghcr.io/cyfrworks/cyfr-locus:latest"},
+		{"${CYFR_LOCUS_IMAGE:-cyfr-locus-unset.invalid/cyfr-locus}", "ghcr.io/cyfrworks/cyfr-locus:latest"},
 		{"${CYFR_NET:-172.16.241}", "172.16.241"},
 	} {
 		if !strings.Contains(text, swap[0]) {

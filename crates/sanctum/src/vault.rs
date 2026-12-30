@@ -12,7 +12,7 @@ use arca::{Access, AthanorGrant, Head, Tx, WriteTx};
 use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::teller::Held;
-use prima::{AthanorId, Class, EntryId, Reason, Refusal};
+use prima::{AthanorId, Class, EntryId, Reason, Refusal, SessionId};
 
 use crate::Core;
 use crate::grants;
@@ -78,7 +78,7 @@ pub(crate) fn free(
     name: &str,
 ) -> Result<(), Refusal> {
     let holds = |row: &EntryRow| match row.state {
-        EntryState::Live | EntryState::Suspended => row.id != entry && row.name == name,
+        EntryState::Live | EntryState::Suspended => row.id != entry && row.is_called(name),
         EntryState::Revoked | EntryState::Authorizing => false,
     };
     let taken = rows.entries(athanor)?.iter().any(holds);
@@ -97,7 +97,7 @@ pub(crate) fn make_room(
 ) -> Result<(), Refusal> {
     let over = |row: &EntryRow| {
         let late = row.grant.as_ref().is_none_or(|it| now >= it.expires_at);
-        row.state == EntryState::Authorizing && row.id != entry && (row.name == name || late)
+        row.state == EntryState::Authorizing && row.id != entry && (row.is_called(name) || late)
     };
     let all = rows.entries(athanor)?.into_iter();
     all.filter(over)
@@ -226,13 +226,15 @@ pub(crate) trait Keeping: Send + Sync {
         entry: EntryId,
     ) -> Result<(), Refusal>;
 
-    /// The account of `athanor` that waits at `now` for what hashes to
-    /// `brought`, and what its person asked for (`Vault::connect`).
-    /// Whatever waits for nobody, or for somebody else, is refused alike.
+    /// The account of `athanor` that waits at `now` for `session` to bring
+    /// what hashes to `brought`, and what its person asked for
+    /// (`Vault::connect`). Whatever waits for nobody, for somebody else or
+    /// for another session is refused alike.
     fn waiting(
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
+        session: SessionId,
         brought: &Digest,
         now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal>;
@@ -304,9 +306,10 @@ impl Keeping for Live {
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
+        session: SessionId,
         brought: &Digest,
         now: u64,
     ) -> Result<(EntryId, AskedGrant), Refusal> {
-        grants::waiting(rows, athanor, brought, now)
+        grants::waiting(rows, athanor, session, brought, now)
     }
 }

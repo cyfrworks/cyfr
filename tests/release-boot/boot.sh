@@ -387,7 +387,7 @@ holds "$(asks "$SEEDED" console "$alice" file.write '{"path":"data/notes/kept.tx
 wrong="$(asks "$SEEDED" confirmed "$alice" channel.create '{"label":"wrongly signed"}' refused)"
 holds "$wrong" 'it["refused"]["other"] and it["refused"]["changed"] and "ok" in it' "a wrong signature was taken"
 stops "$SEEDED"
-! grep -qF "$secret" "$SEEDED/boot.log" || fail "a log has the credential"
+! grep -qF "$secret" "$SEEDED"/{boot,teller}.log || fail "a log has the credential"
 ! grep -rqF "$secret" "$SEEDED/home" "$SEEDED/teller" || fail "a folder has the credential as it is"
 
 COPY="$WORK/copy"

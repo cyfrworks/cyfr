@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 17` and a `type`.
+// one JSON object per line, each carrying `"v": 18` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,53 +15,54 @@
 //
 // Client to keeper:
 //
-//	{"v":17,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":17,"type":"drop","place":…}
-//	{"v":17,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":17,"type":"rest","place":…,"rests":…}
-//	{"v":17,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":17,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":17,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":17,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":17,"type":"measure","id":…,"place":…,"rests":…}
-//	{"v":17,"type":"pool","id":…,"pool":…}
-//	{"v":17,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":17,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":17,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":17,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":17,"type":"home_list","id":…,"after":…,"home_id":…}
-//	{"v":17,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":17,"type":"report","id":…,"after":…,"home_id":…}
-//	{"v":17,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":17,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
-//	{"v":17,"type":"identity","id":…}
-//	{"v":17,"type":"home_key","id":…,"home_id":…,"service":…}
-//	{"v":17,"type":"vouch","id":…,"boot":…,"public_key":…}
-//	{"v":17,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
+//	{"v":18,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":18,"type":"drop","place":…}
+//	{"v":18,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":18,"type":"rest","place":…,"rests":…}
+//	{"v":18,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":18,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":18,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":18,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":18,"type":"measure","id":…,"place":…,"rests":…}
+//	{"v":18,"type":"pool","id":…,"pool":…}
+//	{"v":18,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":18,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":18,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":18,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":18,"type":"home_list","id":…,"after":…,"home_id":…}
+//	{"v":18,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":18,"type":"report","id":…,"after":…,"home_id":…}
+//	{"v":18,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":18,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":18,"type":"identity","id":…}
+//	{"v":18,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":18,"type":"vouch","id":…,"boot":…,"public_key":…}
+//	{"v":18,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
 //
 // Keeper to client:
 //
-//	{"v":17,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":17,"type":"assigned","id":…}
-//	{"v":17,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":17,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":17,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":17,"type":"give_way","place":…}
-//	{"v":17,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":17,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
-//	{"v":17,"type":"released","spawn_id":…}
-//	{"v":17,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":17,"type":"home_made","id":…,"uid":…}
-//	{"v":17,"type":"home_measured","id":…,"bytes":…}
-//	{"v":17,"type":"home_retired","id":…}
-//	{"v":17,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
-//	{"v":17,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":17,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":17,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
-//	{"v":17,"type":"identified","id":…,"name":…,"tls_seed":…}
-//	{"v":17,"type":"home_keyed","id":…,"key":…}
-//	{"v":17,"type":"vouched","id":…,"name":…,"signature":…}
-//	{"v":17,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
+//	{"v":18,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":18,"type":"assigned","id":…}
+//	{"v":18,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":18,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":18,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":18,"type":"give_way","place":…}
+//	{"v":18,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
+//	{"v":18,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
+//	{"v":18,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
+//	{"v":18,"type":"released","spawn_id":…}
+//	{"v":18,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":18,"type":"home_made","id":…,"uid":…}
+//	{"v":18,"type":"home_measured","id":…,"bytes":…}
+//	{"v":18,"type":"home_retired","id":…}
+//	{"v":18,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
+//	{"v":18,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":18,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":18,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":18,"type":"identified","id":…,"name":…,"tls_seed":…}
+//	{"v":18,"type":"home_keyed","id":…,"key":…}
+//	{"v":18,"type":"vouched","id":…,"name":…,"signature":…}
+//	{"v":18,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -413,7 +414,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 17
+const Version = 18
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -498,6 +499,7 @@ const (
 	TypePacksPut     = "packs_put"
 	TypePacks        = "packs"
 	TypeGiveWay      = "give_way"
+	TypeHostRefused  = "host_refused"
 	TypeIdentity     = "identity"
 	TypeIdentified   = "identified"
 	TypeHomeKey      = "home_key"
@@ -1593,6 +1595,39 @@ type GiveWay struct {
 // NewGiveWay builds a `give_way` message.
 func NewGiveWay(place string) GiveWay {
 	return GiveWay{V: Version, Type: TypeGiveWay, Place: place}
+}
+
+// Why a spawn held to its hosts did not reach one it asked for by name.
+const (
+	// ReasonNotNamed: it is none of them.
+	ReasonNotNamed = "not_named"
+	// ReasonNoIPv4: it is one of them, and has no IPv4 address, which is all
+	// that a space reaches.
+	ReasonNoIPv4 = "no_ipv4"
+)
+
+// RefusedHost is a host such a spawn asked for, and why it did not reach it.
+type RefusedHost struct {
+	Host   string `json:"host"`
+	Reason string `json:"reason"`
+}
+
+// Valid is whether r is an exact hostname and one of the reasons.
+func (r RefusedHost) Valid() bool {
+	return ValidHost(r.Host) && (r.Reason == ReasonNotNamed || r.Reason == ReasonNoIPv4)
+}
+
+// HostRefused says that the spawn asked for a host by name and did not reach it.
+type HostRefused struct {
+	V       int    `json:"v"`
+	Type    string `json:"type"`
+	SpawnID string `json:"spawn_id"`
+	RefusedHost
+}
+
+// NewHostRefused builds a `host_refused` message.
+func NewHostRefused(spawnID string, refused RefusedHost) HostRefused {
+	return HostRefused{V: Version, Type: TypeHostRefused, SpawnID: spawnID, RefusedHost: refused}
 }
 
 // Exited reports a leader's end: its exit code, or the signal that ended it,

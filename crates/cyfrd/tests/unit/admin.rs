@@ -104,6 +104,7 @@ async fn a_home_tells_its_own_user_where_it_is_at_and_what_goes_on() {
     // What whoever looks after the home is to know of it, for as long as it is
     // so.
     assert_eq!(told["unwitnessed_since"], Value::Null);
+    assert_eq!(told.get("replication"), Some(&Value::Null));
     let since = opening.store.now();
     notes.send_replace(Some(Notice::Unwitnessed {
         since,

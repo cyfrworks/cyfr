@@ -6,7 +6,7 @@
 use std::sync::Arc;
 
 use arca::testkit::{MARK, look_at_disk};
-use arca::{OpenError, Quota, ReserveState};
+use arca::{OpenError, Quota, ReserveState, StorageCeiling};
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 
@@ -17,8 +17,8 @@ const DEPLETED: prima::Reason = prima::Reason::new("storage_depleted");
 struct Unlimited;
 
 impl Quota for Unlimited {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
-        Box::pin(async { Ok(CapacityCeiling::Unlimited) })
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        Box::pin(async { Ok(CapacityCeiling::Unlimited.into()) })
     }
 }
 
@@ -98,14 +98,18 @@ async fn a_depleted_home_takes_authority_away_and_takes_on_nothing() {
             let heard = store.deliver(&Arc::new(Copier)).await;
             assert_eq!(heard, Err(StoreError::Depleted));
         }
-        // What takes away, what is written down of it, and the lease.
+        // What takes away, and the lease. What is written down of anything
+        // else is no reason to use what is left.
         write(&store, Lane::Control, 3).await.unwrap();
-        write(&store, Lane::Audit, 4).await.unwrap();
+        assert_eq!(
+            write(&store, Lane::Audit, 4).await,
+            Err(StoreError::Depleted)
+        );
         opening.lease.renew().await.unwrap();
         assert_eq!(store.collect().await, Ok(0));
         // And all of it is read.
         let read = store.read(|tx| notes(&tx.athanor(&testkit::athanor(tx, ids().0))));
-        assert!(read.await.unwrap().ends_with(&[3, 4]));
+        assert!(read.await.unwrap().ends_with(&[3]));
 
         clock.leave_free(2 * MARK);
         look_at_disk(&store);
@@ -318,7 +322,7 @@ async fn a_write_that_ends_on_a_depleted_disk_is_not_kept() {
     for (lane, seq, kept) in [
         (Lane::Normal, 1, Err(StoreError::Depleted)),
         (Lane::Control, 2, Ok(())),
-        (Lane::Audit, 3, Ok(())),
+        (Lane::Audit, 3, Err(StoreError::Depleted)),
     ] {
         clock.leave_free(2 * MARK);
         look_at_disk(&store);
@@ -353,5 +357,5 @@ async fn a_write_that_ends_on_a_depleted_disk_is_not_kept() {
         look.join().unwrap();
     }
     let read = store.read(|tx| notes(&tx.athanor(&testkit::athanor(tx, ids().0))));
-    assert_eq!(read.await, Ok(vec![2, 3]));
+    assert_eq!(read.await, Ok(vec![2]));
 }

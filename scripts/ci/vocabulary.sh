@@ -44,8 +44,6 @@ paths='apps wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Do
   contracts/admission.json contracts/authority.json contracts/catalog contracts/gen contracts/generated contracts/schema contracts/vectors
   crates/aqua crates/aqua-core crates/aqua-memory crates/arca crates/bridges crates/build crates/canvas crates/compendium
   crates/opus crates/prima crates/sanctum crates/teller crates/workspace-check'
-# The passphrase word list is BIP-0039's English list, third-party
-# data pinned by its SHA-256 (internal/holder), not CYFR's words.
 # Antigravity's own command that removes a session is held in one file of
 # its driver's, which its stand-in answers, and Claude Code's stand-in says
 # what Claude Code says of a session it does not hold: the programs' words,
@@ -54,7 +52,7 @@ paths='apps wit scripts tests .github Caddyfile docker-compose.yml Dockerfile Do
 # request and choice, are held in one file of its driver's and shown to the
 # person exactly as Codex has them; nothing of CYFR's wording is in it.
 # This script spells every pattern it refuses.
-excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)**/priv/static/** :(exclude)apps/codex/internal/holder/bip39_english.txt :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)apps/locus/keeper/cmd/cyfr-codex/codex_words.go :(exclude)scripts/ci/vocabulary.sh'
+excl=':(exclude)**/node_modules/** :(exclude)**/package-lock.json :(exclude)**/priv/static/** :(exclude)tests/locus-backends-image/fake-claude.mjs :(exclude)tests/locus-backends-image/fake-acp.mjs :(exclude)apps/locus/keeper/cmd/cyfr-acp/antigravity_words.go :(exclude)apps/locus/keeper/cmd/cyfr-codex/codex_words.go :(exclude)scripts/ci/vocabulary.sh'
 fail=0
 # A path the list names that is gone, or a pattern git grep cannot
 # read (exit 2 or more), fails: either would end that part of the
@@ -181,12 +179,9 @@ done
 # The exceptions are exact lines, each a third party's word or a check
 # that spells the retired words to refuse them; one that no longer
 # matches a line fails, so the list stays exact:
-# - Homebrew's formula: the cask flag's reason (program.go), brew's own
-#   JSON member formulae (machine_test.go) and the release graph's
-#   Homebrew case (ci-release-graph.py).
-unit_stays='apps/codex/cmd/program.go	// --cask avoids the same-name formula->cask ambiguity.
-apps/codex/cmd/machine_test.go	fmt.Printf("{\"formulae\":[],\"casks\":[{\"token\":\"cyfr\",\"version\":%q,\"sha256\":%q}]}\n", strings.TrimSpace(string(to)), strings.TrimSpace(string(sum)))
-tests/ci-release-graph.py	("a Homebrew formula", lambda c: c.update(brews=[{"name": "cyfr"}])),'
+# - Homebrew's formula: the release graph's Homebrew case
+#   (ci-release-graph.py).
+unit_stays='tests/ci-release-graph.py	("a Homebrew formula", lambda c: c.update(brews=[{"name": "cyfr"}])),'
 unit_hits=''
 for p in \
   '[Cc]atalyst|CATALYST' \
@@ -310,8 +305,8 @@ assert_spelling docker-compose.yml './data/teller:/srv/cyfr/teller'
 assert_spelling Dockerfile 'COPY seed/entries/ /usr/share/cyfr/seed/entries/'
 assert_spelling Dockerfile 'COPY seed/aqua/ /usr/share/cyfr/seed/aqua/'
 assert_spelling apps/codex/cmd/stack.go 'filepath.Join("data", "home", "home.db")'
-# The prose surfaces (README.md, the reagents' guide, the CYFR app's chooser
-# and the access vector's words and refusal templates, which `cyfr`
+# The prose surfaces (README.md, the reagents' guide and the access
+# vector's words and refusal templates, which `cyfr`
 # prints) name the installation CYFR and the assistant Aqua, and
 # carry none of the concept words home, hub, cell, door or glass
 # where a person reads them: an always-on CYFR, a server, a sign-in
@@ -325,12 +320,9 @@ assert_spelling apps/codex/cmd/stack.go 'filepath.Join("data", "home", "home.db"
 # (delimited by a run of backticks, closed by a run of the same
 # length) is not prose: an identifier, event name, wire field or
 # command is spelled as the code spells it (`door.*`, a program's
-# `home`), so the check skips code spans. In the chooser's files a
-# backtick delimits a JavaScript template literal, whose text a
-# person reads, so they are scanned with only ${...} placeholders
-# taken out; a refusal template is likewise read with its `{slot}`
-# placeholders taken out, since a slot is a payload key. The other
-# exceptions, exact, all of the word home:
+# `home`), so the check skips code spans. A refusal template is read
+# with its `{slot}` placeholders taken out, since a slot is a payload
+# key. The other exceptions, exact, all of the word home:
 # - "Add to Home Screen": the phone's own wording for installing Prism.
 # - $HOME and ${HOME}: the environment variable.
 # - "home directory": the operating system's, a person's files.
@@ -341,7 +333,6 @@ import json, re, subprocess, sys
 def word(spelled):
     return re.compile(r"(?<![A-Za-z0-9_])(?:" + spelled + r")(?![A-Za-z0-9_])", re.I)
 code = re.compile(r"(?<!`)(`+)(?!`).*?(?<!`)\1(?!`)")
-placeholder = re.compile(r"\$\{[^}]*\}")
 words = {
     "home": (word(r"homes?|home's"),
              re.compile(r"Add to Home Screen|\$\{?HOME\b\}?|\b[Hh]ome director(?:y|ies)\b")),
@@ -350,25 +341,23 @@ words = {
     "door": (word(r"doors?|door's"), None),
     "glass": (word(r"glass(?:es)?|glass's"), None),
 }
-def found(where, text, markdown=True):
+def found(where, text):
     bad = False
     for line in text.split("\n"):
-        prose = code.sub("", line) if markdown else placeholder.sub("", line)
+        prose = code.sub("", line)
         for name, (pattern, stays) in words.items():
             if pattern.search(stays.sub("", prose) if stays else prose):
                 print(f"::error::{where} says {name}: {line.strip()}")
                 bad = True
     return bad
 files = ["README.md", "seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md"]
-files += subprocess.run(["git", "ls-files", "apps/codex/internal/desktop/assets"],
-                        capture_output=True, text=True, check=True).stdout.split()
 bad = False
 for path in files:
     data = open(path, "rb").read()
     if b"\0" in data:
         continue
     for n, line in enumerate(data.decode().split("\n"), 1):
-        bad |= found(f"{path}:{n}", line, markdown=path.endswith(".md"))
+        bad |= found(f"{path}:{n}", line)
 vector = json.load(open("contracts/vectors/access.json"))
 for words_row in vector["words"]:
     for sentence in words_row["sentences"]:
