@@ -1348,6 +1348,13 @@ test("an application that takes the focus under a card and gives it back at once
   kernel.clock.advance(0);
   page.focused = true;
   assert.equal(kernel.frames().length, 1);
+  // Another window has it for a moment only, and the page's window has it back before anything looks again. What had the focus in the card has it still, so nothing of the page took it.
+  page.focused = false;
+  page.tell("blur");
+  page.focused = true;
+  kernel.clock.advance(0);
+  kernel.clock.advance(50);
+  assert.deepEqual([kernel.frames().length, kernel.system.all.find((made) => made.getAttribute("class") === "notice")?.hidden, page.activeElement === deny], [1, true, true]);
   // A script of the application takes the focus and hands it to the page's body before anything could look.
   page.activeElement = page.body;
   page.tell("blur");

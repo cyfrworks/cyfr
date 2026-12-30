@@ -425,9 +425,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
    * to the kernel alone. No browser keeps a frame that its person has
    * pressed in from taking the focus by a script, drawn or not. So the
    * application is taken down the moment it takes the focus under a dialog:
-   * the page losing the focus while its window keeps it is that moment,
-   * since nothing else in the page can take it from a modal dialog, and it
-   * is so whoever has the focus a moment later. The dialog says what
+   * the page losing the focus while its window keeps it, with nothing of
+   * the dialog having it any more, is that moment, since nothing else in
+   * the page can take it from a modal dialog, and it is so whoever has the
+   * focus a moment later. The dialog says what
    * happened, and the application is loaded anew once its person is done.
    * Answers whether it was taken down.
    */
@@ -587,7 +588,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
   globalThis.addEventListener?.("blur", (event) => {
     // What takes the focus while nothing is asked may have it: a browser gives it back to the application as a dialog closes, and so does the kernel. That is not looked at again under the dialog that opens next.
-    if (event.target !== globalThis || !asked()) return;
+    const dialog = asked();
+    if (event.target !== globalThis || !dialog) return;
+    // A frame that takes the focus takes it from what had it in the dialog: the page then says the frame has it, or nothing. Where the dialog's own control still has it, another window took the focus, and may give it back before the next look: that is no doing of the application's.
+    if (dialog.contains(document.activeElement)) return;
     // Not every browser says in the event that its window kept the focus: where it says no, it is asked once more a moment later.
     const seen = taking(true);
     browser.clock.after(0, () => void ((seen || taking(true)) && back()));
