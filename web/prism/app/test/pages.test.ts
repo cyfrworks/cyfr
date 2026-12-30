@@ -307,6 +307,18 @@ test("deleting a folder says how many files go with it, and only those that were
   assert.equal(kernel.asked("file.delete").at(-1)?.whole, "sha256:another");
 });
 
+test("a folder that is gone by the first press is said to be, and leaves the list", async () => {
+  let isThere = true;
+  const { ground: on, kernel } = await ground({ "file.list": ({ whole }: Json) => ({ files: { files: isThere && !whole ? [{ folder: "notes" }] : [] } }) });
+  const view = files(on);
+  const made = await shown(view);
+  assert.ok(made.textContent.includes("notes/"));
+  isThere = false;
+  made.button("Delete this").click();
+  await shown(view);
+  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("row"), kernel.asked("file.delete")], ["notes/ is gone already.", [], []]);
+});
+
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } } };
   const { ground: on, kernel } = await ground(sent);

@@ -26,7 +26,7 @@ operations:
         folder: { $ref: "#/$defs/Path" }
         # Those after this name.
         after: { $ref: "#/$defs/FileName" }
-        # Whether all of the folder is told too.
+        # Whether all of the folder is told too: to its person, and no turn.
         whole: { type: boolean }
     answers:
       files:
@@ -234,7 +234,8 @@ operations:
         # The revision of the file that was seen.
         seen: { $ref: "#/$defs/Revision" }
         # The digest of all of the folder that was seen. A file that was
-        # written, brought there or taken away since makes it another.
+        # written, brought there or taken away since makes it another. Its
+        # person's own to say: a turn is asked about by its card.
         whole: { $ref: "#/$defs/Digest" }
     answers:
       deleted:

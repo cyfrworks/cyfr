@@ -272,6 +272,18 @@ async fn a_folder_is_deleted_as_it_was_seen_and_not_as_another_in_its_place() {
     let listed = home.ask(me, "list", json!({ "folder": "data/a/" })).await;
     assert_eq!(listed["files"]["whole"], Value::Null);
 
+    // It is its person's own to look at and to delete by, and no turn's.
+    for (named, args) in [
+        ("list", json!({ "folder": "data/a/", "whole": true })),
+        (
+            "delete",
+            json!({ "path": "data/a/", "whole": whole["digest"] }),
+        ),
+    ] {
+        let refused = home.asks_in_a_turn(me, named, args).await;
+        assert_eq!(super::why(refused), "whole_is_a_persons", "{named}");
+    }
+
     // It went, and another took its place.
     let delete = json!({ "path": "data/a/", "whole": whole["digest"] });
     let moves = async |path: &str, to: &str| {

@@ -70,6 +70,11 @@ const NO_WHOLE: Refusal = Refusal::new(
     Reason::new("file_is_no_folder"),
     "Only a folder is deleted by what was seen of all of it.",
 );
+const WHOLE_IS_A_PERSONS: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("whole_is_a_persons"),
+    "All of a folder at once is a person's own to look at and to delete by.",
+);
 const FOLDER_CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("folder_changed"),
@@ -287,6 +292,9 @@ impl Files<'_> {
         most: usize,
     ) -> Result<(Vec<Entry>, Option<Whole>), Refusal> {
         let folder = FolderPath::parse(&call.args().folder).ok_or(PATH_INVALID)?;
+        if call.args().whole.is_some() && call.execution().is_some() {
+            return Err(WHOLE_IS_A_PERSONS);
+        }
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let after = call.args().after.as_deref().unwrap_or_default();
@@ -296,9 +304,6 @@ impl Files<'_> {
                 Some(true) => tree::leaves(&rows, &Path::Folder(folder), None)?,
                 _ => None,
             };
-            if let Some(whole) = &whole {
-                has_read(&call, &whole.drew_on);
-            }
             Ok((entries, whole))
         });
         listed.await
@@ -522,6 +527,9 @@ impl Files<'_> {
         }
         if matches!(path, Path::File(_)) && call.args().whole.is_some() {
             return Err(NO_WHOLE);
+        }
+        if call.args().whole.is_some() && call.execution().is_some() {
+            return Err(WHOLE_IS_A_PERSONS);
         }
         let (call, mut gone, mut left) = (Arc::new(call), 0, None::<Leaving>);
         loop {

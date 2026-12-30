@@ -38,7 +38,12 @@ function folder(ground: Ground, at: string): View {
         const inner = `${at}${listed.folder}/`;
         // Everything in it goes: how much that is is said first, and only that goes.
         const look = async () => {
-          const whole = (await page.does(() => kernel.call("file.list", { folder: inner, whole: true })))?.files.whole;
+          const counted = await page.does(() => kernel.call("file.list", { folder: inner, whole: true }));
+          const whole = counted?.files.whole;
+          if (counted && !whole) {
+            page.feedback(`${listed.folder}/ is gone already.`);
+            again();
+          }
           return whole && { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${listed.folder}/`, seen: whole.digest };
         };
         const remove = async (whole: string) => {
