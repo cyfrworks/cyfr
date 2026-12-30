@@ -677,3 +677,29 @@ func TestWhatTheGuardSaidIsHeardBeforeWhatIsAskedNext(t *testing.T) {
 		}
 	}
 }
+
+// Once the guard's connection has ended it says nothing more: the exits of the
+// spaces that are killed for it, as its loss is handled, wait for nothing.
+func TestNothingIsWaitedForOfAConnectionThatHasEnded(t *testing.T) {
+	g := startScripted(t, "net:[7]")
+	var c *Client
+	waited := make(chan time.Duration, 1)
+	c = NewClient(g.path, "net:[7]", func(uint64) {
+		at := time.Now()
+		c.Heard()
+		waited <- time.Since(at)
+	}, nil)
+	netns, udp, tcp := descriptors(t)
+	done := make(chan error, 1)
+	go func() { _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); done <- err }()
+	conn := g.accept(t)
+	request(t, conn)
+	answer(t, conn, Message{Type: TypeAdmitted, SpawnID: testSpawn})
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+	if took := <-waited; took >= heardBound {
+		t.Fatalf("an exit waited %s for a guard that had ended", took)
+	}
+}
