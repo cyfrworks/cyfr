@@ -628,7 +628,8 @@ async fn an_account_is_connected_and_renewed_at_its_provider() {
     kept.account.envelope = envelope;
 
     // Asked twice with one envelope, the provider is asked once.
-    let refresh = || GrantStep::Refresh { address };
+    let revision = account.revision;
+    let refresh = || GrantStep::Refresh { revision, address };
     let renewed = step(&kept, refresh()).await.unwrap();
     assert_eq!(step(&kept, refresh()).await.unwrap(), renewed);
     let (Answer::Granted { envelope, .. }, Some(next)) = renewed else {
