@@ -824,11 +824,12 @@ impl Moving {
             }
             Way::Folder(folder, to) => {
                 let (end, read) = (folder.end(), write_scopes(drew_on)?);
+                let read = read.trim_matches(['[', ']']);
                 let moved = [
                     ("to", Value::Text(to.as_str())),
                     ("from", Value::Text(folder.as_str())),
                     ("end", Value::Text(&end)),
-                    ("read", Value::Text(&read)),
+                    ("read", Value::Text(read)),
                     placed,
                 ];
                 rows.run(MOVE_FOLDER, moved)?;

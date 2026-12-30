@@ -437,11 +437,14 @@ arca::statements! { OpusTables;
     MOVE_FILE = update opus_files
         set "path = :to, folder = :folder, placed = :placed, name_scopes = :name_scopes" where "path = :path";
     // Everything in the folder `:from`, which ends at `:end`. Each keeps what
-    // it was named from, and has what whoever moves it had read beside that.
+    // it was named from, and has what whoever moves it had `:read` beside
+    // that, a list without its brackets. One that is there twice is one.
     MOVE_FOLDER = update opus_files
         set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1), placed = :placed,
-            name_scopes = iif(:read = '[]', name_scopes, (SELECT json_group_array(value) FROM
-                (SELECT value FROM json_each(name_scopes) UNION SELECT value FROM json_each(:read))))"
+            name_scopes = CASE
+                WHEN instr(name_scopes, :read) > 0 THEN name_scopes
+                WHEN name_scopes = '[]' THEN '[' || :read || ']'
+                ELSE substr(name_scopes, 1, length(name_scopes) - 1) || ',' || :read || ']' END"
         where "path > :from AND path < :end";
     DROP_FILE = delete opus_files where "path = :path";
 
