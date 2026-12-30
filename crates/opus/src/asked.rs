@@ -12,7 +12,7 @@ use prima::task::BoxFuture;
 use prima::{Catalog, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId};
 use sanctum::authority::StandingKind;
 use sanctum::ops::system::Verdict;
-use sanctum::testing::{self, athanor_of, by_device};
+use sanctum::testing::{athanor_of, by_device};
 use sanctum::{Caller, Outcome, RawCall};
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -551,7 +551,7 @@ async fn a_turn_asks_about_nothing_its_person_is_shown_in_part() {
     let home = shipped_home().await;
     let (turn, me) = (home.turn(home.sender), by_device(home.sender));
     let fields = |many: usize| -> serde_json::Value {
-        let field = |n| (format!("field_{n}"), json!({ "type": "integer" }));
+        let field = |n| (format!("field_{n:034}"), json!({ "type": "integer" }));
         (0..many).map(field).collect()
     };
     let shaped = |many| {
@@ -559,6 +559,7 @@ async fn a_turn_asks_about_nothing_its_person_is_shown_in_part() {
         let inner = json!({ "type": "object", "fields": fields(many) });
         let both = json!({ "one": inner, "other": inner });
         args["shape"] = json!({ "type": "object", "fields": both });
+        args["input"] = json!({ "url": "a".repeat(4_000) });
         args
     };
     let given = |long: usize| {
@@ -571,7 +572,7 @@ async fn a_turn_asks_about_nothing_its_person_is_shown_in_part() {
         json!({ "title": "Say it", "when": every_minute(), "starts": { "thread": note } })
     };
     for (named, short, long, label) in [
-        ("feed.set", shaped(60), shaped(150), "Holds to"),
+        ("feed.set", shaped(20), shaped(60), "Holds to"),
         ("schedule.set", given(8_000), given(16_000), "With"),
     ] {
         home.is_asked(&turn, named, short).await;

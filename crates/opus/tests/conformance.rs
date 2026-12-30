@@ -441,7 +441,7 @@ async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
 fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for() {
     let catalog = opus::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 43);
+    assert_eq!(operations.len(), 49);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()

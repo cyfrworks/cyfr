@@ -1385,9 +1385,9 @@ async fn a_question_outlives_the_records_of_the_right_it_is_of() {
             );
             let all = [
                 schedule.pausing(&opus, tx)?,
-                schedule.resuming(&opus, tx, true)?,
+                schedule.resuming(&opus, tx)?,
                 feed.pausing(&opus, tx)?,
-                feed.resuming(&opus, tx, true)?,
+                feed.resuming(&opus, tx)?,
             ];
             Ok::<_, Refusal>(all.map(|about| about.digest))
         });
