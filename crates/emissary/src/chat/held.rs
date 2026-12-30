@@ -12,11 +12,14 @@ use prima::task::BoxFuture;
 use sanctum::cards::{Allowed, Attaches};
 use sanctum::{CHANNELS, VAULT};
 use tokio::sync::watch;
-use tokio::time::{Instant, sleep_until};
+use tokio::time::{Instant, sleep_until, timeout};
 
 use super::LOOK_AGAIN;
 use super::sends::Attached;
 use super::socket::Open;
+
+/// How long a platform has to take that its socket closes.
+const LEAVES_WITHIN: Duration = Duration::from_secs(1);
 
 /// The right of a channel to one of its tokens, as it was when a socket was
 /// asked for. A token that was entered again is another.
@@ -102,7 +105,7 @@ impl Held {
         loop {
             let Some(until) = self.known else {
                 if let Err(why) = self.right.stands().await {
-                    self.open.leaves().await;
+                    let _ = timeout(LEAVES_WITHIN, self.open.leaves()).await;
                     return Err(why);
                 }
                 self.known = Some(Instant::now() + LOOK_AGAIN);
