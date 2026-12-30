@@ -13,7 +13,7 @@
 # from the folder of the two files, which the hosting image has at
 # /usr/local/share/cyfr/locus, with these in the environment or in .env:
 #
-#   CYFR_LOCUS_IMAGE     the release's Locus image
+#   CYFR_LOCUS_IMAGE     ghcr.io/cyfrworks/cyfr-locus@<images.cyfr_locus from release.json>
 #   CYFRD_IMAGE          anything: nothing of that image is started here
 #   CYFR_LOCUS_DIR       what `cyfr-hostd serve --locus-dir` names, which makes it:
 #                        cyfr-hostd is started first
@@ -22,6 +22,14 @@
 #                        /dev/kvm and /dev/net/tun, where the machine runs a VM for
 #                        each person
 #   CYFR_NET             the network it is on, as 172.16.241
+#
+# Download release.json and release.json.sigstore.json from the chosen
+# release. With VERSION set to its tag, verify the manifest before reading
+# the digest from it:
+#
+#   cosign verify-blob --bundle release.json.sigstore.json \
+#     --certificate-identity "https://github.com/cyfrworks/cyfr/.github/workflows/release.yml@refs/tags/$VERSION" \
+#     --certificate-oidc-issuer https://token.actions.githubusercontent.com release.json
 #
 # `cyfr-hostd serve --locus` is then CYFR_NET.3. Every home of the machine is in
 # it, each by a credential of its own that cyfr-hostd writes and takes away, and

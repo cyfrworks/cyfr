@@ -6,11 +6,26 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-compose=(docker compose --env-file /dev/null
-  --file "$root/docker-compose.yml" --file "$root/enterprise/locus.compose.yml"
-  --profile locus)
+base=(docker compose --env-file /dev/null --file "$root/docker-compose.yml")
+compose=("${base[@]}" --file "$root/enterprise/locus.compose.yml" --profile locus)
 export CYFRD_IMAGE=unused CYFR_LOCUS_DIR="$root"
 unset CYFR_LOCUS_IMAGE
+
+expect_locus_image() {
+  python3 -I -c '
+import json
+import sys
+
+services = json.load(sys.stdin)["services"]
+for name in ("locus", "locus-guard"):
+    image = services[name]["image"]
+    if image != sys.argv[1]:
+        sys.exit(f"{name} has image {image}, expected {sys.argv[1]}")
+' "$1"
+}
+
+"${base[@]}" config --quiet
+"${base[@]}" --profile locus config --format json | expect_locus_image cyfr-locus-unset.invalid/cyfr-locus
 
 refuses_missing_image() {
   local output
@@ -23,13 +38,4 @@ refuses_missing_image
 CYFR_LOCUS_IMAGE= refuses_missing_image
 
 export CYFR_LOCUS_IMAGE=ghcr.io/cyfrworks/cyfr-locus@sha256:0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
-"${compose[@]}" config --format json | python3 -I -c '
-import json
-import os
-import sys
-
-services = json.load(sys.stdin)["services"]
-for name in ("locus", "locus-guard"):
-    if services[name]["image"] != os.environ["CYFR_LOCUS_IMAGE"]:
-        sys.exit(f"{name} did not use CYFR_LOCUS_IMAGE")
-'
+"${compose[@]}" config --format json | expect_locus_image "$CYFR_LOCUS_IMAGE"

@@ -120,7 +120,7 @@ services:
   # one way out of its space, by rules it installs before it is healthy.
   locus-guard:
     profiles: ["locus"]
-    image: ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
+    image: ${CYFR_LOCUS_IMAGE:-cyfr-locus-unset.invalid/cyfr-locus}
     # The roles' ports, in the network that they share.
     expose:
       - "4100"
@@ -179,7 +179,7 @@ services:
   # apps/locus.
   locus:
     profiles: ["locus"]
-    image: ${CYFR_LOCUS_IMAGE:-ghcr.io/cyfrworks/cyfr-locus:latest}
+    image: ${CYFR_LOCUS_IMAGE:-cyfr-locus-unset.invalid/cyfr-locus}
     init: true
     cap_drop:
       - ALL
