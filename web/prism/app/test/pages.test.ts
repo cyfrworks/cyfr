@@ -14,6 +14,7 @@ import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
+import { Drafts } from "../src/drafts.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
 import { Choices, type Ground, picker, when } from "../src/parts.ts";
@@ -1927,6 +1928,23 @@ test("a thread is said in, its cards read and answered where they were put, its 
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: ME }], [{ title: "New plans" }, { gone: true }]]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
+});
+
+test("files that were attached and not sent are attached still when their person comes back, and are sent with the words", async () => {
+  const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m9", seq: 9, thread: THREAD } } });
+  const desk = new Drafts(kernel.as).at(THREAD);
+  const open = () => threadView(on, { known() {}, changed() {}, update }, THREAD, true, desk);
+  const first = open();
+  const made = await shown(first);
+  kernel.picked = [{ name: "a.txt", media: "text/plain", size: 2, bytes: new Uint8Array(Buffer.from("hi")).buffer }];
+  made.button("Attach files").click();
+  await settle();
+  first.end?.();
+  const again = await shown(open());
+  assert.equal(again.classed("chosen")[0]?.textContent, "a.txt ×");
+  again.button("Send").click();
+  await settle();
+  assert.deepEqual([kernel.asked("message.send"), desk.held()], [[{ thread: THREAD, body: "", attachments: [{ name: "a.txt", media_type: "text/plain", base64: "aGk=" }] }], []]);
 });
 
 test("a name that comes late is said where the other was: in the lines drawn, the seats and the heading, and nothing typed is lost", async () => {

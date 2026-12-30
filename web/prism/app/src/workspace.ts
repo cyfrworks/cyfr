@@ -8,6 +8,7 @@ import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Home, Transport } from "./bridge.ts";
 import { type View, button, el } from "./dom.ts";
+import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
 import { type SymbolName, aquaFace, symbol } from "./icons.ts";
@@ -18,8 +19,8 @@ import { People } from "./people.ts";
 import type { Place } from "./places.ts";
 import { run } from "./runs.ts";
 import { settings } from "./settings.ts";
-import { Draft, why } from "./thread.ts";
-import { Threads } from "./threads.ts";
+import { why } from "./thread.ts";
+import { Threads, day } from "./threads.ts";
 
 const PAGES: [label: string, picture: SymbolName, place: Place][] = [
   ["Threads", "threads", { page: "thread" }],
@@ -47,9 +48,9 @@ export function workspace(transport: Transport): void {
   let threadShown: ThreadView | undefined;
   /** Which thread that is, once it has a name. */
   let threadHere: string | undefined;
-  let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
     home(home, { draft, page, restarted }) {
+      if (draft) drafts.restore(draft);
       const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
@@ -67,10 +68,6 @@ export function workspace(transport: Transport): void {
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       const was = PAGES.find(([, , place]) => place.page === page)?.[2];
       if (was) first = was;
-      if (draft !== undefined) {
-        if (threadShown) threadShown.restoreDraft(draft);
-        else keptDraft = draft;
-      }
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
@@ -79,7 +76,7 @@ export function workspace(transport: Transport): void {
     },
   });
   const appearance = new Appearance(kernel);
-  const drafts = new Draft(kernel);
+  const drafts = new Drafts(kernel);
   const trouble = el("p", { class: "trouble", role: "alert" });
   const main = el("main", { class: "page", tabindex: "-1" });
   const people = new People(kernel);
@@ -151,12 +148,17 @@ export function workspace(transport: Transport): void {
   }
 
   function thread(named: string | undefined, fresh?: true): ThreadView {
+    // Today's is written in before it is known which thread it is.
+    const at = named ?? dayOf(day());
     const made = threadView(
       ground,
       {
         ...threads.stands(named),
         ...(fresh && { fresh }),
-        known: () => void threads.read(),
+        known(thread) {
+          drafts.binds(at, thread);
+          void threads.read();
+        },
         stale: () => void threads.look(),
         async update(change) {
           if (!named) return;
@@ -165,18 +167,16 @@ export function workspace(transport: Transport): void {
         },
         changed({ gone }) {
           if (!gone || !named) return void threads.read();
+          // Nothing of it is kept from then on, whether or not a list ever said who sits there.
+          drafts.keeps((thread) => thread !== named);
           threads.left(named);
           leaves(named);
         },
       },
       named,
       live,
-      drafts,
+      drafts.at(at),
     );
-    if (keptDraft !== undefined) {
-      made.restoreDraft(keptDraft);
-      keptDraft = undefined;
-    }
     if (named === undefined) today = made;
     const tools = el(
       "nav",
@@ -195,6 +195,13 @@ export function workspace(transport: Transport): void {
 
   /** The home said how the threads stand: today's may be among them, and the one that is open. */
   function known(): void {
+    for (const of of drafts.days()) {
+      const thread = threads.daily(of);
+      if (thread) drafts.binds(dayOf(of), thread);
+      // No thread came of that day: what was written then is for the next.
+      else if (thread === null && of < day()) drafts.binds(dayOf(of), threads.today ?? dayOf(day()));
+    }
+    drafts.keeps((thread) => threads.sits(thread));
     const { today: thread } = threads;
     if (thread) today?.adopt(thread);
     if (threadHere !== undefined) threadShown?.stands(threads.stands(threadHere));

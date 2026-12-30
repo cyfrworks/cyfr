@@ -394,10 +394,10 @@ test("what the home takes out of what was picked while words are on their way is
   pick("b", true);
   await says(made, "About these two.");
   assert.deepEqual(kernel.asked("message.send"), [{ body: "About these two.", thread: THREAD, pointing: { revision: 3, nodes: ["b", "a"] } }]);
-  // Before the words are answered, one of the two is removed by somebody else: what goes with words is the other alone.
+  // What was picked went with those words, and is no part of the next. One of the two is removed by somebody else before they are answered.
   kernel.tells("canvas.changes", { batch: { revision: 4, by: approve.by, at: 1, nodes: [], gone: [{ node: "a", at: 4 }], assets: [] } });
   await settle();
-  assert.match(points.textContent, /1 Canvas item/);
+  assert.equal(points.hidden, true);
   // The answer comes: what was sent with those words goes with no later ones.
   waits[0]?.();
   for (let turn = 0; turn < 6; turn++) await settle();

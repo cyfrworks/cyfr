@@ -14,6 +14,8 @@ import { isShared, why } from "./thread.ts";
 import { type Choice, begun, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
 const DAY_MS = 86_400_000;
+/** The day it is, as the home counts them. */
+export const day = (): number => Math.floor(Date.now() / DAY_MS);
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
 export type Answers = "known" | "asked" | { unknown: string };
 /** How a thread stands, as its home last said. What was not said of it is left out. */
@@ -121,12 +123,15 @@ export class Threads {
   readonly #asks = new Set<string>();
   /** The person's own that are listed, and the shared ones they sit in. */
   #own: string[] = [];
-  #sits: string[] = [];
+  /** None before the home said which. */
+  #sits: string[] | undefined;
   /** The one that was read by itself last, and the last reading of the list that had begun by then: what that one says of it is older. */
   #found: { thread: string; at: number } | undefined;
   #answers: Answers = "known";
   #looking = 0;
   #next: string | undefined;
+  /** All of the person's own that are in use were listed. */
+  #isWhole = false;
   /** Whether those that were put away are listed, in place of those that are not. */
   #archived = false;
   readonly #put = button("Show those put away", () => {
@@ -160,8 +165,18 @@ export class Threads {
 
   /** Today's thread, once something was said in it. */
   get today(): string | undefined {
-    const day = Math.floor(Date.now() / DAY_MS);
-    return this.#listed().find((thread) => thread.kind === "daily" && thread.day === day)?.id;
+    return this.daily(day()) ?? undefined;
+  }
+
+  /** The thread of the day `of`: null where there is none, and nothing where that is not known. */
+  daily(of: number): string | null | undefined {
+    for (const [id, { listed }] of this.#said) if (listed?.kind === "daily" && listed.day === of) return id;
+    return this.#isWhole ? null : undefined;
+  }
+
+  /** Whether the person may still say something in `thread`, for all that is known. */
+  sits(thread: string): boolean {
+    return !isShared(thread) || !this.#sits || this.#sits.includes(thread);
   }
 
   #listed(): Thread[] {
@@ -224,6 +239,7 @@ export class Threads {
       for (const listed of threads.threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#said.set(listed.id, own(listed));
       this.#own = [...(on ? this.#own : []), ...threads.threads.map(({ id }) => id)];
       this.#next = threads.next;
+      if (!this.#archived) this.#isWhole = this.#next === undefined;
       // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
       if (this.#answers !== "known") void this.look();
     }, "Your own threads could not be read.", () => this.#readOwn(on));
@@ -298,7 +314,8 @@ export class Threads {
   /** The person sits in `thread` no more. */
   left(thread: string): void {
     this.#said.delete(thread);
-    this.#sits = this.#sits.filter((id) => id !== thread);
+    this.#sits = this.#sits?.filter((id) => id !== thread);
+    this.#changed();
     void this.read();
   }
 
@@ -335,7 +352,7 @@ export class Threads {
     const days = (thread: Thread) => (thread.day === undefined ? thread.title : new Date(thread.day * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" }));
     const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
     // The one that is open is listed though it is not among those that are, or not read yet.
-    const sits = this.#sits.filter((id) => id === this.#here || this.#said.get(id)?.archived === this.#archived);
+    const sits = (this.#sits ?? []).filter((id) => id === this.#here || this.#said.get(id)?.archived === this.#archived);
     if (isShared(this.#here) && !sits.includes(this.#here as string)) sits.push(this.#here as string);
     const group = (title: string, buttons: HTMLElement[]) => buttons.length > 0 && el("section", { class: "thread-group" }, el("h2", {}, title), ...buttons);
     const of = (kind: Thread["kind"]) => own.filter((thread) => thread.kind === kind);
@@ -387,13 +404,16 @@ export class Threads {
           const people = several.read();
           const { created } = await kernel.call("shared_thread.create", { title: called, ...(people.length > 0 && { people }) });
           this.#said.set(created.thread, { kind: "group", ...named(called), others: people, seated: 1 + people.length, archived: false, aqua_listens: false });
-          this.#sits.push(created.thread);
-          return open(created.thread, true);
+          this.#sits?.push(created.thread);
+          open(created.thread, true);
+          // What was being read is of before there was this one.
+          return void this.read();
         }
         if (whom !== undefined && kind.value === "pair") {
           const { paired } = await kernel.call("shared_thread.pair", { person: whom });
           // One the two have already keeps what they titled it, and whether it is put away: the list says that.
           this.#said.set(paired.thread, { ...this.#said.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
+          if (!this.#sits?.includes(paired.thread)) this.#sits?.push(paired.thread);
           open(paired.thread);
           return void this.read();
         }
