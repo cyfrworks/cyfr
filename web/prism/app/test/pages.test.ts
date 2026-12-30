@@ -373,7 +373,7 @@ test("a file put here never takes the place of one that is there unless its pers
   kernel.picked = [picked("notes.md", "new"), picked("late.txt", "late"), picked("big.bin", big), picked("free.txt", "free")];
   await press("Put files here");
   assert.deepEqual(waits(), [
-    ["notes.md", "There is one here already, 3 bytes. It was not replaced."],
+    ["notes.md", "There is one here already, 3 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."],
     ["late.txt", "It was not put here. Your CYFR is out of reach."],
     ["big.bin", "Only a part of it was put here. Your CYFR is out of reach."],
   ]);
@@ -384,7 +384,7 @@ test("a file put here never takes the place of one that is there unless its pers
   // What was there changed again since it was asked: that is asked too.
   held["data/notes.md"] = { revision: 5, text: "newer" };
   await press("Replace it");
-  assert.deepEqual([held["data/notes.md"].text, waits().at(-1)], ["newer", ["notes.md", "There is one here already, 5 bytes. It was not replaced."]]);
+  assert.deepEqual([held["data/notes.md"].text, waits().at(-1)], ["newer", ["notes.md", "There is one here already, 5 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."]]);
   await press("Replace it");
   away = false;
   await press("Try again");
