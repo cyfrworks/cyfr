@@ -615,17 +615,22 @@ async fn a_server_is_connected_by_a_signature_and_asked_what_it_offers() {
     );
 }
 
+/// What a server is called, what it may offer and what it is are judged as
+/// they are said, and nobody signs for one that is not connected.
 #[tokio::test]
 async fn a_server_that_is_not_defined_as_one_may_be_is_not_connected() {
     let home = Home::open();
+    let who = person(home.me);
+    let program = json!({ "server": "github", "at": { "program": "none" } });
     let named = |server: &str| json!({ "server": server, "at": home.at(URL) });
     let offers = |tools: Value| json!({ "server": "github", "at": home.at(URL), "tools": tools });
     for (args, expected) in [
         (named("GitHub"), "server_name_invalid"),
         (named("a:b"), "server_name_invalid"),
         (offers(json!(["*.list"])), "server_tools_invalid"),
+        (program, "tool_server_program_not_found"),
     ] {
-        let refused = home.connects(args.clone()).await;
+        let refused = home.create(&who, raw(None, &args)).await;
         assert_eq!(reason(refused), expected, "{args}");
     }
     let listed = home.list(home.me, json!({})).await.unwrap();
@@ -730,25 +735,20 @@ async fn a_server_with_a_credential_that_does_not_fit_is_refused_before_anybody_
     assert!(asked.unwrap_err().card().is_some());
 }
 
+/// Whoever has one of a name, or as many as they may, is told so before they
+/// sign for another.
 #[tokio::test]
 async fn a_name_is_one_server_s_and_a_person_has_so_many() {
     let home = Home::open();
+    let who = person(home.me);
     let named = |name: String| json!({ "server": name, "at": home.at(URL) });
     for n in 0..64 {
         home.connects(named(format!("s{n}"))).await.unwrap();
     }
-    assert_eq!(
-        why(home.connects(named("s1".to_owned())).await).0,
-        Class::Conflict
-    );
-    assert_eq!(
-        reason(home.connects(named("s1".to_owned())).await),
-        "server_exists"
-    );
-    assert_eq!(
-        reason(home.connects(named("s64".to_owned())).await),
-        "server_limit"
-    );
+    for (name, expected) in [("s1", "server_exists"), ("s64", "server_limit")] {
+        let refused = home.create(&who, raw(None, &named(name.to_owned()))).await;
+        assert_eq!(why(refused), (Class::Conflict, expected.to_owned()));
+    }
     let gone = home.delete(home.me, "s1").await.unwrap();
     assert_eq!(gone, json!({ "deleted": { "server": "s1" } }));
     assert_eq!(reason(home.delete(home.me, "s1").await), "server_not_found");
@@ -1489,13 +1489,6 @@ async fn a_server_nothing_can_be_sent_to_is_failing_and_says_why() {
         (&json!("failing"), &json!("unreachable"))
     );
     assert_eq!(home.hosts.outside().sent().len(), 1);
-    // A program they do not have is none of theirs to connect.
-    let mine = json!({ "server": "mine", "at": { "program": "tools" } });
-    let no = home.connects(mine).await.unwrap_err();
-    assert_eq!(
-        no.refusal().reason.as_str(),
-        "tool_server_program_not_found"
-    );
 }
 
 /// With the Gate a home has: what its person is shown is what the credential

@@ -9,7 +9,6 @@ use std::net::IpAddr;
 use arca::AthanorRead;
 use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
-use prima::placement::Placement;
 use prima::task::BoxFuture;
 use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq, StandingId};
 use sanctum::cards::{Defining, Definition};
@@ -268,11 +267,11 @@ impl Definitions for DefinitionTable {
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        fits: &dyn Fn(EntryId, &str, &Placement) -> Result<(), Refusal>,
+        fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
         let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;
         let shown = match shown {
-            None => Programs::shows(rows, operation, args, lost)?,
+            None => Programs::shows(rows, operation, args, lost, fits)?,
             of_a_server => of_a_server,
         };
         Ok(shown.unwrap_or_default())

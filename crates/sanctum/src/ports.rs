@@ -11,7 +11,6 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use prima::chat::{Need, Platform};
 use prima::digest::Digest;
-use prima::placement::Placement;
 use prima::task::{BoxFuture, Tasks};
 use prima::{
     Catalog, Class, EntryId, EntryRef, OpName, Reason, Refusal, ScopeSet, Seq, SharedThreadId,
@@ -197,20 +196,18 @@ pub trait Definitions: Send + Sync {
     /// What a confirmation of `operation` with `args` shows before its other
     /// arguments: what the change adds, then what is said by leaving an
     /// argument out, and how each part it changes stands in `rows`. Beside it
-    /// is every credential the change gives. `lost` says
-    /// which credentials a thing was signed for with and is not given any more,
-    /// and `fits` whether a tool server at an address may be given one that it
-    /// reads in this place of a request.
-    /// Nothing for an operation that is another's. A change that cannot
-    /// be made of the thing as it stands is refused, and nobody is asked to
-    /// sign for it.
+    /// is every credential the change gives. `lost` says which credentials a
+    /// thing was signed for with and is not given any more, and `fits` fails
+    /// unless one can be given those it names. Nothing for an operation that is
+    /// another's. A change that cannot be made as things stand is refused, by
+    /// the rules that it is made by, and nobody is asked to sign for it.
     fn shows(
         &self,
         rows: &AthanorRead<'_, '_>,
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-        fits: &dyn Fn(EntryId, &str, &Placement) -> Result<(), Refusal>,
+        fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal>;
 
     /// What the schedule, the webhook or the feed `standing` is called in

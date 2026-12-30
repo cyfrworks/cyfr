@@ -311,16 +311,17 @@ pub(crate) fn declared(
 /// part that is another than it was, what it was stands beside it. `lost` says
 /// whether the server is not given its credential any more: one that its person
 /// took back is given again by a change that names it. It is the server they
-/// looked at, and `update` changes no other. One at an address that `egress`
-/// lets nothing go to is refused, and one with a credential that does not
-/// `fits` it, and nobody is asked to sign for either.
+/// looked at, and `update` changes no other. What would be refused once they
+/// had signed is refused here, by the same rules: how it is said, an address
+/// that `egress` lets nothing go to, and a credential that it cannot be given,
+/// as `fits` says.
 pub(crate) fn shows(
     egress: &EgressPolicy,
     rows: &impl ScopedRead,
     operation: &OpName,
     args: &str,
     lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
-    fits: &dyn Fn(EntryId, &str, &Placement) -> Result<(), Refusal>,
+    fits: &dyn Fn(&cards::Definition) -> Result<(), Refusal>,
 ) -> Result<Option<Defining>, Refusal> {
     let named = Listed {
         name: "tools",
@@ -340,20 +341,23 @@ pub(crate) fn shows(
         first,
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
-    let goes = |at: &At| match at {
-        At::Program(_) => Ok(()),
-        At::Url(Address { url, attached }) => {
+    let may_be = |name: &str, at: &At, patterns: Option<&Vec<String>>| {
+        is_said_as_one(name, patterns)?;
+        is_a_program(rows, at)?;
+        if let At::Url(Address { url, attached }) = at {
             is_reached(egress, url)?;
-            match attached {
-                Some(it) => fits(it.entry, url, &placed(it)?),
-                None => Ok(()),
-            }
+            attached.as_ref().map(placed).transpose()?;
+        }
+        match rows::as_signed(name, at, patterns)? {
+            Some(server) => fits(&cards::Definition::ToolServer(server)),
+            None => Ok(()),
         }
     };
     let every = || text("tools", "Tools", "Every tool it offers");
     if *operation == ToolserverCreate::NAME {
         let args: ToolserverCreateArgs = said(args)?;
-        goes(&args.at)?;
+        may_be(&args.server, &args.at, args.tools.as_ref())?;
+        is_one_more(rows, &args.server)?;
         let mut shown = match &args.tools {
             None => vec![every()],
             Some(patterns) => tools(patterns, &|_| true),
@@ -365,7 +369,7 @@ pub(crate) fn shows(
         return Ok(None);
     }
     let args: ToolserverUpdateArgs = said(args)?;
-    goes(&args.at)?;
+    may_be(&args.server, &args.at, args.tools.as_ref())?;
     let was = rows::server(rows, &args.server)?.ok_or(NO_SERVER)?;
     if was.revision != args.seen {
         return Err(CHANGED_SINCE);
@@ -404,6 +408,29 @@ pub(crate) fn shows(
         shown.push(text("sent", "Credential", "None"));
     }
     Ok(Some(gives(&args.at, shown)))
+}
+
+/// Refuses a server that cannot be called `name`, or have its tools named as
+/// `patterns` do.
+fn is_said_as_one(name: &str, patterns: Option<&Vec<String>>) -> Result<(), Refusal> {
+    if !tools::is_server_name(name) {
+        return Err(NAME_INVALID);
+    }
+    let mut patterns = patterns.into_iter().flatten();
+    let named = patterns.all(|it| tools::is_pattern(it));
+    named.then_some(()).ok_or(PATTERN_INVALID)
+}
+
+/// Refuses one more server where there is one called `name`, or as many as
+/// there may be.
+fn is_one_more(rows: &impl ScopedRead, name: &str) -> Result<(), Refusal> {
+    if rows::server(rows, name)?.is_some() {
+        return Err(NAME_TAKEN);
+    }
+    if rows::servers(rows)?.len() >= MAX_SERVERS {
+        return Err(TOO_MANY);
+    }
+    Ok(())
 }
 
 /// Refuses `address` where nothing is ever sent to a server there, as far as
@@ -503,12 +530,7 @@ impl ToolServers<'_> {
             let servers = opus.tool_servers();
             let rows = tx.athanor(&owner);
             is_a_program(&rows, &definition.at)?;
-            if rows::server(&rows, &definition.name)?.is_some() {
-                return Err(NAME_TAKEN);
-            }
-            if rows::servers(&rows)?.len() >= MAX_SERVERS {
-                return Err(TOO_MANY);
-            }
+            is_one_more(&rows, &definition.name)?;
             let revision = revisions::next(&rows)?;
             rows::add(&rows, &definition, revision, ask)?;
             servers.gives(tx, &op, (&owner, signed), &definition)?;
@@ -763,13 +785,7 @@ impl ToolServers<'_> {
         patterns: Option<&Vec<String>>,
         call_key: Option<String>,
     ) -> Result<Definition, Refusal> {
-        if !tools::is_server_name(name) {
-            return Err(NAME_INVALID);
-        }
-        let named = |patterns: &&Vec<String>| patterns.iter().all(|it| tools::is_pattern(it));
-        if !patterns.iter().all(named) {
-            return Err(PATTERN_INVALID);
-        }
+        is_said_as_one(name, patterns)?;
         let at = match at {
             At::Program(program) => At::Program(program.clone()),
             At::Url(address) => {

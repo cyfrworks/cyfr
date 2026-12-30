@@ -123,8 +123,7 @@ impl Asking for Allow {
         &self,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
-        _entry: EntryId,
-        _reads: (&str, &Placement),
+        _definition: &Definition,
     ) -> Result<(), Refusal> {
         Ok(())
     }
@@ -323,8 +322,7 @@ impl Asking for Refuse {
         &self,
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
-        _entry: EntryId,
-        _reads: (&str, &Placement),
+        _definition: &Definition,
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
     }

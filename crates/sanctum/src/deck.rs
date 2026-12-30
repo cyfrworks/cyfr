@@ -1276,9 +1276,7 @@ pub(crate) fn defining<'x>(
     let (own, rows) = (core.enter(tx, basis)?, core.rows(tx));
     let athanor = own.athanor();
     let lost = |definition: &Definition| core.judge.lost(core, &rows, athanor, definition);
-    let fits = |entry, url: &str, placement: &Placement| {
-        core.judge.fits(&rows, athanor, entry, (url, placement))
-    };
+    let fits = |definition: &Definition| core.judge.fits(&rows, athanor, definition);
     let owned = tx.read_athanor(&own);
     let shown = core
         .definitions
@@ -2967,7 +2965,7 @@ pub(crate) const NOT_CONFIRMED: Refusal = Refusal::new(
 
 /// Something a definition is given: the line its answer is to, the
 /// credential, and what it is given it for, as its person reads it.
-struct Given {
+pub(crate) struct Given {
     line: String,
     entry: EntryRow,
     about: String,
@@ -2984,20 +2982,62 @@ fn own_entry(
     Ok(row.filter(|row| row.athanor == athanor && may(row)))
 }
 
-/// The credential `entry` of `athanor`'s own, if a tool server at `url` that
-/// reads it in `placement` may be given it: it may be used now, and be sent
-/// there. Which of these it is not is not said.
-pub(crate) fn for_a_server(
+/// What `definition` is given of `athanor`'s vault, or why it is not. Each
+/// credential is their own, may be used now, and is of use to it: a tool
+/// server's and a provider's may be sent there, in the place of a request it is
+/// read in, and code may be shown one of an environment. Of one that cannot be
+/// used so, nobody is told which of these it is not. Two providers behind one
+/// address share its one key.
+pub(crate) fn given_to(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
-    entry: EntryId,
-    (url, placement): (&str, &Placement),
-) -> Result<EntryRow, Refusal> {
-    // What is asked of a server is posted to it.
-    let may = |entry: &EntryRow| attaches(entry, url, Method::Post);
-    let entry = own_entry(rows, athanor, entry, may)?.ok_or(NOT_FOR_SERVER)?;
-    placed(&entry, placement)?;
-    Ok(entry)
+    definition: &Definition,
+) -> Result<Vec<Given>, Refusal> {
+    let host = |url: &str| {
+        let target = grants::target(url, Method::Post);
+        target.map_or_else(String::new, |target| target.host.to_owned())
+    };
+    let mut given: Vec<Given> = Vec::new();
+    match definition {
+        Definition::ToolServer(it) => {
+            // What is asked of a server is posted to it.
+            let may = |entry: &EntryRow| attaches(entry, &it.url, Method::Post);
+            let entry = own_entry(rows, athanor, it.entry, may)?.ok_or(NOT_FOR_SERVER)?;
+            placed(&entry, &it.placement)?;
+            given.push(Given {
+                line: attached_line(it.entry, &it.url),
+                about: format!("Use {} at {}", entry.name, host(&it.url)),
+                entry,
+            });
+        }
+        Definition::Program(it) => {
+            for EntryField { entry, field } in &it.environment {
+                if !is_shown(field, MAX_NAME_CHARS) {
+                    return Err(UNSHOWN);
+                }
+                let entry = own_entry(rows, athanor, *entry, read)?.ok_or(NO_CREDENTIAL)?;
+                given.push(Given {
+                    line: secret_line(entry.id, field, &[]),
+                    about: format!("Show {field} of {}", entry.name),
+                    entry,
+                });
+            }
+            for key in &it.keys {
+                let may = |entry: &EntryRow| reaches(entry, &key.url);
+                let entry = own_entry(rows, athanor, key.entry, may)?.ok_or(NO_CREDENTIAL)?;
+                placed(&entry, &key.placement)?;
+                let line = attached_line(key.entry, &key.url);
+                if given.iter().all(|it| it.line != line) {
+                    given.push(Given {
+                        line,
+                        about: format!("Use {} at {}", entry.name, host(&key.url)),
+                        entry,
+                    });
+                }
+            }
+        }
+    }
+    Ok(given)
 }
 
 /// The line the credential `entry` of a definition is attached under: at the
@@ -3210,55 +3250,18 @@ pub(crate) fn define(
     if signed_for != Some(family) || signed.resource.as_deref() != Some(name) {
         return Err(NOT_SIGNED);
     }
-    let mut given = Vec::new();
-    match definition {
-        Definition::ToolServer(it) => {
-            if !shown_together(signed, decl, &it.url, &it.entry.to_string()) {
-                return Err(NOT_SIGNED);
-            }
-            let entry = for_a_server(&rows, athanor, it.entry, (&it.url, &it.placement))?;
-            let host = grants::target(&it.url, Method::Post).map_or("", |target| target.host);
-            given.push(Given {
-                line: attached_line(it.entry, &it.url),
-                about: format!("Use {} at {host}", entry.name),
-                entry,
-            });
-        }
+    let given = given_to(&rows, athanor, definition)?;
+    let is_as_shown = match definition {
+        Definition::ToolServer(it) => shown_together(signed, decl, &it.url, &it.entry.to_string()),
         Definition::Program(it) => {
-            for EntryField { entry, field } in &it.environment {
-                if !is_shown(field, MAX_NAME_CHARS) {
-                    return Err(UNSHOWN);
-                }
-                let entry = own_entry(&rows, athanor, *entry, read)?.ok_or(NO_CREDENTIAL)?;
-                if !shown_as_one(signed, &entry, field) {
-                    return Err(NOT_SIGNED);
-                }
-                given.push(Given {
-                    line: secret_line(entry.id, field, &[]),
-                    about: format!("Show {field} of {}", entry.name),
-                    entry,
-                });
-            }
-            for key in &it.keys {
-                let may = |entry: &EntryRow| reaches(entry, &key.url);
-                let entry = own_entry(&rows, athanor, key.entry, may)?.ok_or(NO_CREDENTIAL)?;
-                placed(&entry, &key.placement)?;
-                if !shown_at(signed, key) {
-                    return Err(NOT_SIGNED);
-                }
-                let line = attached_line(key.entry, &key.url);
-                // Two providers behind one address share its one key.
-                if given.iter().any(|it: &Given| it.line == line) {
-                    continue;
-                }
-                let host = grants::target(&key.url, Method::Post).map_or("", |it| it.host);
-                given.push(Given {
-                    line,
-                    about: format!("Use {} at {host}", entry.name),
-                    entry,
-                });
-            }
+            // What its environment holds is given first, in its order.
+            let mut shown = it.environment.iter().zip(&given);
+            shown.all(|(it, given)| shown_as_one(signed, &given.entry, &it.field))
+                && it.keys.iter().all(|key| shown_at(signed, key))
         }
+    };
+    if !is_as_shown {
+        return Err(NOT_SIGNED);
     }
     let (word, caller) = (defined.word(), defined.caller(digest));
     rows.drop_answers_of(athanor, &word)?;

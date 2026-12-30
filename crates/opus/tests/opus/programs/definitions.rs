@@ -9,7 +9,7 @@ use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
-use sanctum::testing::{answers_kept, enters_anew, revokes, store};
+use sanctum::testing::{answers_kept, enters_anew, neighbour, revokes, store};
 
 use super::*;
 use crate::support::Folder;
@@ -352,7 +352,30 @@ pub(super) fn destination() -> Destination {
     }
 }
 
+/// The key `number` of somebody's vault, which code may read.
+fn readable(number: u8) -> VaultEntry {
+    VaultEntry {
+        entry: EntryId::mint(1, [number; 10]),
+        revision: 1,
+        name: format!("Key {number}"),
+        destination: destination(),
+        placement: Some(Placement::declared("x-api-key: {}")),
+        disclosable: true,
+        live: true,
+        entered: 1,
+        expires_at: None,
+    }
+}
+
 impl Home {
+    /// Has its person keep the key `number`, and answers it.
+    async fn keeps_a_key(&self, number: u8) -> EntryId {
+        let kept = readable(number);
+        let entry = kept.entry;
+        store(&self.sanctum, self.me, CredentialKind::ApiKey, kept).await;
+        entry
+    }
+
     /// Signs for `call`, which is refused until it was, and has it made.
     pub(super) async fn signs_for(&self, args: &Value, seen: bool) -> Value {
         let asks = async |raw: RawCall| {
@@ -461,7 +484,7 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
     home.signs_for(&named, false).await;
 
     let was = home.inspects("shell").await.unwrap()["program"].clone();
-    let entry = EntryId::mint(1, [1; 10]);
+    let entry = home.keeps_a_key(1).await;
     let key = format!(r#"{{"is":{{"credential":{{"entry":"{entry}"}}}},"name":"KEY"}}"#);
     let given = json!([
         named["environment"][0],
@@ -576,6 +599,7 @@ async fn a_card_says_what_stood_behind_a_name_and_what_is_given_again() {
         };
         store(&home.sanctum, home.me, kind, entry).await;
     }
+    home.keeps_a_key(3).await;
     let holds = |name: &str, entry: EntryId| json!({ "name": name, "is": { "credential": { "entry": entry, "field": "a; b" } } });
     let zone = |of: &str| json!({ "name": "TZ", "is": { "text": of } });
     let key =
@@ -687,6 +711,99 @@ async fn nobody_signs_for_a_program_that_cannot_be_run() {
     );
 }
 
+/// What a program cannot be given is said as it is named, added or changed,
+/// and nobody signs for it first: in its environment one that code may read,
+/// and for a provider one that is sent there as that reads it.
+#[tokio::test]
+async fn a_program_with_a_credential_that_does_not_fit_is_refused_before_anybody_signs() {
+    let home = Home::live().await;
+    let other = neighbour(&home.sanctum, 1).await;
+    let ended = VaultEntry {
+        live: false,
+        ..readable(2)
+    };
+    let unread = VaultEntry {
+        disclosable: false,
+        ..readable(3)
+    };
+    let elsewhere = VaultEntry {
+        placement: Some(Placement::declared("authorization: Bearer {}")),
+        ..readable(6)
+    };
+    let key = CredentialKind::ApiKey;
+    for (whose, kind, kept) in [
+        (home.me, key, readable(1)),
+        (home.me, key, ended),
+        (home.me, key, unread),
+        (other, key, readable(4)),
+        (home.me, CredentialKind::Chat, readable(5)),
+        (home.me, key, elsewhere),
+    ] {
+        store(&home.sanctum, whose, kind, kept).await;
+    }
+    let shows = |number: u8| {
+        let shown = json!({ "entry": EntryId::mint(1, [number; 10]) });
+        json!({ "environment": [{ "name": "TOKEN", "is": { "credential": shown } }] })
+    };
+    let asks = |number: u8, url: &str| {
+        let entry = EntryId::mint(1, [number; 10]);
+        json!({ "keys": [{ "provider": "anthropic", "url": url, "entry": entry }] })
+    };
+    let there = "https://api.example";
+    let with = |given: &Value| {
+        let mut args = json!({ "program": "claude", "command": "cyfr-claude-code claude",
+            "folder": { "scratch": {} } });
+        let given = given.as_object().unwrap().clone();
+        args.as_object_mut().unwrap().extend(given);
+        args
+    };
+    let adds = |name: &str, given: &Value| {
+        let mut args = with(given);
+        (args["program"], args["way"]) = (name.into(), "brain".into());
+        args
+    };
+    home.signs_for(&adds("claude", &json!({})), false).await;
+    // Number 9 is nobody's.
+    let hidden = [2, 3, 4, 5, 9].map(|number| (shows(number), "no_credential_fits"));
+    let unsent = [2, 4, 5, 9].map(|number| (asks(number, there), "no_credential_fits"));
+    let elsewhere = [
+        (asks(1, "https://else.example"), "no_credential_fits"),
+        (asks(6, there), "credential_placed_elsewhere"),
+    ];
+    for (given, expected) in hidden.into_iter().chain(unsent).chain(elsewhere) {
+        let no = home.creates(&adds("other", &given)).await.unwrap_err();
+        assert_eq!(refused(&no).1, expected, "{given}");
+        let mut changed = with(&given);
+        changed["seen"] = 1.into();
+        let no = home.update(raw(&changed)).await.unwrap_err();
+        assert_eq!(refused(&no).1, expected, "{given}");
+    }
+    // What fits is asked about.
+    for given in [shows(1), shows(6), asks(1, there), asks(3, there)] {
+        let asked = home.creates(&adds("other", &given)).await.unwrap_err();
+        assert!(asked.card().is_some(), "{given}");
+    }
+}
+
+/// A name that is taken and a program too many are said before anybody signs.
+#[tokio::test]
+async fn nobody_signs_for_a_program_there_is_no_place_for() {
+    let home = Home::live().await;
+    let named = |at: usize| {
+        let mut args = shell();
+        args["program"] = format!("p{at}").into();
+        args
+    };
+    home.signs_for(&named(0), false).await;
+    let no = home.creates(&named(0)).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_exists"));
+    for at in 1..32 {
+        home.signs_for(&named(at), false).await;
+    }
+    let no = home.creates(&named(32)).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_limit"));
+}
+
 /// However much a program is given and may reach, and might before, its card
 /// has room for what is new and wider beside it.
 #[tokio::test]
@@ -713,6 +830,9 @@ async fn the_longest_change_of_a_program_is_shown_whole() {
     made["environment"] = json!(texts("s"));
     made["hosts"] = json!(hosts("a"));
     home.signs_for(&made, false).await;
+    for number in 10..17 {
+        home.keeps_a_key(number).await;
+    }
     let shown = (10..17).map(|n: u8| {
         let shown = json!({ "entry": EntryId::mint(1, [n; 10]), "field": "f".repeat(64) });
         json!({ "name": format!("N{n}{}", "N".repeat(61)), "is": { "credential": shown } })
@@ -845,18 +965,14 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
     assert_eq!(answers_kept(&home.sanctum, home.me).await, 1);
     home.opens("github").await.unwrap();
 
-    // The credential ended: the program is not run without it.
-    revokes(&home.sanctum, key).await;
+    // The credential ended, once its person had signed for a change: the
+    // program is not run without it.
     changed["seen"] = 2.into();
-    let card = home
-        .update(raw(&changed))
-        .await
-        .unwrap_err()
-        .card()
-        .unwrap();
-    signs(&home.sanctum, &home.who, card).await;
+    let before = asks(raw(&changed)).await;
+    signs(&home.sanctum, &home.who, before).await;
+    revokes(&home.sanctum, key).await;
     let signed = RawCall {
-        confirmation: Some(card),
+        confirmation: Some(before),
         ..raw(&changed)
     };
     let no = home.update(signed).await.unwrap_err();

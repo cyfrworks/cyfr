@@ -1342,15 +1342,13 @@ pub(crate) trait Asking: Send + Sync {
         definition: &Definition,
     ) -> Result<(), Refusal>;
 
-    /// Fails unless a tool server may be given the credential `entry`: one at
-    /// this address, which reads it in this place of a request
-    /// (`Cards::define`).
+    /// Fails unless a tool server or a program may be given every credential
+    /// that it names (`Cards::define`).
     fn fits(
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
-        reads: (&str, &Placement),
+        definition: &Definition,
     ) -> Result<(), Refusal>;
 
     /// The credentials a tool server or a program was signed for with and is
@@ -1521,10 +1519,9 @@ impl Asking for Live {
         &self,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        entry: EntryId,
-        reads: (&str, &Placement),
+        definition: &Definition,
     ) -> Result<(), Refusal> {
-        deck::for_a_server(rows, athanor, entry, reads).map(drop)
+        deck::given_to(rows, athanor, definition).map(drop)
     }
 
     fn lost(

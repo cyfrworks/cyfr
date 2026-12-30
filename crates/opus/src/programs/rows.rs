@@ -131,32 +131,42 @@ impl Record for Program {
     }
 }
 
+/// The program `name` as its person signed for it, for one that is given a
+/// credential: in its environment, or on what it asks a provider. `server` is
+/// what it is known by at the service.
+pub(super) fn as_signed(
+    (name, server): (&str, &str),
+    way: Option<Way>,
+    definition: &Definition,
+) -> Result<Option<cards::Program>, StoreError> {
+    let shown = definition.shown().map(|(entry, field)| {
+        let field = field.to_owned();
+        cards::EntryField { entry, field }
+    });
+    let environment: Vec<_> = shown.collect();
+    let keys = definition.keys.iter().map(|key| cards::ProgramKey {
+        entry: key.entry,
+        url: key.url.clone(),
+        placement: key.provider.placed(),
+    });
+    let keys: Vec<_> = keys.collect();
+    if environment.is_empty() && keys.is_empty() {
+        return Ok(None);
+    }
+    let digest = definition.digest(way);
+    Ok(Some(cards::Program {
+        name: name.to_owned(),
+        server: server.to_owned(),
+        definition: digest.map_err(|_| StoreError::Internal)?,
+        environment,
+        keys,
+    }))
+}
+
 impl Program {
-    /// It as its person signed for it, for one that is given a credential: in
-    /// its environment, or on what it asks a provider.
+    /// The same of this one.
     pub(crate) fn as_signed(&self) -> Result<Option<cards::Program>, StoreError> {
-        let shown = self.definition.shown().map(|(entry, field)| {
-            let field = field.to_owned();
-            cards::EntryField { entry, field }
-        });
-        let environment: Vec<_> = shown.collect();
-        let keys = self.definition.keys.iter().map(|key| cards::ProgramKey {
-            entry: key.entry,
-            url: key.url.clone(),
-            placement: key.provider.placed(),
-        });
-        let keys: Vec<_> = keys.collect();
-        if environment.is_empty() && keys.is_empty() {
-            return Ok(None);
-        }
-        let digest = self.definition.digest(self.way);
-        Ok(Some(cards::Program {
-            name: self.name.clone(),
-            server: self.server.clone(),
-            definition: digest.map_err(|_| StoreError::Internal)?,
-            environment,
-            keys,
-        }))
+        as_signed((&self.name, &self.server), self.way, &self.definition)
     }
 }
 
