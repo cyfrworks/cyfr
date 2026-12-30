@@ -13,7 +13,7 @@ package locusroles
 // member the role does not have is null there and a nil pointer here.
 type Role struct {
 	// Name is the role's name, and Homes the folder its homes have their files
-	// in, where it starts: it has no key of its own.
+	// in, without which it does not start.
 	Name  string `json:"name"`
 	Homes string `json:"homes"`
 	// User and UID are the account its process runs as, its gid the same.

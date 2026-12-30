@@ -5,7 +5,7 @@
 
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el, sure } from "./dom.ts";
-import type { Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer } from "./gen/program.ts";
+import type { Environment, Keys, Made, ProgramCreateArgs, ProgramInspectAnswer, RefusalReason } from "./gen/program.ts";
 import type { Entry, Listed } from "./gen/vault.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, turns, when } from "./parts.ts";
 import { reading } from "./reading.ts";
@@ -139,6 +139,19 @@ export async function programChoices({ kernel }: Ground, way: "mcp" | "brain"): 
   return programs.programs.filter((one) => one.way === way).map(({ program }) => [program, program]);
 }
 
+/** Why a program did not reach a host it asked for by name, and what to do about it. */
+const REFUSED: Record<RefusalReason, string> = {
+  not_named: "It is none of the hosts it may reach.",
+  no_ipv4: "It may reach this host, but the host had no IPv4 address when the program started, and a program reaches nothing else. Use another host that has one, or start the program again once this one does.",
+};
+/** How long after its last answer a terminal that is looked at asks again what its program was refused: a program need not write anything of it. */
+const EVERY = 4000;
+/** Whether `element` is on the screen of whoever looks at this page. */
+const isSeen = (element: HTMLElement): boolean => {
+  const { y, height } = element.getBoundingClientRect();
+  return element.isConnected && document.visibilityState !== "hidden" && y + height >= 0 && y <= innerHeight;
+};
+
 /** The programs a person added, and the terminal of each. */
 export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement {
   const { kernel } = ground;
@@ -165,6 +178,56 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       : "unshown" in answer ? [el("p", {}, `It wrote errors, ${when(answer.unshown.at)}, that could not be looked through for what your vault gives it. They are shown to nobody.`)]
       : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
     terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
+  }
+  /** The programs that may reach every public host, each at the revision it may: as it is there it is refused none. */
+  const everywhere = new Map<string, number>();
+  /**
+   * Which hosts `program` asked for by name and did not reach, the last first, read as `read` is called, which resolves
+   * to whether they were. Those are of the program as it is now: where what is looked at is `of` another revision, there
+   * are none to show. `none` is what it says where there are none. Where they could not be read it says
+   * what it said, and why only to whoever asks with `says`.
+   */
+  function refusals(program: string, { of, none }: { of?: number; none?: string }): { element: HTMLElement; read(says?: (sentence: string) => void): Promise<boolean> } {
+    const element = el("div", { class: "refused", hidden: "" });
+    const reads = turns();
+    let shown = "";
+    return {
+      element,
+      async read(says) {
+        const isLast = reads();
+        const asked = () => kernel.call("program.refusals", { program });
+        const answer = await (says ? page.does(asked, undefined, (sentence) => void (isLast() && says(sentence))) : asked().catch(() => undefined));
+        if (!answer || !isLast()) return false;
+        const { revision } = answer.refusals;
+        const refusals = of !== undefined && of !== revision ? [] : answer.refusals.refusals;
+        const now = JSON.stringify([revision, refusals]);
+        // What is there already stays, with whatever is pointed at in it.
+        if (now === shown) return true;
+        shown = now;
+        element.hidden = refusals.length === 0 && none === undefined;
+        element.replaceChildren(
+          el("h4", {}, "Hosts it did not reach"),
+          ...(refusals.length === 0 ? [el("p", { class: "quiet" }, none)] : [el("div", { class: "rows" }, ...refusals.flatMap(({ host, reason, at }) => {
+            /** Why it is in no form, beside it. */
+            const why = el("p", { class: "row-trouble", role: "alert" });
+            const lets = async () => void (why.textContent = (await change(program, { host, of: revision })) ?? "");
+            return [row(el("code", {}, host), `${when(at)} · ${REFUSED[reason]}`, reason === "not_named" && button("Let it reach this", lets, { "aria-label": `Let ${program} reach ${host}` })), why];
+          }))]),
+        );
+        return true;
+      },
+    };
+  }
+  /** Whose are on the page, to be read once more after it was changed. */
+  let told: { program: string; read(): unknown } | undefined;
+  /** The same of a program that is at no terminal, in the place of what is shown. */
+  async function missed(program: string): Promise<void> {
+    const isMine = turn();
+    const { element, read } = refusals(program, { none: "None that is still known. They are known until it is changed, or this CYFR stops." });
+    if (!(await read((sentence) => void (isMine() && page.say(sentence)))) || !isMine()) return;
+    close();
+    told = { program, read };
+    terminal.replaceChildren(el("h3", {}, program), element, el("div", { class: "acts" }, button("Close", () => (turn(), terminal.replaceChildren()))));
   }
   /** The panel of each program's folder, and the turns at reading it: of several readings the last one is what is said of it, whoever asked for it. */
   const folders = new Map<string, { panel: HTMLElement; reads: () => () => boolean }>();
@@ -220,7 +283,9 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const list: Listing = page.list(
     async () => ({ items: (await kernel.call("program.list", {})).programs.programs }),
     (program, again) => {
-      const { program: name, command, way, sessions, ended, folder, revision } = program;
+      const { program: name, command, way, sessions, ended, folder, revision, hosts } = program;
+      if (hosts) everywhere.delete(name);
+      else everywhere.set(name, revision);
       const [thinks, kept] = [way === "brain", "kept" in folder];
       return row(
         name,
@@ -228,9 +293,10 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         thinks && kept && installs(name, revision, again),
         thinks && kept && button("Sign in", () => open(name, { sign_in: revision })),
         way && way !== "mcp" && button("Open a terminal", () => open(name)),
-        ...sessions.map(({ session, way: used }) => (used === "terminal" ? button(`Watch ${session}`, () => watch(name, session)) : ending(name, session, again))),
+        ...sessions.map(({ session, way: used }) => (used === "terminal" ? button(`Watch ${session}`, () => watch(name, session, revision)) : ending(name, session, again))),
         way === "mcp" && ended.length > 0 && button("What it wrote as it ended", () => wrote(name)),
         way && kept && button("Its folder", () => keeps(name)),
+        way && hosts && button("Hosts it did not reach", () => missed(name)),
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
       );
@@ -261,12 +327,13 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       runs[what] = text;
       given.follows();
     };
+    let reaches: (host: string) => void = () => {};
     const fields: Field[] = [
       { name: "command", exact: true, kind: /[\r\n]/.test(runs.command) ? "long" : "text", value: runs.command, typed: tells("command") },
       { name: "environment", make: () => rows(variables(stored), environmentIs(is?.environment ?? []), { adds: "Add a variable" }) },
       { name: "keys", label: "Provider keys, which the program never sees", make: () => given },
       { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: is && "kept" in is.folder ? is.folder.kept.megabytes : 0 },
-      named("hosts", "May reach", HOSTS, is && (is.hosts ?? "all")),
+      named("hosts", "May reach", HOSTS, is && (is.hosts ?? "all"), (names) => (reaches = names)),
     ];
     const sent = async ({ command, environment, keys, kept, hosts, way = runs.way }: Record<string, any>) => {
       const asked: Keys[number][] = [];
@@ -287,21 +354,45 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         ...(hosts === "all" ? {} : { hosts }),
       };
     };
-    return { fields, sent, tells };
+    return { fields, sent, tells, reaches: (host: string) => reaches(host) };
   };
   /** How a program that was made or changed is spoken of later: with what its home warns of. */
   const made = ({ warnings = [] }: Made) => ["It is done.", ...warnings].join(" ");
   const changing = el("div", {});
   const chosen = turns();
-  async function change(program: string): Promise<void> {
+  /** The form that is open, and what has the program reach one more host once it is sent. */
+  let changes: { program: string; revision: number; form: HTMLElement; reaches(host: string): void } | undefined;
+  /** Puts `host` in the form that is open. It was asked for from further down. */
+  const adds = (host: string) => {
+    changes?.reaches(host);
+    changes?.form.scrollIntoView({ block: "nearest" });
+  };
+  /**
+   * Opens the form of `program` as it is, and with the host it is `to` reach, which was refused to it at the revision
+   * `of`: to the program as it is by now that says nothing. A form that is open stays as it is filled in, whichever
+   * revision it is of. Resolves to why the host was put in none, where that is said beside it.
+   */
+  async function change(program: string, to?: { host: string; of: number }): Promise<string | undefined> {
+    const open = changes?.form.isConnected && changes.form.hasAttribute("open") ? changes : undefined;
+    if (to && open && open.program !== program) return `Change is open for ${open.program}, and what you filled in there is still there. Send or cancel it, and then add this host.`;
+    if (to && open?.revision === to.of) return void adds(to.host);
+    if (to && open && open.revision < to.of) return `${program} was changed since you opened Change, and was refused this as it is now. What you filled in is still there. Cancel it and press Change again to add this host.`;
     const isMine = chosen();
     const inspected = await page.does(() => kernel.call("program.inspect", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
     if (!inspected || !isMine()) return;
     const is = inspected.program;
-    const { fields, sent } = asks(is);
-    const form = page.form("program.update", fields, async (filled) => ({ ...(await sent(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
+    if (to && is.revision !== to.of) {
+      page.say(`${program} was changed since it was refused ${to.host}, so that was not added.`);
+      void told?.read();
+      void list.again();
+      return;
+    }
+    const { fields, sent, reaches } = asks(is);
+    const form = page.form("program.update", fields, async (filled) => ({ ...(await sent(filled)), program, seen: is.revision }), () => (changing.replaceChildren(), told?.program === program && told.read(), list.again()), `Change ${program}`, undefined, { of: () => program, ended: ({ updated }) => made(updated) });
     form.setAttribute("open", "");
     changing.replaceChildren(form);
+    changes = { program, revision: is.revision, form, reaches };
+    if (to) adds(to.host);
   }
   const adding = asks();
   const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways, typed: adding.tells("way") }, ...adding.fields], async (filled) => ({ ...(await adding.sent(filled)), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()), undefined, undefined, { ended: ({ created }) => made(created) });
@@ -310,10 +401,11 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const isMine = turn();
     const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { ...size, ...as } } }));
     // Opened late it is there to be watched, in its row.
-    if (answer && "opened" in answer && isMine()) watch(program, answer.opened.session);
+    if (answer && "opened" in answer && isMine()) watch(program, answer.opened.session, answer.opened.revision);
     void list.again();
   }
-  function watch(program: string, session: string): void {
+  /** Shows the terminal `session` of `program`, which runs it as it is at the revision `of`, where that is known. */
+  function watch(program: string, session: string, of?: number): void {
     turn();
     close();
     const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
@@ -336,7 +428,34 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       shown.textContent = `${shown.textContent}${plain(whole.slice(0, whole.length - begun.length))}`.slice(-200_000);
       shown.scrollTop = shown.scrollHeight;
     };
+    const refused = refusals(program, of === undefined ? {} : { of });
     let over = false;
+    // One whose revision nobody knows is of a program that is another by now.
+    const isRefusedNone = of === undefined || everywhere.get(program) === of;
+    let next: ReturnType<typeof setTimeout> | undefined;
+    let [isReading, isLeft, owed] = [false, false, 0];
+    /**
+     * Reads what it was refused where anybody sees it, one reading at a time however long each takes, for as long as the
+     * session goes on and until what is owed was read. What it asked for at its end is known once it is over.
+     */
+    const looks = async (): Promise<void> => {
+      clearTimeout(next);
+      if (isReading) return;
+      const owes = owed;
+      isReading = true;
+      const isRead = isSeen(shown) && (await refused.read());
+      isReading = false;
+      if (isLeft || (isRead && over && owes === owed)) return;
+      if (owes !== owed) return looks();
+      next = setTimeout(looks, EVERY);
+    };
+    /** One more is owed, which begins after this. */
+    const owes = () => {
+      if (isRefusedNone) return;
+      owed++;
+      void looks();
+    };
+    told = { program, read: owes };
     /** Whether the home says its output anew. What is shown goes as the first of that comes: of a session that is over it holds none, and says the end alone. */
     let anew = false;
     const output = reading(kernel, "this terminal", "program.output", { program, session }, {
@@ -351,6 +470,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         else {
           write(`\n[It ended${written.ended.reason ? `: ${written.ended.reason}` : ""}]\n`);
           over = typed.disabled = true;
+          owes();
           void list.again();
         }
       },
@@ -364,6 +484,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     });
     const leaves = () => {
       output.end();
+      isLeft = true;
+      clearTimeout(next);
       terminal.replaceChildren();
       close = () => {};
     };
@@ -378,7 +500,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       if (close === leaves) leaves();
       void list.again();
     });
-    terminal.replaceChildren(el("h3", {}, program), shown, output.element, typed, trouble, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
+    terminal.replaceChildren(el("h3", {}, program), shown, output.element, typed, trouble, refused.element, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
+    owes();
   }
   return part("Programs", list.element, changing, terminal, add);
 }

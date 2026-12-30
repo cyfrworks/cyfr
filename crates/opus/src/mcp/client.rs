@@ -10,7 +10,9 @@ use prima::json::{self, Members, Value, object};
 use prima::{Class, Reason, Refusal};
 use tokio::time::Instant;
 
-use super::message::{self, Fault, INVALID_PARAMS, METHOD_NOT_FOUND, NO_ANSWER, Revision};
+use super::message::{
+    self, Fault, INVALID_PARAMS, METHOD_NOT_FOUND, NO_ANSWER, Revision, TOO_LONG,
+};
 use super::{Greeting, Sent, Transport, Unanswered, marks};
 use crate::core::tools::cut;
 
@@ -263,8 +265,14 @@ impl Client<'_> {
             let after = cursor.take().map(|cursor| ("cursor".to_owned(), cursor));
             let page = ("tools/list", after.into_iter().collect());
             let asked = self.ask(greeted, page, Vec::new(), left, until);
-            let Ok(page) = asked.await?.0 else {
-                return Err(Unanswered::Refused(NO_LIST));
+            let page = match asked.await {
+                Ok((Ok(page), _)) => page,
+                Ok((Err(_), _)) => return Err(Unanswered::Refused(NO_LIST)),
+                // What is left of the bound is all of it that a page may take.
+                Err(Unanswered::Lost(why)) if why == TOO_LONG => {
+                    return Err(Unanswered::Refused(LIST_TOO_LONG));
+                }
+                Err(why) => return Err(why),
             };
             let page = finished(page)?;
             left = left.saturating_sub(json::write(&page).len());

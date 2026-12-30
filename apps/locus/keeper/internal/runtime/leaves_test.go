@@ -21,6 +21,7 @@ import (
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/stream"
+	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
 )
 
 // empties is whether the room is whole again within a while.
@@ -252,5 +253,22 @@ func TestAnAnswersHeadIsBoundedByWhatItHolds(t *testing.T) {
 				t.Fatalf("ended %q, not %q", got.end, c.end)
 			}
 		})
+	}
+}
+
+// What admits a child keeps none of its home's room once that is wanted, and is there to be
+// read still where all of it had come: its runner has the answer beside it.
+func TestADocumentThatGivesWayAsItCameWholeIsReadStill(t *testing.T) {
+	a := roomOf(1<<20, 1<<20, time.Hour)
+	for text, want := range map[string]string{"admits.answer": "admits", "adm": ""} {
+		r := &reading{half: workerauth.Admits}
+		room, _ := a.take(t.Context(), "a", admitsHold, nil)
+		r.has(room)
+		r.take([]byte(text), 9)
+		whole := r.gives()
+		if held := a.count.Held(); held != 0 || whole != (want != "") || string(r.whole()) != want {
+			t.Errorf("of %q %d bytes are held, whole %t", text, held, whole)
+		}
+		r.over()
 	}
 }

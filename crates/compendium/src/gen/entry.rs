@@ -430,7 +430,7 @@ pub mod entry {
             revision: u64,
         },
         #[serde(rename = "functions")]
-        Functions { document: ::prima::json::Document, version: String },
+        Functions { digest: String, document: ::prima::json::Document, version: String },
         #[serde(rename = "held")]
         Held {
             content: Content,

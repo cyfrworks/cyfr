@@ -261,7 +261,7 @@ func runHomeUpdate(ctx context.Context, out, errOut io.Writer, o updateOptions) 
 		if now, err := os.ReadFile(plan.path); err != nil || !bytes.Equal(now, plan.original) {
 			return nil, fmt.Errorf("docker-compose.yml changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
 		}
-		if now, err := u.caddy.read(); err != nil || !u.caddy.is(now) {
+		if now, err := u.caddy.read(); err != nil || !u.caddy.same(now) {
 			return nil, fmt.Errorf("Caddyfile changed after cyfr update showed what it changes; %s. Run 'cyfr update' again", u.unchanged(nothingWasChanged))
 		}
 		if fileExists(".env") {
@@ -492,13 +492,11 @@ type updater struct {
 	leaving string
 	left    scaffoldRelease
 	// caddy is Caddyfile as the update read it before its offer (plan), placed
-	// whether the release's has taken its place, placedAs what was there then,
-	// nil where that did not read, and edited which of it and
-	// docker-compose.yml is not the file the release being left shipped
-	// (fileEdits).
+	// the change that gave the release's its place, nil for none, and edited
+	// which of it and docker-compose.yml is not the file the release being left
+	// shipped (fileEdits).
 	caddy    folderFile
-	placed   bool
-	placedAs *folderFile
+	placed   *fileChange
 	edited   []string
 	snapshot string
 	// snapshotNeedsOldCyfr is whether only the old release's CLI reads the
@@ -520,14 +518,15 @@ type updater struct {
 	// one's, stale the lines the person set that name a service the
 	// release no longer runs and twice the names assigned more than once
 	// that either would have changed, both reported and left (planEnv);
-	// envChanged is
-	// whether the switch changed .env, so a revert puts .env back from the
-	// snapshot.
-	retired    []string
-	defaults   map[string]string
-	stale      []staleLine
-	twice      []twiceLine
-	envChanged bool
+	// envSeen is .env as that was planned from it, which the switch is for, and
+	// env the change the switch made of it, nil for none, which a revert takes
+	// back.
+	retired  []string
+	defaults map[string]string
+	stale    []staleLine
+	twice    []twiceLine
+	envSeen  folderFile
+	env      *fileChange
 	// oldAppArmor is the AppArmor profile .env named before the switch,
 	// which the machine loses once the release runs (retireAppArmor).
 	oldAppArmor string
@@ -1880,31 +1879,8 @@ func (u *updater) writeScaffold() error {
 		shipped = append(shipped, folder+"/")
 	}
 	fmt.Fprintf(u.out, "Scaffold files updated (%s).\n", strings.Join(shipped, ", "))
-	// The release's compose file names its profile through .env, which the
-	// snapshot holds as it stood, for a revert to put back.
-	held, err := access.ReadEnvValues(".env")
-	if err != nil {
-		return fmt.Errorf("Reading .env failed (%v)", err)
-	}
-	if u.oldAppArmor = held[appArmorEnv]; u.oldAppArmor != apparmor.ProfileName {
-		u.envChanged = true
-		if err := access.EditEnvFile(".env", map[string]string{appArmorEnv: apparmor.ProfileName}, nil); err != nil {
-			return fmt.Errorf("Naming release %s's AppArmor profile in .env failed (%v)", u.version, err)
-		}
-	}
-	// It names the devices as this machine had them when the update read
-	// them (u.devices), which the snapshot holds as they stood too.
-	if set := deviceEdits(held, u.devices); len(set) > 0 {
-		u.envChanged = true
-		if err := access.EditEnvFile(".env", set, nil); err != nil {
-			return fmt.Errorf("Writing this machine's devices in .env failed (%v)", err)
-		}
-	}
-	if len(u.retired) > 0 || len(u.defaults) > 0 {
-		u.envChanged = true
-		if err := access.EditEnvFile(".env", u.defaults, u.retired); err != nil {
-			return fmt.Errorf("Changing the settings release %s ships in .env failed (%v)", u.version, err)
-		}
+	if err := u.switchEnv(); err != nil {
+		return err
 	}
 	if len(u.retired) > 0 {
 		fmt.Fprintf(u.out, "Removed from .env the settings release %s shipped and release %s no longer reads: %s.\n",
@@ -1921,13 +1897,13 @@ func (u *updater) writeScaffold() error {
 	if len(u.stale) == 0 && len(u.twice) == 0 {
 		return nil
 	}
-	// The lines are said as .env holds them now: a line the edit removed
+	// The lines are said as the switch left .env: a line the edit removed
 	// moves every line after it.
-	text, err := os.ReadFile(".env")
-	if err != nil {
-		return fmt.Errorf("Reading .env failed (%v)", err)
+	left := u.envSeen
+	if u.env != nil {
+		left = u.env.left
 	}
-	lines, err := access.EnvLines(text)
+	lines, err := access.EnvLines(left.data)
 	if err != nil {
 		return fmt.Errorf("Reading .env failed (%v)", err)
 	}
@@ -1972,13 +1948,101 @@ func (u *updater) writeScaffold() error {
 	return nil
 }
 
+// switchEnv changes .env for the release and notes it: the settings the release
+// retired and the defaults, as planEnv planned them; the AppArmor profile, which
+// the release's compose file names through .env; and the devices as this machine had
+// them when the update read them (u.devices). It is for the very file that the plan
+// was made from and the snapshot holds: any other is somebody's since, and refuses
+// the switch, which would lose what no snapshot has.
+func (u *updater) switchEnv() error {
+	saved := errors.New(".env was saved while cyfr update ran, so nothing was switched: run 'cyfr update' again")
+	kept, err := os.ReadFile(filepath.Join(u.snapshot, ".env"))
+	if err != nil {
+		return fmt.Errorf("The snapshot's .env could not be read (%v)", err)
+	}
+	now, err := u.envSeen.read()
+	if err != nil {
+		return fmt.Errorf(".env could not be read (%v)", err)
+	}
+	if !u.envSeen.same(now) || !bytes.Equal(kept, now.data) {
+		return saved
+	}
+	failed := func(err error) error {
+		return fmt.Errorf("Changing .env for release %s failed (%v)", u.version, err)
+	}
+	held, err := access.EnvValues(now.data)
+	if err != nil {
+		return failed(engineFailure(err))
+	}
+	set := map[string]string{}
+	maps.Copy(set, u.defaults)
+	maps.Copy(set, deviceEdits(held, u.devices))
+	if u.oldAppArmor = held[appArmorEnv]; u.oldAppArmor != apparmor.ProfileName {
+		set[appArmorEnv] = apparmor.ProfileName
+	}
+	if len(set) == 0 && len(u.retired) == 0 {
+		return nil
+	}
+	f := now
+	if f.data, err = access.EditEnv(now.data, set, u.retired); err != nil {
+		return failed(engineFailure(err))
+	}
+	if u.env, err = f.replace(now); errors.Is(err, errAnother) {
+		return saved
+	} else if err != nil {
+		return failed(err)
+	}
+	return nil
+}
+
+// putEnvBack takes back what the switch changed in .env: whole while it is as the
+// switch left it, and where somebody saved it since the settings the switch wrote
+// alone, but for one they set themselves.
+func (u *updater) putEnvBack() error {
+	if u.env == nil {
+		return nil
+	}
+	undone, err := u.env.undo()
+	for !undone && err == nil {
+		var now folderFile
+		if now, err = u.env.left.read(); err != nil {
+			break
+		}
+		f := now
+		var kept []string
+		if f.data, kept, err = access.RevertEnv(now.data, u.env.before.data, u.env.left.data); err != nil {
+			err = engineFailure(err)
+			break
+		}
+		// One saved while this is written is read again.
+		if _, err = f.replace(now); errors.Is(err, errAnother) {
+			err = nil
+			continue
+		}
+		if err == nil {
+			but := ""
+			if len(kept) > 0 {
+				but = ", but for " + strings.Join(kept, " and ") + ", which they set themselves"
+			}
+			fmt.Fprintf(u.out, ".env is left as somebody saved it after the update had changed it; the settings the update wrote in it are as they were before%s.\n", but)
+		}
+		break
+	}
+	return err
+}
+
 // planEnv checks .env and plans its change at the switch. It only accepts
 // unknown settings the plan removes.
 func (u *updater) planEnv(from string) error {
-	text, err := os.ReadFile(".env")
+	seen, err := folderFile{name: ".env", linked: true}.read()
+	if err == nil && seen.gone {
+		err = fs.ErrNotExist
+	}
 	if err != nil {
 		return fmt.Errorf("cyfr update could not read .env (%v)", err)
 	}
+	u.envSeen = seen
+	text := seen.data
 	u.retired, u.defaults, u.stale, u.twice = nil, nil, nil, nil
 	if release.IsVersion(from) && from != u.version {
 		if err := u.planEnvEdits(from, text); err != nil {
@@ -2339,19 +2403,13 @@ func hostsIn(value string) []string {
 // envID is the id of an `id=URL` item.
 var envID = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
-// revertScaffold puts the scaffold files and Caddyfile back after a
+// revertScaffold puts .env, the scaffold files and Caddyfile back after a
 // failure before the start, then starts the old stack as restartOld does;
 // scaffold files it cannot put back leave the stack stopped, since the old
 // stack must not start under the new release's files.
 func (u *updater) revertScaffold(reason error) error {
-	if u.envChanged {
-		data, err := os.ReadFile(filepath.Join(u.snapshot, ".env"))
-		if err == nil {
-			err = writeFileAtomic(".env", data, 0600)
-		}
-		if err != nil {
-			return fmt.Errorf("%v.\n.env could not be put back from the snapshot (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, u.restoreInstructions())
-		}
+	if err := u.putEnvBack(); err != nil {
+		return fmt.Errorf("%v.\n.env could not be put back as it was (%v), so the stack is left stopped; restore the snapshot with:\n  %s", u.redactor().Text(reason.Error()), err, u.restoreInstructions())
 	}
 	err := putScaffoldBack(u.snapshot, u.scaffold.Managed())
 	if err == nil {
@@ -2881,40 +2939,21 @@ func (u *updater) releasesCaddyfile() folderFile {
 
 // switchCaddyfile puts the release's Caddyfile in the place of the person's, or
 // where there was none, whole or not at all: what is there must still be what the
-// plan read and the snapshot holds, looked at last thing before. That it is in
-// place is noted (placed), with what is there then (placedAs), and written down
-// where there was none (writeLaid).
+// plan read and the snapshot holds (replace). That it is in place is noted
+// (placed), and written down where there was none (writeLaid).
 func (u *updater) switchCaddyfile() error {
-	f := u.releasesCaddyfile()
-	now, err := u.caddy.read()
-	if err != nil || !u.caddy.is(now) {
-		return fmt.Errorf("Caddyfile changed while cyfr update ran; the snapshot is %s", u.snapshot)
+	changed := fmt.Errorf("Caddyfile changed while cyfr update ran; the snapshot is %s", u.snapshot)
+	if now, err := u.caddy.read(); err != nil || !u.caddy.same(now) {
+		return changed
 	}
-	place := access.ReplaceFile
-	if u.caddy.gone {
-		place = access.PlaceFile
-	} else if bytes.Equal(f.data, u.caddy.data) {
-		return nil
+	var err error
+	if u.placed, err = u.releasesCaddyfile().replace(u.caddy); errors.Is(err, errAnother) {
+		return changed
 	}
-	u.placed, err = f.write(place)
-	if errors.Is(err, fs.ErrExist) {
-		return fmt.Errorf("Caddyfile was made while cyfr update ran; the snapshot is %s", u.snapshot)
+	if err == nil && u.placed != nil && u.caddy.gone {
+		err = writeLaid(u.snapshot, u.placed.left)
 	}
-	if !u.placed {
-		return err
-	}
-	now, readErr := f.read()
-	if readErr == nil && !bytes.Equal(now.data, f.data) {
-		readErr = errors.New("it is another already")
-	}
-	if readErr != nil {
-		return fmt.Errorf("the release's Caddyfile was put in place, and what is there cannot be checked (%v)", readErr)
-	}
-	u.placedAs = &now
-	if err == nil && u.caddy.gone {
-		err = writeLaid(u.snapshot, now)
-	}
-	if err != nil {
+	if err != nil || u.placed == nil {
 		return err
 	}
 	said := fmt.Sprintf("Caddyfile is now release %s's own file", u.version)
@@ -2929,26 +2968,26 @@ func (u *updater) switchCaddyfile() error {
 // the switch left it. One that somebody changed since stays, and is said; one that
 // cannot be checked stays too, and is the error.
 func (u *updater) putCaddyfileBack() error {
-	if !u.placed {
+	if u.placed == nil {
 		return nil
 	}
+	undone := false
 	now, err := u.caddy.read()
-	switch {
-	case err != nil:
-		return fmt.Errorf("the Caddyfile the update put in place cannot be checked and is left as it is: %w", err)
-	case u.placedAs == nil:
-		return errors.New("the Caddyfile the update put in place could not be checked and is left as it is")
-	case !u.placedAs.is(now):
-		fmt.Fprintln(u.out, "Caddyfile is left as it is: somebody changed it after the update had put the release's in place.")
-		return nil
-	}
-	if u.caddy.gone {
-		if err := dropLaid(u.snapshot); err != nil {
-			return err
+	if err == nil && u.placed.left.same(now) {
+		if u.caddy.gone {
+			err = dropLaid(u.snapshot)
+		}
+		if err == nil {
+			undone, err = u.placed.undo()
 		}
 	}
-	_, err = u.caddy.put()
-	return err
+	if err != nil {
+		return fmt.Errorf("the Caddyfile the update put in place could not be taken back: %w", err)
+	}
+	if !undone {
+		fmt.Fprintln(u.out, "Caddyfile is left as it is: somebody changed it after the update had put the release's in place.")
+	}
+	return nil
 }
 
 // switchCompose writes the release's docker-compose.yml, its images pinned
@@ -2957,15 +2996,22 @@ func (u *updater) putCaddyfileBack() error {
 // that file is now, and which of its image lines the release's file does
 // not keep.
 func (u *updater) switchCompose() error {
-	current, err := os.ReadFile(u.compose.path)
-	if err != nil || !bytes.Equal(current, u.compose.original) {
-		return fmt.Errorf("%s changed while cyfr update ran; the snapshot is %s", u.compose.path, u.snapshot)
+	changed := fmt.Errorf("%s changed while cyfr update ran; the snapshot is %s", u.compose.path, u.snapshot)
+	now, err := folderFile{name: u.compose.path, linked: true}.read()
+	if err != nil || !bytes.Equal(now.data, u.compose.original) {
+		return changed
 	}
-	info, err := os.Stat(u.compose.path)
+	f := now
+	f.data = u.compose.release
+	change, err := f.replace(now)
+	if errors.Is(err, errAnother) {
+		return changed
+	}
 	if err != nil {
-		return err
-	}
-	if err := writeFileAtomic(u.compose.path, u.compose.release, info.Mode().Perm()); err != nil {
+		if change != nil {
+			_, undone := change.undo()
+			err = errors.Join(err, undone)
+		}
 		return err
 	}
 	said := fmt.Sprintf("docker-compose.yml is now release %s's own file; the one it replaced, with any edits you made to it, is %s, to copy back from what you still need.", u.version, filepath.Join(u.snapshot, "compose"))

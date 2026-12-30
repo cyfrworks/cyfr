@@ -62,10 +62,10 @@ func relayedSpawn(t *testing.T) (sp *Spawn, control, answers *net.UnixConn) {
 			controlEnd, answersEnd, 5*time.Second)
 	}()
 	t.Cleanup(func() { _, _ = outEnd.Close(), logEnd.Close(); _, _ = control.Close(), answers.Close(); <-ended })
-	for _, want := range []EventKind{EventSpawned, EventAttached} {
-		if e := next(t, sp); e.Kind != want {
-			t.Fatalf("heard %+v", e)
-		}
+	// The keeper's word and the relay's come each by its own way, whichever is first.
+	first, second := next(t, sp).Kind, next(t, sp).Kind
+	if min(first, second) != EventSpawned || max(first, second) != EventAttached {
+		t.Fatalf("heard %v and %v", first, second)
 	}
 	return sp, control, answers
 }

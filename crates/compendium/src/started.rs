@@ -67,11 +67,15 @@ pub fn takes_delivery(function: &Value) -> bool {
 /// and what it runs. One that was removed and made again under that name is
 /// another, unless it is the very same.
 pub fn content(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Digest, Refusal> {
-    let held = rows::held(rows, entry)?;
+    Ok(content_of(rows, &rows::held(rows, entry)?))
+}
+
+/// The same of the version `held`.
+pub(crate) fn content_of(rows: &impl ScopedRead, held: &rows::Held) -> Digest {
     let artifact = held.blob(rows).digest;
-    let manifest = held.manifest;
+    let manifest = &held.manifest;
     let all = format!("{}\n{}\n{artifact}", manifest.entry, manifest.digest);
-    Ok(Digest::of(all.as_bytes()))
+    Digest::of(all.as_bytes())
 }
 
 /// Whether `rows` hold `entry`, at the version it names, and use it: some

@@ -422,7 +422,7 @@ async fn the_web_reagent_s_request_waits_at_its_address_card_and_is_pinned_once_
 #[tokio::test]
 async fn an_address_no_request_may_reach_is_refused_whatever_anyone_allowed() {
     let (home, mut worker) = home(vec![LineAnswer::Allow; 8], FakeCustody::default()).await;
-    let (_, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
+    let (run, _, mut runner) = attached(&home, &mut worker, HTTP, "api#fetch").await;
     for (ask_no, url, refused) in [
         // The operator listed these two, and it changes nothing.
         (1, "http://loopback.test/", "denied"),
@@ -437,6 +437,10 @@ async fn an_address_no_request_may_reach_is_refused_whatever_anyone_allowed() {
         let answer = runner.call(Callback::EgressPin, &pin(ask_no, url)).await;
         assert_eq!(answer.refused().0, refused, "{url}");
     }
+    // Whoever watches the run is told of each, also where its name led there.
+    // One with no address at all was refused by nobody.
+    let told = value(r#"{"denied":"private_ip_blocked"}"#);
+    assert_eq!(home.events(run).await, vec![told; 6]);
     // A public address needs nobody's list.
     let pinned = runner
         .call(Callback::EgressPin, &pin(8, "https://example.com/"))
@@ -1386,12 +1390,14 @@ async fn a_credential_goes_to_a_private_address_only_of_a_host_the_operator_list
 
     // Unlisted, the teller is handed nothing.
     let (home, mut worker) = reaching(hosts(), &[], "10.1.2.8/29", FakeCustody::default()).await;
-    let (_, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, OPENAI, function).await;
     let refused = runner
         .call(Callback::AttachedFetch, &models(1, CALL_ONE, ""))
         .await;
     assert!(refused.refused().1.contains("private_ip_blocked"));
     assert!(home.custody.asked().is_empty());
+    let told = value(r#"{"denied":"private_ip_blocked"}"#);
+    assert_eq!(home.events(run).await, [told]);
     // And the home's own network is no stand-in's, listed or not.
     let (home, mut worker) = reaching(
         hosts(),

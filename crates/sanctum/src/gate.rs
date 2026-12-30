@@ -1787,10 +1787,18 @@ impl<O: Operation> Admitted<O> {
         &self.admission
     }
 
-    /// The transaction it is in asks its person first, and does nothing else.
-    pub(crate) fn asks(&self) {
+    /// The transaction it is in asks its person first, on `card`, and does
+    /// nothing else.
+    pub(crate) fn asks(&self, card: CardId) {
         if let Some(taking) = &self.admission.basis.taking {
-            taking.asks();
+            taking.asks(card);
+        }
+    }
+
+    /// The transaction it is in is kept, and what it was asked for is refused.
+    pub(crate) fn is_refused(&self, why: &Refusal) {
+        if let Some(taking) = &self.admission.basis.taking {
+            taking.is_refused(why);
         }
     }
 

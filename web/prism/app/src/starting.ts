@@ -141,36 +141,46 @@ interface Looked {
   fills?: string | undefined;
 }
 
-/** Every function of `entry` a webhook may start, and the argument the home fills in. Which take a delivery is the home's rule: it says so whatever is asked for. */
-async function receiving(kernel: Ground["kernel"], entry: string): Promise<{ names: Set<string>; fills: string }> {
+/** Every function of `entry` a webhook may start, and the argument the home fills in, as long as it is what `digest` is of. Which take a delivery is the home's rule: it says so whatever is asked for. */
+async function receiving(kernel: Ground["kernel"], entry: string, digest: string): Promise<{ names: Set<string>; fills: string } | undefined> {
   const names = new Set<string>();
-  for (let from: number | undefined, of: string | undefined; ; ) {
+  for (let from: number | undefined; ; ) {
     const answer = await kernel.call("entry.inspect", { entry, webhook: "none", ...(from ? { from } : {}) });
     if (!("webhook" in answer)) throw new Missing(`${entry} could not be read.`);
-    const { others, digest, fills, next } = answer.webhook;
-    if (from !== undefined && digest !== of) throw new Missing(`${entry} was changed while it was read.`);
+    const { is, others, digest: of, fills, next } = answer.webhook;
+    // Nothing starts of one that is switched off.
+    if (is === "unused") return { names: new Set(), fills };
+    if (of !== digest) return undefined;
     for (const name of others) names.add(name);
     if (next === undefined) return { names, fills };
-    [from, of] = [next, digest];
+    from = next;
   }
 }
 
+/** How often an entry that is changed while it is read is read anew, from the first. */
+const READS = 4;
+
+/** The functions there are to start of `entry`, what each takes, and the version they are of: all of one definition of it. */
+async function functionsOf(kernel: Ground["kernel"], entry: string, receives: boolean): Promise<Pick<Looked, "functions" | "fills"> & { version: string }> {
+  for (let read = 0; read < READS; read++) {
+    const answer = await kernel.call("entry.inspect", { entry, functions: true });
+    if (!("functions" in answer)) throw new Missing(`${entry} could not be read.`);
+    const { version, digest, document } = answer.functions;
+    const hook = receives ? await receiving(kernel, entry, digest) : undefined;
+    if (receives && !hook) continue;
+    const { functions = [] } = document as { functions?: Described[] };
+    return { version, functions: functions.filter(({ name, json }) => json && (!hook || hook.names.has(name))), fills: hook?.fills };
+  }
+  throw new Missing(`${entry} is another each time it is read.`);
+}
+
 async function look({ kernel }: Ground, entry: string, receives = false): Promise<Looked> {
-  const at = entry.split(":")[2];
-  const [whole, all, hook] = await Promise.all([
-    kernel.call("entry.inspect", { entry }),
-    kernel.call("entry.inspect", { entry, functions: true }),
-    receives ? receiving(kernel, entry) : undefined,
-  ]);
-  if (!("entry" in whole) || !("functions" in all)) throw new Missing(`${entry} could not be read.`);
-  const { functions = [] } = all.functions.document as { functions?: Described[] };
-  return {
-    version: at ?? all.functions.version,
-    versions: whole.entry.versions.map(({ version }) => version),
-    functions: functions.filter(({ name, json }) => json && (!hook || hook.names.has(name))),
-    examples: (whole.entry.described?.manifest as { examples?: Looked["examples"] } | undefined)?.examples ?? {},
-    fills: hook?.fills,
-  };
+  const [whole, { version, functions, fills }] = await Promise.all([kernel.call("entry.inspect", { entry }), functionsOf(kernel, entry, receives)]);
+  if (!("entry" in whole)) throw new Missing(`${entry} could not be read.`);
+  const { versions, described } = whole.entry;
+  // What another version shows is no hint for this one.
+  const { examples = {} } = (described?.version === version ? described.manifest : {}) as { examples?: Looked["examples"] };
+  return { version: entry.split(":")[2] ?? version, versions: versions.map(({ version }) => version), functions, examples, fills };
 }
 
 /** What a person chooses of a reagent: which, at which version, which function of it, and what that is given. Filled in as it `is`, and that very thing while nobody changes it. What was chosen of one reagent, or of one version, is chosen of no other. */

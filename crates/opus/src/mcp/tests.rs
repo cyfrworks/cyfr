@@ -1011,8 +1011,16 @@ async fn a_list_is_read_page_by_page_and_no_further_than_twenty() {
         )
     };
     let (listed, asked) = lists(wide).await;
-    assert_eq!(reason(listed.unwrap_err()), "tool_server_answer_too_long");
+    assert_eq!(reason(listed.unwrap_err()), "tool_server_list_too_long");
     assert_eq!(asked.lock().unwrap().len(), 2);
+    // So is one page that is past them by itself.
+    let huge = |asked: &Asked| {
+        let text = "x".repeat(9 * 1024 * 1024);
+        answers(asked, serde_json::json!({ "tools": [text] }))
+    };
+    let (listed, asked) = lists(huge).await;
+    assert_eq!(reason(listed.unwrap_err()), "tool_server_list_too_long");
+    assert_eq!(asked.lock().unwrap().len(), 1);
 }
 
 /// Nothing of a page is there any more once its tools were taken: whoever

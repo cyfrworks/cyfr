@@ -449,6 +449,26 @@ async fn a_home_asks_a_role_of_its_locus_and_nobody_else() {
     }
 }
 
+/// A role of another version, which answers in no TLS, is said to be that, with what
+/// to do.
+#[tokio::test]
+async fn a_role_that_answers_in_the_clear_is_said_to_be_of_another_version() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap().to_string();
+    let answers = async {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let said = b"HTTP/1.1 400 Bad Request\r\n\r\n";
+        stream.write_all(said).await.unwrap();
+        stream
+    };
+    let dial = Dial::to("127.0.0.1:1".to_owned(), named("loc_node", &ed25519()));
+    let (reached, _stream) = tokio::join!(dial.reaches(LocusRole::Backends, &at), answers);
+    let Err(NoLocus::Unreached(why)) = reached else {
+        panic!("it is reached");
+    };
+    assert_eq!(why, OTHER_VERSION);
+}
+
 /// A role that has a certificate makes one of another role with it, and shows both.
 /// It is none: only the Locus certifies.
 #[test]

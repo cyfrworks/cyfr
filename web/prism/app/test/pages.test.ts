@@ -324,12 +324,12 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
 
 test("a credential that says no place in a request is not said to be sent, and is given again where it is", async () => {
   const of = (entry: string, kind: string, more: Json = {}) => ({ entry, name: entry, kind, hosts: ["api.example"], default: false, disclosable: false, revision: 1, state: "live", ...more });
-  const listed = [of("key", "api_key"), of("account", "oauth"), of("bot", "chat", { placement: "/bot{}" }), of("client", "oauth_client"), of("signs", "signing"), of("parts", "bundle", { disclosable: true })];
+  const listed = [of("key", "api_key"), of("account", "oauth"), of("bot", "chat", { placement: "/bot{}" }), of("client", "oauth_client"), of("signs", "signing"), of("parts", "bundle", { disclosable: true }), of("ended", "api_key", { state: "revoked" }), of("left", "oauth", { state: "revoked", placement: "authorization: Bearer {}" })];
   const { ground: on, kernel } = await ground({ "vault.list": { entries: { entries: listed, more: false } } });
   const made = await shown(settings(on, "credentials"));
   const rows = made.classed("row") as Page[];
   const says = rows.map((row) => /not sent until you [a-z ]+(?= ·|[A-Z]|$)|sent to api\.example/.exec(row.textContent)?.[0]);
-  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined, undefined]);
+  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined, undefined, undefined, undefined], "one that was ended goes nowhere, and is not given again");
   rows[0]!.button("Replace").click();
   rows[1]!.button("Connect again").click();
   await settle();
@@ -1092,8 +1092,8 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
     "webhook.create": { created: { path: "/h", webhook: "std" } },
     "entry.search": { entries: { more: false, entries: [{ entry: "r:local.hook", active: "1.2.0", description: "", origin: "own" }] } },
     "entry.inspect": ({ entry, functions, webhook }: Json) => {
-      if (webhook) return says instanceof Error ? says : { webhook: { fills: "webhook", ...(webhook === "none" ? { is: "unknown", others } : says) } };
-      if (functions) return { functions: { version: "1.2.0", document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }, { name: "note", type: { option: "string" } }] }] } } };
+      if (webhook) return says instanceof Error ? says : { webhook: { fills: "webhook", ...(webhook === "none" ? { is: "unknown", digest: fixtureDigest(1), others } : says) } };
+      if (functions) return { functions: { version: "1.2.0", digest: fixtureDigest(1), document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }, { name: "note", type: { option: "string" } }] }] } } };
       return { entry: { entry, active: "1.2.0", versions: [{ version: "1.2.0" }] } };
     },
   });
@@ -1508,6 +1508,320 @@ const sendsOf = async (made: Page, title: string): Promise<string> => {
   // One that was sent is over, and may be there no more.
   return (form(made, title) as Page | undefined)?.classed("trouble")[0]?.textContent ?? "";
 };
+
+/** The page of programs over one that names its hosts, was refused `refused`, and has a terminal. `held` is what its home has by now. */
+async function bounded(refused: Json[], more: Json = {}, other?: Json) {
+  const program = { program: "shell", way: "terminal", command: "bash", revision: 3, folder: { scratch: {} }, environment: [], keys: [], hosts: ["a.example"], sessions: [{ session: "s1", way: "terminal", state: "open", opened_at: 1 }], ended: [], ...more };
+  const held = { refused, program };
+  const { ground: on, kernel } = await ground({
+    "program.list": () => ({ programs: { programs: [held.program, ...(other ? [{ ...held.program, ...other }] : [])] } }),
+    "program.inspect": ({ program }: Json) => {
+      const { sessions: _, ended: __, ...is } = program === other?.program ? { ...held.program, ...other } : held.program;
+      return { program: is };
+    },
+    // Nothing else there is can be changed.
+    "schedule.list": { schedules: { schedules: [] } },
+    "feed.list": { feeds: { feeds: [] } },
+    "program.refusals": () => ({ refusals: { revision: held.program.revision, refusals: held.refused } }),
+    "program.update": { updated: { program: "shell", revision: 4 } },
+  });
+  const view = automation(on);
+  const made = await shown(view);
+  return { made, kernel, held, terminal: made.classed("terminal")[0] as Page, end: () => view.end?.() };
+}
+const [CRATES, OLD_ONLY] = [{ host: "crates.example", reason: "not_named", at: Date.UTC(2027, 0, 2) }, { host: "six.example", reason: "no_ipv4", at: Date.UTC(2027, 0, 1) }];
+const refusedOf = (terminal: Page) => terminal.classed("refused")[0] as Page;
+const asksOf = (kernel: FakeKernel) => kernel.asked("program.refusals").length;
+
+test("below a program's terminal stand the hosts it did not reach, when and why, though it writes nothing of them", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const waits = async (ms = 4000) => {
+    at.mock.timers.tick(ms);
+    await turns();
+  };
+  const { made, kernel, held, terminal, end } = await bounded([]);
+  made.button("Watch s1").click();
+  await turns();
+  assert.equal(refusedOf(terminal).hidden, true);
+  held.refused = [CRATES, OLD_ONLY];
+  await waits();
+  assert.deepEqual(refusedOf(terminal).classed("row").map((row) => [row.tagged("code")[0]?.textContent, row.classed("row-meta")[0]?.textContent, row.tagged("button").length]), [
+    ["crates.example", `${when(CRATES.at)} · It is none of the hosts it may reach.`, 1],
+    // One that naming it would not let it reach says what would.
+    ["six.example", `${when(OLD_ONLY.at)} · It may reach this host, but the host had no IPv4 address when the program started, and a program reaches nothing else. Use another host that has one, or start the program again once this one does.`, 0],
+  ]);
+  // The same said again moves nothing that is pointed at, and what could not be read leaves what was said.
+  const button = refusedOf(terminal).button("Let it reach this");
+  await waits();
+  kernel.answers["program.refusals"] = refusal("busy", "Not now.", "unavailable");
+  await waits();
+  assert.equal(refusedOf(terminal).button("Let it reach this"), button);
+  assert.equal(made.classed("trouble").map(({ textContent }) => textContent).join(""), "");
+
+  // However much it writes, it is asked no more often.
+  const before = asksOf(kernel);
+  for (let piece = 0; piece < 5; piece++) kernel.says("program.output", { base64: btoa("curl: (6)") }, 1);
+  await waits(3999);
+  assert.equal(asksOf(kernel), before);
+  await waits(1);
+  assert.equal(asksOf(kernel), before + 1);
+  // Nobody asks while nobody looks: another page is in front, or the terminal is out of view.
+  const log = terminal.classed("log")[0] as Page;
+  for (const [hides, shows] of [
+    [() => Object.assign(document, { visibilityState: "hidden" }), () => Object.assign(document, { visibilityState: "visible" })],
+    [() => (log.rect = { x: 0, y: 2000, width: 10, height: 10 }), () => (log.rect = { x: 0, y: 10, width: 10, height: 10 })],
+  ] as [() => void, () => void][]) {
+    hides();
+    const asked = asksOf(kernel);
+    await waits(20_000);
+    assert.equal(asksOf(kernel), asked);
+    shows();
+    await waits();
+    assert.equal(asksOf(kernel), asked + 1);
+  }
+  // Once more as it ends, and not after.
+  kernel.answers["program.refusals"] = { refusals: { revision: 3, refusals: [CRATES] } };
+  const last = asksOf(kernel);
+  kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
+  await turns();
+  await waits(20_000);
+  assert.equal(asksOf(kernel), last + 1);
+  end();
+});
+
+test("a terminal that was left, or whose page was, asks no more what its program was refused", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const leaves of [(terminal: Page) => terminal.button("Stop watching").click(), (_: Page, end: () => void) => end()]) {
+    const { made, kernel, terminal, end } = await bounded([CRATES]);
+    made.button("Watch s1").click();
+    await turns();
+    const before = asksOf(kernel);
+    assert.equal(before, 1);
+    leaves(terminal, end);
+    at.mock.timers.tick(20_000);
+    await turns();
+    assert.equal(asksOf(kernel), before);
+    end();
+  }
+});
+
+test("a program that may reach every public host is asked for none it did not reach", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { made, kernel, end } = await bounded([], { hosts: undefined });
+  assert.throws(() => made.button("Hosts it did not reach"));
+  made.button("Watch s1").click();
+  at.mock.timers.tick(20_000);
+  await turns();
+  assert.equal(asksOf(kernel), 0);
+  end();
+});
+
+test("what a program of the same name was refused is none of a terminal's before it, and no host goes into a program it was not refused to", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const another = { host: "other.example", reason: "not_named", at: 5 };
+  const { made, kernel, held, terminal, end } = await bounded([CRATES]);
+  made.button("Watch s1").click();
+  await turns();
+  const old = refusedOf(terminal).button("Let it reach this");
+  // Elsewhere it is made anew under its name, and was refused another host.
+  held.program = { ...held.program, revision: 9, hosts: ["b.example"], sessions: [] };
+  held.refused = [another];
+  old.click();
+  await turns();
+  assert.equal(form(made, "Change shell"), undefined);
+  assert.match(made.classed("trouble").map(({ textContent }) => textContent).join(""), /^shell was changed since it was refused crates\.example, so that was not added\./);
+  assert.equal(refusedOf(terminal).hidden, true);
+  assert.equal(refusedOf(terminal).classed("row").length, 0);
+  // Nor does its own last word bring them there.
+  const before = asksOf(kernel);
+  kernel.says("program.output", { ended: { reason: "It was changed." } }, 1);
+  await turns();
+  assert.equal(asksOf(kernel), before + 1);
+  assert.equal(refusedOf(terminal).classed("row").length, 0);
+  end();
+});
+
+test("a form that is open stays as it is filled in where a host was refused to a newer revision, and that is said beside the host", async () => {
+  const { made, kernel, held, terminal, end } = await bounded([CRATES]);
+  made.button("Change").click();
+  await turns();
+  await sets(form(made, "Change shell"), "Command", "typed");
+  held.program = { ...held.program, revision: 9 };
+  made.button("Hosts it did not reach").click();
+  await turns();
+  const lets = refusedOf(terminal).button("Let it reach this");
+  const filled = () => {
+    const at = form(made, "Change shell");
+    const command = at.tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Command")?.tagged("input")[0];
+    return [command?.value, at.tagged("input").filter((one) => one.getAttribute("aria-label") === "A host").map(({ value }) => value)];
+  };
+  const asked = kernel.asked("program.inspect").length;
+  lets.click();
+  await turns();
+  assert.deepEqual(filled(), ["typed", ["a.example"]]);
+  assert.equal(kernel.asked("program.inspect").length, asked);
+  assert.match(wrongIn(refusedOf(terminal)), /^shell was changed since you opened Change, and was refused this as it is now\. What you filled in is still there\. Cancel it and press Change again/);
+  // Opened anew by its person, it is of the program as it is now, and the host goes in.
+  form(made, "Change shell").button("Cancel").click();
+  made.button("Change").click();
+  await turns();
+  lets.click();
+  await turns();
+  assert.deepEqual(filled(), ["bash", ["a.example", "crates.example"]]);
+  assert.equal(wrongIn(refusedOf(terminal)), "");
+  // And a host that was refused before is put in no form of the newer one.
+  held.program = { ...held.program, revision: 10 };
+  made.button("Change").click();
+  await turns();
+  await sets(form(made, "Change shell"), "Command", "newer");
+  lets.click();
+  await turns();
+  assert.deepEqual(filled(), ["newer", ["a.example"]]);
+  end();
+});
+
+test("what a program was refused at its end is read though it ended at once, and once it is seen where nobody looked", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const waits = async (ms: number) => {
+    at.mock.timers.tick(ms);
+    await turns();
+  };
+  for (const isHidden of [false, true]) {
+    const { made, kernel, held, terminal, end } = await bounded([], { sessions: [] });
+    // No list says the session: it was over by the time one was read.
+    kernel.answers["program.session"] = { opened: { session: "s7", revision: 3 } };
+    made.button("Open a terminal").click();
+    await turns();
+    if (isHidden) Object.assign(document, { visibilityState: "hidden" });
+    held.refused = [CRATES];
+    const before = asksOf(kernel);
+    kernel.says("program.output", { ended: { reason: "It ended with status 6." } }, 1);
+    await turns();
+    if (isHidden) {
+      await waits(60_000);
+      assert.equal(asksOf(kernel), before);
+      Object.assign(document, { visibilityState: "visible" });
+      // Until it was read it is owed, whatever stood in the way.
+      kernel.answers["program.refusals"] = refusal("busy", "Not now.", "unavailable");
+      await waits(4000);
+      kernel.answers["program.refusals"] = () => ({ refusals: { revision: 3, refusals: held.refused } });
+      await waits(4000);
+    }
+    assert.deepEqual(refusedOf(terminal).classed("row").map((row) => row.tagged("code")[0]?.textContent), ["crates.example"]);
+    const last = asksOf(kernel);
+    await waits(60_000);
+    assert.equal(asksOf(kernel), last);
+    end();
+  }
+});
+
+test("a home that answers slowly is asked once at a time, and what its program was refused last is read after that", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const waits = async (ms: number) => {
+    at.mock.timers.tick(ms);
+    await turns();
+  };
+  const { made, kernel, held, terminal, end } = await bounded([]);
+  /** Each reading that waits for its answer. */
+  const asked: (() => void)[] = [];
+  const answers = async () => {
+    asked.shift()?.();
+    await turns();
+  };
+  kernel.answers["program.refusals"] = () => new Promise((done) => asked.push(() => done({ refusals: { revision: 3, refusals: held.refused } })));
+  const hosts = () => refusedOf(terminal).classed("row").map((row) => row.tagged("code")[0]?.textContent);
+  made.button("Watch s1").click();
+  await turns();
+  await waits(60_000);
+  assert.deepEqual([asksOf(kernel), asked.length], [1, 1]);
+  // It is heard however long it took, and the next begins once four seconds went by after it.
+  held.refused = [OLD_ONLY];
+  await answers();
+  assert.deepEqual(hosts(), ["six.example"]);
+  await waits(3999);
+  assert.equal(asked.length, 0);
+  await waits(1);
+  assert.equal(asked.length, 1);
+  // It ends while that one is under way, which knows nothing of the end.
+  kernel.says("program.output", { ended: { reason: "It ended with status 6." } }, 1);
+  await waits(60_000);
+  assert.equal(asked.length, 1);
+  await answers();
+  assert.equal(asked.length, 1);
+  held.refused = [CRATES, OLD_ONLY];
+  await waits(5000);
+  await answers();
+  assert.deepEqual(hosts(), ["crates.example", "six.example"]);
+  const last = asksOf(kernel);
+  await waits(60_000);
+  assert.equal(asksOf(kernel), last);
+  // One that is left while it waits begins none after it.
+  made.button("Watch s1").click();
+  await turns();
+  terminal.button("Stop watching").click();
+  const waited = at.mock.method(globalThis, "setTimeout");
+  await answers();
+  await waits(60_000);
+  assert.deepEqual([asksOf(kernel), waited.mock.callCount()], [last + 1, 0]);
+  end();
+});
+
+test("a terminal that was opened of a program that is another by now asks nothing of what that was refused", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const hosts of [["a.example"], undefined]) {
+    const { made, kernel, end } = await bounded([CRATES], { sessions: [], hosts });
+    kernel.answers["program.session"] = { opened: { session: "s7" } };
+    made.button("Open a terminal").click();
+    await turns();
+    at.mock.timers.tick(20_000);
+    await turns();
+    assert.equal(asksOf(kernel), 0);
+    end();
+  }
+});
+
+test("a host is put in no form in the place of another program's that is open, and whose that is, is said beside it", async () => {
+  const { made, kernel, terminal, end } = await bounded([CRATES], {}, { program: "web", revision: 7, sessions: [] });
+  rowOf(made, "web").button("Change").click();
+  await turns();
+  await sets(form(made, "Change web"), "Command", "typed");
+  rowOf(made, "shell").button("Hosts it did not reach").click();
+  await turns();
+  const lets = refusedOf(terminal).button("Let it reach this");
+  const asked = kernel.asked("program.inspect").length;
+  lets.click();
+  await turns();
+  const command = form(made, "Change web").tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Command")?.tagged("input")[0];
+  assert.deepEqual([command?.value, form(made, "Change shell"), kernel.asked("program.inspect").length], ["typed", undefined, asked]);
+  assert.match(wrongIn(refusedOf(terminal)), /^Change is open for web, and what you filled in there is still there\. Send or cancel it, and then add this host\./);
+  form(made, "Change web").button("Cancel").click();
+  lets.click();
+  await turns();
+  assert.equal(wrongIn(refusedOf(terminal)), "");
+  assert.deepEqual(form(made, "Change shell").tagged("input").filter((one) => one.getAttribute("aria-label") === "A host").map(({ value }) => value), ["a.example", "crates.example"]);
+  end();
+});
+
+test("a host that was refused is put in the form of its program, beside what is typed there, and sent as that is", async () => {
+  const other = { ...CRATES, host: "static.crates.example" };
+  const { made, kernel, held, terminal, end } = await bounded([CRATES, other], { way: "brain" });
+  made.button("Hosts it did not reach").click();
+  await turns();
+  const lets = (host: string) => (terminal.tagged("button").find((one) => one.getAttribute("aria-label") === `Let shell reach ${host}`) as Page).click();
+  lets("crates.example");
+  await turns();
+  await sets(form(made, "Change shell"), "Megabytes of a folder it keeps, or 0", "64");
+  // Twice is once, and what was typed meanwhile stays.
+  for (const host of ["static.crates.example", "static.crates.example"]) lets(host);
+  await turns();
+  assert.equal(kernel.asked("program.inspect").length, 1);
+  held.refused = [];
+  await sendsOf(made, "Change shell");
+  assert.deepEqual(kernel.asked("program.update"), [{ program: "shell", seen: 3, command: "bash", environment: [], keys: [], folder: { kept: { megabytes: 64 } }, hosts: ["a.example", "crates.example", "static.crates.example"] }]);
+  assert.match(terminal.textContent, /None that is still known\./);
+  assert.equal(terminal.classed("row").length, 0);
+  end();
+});
 
 test("a program's key is chosen of those that go to its provider, or to the address that is asked instead", async () => {
   const { made, kernel, end } = await programming();

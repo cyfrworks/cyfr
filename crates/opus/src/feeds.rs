@@ -128,7 +128,7 @@ impl Feed {
     fn ending(&self) -> Result<About, arca::StoreError> {
         let of = (self.id, self.binding.name.clone());
         let starts = self.binding.starts(&self.version);
-        triggers::ending(of, &self.binding.label, starts, self.so())
+        triggers::ending(of, &self.binding.label, &starts, self.so())
     }
 
     /// This feed and no other: one that is made anew has the name, and is
@@ -139,10 +139,8 @@ impl Feed {
 
     /// The same before it is paused in `tx`.
     pub(crate) fn pausing(&self, opus: &Opus, tx: &WriteTx<'_>) -> Result<About, Refusal> {
-        let facts = vec![
-            Fact::written("Called", &self.binding.label),
-            Fact::written("Starts", self.binding.starts(&self.version)),
-        ];
+        let mut facts = Fact::whole("Called", &self.binding.label);
+        facts.push(Fact::written("Starts", self.binding.starts(&self.version)));
         triggers::turning(opus, tx, self.itself(), self.revision, facts)
     }
 
@@ -180,11 +178,9 @@ impl Feed {
 fn does((binding, version): (&Binding, &EntryRef), runs: &str) -> Vec<Fact> {
     let args = json::write(&binding.args);
     let shape = json::write(&binding.shape.write());
-    let mut facts = vec![
-        Fact::written("Shown as", &binding.label),
-        Fact::written("Starts", binding.starts(version)),
-        Fact::said("Every", format!("{} minutes", binding.minutes)),
-    ];
+    let mut facts = Fact::whole("Shown as", &binding.label);
+    facts.push(Fact::written("Starts", binding.starts(version)));
+    facts.push(Fact::said("Every", format!("{} minutes", binding.minutes)));
     facts.extend(Fact::whole("With", &args));
     facts.extend(Fact::whole("Holds to", &shape));
     facts.push(Fact::said("Runs", runs));
@@ -202,7 +198,7 @@ fn setting(
     let was = before.map(|(it, _)| (it.id, it.so(), is_paused));
     let mut facts = Vec::new();
     if let Some((before, _)) = before {
-        facts.push(Fact::written("Replaces", &before.binding.label));
+        facts.extend(Fact::whole("Replaces", &before.binding.label));
         let starts = before.binding.starts(&before.version);
         facts.push(Fact::written("Starts now", starts));
         facts.push(Fact::said("Its last result", "Cleared"));

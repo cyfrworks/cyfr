@@ -26,7 +26,7 @@ mod rows;
 mod tests;
 
 use std::collections::BTreeMap;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
@@ -169,15 +169,24 @@ const ASKED_OF_LATE_MS: u64 = 60_000;
 pub(crate) struct Links {
     greeted: Mutex<BTreeMap<RunId, Greeting>>,
     at_work: Mutex<BTreeMap<RunId, usize>>,
+    /// How many greetings began.
+    begun: AtomicU64,
     numbers: AtomicU64,
 }
 
-/// How a server was last greeted, as it is at its `revision`.
-struct Greeting {
+/// When somebody began to greet a server, of all who did: as it was at which
+/// revision, by which look at it or since which, and which of all greetings of
+/// this opening it is.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Began {
     revision: u64,
-    /// The last look at it that was heard. Those of several at once are kept in
-    /// the order of their numbers, and may be told here in any other.
     look: u64,
+    number: u64,
+}
+
+/// How a server was greeted by whoever began that last.
+struct Greeting {
+    began: Began,
     /// None where whoever is next greets it anew.
     greeted: Option<Greeted>,
 }
@@ -186,58 +195,46 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Has `held` say how `server` was `greeted`, unless it says so of a later
-/// look at it, or of what it was made since.
-fn greets(
-    held: &mut BTreeMap<RunId, Greeting>,
-    server: &Server,
-    look: u64,
-    greeted: Option<Greeted>,
-) {
-    let of = |last: &Greeting| (last.revision, last.look);
-    let revision = server.revision;
-    if held
-        .get(&server.ask)
-        .is_none_or(|last| of(last) <= (revision, look))
-    {
-        let last = Greeting {
-            revision,
-            look,
-            greeted,
-        };
-        held.insert(server.ask, last);
-    }
-}
-
 impl Links {
-    fn greeted(&self, server: &Server) -> Option<Greeted> {
+    /// How `server` was greeted, and when that began.
+    fn greeted(&self, server: &Server) -> Option<(Began, Greeted)> {
         let held = lock(&self.greeted);
         let last = held.get(&server.ask)?;
-        let is_of_it = last.revision == server.revision;
-        last.greeted.clone().filter(|_| is_of_it)
+        let greeted = last.greeted.clone()?;
+        (last.began.revision == server.revision).then_some((last.began, greeted))
     }
 
-    /// Whoever used `server` greeted it so.
-    fn greets(&self, server: &Server, greeted: Greeted) {
+    /// Whoever is about to use `server` greets it from here on.
+    fn begins_to_greet(&self, server: &Server) -> Began {
+        let held = lock(&self.greeted);
+        let last = held.get(&server.ask).map(|last| last.began);
+        let last = last.filter(|last| last.revision == server.revision);
+        self.began(server, last.map_or(0, |last| last.look))
+    }
+
+    /// The look `look` at `server` begins, which greets it anew: how it was
+    /// greeted before that is good for nobody.
+    fn looks(&self, server: &Server, look: u64) -> Began {
+        let began = self.began(server, look);
+        self.greets(server, began, None);
+        began
+    }
+
+    fn began(&self, server: &Server, look: u64) -> Began {
+        Began {
+            revision: server.revision,
+            look,
+            number: self.begun.fetch_add(1, Ordering::Relaxed) + 1,
+        }
+    }
+
+    /// `server` was `greeted` so by whoever `began` it then, or not at all.
+    /// Whoever comes late changes nothing of what began after that.
+    fn greets(&self, server: &Server, began: Began, greeted: Option<Greeted>) {
         let mut held = lock(&self.greeted);
         let last = held.get(&server.ask);
-        let look = last.filter(|last| last.revision == server.revision);
-        let look = look.map_or(0, |last| last.look);
-        self::greets(&mut held, server, look, Some(greeted));
-    }
-
-    /// The look `look` at `server` was heard, which was `greeted` so if it
-    /// answered. Nothing of that stands where a later one was heard.
-    fn hears(&self, server: &Server, look: u64, greeted: Option<Greeted>) {
-        greets(&mut lock(&self.greeted), server, look, greeted);
-    }
-
-    /// `server`, as it is at its revision, is greeted anew by whoever is next.
-    fn forgets(&self, server: &Server) {
-        let mut held = lock(&self.greeted);
-        let last = held.get_mut(&server.ask);
-        if let Some(last) = last.filter(|last| last.revision == server.revision) {
-            last.greeted = None;
+        if last.is_none_or(|last| last.began <= began) {
+            held.insert(server.ask, Greeting { began, greeted });
         }
     }
 
@@ -911,13 +908,14 @@ impl ToolServers<'_> {
             schema: &schema,
             arguments: op.args().arguments.value(),
         };
-        let greeted = match links.greeted(server) {
-            Some(greeted) => greeted,
+        let (mut began, greeted) = match links.greeted(server) {
+            Some(last) => last,
             None => {
+                let began = links.begins_to_greet(server);
                 // Its tool was asked for nothing yet, whatever came of this.
                 let greeted = client.greets(until).await.map_err(unanswered)?.0;
-                links.greets(server, greeted.clone());
-                greeted
+                links.greets(server, began, Some(greeted.clone()));
+                (began, greeted)
             }
         };
         let mut used = client.uses(&greeted, &what, until).await;
@@ -925,12 +923,14 @@ impl ToolServers<'_> {
             if used != Err(Unanswered::Forgotten) {
                 break;
             }
-            links.forgets(server);
+            // That one is over, and none that began since.
+            links.greets(server, began, None);
             if let At::Url(_) = server.at {
                 return Err(SESSION_OVER);
             }
+            began = links.begins_to_greet(server);
             let greeted = client.shakes_hands(until).await.map_err(unanswered)?.0;
-            links.greets(server, greeted.clone());
+            links.greets(server, began, Some(greeted.clone()));
             used = client.uses(&greeted, &what, until).await;
         }
         used.map_err(|why| match why {

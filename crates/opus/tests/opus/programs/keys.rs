@@ -908,6 +908,24 @@ async fn a_program_is_given_a_key_only_where_it_can_ask_with_it() {
             "{url}"
         );
     }
+    // Nor is anybody asked for one that is known to be sent nowhere: this
+    // machine's own, or a private address the operator did not list.
+    for url in [
+        "https://localhost",
+        "https://api.localhost/v1",
+        "https://127.0.0.1:8443",
+        "https://192.168.1.1/v1",
+        "https://[::1]",
+    ] {
+        let mut args = keyed(|_| {});
+        args["keys"][0]["url"] = json!(url);
+        let no = home.creates(&args).await.unwrap_err();
+        assert_eq!(
+            refused(&no),
+            (Class::InvalidArgument, "program_key_address_refused"),
+            "{url}"
+        );
+    }
     assert!(home.lists().await.is_empty());
     for url in ["https://api.example", "https://api.example:8443/a/v1"] {
         let mut args = keyed(|_| {});

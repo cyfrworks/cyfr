@@ -268,6 +268,18 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 					t.Fatal(err)
 				}
 			},
+			"a record and another after it": func(r *restoreScenario) {
+				at := filepath.Join(r.dir, laidRecord)
+				if err := os.WriteFile(at, []byte(read(t, at)+read(t, at)), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
+			"a record and more after it": func(r *restoreScenario) {
+				at := filepath.Join(r.dir, laidRecord)
+				if err := os.WriteFile(at, []byte(read(t, at)+"}"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			},
 			"another folder's record": func(r *restoreScenario) { record(r, func(laid map[string]string) { laid["folder"] = "/elsewhere" }) },
 			"another list's record":   func(r *restoreScenario) { record(r, func(laid map[string]string) { laid["list"] = "D:P(A;;FA;;;WD)" }) },
 		} {
@@ -316,12 +328,15 @@ func TestUpdateRefreshesCaddyfileAndAsksOnEdits(t *testing.T) {
 		if err := u.switchCaddyfile(); err != nil || !fileExists(filepath.Join(snapshot, laidRecord)) {
 			t.Fatalf("the switch answered %v, and its record is there: %t", err, fileExists(filepath.Join(snapshot, laidRecord)))
 		}
-		as := u.placedAs
-		u.placedAs = nil
-		if err := u.putCaddyfileBack(); err == nil || !strings.Contains(err.Error(), "is left as it is") || read(t, "Caddyfile") != theCaddyfile {
-			t.Errorf("it answered %v, and Caddyfile holds %q", err, read(t, "Caddyfile"))
+		if err := errors.Join(os.Rename("Caddyfile", "aside"), os.Mkdir("Caddyfile", 0o755)); err != nil {
+			t.Fatal(err)
 		}
-		u.placedAs = as
+		if err := u.putCaddyfileBack(); err == nil || !strings.Contains(err.Error(), "could not be taken back: Caddyfile is not a file") || !fileExists("Caddyfile") || !fileExists(filepath.Join(snapshot, laidRecord)) {
+			t.Errorf("it answered %v, with the record there: %t", err, fileExists(filepath.Join(snapshot, laidRecord)))
+		}
+		if err := errors.Join(os.Remove("Caddyfile"), os.Rename("aside", "Caddyfile")); err != nil {
+			t.Fatal(err)
+		}
 		if err := u.putCaddyfileBack(); err != nil || fileExists("Caddyfile") || fileExists(filepath.Join(snapshot, laidRecord)) {
 			t.Errorf("taken back it answered %v, with the file there: %t, and its record: %t", err, fileExists("Caddyfile"), fileExists(filepath.Join(snapshot, laidRecord)))
 		}

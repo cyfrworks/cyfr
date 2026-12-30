@@ -26,7 +26,7 @@ pub(crate) const GONE: &str = "What it holds is gone for good once this is done.
 /// What an account that is connected again does to it.
 pub(crate) const STAYS: &str = "It stays as it is until you have signed in.";
 
-const TOO_MANY: Refusal = Refusal::new(
+pub(crate) const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("too_many_have_it"),
     "More tool servers and programs have this credential than a card can name. Remove some, or give them another credential first.",
@@ -139,6 +139,23 @@ fn known(row: &EntryRow) -> [Was; 13] {
     ]
 }
 
+/// What comes of a way that something has a credential, and what a card calls
+/// that.
+const WAYS: [(Goes, &str, &str); 3] = [
+    (Goes::On, "was_had_by", "Goes on with the new one"),
+    (
+        Goes::Where,
+        "was_had_where",
+        "Goes on only where the new one may be sent",
+    ),
+    (Goes::No, "was_had", "Stops until you set it up again"),
+];
+
+/// Whether `it` is what a card says of those that have the credential.
+pub(crate) fn is_of_holders(it: &Also) -> bool {
+    WAYS.iter().any(|(_, name, _)| *name == it.name)
+}
+
 /// What becomes of the tool servers and programs that have `held` once `now`
 /// stands there: each way one has it is said by itself, under what comes of
 /// that way, as the commit decides each by itself (`deck::gives_instead`).
@@ -146,15 +163,7 @@ fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Wa
     let given = deck::given_of(rows, held, now)?;
     let each: BTreeSet<_> = given.iter().map(|(it, _)| &it.definition).collect();
     let mut had = Vec::new();
-    for (goes, name, label) in [
-        (Goes::On, "was_had_by", "Goes on with the new one"),
-        (
-            Goes::Where,
-            "was_had_where",
-            "Goes on only where the new one may be sent",
-        ),
-        (Goes::No, "was_had", "Stops until you set it up again"),
-    ] {
+    for (goes, name, label) in WAYS {
         let ways = given.iter().filter(|(_, it)| *it == goes);
         let ways: BTreeSet<_> = ways
             .map(|(answer, _)| format!("{}: {}", answer.named, answer.about))

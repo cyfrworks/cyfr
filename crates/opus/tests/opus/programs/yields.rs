@@ -14,10 +14,10 @@ use prima::teller::CredentialKind;
 use sanctum::testing::renews;
 
 use super::brain::{COMMAND, going_on, hears, saying, thinker, thread};
-use super::dropped::stops;
 use super::shown::{MINUTE_MS, elsewhere, key, rests, shown};
 use super::teller::secret;
 use super::*;
+use crate::support::stops;
 
 /// How many places one person has here, and the home.
 const PLACES: u8 = 3;
