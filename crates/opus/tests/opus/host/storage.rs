@@ -549,6 +549,55 @@ async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() 
     }
 }
 
+/// What a run puts behind a file keeps the bytes there are, and those are from
+/// all that they are from as it is written: also from what somebody had read who
+/// wrote the very same while room was found.
+#[tokio::test]
+async fn what_a_run_puts_behind_a_file_keeps_what_that_is_from_as_it_is_written() {
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 3], &ALL).await;
+    let home = home.on_its_own_files();
+    let (path, me) = ("data/one.txt", sanctum::testing::people().seated[0]);
+    let opus = home.opus.clone();
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let puts = async |text: &str, from: &[ScopeId]| {
+        let from = from.iter().copied().collect();
+        opus::testkit::writes_from(&opus, me, path, text.as_bytes(), from).await;
+    };
+    puts("1234", &[]).await;
+    let room = Room::of(&home).await;
+    room.is(1 << 20);
+    let asked = [(); 2].map(|()| {
+        let ((came, comes), (go, goes)) = (oneshot::channel(), oneshot::channel());
+        room.slow.lock().unwrap().push_back((came, goes));
+        (comes, go)
+    });
+    let held = home.held_to(room.clone());
+    let (_, _, mut runner) = attached(&held, &mut worker, KEEPER, "api#go").await;
+    let [(looks, looked), (writes, written)] = asked;
+    let meanwhile = async {
+        // It is longer by then, so there is room to be found once more.
+        looks.await.unwrap();
+        puts("123456789", &[]).await;
+        looked.send(()).unwrap();
+        writes.await.unwrap();
+        puts("123456789", &[studio]).await;
+        written.send(()).unwrap();
+    };
+    let adds = brings(1, "append", path, b"!");
+    let (told, ()) = tokio::join!(runner.call(Callback::Storage, &adds), meanwhile);
+    told.ok();
+
+    let (run, _, mut reader) = attached(&held, &mut worker, KEEPER, "api#go").await;
+    let read = reader
+        .call(Callback::Storage, &act(1, "read", path))
+        .await
+        .ok();
+    let expected = json!({ "content": b64::encode(b"123456789!"), "encoding": "base64", "path": path, "size": 10 });
+    assert_eq!(read, json_of(expected));
+    let read = held.run(run).await.unwrap().read_scopes;
+    assert!(read.contains(&studio), "{read:?}");
+}
+
 /// A home in `folder` that decides by its own rows, and whose person holds
 /// the same reagent, which reaches the files the home keeps.
 async fn live_keeper(folder: &Path) -> (Home, Worker, Caller) {
