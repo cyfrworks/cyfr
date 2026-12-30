@@ -146,6 +146,16 @@ test("what a kind's secret cannot be is said before anyone signs, as its teller 
   assert.equal(unfit("bundle", { a: "x".repeat(8192), b: "x".repeat(8192) }), "That is longer than a secret may be.");
 });
 
+test("whoever pasted a secret that was hidden already is told so, whichever kind it is for", () => {
+  // The same file, `no_credential_is_the_mask_itself`.
+  const hidden = "This secret was hidden where you copied it: [REDACTED] stands in its place. Copy it from where it is shown whole.";
+  const as = (kind: Credential["kind"], value: string) => (kind === "bundle" ? { id: "AKIA", key: value } : documentOf(kind, value));
+  for (const kind of ["api_key", "registry", "chat", "signing", "oauth_client", "bundle"] as const) {
+    for (const value of ["[REDACTED]", "Bearer [REDACTED]"]) assert.equal(unfit(kind, as(kind, value)), hidden, `${kind} ${value}`);
+  }
+  for (const value of ["REDACTED", "[REDACTED", "[REDACTED]x", "x[REDACTED]", "[REDACTED] x"]) assert.equal(unfit("signing", as("signing", value)), undefined, value);
+});
+
 test("a client's secret goes to the one address it is traded at, over HTTPS", () => {
   const at = { hosts: ["id.example"], scheme: "https", methods: ["POST"] };
   assert.deepEqual(tradedAt("https://id.example/token/"), { ...at, port: 443, paths: ["/token"] });
