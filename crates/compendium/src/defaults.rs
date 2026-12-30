@@ -38,6 +38,8 @@ const MAX_NAMED: usize = 4;
 const MAX_NAMED_CHARS: usize = 64;
 /// The most of them that an entry's page says are used for nothing.
 const MAX_UNUSED: usize = 64;
+/// The most characters that one fact of a card shows.
+const MAX_FACT_CHARS: usize = 512;
 /// The most bytes of an address.
 const MAX_ADDRESS_BYTES: usize = 512;
 
@@ -61,7 +63,35 @@ struct Places {
     hosts: BTreeSet<String>,
 }
 
+/// Whether `wider`, the name of a host or a pattern of them, has `host` in it.
+fn covers(wider: &str, host: &str) -> bool {
+    let is_within = match (HostPattern::parse(host), HostPattern::parse(wider)) {
+        (Ok(host), Ok(wider)) => host.is_within(&wider),
+        _ => false,
+    };
+    wider == "*" || wider == host || is_within
+}
+
 impl Places {
+    /// Whether a host or a pattern of these has the host of `place` in it, which
+    /// may be sent to then, whatever becomes of `place`.
+    fn reach(&self, place: &str) -> bool {
+        let host = host_in(place).unwrap_or(place);
+        self.hosts.iter().any(|it| covers(it, host))
+    }
+
+    /// Those that one of `places` has in it, or that are at the host of one.
+    fn beside(&self, places: &BTreeSet<String>) -> BTreeSet<String> {
+        let is_within = |host: &str| {
+            let mut places = places.iter().map(|it| host_in(it).unwrap_or(it));
+            places.any(|it| covers(it, host))
+        };
+        let addresses = self.addresses.keys();
+        let addresses = addresses.filter(|it| host_in(it).is_some_and(is_within));
+        let hosts = self.hosts.iter().filter(|it| is_within(it));
+        addresses.chain(hosts).cloned().collect()
+    }
+
     /// Those `before` did not have, as a person reads them.
     ///
     /// An address is another one by its path too: whoever answers there may be
@@ -78,17 +108,7 @@ impl Places {
             let named = **ships && before.hosts.contains(&host) && !has(before, &host);
             !before.addresses.contains_key(*address) && !named
         });
-        let is_within = |host: &str| {
-            let covers =
-                |wider: &String| match (HostPattern::parse(host), HostPattern::parse(wider)) {
-                    (Ok(host), Ok(wider)) => host.is_within(&wider),
-                    _ => false,
-                };
-            before
-                .hosts
-                .iter()
-                .any(|it| it == "*" || it == host || covers(it))
-        };
+        let is_within = |host: &str| before.hosts.iter().any(|it| covers(it, host));
         let shipped = |host: &str| {
             let mut addresses = before.addresses.iter();
             addresses.any(|(it, ships)| *ships && at(it).as_deref() == Some(host))
@@ -124,10 +144,13 @@ impl Sends {
             (sends.requests.beyond(&other.requests), keys.collect())
         };
         let (requests, keys) = of(self, before);
+        let mut left = before.requests.beyond(&self.requests);
+        left.retain(|place| !self.requests.reach(place));
         Elsewhere {
             requests,
             keys,
-            left: before.requests.beyond(&self.requests),
+            stays: self.requests.beside(&left),
+            left,
             reads: self.reads,
             others: Others::default(),
         }
@@ -141,6 +164,8 @@ pub(crate) struct Elsewhere {
     keys: BTreeSet<String>,
     /// Where it would send no more.
     left: BTreeSet<String>,
+    /// Where it sends still, within any of that or at the same host.
+    stays: BTreeSet<String>,
     /// Whether its code is shown a secret.
     reads: bool,
     /// Where another of its versions would, which runs where it is named.
@@ -190,6 +215,28 @@ impl Others {
     }
 }
 
+/// What a card calls where an entry sends that it could send to before. It is
+/// new to nobody, and left out of a card that has no room for it.
+pub(crate) const STILL: &str = "Still sends to";
+
+/// Where an entry sends that it could send to before: as many as one fact
+/// holds, and how many more.
+fn still(places: &[&String]) -> Option<Fact> {
+    let said = |shown: usize| {
+        let mut words: Vec<_> = places[..shown].iter().map(ToString::to_string).collect();
+        if shown < places.len() {
+            let and = if shown == 0 { "" } else { "and " };
+            let more = places.len() - shown;
+            words.push(format!("{and}{more} more that it could send to before"));
+        }
+        Fact::written(STILL, words.join(", "))
+    };
+    let fits = |fact: &Fact| fact.value.chars().count() <= MAX_FACT_CHARS;
+    let all = Some(said(places.len())).filter(fits);
+    let some = || (0..places.len()).map(said).take_while(fits).last();
+    all.or_else(some).filter(|_| !places.is_empty())
+}
+
 impl Elsewhere {
     /// The same, with where the others would send.
     pub(crate) fn beside(self, others: Others) -> Self {
@@ -206,7 +253,8 @@ impl Elsewhere {
         self
     }
 
-    /// What its person is told of it: every place, and each of them whole.
+    /// What its person is told of it: every place that is new, and each of them
+    /// whole.
     pub(crate) fn facts(&self) -> Vec<Fact> {
         let said = |label: &str, places: &BTreeSet<String>| {
             if places.iter().eq(["*"]) {
@@ -222,6 +270,8 @@ impl Elsewhere {
         };
         let mut facts = said("Sends requests to", &self.requests);
         facts.extend(said(left, &self.left));
+        let stays: Vec<_> = self.stays.difference(&self.requests).collect();
+        facts.extend(still(&stays));
         facts.extend(said("Another version sends to", &others.requests));
         if self.reads && !self.requests.is_empty() || others.reads {
             let secret = "May be sent there too: nothing holds it to a host";
@@ -415,16 +465,22 @@ impl Manifest {
     /// Refuses to run this version where the one its person uses, or used
     /// last, sends to an address they gave it and this one knows of no such: it
     /// would go on sending where they moved it from. So it does where this one
-    /// alone takes for an address what they were not told is one.
+    /// alone takes for an address what they were not told is one, which it is
+    /// told by being chosen, or by the changes being made again.
     pub(crate) fn follows(&self, changes: &Changes) -> Result<(), Refusal> {
         let own = self.addressed(&changes.text)?;
         let lost = changes.used.difference(&own);
         let untold = own.difference(&changes.told);
-        let names: Vec<_> = lost.chain(untold).map(String::as_str).collect();
+        let names: Vec<_> = lost.clone().chain(untold).map(String::as_str).collect();
         if names.is_empty() {
             return Ok(());
         }
-        Err(self.cannot_be(&names))
+        if lost.count() > 0 {
+            return Err(self.cannot_be(&names));
+        }
+        // What is no address at all is to be changed, whoever is told.
+        self.given(Some(&changes.text))?;
+        Err(self.is_untold(&names))
     }
 
     /// Where a run of it that names it sends, with `changes` made of the
@@ -556,11 +612,29 @@ impl Manifest {
     /// The version cannot have what its person made of these defaults: which
     /// they are, and what to do about it.
     fn cannot_be(&self, names: &[&str]) -> Refusal {
+        self.does_not_fit(
+            names,
+            "cannot be run so. Change it again on its page under Entries, or save {} there to go \
+             back to what it ships with.",
+        )
+    }
+
+    /// The version would send where its person changed these defaults to, and
+    /// they were not told so: which they are, and how they are.
+    fn is_untold(&self, names: &[&str]) -> Refusal {
+        self.does_not_fit(
+            names,
+            "takes that for an address to send to, which you were not told when you changed it. \
+             Choose that version on its page under Entries, and it can be run. If a version is in \
+             use, saving the changes there again does the same.",
+        )
+    }
+
+    fn does_not_fit(&self, names: &[&str], why: &str) -> Refusal {
         let name = |name: &&str| -> String { name.escape_debug().take(MAX_NAMED_CHARS).collect() };
         let shown: Vec<_> = names.iter().take(MAX_NAMED).map(name).collect();
         let message = format!(
-            "You changed {} of {}, and version {} cannot be run so. Change it again on its page \
-             under Entries, or save {{}} there to go back to what it ships with.",
+            "You changed {} of {}, and version {} {why}",
             shown.join(", "),
             self.entry.unversioned(),
             self.entry.version().unwrap_or_default(),
@@ -749,7 +823,49 @@ mod tests {
         }
         // What only a version takes for an address that was not there yet.
         let before = changes(moved, &named, &[&named]);
-        assert!(addressed.follows(&before).is_err());
+        let why = addressed.follows(&before).unwrap_err();
+        assert_eq!(why.reason, DO_NOT_FIT);
+        assert_eq!(
+            why.message,
+            "You changed at of r:local.a, and version 1.0.0 takes that for an address to send to, \
+             which you were not told when you changed it. Choose that version on its page under \
+             Entries, and it can be run. If a version is in use, saving the changes there again \
+             does the same."
+        );
         assert_eq!(named.follows(&before), Ok(()));
+        // And it can, by either.
+        for used in both {
+            assert_eq!(addressed.follows(&changes(moved, used, &both)), Ok(()));
+        }
+        // What is no address is to be changed whoever is told.
+        let unfit = changes(r#"{"at":"nowhere"}"#, &named, &[&named]);
+        let why = addressed.follows(&unfit).unwrap_err();
+        assert!(why.message.contains("cannot be run so"), "{why:?}");
+    }
+
+    #[test]
+    fn what_stays_is_said_as_far_as_one_fact_holds_it() {
+        let says = |places: &[String]| {
+            let stays = places.iter().cloned().collect();
+            let elsewhere = Elsewhere {
+                stays,
+                ..Elsewhere::default()
+            };
+            let facts = elsewhere.facts();
+            assert!(facts.len() <= 1);
+            facts.into_iter().next().map(|it| it.value)
+        };
+        assert_eq!(says(&[]), None);
+        // Two that fill a fact to the last letter, and a letter more.
+        let host = |first: &str, long: usize| format!("{first}{}", "m".repeat(long - 1));
+        let (a, b) = (host("a", 255), host("b", 255));
+        let whole = format!("{a}, {b}");
+        assert_eq!(whole.len(), MAX_FACT_CHARS);
+        assert_eq!(says(&[a.clone(), b]), Some(whole));
+        let one = format!("{a}, and 1 more that it could send to before");
+        assert_eq!(says(&[a, host("b", 256)]), Some(one));
+        // One that leaves no room for how many more there are.
+        let none = "2 more that it could send to before".to_owned();
+        assert_eq!(says(&[host("a", 500), host("b", 20)]), Some(none));
     }
 }

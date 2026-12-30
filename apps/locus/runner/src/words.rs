@@ -55,6 +55,16 @@ pub fn timeout(budget_ms: u64) -> String {
     format!("Execution timeout after {budget_ms}ms")
 }
 
+/// A run stopped past its budget while a request of its, or of a run it called,
+/// waited for a connection.
+pub fn timeout_unconnected(budget_ms: u64) -> String {
+    let timeout = timeout(budget_ms);
+    format!(
+        "{timeout} while a request waited for a connection: this run and those \
+         beside it had as many open as they may"
+    )
+}
+
 /// A reagent the engine did not compile: its words.
 pub fn not_compiled(words: &str) -> String {
     format!(

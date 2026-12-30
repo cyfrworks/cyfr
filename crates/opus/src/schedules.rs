@@ -5,8 +5,8 @@
 //! started before still goes on.
 
 use arca::{
-    AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Tx, Value,
-    WallTime, WriteTx,
+    AthanorRead, AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead,
+    ScopedTx, Tx, Value, WallTime, WriteTx,
 };
 use prima::json;
 use prima::op::Operation;
@@ -121,18 +121,23 @@ impl Record for Schedule {
 
 impl Schedule {
     /// What a turn's person is asked before it is ended.
-    fn ending(&self) -> Result<About, arca::StoreError> {
+    fn ending(&self, opus: &Opus, rows: &AthanorRead<'_, '_>) -> Result<About, arca::StoreError> {
         let of = (self.id, self.id.to_string());
         let set = (&self.title, &self.when, &self.starts);
-        triggers::ending(of, &self.title, triggers::named(&self.starts), set)
+        let starts = triggers::named(opus, rows, &self.starts);
+        triggers::ending(of, &self.title, &starts, set)
     }
 
     /// The same before it is paused in `tx`.
-    pub(crate) fn pausing(&self, opus: &Opus, tx: &WriteTx<'_>) -> Result<About, Refusal> {
-        let facts = vec![
-            Fact::written("Called", &self.title),
-            Fact::written("Starts", triggers::named(&self.starts)),
-        ];
+    pub(crate) fn pausing(
+        &self,
+        opus: &Opus,
+        tx: &WriteTx<'_>,
+        rows: &AthanorRead<'_, '_>,
+    ) -> Result<About, Refusal> {
+        let starts = triggers::named(opus, rows, &self.starts);
+        let mut facts = Fact::whole("Called", &self.title);
+        facts.extend(Fact::whole("Starts", &starts));
         triggers::turning(
             opus,
             tx,
@@ -143,8 +148,14 @@ impl Schedule {
     }
 
     /// The same before it goes on: all that it then does.
-    pub(crate) fn resuming(&self, opus: &Opus, tx: &WriteTx<'_>) -> Result<About, Refusal> {
-        let facts = does(&self.title, &self.when, &self.starts);
+    pub(crate) fn resuming(
+        &self,
+        opus: &Opus,
+        tx: &WriteTx<'_>,
+        rows: &AthanorRead<'_, '_>,
+    ) -> Result<About, Refusal> {
+        let starts = triggers::named(opus, rows, &self.starts);
+        let facts = does(&self.title, &self.when, (&self.starts, &starts));
         let of = (self.id, self.id.to_string());
         triggers::turning(opus, tx, of, self.revision, facts)
     }
@@ -207,13 +218,12 @@ fn said(when: &When) -> String {
     }
 }
 
-/// All that a schedule called `title` does, as a card shows it.
-fn does(title: &str, when: &When, starts: &Starts) -> Vec<Fact> {
-    let mut facts = vec![
-        Fact::written("Called", title),
-        Fact::written("When", said(when)),
-        Fact::written("Starts", triggers::named(starts)),
-    ];
+/// All that a schedule called `title` does, as a card shows it: what it starts
+/// is `named` so.
+fn does(title: &str, when: &When, (starts, named): (&Starts, &str)) -> Vec<Fact> {
+    let mut facts = Fact::whole("Called", title);
+    facts.push(Fact::written("When", said(when)));
+    facts.extend(Fact::whole("Starts", named));
     facts.extend(match starts {
         Starts::Reagent(reagent) => Fact::whole("With", &json::write(reagent.input.value())),
         Starts::Thread(note) => Fact::whole("Says", &note.note),
@@ -225,9 +235,11 @@ fn does(title: &str, when: &When, starts: &Starts) -> Vec<Fact> {
 /// place of what it was `before`: all that would run while they are away. An
 /// answer for good is for what is started, and of one there is for that one.
 fn setting(
+    (opus, rows): (&Opus, &AthanorRead<'_, '_>),
     args: &ScheduleSetArgs,
     before: Option<(&Schedule, ScheduleState)>,
 ) -> Result<About, arca::StoreError> {
+    let named = |starts: &Starts| triggers::named(opus, rows, starts);
     let (starts, entry) = match &args.starts {
         Starts::Reagent(reagent) => {
             let entry = reagent.entry.unversioned();
@@ -241,8 +253,8 @@ fn setting(
     };
     let mut facts = Vec::new();
     if let Some((before, state)) = before {
-        facts.push(Fact::written("Changes", &before.title));
-        facts.push(Fact::written("Starts now", triggers::named(&before.starts)));
+        facts.extend(Fact::whole("Changes", &before.title));
+        facts.extend(Fact::whole("Starts now", &named(&before.starts)));
         facts.push(Fact::written("Runs now", said(&before.when)));
         match state {
             ScheduleState::Active => {}
@@ -250,7 +262,11 @@ fn setting(
             ScheduleState::Over => facts.push(Fact::said("Is now", "Over")),
         }
     }
-    facts.extend(does(&args.title, &args.when, &args.starts));
+    facts.extend(does(
+        &args.title,
+        &args.when,
+        (&args.starts, &named(&args.starts)),
+    ));
     let was = before.map(|(it, state)| (it.id, &it.title, &it.when, &it.starts, state));
     let so = (&args.title, &args.when, &args.starts);
     triggers::about(on, entry, (was, so), facts)
@@ -545,7 +561,8 @@ impl Schedules<'_> {
             let was = before
                 .as_ref()
                 .map(|(it, stands)| Ok::<_, arca::StoreError>((it, state(&rows, it, *stands)?)));
-            let about = setting(args, was.transpose()?)?;
+            let own = tx.read_athanor(&grant);
+            let about = setting((&opus, &own), args, was.transpose()?)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleSetAnswer::Asked { card });
             }
@@ -630,7 +647,7 @@ impl Schedules<'_> {
             if triggers::stands(&opus, tx, &rows, it.id)? == Stands::Paused {
                 return Ok(paused);
             }
-            let about = it.pausing(&opus, tx)?;
+            let about = it.pausing(&opus, tx, &tx.read_athanor(&grant))?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(SchedulePauseAnswer::Asked { card });
             }
@@ -663,7 +680,7 @@ impl Schedules<'_> {
                 return Ok(ScheduleResumeAnswer::Resumed { schedule: id, next });
             }
             startable(&op, &opus, &rows, &it.starts)?;
-            let about = it.resuming(&opus, tx)?;
+            let about = it.resuming(&opus, tx, &tx.read_athanor(&grant))?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleResumeAnswer::Asked { card });
             }
@@ -785,7 +802,7 @@ impl Schedules<'_> {
             let (grant, schedule) = (op.enter(tx)?, op.args().schedule);
             let found = find(&tx.athanor(&grant), schedule)?.ok_or(NOT_FOUND)?;
             has_read(&op, &found.drew_on);
-            let about = found.ending()?;
+            let about = found.ending(&opus, &tx.read_athanor(&grant))?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleDeleteAnswer::Asked { card });
             }

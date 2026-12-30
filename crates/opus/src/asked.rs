@@ -5,13 +5,13 @@
 //! turn asks for: each that its catalog file says so of, and what starts by
 //! itself before it is set, set otherwise or ended.
 
-use arca::{Lane, ReserveState, ScopedTx, Value};
+use arca::{AthanorRead, Lane, ReserveState, ScopedTx, Value};
 use prima::digest::Digest;
 use prima::op::TurnApproval;
 use prima::task::BoxFuture;
-use prima::{Catalog, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId};
+use prima::{Catalog, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId};
 use sanctum::authority::StandingKind;
-use sanctum::ops::system::Verdict;
+use sanctum::ops::system::{self, Verdict};
 use sanctum::testing::{athanor_of, by_device};
 use sanctum::{Caller, Outcome, RawCall};
 use serde_json::json;
@@ -295,6 +295,22 @@ fn facts(facts: &[(&str, &str)]) -> Vec<(String, String)> {
     facts
         .map(|(label, value)| ((*label).to_owned(), (*value).to_owned()))
         .collect()
+}
+
+/// A title of `most` characters, all but the first of them nothing anybody would
+/// see, and how a card spells it out: longer than one fact of it.
+fn longest(most: usize) -> (String, String) {
+    let unseen = ["\u{fe0f}", "\\u{fe0f}"];
+    let [title, spelled] = unseen.map(|it| format!("\u{2708}{}", it.repeat(most - 1)));
+    assert!(title.chars().count() == most && spelled.chars().count() > 512);
+    (title, spelled)
+}
+
+/// What `facts` say under `label`, in as many of them as that takes.
+fn said(facts: Vec<system::Fact>, label: &str) -> String {
+    let pieces = facts.into_iter().filter(|it| it.label == label);
+    let pieces = pieces.inspect(|it| assert!(it.untrusted));
+    pieces.map(|it| it.value).collect()
 }
 
 /// Nothing starts by itself, starts something else, at another time or no
@@ -1041,6 +1057,122 @@ async fn a_home_whose_disk_is_nearly_full_takes_no_new_yes_and_uses_one_there_wa
         let shut = store.write(Lane::Normal, |_| Ok::<_, prima::Refusal>(()));
         assert!(shut.await.is_err());
     }
+}
+
+/// A card about a note names the thread it goes to by what its person calls it,
+/// between quotes, and by its id: as it is set, set otherwise, paused, resumed
+/// and ended. That is
+/// there whole, however long it is spelled out.
+#[tokio::test]
+async fn a_card_about_a_note_says_which_thread_it_goes_to() {
+    struct Calls([(ThreadId, String); 2]);
+    impl crate::ports::RunReaders for Calls {
+        fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
+            Ok(false)
+        }
+        fn called(
+            &self,
+            _: &AthanorRead<'_, '_>,
+            thread: ThreadId,
+        ) -> Result<Option<String>, Refusal> {
+            if thread == ThreadId::mint(1, [4; 10]) {
+                return Err(crate::rows::CORRUPT.into());
+            }
+            let known = self.0.iter().find(|(it, _)| *it == thread);
+            Ok(known.map(|(_, called)| called.clone()))
+        }
+    }
+    let mut home = shipped_home().await;
+    let [garden, planes] = [6, 7].map(|n| ThreadId::mint(1, [n; 10]));
+    let (longest, spelled) = longest(120);
+    let known = [(garden, "The \"garden\"".to_owned()), (planes, longest)];
+    home.opus.readers = std::sync::Arc::new(Calls(known));
+    let turn = home.turn(home.sender);
+    let set = |thread: ThreadId, title: &str| {
+        json!({ "title": title, "when": every_minute(),
+            "starts": { "thread": { "thread": thread, "note": "Water it" } } })
+    };
+    let asks = async |operation: &str, args: serde_json::Value| {
+        let card = home.is_asked(&turn, operation, args).await;
+        let cards = home.cards().await;
+        let card = cards.into_iter().find(|it| it.card == card).unwrap();
+        card.facts
+    };
+    // One nobody has, and one that does not read, is named by its id alone.
+    let [unread, gone] = [4, 5].map(|n| ThreadId::mint(1, [n; 10]));
+    for thread in [unread, gone] {
+        let facts = asks("schedule.set", set(thread, "Gone")).await;
+        assert_eq!(said(facts, "Starts"), format!("A note in {thread}"));
+    }
+
+    let me = by_device(home.sender);
+    for (thread, called) in [(garden, r#"The \"garden\""#), (planes, &spelled)] {
+        let named = format!(r#"A note in "{called}" ({thread})"#);
+        let facts = asks("schedule.set", set(thread, "Garden")).await;
+        assert_eq!(said(facts, "Starts"), named);
+
+        let made = home.does(&me, "schedule.set", set(thread, "Garden")).await;
+        let made = made.unwrap()["set"].take();
+        let (id, seen) = (&made["schedule"], &made["revision"]);
+        let mut other = set(gone, "Garden");
+        (other["schedule"], other["seen"]) = (id.clone(), seen.clone());
+        other["seen_paused"] = json!(false);
+        let facts = asks("schedule.set", other).await;
+        assert_eq!(said(facts, "Starts now"), named);
+        let it = json!({ "schedule": id, "seen": seen });
+        let facts = asks("schedule.pause", it.clone()).await;
+        assert_eq!(said(facts, "Starts"), named);
+        home.does(&me, "schedule.pause", it.clone()).await.unwrap();
+        let facts = asks("schedule.resume", it).await;
+        assert_eq!(said(facts, "Starts"), named);
+        let facts = asks("schedule.delete", json!({ "schedule": id })).await;
+        assert_eq!(said(facts, "Starts"), named);
+    }
+}
+
+/// What starts by itself is on its card by all that it is called, however long
+/// that is spelled out: as it is set, set otherwise, paused, resumed and ended.
+#[tokio::test]
+async fn a_card_says_the_whole_of_what_it_is_about_is_called() {
+    let home = shipped_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    let asks = async |operation: &str, args: &serde_json::Value, called: &str, labels: &[&str]| {
+        home.is_asked(&turn, operation, args.clone()).await;
+        let facts = home.cards().await.pop().unwrap().facts;
+        for label in labels {
+            assert_eq!(said(facts.clone(), label), called, "{operation}: {label}");
+        }
+    };
+
+    let (title, called) = longest(120);
+    let mut args = json!({ "title": title, "when": every_minute(), "starts": noting() });
+    asks("schedule.set", &args, &called, &["Called"]).await;
+    let mut made = home.does(&me, "schedule.set", args.clone()).await.unwrap();
+    let made = made["set"].take();
+    let it = json!({ "schedule": made["schedule"], "seen": made["revision"] });
+    (args["schedule"], args["seen"]) = (it["schedule"].clone(), it["seen"].clone());
+    args["seen_paused"] = json!(false);
+    args["when"] = json!({ "cron": { "expression": "0 8 * * *", "zone": 0 } });
+    asks("schedule.set", &args, &called, &["Changes", "Called"]).await;
+    asks("schedule.pause", &it, &called, &["Called"]).await;
+    home.does(&me, "schedule.pause", it.clone()).await.unwrap();
+    asks("schedule.resume", &it, &called, &["Called"]).await;
+    let ends = json!({ "schedule": it["schedule"] });
+    asks("schedule.delete", &ends, &called, &["Called"]).await;
+
+    let mut args = counts("many", 5);
+    let (label, called) = longest(80);
+    args["label"] = json!(label);
+    asks("feed.set", &args, &called, &["Shown as"]).await;
+    let made = home.does(&me, "feed.set", args.clone()).await.unwrap();
+    let it = json!({ "name": "many", "seen": made["set"]["revision"] });
+    (args["seen"], args["seen_paused"]) = (it["seen"].clone(), json!(false));
+    args["every_minutes"] = json!(1);
+    asks("feed.set", &args, &called, &["Replaces", "Shown as"]).await;
+    asks("feed.pause", &it, &called, &["Called"]).await;
+    home.does(&me, "feed.pause", it.clone()).await.unwrap();
+    asks("feed.resume", &it, &called, &["Shown as"]).await;
+    asks("feed.delete", &it, &called, &["Called"]).await;
 }
 
 /// Whether an entry runs, and has a function of that name, says of it: a turn

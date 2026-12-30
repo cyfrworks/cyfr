@@ -504,7 +504,7 @@ func TestTheGuardsConnectionEndKillsEveryRoutedSpace(t *testing.T) {
 		t.Fatalf("a space routed over the ended connection still runs when guardLost returns: %v %v", pids, err)
 	}
 	exited := k.reply(t)
-	if exited["type"] != protocol.TypeExited || exited["spawn_id"] != a || exited["signal"] != "SIGKILL" {
+	if exited["type"] != protocol.TypeExited || exited["spawn_id"] != a || exited["signal"] != "SIGKILL" || exited["retired"] != true {
 		t.Fatalf("answered %v", exited)
 	}
 	if released := k.reply(t); released["type"] != protocol.TypeReleased || released["spawn_id"] != a {

@@ -346,9 +346,12 @@ func TestAnAdmissionThatWasNotSealedSoAdmitsNobody(t *testing.T) {
 		}
 		return sealed
 	}
+	other := map[bool]string{true: "B", false: "A"}
 	for name, says := range map[string]func(admits, answer, asAnswer string) string{
-		"as a home does":      func(admits, answer, _ string) string { return admits + "." + answer },
-		"changed":             func(admits, answer, _ string) string { return admits[:60] + "A" + admits[61:] + "." + answer },
+		"as a home does": func(admits, answer, _ string) string { return admits + "." + answer },
+		"changed": func(admits, answer, _ string) string {
+			return admits[:60] + other[admits[60] == 'A'] + admits[61:] + "." + answer
+		},
 		"cut short":           func(admits, answer, _ string) string { return admits[:len(admits)-4] + "." + answer },
 		"sealed as an answer": func(_, answer, asAnswer string) string { return asAnswer + "." + answer },
 		"with no answer":      func(admits, _, _ string) string { return admits },

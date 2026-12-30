@@ -626,15 +626,13 @@ func (t *table) exited(s *session, exit protocol.Exited) {
 	}
 }
 
-// releasedExit is whether the service ended a session it had a cause to end.
+// releasedExit is whether the end is no program's own: the service had a cause
+// to end the session, or the keeper ended it, which has reasons of its own.
 // After an input timeout the program may have ended by itself as its release
-// was asked, so the keeper says whose end it was. The relay stays open during
-// the release, so its pipes cannot cause an earlier exit by closing.
+// was asked, so there too the keeper's word is what counts. The relay stays
+// open during the release, so its pipes cannot cause an earlier exit by closing.
 func releasedExit(why cause, exit protocol.Exited) bool {
-	if why == causeStdinTimeout {
-		return exit.Retired
-	}
-	return why != causeNone
+	return exit.Retired || why != causeNone && why != causeStdinTimeout
 }
 
 // crashLocked counts a crash against s's key within the window: the

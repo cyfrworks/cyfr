@@ -140,6 +140,19 @@ fn copy_wait(look: Duration, failures: u32) -> Duration {
     look.saturating_mul(times).min(PUT_OFF)
 }
 
+/// `why` the home's file was not copied beside itself. Where the disk is full, the
+/// copy needs as much as is copied, the file and its journal, and not what a home
+/// that serves keeps free.
+fn copy_needs(place: &Path, why: OpenError) -> OpenError {
+    let size = |name| std::fs::metadata(place.join(name)).map_or(0, |file| file.len());
+    match why {
+        OpenError::Full { .. } => OpenError::Full {
+            needs_bytes: size("home.db").saturating_add(size("home.db-wal")),
+        },
+        why => why,
+    }
+}
+
 struct Snapshot<'a>(&'a Path);
 
 impl Drop for Snapshot<'_> {
@@ -167,6 +180,7 @@ impl Copier {
         terms: &Terms<'_>,
     ) -> Result<(), OpenError> {
         let copied = self.snapshot(place, names, terms);
+        let copied = copied.map_err(|why| copy_needs(place, why));
         self.shared.holds()?;
         if copied.is_err() {
             self.warn();
@@ -593,5 +607,23 @@ mod tests {
             );
         }
         assert_eq!(copy_wait(look, u32::MAX), PUT_OFF);
+    }
+
+    /// A copy says of a full disk what it copies, whatever a home that serves
+    /// keeps free, and of anything else what that was.
+    #[test]
+    fn a_copy_needs_room_for_the_file_and_its_journal() {
+        let place = std::env::temp_dir().join(format!("arca-copy-needs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&place);
+        std::fs::create_dir(&place).unwrap();
+        let kept_free = OpenError::Full { needs_bytes: 128 };
+        let needs = |why: &OpenError| copy_needs(&place, why.clone());
+
+        std::fs::write(place.join("home.db"), [0; 300]).unwrap();
+        assert_eq!(needs(&kept_free), OpenError::Full { needs_bytes: 300 });
+        std::fs::write(place.join("home.db-wal"), [0; 41]).unwrap();
+        assert_eq!(needs(&kept_free), OpenError::Full { needs_bytes: 341 });
+        assert_eq!(needs(&OpenError::Denied), OpenError::Denied);
+        std::fs::remove_dir_all(&place).unwrap();
     }
 }
