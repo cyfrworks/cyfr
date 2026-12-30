@@ -192,9 +192,9 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 
 var (
 	// errCrowded is of a client that has as many connections as one may, and
-	// errSockets of a node that has as many WebSockets.
+	// errSockets of one that has as many WebSockets, or of a node that has.
 	errCrowded = &homes.Refused{Why: "the client has as many connections to the node as one may", After: time.Second}
-	errSockets = &homes.Refused{Why: "the node has as many WebSockets as it takes", After: time.Second}
+	errSockets = &homes.Refused{Why: "the node has as many WebSockets as it takes, or as one client may have", After: time.Second}
 )
 
 // body is a request's. It comes for as long as it does until the home answers, or

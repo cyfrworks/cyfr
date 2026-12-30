@@ -339,7 +339,7 @@ func TestAProxysConnectionIsWhoeversRequestItHas(t *testing.T) {
 	kept.answered(http.StatusOK)
 }
 
-// A WebSocket is counted by its home, and by nobody else.
+// A WebSocket is no request of its client's any more once it is open.
 func TestAWebSocketIsNoRequestOfItsClients(t *testing.T) {
 	_, address, _ := serves(t, func(conn net.Conn, from *bufio.Reader) {
 		if strings.Contains(head(from), "Upgrade: websocket\r\n") {
@@ -368,11 +368,24 @@ func TestAWebSocketIsNoRequestOfItsClients(t *testing.T) {
 	}
 }
 
-// However many homes are open before whoever, all of them leave room at the node
-// for what is asked of any.
-func TestTheWebSocketsOfAllHomesLeaveRoomForRequests(t *testing.T) {
-	const most, ofAClient = 8, 1
-	i := within(t, most, ofAClient, time.Second)
+// opens is a connection by which the client asks for a WebSocket of the home.
+func (i *inside) opens(client string, home int) *asker {
+	i.Helper()
+	conn := dials(i.T, i, "127.0.0.1")
+	a := &asker{i, conn, bufio.NewReader(conn)}
+	a.says(fmt.Sprintf("GET /sync HTTP/1.1\r\nHost: home-%02d.example\r\nX-Forwarded-For: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", home, client))
+	return a
+}
+
+// isOpen is whether the home has opened it.
+func (a *asker) isOpen() bool { return strings.HasPrefix(head(a.from), "HTTP/1.1 101 ") }
+
+// Whoever has all the WebSockets one client may, over many homes, keeps nobody else
+// from any home; and those of all clients together leave room for what is asked.
+func TestTheWebSocketsOfAllHomesLeaveRoomForOthers(t *testing.T) {
+	const most = 16
+	all, each := socketsOf(most)
+	i := within(t, most, 1, time.Second)
 	i.is(func(conn net.Conn, from *bufio.Reader) {
 		if strings.Contains(head(from), "Upgrade: websocket\r\n") {
 			_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
@@ -381,36 +394,56 @@ func TestTheWebSocketsOfAllHomesLeaveRoomForRequests(t *testing.T) {
 		}
 		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
 	}, nil)
-	opens := func(home int) *asker {
-		conn := dials(t, i, "127.0.0.1")
-		a := &asker{i, conn, bufio.NewReader(conn)}
-		a.says(fmt.Sprintf("GET /sync HTTP/1.1\r\nHost: home-%02d.example\r\nX-Forwarded-For: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", home, crowds))
-		return a
+	refused := func(client string, home int) {
+		t.Helper()
+		over := i.opens(client, home)
+		over.answered(http.StatusServiceUnavailable)
+		over.Conn.Close()
+		i.has(client, 0)
+	}
+	asks := func(client string) {
+		t.Helper()
+		one := i.connects(client, false)
+		one.answered(http.StatusOK)
+		one.Conn.Close()
+		i.has(client, 0)
 	}
 	var open []*asker
-	for home := range socketsOf(most) {
-		a := opens(home)
-		if said := head(a.from); !strings.HasPrefix(said, "HTTP/1.1 101 ") {
-			t.Fatalf("the WebSocket of home %d was answered %s", home, said)
+	opens := func(client string) {
+		t.Helper()
+		a := i.opens(client, len(open))
+		if !a.isOpen() {
+			t.Fatalf("%s has no WebSocket of home %d", client, len(open))
 		}
 		open = append(open, a)
 	}
-	over := opens(len(open))
-	over.answered(http.StatusServiceUnavailable)
-	over.Conn.Close()
-	i.has(crowds, 0)
-	for _, client := range []string{crowds, elsewhere} {
-		i.connects(client, false).answered(http.StatusOK)
+	for range each {
+		opens(crowds)
 	}
+	refused(crowds, len(open))
+	asks(crowds)
+	opens(elsewhere)
+	asks(elsewhere)
+	for nth := 0; len(open) < all; nth++ {
+		opens(fmt.Sprintf("198.51.100.%d", nth))
+	}
+	const last = "203.0.113.1"
+	refused(last, len(open))
+	for _, client := range []string{crowds, elsewhere, last} {
+		asks(client)
+	}
+	// One that is closed was its client's, and one of all.
 	open[0].Conn.Close()
-	i.eventually("there is a place for one more", func() bool {
-		a := opens(0)
-		if strings.HasPrefix(head(a.from), "HTTP/1.1 101 ") {
+	i.eventually("there is a place for one more of the client's", func() bool {
+		a := i.opens(crowds, 0)
+		if a.isOpen() {
 			return true
 		}
 		a.Conn.Close()
 		return false
 	})
+	refused(crowds, 1)
+	refused(last, len(open))
 }
 
 func TestAHomeThatTakesNoWebSocketMoreIsAskedAgainLater(t *testing.T) {

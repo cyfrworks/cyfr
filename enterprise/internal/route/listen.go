@@ -19,22 +19,27 @@ const (
 	// they are from. The rest wait to be accepted.
 	mostConnections = 8_192
 	// mostOfAClient is how many of them may be one client's, whichever homes
-	// they are for, but for its WebSockets: those the homes count.
+	// they are for, but for its WebSockets (socketsOf).
 	mostOfAClient = 512
 )
 
 // socketsOf is how many of so many connections may be WebSockets, which stay
-// for as long as somebody has a home before them. The rest is for requests,
-// whichever homes the WebSockets are of.
-func socketsOf(most int) int { return most * 5 / 8 }
+// for as long as somebody has a home before them, and ofAClient how many of those
+// may be one client's, whichever homes they are of. The rest is for requests.
+func socketsOf(most int) (all, ofAClient int) {
+	all = most * 5 / 8
+	return all, all / 4
+}
 
 // bounded is a listener that has so many connections at once and no more.
 type bounded struct {
 	net.Listener
 	// room has a place for each connection there is.
 	room chan struct{}
-	// sockets has a place for each that is a WebSocket.
+	// sockets has a place for each that is a WebSocket, and openers counts those by
+	// whose they are.
 	sockets chan struct{}
+	openers *homes.Clients
 	// clients counts them by whose they are. direct is whether that is whoever
 	// connected, for as long as they are connected. Else all come from a proxy,
 	// and each is whoever's request it has, for as long as it has it.
@@ -46,8 +51,9 @@ type bounded struct {
 }
 
 func bounds(listener net.Listener, most, ofAClient int, direct bool) *bounded {
+	sockets, each := socketsOf(most)
 	b := &bounded{
-		Listener: listener, room: make(chan struct{}, most), sockets: make(chan struct{}, socketsOf(most)),
+		Listener: listener, room: make(chan struct{}, most), sockets: make(chan struct{}, sockets), openers: homes.NewClients(each),
 		clients: homes.NewClients(ofAClient), direct: direct, closed: make(chan struct{}),
 	}
 	b.close = sync.OnceValue(func() error {
@@ -89,11 +95,10 @@ type seat struct {
 
 	mu     sync.Mutex
 	closed bool
-	// taken is whether it is counted, and client for whom.
-	taken  bool
-	client netip.Addr
-	// socket is whether it is a WebSocket, and counted among those.
-	socket bool
+	// taken is whether it is counted among what its client asks, and socket among
+	// the WebSockets, of which it is one then. client is whose it is, or was last.
+	taken, socket bool
+	client        netip.Addr
 }
 
 // takes is whether the connection is counted, for the client if it was for
@@ -108,13 +113,16 @@ func (s *seat) takes(client netip.Addr) bool {
 	return s.taken
 }
 
-// upgrade has the connection be a WebSocket and no client's, if there is a
-// place for one more.
+// upgrade has the connection be a WebSocket of its client's and no request, if
+// there is a place for one more.
 func (s *seat) upgrade() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.closed {
 		return true
+	}
+	if !s.of.openers.Takes(s.client) {
+		return false
 	}
 	select {
 	case s.of.sockets <- struct{}{}:
@@ -122,6 +130,7 @@ func (s *seat) upgrade() bool {
 		s.socket = true
 		return true
 	default:
+		s.of.openers.Leaves(s.client)
 		return false
 	}
 }
@@ -134,6 +143,7 @@ func (s *seat) leaves() {
 	}
 	if s.socket {
 		s.socket = false
+		s.of.openers.Leaves(s.client)
 		<-s.of.sockets
 	}
 }
