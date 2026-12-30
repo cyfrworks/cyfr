@@ -19,8 +19,8 @@ import (
 
 // Settings are the runtime role's, read from its environment by Runtime:
 // its id, its listener, its pool's durations, its attach directory and its
-// log's level and format. No role has a key of its own: the keeper gives it
-// each home's.
+// log's level and format. No setting is a key: what a role knows its homes by,
+// and what it proves itself with, it has from the keeper.
 type Settings struct {
 	ServiceID       string
 	Bind            string // as written

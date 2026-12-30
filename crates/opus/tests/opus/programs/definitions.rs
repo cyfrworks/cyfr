@@ -773,6 +773,7 @@ async fn a_program_with_a_credential_that_does_not_fit_is_refused_before_anybody
     let elsewhere = [
         (asks(1, "https://else.example"), "no_credential_fits"),
         (asks(6, there), "credential_placed_elsewhere"),
+        (asks(1, "https://localhost"), "program_key_address_refused"),
         // Which of its secrets a program is given is said, or none is.
         (of_bundle(&bundled), "credential_field_unsaid"),
     ];

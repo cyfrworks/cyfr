@@ -35,11 +35,12 @@ const (
 	// their length where they are of names of no length.
 	handshakeHolds = 1280 << 10
 	// handshakesRoom is the room there is for those of all homes, and handshakesShare a
-	// home's. One waits for it until then unread. One that stood still for
-	// handshakeStands gives way to what waits, as asks has it.
+	// home's. One waits for it until then unread. One that has had it for
+	// handshakeStands gives way to what waits, whatever its server said meanwhile:
+	// so one that trickles holds up nobody for longer than one that stopped.
 	handshakesRoom  = 10 * handshakeHolds
 	handshakesShare = 3 * handshakeHolds
-	handshakeStands = time.Second
+	handshakeStands = 2 * time.Second
 )
 
 var errLongOwn = errors.New("runtime: a server says more for TLS alone than is kept")
@@ -57,21 +58,17 @@ type records struct {
 	// through is that the handshake is.
 	through bool
 	// comes is called once, as the server's first word came and before any of it is handed
-	// on, and room what the handshake has.
+	// on.
 	comes func() error
-	room  *request
 }
 
 func (r *records) Read(p []byte) (int, error) {
 	n, err := r.reads(p)
-	if n > 0 {
-		if comes := r.comes; comes != nil {
-			r.comes = nil
-			if err := comes(); err != nil {
-				return 0, err
-			}
+	if comes := r.comes; n > 0 && comes != nil {
+		r.comes = nil
+		if err := comes(); err != nil {
+			return 0, err
 		}
-		r.room.goes(nil)
 	}
 	return n, err
 }
@@ -138,19 +135,20 @@ func (s *secured) handshakes(ctx context.Context, room *asks, home string, withi
 	defer ends(nil)
 	late := time.AfterFunc(within, func() { ends(context.DeadlineExceeded) })
 	defer late.Stop()
+	var has *request
 	s.under.comes = func() error {
 		late.Stop()
 		r, ok := room.take(ctx, home, handshakeHolds, func(*request) { ends(context.DeadlineExceeded) })
 		if !ok {
 			return context.Cause(ctx)
 		}
-		s.under.room = r
+		has = r
 		late.Reset(within)
 		return nil
 	}
 	err := s.HandshakeContext(ctx)
-	s.under.room.gone()
-	s.under.room, s.under.own, s.under.through = nil, 0, true
+	has.gone()
+	s.under.own, s.under.through = 0, true
 	if err != nil && ctx.Err() != nil {
 		return context.Cause(ctx)
 	}

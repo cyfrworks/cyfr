@@ -127,8 +127,11 @@ arca::statements! { OpusTables;
     // While its end is written down it is this opening's to hold, whoever
     // held it before.
     SETTLING = update opus_live set "settling = 1" where "run_id = :run_id AND ended IS NULL";
-    // The first end stands.
-    END_LIVE = update opus_live set "ended = :ended, refusal = :refusal, written = :written, kill_owed = :kill_owed, kept_until = :kept_until, settling = 0"
+    // The first end stands, and goes behind every other of its athanor.
+    END_LIVE = update opus_live set "ended = :ended, refusal = :refusal, written = :written, kill_owed = :kill_owed, kept_until = :kept_until, settling = 0,
+        ended_at = max(:now,
+            (SELECT coalesce(max(o.ended_at), 0) + 1 FROM opus_live o WHERE o.athanor_id = opus_live.athanor_id),
+            (SELECT coalesce(max(t.ended_at), 0) + 1 FROM opus_trees t WHERE t.athanor_id = opus_live.athanor_id))"
         where "run_id = :run_id AND ended IS NULL";
     CLOSE_LIVE = update opus_live set "closed_digest = :closed_digest, closed_answer = :closed_answer"
         where "run_id = :run_id";
@@ -156,6 +159,7 @@ arca::statements! { OpusTables;
     // The end of one run, where only the home's list says it.
     FIRST_END = query "SELECT l.run_id, l.ended, l.refusal FROM opus_live l
         WHERE l.run_id = :run_id AND l.ended IS NOT NULL AND l.written = 0";
+    ENDED_AT = query "SELECT l.ended_at AS n FROM opus_live l WHERE l.run_id = :run_id AND l.ended_at IS NOT NULL";
     WRITTEN = update opus_live set "written = 1" where "run_id = :run_id";
 
     // A run of this athanor, with how its attempt stands while it is open. Of

@@ -605,7 +605,8 @@ where
                         execution_id.clone(),
                         Entry::new(&attempt.attempt, stop.clone()),
                     );
-                    let start = Start { token, assignment, input, keyed, child: false };
+                    let unconnected = Arc::default();
+                    let start = Start { token, assignment, input, keyed, child: false, unconnected };
                     let runner = attempt::Runner {
                         engine: engine.clone(),
                         relay: relay.clone(),

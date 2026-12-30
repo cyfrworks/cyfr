@@ -190,3 +190,104 @@ func TestARunnersConnectionsHaveItsPlaces(t *testing.T) {
 		}
 	}
 }
+
+// written is a connection each of whose writes, but the first, comes after a while.
+type written struct {
+	net.Conn
+	after time.Duration
+	n     int
+}
+
+func (w *written) Write(p []byte) (int, error) {
+	if w.n++; w.n > 1 && w.n < 4 {
+		time.Sleep(w.after) // sleep-ok: a server that is slow
+	}
+	return w.Conn.Write(p)
+}
+
+type slowly struct {
+	net.Listener
+	after time.Duration
+}
+
+func (s slowly) Accept() (net.Conn, error) {
+	conn, err := s.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &written{Conn: conn, after: s.after}, nil
+}
+
+// A server that takes over a second between its two flights is waited for, though more of
+// its home's are asked at once than have room.
+func TestASlowHandshakeIsWaitedForWhileOthersWait(t *testing.T) {
+	pair, trusted := trustedLeaf(t)
+	if !trusted {
+		return
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{ReadHeaderTimeout: 10 * time.Second, Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok") }),
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{pair}, MaxVersion: tls.VersionTLS12, NextProtos: []string{"http/1.1"}}}
+	t.Cleanup(func() { _ = srv.Close() })
+	go func() { _ = srv.ServeTLS(slowly{ln, 1300 * time.Millisecond}, "", "") }()
+	r := newFetchRig(t)
+	var all []uint64
+	for range runnerwire.ConnectionPlaces / runnerwire.SecuredPlaces {
+		all = append(all, r.fetch(r.pin("https://api.test:"+strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)+"/", "fetch", ""), "GET", "/", nil, nil))
+	}
+	for _, re := range all {
+		if got := r.read(re, true); got.end != "" || string(got.body) != "ok" {
+			t.Fatalf("one of them ended %q with %q", got.end, got.body)
+		}
+	}
+}
+
+// Homes whose servers send their handshakes a byte at a time have all the room there is for
+// those, and leave it to another home's in the time a handshake has.
+func TestServersThatTrickleAHandshakeHoldUpAnotherHomeNoLongerThanOneMayStand(t *testing.T) {
+	pair, trusted := trustedLeaf(t)
+	if !trusted {
+		return
+	}
+	trickles, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = trickles.Close() })
+	go func() {
+		for {
+			conn, err := trickles.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				_, err := conn.Write([]byte{22, 3, 3, 1, 0, 2, 0, 0, 252})
+				for err == nil {
+					time.Sleep(100 * time.Millisecond) // sleep-ok: it trickles
+					_, err = conn.Write([]byte{0})
+				}
+			}()
+		}
+	}()
+	good := serveRaw(t, "HTTP/1.1 200 OK\r\ncontent-length: 2\r\n\r\nok", &tls.Config{Certificates: []tls.Certificate{pair}, NextProtos: []string{"http/1.1"}})
+	for range 4 {
+		r := newFetchRig(t)
+		for range runnerwire.ConnectionPlaces / runnerwire.SecuredPlaces {
+			r.fetch(r.pin("https://api.test:"+strconv.Itoa(trickles.Addr().(*net.TCPAddr).Port)+"/", "fetch", ""), "GET", "/", nil, nil)
+		}
+	}
+	for until := time.Now().Add(20 * time.Second); service.handshakes.count.Held() < handshakesRoom; time.Sleep(time.Millisecond) { // sleep-ok: polled
+		if time.Now().After(until) {
+			t.Fatal("the room was not taken")
+		}
+	}
+	other, began := newFetchRig(t), time.Now()
+	got := other.read(other.fetch(other.pin(good.url("https", "/"), "fetch", ""), "GET", "/", nil, nil), true)
+	if took := time.Since(began); got.end != "" || took > handshakeStands+1500*time.Millisecond {
+		t.Fatalf("another home's fetch ended %q after %v", got.end, took)
+	}
+}

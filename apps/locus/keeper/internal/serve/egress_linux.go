@@ -360,7 +360,7 @@ func (s *server) guardLost(conn uint64) {
 	// Its end has begun, so nothing asks it to end after (endMachines).
 	machines := s.machineRoutes(conn)
 	for _, m := range machines {
-		m.ending = true
+		m.ending, m.cut = true, true
 		m.wake()
 	}
 	// No role starts again from here, nor any spawn: the end is marked in
@@ -416,7 +416,9 @@ func (s *server) guardLost(conn uint64) {
 		wg.Add(1)
 		go func(sp *spawn) {
 			defer wg.Done()
-			s.signalChild(sp.leader, syscall.SIGKILL)
+			s.mu.Lock()
+			s.endLeader(sp, 0)
+			s.mu.Unlock()
 			if !s.killGroup(sp) {
 				survived.Store(true)
 				s.log.Error("spawn %s: processes outlived its group's kill after the guard's connection ended", sp.id)

@@ -99,6 +99,13 @@ async fn allowed(home: &Home, browser: &Caller, worker: &mut Worker) -> (prima::
     (run, runner)
 }
 
+/// What a run is told of a request that was allowed and did not go out: it
+/// failed.
+fn unsent((kind, message): (&str, &str)) -> Reply {
+    let (kind, message) = (kind.to_owned(), message.to_owned());
+    Reply::Frames(vec![Frame::Error { kind, message }])
+}
+
 /// What a person does to their own key while a request that it was allowed for
 /// waits, and what the run is told of that. One that they ended, or narrowed,
 /// goes out with nothing.
@@ -107,8 +114,8 @@ async fn a_request_goes_out_with_its_persons_key_as_it_was_allowed_or_not_at_all
     const GONE: &str = "No credential here fits this request.";
     const CHANGED: &str = "This credential changed. Look at it again.";
     for (does, told) in [
-        ("ends it", Some(GONE)),
-        ("narrows it", Some(CHANGED)),
+        ("ends it", Some(("setup_required", GONE))),
+        ("narrows it", Some(("request_failed", CHANGED))),
         ("nothing", None),
     ] {
         let head = Answer::Head {
@@ -173,11 +180,7 @@ async fn a_request_goes_out_with_its_persons_key_as_it_was_allowed_or_not_at_all
         let sends = models(1, CALL_TWO, "");
         let (answered, ()) = tokio::join!(runner.call(Callback::AttachedFetch, &sends), changes);
         match told {
-            Some(told) => {
-                let (error, fields) = answered.refused();
-                assert_eq!(error, "guest_error", "{does}");
-                assert!(fields.contains(told), "{does}: {fields}");
-            }
+            Some(told) => assert_eq!(answered, unsent(told), "{does}"),
             None => assert!(matches!(answered, Reply::Frames(_)), "{answered:?}"),
         }
         let asked = home.custody.asked().into_iter();
@@ -298,10 +301,8 @@ async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
             assert_eq!(home.custody.asked().len(), 1);
             assert_eq!(used(&home, owner).await, [json!(1)]);
         } else {
-            let (error, fields) = answered.refused();
-            assert_eq!(error, "guest_error");
-            assert!(fields.contains(CALL_TWO), "{fields}");
-            assert!(fields.contains("No credential here fits this request."));
+            let told = ("setup_required", "No credential here fits this request.");
+            assert_eq!(answered, unsent(told), "{meanwhile:?}");
             // The teller was asked nothing: the key went nowhere.
             assert!(home.custody.asked().is_empty(), "{meanwhile:?}");
         }

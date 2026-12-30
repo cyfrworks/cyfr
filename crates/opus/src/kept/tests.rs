@@ -10,7 +10,7 @@ use prima::digest::Digest;
 use prima::json::Value as Json;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
-use prima::{EntryRef, ScopeSet};
+use prima::{EntryRef, ScopeSet, ThreadId};
 use sanctum::authority::StandingKind;
 use sanctum::testing::{people, work_ended};
 
@@ -403,6 +403,10 @@ impl RunReaders for Waits {
     fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
         Ok(self.0.load(Ordering::SeqCst))
     }
+
+    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
 }
 
 #[tokio::test]
@@ -636,6 +640,10 @@ impl RunReaders for WaitsFor {
     fn waits(&self, _: &AthanorRead<'_, '_>, run: RunId) -> Result<bool, Refusal> {
         Ok(self.0.lock().unwrap().contains(&run))
     }
+
+    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
 }
 
 /// A home whose person has some runs that are over, each with as many bytes, in
@@ -666,6 +674,11 @@ impl Full {
             kept.ends(*run).await;
             kept.clock.advance_ms(1);
         }
+        Self::of(kept, waits, runs).await
+    }
+
+    /// The same, of a person whose `runs` are over by now.
+    async fn of(kept: Kept, waits: Arc<WaitsFor>, runs: Vec<RunId>) -> Self {
         kept.heard().await;
         kept.settles().await;
         let each = kept.left(runs[0], &runs[..1]).1;
@@ -897,6 +910,159 @@ async fn a_run_whose_time_is_up_as_the_home_opens_stays_a_little_longer() {
     kept.clock.advance_ms(1);
     kept.looks().await;
     assert_eq!(kept.stage(root), None);
+}
+
+/// Which ended first is in what order they did. One that ended while the clock
+/// was ahead goes before those that ended once it was set right.
+#[tokio::test]
+async fn a_run_that_ended_by_a_clock_that_was_ahead_goes_before_a_newer_one() {
+    let kept = Kept::open().await;
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        let run = kept.begins().await;
+        by_hand(&kept.folder.0, &kept.events(run, 10, 1_000));
+        runs.push(run);
+    }
+    kept.clock.advance_ms(DAY_MS);
+    kept.ends(runs[0]).await;
+    kept.clock.set_back_ms(DAY_MS);
+    // At the same time, and not in the order they began in.
+    kept.ends(runs[2]).await;
+    kept.ends(runs[1]).await;
+    let mut full = Full::of(kept, Arc::default(), runs).await;
+    for left in [["gone", "read", "read"], ["gone", "read", "gone"]] {
+        let gone = left.iter().filter(|it| **it == "gone").count() as u64;
+        full.may((3 - gone) * full.each);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), left);
+    }
+}
+
+/// Nor does it wait longer than a newer one where it had been told of by then:
+/// its ten minutes are of the time as it is now.
+#[tokio::test]
+async fn a_run_that_was_told_of_by_a_clock_that_was_ahead_goes_before_a_newer_one() {
+    for ahead in [HELD_MS / 2, DAY_MS] {
+        let kept = Kept::open().await;
+        let mut runs = Vec::new();
+        for _ in 0..2 {
+            let run = kept.begins().await;
+            by_hand(&kept.folder.0, &kept.events(run, 10, 1_000));
+            runs.push(run);
+        }
+        kept.clock.advance_ms(ahead);
+        kept.ends(runs[0]).await;
+        kept.heard().await;
+        kept.looks().await;
+        assert_eq!(kept.stage(runs[0]).unwrap().0, "told");
+        kept.clock.set_back_ms(ahead);
+        kept.ends(runs[1]).await;
+        let mut full = Full::of(kept, Arc::default(), runs).await;
+        full.may(2 * full.each - 1);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), ["gone", "read"], "{ahead}");
+    }
+}
+
+/// The home may write down that a run ended while its person's rows are out of
+/// reach. It has its place among the others from then on, whenever its rows say
+/// so too and in whatever order they come to.
+#[tokio::test]
+async fn runs_whose_ends_were_kept_for_them_go_in_the_order_of_those() {
+    let kept = Kept::open().await;
+    let mut runs = Vec::new();
+    for _ in 0..3 {
+        let run = kept.begins().await;
+        by_hand(&kept.folder.0, &kept.events(run, 10, 1_000));
+        runs.push(run);
+    }
+    // They are written down by their ids, and those are not in that order.
+    runs.sort_by_key(|run| std::cmp::Reverse(run.to_string()));
+    for run in runs[..2].iter().copied() {
+        let ends = kept.home.among(move |rows| {
+            let leaves = rows::Leaves {
+                written: false,
+                kill: false,
+                kept_until: rows.now().0,
+            };
+            Ok(rows::end_live(rows, run, &RunEnd::Stopped, &leaves)?)
+        });
+        assert!(ends.await);
+    }
+    // One that ends in its rows meanwhile is behind them.
+    kept.home.ends(runs[2], RunEnd::Stopped).await;
+    let kept = kept.off_for(1_000, &[]).await;
+    assert!(!kept.home.among(crate::runs::written_down).await);
+    let mut full = Full::of(kept, Arc::default(), runs).await;
+    for left in [["gone", "read", "read"], ["gone", "gone", "read"]] {
+        let gone = left.iter().filter(|it| **it == "gone").count() as u64;
+        full.may((3 - gone) * full.each);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), left);
+    }
+}
+
+/// Nobody can say whether something waits for a run.
+struct Unsure;
+
+impl RunReaders for Unsure {
+    fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
+        Err(StoreError::Timeout.into())
+    }
+
+    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
+}
+
+/// What could not be done of a run by a clock that was ahead is done no sooner
+/// for that: one that was told of has its ten minutes from when the clock was set
+/// right, whatever its person stores.
+#[tokio::test]
+async fn a_run_that_was_told_of_keeps_its_ten_minutes_as_the_clock_is_set_right() {
+    let mut full = Full::new([], 1).await;
+    let told = full.kept.begins().await;
+    full.kept.ends(told).await;
+    full.kept.heard().await;
+    full.kept.looks().await;
+    full.runs.push(told);
+    let due = full.kept.clock.now().0 + LATELY_MS;
+    assert_eq!(full.kept.stage(told), Some(("told".to_owned(), due)));
+    full.kept.clock.advance_ms(HELD_MS);
+    full.kept.home.opus.readers = Arc::new(Unsure);
+    full.kept.looks().await;
+    let due = full.kept.clock.now().0 + TROUBLE_MS;
+    assert_eq!(full.kept.stage(told), Some(("told".to_owned(), due)));
+
+    full.kept.home.opus.readers = full.waits.clone();
+    full.kept.clock.set_back_ms(HELD_MS);
+    full.may(0);
+    for (after, left) in [(0, "told"), (LATELY_MS - 1, "told"), (1, "gone")] {
+        full.kept.clock.advance_ms(after);
+        full.kept.looks().await;
+        assert_eq!(full.stages(), ["gone", left], "{after}");
+    }
+}
+
+/// Nor is one that is kept looked at before the rest of its thirty days is over.
+#[tokio::test]
+async fn a_run_that_is_kept_has_the_rest_of_its_time_as_the_clock_is_set_right() {
+    let mut full = Full::new([], 1).await;
+    let root = full.runs[0];
+    let up = full.kept.stage(root).unwrap().1;
+    full.kept.clock.advance_ms(up - full.kept.clock.now().0);
+    full.kept.home.opus.readers = Arc::new(Unsure);
+    full.kept.looks().await;
+    let due = up + TROUBLE_MS;
+    assert_eq!(full.kept.stage(root), Some(("read".to_owned(), due)));
+
+    full.kept.home.opus.readers = full.waits.clone();
+    full.kept.clock.set_back_ms(DAY_MS);
+    full.kept.looks().await;
+    assert_eq!(full.kept.stage(root), Some(("read".to_owned(), due)));
+    full.kept.clock.advance_ms(DAY_MS + TROUBLE_MS);
+    full.kept.looks().await;
+    assert_eq!(full.stages(), ["gone"]);
 }
 
 /// One that waited long enough for whoever was told of it goes before a newer
