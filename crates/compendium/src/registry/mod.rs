@@ -19,8 +19,8 @@ mod signature;
 
 use std::sync::Arc;
 
-use arca::{HomeRead, HomeTx, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
-use prima::{Class, EntryId, EntryRef, Reason, Refusal, Revision};
+use arca::{HomeRead, HomeTx, Lane, ReadTx, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
+use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal, Revision};
 use sanctum::{Admitted, Repeat};
 use serde::{Deserialize, Serialize};
 
@@ -76,6 +76,11 @@ const IN_USE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("registry_in_use"),
     "A namespace still comes from a registry that is to go. Place it elsewhere first, or take it out too.",
+);
+const CHANGED: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("registry_changed"),
+    "What is chosen for this registry was changed meanwhile, and nothing more was asked of it. Try again.",
 );
 const FULL: Refusal = Refusal::new(
     Class::Conflict,
@@ -257,6 +262,31 @@ pub(crate) struct Place {
     pub(crate) signer: Option<Signer>,
 }
 
+/// What the person keeps for the registry at `address`, in its one spelling,
+/// if they or the home have that registry at all.
+fn chosen_for(own: &Settings, home: &Settings, address: &str) -> Result<Option<EntryId>, Refusal> {
+    if !own.has(address) && !home.has(address) {
+        return Err(NOT_CHOSEN);
+    }
+    let used = own.registries.iter().find(|it| it.address == address);
+    Ok(used.and_then(|it| it.credential))
+}
+
+/// Fails unless a request to `address` may still go, decided where it is let
+/// out: that registry is one there is, and what was `chosen` for it before
+/// its name was looked up is chosen still.
+pub(crate) fn still_chosen<O: Operation>(
+    tx: &ReadTx<'_>,
+    call: &Admitted<O>,
+    address: &str,
+    chosen: Option<EntryId>,
+) -> Result<(), Refusal> {
+    let (own, _) = own(&tx.athanor(&call.enter(tx)?))?;
+    let (home, _) = defaults(&tx.home())?;
+    let now = chosen_for(&own, &home, address)?;
+    (now == chosen).then_some(()).ok_or(CHANGED)
+}
+
 /// Where `namespace` comes from: the registry `asked` for, if it is one that
 /// the person or the home has, the person's own choice, the home's, or
 /// whichever of the two is named first. What the home
@@ -275,15 +305,12 @@ pub(crate) fn place(
         .or(home.registries.first().map(|it| it.address.as_str()));
     let address = Address::parse(chosen.ok_or(NO_REGISTRY)?)?;
     let named = address.to_string();
-    if !own.has(&named) && !home.has(&named) {
-        return Err(NOT_CHOSEN);
-    }
-    let used = own.registries.iter().find(|it| it.address == named);
+    let credential = chosen_for(own, home, &named)?;
     let signer = |of: Option<&Namespace>| of.and_then(|of| of.signer.clone());
     let signer = signer(theirs).or(signer(mine));
     Ok(Place {
         address,
-        credential: used.and_then(|it| it.credential),
+        credential,
         signer: signer.as_deref().map(Signer::parse).transpose()?,
     })
 }
@@ -704,6 +731,7 @@ mod tests {
             NO_REGISTRY,
             NOT_CHOSEN,
             IN_USE,
+            CHANGED,
             FULL,
         ];
         let met = met.iter().chain(client::MET).chain(signature::MET);

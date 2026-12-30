@@ -313,18 +313,19 @@ impl<O: Operation<Args: Sync>> Client<O> {
         })
     }
 
-    /// Sends `request` with `credential`. Each is allowed by itself, and by
-    /// the right as it stands now.
+    /// Sends `request` with `credential`. Each is allowed by itself, by the
+    /// right and by what is chosen for the registry as they stand now.
     async fn attached(
         &self,
         credential: EntryId,
         request: Unattached,
     ) -> Result<Attached, Refusal> {
         let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
-        let allowed = self
-            .core
-            .store()
-            .read(move |tx| sanctum.cards().registry(tx, &call, credential));
+        let address = self.address.to_string();
+        let allowed = self.core.store().read(move |tx| {
+            super::still_chosen(tx, &call, &address, Some(credential))?;
+            sanctum.cards().registry(tx, &call, credential)
+        });
         let allowed = allowed.await?;
         let attach = Attach {
             line: allowed.line(),
@@ -344,10 +345,11 @@ impl<O: Operation<Args: Sync>> Client<O> {
     /// Sends `request` as it is, allowed the same way.
     async fn bare(&self, request: Unattached) -> Result<Attached, Refusal> {
         let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
-        let allowed = self
-            .core
-            .store()
-            .read(move |tx| sanctum.cards().registry_bare(tx, &call));
+        let address = self.address.to_string();
+        let allowed = self.core.store().read(move |tx| {
+            super::still_chosen(tx, &call, &address, None)?;
+            sanctum.cards().registry_bare(tx, &call)
+        });
         allowed.await?;
         let answer = self.core.outward.send(request).await?;
         match answer.status {

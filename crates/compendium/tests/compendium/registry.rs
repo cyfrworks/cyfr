@@ -654,6 +654,41 @@ async fn an_answer_that_does_not_come_whole_is_said_to_be_the_registrys() {
     assert_eq!(gets(&home).await, "registry_answer_unknown");
 }
 
+/// Each request is let out by what is chosen as it goes. A registry that is
+/// taken away while a pull of it is under way is asked nothing more, and so
+/// is one that was given a credential meanwhile.
+#[tokio::test]
+async fn a_pull_goes_on_only_by_what_is_still_chosen() {
+    let (shelf, _) = published().await;
+    let kept = Registry {
+        address: AT.to_owned(),
+        credential: Some(credential()),
+    };
+    for (now, reason) in [
+        (Vec::new(), "registry_not_chosen"),
+        (vec![kept], "registry_changed"),
+    ] {
+        let custody = FakeCustody::default();
+        let home = Home::with(FakeBuilds::default(), &custody);
+        uses(&home, None, Vec::new()).await;
+        let tag = shelf.tag("1.0.0").to_string();
+        let tag = ("docker-content-digest".to_owned(), tag);
+        let comes = home.outside.answers_once(200, vec![tag]);
+        let changes = async {
+            while home.outside.sent().is_empty() {
+                tokio::task::yield_now().await;
+            }
+            compendium::testkit::chooses(&home.compendium, athanor_of(me()), now).await;
+            comes.send(()).unwrap();
+        };
+        let (refused, ()) = tokio::join!(pull(&home, "r:alice.weather:1.0.0"), changes);
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), reason);
+        assert_eq!(home.outside.sent().len(), 1);
+        assert!(custody.asked().is_empty());
+    }
+}
+
 /// What one person has on its way is counted for them, and one more waits.
 #[tokio::test]
 async fn one_person_gets_so_many_entries_at_once() {
