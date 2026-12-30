@@ -6,9 +6,9 @@
 // only what it is called and where it may go.
 
 import { button, el } from "../dom.ts";
-import { type Ground, type Page, asks, part, row, several } from "../parts.ts";
+import { type Ground, type Listing, type Page, asks, part, row, several } from "../parts.ts";
 
-type Listed = { kind: string; hosts: readonly string[]; placement?: string; disclosable: boolean };
+type Listed = { kind: string; hosts: readonly string[]; placement?: string | undefined; disclosable: boolean };
 
 /** Whether a credential says no place in a request, though its kind goes in them and code does not see it: it is of no use until it is given again. */
 const lacksAPlace = ({ kind, placement, disclosable }: Listed) => !placement && !disclosable && !["bundle", "signing", "oauth_client"].includes(kind);
@@ -28,7 +28,7 @@ function sentAs(kind: string, placement?: string): string {
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const details = el("div", { class: "setting-detail" });
-  const list = page.list(
+  const list: Listing = page.list(
     async (after) => {
       const answer = await kernel.call("vault.list", after ? { after } : {});
       if (!("entries" in answer)) return { items: [] };
