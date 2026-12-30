@@ -39,7 +39,7 @@ use sanctum::ops::{
     ChannelUpdate, DecisionList, DoorList, InvitationCreate, InvitationHandlers, PairingHandlers,
     PairingSettle, PairingWaiting, SessionEnd, SessionHandlers, SessionList, SessionLock,
     SessionUnlock, SettingsGet, ShareList, SharedThreadCreate, SystemAnswers, SystemCards,
-    SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut,
+    SystemHandlers, SystemSettle, VaultHandlers, VaultIntake, VaultList, VaultPut, VaultRevoke,
 };
 use sanctum::testing::{Account, Directory, FakeCustody, LiveGate, Parts, alice, bob, carol};
 use sanctum::{
@@ -453,6 +453,7 @@ impl Handlers for Roster {
                 }
                 "vault.intake" => answers!(VaultIntake, of.sanctum, VaultHandlers::intake),
                 "vault.put" => answers!(VaultPut, of.sanctum, VaultHandlers::put),
+                "vault.revoke" => answers!(VaultRevoke, of.sanctum, VaultHandlers::revoke),
                 "channel.pair" => answers!(ChannelPair, of.sanctum, ChannelHandlers::pair),
                 "channel.create" => answers!(ChannelCreate, of.sanctum, ChannelHandlers::create),
                 "channel.update" => answers!(ChannelUpdate, of.sanctum, ChannelHandlers::update),
@@ -598,7 +599,7 @@ impl sanctum::ExecutionFences for AtWork {
 /// Finds every host at one address, and one that is an address already where
 /// a request may go, and keeps what was asked.
 #[derive(Clone, Default)]
-pub struct Pinned(Arc<Mutex<Vec<String>>>);
+pub struct Pinned(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<Token>>>);
 
 const NOT_REACHED: Refusal = Refusal::new(
     prima::Class::Forbidden,
@@ -609,6 +610,13 @@ const NOT_REACHED: Refusal = Refusal::new(
 impl Pinned {
     pub fn asked(&self) -> Vec<String> {
         self.0.lock().unwrap().clone()
+    }
+
+    /// Keeps whoever asks next waiting until what this answers is cancelled.
+    pub fn holds_the_next(&self) -> Canceller {
+        let (goes_on, held) = Token::new();
+        *self.1.lock().unwrap() = Some(held);
+        goes_on
     }
 }
 
@@ -624,7 +632,13 @@ impl Addresses for Pinned {
             Err(_) => Some([192, 0, 2, 7].into()),
         };
         let found = found.map(|address| (address, port).into());
-        Box::pin(async move { found.ok_or(NOT_REACHED) })
+        let held = self.1.lock().unwrap().take();
+        Box::pin(async move {
+            if let Some(held) = held {
+                held.cancelled().await;
+            }
+            found.ok_or(NOT_REACHED)
+        })
     }
 }
 
@@ -679,6 +693,7 @@ impl Dials for Dialed {
 /// What a home is told that nobody reaches, and that has only its chats.
 pub fn unreached() -> Site {
     Site {
+        of_a_peer: 512,
         hosts: Vec::new(),
         link_secret: None,
         directory: String::new(),
@@ -714,6 +729,15 @@ impl House {
     /// One whose teller answers as `custody` does, and that carries chats by
     /// `bridges`.
     pub fn with(custody: FakeCustody, bridges: Vec<Box<dyn ChatBridge>>) -> Self {
+        Self::taking(512, custody, bridges)
+    }
+
+    /// One whose listeners take `of_a_peer` connections of one peer.
+    pub fn taking(
+        of_a_peer: usize,
+        custody: FakeCustody,
+        bridges: Vec<Box<dyn ChatBridge>>,
+    ) -> Self {
         let (clock, roster) = (arca::testkit::clock(), Arc::new(Roster::default()));
         let (effects, at_work) = (Spawned::default(), AtWork::default());
         let known = [&alice(), &bob_and_device(), &carol()];
@@ -755,6 +779,7 @@ impl House {
         roster.0.set(Arc::downgrade(&parted)).unwrap();
         let (prism, pinned, dialed) = (prism(), Pinned::default(), Dialed::default());
         let site = Site {
+            of_a_peer,
             hosts: vec![
                 (Ingress::Loopback, vec!["localhost".to_owned()]),
                 (Ingress::HomeSocket, vec!["home.example".to_owned()]),
@@ -844,6 +869,11 @@ impl House {
     /// `peer`.
     pub async fn linked(&self, peer: PeerKey, request: Ask) -> Reply {
         self.asks(Ingress::Tunnel, request.through(peer)).await
+    }
+
+    /// What ends the session `cookie` is of.
+    pub async fn ends(&self, cookie: &str) -> Value {
+        json!({ "session": self.caller(cookie).await.session().unwrap().id() })
     }
 
     /// Whoever `cookie` is of, as the Gate finds them.
@@ -1297,8 +1327,19 @@ impl Kernel {
         self.writes(0x81, text.as_bytes()).await;
     }
 
-    /// One frame, masked as a client's is.
+    /// Says `frame` so many times over, and reads nothing meanwhile.
+    pub async fn says_over_and_over(&mut self, frame: &Value, times: usize) {
+        let frames = Self::frame(0x81, frame.to_string().as_bytes()).repeat(times);
+        let _ = self.stream.write_all(&frames).await;
+    }
+
     pub async fn writes(&mut self, first: u8, payload: &[u8]) {
+        // A home that closed the socket takes no more of it.
+        let _ = self.stream.write_all(&Self::frame(first, payload)).await;
+    }
+
+    /// One frame, masked as a client's is.
+    fn frame(first: u8, payload: &[u8]) -> Vec<u8> {
         let mask = [1, 2, 3, 4];
         let mut frame = vec![first];
         match payload.len() {
@@ -1315,8 +1356,7 @@ impl Kernel {
         frame.extend(mask);
         let masked = payload.iter().zip(mask.iter().cycle());
         frame.extend(masked.map(|(byte, mask)| byte ^ mask));
-        // A home that closed the socket takes no more of it.
-        let _ = self.stream.write_all(&frame).await;
+        frame
     }
 
     /// What comes next, whatever it is.
@@ -1356,6 +1396,14 @@ impl Kernel {
                 closed @ Heard::Closed(_) => panic!("{closed:?}"),
             }
         }
+    }
+
+    /// How many bytes there are to its end, which comes within `within`.
+    pub async fn ends_within(&mut self, within: Duration) -> usize {
+        let mut rest = Vec::new();
+        let read = timeout(within, self.stream.read_to_end(&mut rest));
+        read.await.expect("it is over").unwrap();
+        rest.len()
     }
 
     /// That nothing is said for a little while.

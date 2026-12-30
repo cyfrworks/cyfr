@@ -8,7 +8,6 @@ pub mod locus;
 pub mod programs;
 
 mod host;
-mod outside;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
@@ -20,7 +19,7 @@ use compendium::testkit::FakeBuilds;
 use prima::json::Value;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet};
-use sanctum::testing::{NoQuota, numbered};
+use sanctum::testing::{NoQuota, Outside, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
 use crate::ops::RunStart;
@@ -30,7 +29,6 @@ use crate::{EgressPolicy, Loci, LocusClient, LocusEndpoint, Opus};
 
 pub use host::{Papers, Tools, held_to, starts, with_places};
 pub use locus::{FakeLocus, Guest};
-pub use outside::Outside;
 
 /// The domains a home is opened with for `Scripted::alone`, above Sanctum's
 /// and in order: Opus's own, and the one below it that its tables name.
@@ -204,7 +202,13 @@ impl Scripted {
     /// no athanor holds any.
     pub fn alone(&self, sanctum: Arc<Sanctum>) -> Opus {
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         self.opus(sanctum, Arc::new(compendium))
     }
 
@@ -218,11 +222,21 @@ impl Scripted {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
+            Arc::new(NobodyWaits),
         );
         Opus {
             engine: Engine::Scripted(self.clone()),
             ..built
         }
+    }
+}
+
+/// A home where nothing waits for a run but those who hear of its end.
+pub struct NobodyWaits;
+
+impl crate::ports::RunReaders for NobodyWaits {
+    fn waits(&self, _rows: &arca::AthanorRead<'_, '_>, _run: RunId) -> Result<bool, Refusal> {
+        Ok(false)
     }
 }
 
@@ -329,6 +343,7 @@ impl Hosts {
             self.egress.clone(),
             Arc::new(self.outside.clone()),
             Arc::new(NoQuota),
+            Arc::new(NobodyWaits),
         );
         Opus {
             names: Arc::new(self),

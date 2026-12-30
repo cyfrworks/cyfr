@@ -89,8 +89,9 @@ func TestAReportHoldsTheAskingRolesCountersAlone(t *testing.T) {
 	warm.Kind = protocol.KindWarm
 	program.Kind, program.Athanor, program.Subject = protocol.KindProgram, "ath_a", "mcp_1"
 	// The program's place is charged its allowance for its first ten
-	// seconds; the runner is the floor's, charged nothing outside it.
-	used := admission.Allowance(admission.Session)
+	// seconds, with its relay, which its counter has not; the runner is the
+	// floor's, charged nothing outside it.
+	used := admission.Allowance(admission.Session) + admission.RelayBytes
 	if got, want := runtime.report(t, 0), reported(s, work, used, 0, warm); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the runtime's report %+v, want %+v", got, want)
 	}
@@ -121,7 +122,7 @@ func TestAKillIsCountedOnceAtItsSpawnsRelease(t *testing.T) {
 
 	first := protocol.Counter{Rev: 1, Day: "2026-11-26", Athanor: "ath_a", Kind: protocol.KindProgram, Subject: "mcp_1",
 		Bytes: 50 * mibs, PeakBytes: 50 * mibs}
-	used := 2 * admission.Allowance(admission.Session)
+	used := 2 * (admission.Allowance(admission.Session) + admission.RelayBytes)
 	if got, want := backends.report(t, 0), reported(s, work, used, 0, first); !reflect.DeepEqual(got, want) {
 		t.Fatalf("with its group still standing %+v, want %+v", got, want)
 	}
@@ -171,7 +172,7 @@ func TestARolesNextStartReportsItsCountersOnAtTheSameBoot(t *testing.T) {
 	next.spawnIn(t, s, "p")
 	s.read()()
 	left.Rev, left.Bytes = 3, 100*mibs
-	if got, want := next.report(t, 2), reported(s, work, admission.Allowance(admission.Session), 0, left); !reflect.DeepEqual(got, want) {
+	if got, want := next.report(t, 2), reported(s, work, admission.Allowance(admission.Session)+admission.RelayBytes, 0, left); !reflect.DeepEqual(got, want) {
 		t.Fatalf("the next start's own change %+v, want %+v", got, want)
 	}
 }

@@ -8,6 +8,7 @@ import * as athanor from "./gen/athanor.ts";
 import * as build from "./gen/build.ts";
 import * as canvas from "./gen/canvas.ts";
 import * as card from "./gen/card.ts";
+import type * as cards from "./gen/cards.ts";
 import * as channel from "./gen/channel.ts";
 import * as crew from "./gen/crew.ts";
 import * as decision from "./gen/decision.ts";
@@ -68,11 +69,14 @@ export type Operations = athanor.Operations &
   vault.Operations &
   webhook.Operations;
 
-export type Streams = canvas.Streams & feed.Streams & program.Streams & run.Streams & thread.Streams;
+export type Streams = canvas.Streams & cards.Streams & feed.Streams & program.Streams & run.Streams & thread.Streams;
 
 export type Operation = Exclude<keyof Operations, "canvas.asset">;
 export type Args<Name extends Operation> = Operations[Name]["args"];
 export type Answer<Name extends Operation> = Operations[Name]["answer"];
+
+/** What an operation did for a person: `changed` says that it did nothing, and only a turn is `asked`. */
+export type Done<Name extends Operation> = Exclude<Answer<Name>, { asked: unknown } | { changed: unknown }>;
 
 /** What an operation is called on a screen: its name, what it comes to, and each of its arguments. */
 export interface Words {
