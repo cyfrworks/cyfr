@@ -131,7 +131,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script that holds it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in **Security**, and never always. End it in **Settings → Chats**.
 
-What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. It needs Node 22 or later:
+What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. Where no answer comes, it says why and ends with a code of 1. It needs Node 22 or later:
 
 ```js
 // ask.mjs
@@ -144,9 +144,14 @@ const { thread, seq } = (await answer.json()).sent;
 
 const sync = new WebSocket(`${CYFR.replace("http", "ws")}/sync`, { headers });
 const say = (frame) => sync.send(JSON.stringify(frame));
+const end = (why) => {
+  if (why) console.error(why);
+  process.exit(why ? 1 : 0);
+};
 sync.onopen = () => say({ t: "hello", v: 1 });
+sync.onclose = () => end("The connection was cut.");
 sync.onmessage = ({ data }) => {
-  const { t, data: { message, turn, state, title } = {} } = JSON.parse(data);
+  const { t, reason, data: { message, turn, state, title } = {} } = JSON.parse(data);
   if (t === "ping") say({ t: "pong" });
   if (t === "ready") {
     say({ t: "sub", id: 1, stream: "thread.events", args: { thread }, cursor: seq, credit: 100 });
@@ -154,7 +159,9 @@ sync.onmessage = ({ data }) => {
   }
   if (message?.author.aqua) console.log(message.body);
   if (state === "open") console.error(`Waits for your answer in CYFR: ${title}`);
-  if (["answered", "stopped", "failed"].includes(turn?.state)) sync.close();
+  if (turn?.state === "answered") end();
+  if (turn?.state === "stopped" || turn?.state === "failed") end(`No answer: your Aqua's turn ${turn.state}.`);
+  if (t === "end" || t === "revoke") end(`CYFR ended this: ${reason}.`);
 };
 ```
 
