@@ -4,18 +4,23 @@
 #
 # Follow one run of scripts/github-check.sh, which starts it in a session of
 # its own, in the repository, and says what the folder is:
-#   scripts/lib/github-run.sh FOLDER
+#   scripts/lib/github-run.sh FOLDER LOCK
+#
+# LOCK is the descriptor of FOLDER's `follower`, whose lock it is started with
+# and has until it ends.
 #
 # It waits for a place, starts the run, waits for its end and leaves in FOLDER
 #   said     how it goes, a line each time
 #   branch, own, run   what it pushed and GitHub started
+#   starting           that GitHub was asked to, and what it answered is not known
+#   goes-on            that it was to be stopped, and could not be
 #   out      what the command said, or what there is of the log
 #   status   how it ended, last of all
 # One that is started on a folder whose run was started already goes on with
 # that run. A file `stop` in FOLDER stops it.
 set -uo pipefail
 
-at=$1
+at=$1 held=$2
 # How many run at once from this machine. GitHub gives the account 180 jobs at
 # once, of every kind together, and in a busy quarter of an hour (2026-12-30)
 # ran as few as 80 on standard machines with over 500 waiting: this is under a
@@ -37,8 +42,10 @@ WORKTREE_RUNS=3
 LOCK=${GITHUB_CHECK_LOCK:-/tmp/cyfr-github-check.lock}
 # How many seconds one look serves.
 LOOK=${GITHUB_CHECK_LOOK_SECONDS:-15}
+# How many seconds GitHub has for an answer. While one looks for all no other
+# does, so none may wait for ever.
+ANSWER=${GITHUB_CHECK_ANSWER_SECONDS:-120}
 
-exec {held}<>"$at/follower" && flock -n -x "$held" && [ ! -e "$at/status" ] || exit 0
 workflow=one-check.yml
 actions='repos/{owner}/{repo}/actions'
 export GIT_TERMINAL_PROMPT=0
@@ -49,12 +56,17 @@ ticket='' run=$(cat "$at/run" 2>/dev/null) branch=$(cat "$at/branch" 2>/dev/null
 # Without the locks, which it would hold for as long as it outlives this.
 pause() { sleep "$1" {held}>&- {held_ticket}>&-; }
 tell() { echo "==> github-check: $*" >>"$at/said"; }
-# Leaves how it ended, with nothing of it left at GitHub or in the order.
+within=()
+! command -v timeout >/dev/null 2>&1 || within=(timeout "$ANSWER")
+gh() { ${within[@]+"${within[@]}"} "$(type -P gh)" "$@"; }
+push() { ${within[@]+"${within[@]}"} git push --quiet origin "$1"; }
+# Leaves how it ended, with nothing of it left at GitHub or in the order, but the
+# branch of a start of which it is not known whether there is a run.
 end() { # STATUS [WHY]
   [ -z "${2:-}" ] || tell "$2"
-  if [ -n "$branch" ]; then
-    git push --quiet origin ":refs/heads/$branch" 2>"$at/heard" ||
-      git push --quiet origin ":refs/heads/$branch" 2>"$at/heard" ||
+  if [ -n "$branch" ] && [ ! -e "$at/starting" ]; then
+    push ":refs/heads/$branch" 2>"$at/heard" ||
+      push ":refs/heads/$branch" 2>"$at/heard" ||
       grep -q 'remote ref does not exist' "$at/heard" ||
       tell "the branch $branch is still there: $(cat "$at/heard")"
   fi
@@ -93,10 +105,23 @@ opened() {
   ! $said || waited=true
 }
 waited=false
+# Whether there is a run is known before it is stopped: one that may have been
+# started is found first.
 stopped() {
-  [ -e "$at/stop" ] || return 0
-  opened
-  [ -z "$run" ] || gh api --silent -X POST "$actions/runs/$run/cancel" 2>/dev/null
+  [ -e "$at/stop" ] && [ ! -e "$at/starting" ] || return 0
+  local tries=0
+  while [ -n "$run" ] && [ "$tries" -lt 3 ]; do
+    pause $((tries * 4))
+    opened
+    if gh api -i -X POST "$actions/runs/$run/cancel" >"$at/answer" 2>"$at/heard"; then break; fi
+    # It has ended.
+    [[ $(head -n 1 "$at/answer") != *' 409 '* ]] || break
+    refused || tries=$((tries + 1))
+  done
+  if [ "$tries" = 3 ]; then
+    : >"$at/goes-on"
+    end 125 "the run $run could not be stopped, and may go on: $(cat "$at/heard")"
+  fi
   end 125 'the run is stopped'
 }
 
@@ -147,7 +172,7 @@ turn() {
   return 1
 }
 
-said_at='' branch_was=$branch
+said_at=''
 while [ -z "$branch" ]; do
   stopped
   closely=false
@@ -157,7 +182,8 @@ while [ -z "$branch" ]; do
   # Asked after the turn, so that one nobody waits for any more never takes
   # it. Nothing of it is at GitHub yet.
   if exec {asker}<>"$at/asker" && flock -n -x "$asker"; then
-    rm -rf "$at" "$ticket"
+    mv "$at" "${at%.*.*}.new.$$" && rm -rf "${at%.*.*}.new.$$"
+    rm -f "$ticket"
     exit 0
   fi
   exec {asker}>&-
@@ -183,37 +209,65 @@ if [ -z "$branch" ]; then
   echo "$branch" >"$at/branch.new" && mv "$at/branch.new" "$at/branch" || end 125 "$at could not be written"
 fi
 
-# GitHub answers with the run it started. A start whose answer was lost, to
-# this or to what followed the run before it, is found among this workflow's
-# by the branch, which no other of them is of.
+# GitHub answers with the run it started. That it is asked to is noted before,
+# and the note goes when it says no. While it stands, by a lost answer or because
+# what followed the run before this was killed, there may be a run: it is looked
+# for by the branch, which no other of this workflow's is of, and never asked for
+# again. Where GitHub lists none for a minute, that is said, and it is over.
 own=$(cat "$at/own")
-lost=$branch_was
 # A workflow from before there was a choice takes no word of it.
 machine=()
 [ "$arch" = x64 ] || machine=(-F "inputs[arm64]=true")
-tries=0
-while [ -z "$run" ] && [ "$tries" -lt 4 ]; do
-  pause $((tries * 4))
-  tries=$((tries + 1))
+# Notes the run that $at/answer names, if it does.
+started() {
+  local id url
+  read -r _ id url < <(grep '^run [0-9]* http' "$at/answer") || return 1
+  tell "$ref ($commit) runs at $url"
+  echo "$id" >"$at/run.new" && mv "$at/run.new" "$at/run"
+  run=$id
+  rm -f "$at/starting"
+}
+unknown() {
+  local stop=''
+  [ ! -e "$at/stop" ] || { stop=', so it could not be stopped'; : >"$at/goes-on"; }
+  end 125 "GitHub did not say whether it started the run, and lists none$stop: it may be running, or start yet. It would be of the branch $branch, which is left there for it: gh run list --branch $branch"
+}
+asked=0 absent=0 since=$SECONDS why=''
+while [ -z "$run" ]; do
   stopped
   opened
-  [ -z "$lost" ] || gh api -i "$actions/workflows/$workflow/runs?branch=$branch&event=workflow_dispatch" \
-    -q '.workflow_runs[0]|select(.)|"run \(.id) \(.html_url)"' >"$at/answer" 2>"$at/heard"
-  if [ -z "$lost" ] || ! grep -q '^run ' "$at/answer"; then
-    git push --quiet origin "$own:refs/heads/$branch" 2>"$at/heard" || continue
-    gh api -i -X POST "$actions/workflows/$workflow/dispatches" -f "ref=$branch" -f "inputs[command]=$command" ${machine[@]+"${machine[@]}"} \
-      -F return_run_details=true -q '"run \(.workflow_run_id) \(.html_url)"' >"$at/answer" 2>"$at/heard"
+  if [ -e "$at/starting" ]; then
+    [ "$absent" -lt 6 ] && [ $((SECONDS - since)) -lt 3600 ] || unknown
+    pause $((absent * 4))
+    if gh api -i "$actions/workflows/$workflow/runs?branch=$branch&event=workflow_dispatch" \
+      -q '.workflow_runs[0]|select(.)|"run \(.id) \(.html_url)"' >"$at/answer" 2>"$at/heard"; then
+      started || absent=$((absent + 1))
+    elif ! refused; then
+      # No answer says nothing of the run.
+      pause 10
+    fi
+    continue
   fi
-  if read -r _ run url < <(grep '^run [0-9]* http' "$at/answer"); then
-    tell "$ref ($commit) runs at $url"
-    echo "$run" >"$at/run.new" && mv "$at/run.new" "$at/run"
-  elif refused; then
-    tries=0
-  else
-    lost=true
+  [ "$asked" -lt 3 ] || end 125 "the run could not be started: $why"
+  pause $((asked * 4))
+  asked=$((asked + 1))
+  if ! push "$own:refs/heads/$branch" 2>"$at/heard"; then
+    why=$(cat "$at/heard")
+    continue
+  fi
+  : >"$at/starting"
+  gh api -i -X POST "$actions/workflows/$workflow/dispatches" -f "ref=$branch" -f "inputs[command]=$command" ${machine[@]+"${machine[@]}"} \
+    -F return_run_details=true -q '"run \(.workflow_run_id) \(.html_url)"' >"$at/answer" 2>"$at/heard"
+  ! started || break
+  why=$(cat "$at/heard")
+  if refused; then
+    asked=0
+    rm -f "$at/starting"
+  # Its own no, and not that it waited too long for what it was asked.
+  elif [[ $(head -n 1 "$at/answer") =~ ^HTTP/[0-9.]+\ 4(0[0-79]|[1-9][0-9]) ]]; then
+    rm -f "$at/starting"
   fi
 done
-[ -n "$run" ] || end 125 "the run could not be started: $(cat "$at/heard")"
 
 # Asks GitHub, with what it answered last ($etag) so that an answer that has not
 # changed is a 304, which it does not count against the hourly limit all the

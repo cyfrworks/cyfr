@@ -376,6 +376,62 @@ async fn a_child_that_is_given_back_ends_and_makes_room() {
     assert_eq!(home.run(its_own).await.unwrap().state, RunState::Running);
 }
 
+/// Its runner gives back what it could not start, whatever its guest asked
+/// before.
+#[tokio::test]
+async fn a_run_that_calls_without_end_gives_a_child_back_and_makes_room() {
+    let (home, mut worker) = family(vec![]).await;
+    let (_, _, mut root) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let (_, _, mut below) = child(&mut root, "mid", "r:local.parent:1.0.0").await;
+    let (id, ..) = child(&mut root, "ck_1", CHILD).await;
+    for n in 0..6 {
+        child(&mut below, &format!("ck_{n}"), CHILD).await;
+    }
+    let more = asks_for("more", CHILD);
+    let more = below.call(Callback::AdmitChild, &more).await;
+    assert_eq!(guest(more), "resource_limit");
+    root.has_called_without_end();
+    let back = root.call(Callback::ReleaseChild, &released("ck_1")).await;
+    assert_eq!(back.ok(), value("true"));
+    let state = home.run(id).await.unwrap().state;
+    assert!(
+        matches!(&state, RunState::Ended(RunEnd::Failed(why)) if why.reason.as_str() == "child_given_back"),
+        "{state:?}"
+    );
+    child(&mut below, "more", CHILD).await;
+}
+
+/// A home that could not hear another run's life starts none, and those that it
+/// has go on to their end.
+#[tokio::test]
+async fn a_home_with_as_many_runs_as_it_can_hear_starts_no_child_and_loses_no_run() {
+    let (home, mut worker) = family(vec![]).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let (_, _, mut below) = child(&mut runner, "ck_1", CHILD).await;
+    runner.is_among_all_the_home_can_have();
+    // Whatever was refused so took no place in its tree, and was not begun.
+    for n in 0..9 {
+        let more = asks_for(&format!("more_{n}"), CHILD);
+        let more = runner.call(Callback::AdmitChild, &more).await;
+        assert_eq!(more.refused().0, "unavailable");
+    }
+    let lost = runner
+        .call(Callback::ReleaseChild, &released("more_0"))
+        .await;
+    assert_eq!(lost.refused().0, "lost");
+    // Nor is another claimed.
+    home.start(PARENT, "api#go", json!({})).await;
+    let started = worker.started.recv().await.unwrap();
+    let mut late = Runner::of(&home.opus, &started, "run_late");
+    assert_eq!(late.attach(&started).await.refused().0, "unavailable");
+    for its in [&mut below, &mut runner] {
+        let renew = format!(r#"{{"attempts":["{}"]}}"#, its.attempt.attempt);
+        its.call(Callback::Renew, &renew).await.ok();
+        let outcome = completed(its, 200);
+        its.call(Callback::Complete, &outcome).await.ok();
+    }
+}
+
 /// The runner hands a parent its child's result once the home has answered
 /// the child's close: whatever the child read is the parent's by then.
 #[tokio::test]

@@ -192,6 +192,51 @@ async fn a_service_is_asked_what_its_machines_are_until_it_says() {
     assert_eq!(home.stands().await, ended);
 }
 
+/// Whatever a program is, it is wanted for as long as the home says so, which
+/// waits for no answer about its machine. Nor is that asked for twice at once.
+#[tokio::test(start_paused = true)]
+async fn a_program_runs_on_while_its_service_is_slow_to_say_what_its_machine_is() {
+    let home = Home::open().await;
+    home.is_in(Some(vm(1, 1, 1)));
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    let session = home.opens("shell").await.unwrap();
+    let _speaks = home.speaks();
+    home.backends.loses(Operation::Renew);
+    home.backends.holds(Operation::Status);
+    home.backends.until_heard(Operation::Status).await;
+    // Longer than a lease lasts, and any other question would be answered.
+    tokio::time::sleep(Duration::from_secs(18)).await;
+    assert_eq!(home.backends.seen_again(), 0);
+    assert_eq!(home.backends.running().len(), 1);
+    home.backends.lets_go(Operation::Status);
+    tokio::time::sleep(Duration::from_secs(60)).await;
+    assert_eq!(home.backends.seen_again(), 1);
+    assert_eq!(home.stands().await.0, "open");
+    assert!(home.types("shell", session, "typed").await.is_ok());
+}
+
+/// What a service says of its machines is of when it was asked: where it was out
+/// of sight again meanwhile, it is asked again.
+#[tokio::test(start_paused = true)]
+async fn a_service_that_was_lost_again_before_it_said_is_asked_again() {
+    let home = Home::open().await;
+    home.is_in(Some(vm(1, 1, 1)));
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    home.opens("shell").await.unwrap();
+    let _speaks = home.speaks();
+    home.backends.loses(Operation::Renew);
+    home.backends.holds(Operation::Status);
+    home.backends.until_heard(Operation::Status).await;
+    home.backends.loses(Operation::Renew);
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    home.backends.lets_go(Operation::Status);
+    tokio::time::sleep(Duration::from_secs(20)).await;
+    assert_eq!(home.backends.seen_again(), 2);
+    assert_eq!(home.stands().await.0, "open");
+}
+
 /// What begins anew takes no disk that has gone back, and is told so. Another
 /// disk begins at what it is.
 #[tokio::test]

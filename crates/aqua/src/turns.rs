@@ -1070,7 +1070,7 @@ impl Turns<'_, '_, '_> {
         let Some(held) = self.hand.take_alone(Doing::Carrying(turn.id)) else {
             return Ok(None);
         };
-        self.catches_up(&mut turn, false)?;
+        self.catches_up(&mut turn, true)?;
         match self.may_go_on(&turn)? {
             GoOn::Now => {}
             GoOn::Later => return Ok(None),
@@ -1243,7 +1243,14 @@ impl Turns<'_, '_, '_> {
     /// turn has just heard of it, or whoever did is gone in the middle of
     /// listening, and what they heard last is not known. It is written with
     /// whatever is done to the turn next, since that may be its end.
-    fn catches_up(&self, turn: &mut TurnRow, is_carried: bool) -> Result<(), Refusal> {
+    ///
+    /// Whoever carries it may leave just now, and lets go of the turn before
+    /// what is not written of it. So both are asked for together, but for
+    /// whoever has `taken_over` the turn, and knows that nobody else has it.
+    fn catches_up(&self, turn: &mut TurnRow, taken_over: bool) -> Result<(), Refusal> {
+        let of = [Doing::Carrying(turn.id), Doing::WrittenTo(turn.id)];
+        let [is_carried, is_behind] = self.hand.has_each(of);
+        let is_carried = is_carried && !taken_over;
         let was_listened_to = !is_carried && turn.live && turn.brain_began.is_some();
         let is_left = was_listened_to && {
             let id = turn.id.to_string();
@@ -1253,7 +1260,7 @@ impl Turns<'_, '_, '_> {
             // The step of a brain is of no call.
             pending.iter().any(|step| step.call.is_none())
         };
-        if is_left || self.hand.has(Doing::WrittenTo(turn.id)) {
+        if is_left || is_behind {
             turn.state.read_scopes.absorb(&self.read_by_programs()?);
         }
         Ok(())
@@ -1351,8 +1358,7 @@ impl Turns<'_, '_, '_> {
         events: Vec<TurnEvent>,
     ) -> Result<TurnRow, Refusal> {
         let was_live = turn.live;
-        let is_carried = self.hand.has(Doing::Carrying(turn.id));
-        self.catches_up(&mut turn, is_carried)?;
+        self.catches_up(&mut turn, false)?;
         if let Some(of) = landed {
             if of.run.is_none() && of.work.calls() {
                 // It may have started one all the same, and been refused the

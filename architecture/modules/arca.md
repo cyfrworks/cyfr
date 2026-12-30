@@ -375,7 +375,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 - **Ordered retry and parking.** Consumers process records strictly in `seq` order and retry failures with backoff. After 10 consecutive failures, the consumer moves the record into its own `parked` table, advances its cursor, and raises a home notice so one poisoned record cannot silently stall the queue.
 - **Blind, seatless purges.** Because purges run after the last member has left, no caller seat exists and purge consumers must not inspect deleted data. Inside each purge transaction, Sanctum verifies the scope's state is `purging` and mints a `PurgeCap` ([sanctum.md](sanctum.md) §4.2). Through `PurgeTx::rows`, Arca deletes rows from every tenant table declared by the domain in foreign-key-safe order. The domain supplies no predicate, reads no data, and receives only `More` or `Done`. Purges run in bounded transaction batches and advance the cursor on the final batch; external artifacts (such as a user's disk in Locus) are deleted using the scope ID carried in the record.
 - **Purge barrier.** `sanctum.purge` treats a consumer as finished only when its cursor has passed the purge record and the record is not parked.
-- **Retention and pruning.** Arca prunes a record once every consumer for its kind has passed it and its age exceeds the 7-day retention window. Parked records are retained until resolved.
+- **Retention and pruning.** Arca prunes a record once every consumer for its kind has passed it and its age exceeds the 7-day retention window. Parked records are retained until resolved. An owner that deletes what a record names asks `WriteTx::is_owed` first.
 - **Cursor-based catch-up.** Consumers starting, reconnecting, or lagging simply resume from their stored cursor without a separate replay protocol.
 
 ### 4.5 Blobs
@@ -427,7 +427,7 @@ Schema evolution is strictly forward-only and verified by digest at every openin
 - Any recorded migration whose digest mismatches the current release refuses startup, as does any recorded migration number unknown to this release (preventing an older binary from opening a newer database).
 - Migrations never roll backward; recovering from a faulty release restores the pre-update snapshot taken by `cyfr update`.
 - Migrations contain SQL only. Any schema change requiring decryption, network calls, or runtime exceeding its declared budget indicates a flawed design.
-- Shipped migrations are immutable.
+- Shipped migrations are immutable. Each release archives the digest of every one and the database they make, and `update-proof` holds the tree to the last release's (`tests/update-proof/archived.sh`).
 
 ### 4.8 Opening
 

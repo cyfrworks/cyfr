@@ -199,6 +199,9 @@ async fn a_scroll_of_ones_own_is_made_from_its_source() {
     };
     let in_use = home.scrolls().await;
     assert_eq!(paths(&in_use[0]), ["a.md", "skills/a/SKILL.md"]);
+    // That it is stored is said before it is ordered again, too.
+    let same = validates(&home, named).await.unwrap_err();
+    assert_eq!(same, "version_exists");
     let same = compile(&home, named).await.unwrap_err();
     assert_eq!(same.reason.as_str(), "version_exists");
 

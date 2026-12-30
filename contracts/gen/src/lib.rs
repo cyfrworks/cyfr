@@ -13,6 +13,7 @@
 #![forbid(unsafe_code)]
 
 pub mod authority;
+pub mod built;
 pub mod diff;
 pub mod digest;
 pub mod emit;

@@ -369,8 +369,9 @@ impl Files<'_> {
     }
 
     /// Writes `given` as the file the call names, or behind what it has. The
-    /// same write again finds its bytes there, and is answered as the first:
-    /// nothing is stored for it, and nobody is charged or asked.
+    /// same write again finds its bytes there, and is answered as the first
+    /// but that they were there already: nothing is stored for it, and nobody
+    /// is charged or asked.
     pub(crate) async fn write(
         &self,
         call: Admitted<FileWrite>,
@@ -378,7 +379,9 @@ impl Files<'_> {
     ) -> Result<Came<Wrote>, Refusal> {
         let call = Arc::new(call);
         let came = self.writes(&call, given).await?;
-        if let Came::Done(Wrote::Written(stands) | Wrote::Changed(stands)) = &came {
+        if let Came::Done(Wrote::Written(stands) | Wrote::Had(stands) | Wrote::Changed(stands)) =
+            &came
+        {
             has_read(&call, &stands.drew_on);
         }
         Ok(came)
@@ -473,12 +476,12 @@ impl Files<'_> {
             let same = there.is_some_and(|file| file.blob.digest == digest);
             return Ok(match met(stands.revision, same, args.seen) {
                 Met::Writes => Comes::To(given.to_vec(), args.seen, ScopeSet::new()),
-                Met::Repeats => Comes::Already(Wrote::Written(stands)),
+                Met::Repeats => Comes::Already(Wrote::Had(stands)),
                 Met::Changed => Comes::Already(Wrote::Changed(stands)),
             });
         };
         let size = there.map(|file| file.size);
-        let written = match behind(size, after, given.len() as u64) {
+        let had = match behind(size, after, given.len() as u64) {
             Behind::Writes => {
                 if met(stands.revision, false, args.seen) == Met::Writes {
                     let whole = tree::with(&self.opus.blobs, there, given).await?;
@@ -491,8 +494,8 @@ impl Files<'_> {
                 .ends_with(given),
             Behind::Changed => false,
         };
-        Ok(Comes::Already(if written {
-            Wrote::Written(stands)
+        Ok(Comes::Already(if had {
+            Wrote::Had(stands)
         } else {
             Wrote::Changed(stands)
         }))
