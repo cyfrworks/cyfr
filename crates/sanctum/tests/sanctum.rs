@@ -30,10 +30,10 @@ use arca::{Head, Lane, ScopedRead};
 use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
+use prima::placement::Placement;
 use prima::task::{BoxFuture, Tasks};
 use prima::teller::{
-    Answer, IntakeKey, Job, MAX_IN_FLIGHT_BYTES, Placement, RequestHead, SendLimits, TellerRefusal,
-    Template, VERSION,
+    Answer, IntakeKey, Job, MAX_IN_FLIGHT_BYTES, RequestHead, SendLimits, TellerRefusal, VERSION,
 };
 use prima::{
     Actor, CardId, Class, EntryId, GateRejection, Generation, HomeId, Mark, OpDecl, OpName,
@@ -242,6 +242,7 @@ async fn a_call_holds_the_session_it_came_in() {
 fn put(name: &str) -> serde_json::Value {
     json!({
         "entry": BOT, "revision": 1, "name": name, "kind": "api_key", "disclosable": false,
+        "placement": "authorization: Bearer {}",
         "destination": {
             "hosts": ["api.example.com"], "scheme": "https", "port": 443, "methods": ["POST"],
             "paths": []
@@ -491,6 +492,7 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
         ("disclosable", text("no")),
         ("kind", text("api_key")),
         ("name", text("My key")),
+        ("placement", text("authorization: Bearer {}")),
     ];
     let details = details.map(|(name, detail)| (name.to_owned(), detail));
     // Beside them, what its secret is bound to, as a home's own card shows
@@ -676,7 +678,6 @@ fn to_example() -> Destination {
 }
 
 fn request() -> Attach {
-    let template = Template::parse("Bearer {}").unwrap();
     Attach {
         line: Digest::of(b"the leave says which"),
         head: RequestHead {
@@ -685,10 +686,6 @@ fn request() -> Attach {
             headers: Vec::new(),
         },
         address: "1.1.1.1:443".parse().unwrap(),
-        placement: Placement::Header {
-            name: "authorization".to_owned(),
-            template,
-        },
         field: None,
         limits: SendLimits {
             request_bytes: body().len() as u64,
@@ -737,6 +734,7 @@ async fn an_allowed_line_sends_its_credential_once() {
     let kind = LineKind::Credential {
         need: "api_key".to_owned(),
         destination: to_example(),
+        placement: Placement::declared("authorization: Bearer {}"),
         to: To {
             method: Method::Post,
             host: "api.example.com".to_owned(),
@@ -828,6 +826,7 @@ fn every_kind() -> Vec<LineKind> {
         LineKind::Credential {
             need: "api_key".to_owned(),
             destination: to_example(),
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: "api.example.com".to_owned(),
@@ -1111,9 +1110,14 @@ async fn a_registry_credential_is_allowed_its_person_and_no_standing_of_theirs()
             .await;
         let call = call.unwrap_or_else(|why| panic!("{why}"));
         let cards = sanctum.cards();
-        let pulled = sanctum
-            .store()
-            .read(move |tx| cards.registry(tx, &call, entry));
+        let pulled = sanctum.store().read(move |tx| {
+            cards.registry(
+                tx,
+                &call,
+                entry,
+                &Placement::declared("authorization: Bearer {}"),
+            )
+        });
         let pulled = pulled.await.map(drop).map_err(|why| why.reason);
         let refused = Err(prima::Reason::new("registry_not_its_person"));
         let kind = standing.map(|(_, kind)| kind);
@@ -1226,7 +1230,12 @@ async fn a_tests_gate_holds_what_a_test_tells_it_of() {
     let cards = sanctum.cards();
     let pulled = sanctum.store().write(Lane::Normal, move |tx| {
         cards.leave(tx, CardId::mint(1, [6; 10]))?;
-        cards.registry(tx, &call, entry)
+        cards.registry(
+            tx,
+            &call,
+            entry,
+            &Placement::declared("authorization: Bearer {}"),
+        )
     });
     let pulled: Allowed = pulled.await.unwrap();
     drop(pulled);

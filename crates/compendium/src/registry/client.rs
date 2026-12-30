@@ -17,8 +17,9 @@ use arca::Lane;
 use prima::dest::Method;
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
+use prima::placement::Placement;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, RequestHead, SendLimits, Template};
+use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
 use sanctum::cards::{Fact, Registry};
 use sanctum::{Admitted, Attach};
@@ -99,6 +100,11 @@ const NOT_AS_SHOWN: Refusal = Refusal::new(
     Reason::new("release_changed"),
     "This is not what you were shown. Look at it again before you publish it.",
 );
+
+/// Where in a request a registry reads its credential.
+fn bearer() -> Placement {
+    Placement::declared("authorization: Bearer {}")
+}
 
 /// How long the registry may take over a request, and over one that carries
 /// a layer.
@@ -232,7 +238,7 @@ impl<O: Operation<Args: Sync>> Client<O> {
         let allowed = self
             .core
             .store()
-            .read(move |tx| sanctum.cards().registry(tx, &call, credential));
+            .read(move |tx| sanctum.cards().registry(tx, &call, credential, &bearer()));
         let allowed = allowed.await?;
         let (kind, body) = request.body.unzip();
         let named = |name: &str, value: Option<&str>| {
@@ -240,7 +246,6 @@ impl<O: Operation<Args: Sync>> Client<O> {
         };
         let headers = [named("accept", request.accept), named("content-type", kind)];
         let body = body.unwrap_or_default();
-        let bearer = Template::parse("Bearer {}").map_err(|_| CORRUPT)?;
         let attach = Attach {
             line: allowed.line(),
             head: RequestHead {
@@ -249,10 +254,6 @@ impl<O: Operation<Args: Sync>> Client<O> {
                 headers: headers.into_iter().flatten().collect(),
             },
             address: self.pinned,
-            placement: Placement::Header {
-                name: "authorization".to_owned(),
-                template: bearer,
-            },
             field: None,
             limits: SendLimits {
                 request_bytes: body.len() as u64,

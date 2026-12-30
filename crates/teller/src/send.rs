@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 use prima::Generation;
 use prima::mask::Forms;
 use prima::teller::{
-    Answer, Control, Flow, Frame, Held, Owed, Placement, RequestHead, SendLimits, TellerRefusal,
+    Answer, Control, Flow, Frame, Held, Owed, RequestHead, SendLimits, TellerRefusal,
 };
 use tokio::sync::mpsc;
 
@@ -25,30 +25,29 @@ pub(crate) struct Send {
     pub(crate) held: Held,
     pub(crate) head: RequestHead,
     pub(crate) address: SocketAddr,
-    pub(crate) placement: Placement,
     pub(crate) field: Option<String>,
     pub(crate) limits: SendLimits,
 }
 
 impl Teller {
     /// Every rule a request is held to, in order: the opening, the
-    /// envelope, whether a credential of its kind goes there at all, and
-    /// then the request itself. The kind is asked first of the request's
-    /// rules: a credential placed in a path is part of what the binding is
-    /// asked about, and a home that could place any there would learn by
-    /// the refusal whether it guessed one.
+    /// envelope, whether a credential of its kind goes in the place its
+    /// binding says, or in any, and then the request itself. The kind is
+    /// asked first of the request's rules: a credential placed in a path is
+    /// part of what the binding is asked about, and a home that could place
+    /// any there would learn by the refusal whether it guessed one.
     fn ready(&self, job: &Send) -> Result<(Ready, Forms), TellerRefusal> {
         let binding = &job.held.binding;
         let credential = self.opened(job.generation, &job.held)?;
-        if !job.placement.takes(binding.kind) {
-            return Err(TellerRefusal::KindRefused);
-        }
+        let placement = binding.placement.as_ref();
+        let placement = placement.filter(|placement| placement.takes(binding.kind));
+        let placement = placement.ok_or(TellerRefusal::KindRefused)?;
         let text = credential.attached(job.field.as_deref());
         let text = text.ok_or(TellerRefusal::FieldAbsent)?;
         let ready = request::ready(
             binding,
             &self.policy,
-            Carries::Credential(&job.placement, text),
+            Carries::Credential(placement, text),
             &job.head,
             job.address,
         )?;

@@ -5,6 +5,7 @@
 
 use opus::testkit::locus::backends::Operation;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
 use sanctum::testing::{answers_kept, revokes, store};
@@ -302,6 +303,7 @@ async fn a_program_is_given_what_its_person_signed_for_and_nothing_since() {
         revision: 1,
         name: "GitHub".to_owned(),
         destination: destination(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: true,
         live: true,
         entered: 1,
@@ -375,6 +377,7 @@ async fn a_signature_is_for_one_program_and_for_each_field_it_shows() {
         revision: 1,
         name: "Database".to_owned(),
         destination: destination(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: true,
         live: true,
         entered: 1,
@@ -443,6 +446,7 @@ async fn a_program_whose_credential_ended_is_not_run() {
         revision: 1,
         name: "GitHub".to_owned(),
         destination: destination(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: true,
         live: true,
         entered: 1,

@@ -214,7 +214,7 @@ Any call outside the manifest's declarations is refused without prompting and re
 
 Opus never holds a `Secret<T>`.
 
-- **Attached request.** Opus calls `Custody::send` with the vault entry, pinned address, and request. Teller verifies the destination, attaches the credential, sends the request, and streams back the masked response.
+- **Attached request.** The manifest's `attach` says where in a request the credential goes, and a credential fits only where it is bound to go there. The card shows that place. Opus calls `Custody::send` with the vault entry, pinned address, and request, and names no place. Teller verifies the destination, attaches the credential where its binding says, sends the request, and streams back the masked response.
 - **Disclosure.** Opus commits the attempt's credential-holder flag first, then calls `Custody::disclose` for the key its runner named, with the Locus's signature for that. Teller returns the secret sealed to that key as the answer to this one call, and Opus relays it unopened.
 - **Credential-holder restriction.** Once an attempt becomes a credential holder, it may invoke no further reagents or tools.
 - **Masking.** A credential holder's emitted events and final result pass through Teller's mask stream before storage.

@@ -394,9 +394,9 @@ Host pages are not cards. Entering a secret, pairing a chat, choosing a share's 
 | Key | Asked with `vault.intake` for every seal, never kept from an earlier one: `{home, athanor, kid, public_key}` |
 | Suite | HPKE base mode: DHKEM(P-256, HKDF-SHA256), HKDF-SHA256, AES-256-GCM |
 | `info` | `cyfr-teller/v1/intake` followed by the `kid` |
-| Associated data | The canonical JSON of the `Binding` (`prima::teller`): `{home, athanor, entry, revision, kind, destination, disclosable}`, and `oauth` for an `oauth_client` alone |
+| Associated data | The canonical JSON of the `Binding` (`prima::teller`): `{home, athanor, entry, revision, kind, destination, placement?, disclosable}`, and `oauth` for an `oauth_client` alone |
 | Plaintext | The canonical JSON of the kind's own document, below |
-| Sent | `vault.put {entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` |
+| Sent | `vault.put {entry, revision, name, kind, provider?, client?, destination, placement?, disclosable, sealed: {kid, enc, ciphertext}}` |
 
 | `kind` | Document that is sealed | `oauth` in the binding |
 |---|---|---|
@@ -406,7 +406,7 @@ Host pages are not cards. Entering a secret, pairing a chat, choosing a share's 
 
 An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed (§4.8).
 
-- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
+- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, `placement`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form, and `placement`, where in a request the secret goes, in `prima::placement`'s: the page shows both as they are sealed, whatever was typed. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
 - **Rotation.** A `vault.put` refused because its key is not the teller's intake key any more is sealed again under a fresh `vault.intake`, once, while the page is still open. The resealed message is another call: it carries a new idempotency key, never the first one's, and any card the first raised is cancelled. After the page closes the plaintext is gone and the person types it again.
 - **The field** disables autofill, prediction, and spell-check.
 - **Where plaintext exists.** Only in the system surface's field and, natively, in the one message that carries it to `prism-host`, which seals it and overwrites its own copy. Neither the application nor `cyfrd` ever holds it ([teller.md](teller.md)). §4.9 states what cannot be guaranteed erased.

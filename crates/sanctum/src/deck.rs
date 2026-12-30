@@ -16,6 +16,7 @@ use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{LIFETIME_MS, Purpose, Request, fragment};
 use prima::json::{self, Members, Value};
 use prima::op::{Fresh, Reduces, Resource, TurnApproval};
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, SessionOwner};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, OpDecl,
@@ -139,6 +140,11 @@ const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
+);
+const PLACED_ELSEWHERE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("credential_placed_elsewhere"),
+    "That credential is sent another way.",
 );
 const NO_TOOL: Refusal = Refusal::new(
     Class::NotFound,
@@ -1055,6 +1061,7 @@ fn bound(entry: &EntryRow) -> Result<Digest, Refusal> {
     let stands = (
         entry.kind,
         &entry.destination,
+        &entry.placement,
         entry.disclosable,
         &entry.oauth,
         &entry.scopes,
@@ -1223,10 +1230,12 @@ fn named(
         LineKind::Credential {
             need,
             destination,
+            placement,
             to,
         } => {
             // Its person may have bound it to less than the manifest asks
-            // for: it fits every request it covers, and no other. An
+            // for: it fits every request it covers, and no other. It fits
+            // none that has it anywhere but where it is bound to go. An
             // account's client, what signs a webhook and a chat's bot are
             // never a run's to use.
             let target = Target {
@@ -1238,7 +1247,7 @@ fn named(
             };
             let fits = |offer: &Offer| {
                 let entry = &offer.entry;
-                attached(entry) && entry.destination.covers(&target)
+                attached(entry) && goes_in(entry, placement) && entry.destination.covers(&target)
             };
             let where_to = serde_json::to_string(destination).map_err(|_| UNSHOWN)?;
             let where_to = Digest::of(where_to.as_bytes());
@@ -1984,17 +1993,16 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         ways.retain(|way| Some(&way.line) == row.line.as_ref());
     }
     if ways.is_empty() {
-        let of_credential = matches!(
-            line.kind,
-            LineKind::Credential { .. } | LineKind::Secret { .. }
-        );
         // What a card asked about is no more, or none ever was.
-        return Err(if of_credential {
-            NO_CREDENTIAL
-        } else {
-            ANOTHER
-        }
-        .into());
+        let why = match &line.kind {
+            LineKind::Credential { placement, .. } => Refusal {
+                message: format!("No credential here may be sent there as {placement}.").into(),
+                ..NO_CREDENTIAL
+            },
+            LineKind::Secret { .. } => NO_CREDENTIAL,
+            _ => ANOTHER,
+        };
+        return Err(why.into());
     }
     let ways = match standing(&core.catalog, &rows, found.athanor, line, ways, now)? {
         Standing::Denied => return Err(DENIED.into()),
@@ -2215,14 +2223,16 @@ fn kept_for_a_registry(
 }
 
 /// What a pull or a push allows: the credential its person keeps for a
-/// registry, attached to one request to it.
+/// registry, attached to one request to it in `placement`.
 pub(crate) fn registry(
     core: &Core,
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     entry: EntryId,
+    placement: &Placement,
 ) -> Result<Allowed, Refusal> {
     let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NO_CREDENTIAL)?;
+    placed(&kept, placement)?;
     let line = Digest::of(entry.to_string().as_bytes());
     attaching(core, rows, line, &kept)
 }
@@ -2279,6 +2289,32 @@ fn reaches(entry: &EntryRow, url: &str) -> bool {
         ..entry.destination.clone()
     };
     attached(entry) && target.is_some_and(|target| anywhere.covers(&target))
+}
+
+/// Whether the credential of `entry` goes in `placement` and nowhere else in
+/// a request.
+fn goes_in(entry: &EntryRow, placement: &Placement) -> bool {
+    entry.placement.as_ref() == Some(placement)
+}
+
+/// The same, or why it is not given to what reads it in `placement`: its
+/// person chose it, and is told what it lacks.
+fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
+    if goes_in(entry, placement) {
+        return Ok(());
+    }
+    let own = match &entry.placement {
+        Some(own) => format!("is sent as {own}"),
+        None => "is sent in no request".to_owned(),
+    };
+    let message = format!(
+        "This needs a credential that is sent as {placement}, and {} {own}. Add it again, sent so.",
+        entry.name
+    );
+    Err(Refusal {
+        message: message.into(),
+        ..PLACED_ELSEWHERE
+    })
 }
 
 /// Whether `url` is the base address `base`, or below it.
@@ -2440,6 +2476,7 @@ pub(crate) fn define(
             // What is asked of a server is posted to it.
             let may = |entry: &EntryRow| attaches(entry, &it.url, Method::Post);
             let entry = own_entry(&rows, athanor, it.entry, may)?.ok_or(NO_CREDENTIAL)?;
+            placed(&entry, &it.placement)?;
             let host = grants::target(&it.url, Method::Post).map_or("", |target| target.host);
             given.push(Given {
                 line: attached_line(it.entry, &it.url),
@@ -2465,6 +2502,7 @@ pub(crate) fn define(
             for key in &it.keys {
                 let may = |entry: &EntryRow| reaches(entry, &key.url);
                 let entry = own_entry(&rows, athanor, key.entry, may)?.ok_or(NO_CREDENTIAL)?;
+                placed(&entry, &key.placement)?;
                 if !shown_at(signed, key) {
                     return Err(NOT_SIGNED);
                 }
@@ -2541,7 +2579,9 @@ pub(crate) fn tool_server(
 ) -> Result<Allowed, Refusal> {
     let caller = Defined::ToolServer(&server.name).caller(&server.definition);
     let asked = (&caller, &*attached_line(server.entry, &server.url));
-    let may = |entry: &EntryRow| attaches(entry, &server.url, method);
+    let may = |entry: &EntryRow| {
+        goes_in(entry, &server.placement) && attaches(entry, &server.url, method)
+    };
     let entry = given(core, rows, athanor, asked, server.entry, may)?;
     attaching(core, rows, line, &entry)
 }
@@ -2578,7 +2618,7 @@ pub(crate) fn program_key(
     if !program.keys.contains(key) || !is_below(url, &key.url) {
         return Err(NOT_CONFIRMED);
     }
-    let may = |entry: &EntryRow| attaches(entry, url, method);
+    let may = |entry: &EntryRow| goes_in(entry, &key.placement) && attaches(entry, url, method);
     let entry = given_key(core, rows, athanor, program, key, may)?;
     attaching(core, rows, line, &entry)
 }
@@ -2606,7 +2646,7 @@ pub(crate) fn program_may(
     program: &Program,
 ) -> Result<Vec<VaultEntry>, Refusal> {
     for key in &program.keys {
-        let may = |entry: &EntryRow| reaches(entry, &key.url);
+        let may = |entry: &EntryRow| goes_in(entry, &key.placement) && reaches(entry, &key.url);
         given_key(core, rows, athanor, program, key, may)?;
     }
     let each = environment(core, rows, athanor, program)?.into_iter();
@@ -2726,6 +2766,7 @@ mod tests {
                 methods: vec![Method::Post],
                 paths: Vec::new(),
             },
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             preferred,
             state: EntryState::Live,
@@ -2799,6 +2840,7 @@ mod tests {
         let key = ProgramKey {
             entry: entry.id,
             url: URL.to_owned(),
+            placement: Placement::declared("authorization: Bearer {}"),
         };
         let id = entry.id.to_string();
         let variable = |field: &str| {

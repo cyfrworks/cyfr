@@ -6,6 +6,7 @@
 
 use std::net::SocketAddr;
 
+use prima::placement::Placement;
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
 use sanctum::ops::VaultAuthorize;
 use sanctum::testing::answers_kept;
@@ -79,6 +80,7 @@ fn an_account(entry: &str, revision: u64) -> Value {
     json!({
         "entry": entry, "revision": revision, "name": "Mail", "provider": "example",
         "destination": a_key("It", "api_key", KEY, 1)["destination"],
+        "placement": "authorization: Bearer {}",
         "scopes": ["mail.read", "mail.send"],
     })
 }
@@ -213,6 +215,7 @@ impl Home {
             kind: CredentialKind::Oauth,
             destination: serde_json::from_value(an_account(ACCOUNT, 1)["destination"].take())
                 .unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             oauth: Some(oauth()),
         }
@@ -272,6 +275,7 @@ async fn an_account_is_authorized_connected_and_attached() {
         revision: 1,
         name: "Mail".to_owned(),
         destination: bound.destination.clone(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live: true,
         entered: 1,
@@ -282,6 +286,7 @@ async fn an_account_is_authorized_connected_and_attached() {
     let whole = json!({
         "entry": ACCOUNT, "revision": 1, "name": "Mail", "kind": "oauth", "provider": "Example",
         "destination": an_account(ACCOUNT, 1)["destination"], "disclosable": false,
+        "placement": "authorization: Bearer {}",
         "default": false, "state": "live",
     });
     assert_eq!(home.whole(&me, ACCOUNT).await, whole);

@@ -40,6 +40,7 @@ export interface Entry {
   entry: EntryId;
   kind: EntryKind;
   name: string;
+  placement?: Placement;
   provider?: Provider;
   revision: number;
   state: EntryState;
@@ -62,6 +63,8 @@ export interface Listed {
   revision: number;
   state: EntryState;
 }
+
+export type Placement = string;
 
 export type Provider = string;
 

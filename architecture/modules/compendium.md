@@ -147,7 +147,7 @@ An entry reference has the form `kind:namespace.name[:version]`. The kind is one
 | `caps.egress` | `domains`, `methods`, `schemes` |
 | `caps.storage` | `paths` and `actions` |
 | `caps.limits` | `timeout`, `max_memory_bytes`, `max_request_size`, `max_response_size`, `rate_limit {requests, window}` |
-| `needs.<name>` | A credential need: `type`, `reason`, `required`, `fields`, `hosts`, and `attach {in, name, template}` when attached without disclosure |
+| `needs.<name>` | A credential need: `type`, `reason`, `required`, `fields`, `hosts`, and `attach {in, name, template}` when attached without disclosure: the one place in a request the person's credential has to be bound to go in |
 | `asks` | Action names a reagent may raise through `ask` |
 | `dependencies.static` | Exact references a reagent may `invoke` |
 | `defaults` | Values a person may override; overrides survive every release |

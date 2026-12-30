@@ -7,6 +7,7 @@
 
 use arca::{Access, AthanorGrant, WriteTx};
 use prima::op::Fresh;
+use prima::placement::Placement;
 use prima::task::BoxFuture;
 use prima::teller::{Answer, CredentialKind, Envelope, SessionOwner, TellerRefusal};
 use prima::{Reason, ShareId};
@@ -154,6 +155,7 @@ fn docs() -> ToolServer {
         definition: digest("docs, as it was signed for"),
         url: URL.to_owned(),
         entry: id(KEY),
+        placement: Placement::declared("authorization: Bearer {}"),
     }
 }
 
@@ -184,6 +186,7 @@ fn key(entry: &str, url: &str) -> ProgramKey {
     ProgramKey {
         entry: id(entry),
         url: url.to_owned(),
+        placement: Placement::declared("authorization: Bearer {}"),
     }
 }
 
@@ -257,6 +260,7 @@ impl Two {
             revision: 1,
             name: name.to_owned(),
             destination: serde_json::from_value(said["destination"].take()).unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable,
             live: true,
             entered: 1,
@@ -762,6 +766,34 @@ async fn a_key_of_a_program_goes_to_the_address_it_was_signed_for_with() {
     assert_eq!(two.answers().await.len(), 1);
 }
 
+/// A tool server and a program's provider are each given only a credential
+/// that is bound to go where they read it in a request, and its person is
+/// told where theirs goes.
+#[tokio::test]
+async fn a_definition_is_given_no_credential_that_goes_elsewhere_in_a_request() {
+    let two = Two::new().await;
+    let elsewhere = Placement::declared("x-api-key: {}");
+    let server = Definition::ToolServer(ToolServer {
+        placement: elsewhere.clone(),
+        ..docs()
+    });
+    let provider = Definition::Program(Program {
+        keys: vec![ProgramKey {
+            placement: elsewhere,
+            ..key(KEY, PROVIDER)
+        }],
+        ..thinker()
+    });
+    for definition in [&server, &provider] {
+        let refused = two.defines(definition).await.unwrap_err();
+        assert_eq!(refused.reason.as_str(), "credential_placed_elsewhere");
+        for said in ["sent as x-api-key: {}", "sent as authorization: Bearer {}"] {
+            assert!(refused.message.contains(said), "{}", refused.message);
+        }
+    }
+    assert!(two.answers().await.is_empty());
+}
+
 /// Nothing is given that its person was not shown as they signed, by another
 /// signature than the call's own, or that could not be used so. A definition
 /// that is refused gives nothing, and its signature is not used up.
@@ -1165,6 +1197,7 @@ async fn what_was_given_answers_no_line_and_no_line_gives_it() {
         kind: LineKind::Credential {
             need: "openai".to_owned(),
             destination: destination.clone(),
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: "api.example.com".to_owned(),
@@ -1236,6 +1269,7 @@ impl Mailer {
                 revision: 1,
                 name: name.to_owned(),
                 destination: serde_json::from_value(said["destination"].take()).unwrap(),
+                placement: Some(Placement::declared("authorization: Bearer {}")),
                 disclosable,
                 live: true,
                 entered: 1,

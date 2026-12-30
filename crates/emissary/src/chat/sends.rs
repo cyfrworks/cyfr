@@ -94,7 +94,6 @@ impl Attached {
             headers,
             body,
             credential,
-            placement,
         } = request;
         let allowed = self.allowed(channel, credential).await?;
         let target: Uri = url.parse().map_err(|_| BridgeError::Malformed)?;
@@ -110,7 +109,6 @@ impl Attached {
                 headers,
             },
             address,
-            placement,
             field: None,
             limits: LIMITS,
             body,

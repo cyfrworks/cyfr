@@ -707,6 +707,7 @@ fn enters(app: &mut App) {
     app.submits(
         &json!({"page": "secret", "name": "A key", "kind": "api_key",
         "hosts": ["api.example.com"], "paths": [], "methods": ["GET"], "disclosable": false,
+        "placement": "authorization: Bearer {}",
         "fields": [{"key": "value", "value": "sk-secret"}]}),
     );
 }

@@ -1,27 +1,44 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! A home that was made before its last migration, opened as it is now: what
-//! that migration takes away is gone, and all else is as it was.
+//! A home that was made before a migration, opened as it is now: what that
+//! migration takes away is gone, and all else is as it was.
 
 use arca::testkit::{by_hand, clock, read_by_hand};
 use arca::{Table, TableScope};
 
 use super::*;
 
-/// Sanctum's domain as its first three migrations leave a home, when an entry
-/// still opened in a frame.
-fn before() -> DomainSpec {
+/// Sanctum's domain as its first `migrations` leave a home. What it asks of
+/// its tables now is asked of none of theirs.
+fn before(migrations: usize) -> DomainSpec {
     let now = sanctum::DOMAIN;
+    DomainSpec {
+        migrations: &now.migrations[..migrations],
+        statements: &[],
+        ..now
+    }
+}
+
+/// The same with the table of frames, when an entry still opened in one.
+fn with_frames() -> DomainSpec {
+    let before = before(3);
     let frames = Table {
         name: "sanctum_frames",
         scope: TableScope::Security,
     };
     DomainSpec {
-        migrations: &now.migrations[..3],
-        tables: [now.tables, &[frames]].concat().leak(),
-        ..now
+        tables: [before.tables, &[frames]].concat().leak(),
+        ..before
     }
+}
+
+/// Opens the home of `folder` with `domain`, and lets go of it.
+async fn opens(folder: &Folder, domain: DomainSpec, clock: &Clock) {
+    let opening = opening_in(&folder.0, None, &[domain], clock);
+    let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
+    drop((opening.store, opening.cap));
+    opening.lease.release().await.unwrap();
 }
 
 /// One of each kind of card there was, two of them a frame's; a share of each
@@ -54,22 +71,16 @@ const HELD: &str = "
 #[tokio::test]
 async fn a_home_from_when_frames_were_opened_keeps_all_that_was_not_a_frames() {
     let (folder, clock) = (Folder::new(), clock());
-    let opens = async |domain: DomainSpec| {
-        let opening = opening_in(&folder.0, None, &[domain], &clock);
-        let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
-        drop((opening.store, opening.cap));
-        opening.lease.release().await.unwrap();
-    };
     let named = |column: &str, table: &str| -> Vec<String> {
         let sql = format!("SELECT {column} AS named FROM {table} ORDER BY named");
         let rows = read_by_hand(&folder.0, &sql).into_iter();
         rows.map(|mut row| row.remove(0).1).collect()
     };
-    opens(before()).await;
+    opens(&folder, with_frames(), &clock).await;
     by_hand(&folder.0, HELD);
     assert_eq!(named("card_id", "sanctum_cards").len(), 4);
 
-    opens(sanctum::DOMAIN).await;
+    opens(&folder, sanctum::DOMAIN, &clock).await;
     for table in ["sanctum_cards", "sanctum_card_events"] {
         assert_eq!(named("card_id", table), ["fresh", "line"], "{table}");
     }
@@ -81,4 +92,37 @@ async fn a_home_from_when_frames_were_opened_keeps_all_that_was_not_a_frames() {
     assert_eq!(named("session_id", "sanctum_sessions"), ["ses"]);
     let gone = "sqlite_schema WHERE name LIKE '%frame%'";
     assert_eq!(named("name", gone), [] as [String; 0]);
+}
+
+/// A key, an account, one that its person asks for again, and one that was
+/// never made: the last two wait for them at its provider's page.
+const STORED: &str = "
+    INSERT INTO sanctum_people VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0);
+    INSERT INTO sanctum_athanors VALUES ('ath', 'usr', 'Mine', 'live', 1, NULL);
+    INSERT INTO sanctum_vault_entries (entry_id, athanor_id, name, kind, destination,
+            disclosable, preferred, state, revision, entered, grant_hash, grant_attempt,
+            grant_asked, grant_expires_at)
+        VALUES ('key', 'ath', 'Key', 'api_key', '{}', 0, 0, 'live', 1, 1, NULL, NULL, NULL, NULL),
+               ('account', 'ath', 'Mail', 'oauth', '{}', 0, 0, 'live', 1, 1, NULL, NULL, NULL, NULL),
+               ('again', 'ath', 'Files', 'oauth', '{}', 0, 0, 'live', 2, 2, 'a', 'b', '{}', 9),
+               ('never', 'ath', 'Tools', 'oauth', '{}', 0, 0, 'authorizing', 1, 1, 'c', 'd', '{}', 9);";
+
+/// What was stored before a credential said where in a request it goes is
+/// there still, and says that it goes in none. What its person was asked at a
+/// provider's page is asked again.
+#[tokio::test]
+async fn a_credential_from_before_it_had_a_place_in_a_request_has_none() {
+    let (folder, clock) = (Folder::new(), clock());
+    opens(&folder, before(4), &clock).await;
+    by_hand(&folder.0, STORED);
+    opens(&folder, sanctum::DOMAIN, &clock).await;
+    let kept = "SELECT entry_id, state, ifnull(placement, 'none') AS placement,
+        ifnull(grant_hash, 'none') AS grant_hash
+        FROM sanctum_vault_entries ORDER BY entry_id";
+    let kept = read_by_hand(&folder.0, kept).into_iter();
+    let kept: Vec<Vec<String>> = kept
+        .map(|row| row.into_iter().map(|(_, value)| value).collect())
+        .collect();
+    let live = |entry: &str| [entry, "live", "none", "none"].map(str::to_owned).to_vec();
+    assert_eq!(kept, ["account", "again", "key"].map(live));
 }

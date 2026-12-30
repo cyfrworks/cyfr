@@ -20,9 +20,10 @@ use hpke::{
 };
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::locus::recipient::{Disclosed, Vouched};
+use prima::placement::Placement;
 use prima::teller::{
-    Binding, CredentialKind, Envelope, IntakeKey, Job, OauthBinding, Placement, Recipient,
-    RequestHead, Sealed, SendLimits, Template,
+    Binding, CredentialKind, Envelope, IntakeKey, Job, OauthBinding, Recipient, RequestHead,
+    Sealed, SendLimits,
 };
 use prima::{AthanorId, EntryId, Generation, HomeId, b64};
 use rcgen::{BasicConstraints, CertificateParams, CertifiedIssuer, IsCa, KeyPair};
@@ -89,6 +90,7 @@ pub fn binding() -> Binding {
             methods: vec![Method::Post],
             paths: vec![PathPrefix::parse("/v1").unwrap()],
         },
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         oauth: None,
     }
@@ -100,13 +102,16 @@ pub fn bot() -> Binding {
     bot.kind = CredentialKind::Chat;
     bot.destination.hosts = vec![HostPattern::parse("api.telegram.org").unwrap()];
     bot.destination.paths = vec![];
+    bot.placement = Some(Placement::declared("/bot{}"));
     bot
 }
 
 /// A binding of another kind than an API key's, to `host`.
 pub fn binding_of(kind: CredentialKind, host: &str, disclosable: bool) -> Binding {
     let is_of_an_account = matches!(kind, CredentialKind::Oauth | CredentialKind::OauthClient);
+    let is_placed = !matches!(kind, CredentialKind::OauthClient | CredentialKind::Signing);
     let mut binding = binding();
+    binding.placement = binding.placement.filter(|_| is_placed);
     binding.kind = kind;
     binding.disclosable = disclosable;
     binding.destination.hosts = vec![HostPattern::parse(host).unwrap()];
@@ -116,19 +121,6 @@ pub fn binding_of(kind: CredentialKind, host: &str, disclosable: bool) -> Bindin
         client_id: "client-1".to_owned(),
     });
     binding
-}
-
-pub fn header() -> Placement {
-    Placement::Header {
-        name: "authorization".to_owned(),
-        template: Template::parse("Bearer {}").unwrap(),
-    }
-}
-
-pub fn path() -> Placement {
-    Placement::Path {
-        template: Template::parse("/bot{}/sendMessage").unwrap(),
-    }
 }
 
 /// One without a body.
@@ -146,7 +138,6 @@ pub fn send_job(url: &str, headers: &[(&str, &str)]) -> Job {
                 .collect(),
         },
         address: "104.18.6.192:443".parse().unwrap(),
-        placement: header(),
         field: None,
         limits: SendLimits {
             request_bytes: 0,

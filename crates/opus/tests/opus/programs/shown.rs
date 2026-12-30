@@ -9,6 +9,7 @@ use arca::Delivery;
 use opus::BrainPosted;
 use opus::testkit::programs::brain::FakeBrain;
 use opus::testkit::with_places;
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, SessionOwner};
 use sanctum::testing::{disclosed, enters_anew, renews, revokes, sealed, work_ended};
 use sanctum::{Reader, VaultEntry};
@@ -61,6 +62,7 @@ impl Home {
             revision: 1,
             name: "GitHub".to_owned(),
             destination: definitions::destination(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: true,
             live: true,
             entered: 1,

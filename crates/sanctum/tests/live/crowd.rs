@@ -121,16 +121,13 @@ async fn sends(rig: &Rig, held: &Held, address: SocketAddr, bytes: u64) -> Heedl
         Scheme::Https => "https",
         Scheme::Http => "http",
     };
-    let Attach {
-        head, placement, ..
-    } = request(scheme, address.port(), address, "");
+    let Attach { head, .. } = request(scheme, address.port(), address, "");
     let send = Job::Send {
         generation: OPENING,
         binding: held.binding.clone(),
         envelope: held.envelope.clone(),
         head,
         address,
-        placement,
         field: None,
         limits: SendLimits {
             request_bytes: bytes,

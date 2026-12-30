@@ -10,7 +10,7 @@
 import type { Guard } from "./cards.ts";
 import type { Asked, Confirmations } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
-import { type Credential, destinationOf, readIntake, sealedPut } from "./intake.ts";
+import { type Credential, destinationOf, placementOf, readIntake, sealedPut } from "./intake.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
@@ -22,6 +22,9 @@ export const CHATS: Record<string, [name: string, beside?: [arg: string, label: 
   discord: ["Discord"],
   whatsapp: ["WhatsApp", ["signed_with", "Signed with", "signing"]],
 };
+
+/** Where in a request services read a secret, as its person may pick it. */
+const PLACEMENTS = ["authorization: Bearer {}", "x-api-key: {}", "?key={}", "/bot{}", "authorization: Bot {}"];
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -57,21 +60,29 @@ export class Forms {
     const hosts = el("input", { required: "", autocomplete: "off", placeholder: "api.openai.com" });
     const paths = el("input", { autocomplete: "off", placeholder: "/v1" });
     const methods = el("input", { required: "", autocomplete: "off", value: "POST" });
+    const placement = el("input", { required: "", autocomplete: "off", list: "placements", pattern: "[^\\{\\}]*\\{\\}[^\\{\\}]*", title: "{} stands for the secret", value: PLACEMENTS[0]! });
+    const places = el("datalist", { id: "placements" }, ...PLACEMENTS.map((value) => el("option", { value })));
+    // What signs goes in no request.
+    const goes = () => kind.value !== "signing";
+    const placed = [field("Sent as, with {} for the secret", placement), places];
+    const also = el("div", {}, ...placed);
+    kind.addEventListener("change", () => also.replaceChildren(...(goes() ? placed : [])));
     return this.ask(
       "Add a credential",
       "It is sealed here, sent only over HTTPS to the addresses you name, and nobody can read it back.",
-      [field("Name", name), field("Kind", kind), field("Secret", secret), field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods)],
+      [field("Name", name), field("Kind", kind), field("Secret", secret), field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods), also],
       async (live) => {
         const answer = await this.#confirmations.call("vault.intake", {});
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
         if (!intake) return { refusal: unreadable() };
-        // What is sealed is what is shown: the form says the destination as it is bound.
+        // What is sealed is what is shown: the form says where it goes as it is bound.
         const destination = destinationOf(hosts.value, paths.value, methods.value);
         hosts.value = destination.hosts.join(", ");
         paths.value = destination.paths.join(", ");
         methods.value = destination.methods.join(", ");
-        const typed: Credential = { name: name.value.trim(), kind: kind.value as Credential["kind"], destination };
+        placement.value = placementOf(placement.value);
+        const typed: Credential = { name: name.value.trim(), kind: kind.value as Credential["kind"], destination, ...(goes() ? { placement: placement.value } : {}) };
         const args = await sealedPut(intake, typed, secret.value);
         secret.value = "";
         // Cancelled while it was sealed: nothing of it is sent.

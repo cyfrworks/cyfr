@@ -51,6 +51,7 @@ fn secret_page() -> Page {
 fn secret_submit() -> Json {
     json!({"page": "secret", "name": "A key", "kind": "api_key", "hosts": ["api.example.com"],
         "paths": ["/v1"], "methods": ["GET", "POST"], "disclosable": false, "provider": "OpenAI",
+        "placement": "authorization: Bearer {}",
         "fields": [{"key": "value", "value": "sk-1"}]})
 }
 
@@ -90,6 +91,10 @@ fn a_secret() {
             ("methods", "/methods", json!([])),
             ("methods", "/methods", json!(["get"])),
             ("methods", "/methods", texts(17, "GET")),
+            ("placement", "/placement", "".into()),
+            ("placement", "/placement", "Authorization: Bearer {}".into()),
+            ("placement", "/placement", "authorization: Bearer".into()),
+            ("placement", "/placement", json!({"in": "header"})),
             ("disclosable", "/disclosable", "no".into()),
             ("provider", "/provider", "Other".into()),
             ("fields", "/fields", json!([])),
@@ -127,6 +132,8 @@ fn a_secret() {
         (form.destination.scheme, form.destination.port),
         (Scheme::Https, 443)
     );
+    let placement = form.placement.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
     assert!(matches!(&form.typed, Typed::ApiKey(it) if it.expose_secret() == "sk-1"));
 }
 

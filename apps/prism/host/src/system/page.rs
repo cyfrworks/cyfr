@@ -12,6 +12,7 @@ use std::collections::BTreeMap;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::identity::grammar::Home;
 use prima::json::Value;
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use prima::{EntryId, PersonId, Secret, SharedThreadId};
 use serde::Serialize;
@@ -180,6 +181,7 @@ pub struct SecretForm {
     pub name: String,
     pub provider: Option<String>,
     pub destination: Destination,
+    pub placement: Option<Placement>,
     pub disclosable: bool,
     pub typed: Typed,
 }
@@ -432,7 +434,7 @@ fn secret_form(
             "disclosable",
             "fields",
         ],
-        &["provider", "client"],
+        &["provider", "client", "placement"],
     )?;
     let kind = fields.need("kind", |it| {
         let kind = kind(it.as_text()?)?;
@@ -482,6 +484,7 @@ fn secret_form(
                 list(it, MAX_PATH_CHARS, |path| PathPrefix::parse(path).ok())
             })?,
         },
+        placement: fields.may("placement", |it| Placement::parse(it.as_text()?).ok())?,
         disclosable: fields.need("disclosable", Value::as_bool)?,
         typed,
     })

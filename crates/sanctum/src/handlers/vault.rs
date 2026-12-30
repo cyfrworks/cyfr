@@ -111,6 +111,7 @@ fn whole(row: EntryRow) -> Option<Entry> {
         kind: kind_said(row.kind),
         provider: row.provider,
         destination: row.destination,
+        placement: row.placement,
         disclosable: row.disclosable,
         default: row.preferred,
         state,
@@ -135,6 +136,7 @@ fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Bind
         None if !is_client => None,
         Some(_) | None => return Err(CLIENT_UNSAID),
     };
+    vault::is_placed(kind, args.placement.as_ref(), args.disclosable)?;
     Ok(Binding {
         home,
         athanor,
@@ -142,6 +144,7 @@ fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Bind
         revision: args.revision,
         kind,
         destination: args.destination.clone(),
+        placement: args.placement.clone(),
         disclosable: args.disclosable,
         oauth,
     })
@@ -461,6 +464,7 @@ impl VaultHandlers for Sanctum {
                     kind: binding.kind,
                     provider: args.provider.clone(),
                     destination: binding.destination.clone(),
+                    placement: binding.placement.clone(),
                     disclosable: binding.disclosable,
                     preferred: false,
                     state: EntryState::Live,
@@ -528,6 +532,7 @@ mod tests {
     use std::collections::BTreeSet;
 
     use prima::dest::{HostPattern, Method, Scheme};
+    use prima::placement::Placement;
 
     use super::*;
 
@@ -546,6 +551,7 @@ mod tests {
                 methods: vec![Method::Post],
                 paths: Vec::new(),
             },
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             preferred: false,
             state,

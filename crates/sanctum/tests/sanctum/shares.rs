@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use arca::{AthanorRead, Lane};
 use prima::digest::Digest;
+use prima::placement::Placement;
 use prima::teller::{Answer, CredentialKind, Envelope, Job};
 use prima::{Class, EntryId, EntryRef, PersonId, Reason, Refusal, ShareId, SharedThreadId, Stage};
 use sanctum::ops::{
@@ -197,6 +198,7 @@ fn lendable() -> VaultEntry {
         revision: 1,
         name: "OpenAI".to_owned(),
         destination: serde_json::from_value(to(&["/v1"])).unwrap(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live: true,
         entered: 1,
@@ -442,34 +444,40 @@ async fn a_list_goes_on_where_its_last_page_ended() {
 /// same or to less still is.
 #[tokio::test]
 async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
-    let put = |revision: u64, kind: &str, paths: &[&str], disclosable: bool| {
-        json!({
+    let bearer = Some("authorization: Bearer {}");
+    let put = |revision: u64, kind: &str, paths: &[&str], placement, disclosable: bool| {
+        let mut put = json!({
             "entry": KEY, "revision": revision, "name": "OpenAI", "kind": kind,
             "destination": to(paths), "disclosable": disclosable,
             "sealed": { "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40) },
-        })
+        });
+        if let Some(placement) = placement {
+            put["placement"] = json!(placement);
+        }
+        put
     };
-    for (kind, paths, disclosable, lent) in [
-        ("api_key", &["/v1"][..], false, true),
-        ("api_key", &["/v1/chat"], false, true),
-        ("bundle", &["/v1"], false, true),
-        ("api_key", &["/v1", "/v2"], false, false),
-        ("api_key", &[], false, false),
-        ("api_key", &["/v1"], true, false),
-        ("signing", &["/v1"], false, false),
+    for (kind, paths, placement, disclosable, lent) in [
+        ("api_key", &["/v1"][..], bearer, false, true),
+        ("api_key", &["/v1/chat"], bearer, false, true),
+        ("bundle", &["/v1"], bearer, false, true),
+        ("api_key", &["/v1", "/v2"], bearer, false, false),
+        ("api_key", &[], bearer, false, false),
+        ("api_key", &["/v1"], Some("x-api-key: {}"), false, false),
+        ("api_key", &["/v1"], bearer, true, false),
+        ("signing", &["/v1"], None, false, false),
     ] {
         let rows = Rows::new().await;
-        rows.put(put(1, "api_key", &["/v1"], false)).await;
+        rows.put(put(1, "api_key", &["/v1"], bearer, false)).await;
         answer(rows.share(rows.owner, everyone(KEY)).await);
         assert_eq!(rows.offered(rows.other).await.len(), 1);
-        rows.put(put(2, kind, paths, disclosable)).await;
-        let on = format!("{kind} {paths:?} {disclosable}");
+        rows.put(put(2, kind, paths, placement, disclosable)).await;
+        let on = format!("{kind} {paths:?} {placement:?} {disclosable}");
         assert_eq!(
             rows.offered(rows.other).await.len(),
             usize::from(lent),
             "{on}"
         );
-        rows.put(put(3, "api_key", &["/v1"], false)).await;
+        rows.put(put(3, "api_key", &["/v1"], bearer, false)).await;
         let still = rows.offered(rows.other).await.len();
         assert_eq!(still, usize::from(lent && paths == ["/v1"]), "{on}");
     }
@@ -481,11 +489,15 @@ async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
 #[tokio::test]
 async fn each_kind_that_is_entered_is_stored_as_what_it_is() {
     let put = |kind: &str| {
-        json!({
+        let mut put = json!({
             "entry": KEY, "revision": 1, "name": "It", "kind": kind,
             "destination": to(&["/v1"]), "disclosable": false,
             "sealed": { "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40) },
-        })
+        });
+        if kind != "signing" {
+            put["placement"] = json!("authorization: Bearer {}");
+        }
+        put
     };
     for kind in ["api_key", "bundle", "registry", "chat", "signing"] {
         let rows = Rows::new().await;

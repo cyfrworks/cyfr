@@ -258,6 +258,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/cyfrd/",
             // The teller's wire, and what it masks by.
             "crates/prima/src/mask.rs",
+            "crates/prima/src/placement.rs",
             "crates/prima/src/teller.rs",
             "crates/teller/",
             ".env.example",
@@ -285,6 +286,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/wasm/probe/",
             "crates/teller/",
             "crates/prima/src/teller.rs",
+            "crates/prima/src/placement.rs",
             "crates/prima/src/mask.rs",
             "crates/compendium/src/registry/",
             "crates/opus/src/host/",
@@ -1126,6 +1128,10 @@ mod tests {
             (
                 "crates/teller/src/process.rs",
                 "compose hosting stack teller",
+            ),
+            (
+                "crates/prima/src/placement.rs",
+                "account codex harness keeper locus prism-kernel prism-native runner stack teller",
             ),
             (
                 "crates/prima/src/teller.rs",

@@ -16,9 +16,10 @@ use std::time::Duration;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::locus::host_api::CallFields;
 use prima::locus::worker::Attempt;
+use prima::placement::Placement;
 use prima::teller::{
     Answer, Binding, CredentialKind, Envelope, Held, IntakeKey, MAX_IN_FLIGHT_BYTES, OauthBinding,
-    Opening, Placement, RequestHead, SendLimits, SessionOwner, Template, Variable,
+    Opening, RequestHead, SendLimits, SessionOwner, Template, Variable,
 };
 use prima::{
     Activation, AthanorId, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, StandingId,
@@ -104,6 +105,7 @@ fn binding(kind: CredentialKind, port: u16) -> Binding {
             methods: vec![Method::Get, Method::Post],
             paths: Vec::new(),
         },
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         oauth: None,
     }
@@ -458,10 +460,6 @@ fn request(scheme: &str, port: u16, address: SocketAddr, body: &str) -> Attach {
             headers: Vec::new(),
         },
         address,
-        placement: Placement::Header {
-            name: "authorization".to_owned(),
-            template: Template::parse("Bearer {}").unwrap(),
-        },
         field: None,
         limits: SendLimits {
             request_bytes: 1024,
@@ -702,7 +700,7 @@ async fn a_bot_signs_in_over_a_socket_and_its_token_never_comes_back() {
                 ],
             },
             address,
-            message: Template::parse(r#"{"op":2,"token":"{}"}"#).unwrap(),
+            message: Template::parse(r#"{"op":2,"d":{"token":"{}"}}"#).unwrap(),
             timeout_ms: 10_000,
         }
     };
@@ -741,7 +739,7 @@ async fn a_bot_signs_in_over_a_socket_and_its_token_never_comes_back() {
     let never = because(Class::Forbidden, "address_refused");
     assert_eq!(refused(open(upgrade(loopback.into())).await), never);
     let mut nowhere = upgrade(address);
-    nowhere.message = Template::parse(r#"{"op":2,"token":{}}"#).unwrap();
+    nowhere.message = Template::parse(r#"{"op":2,"d":{"token":{}}}"#).unwrap();
     let no_place = because(Class::InvalidArgument, "template_refused");
     assert_eq!(refused(open(nowhere).await), no_place);
 
@@ -780,7 +778,7 @@ async fn a_bot_signs_in_over_a_socket_and_its_token_never_comes_back() {
 
     let mut closed = open(upgrade(address)).await.unwrap();
     assert_eq!((closed.status, closed.next().await), (403, None));
-    let identify = format!(r#"{{"op":2,"token":"{TOKEN}"}}"#);
+    let identify = format!(r#"{{"op":2,"d":{{"token":"{TOKEN}"}}}}"#);
     let said = served.await.unwrap();
     assert_eq!(said, [identify.as_str(), "beat", identify.as_str()]);
 }

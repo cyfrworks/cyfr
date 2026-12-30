@@ -82,6 +82,7 @@ fn to_send(person: PersonId, number: u64) -> Line {
         kind: LineKind::Credential {
             need: "OpenAI".to_owned(),
             destination: lendable("OpenAI", KEY, 1).destination,
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: "api.example.com".to_owned(),
@@ -129,8 +130,9 @@ async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
     } });
     assert_eq!(listed, expected);
     let one = answer(home.vault_list(&me, json!({ "entry": KEY })).await);
-    let destination = a_key("OpenAI", "api_key", KEY, 1)["destination"].take();
-    let whole = with(key, "destination", destination);
+    let mut stored = a_key("OpenAI", "api_key", KEY, 1);
+    let whole = with(key, "destination", stored["destination"].take());
+    let whole = with(whole, "placement", stored["placement"].take());
     assert_eq!(one, json!({ "entry": { "entry": whole } }));
     for said in [listed.to_string(), one.to_string()] {
         for held in [SEALED, "ccccc", "eeeee"] {
@@ -149,6 +151,129 @@ async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
         [("OpenAI", true), ("Work", false)]
     );
     assert_eq!(one, Some(suspended));
+}
+
+/// The card of a new credential shows where in a request it goes, as it is
+/// sealed and as it is kept, and nothing its form said another way is taken.
+#[tokio::test]
+async fn a_credential_is_signed_for_with_where_it_goes_in_a_request() {
+    let home = home();
+    let me = home.alice().await;
+    let mut key = a_key("OpenAI", "api_key", KEY, 1);
+    key["placement"] = json!("x-api-key: {}");
+    let card = asked(home.put(&me, raw(key.clone())).await);
+    let shown = home.card(&me, card).await;
+    let sent_as = shown.facts.iter().find(|fact| fact.label == "Sent as");
+    let sent_as = sent_as.map(|fact| fact.value.as_str());
+    assert_eq!(sent_as, Some("x-api-key: {}"));
+    answer(home.signs(&me, &alice(), card).await);
+    home.seals();
+    answer(home.put(&me, with(card, key.clone())).await);
+    let asked_of_it = home.teller.asked();
+    let Some((Job::Seal { binding, .. }, _)) = asked_of_it.last() else {
+        panic!("a secret is sealed")
+    };
+    let bound = binding.placement.as_ref().map(Placement::as_str);
+    assert_eq!(bound, Some("x-api-key: {}"));
+    assert_eq!(home.whole(&me, KEY).await["placement"], "x-api-key: {}");
+
+    // Every call says it in the one spelling, or is none.
+    for spelled in ["X-API-Key: {}", "x-api-key: ", "content-length: {}", "{}"] {
+        let mut other = a_key("Other", "api_key", BOT, 1);
+        other["placement"] = json!(spelled);
+        let refused = why(home.put(&me, raw(other)).await);
+        assert_eq!(refused.0, Class::InvalidArgument, "{spelled}");
+    }
+}
+
+/// A credential that would be of no use to anything is refused before its
+/// person signs for it: one that says nowhere to go though it is to be sent,
+/// and one of a kind that does not go there.
+#[tokio::test]
+async fn a_credential_says_where_it_goes_unless_it_goes_nowhere() {
+    let home = home();
+    let me = home.alice().await;
+    let header = Some("authorization: Bearer {}");
+    let (path, query) = (Some("/bot{}"), Some("?key={}"));
+    let wrongly = Some("placement_refused");
+    let nowhere = Some("placement_unsaid");
+    for (kind, placement, disclosable, refused) in [
+        ("api_key", header, false, None),
+        ("api_key", query, false, None),
+        ("api_key", path, false, wrongly),
+        ("api_key", None, false, nowhere),
+        ("api_key", None, true, None),
+        ("bundle", None, false, nowhere),
+        ("bundle", None, true, None),
+        ("registry", None, false, nowhere),
+        ("registry", None, true, nowhere),
+        ("registry", path, false, wrongly),
+        ("chat", None, false, nowhere),
+        ("chat", path, false, None),
+        ("signing", None, false, None),
+        ("signing", header, false, wrongly),
+    ] {
+        let mut credential = a_key("It", kind, KEY, 1);
+        credential["disclosable"] = json!(disclosable);
+        let members = credential.as_object_mut().unwrap();
+        members.remove("placement");
+        members.extend(placement.map(|it| ("placement".to_owned(), json!(it))));
+        let on = format!("{kind} {placement:?} {disclosable}");
+        let put = home.put(&me, raw(credential)).await;
+        match refused {
+            Some(reason) => {
+                let expected = at(Class::InvalidArgument, reason, Stage::Fresh);
+                assert_eq!(why(put), expected, "{on}");
+            }
+            None => drop(asked(put)),
+        }
+    }
+    assert!(home.teller.asked().is_empty());
+}
+
+/// What a run may have a credential for is where that is bound to go in a
+/// request. A manifest that names another place, where the service would show
+/// it, finds none that fits and raises no card.
+#[tokio::test]
+async fn a_credential_fits_only_what_has_it_where_it_is_bound_to_go() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let line = |number, placement| {
+        let line = to_send(person_of(&me), number);
+        let LineKind::Credential {
+            need,
+            destination,
+            to,
+            ..
+        } = line.kind
+        else {
+            panic!("a request with a credential")
+        };
+        let placement = Placement::declared(placement);
+        let kind = LineKind::Credential {
+            need,
+            destination,
+            placement,
+            to,
+        };
+        Line { kind, ..line }
+    };
+    for (number, elsewhere) in [(1, "x-note: {}"), (2, "?user={}"), (3, "authorization: {}")] {
+        let Checked::Refused(refused) = home.checks(line(number, elsewhere)).await else {
+            panic!("{elsewhere} is allowed or asked about")
+        };
+        assert_eq!(refused.reason.as_str(), "no_credential_fits");
+        assert!(refused.message.contains(elsewhere), "{}", refused.message);
+    }
+    assert!(home.waiting(&me).await.is_empty());
+    let card = asked_card(home.checks(line(4, "authorization: Bearer {}")).await);
+    answer(home.says(&me, card, "allow_always").await);
+    // What is always allowed is still for the one place.
+    let there = home.checks(line(5, "authorization: Bearer {}")).await;
+    assert!(matches!(there, Checked::Allowed(_)));
+    let refused = refused(home.checks(line(6, "x-note: {}")).await);
+    assert_eq!(refused, "no_credential_fits");
 }
 
 /// Another person's vault is one nobody else learns of: what is in it is what

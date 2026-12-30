@@ -38,6 +38,7 @@ pub fn is_text(rust: &str, text: &str) -> Option<bool> {
     match rust {
         "prima::HomeId" => Some(is_home(text)),
         "prima::EntryRef" => Some(is_entry_ref(text)),
+        "prima::placement::Placement" => Some(is_placement(text)),
         _ => None,
     }
 }
@@ -188,6 +189,59 @@ fn is_host_pattern(text: &str) -> bool {
             .all(|label| is_label(label) && label.len() <= 63)
 }
 
+/// The headers only the client making a request sets: those that frame or
+/// route it, override its method or its target, or claim where it came from.
+/// Every name that begins with `x-forwarded-` is one too.
+const THE_CLIENTS_OWN: [&str; 21] = [
+    "connection",
+    "content-length",
+    "expect",
+    "forwarded",
+    "host",
+    "keep-alive",
+    "proxy-connection",
+    "te",
+    "trailer",
+    "transfer-encoding",
+    "true-client-ip",
+    "upgrade",
+    "via",
+    "x-host",
+    "x-http-method",
+    "x-http-method-override",
+    "x-method-override",
+    "x-original-host",
+    "x-original-url",
+    "x-real-ip",
+    "x-rewrite-url",
+];
+
+/// Where in a request a credential goes, with `{}` for it once: a header in
+/// lower case, `?` and one member of the query, or what the path begins with.
+fn is_placement(text: &str) -> bool {
+    let is_shown = |byte: u8| matches!(byte, b' '..=b'~');
+    let is_named = |name: &str, others: &[u8]| {
+        let is_inner = |byte: u8| byte.is_ascii_alphanumeric() || others.contains(&byte);
+        !name.is_empty() && name.bytes().all(is_inner)
+    };
+    let is_one = text.len() <= 512 && text.bytes().all(is_shown) && text.matches("{}").count() == 1;
+    let is_spelled = if text.starts_with('/') {
+        !text.ends_with('/') && is_plain_path(&text.replace("{}", "x"))
+    } else if let Some((name, value)) = text.strip_prefix('?').and_then(|it| it.split_once('=')) {
+        is_named(name, b"-._~") && value.contains("{}") && !value.contains(['&', ';', '#'])
+    } else if let Some((name, value)) = text.split_once(": ") {
+        is_named(name, b"!#$%&'*+-.^_`|~")
+            && !name.bytes().any(|byte| byte.is_ascii_uppercase())
+            && !THE_CLIENTS_OWN.contains(&name)
+            && !name.starts_with("x-forwarded-")
+            && value.contains("{}")
+            && value.trim() == value
+    } else {
+        false
+    };
+    is_one && is_spelled
+}
+
 /// A path with one spelling: no empty or dot segment, escape, query or
 /// fragment.
 fn is_plain_path(text: &str) -> bool {
@@ -224,7 +278,7 @@ mod tests {
             assert!(is_object(rust.as_str().unwrap(), &json!({})).is_some());
         }
         assert_eq!(is_object("prima::canvas::Pick", &json!({})), None);
-        assert_eq!(IDS.len() + 2, named("RustText").len());
+        assert_eq!(IDS.len() + 3, named("RustText").len());
         assert_eq!(is_text("prima::Secret", "a"), None);
     }
 
@@ -280,6 +334,23 @@ mod tests {
         }
         let valid = cases.iter().filter(|case| case["valid"] == true).count();
         assert!(valid > 5 && cases.len() - valid > 5);
+    }
+
+    /// The same of where in a request a credential goes.
+    #[test]
+    fn a_placement_is_the_carried_vectors() {
+        let vectors = include_str!("../../../contracts/vectors/placements.json");
+        let vectors: Value = serde_json::from_str(vectors).unwrap();
+        for case in vectors["cases"].as_array().unwrap() {
+            let text = case["placement"].as_str().unwrap();
+            let is_one = is_text("prima::placement::Placement", text);
+            assert_eq!(is_one, Some(case["in"].is_string()), "{case}");
+        }
+        let long = |bytes: usize| format!("x: {}{{}}", "a".repeat(bytes - 5));
+        for (bytes, is_one) in [(512, true), (513, false)] {
+            let read = is_text("prima::placement::Placement", &long(bytes));
+            assert_eq!(read, Some(is_one));
+        }
     }
 
     #[test]

@@ -14,13 +14,14 @@ use prima::b64;
 use prima::dest::Method;
 use prima::locus::host_api::CallFields;
 use prima::locus::worker::Attempt;
+use prima::placement::Placement;
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, Disclosing, Flow, Frame, Grant, GrantCode, Held, Job,
-    MacScheme, Placement, Recipient, RequestHead, TellerRefusal, Template,
+    MacScheme, Recipient, RequestHead, TellerRefusal, Template,
 };
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use crate::support::{Authority, Reads, binding_of, header, opening, path, send_job};
+use crate::support::{Authority, Reads, binding_of, opening, send_job};
 use crate::{Rig, Upstream, request, run, upstream, with};
 
 const HOST: &str = "canary.example.com";
@@ -231,23 +232,21 @@ fn no_secret_leaves_by_any_job() {
         };
 
         // Sent, in every place there is, to one that says it back.
-        let query = || Placement::Query {
-            name: "key".to_owned(),
-            template: Template::parse("x{}").unwrap(),
-        };
-        for (held, placement, field) in [
-            (key, header(), None),
-            (key, query(), None),
-            (bundle, header(), Some("key")),
-            (account, header(), None),
-            (registry, header(), None),
-            (bot, path(), None),
-            (bot, query(), None),
-        ] {
+        let mut placed = Vec::new();
+        for (held, place) in [(key, "?key=x{}"), (bot, "?key=x{}"), (bot, "/bot{}")] {
+            let mut binding = (*held.binding).clone();
+            binding.placement = Some(Placement::declared(place));
+            let (secret, other) = (drawn(), drawn());
+            let document = document(binding.kind, &secret, &other);
+            placed.push(rig.hold(&binding, &document).await);
+            secrets.push(secret);
+        }
+        let everywhere = [key, bundle, account, registry, bot].into_iter();
+        for held in everywhere.chain(&placed) {
+            let field = (held.binding.kind == CredentialKind::Bundle).then_some("key");
             let mut job = with(send_job(&format!("https://{HOST}/"), &[]), |job| {
                 *job.binding = (*held.binding).clone();
                 job.envelope = held.envelope.clone();
-                job.placement = placement;
             });
             if let Job::Send { field: named, .. } = &mut job {
                 *named = field.map(str::to_owned);
@@ -403,7 +402,7 @@ fn no_secret_leaves_by_any_job() {
                     headers: vec![("sec-websocket-key".to_owned(), "a".to_owned())],
                 },
                 address,
-                message: Template::parse(r#"{"token":"{}"}"#).unwrap(),
+                message: Template::parse(r#"{"d":{"token":"{}"}}"#).unwrap(),
                 timeout_ms: 10_000,
             })
             .await;

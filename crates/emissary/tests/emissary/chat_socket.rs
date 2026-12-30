@@ -120,7 +120,7 @@ impl Opens {
                     "hosts": ["slack.test", "slack.com"], "scheme": "https", "port": 443,
                     "methods": ["GET", "POST"], "paths": [],
                 },
-                "disclosable": false,
+                "placement": "authorization: Bearer {}", "disclosable": false,
                 "sealed": {
                     "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
                 },

@@ -433,7 +433,6 @@ impl Teller {
                 envelope,
                 head,
                 address,
-                placement,
                 field,
                 limits,
             } => {
@@ -442,7 +441,6 @@ impl Teller {
                     held: Held { binding, envelope },
                     head,
                     address,
-                    placement,
                     field,
                     limits,
                 };

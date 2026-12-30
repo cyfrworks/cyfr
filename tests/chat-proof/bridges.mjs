@@ -170,10 +170,10 @@ function whatsapp({ hosts, key, second, record }) {
 }
 
 const apps = new Map([
-  ["telegram", [telegram, destination(["api.telegram.org"])]],
-  ["slack", [slack, destination(["slack.com"])]],
-  ["discord", [discord, destination(["discord.com", "*.discord.gg"], ["GET", "POST"])]],
-  ["whatsapp", [whatsapp, destination(["graph.facebook.com"])]],
+  ["telegram", [telegram, destination(["api.telegram.org"]), "/bot{}"]],
+  ["slack", [slack, destination(["slack.com"]), "authorization: Bearer {}"]],
+  ["discord", [discord, destination(["discord.com", "*.discord.gg"], ["GET", "POST"]), "authorization: Bot {}"]],
+  ["whatsapp", [whatsapp, destination(["graph.facebook.com"]), "authorization: Bearer {}"]],
 ]);
 export const channels = async (who) => (await who.call("channel.list", {})).channels.channels;
 
@@ -181,10 +181,10 @@ export async function pair(ctx, platform) {
   const { alice } = ctx;
   const key = token();
   const second = token();
-  const [app, target] = apps.get(platform) ?? [];
+  const [app, target, placement] = apps.get(platform) ?? [];
   if (typeof app !== "function") assert.fail("Unknown chat platform");
   const store = async (name, value, kind = "chat") =>
-    (await alice.stores({ name: platform + " " + name, kind, fields: { value }, destination: target })).entry;
+    (await alice.stores({ name: platform + " " + name, kind, fields: { value }, destination: target, placement })).entry;
   const args = { platform, bot: await store("bot", key) };
   if (platform === "slack") args.opened_with = await store("opener", second);
   if (platform === "whatsapp") args.signed_with = await store("signature", second, "signing");

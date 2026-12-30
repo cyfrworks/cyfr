@@ -21,6 +21,7 @@ use compendium::ops::{
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::op::TurnApproval;
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, Job};
 use prima::{CardId, Catalog, EntryId, GateRejection, Generation, Refusal, Seq, TurnId};
 use sanctum::ops::{
@@ -168,6 +169,7 @@ impl Turned {
                     methods: vec![Method::Get],
                     paths: Vec::new(),
                 },
+                placement: Some(Placement::declared("authorization: Bearer {}")),
                 disclosable: false,
                 live: true,
                 entered: 1,
@@ -1620,7 +1622,12 @@ async fn a_registry_is_asked_by_a_turn_once_its_person_let_it_and_not_before() {
         let call = home.home.sanctum.gate().admit::<EntryPull>(&home.turn, raw);
         let (call, sanctum) = (call.await.unwrap(), home.home.sanctum.clone());
         let read = home.home.sanctum.store().read(move |tx| {
-            let allowed = sanctum.cards().registry(tx, &call, credential);
+            let allowed = sanctum.cards().registry(
+                tx,
+                &call,
+                credential,
+                &Placement::declared("authorization: Bearer {}"),
+            );
             Ok::<_, Refusal>(
                 allowed
                     .map(drop)

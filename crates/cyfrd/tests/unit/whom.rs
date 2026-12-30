@@ -10,6 +10,7 @@ use prima::chat::{
     BridgeCx, BridgeError, ChatBridge, Delivered, Inbound, InboundSink, Need, Outbound, Platform,
     Pushed, RawPush, Said, Transport,
 };
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
 use sanctum::testing::store;
@@ -171,6 +172,7 @@ impl Chat {
                 "methods": ["POST"], "paths": [],
             }))
             .unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             live: true,
             entered: 1,

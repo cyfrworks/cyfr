@@ -450,13 +450,15 @@ fn end_where(
 
 /// Ends what is shared of a credential that was stored again as `now`, if
 /// others could do more with it than they were given: it goes anywhere it
-/// did not go as it `was`, or it may be lent no more.
+/// did not go as it `was`, or elsewhere in a request, or it may be lent no
+/// more.
 pub(crate) fn replaced(
     rows: &RowsMut<'_, '_>,
     was: &EntryRow,
     now: &EntryRow,
 ) -> Result<(), Refusal> {
-    if may_be_shared(now).is_ok() && now.destination.is_within(&was.destination) {
+    let is_no_more = now.destination.is_within(&was.destination) && now.placement == was.placement;
+    if may_be_shared(now).is_ok() && is_no_more {
         return Ok(());
     }
     end_where(rows, now.athanor, |share| {
@@ -469,6 +471,7 @@ mod tests {
     use arca::Lane;
     use prima::EntryId;
     use prima::digest::Digest;
+    use prima::placement::Placement;
 
     use super::*;
     use crate::rows::AnswerRow;
@@ -547,6 +550,7 @@ mod tests {
                 "methods":["POST"],"paths":["/v1"]}"#,
             )
             .unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             live: true,
             entered: 1,

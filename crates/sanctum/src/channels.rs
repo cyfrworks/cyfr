@@ -235,8 +235,9 @@ impl From<&ChannelPairArgs> for Through {
 }
 
 /// Why a credential that may be sent to `held` carries no chat of `platform`,
-/// whose bridge has it go as `need` says. It names what is lacking: its person
-/// typed where it may go, and types it again.
+/// whose bridge has it go as `need` says: it goes elsewhere, or elsewhere in
+/// a request. It names all it needs, and of the hosts what is lacking: its
+/// person typed where it may go, and types it again.
 fn goes_elsewhere(platform: Platform, need: &Need, held: &Destination) -> Refusal {
     let (token, reason) = match need.with {
         Credential::Bot => ("bot's token", "bot_destination_mismatch"),
@@ -263,9 +264,10 @@ fn goes_elsewhere(platform: Platform, need: &Need, held: &Destination) -> Refusa
         .first()
         .map_or_else(|| "any path".to_owned(), |path| format!("the path {path}"));
     let message = format!(
-        "{} needs the {token} sent by {} to {} at {below}, and this credential may not go there. \
+        "{} needs the {token} sent as {} by {} to {} at {below}, and this credential may not go so. \
          Where a credential may go is never widened: add the token again, with that allowed.",
         platform.name(),
+        need.placement,
         methods.join(" and "),
         hosts.join(" and "),
     );
@@ -298,7 +300,8 @@ impl Through {
     /// Fails unless its platform is one of `chats` and it names just what
     /// that takes, each a live credential of `athanor`'s own vault, of the
     /// kind it is used as, and one that may go everywhere the platform's
-    /// bridge sends it. What a platform signs with goes nowhere.
+    /// bridge sends it and goes where in a request the platform reads it.
+    /// What a platform signs with goes nowhere.
     pub(crate) fn is_theirs(
         &self,
         chats: &Chats,
@@ -335,7 +338,11 @@ impl Through {
             };
             let found = credential(rows, athanor, entry, kind)?.ok_or(none)?;
             let mut needs = needs.iter().filter(|need| Some(need.with) == goes);
-            if let Some(need) = needs.find(|need| !need.to.is_within(&found.destination)) {
+            let goes_so = |need: &Need| {
+                let is_placed = found.placement.as_ref() == Some(&need.placement);
+                is_placed && need.to.is_within(&found.destination)
+            };
+            if let Some(need) = needs.find(|need| !goes_so(need)) {
                 return Err(goes_elsewhere(self.platform, need, &found.destination));
             }
         }

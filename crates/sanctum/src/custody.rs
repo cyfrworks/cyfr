@@ -29,8 +29,8 @@ use prima::locus::instance;
 use prima::task::BoxFuture;
 use prima::teller::{
     Answer, Binding, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
-    FrameKind, Grant, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, Placement, RequestHead,
-    Sealed, SendLimits, SessionOwner, TellerRefusal, Template, UPGRADED, VERSION,
+    FrameKind, Grant, Held, IntakeKey, Job, MAX_DATA_BYTES, Opening, Owed, RequestHead, Sealed,
+    SendLimits, SessionOwner, TellerRefusal, Template, UPGRADED, VERSION,
 };
 use prima::{Class, EntryId, Generation, HomeId, Mark, Reason, Refusal, RunId, StandingId};
 use tokio::io::Interest;
@@ -725,7 +725,6 @@ impl dyn Courier {
             envelope: held.envelope,
             head: request.head,
             address: request.address,
-            placement: request.placement,
             field: request.field,
             limits: SendLimits {
                 request_bytes: length,
@@ -983,7 +982,7 @@ pub struct Floor {
     pub intake: IntakeKey,
 }
 
-/// One request to send with a credential placed in it.
+/// One request to send with a credential in the place that is bound to.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Attach {
     /// The line this request was allowed as: the digest whoever sends it
@@ -992,7 +991,6 @@ pub struct Attach {
     pub head: RequestHead,
     /// The address the caller pinned for the URL's host.
     pub address: SocketAddr,
-    pub placement: Placement,
     /// Which field of a bundle is placed. A credential of any other kind
     /// has the one, and names none.
     pub field: Option<String>,
@@ -1542,7 +1540,7 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::TemplateRefused => (
             Class::InvalidArgument,
             "template_refused",
-            "The message needs exactly one place for the credential.",
+            "The message has the credential anywhere but as its token.",
         ),
         Why::DestinationMismatch => (
             Class::Forbidden,
@@ -1557,7 +1555,7 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
         Why::HeaderRefused => (
             Class::InvalidArgument,
             "header_refused",
-            "The request sets a header it may not set.",
+            "The request says something only its credential may, or a header it may not set.",
         ),
         Why::TooLarge => (
             Class::InvalidArgument,

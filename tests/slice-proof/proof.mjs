@@ -458,16 +458,16 @@ try {
   step("Aqua puts a card in the thread and draws a form on its canvas. One submission is recorded and wakes Aqua with the person's choice");
 
   // ── 7. chats ────────────────────────────────────────────────
-  await store("chat", "Telegram bot", TELEGRAM, "api.telegram.org");
+  await store("chat", "Telegram bot", TELEGRAM, "api.telegram.org", "POST", "/bot{}");
   await talks("Telegram", await pair("Telegram", "Telegram bot"));
   step("a chat is paired by its code and told so, and a message from it is answered there, the token placed in the path by the teller");
 
-  await store("chat", "Discord bot that cannot listen", DISCORD, "discord.com");
+  await store("chat", "Discord bot that cannot listen", DISCORD, "discord.com", "POST", "authorization: Bot {}");
   const cards = () => carried().filter(({ t, data }) => t === "ev" && data.verdicts).length;
   const raised = cards();
   await asksToPair("Discord", "Discord bot that cannot listen");
   const lacks = await until("why it is not paired", () => page.call(KERNEL, () => document.querySelector("dialog.form[open] .status")?.textContent));
-  assert.match(lacks, /^Discord needs the bot's token sent by GET to gateway\.discord\.gg and \*\.discord\.gg at the path \/, and this credential may not go there\./);
+  assert.match(lacks, /^Discord needs the bot's token sent as authorization: Bot \{\} by GET to gateway\.discord\.gg and \*\.discord\.gg at the path \/, and this credential may not go so\./);
   // Each page numbers its calls from the first.
   const asked = carried().findLast(({ sent, op }) => sent && op === "channel.pair");
   const { refusal } = carried().findLast(({ sent, t, id }) => !sent && t === "ret" && id === asked.id);
@@ -476,7 +476,7 @@ try {
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   step("a bot whose token may not go where its app has it go is not paired: the form says what is lacking, and nobody is asked to sign");
 
-  await store("chat", "Discord bot", DISCORD, "discord.com, *.discord.gg", "GET, POST");
+  await store("chat", "Discord bot", DISCORD, "discord.com, *.discord.gg", "GET, POST", "authorization: Bot {}");
   const paired = await pair("Discord", "Discord bot");
   // What is written before a bot listens at all is told to nobody.
   await until("the bot listening on Discord", async () => (await sockets()).length > 0);

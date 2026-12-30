@@ -438,6 +438,7 @@ impl Kept for KeptRows {
                     revision: asked.revision,
                     kind: CredentialKind::Oauth,
                     destination: asked.destination,
+                    placement: Some(asked.placement),
                     disclosable: false,
                     oauth: Some(asked.oauth),
                 }),
@@ -473,6 +474,7 @@ fn asked<'x>(
         return Err(ANOTHER_ACCOUNT);
     }
     vault::free(&rows, athanor, args.entry, &args.name)?;
+    vault::is_placed(CredentialKind::Oauth, Some(&args.placement), false)?;
     let is_word = |b: u8| b.is_ascii_graphic() && b != b'"' && b != b'\\';
     let scopes = args.scopes.clone().unwrap_or_default();
     if !scopes.iter().all(|scope| scope.bytes().all(is_word)) {
@@ -495,6 +497,7 @@ fn asked<'x>(
         name: args.name.clone(),
         provider,
         destination: args.destination.clone(),
+        placement: args.placement.clone(),
         oauth,
         scopes,
         redirect_uri: format!("{}{CALLBACK_PATH}", home.as_str()),
@@ -557,6 +560,7 @@ pub(crate) async fn begin(
                         kind: CredentialKind::Oauth,
                         provider: Some(asked.provider),
                         destination: asked.destination,
+                        placement: Some(asked.placement),
                         disclosable: false,
                         preferred: false,
                         state: EntryState::Authorizing,
@@ -676,6 +680,7 @@ impl Vault {
                     kind: CredentialKind::Oauth,
                     provider: Some(asked.provider),
                     destination: binding.destination.clone(),
+                    placement: binding.placement.clone(),
                     disclosable: binding.disclosable,
                     preferred: there.as_ref().is_some_and(|there| there.preferred),
                     state: EntryState::Live,
@@ -852,6 +857,7 @@ pub(crate) fn waiting(
 #[cfg(test)]
 mod tests {
     use prima::dest::PathPrefix;
+    use prima::placement::Placement;
 
     use super::*;
 
@@ -929,6 +935,7 @@ mod tests {
                 methods: Vec::new(),
                 paths: Vec::new(),
             },
+            placement: Placement::declared("authorization: Bearer {}"),
             oauth: OauthBinding {
                 token_endpoint: "https://id.example/token".to_owned(),
                 client_id: "a client&id".to_owned(),

@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use crate::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use crate::id::{COMPACT_CHARS, CardId, StandingId};
+use crate::placement::Placement;
 use crate::task::BoxFuture;
-use crate::teller::{Placement, Template};
+use crate::teller::Template;
 
 /// A chat platform CYFR speaks to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -308,16 +309,19 @@ pub enum Credential {
 }
 
 /// What a bridge asks of its platform with one of a channel's tokens: a
-/// credential that may not go to all of it carries no chat.
+/// credential that may not go to all of it, or goes elsewhere in a request,
+/// carries no chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Need {
     pub with: Credential,
     /// No path is any path: the token is in it.
     pub to: Destination,
+    /// Where in a request the platform reads the token.
+    pub placement: Placement,
 }
 
-/// One request a bridge makes of its platform. The token goes where
-/// `placement` says and appears nowhere else.
+/// One request a bridge makes of its platform. The token goes where its
+/// `Need` says, and is no part of this.
 #[derive(Clone, PartialEq, Eq)]
 pub struct BridgeRequest {
     pub method: Method,
@@ -325,7 +329,6 @@ pub struct BridgeRequest {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub credential: Credential,
-    pub placement: Placement,
 }
 
 impl fmt::Debug for BridgeRequest {
@@ -664,9 +667,6 @@ mod tests {
             headers: vec![("x".into(), said())],
             body: said().into_bytes(),
             credential: Credential::Opener,
-            placement: Placement::Path {
-                template: Template::parse("/bot{}/sendMessage").unwrap(),
-            },
         };
         let response = BridgeResponse {
             status: 200,

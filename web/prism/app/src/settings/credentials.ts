@@ -30,7 +30,7 @@ export function credentials(ground: Ground, page: Page): void {
   const change = async (entry: string, again: () => unknown) => {
     const answer = await page.does(() => kernel.call("vault.list", { entry }));
     if (!answer || !("entry" in answer)) return;
-    const { name, destination, default: first } = answer.entry.entry;
+    const { name, destination, placement, default: first } = answer.entry.entry;
     const form = page.form(
       "vault.update",
       [{ name: "name", value: name }, { name: "default", kind: "check", value: first }, { name: "hosts", label: "Hosts it may be sent to, of those it may now", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", optional: true, value: destination.paths.join(", ") }],
@@ -43,7 +43,7 @@ export function credentials(ground: Ground, page: Page): void {
       `Change ${name}`,
     );
     form.setAttribute("open", "");
-    details.replaceChildren(form);
+    details.replaceChildren(el("p", { class: "quiet" }, placement ? `Sent as ${placement}` : "Sent in no request"), form);
   };
   page.actions(asks(ground, page, "Add a credential", "secret_form", list)).add(
     part("Stored credentials", el("p", { class: "quiet" }, "You enter secrets in your CYFR’s secure form. Their values cannot be read back."), list.element, details),

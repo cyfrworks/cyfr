@@ -29,7 +29,8 @@ use opus::ops::{
 use opus::testkit::Hosts;
 use opus::{EgressPolicy, LocusEndpoint, Opus};
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
-use prima::teller::{Answer, CredentialKind, Job, Placement};
+use prima::placement::Placement;
+use prima::teller::{Answer, CredentialKind, Job};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId,
     StandingId, TurnId,
@@ -124,6 +125,7 @@ fn entry(number: u8, live: bool, destination: Destination) -> VaultEntry {
         revision: 1,
         name: format!("Key {number}"),
         destination,
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live,
         entered: 1,
@@ -524,7 +526,6 @@ async fn a_server_is_connected_by_a_signature_and_asked_what_it_offers() {
     // The credential goes where its person said, by a leave for each.
     let (job, _) = home.custody.asked().remove(0);
     let Job::Send {
-        placement,
         head,
         field,
         binding,
@@ -533,13 +534,8 @@ async fn a_server_is_connected_by_a_signature_and_asked_what_it_offers() {
     else {
         unreachable!();
     };
-    let Placement::Header { name, template } = placement else {
-        panic!("a credential goes in a header");
-    };
-    assert_eq!(
-        (name.as_str(), template.halves()),
-        ("authorization", ("Bearer ", ""))
-    );
+    let placement = binding.placement.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
     assert_eq!((binding.entry, field), (home.key, None));
     assert!(head.headers.iter().all(|(name, _)| name != "authorization"));
     assert_eq!(home.attached(), [(athanor_of(home.me), home.key); 2]);

@@ -21,11 +21,12 @@ use prima::locus::recipient::{Disclosed, Vouched};
 use prima::locus::worker::Attempt;
 use prima::mask::{Forms, MASK};
 use prima::net::{self, Blocked, Reach, Verdict};
+use prima::placement::Placement;
 use prima::teller::{
     Answer, Binding, Control, CredentialKind, Disclosing, Envelope, FRAME_HEAD_BYTES, Flow, Frame,
     FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_FRAME_BYTES, MacScheme,
-    OauthBinding, Opening, Placement, Recipient, RequestHead, Sealed, SendLimits, SessionOwner,
-    TellerRefusal, Template, VERSION, Variable, WireRefusal,
+    OauthBinding, Opening, Recipient, RequestHead, Sealed, SendLimits, SessionOwner, TellerRefusal,
+    Template, VERSION, Variable, WireRefusal,
 };
 use prima::{
     Activation, AthanorId, CardId, EntryId, EntryRef, Generation, HomeId, Mark, PersonId, RunId,
@@ -94,6 +95,7 @@ fn read_by_every_parser(bytes: &[u8]) {
     let _ = HostPattern::parse(&text);
     let _ = PathPrefix::parse(&text);
     let _ = Template::parse(&text);
+    let _ = Placement::parse(&text);
     let _ = Digest::parse(&text);
     let _ = PersonId::parse(&text);
     let _ = AthanorId::parse(&text);
@@ -414,17 +416,19 @@ fn binding() -> BoxedStrategy<Binding> {
         count(),
         kind,
         destination(),
+        proptest::option::of(placement()),
         any::<bool>(),
         proptest::option::of(oauth),
     )
         .prop_map(
-            |(random, revision, kind, destination, disclosable, oauth)| Binding {
+            |(random, revision, kind, destination, placement, disclosable, oauth)| Binding {
                 home: HomeId::mint(random[0]),
                 athanor: AthanorId::mint(1, random[1]),
                 entry: EntryId::mint(2, random[2]),
                 revision,
                 kind,
                 destination,
+                placement,
                 disclosable,
                 oauth,
             },
@@ -433,13 +437,16 @@ fn binding() -> BoxedStrategy<Binding> {
 }
 
 fn placement() -> impl Strategy<Value = Placement> {
-    let template = ("[a-zA-Z /]{0,8}", "[a-z/]{0,8}")
-        .prop_map(|(before, after)| Template::parse(&format!("{before}{{}}{after}")).unwrap());
-    (said(), template, 0..3u8).prop_map(|(name, template, place)| match place {
-        0 => Placement::Header { name, template },
-        1 => Placement::Query { name, template },
-        _ => Placement::Path { template },
-    })
+    ("[a-z]{1,8}", "[A-Za-z]{0,8}", "[a-z]{0,8}", 0..3u8).prop_map(
+        |(name, before, after, place)| {
+            let text = match place {
+                0 => format!("x-{name}: {before}{{}}{after}"),
+                1 => format!("?{name}={before}{{}}{after}"),
+                _ => format!("/{before}{{}}{after}"),
+            };
+            Placement::parse(&text).unwrap()
+        },
+    )
 }
 
 fn job() -> impl Strategy<Value = Job> {
@@ -494,21 +501,17 @@ fn job() -> impl Strategy<Value = Job> {
         said(),
         head,
         address,
-        placement(),
         (proptest::option::of(said()), limits),
     )
         .prop_map(
-            |(generation, binding, envelope, head, address, placement, (field, limits))| {
-                Job::Send {
-                    generation,
-                    binding: Box::new(binding),
-                    envelope: Envelope(envelope),
-                    head,
-                    address,
-                    placement,
-                    field,
-                    limits,
-                }
+            |(generation, binding, envelope, head, address, (field, limits))| Job::Send {
+                generation,
+                binding: Box::new(binding),
+                envelope: Envelope(envelope),
+                head,
+                address,
+                field,
+                limits,
             },
         );
     // On the heap: nested by value, all of them outgrow a test's stack.
@@ -649,7 +652,7 @@ fn held_job() -> BoxedStrategy<Job> {
                     headers,
                 },
                 address,
-                message: Template::parse(r#"{"token":"{}"}"#).unwrap(),
+                message: Template::parse(r#"{"d":{"token":"{}"}}"#).unwrap(),
                 timeout_ms,
             }
         ),

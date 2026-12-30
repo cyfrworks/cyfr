@@ -18,6 +18,7 @@ use std::net::{SocketAddrV4, TcpListener};
 use opus::EgressPolicy;
 use prima::Activation;
 use prima::dest::{HostPattern, Scheme};
+use prima::placement::Placement;
 use prima::teller::{Binding, Opening};
 use sanctum::Custody;
 use sanctum::ops::{VaultHandlers, VaultPut};
@@ -52,13 +53,14 @@ impl Home {
             revision: 1,
             kind: CredentialKind::ApiKey,
             destination: to.clone(),
+            placement: Some(Placement::declared("x-api-key: {}")),
             disclosable: false,
             oauth: None,
         };
         let document = json!({ "value": SECRET }).to_string();
         let args = json!({
             "entry": key(), "revision": 1, "name": "Anthropic", "kind": "api_key",
-            "disclosable": false, "destination": to,
+            "disclosable": false, "destination": to, "placement": "x-api-key: {}",
             "sealed": seal_as_a_browser(&greeted.intake, &binding, &document),
         });
         let puts = async |raw| {

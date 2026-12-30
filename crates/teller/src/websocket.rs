@@ -37,28 +37,18 @@ const IS_MASKED: u8 = 0x80;
 const IN_TWO: u8 = 126;
 const IN_EIGHT: u8 = 127;
 
-/// How often `mark` is in the string values of `value`.
-fn places(value: &Value, mark: &str) -> usize {
-    match value {
-        Value::Text(text) => text.matches(mark).count(),
-        Value::List(items) => items.iter().map(|item| places(item, mark)).sum(),
-        Value::Object(members) => members.iter().map(|(_, value)| places(value, mark)).sum(),
-        _ => 0,
-    }
-}
-
-/// Whether what stands between `before` and `after` is inside a string
-/// value of the JSON they are. It is asked with a word in that place that
-/// nobody could have spelled beside it, and that ends in no escape: `{}` is
-/// itself JSON, and can be in a string by an escape while the place is in
-/// none. Nor may any string have `{}` but the one with the place.
-fn is_in_a_string(before: &str, after: &str) -> bool {
+/// Whether what stands between `before` and `after` is the whole of the one
+/// place a socket's token goes in, `token` in the message's `d`: whoever says
+/// the message chooses no other, which a platform might show. It is asked
+/// with a word in that place that nobody could have spelled beside it.
+fn is_the_token(before: &str, after: &str) -> bool {
     let word = format!("cyfr{}", prima::b64::encode_url(random::<16>().as_slice()));
-    let once = |mark: &str| {
-        let whole = [before, mark, after].concat();
-        json::read(whole.as_bytes()).is_ok_and(|value| places(&value, mark) == 1)
+    let message = json::read([before, &word, after].concat().as_bytes());
+    let token = |message: &Value| {
+        let token = message.get("d")?.get("token")?.as_text()?;
+        Some(token == word)
     };
-    once(&word) && once("{}")
+    message.is_ok_and(|message| token(&message) == Some(true))
 }
 
 /// `template` with `token` in it, as the text frame a client sends: masked,
@@ -69,7 +59,7 @@ pub(crate) fn message(
     token: &str,
 ) -> Result<Zeroizing<Vec<u8>>, TellerRefusal> {
     let (before, after) = template.halves();
-    if is_in_a_string(before, after) {
+    if is_the_token(before, after) {
         let length = before.len() + token.len() + after.len();
         if length > MAX_MESSAGE_BYTES {
             return Err(TellerRefusal::TooLarge);
@@ -328,22 +318,25 @@ mod tests {
     }
 
     #[test]
-    fn the_token_goes_inside_one_string_value() {
+    fn the_token_goes_where_a_message_has_its_token_and_nowhere_else() {
         for text in [
             "{}",
-            r#"{"d":{}}"#,
-            r#"{"{}":"x"}"#,
-            r#"{"token":"{}""#,
-            r#"{"token":{}}"#,
-            r#"["a",{}]"#,
             "token {}",
-            // Beside a string that has the place's own text by an escape.
-            r#"{"op":2,"d":{},"x":"\u007b}"}"#,
-            r#"{"op":2,"d":{},"x":"{\u007d"}"#,
-            r#"{"op":2,"d":"{}","x":"\u007b}"}"#,
-            // Behind what would make an escape of the token's beginning.
-            r#"{"d":"\{}"}"#,
-            r#"{"d":"\u00{}"}"#,
+            r#"{"d":{}}"#,
+            r#"{"d":{"token":{}}}"#,
+            r#"{"d":{"token":"{}""#,
+            r#"{"d":{"{}":"token"}}"#,
+            r#"{"d":["{}"]}"#,
+            r#"{"token":"{}"}"#,
+            r#"{"d":{"x":{"token":"{}"}}}"#,
+            // Beside a token of the caller's own, where others read it.
+            r#"{"d":{"token":"a","presence":{"activities":[{"name":"{}"}]}}}"#,
+            r#"{"d":{"token":"a","token":"{}"}}"#,
+            r#"{"d":{"token":"\u007b}","x":"{}"}}"#,
+            // With anything beside it.
+            r#"{"d":{"token":"Bot {}"}}"#,
+            r#"{"d":{"token":"\{}"}}"#,
+            r#"{"d":{"token":"\u00{}"}}"#,
         ] {
             assert_eq!(
                 message(&template(text), TOKEN).err(),
@@ -351,9 +344,9 @@ mod tests {
                 "{text}"
             );
         }
-        assert!(message(&template(r#"["a","Bot {}"]"#), TOKEN).is_ok());
-        let long = |bytes: usize| format!(r#"["{}{{}}"]"#, "a".repeat(bytes));
-        let most = MAX_MESSAGE_BYTES - 4 - TOKEN.len();
+        let long =
+            |bytes: usize| format!(r#"{{"d":{{"token":"{{}}"}},"x":"{}"}}"#, "a".repeat(bytes));
+        let most = MAX_MESSAGE_BYTES - (long(0).len() - 2) - TOKEN.len();
         assert!(message(&template(&long(most)), TOKEN).is_ok());
         assert_eq!(
             message(&template(&long(most + 1)), TOKEN).err(),

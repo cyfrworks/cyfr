@@ -23,7 +23,7 @@ export interface Intake {
 export type Destination = ReturnType<typeof destinationOf>;
 
 /** What the person typed beside the secret. */
-export type Credential = { name: string; kind: "api_key" | "chat" | "signing"; destination: Destination };
+export type Credential = { name: string; kind: "api_key" | "chat" | "signing"; destination: Destination; placement?: string };
 
 const list = (typed: string) => typed.split(/[\s,]+/).filter(Boolean);
 
@@ -41,6 +41,18 @@ export function destinationOf(hosts: string, paths: string, methods: string) {
     methods: list(methods.toUpperCase()),
     paths: list(paths).map((path) => (path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path)),
   };
+}
+
+/**
+ * Where in a request a secret goes, from what was typed, in the one form the
+ * home holds it in (`prima::placement`), with `{}` for the secret: a header
+ * by its name in lower case, `authorization: Bearer {}`; a member of the
+ * query, `?key={}`; or what the path begins with, `/bot{}`.
+ */
+export function placementOf(typed: string): string {
+  const text = typed.trim();
+  const [, name, value] = /^([^?/:][^:]*):(.*)$/.exec(text) ?? [];
+  return name === undefined || value === undefined ? text : `${name.trim().toLowerCase()}: ${value.trim()}`;
 }
 
 /** `answer` as the intake it names, or nothing. */
@@ -65,7 +77,8 @@ export function newEntry(now: number = Date.now()): string {
  * binding these very arguments spell as its associated data.
  */
 export async function sealedPut(intake: Intake, typed: Credential, secret: string, entry: string = newEntry()) {
-  const fixed = { entry, revision: 1, kind: typed.kind, destination: typed.destination, disclosable: false };
+  const { kind, destination, placement } = typed;
+  const fixed = { entry, revision: 1, kind, destination, ...(placement ? { placement } : {}), disclosable: false };
   const binding = { home: intake.home, athanor: intake.athanor, ...fixed };
   const { enc, ciphertext } = await seal(
     fromBase64Url(intake.public_key) as Uint8Array<ArrayBuffer>,

@@ -14,7 +14,7 @@ use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::{self, Members, Value};
 use prima::locus::authority::{Egress, Limits, parse_duration};
-use prima::teller::{Placement, Template};
+use prima::placement::Placement;
 use prima::{Class, EntryRef, OpName, Reason, Refusal, jcs, net};
 
 use crate::shape;
@@ -336,23 +336,24 @@ fn is_need(name: &str) -> bool {
         && name.bytes().all(rest)
 }
 
-/// How a credential is placed in a request. A manifest writes where the
-/// value goes as `{value}`.
+/// Where in a request a credential goes. A manifest writes where the value
+/// goes as `{value}`, and a header's name in any case.
 fn attach(value: &Value) -> Result<Placement, Refusal> {
     let mut reading = Reading::of(value)?;
     let place = text(reading.need("in")?, MAX_NAME_BYTES)?;
-    let name = text(reading.need("name")?, 256)?.to_owned();
+    let name = text(reading.need("name")?, 256)?;
     let template = text(reading.need("template")?, 256)?;
     reading.done()?;
     if template.contains("{}") {
         return Err(INVALID);
     }
-    let template = Template::parse(&template.replace("{value}", "{}")).map_err(|_| INVALID)?;
-    match place {
-        "header" => Ok(Placement::Header { name, template }),
-        "query" => Ok(Placement::Query { name, template }),
-        _ => Err(INVALID),
-    }
+    let template = template.replace("{value}", "{}");
+    let placement = match place {
+        "header" => Placement::header(name, &template),
+        "query" => Placement::query(name, &template),
+        _ => return Err(INVALID),
+    };
+    placement.map_err(|_| INVALID)
 }
 
 fn need(name: &str, value: &Value) -> Result<Need, Refusal> {
@@ -845,11 +846,8 @@ mod tests {
             panic!("one need")
         };
         assert!(need.required);
-        let Some(Placement::Header { name, template }) = &need.attach else {
-            panic!("a header")
-        };
-        assert_eq!(name, "Authorization");
-        assert_eq!(template.halves(), ("Bearer ", ""));
+        let placement = need.attach.as_ref().map(Placement::as_str);
+        assert_eq!(placement, Some("authorization: Bearer {}"));
         // Attached nowhere said, it is refused.
         let nowhere = r#","needs":{"k":{"type":"t","reason":"r",
             "attach":{"in":"header","name":"A","template":"{value}"}}}"#;

@@ -31,7 +31,7 @@ use prima::dest::Method;
 use prima::digest::Digest;
 use prima::net;
 use prima::task::{BoxFuture, Canceller, Exit, Token};
-use prima::teller::{Placement, RequestHead, SendLimits, Template};
+use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, PersonId, Refusal};
 use sanctum::cards::Allowed;
 use sanctum::{AUTHORITY_REDUCED, Attach, Attached, Execution};
@@ -496,9 +496,6 @@ impl Relay {
             url: format!("{}{}", key.url, request.path.as_str()),
             headers: headers.collect(),
         };
-        let (name, template) = key.provider.placed();
-        let (name, template) = (name.to_owned(), Template::parse(template));
-        let template = template.map_err(|_| Unsent::Broken)?;
         let of = serde_json::to_vec(&(&head, Digest::of(&body))).map_err(|_| Unsent::Broken)?;
         let line = Digest::of(&of);
         let refused = |why: Refusal| not_sent(&why);
@@ -517,7 +514,6 @@ impl Relay {
         let attach = Attach {
             line,
             address,
-            placement: Placement::Header { name, template },
             field: None,
             limits: SendLimits {
                 request_bytes: body.len() as u64,

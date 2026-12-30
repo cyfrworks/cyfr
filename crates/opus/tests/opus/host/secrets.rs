@@ -7,6 +7,7 @@
 use prima::dest::Destination;
 use prima::json::{self, Value};
 use prima::locus::recipient::Disclosed;
+use prima::placement::Placement;
 use prima::teller::{CredentialKind, Recipient};
 use prima::{EntryId, RunId};
 use sanctum::testing::{card_state, disclosed, renews, sealed as sealed_for, settle, store};
@@ -346,6 +347,7 @@ impl Shown {
             revision: 1,
             name: "service.test".to_owned(),
             destination,
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: true,
             live: true,
             entered: 1,

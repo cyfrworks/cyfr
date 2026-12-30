@@ -24,11 +24,12 @@ use prima::digest::Digest;
 use prima::locus::host_api::CallFields;
 use prima::locus::recipient::{Disclosed, Vouched};
 use prima::locus::worker::Attempt;
+use prima::placement::Placement;
 use prima::teller::{
     ACK_BYTES, Answer, Control, Disclosing, End, Envelope, Exchange, FRAME_HEAD_BYTES, Flow, Frame,
     FrameKind, Grant, GrantCode, Held, IntakeKey, Job, MAX_DATA_BYTES, MAX_IN_FLIGHT_BYTES,
-    Opening, Owed, Placement, RequestHead, Sealed, SendLimits, SessionOwner, TellerRefusal,
-    Template, VERSION, Variable,
+    Opening, Owed, RequestHead, Sealed, SendLimits, SessionOwner, TellerRefusal, Template, VERSION,
+    Variable,
 };
 use prima::{
     Activation, Actor, Class, EntryId, Generation, HomeId, Mark, Refusal, RunId, StandingId,
@@ -226,7 +227,6 @@ fn to_example() -> Destination {
 }
 
 fn request(body: Vec<u8>) -> Attach {
-    let template = Template::parse("Bearer {}").unwrap();
     Attach {
         line: Digest::of(b"the leave says which"),
         head: RequestHead {
@@ -235,10 +235,6 @@ fn request(body: Vec<u8>) -> Attach {
             headers: Vec::new(),
         },
         address: "1.1.1.1:443".parse().unwrap(),
-        placement: Placement::Header {
-            name: "authorization".to_owned(),
-            template,
-        },
         field: None,
         limits: SendLimits {
             request_bytes: body.len() as u64,
@@ -259,6 +255,7 @@ async fn allowed(socket: &Path) -> (Sanctum, Allowed) {
     let kind = LineKind::Credential {
         need: "api_key".to_owned(),
         destination: to_example(),
+        placement: Placement::declared("authorization: Bearer {}"),
         to: To {
             method: Method::Post,
             host: "api.example.com".to_owned(),
@@ -1539,7 +1536,7 @@ fn upgrade() -> Upgrade {
             headers: vec![("sec-websocket-version".to_owned(), "13".to_owned())],
         },
         address: "162.159.135.234:443".parse().unwrap(),
-        message: Template::parse(r#"{"token":"{}"}"#).unwrap(),
+        message: Template::parse(r#"{"d":{"token":"{}"}}"#).unwrap(),
         timeout_ms: 3_000,
     }
 }

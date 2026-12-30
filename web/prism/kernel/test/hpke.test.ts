@@ -61,6 +61,7 @@ const binding = {
   revision: 1,
   kind: "api_key",
   destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] },
+  placement: "authorization: Bearer {}",
   disclosable: false,
 };
 
@@ -72,7 +73,8 @@ test("a binding has the one canonical form the home writes", () => {
       '"destination":{"hosts":["api.openai.com"],"methods":["POST"],"paths":[],' +
       '"port":443,"scheme":"https"},"disclosable":false,' +
       '"entry":"ent_01a09fee-045b-770b-b745-a62792bb8799",' +
-      '"home":"abcdefghijklmnop","kind":"api_key","revision":1}',
+      '"home":"abcdefghijklmnop","kind":"api_key",' +
+      '"placement":"authorization: Bearer {}","revision":1}',
   );
 });
 

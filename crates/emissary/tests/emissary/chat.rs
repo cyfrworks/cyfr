@@ -16,7 +16,7 @@ use prima::chat::{
 };
 use prima::dest::Method;
 use prima::task::BoxFuture;
-use prima::teller::{Answer, Envelope, Job, Placement, TellerRefusal, Template};
+use prima::teller::{Answer, Envelope, Job, TellerRefusal};
 use prima::{Refusal, StandingId};
 use sanctum::BegunBy;
 use sanctum::testing::{FakeCustody, stop};
@@ -76,13 +76,10 @@ struct Side {
 pub fn posts(base: &str, method: &str, body: Vec<u8>) -> BridgeRequest {
     BridgeRequest {
         method: Method::Post,
-        url: base.to_owned(),
+        url: format!("{base}{method}"),
         headers: Vec::new(),
         body,
         credential: Credential::Bot,
-        placement: Placement::Path {
-            template: Template::parse(&format!("/bot{{}}/{method}")).unwrap(),
-        },
     }
 }
 
@@ -197,7 +194,7 @@ pub fn sealed() -> Result<Answer, Refusal> {
 
 /// What puts a credential for `host` in its person's vault.
 pub fn credential(entry: &str, kind: &str, host: &str) -> Value {
-    json!({
+    let mut credential = json!({
         "entry": entry, "revision": 1, "name": kind, "kind": kind,
         "destination": {
             "hosts": [host], "scheme": "https", "port": 443, "methods": ["POST"], "paths": [],
@@ -206,7 +203,12 @@ pub fn credential(entry: &str, kind: &str, host: &str) -> Value {
         "sealed": {
             "kid": "intake-1", "enc": "e".repeat(87), "ciphertext": "c".repeat(40),
         },
-    })
+    });
+    // What signs what is posted goes in no request.
+    if kind != "signing" {
+        credential["placement"] = "/bot{}".into();
+    }
+    credential
 }
 
 /// The secret what WhatsApp posts is signed with, in Alice's vault.
@@ -724,7 +726,6 @@ async fn a_bridges_request_goes_out_with_its_bots_token_and_only_while_it_is_pai
         Job::Send {
             head,
             address,
-            placement,
             binding,
             limits,
             ..
@@ -736,11 +737,9 @@ async fn a_bridges_request_goes_out_with_its_bots_token_and_only_while_it_is_pai
     };
     assert_eq!(
         (head.url.as_str(), said.as_slice()),
-        (AT, PAIRED.as_bytes())
+        (format!("{AT}sendMessage").as_str(), PAIRED.as_bytes())
     );
     assert_eq!(address.to_string(), "149.154.167.220:443");
-    assert!(matches!(placement, Placement::Path { template }
-        if template.halves() == ("/bot", "/sendMessage")));
     assert_eq!(binding.entry.to_string(), BOT);
     assert!(limits.timeout_ms >= 30_000);
 

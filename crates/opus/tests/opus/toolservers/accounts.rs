@@ -109,7 +109,7 @@ impl Home {
     async fn signs_in(&self, who: &Caller, revision: u64, hosts: &[&str], expires_at: u64) {
         let args = json!({
             "entry": ACCOUNT, "revision": revision, "name": "Tools", "provider": "example",
-            "destination": only_there(hosts),
+            "destination": only_there(hosts), "placement": "authorization: Bearer {}",
         });
         let waits = self.authorizes(who, raw(None, &args)).await;
         let signed = self.signs_for(who, waits, &args).await;

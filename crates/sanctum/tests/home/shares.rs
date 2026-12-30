@@ -4,6 +4,7 @@
 //! Shares in a home: what one person lets others use.
 
 use arca::{Access, Tx as _};
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use prima::{ShareId, SharedThreadId};
 use sanctum::VaultEntry;
@@ -25,6 +26,7 @@ pub(super) fn lendable(name: &str, entry: &str, revision: u64) -> VaultEntry {
         revision,
         name: name.to_owned(),
         destination: serde_json::from_value(destination).unwrap(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live: true,
         entered: revision,

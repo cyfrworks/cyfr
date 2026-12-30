@@ -19,8 +19,9 @@ use prima::chat::{
 };
 use prima::dest::{HostPattern, Method};
 use prima::json::{self, Value, object};
+use prima::placement::Placement;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, Template};
+use prima::teller::Template;
 
 use wire::{Heard, Place};
 
@@ -58,10 +59,9 @@ impl Discord {
         Self { api, gateway }
     }
 
-    fn request(&self, path: &str, body: &Value) -> Result<BridgeRequest, BridgeError> {
-        let template = Template::parse("Bot {}").map_err(|_| BridgeError::Malformed)?;
+    fn request(&self, path: &str, body: &Value) -> BridgeRequest {
         let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
-        Ok(BridgeRequest {
+        BridgeRequest {
             method: Method::Post,
             url: self.api.at(&format!("{REST}/{path}")),
             headers: vec![
@@ -70,11 +70,7 @@ impl Discord {
             ],
             body: json::write(body).into_bytes(),
             credential: Credential::Bot,
-            placement: Placement::Header {
-                name: "authorization".to_owned(),
-                template,
-            },
-        })
+        }
     }
 
     /// Opens a socket for the session at `place`, or for a new one.
@@ -165,7 +161,7 @@ impl Discord {
                         // Discord is told in time changes nothing. The
                         // socket is read on meanwhile, or no beat is sent.
                         let seen = object([("type", 6_u64.into())]);
-                        cx.tells(self.request(answers.path(), &seen)?);
+                        cx.tells(self.request(answers.path(), &seen));
                     }
                 }
                 Heard::Other => {}
@@ -196,6 +192,7 @@ impl ChatBridge for Discord {
             .map(|to| Need {
                 with: Credential::Bot,
                 to,
+                placement: Placement::declared("authorization: Bot {}"),
             })
             .into()
     }
@@ -257,7 +254,7 @@ impl ChatBridge for Discord {
             for (nth, text) in texts.iter().enumerate() {
                 let is_last = nth + 1 == texts.len();
                 let buttons = if is_last { &out.buttons[..] } else { &[] };
-                let message = self.request(&path, &wire::message(text, buttons))?;
+                let message = self.request(&path, &wire::message(text, buttons));
                 let sent = cx.send(message).await;
                 delivered = match sent.and_then(|sent| wire::sent(&sent)) {
                     Ok(message) => Ok(Delivered { message }),

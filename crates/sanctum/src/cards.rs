@@ -21,6 +21,7 @@ use prima::digest::Digest;
 use prima::flow::Widening;
 use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
+use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
@@ -61,6 +62,9 @@ pub enum LineKind {
         /// Everywhere the manifest may send it, which is what a standing
         /// answer is for.
         destination: Destination,
+        /// Where in a request the manifest has it go. A credential that is
+        /// bound to go anywhere else in one does not fit.
+        placement: Placement,
         /// Where this request goes, which the credential has to cover.
         to: To,
     },
@@ -455,6 +459,8 @@ pub struct ToolServer {
     /// Where it is, as they were shown it.
     pub url: String,
     pub entry: EntryId,
+    /// Where in a request the server reads it.
+    pub placement: Placement,
 }
 
 /// A program its person added, as they signed for it.
@@ -483,6 +489,8 @@ pub struct ProgramKey {
     /// The provider's base address, as its person was shown it. It is attached
     /// to nothing that is not there or below it.
     pub url: String,
+    /// Where in a request the provider reads it.
+    pub placement: Placement,
 }
 
 /// Which one, and never where it goes.
@@ -838,7 +846,8 @@ impl Cards {
     /// admitted by still stands in `tx`. The call is their own, made by
     /// themselves in a session or by a device, or a turn's that they let do
     /// this with this very credential (`Cards::turn`). The credential is one
-    /// of their own athanor. Whatever else acts for them is refused here: a
+    /// of their own athanor, and is bound to go in `placement`, where a
+    /// registry reads it. Whatever else acts for them is refused here: a
     /// chat, which answers cards and is handed no credential, and a run,
     /// which asks on a line of its own. Nothing else is taken for the call,
     /// so nobody who entered an athanor another way is allowed by this:
@@ -846,14 +855,16 @@ impl Cards {
     /// ```compile_fail,E0308
     /// fn visit(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, shared: &sanctum::SharedUse<'_>) {
     ///     let entry = prima::EntryId::mint(1, [1; 10]);
-    ///     let _ = cards.registry(tx, shared, entry);
+    ///     let placement = prima::placement::Placement::declared("x-key: {}");
+    ///     let _ = cards.registry(tx, shared, entry, &placement);
     /// }
     /// ```
     ///
     /// ```compile_fail,E0308
     /// fn act(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, grant: &arca::AthanorGrant<'_>) {
     ///     let entry = prima::EntryId::mint(1, [1; 10]);
-    ///     let _ = cards.registry(tx, grant, entry);
+    ///     let placement = prima::placement::Placement::declared("x-key: {}");
+    ///     let _ = cards.registry(tx, grant, entry, &placement);
     /// }
     /// ```
     pub fn registry<'x, O: Operation>(
@@ -861,6 +872,7 @@ impl Cards {
         tx: &impl Tx<'x>,
         call: &Admitted<O>,
         entry: EntryId,
+        placement: &Placement,
     ) -> Result<Allowed, Refusal> {
         const NOT_ITS_PERSON: Refusal = Refusal::new(
             Class::Forbidden,
@@ -877,7 +889,7 @@ impl Cards {
         if !theirs || owner.access() != Access::Own {
             return Err(NOT_ITS_PERSON);
         }
-        judge.registry(&self.core, &rows, owner.athanor(), entry)
+        judge.registry(&self.core, &rows, owner.athanor(), entry, placement)
     }
 
     /// Has what `call`'s person just signed for be given the credentials they
@@ -1088,6 +1100,7 @@ pub(crate) trait Asking: Send + Sync {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         entry: EntryId,
+        placement: &Placement,
     ) -> Result<Allowed, Refusal>;
 
     /// Gives what was signed for with `admission`'s call its credentials
@@ -1181,8 +1194,9 @@ impl Asking for Live {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         entry: EntryId,
+        placement: &Placement,
     ) -> Result<Allowed, Refusal> {
-        deck::registry(core, rows, athanor, entry)
+        deck::registry(core, rows, athanor, entry, placement)
     }
 
     fn define<'x>(

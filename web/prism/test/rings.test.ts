@@ -216,6 +216,7 @@ test("the kernel seals and stores a secret under a signature", async () => {
         revision: 1,
         kind: "api_key",
         destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] },
+        placement: "authorization: Bearer {}",
         disclosable: false,
       },
       fields: { value: SECRET },

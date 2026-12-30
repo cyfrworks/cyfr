@@ -110,7 +110,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
   const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
   const destination = { hosts: ["api.openai.com", "b.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
   const { ground: on, kernel } = await ground({
-    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination, placement: "authorization: Bearer {}" } } } : { entries: { entries: [listed], more: false } }),
     "vault.update": { updated: { entry: "ent_1", revision: 2 } },
     "vault.revoke": { revoked: { entry: "ent_1" } },
   });
@@ -124,6 +124,7 @@ test("a credential is shown by its name and where it goes; a new one is the kern
 
   made.button("Change").click();
   await settle();
+  assert.ok(made.textContent.includes("Sent as authorization: Bearer {}"));
   // Only what was changed is asked for: a narrower destination alone takes authority away.
   await fill(made, "Change OpenAI", { "Hosts it may be sent to, of those it may now": "api.openai.com" });
   assert.deepEqual(kernel.asked("vault.update"), [{ entry: "ent_1", destination: { ...destination, hosts: ["api.openai.com"] } }]);

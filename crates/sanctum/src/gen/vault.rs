@@ -12,6 +12,7 @@ pub mod vault {
         pub destination: ::prima::dest::Destination,
         pub entry: ::prima::EntryId,
         pub name: String,
+        pub placement: ::prima::placement::Placement,
         pub provider: String,
         pub revision: u64,
         #[serde(
@@ -32,6 +33,7 @@ pub mod vault {
             ::prima::op::Bounded::check(&self.destination)?;
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
+            ::prima::op::check_written("placement", &self.placement, 4, 512)?;
             ::prima::op::check_text("provider", &self.provider, 1, 80)?;
             ::prima::op::check_integer(
                 "revision",
@@ -83,6 +85,7 @@ pub mod vault {
             labels: &[
                 ("destination", "Where it may be sent"),
                 ("name", "Name"),
+                ("placement", "Sent as"),
                 ("provider", "Provider"),
                 ("scopes", "What it asks the provider for"),
             ],
@@ -260,6 +263,12 @@ pub mod vault {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub placement: Option<::prima::placement::Placement>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub provider: Option<String>,
         pub revision: u64,
         pub sealed: Sealed,
@@ -278,6 +287,9 @@ pub mod vault {
             ::prima::op::Bounded::check(&self.destination)?;
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
+            if let Some(value) = &self.placement {
+                ::prima::op::check_written("placement", value, 4, 512)?;
+            }
             if let Some(value) = &self.provider {
                 ::prima::op::check_text("provider", value, 1, 80)?;
             }
@@ -329,6 +341,7 @@ pub mod vault {
                 ("disclosable", "Whether code may see it"),
                 ("kind", "Kind"),
                 ("name", "Name"),
+                ("placement", "Sent as"),
                 ("provider", "Provider"),
             ],
             summary: "Store a credential, or replace what one holds.",
@@ -560,6 +573,12 @@ pub mod vault {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub placement: Option<::prima::placement::Placement>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub provider: Option<String>,
         pub revision: u64,
         pub state: EntryState,
@@ -575,6 +594,9 @@ pub mod vault {
             ::prima::op::Bounded::check(&self.destination)?;
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
+            if let Some(value) = &self.placement {
+                ::prima::op::check_written("placement", value, 4, 512)?;
+            }
             if let Some(value) = &self.provider {
                 ::prima::op::check_text("provider", value, 1, 80)?;
             }

@@ -56,6 +56,7 @@ use crate::locus::host_api::CallFields;
 use crate::locus::instance;
 use crate::locus::recipient::{self, Disclosed, Vouched};
 use crate::mac::InvalidField;
+use crate::placement::Placement;
 use crate::{jcs, json};
 
 /// The wire's version, the first member of `hello`.
@@ -116,6 +117,10 @@ pub struct Binding {
     pub revision: u64,
     pub kind: CredentialKind,
     pub destination: Destination,
+    /// The one place of a request it goes in. A credential without one goes
+    /// in none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub placement: Option<Placement>,
     pub disclosable: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub oauth: Option<OauthBinding>,
@@ -138,8 +143,8 @@ impl Binding {
     }
 
     /// Whether this only narrows `other`: the same credential and account,
-    /// at this revision of the entry or a later one, to no more places, and
-    /// disclosable only if it was.
+    /// at this revision of the entry or a later one, in the same place of a
+    /// request, sent to no more of them, and disclosable only if it was.
     pub fn is_within(&self, other: &Self) -> bool {
         self.home == other.home
             && self.athanor == other.athanor
@@ -147,12 +152,13 @@ impl Binding {
             && self.revision >= other.revision
             && self.kind == other.kind
             && self.oauth == other.oauth
+            && self.placement == other.placement
             && self.destination.is_within(&other.destination)
             && (other.disclosable || !self.disclosable)
     }
 }
 
-/// Text holding `{}` exactly once, where the credential goes.
+/// Text holding `{}` exactly once, where a socket's token goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct Template(String);
@@ -193,51 +199,6 @@ impl TryFrom<String> for Template {
 impl From<Template> for String {
     fn from(template: Template) -> Self {
         template.0
-    }
-}
-
-/// Where in a request the credential goes.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "in", rename_all = "snake_case", deny_unknown_fields)]
-pub enum Placement {
-    /// `authorization: Bearer {}`.
-    Header {
-        name: String,
-        template: Template,
-    },
-    Query {
-        name: String,
-        template: Template,
-    },
-    /// The path itself, `/bot{}/sendMessage`: a chat platform's token and
-    /// no other kind.
-    Path {
-        template: Template,
-    },
-}
-
-impl Placement {
-    /// Whether a credential of `kind` may be placed here.
-    pub fn takes(&self, kind: CredentialKind) -> bool {
-        match (self, kind) {
-            (_, CredentialKind::OauthClient | CredentialKind::Signing) => false,
-            (Self::Path { .. }, CredentialKind::Chat) => true,
-            (
-                Self::Path { .. },
-                CredentialKind::ApiKey
-                | CredentialKind::Bundle
-                | CredentialKind::Oauth
-                | CredentialKind::Registry,
-            ) => false,
-            (
-                Self::Header { .. } | Self::Query { .. },
-                CredentialKind::ApiKey
-                | CredentialKind::Bundle
-                | CredentialKind::Oauth
-                | CredentialKind::Registry
-                | CredentialKind::Chat,
-            ) => true,
-        }
     }
 }
 
@@ -492,8 +453,8 @@ pub enum Job {
         binding: Binding,
         sealed: Sealed,
     },
-    /// Sends one request with the credential placed in it. The request's
-    /// body follows as data frames, and then `end`.
+    /// Sends one request with the credential in the place its binding says.
+    /// The request's body follows as data frames, and then `end`.
     Send {
         generation: Generation,
         binding: Box<Binding>,
@@ -501,7 +462,6 @@ pub enum Job {
         head: RequestHead,
         /// The address the caller pinned. The teller resolves no name.
         address: SocketAddr,
-        placement: Placement,
         /// Which field of a bundle is placed. Any other kind has the one.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         field: Option<String>,
@@ -548,8 +508,8 @@ pub enum Job {
         signature: String,
     },
     /// Opens a WebSocket and passes its bytes both ways. The token goes in
-    /// `message` and nowhere in the request: a JSON text with `{}` inside
-    /// one string value, written as a text frame when `inject` asks.
+    /// `message` and nowhere in the request: a JSON text whose `/d/token` is
+    /// `{}`, written as a text frame when `inject` asks.
     Socket {
         generation: Generation,
         binding: Box<Binding>,
@@ -699,8 +659,9 @@ pub enum TellerRefusal {
     /// The new binding allows what the old one does not, or is another
     /// credential's.
     BindingWidened,
-    /// The kind of credential does not do this job, or not placed so, or
-    /// what was sealed is none of its kind.
+    /// The kind of credential does not do this job, or it goes in no place of
+    /// a request, or in none its kind may, or what was sealed is none of its
+    /// kind.
     KindRefused,
     /// The credential is never disclosed: its binding or its kind says so.
     NotDisclosable,
@@ -709,14 +670,15 @@ pub enum TellerRefusal {
     /// The recipient is none a value is sealed to, or another athanor's, or
     /// has a key that no Locus of the home's vouches for as its own.
     RecipientRefused,
-    /// The message does not hold `{}` inside one string value.
+    /// The message does not have `{}` as its token, or has it anywhere else.
     TemplateRefused,
     /// The request goes outside the credential's destination, or a token
     /// endpoint is not asked over TLS.
     DestinationMismatch,
     /// The address is one that is never dialed.
     AddressRefused,
-    /// A header only the client making the request sets.
+    /// The request says what only the client making it does: a header of
+    /// that client's own, or whatever is in the credential's place.
     HeaderRefused,
     /// Past one of the job's limits, or more than one frame answers.
     TooLarge,
@@ -1211,6 +1173,7 @@ mod tests {
                 methods: vec![Method::Post],
                 paths: vec![],
             },
+            placement: Some(Placement::parse("authorization: Bearer {}").unwrap()),
             disclosable: false,
             oauth: None,
         }
@@ -1225,7 +1188,8 @@ mod tests {
                 r#""destination":{"hosts":["api.openai.com"],"methods":["POST"],"paths":[],"#,
                 r#""port":443,"scheme":"https"},"disclosable":false,"#,
                 r#""entry":"ent_01a09fee-045b-770b-b745-a62792bb8799","#,
-                r#""home":"abcdefghijklmnop","kind":"api_key","revision":1}"#
+                r#""home":"abcdefghijklmnop","kind":"api_key","#,
+                r#""placement":"authorization: Bearer {}","revision":1}"#
             )
         );
         let other = Binding {
@@ -1262,6 +1226,19 @@ mod tests {
             }
             .is_within(&binding())
         );
+        // Another place is no less than the one it has, and neither is none.
+        for text in ["x-api-key: {}", "authorization: {}", "?key={}"] {
+            let moved = Binding {
+                placement: Some(Placement::parse(text).unwrap()),
+                ..binding()
+            };
+            assert!(!moved.is_within(&binding()), "{text}");
+        }
+        let nowhere = Binding {
+            placement: None,
+            ..binding()
+        };
+        assert!(!nowhere.is_within(&binding()) && !binding().is_within(&nowhere));
         // An entry narrowed is its next revision, and never an earlier one.
         let next = Binding {
             revision: 2,
@@ -1271,22 +1248,10 @@ mod tests {
     }
 
     #[test]
-    fn a_path_takes_a_chat_token_alone() {
-        let template = |text| Template::parse(text).unwrap();
-        let path = Placement::Path {
-            template: template("/bot{}/sendMessage"),
-        };
-        let header = Placement::Header {
-            name: "authorization".into(),
-            template: template("Bearer {}"),
-        };
-        assert!(path.takes(CredentialKind::Chat) && !path.takes(CredentialKind::ApiKey));
-        assert!(header.takes(CredentialKind::Chat) && header.takes(CredentialKind::ApiKey));
-        for kind in [CredentialKind::Signing, CredentialKind::OauthClient] {
-            assert!(!path.takes(kind) && !header.takes(kind));
-        }
-        assert_eq!(template("Bearer {}").halves(), ("Bearer ", ""));
-        for text in ["", "Bearer", "{}{}"] {
+    fn a_template_has_one_place() {
+        let template = Template::parse(r#"{"d":{"token":"{}"}}"#).unwrap();
+        assert_eq!(template.halves(), (r#"{"d":{"token":""#, r#""}}"#));
+        for text in ["", "token", "{}{}"] {
             assert_eq!(Template::parse(text), Err(InvalidTemplate), "{text}");
         }
     }
@@ -1321,9 +1286,6 @@ mod tests {
                 headers: vec![],
             },
             address: "104.18.6.192:443".parse().unwrap(),
-            placement: Placement::Path {
-                template: Template::parse("/{}").unwrap(),
-            },
             field: None,
             limits: SendLimits {
                 request_bytes: 1,
