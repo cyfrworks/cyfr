@@ -206,6 +206,9 @@ $defs:
   State:
     type: string
     enum: [admitted, running, parked, completed, failed, stopped, lapsed, uncertain]
+  CallRefusal:
+    type: string
+    enum: [call_unknown_function, call_missing_argument, call_invalid_arguments, call_unsupported_type, call_arguments_too_large]
   Run:
     type: object
     additionalProperties: false
@@ -218,7 +221,9 @@ $defs:
       state: { $ref: "#/$defs/State" }
       # The card it waits at.
       card: { $ref: "#/$defs/CardId" }
-      # Why it failed, for whoever reads it.
+      # The reason the call was refused before the reagent ran.
+      call_refusal: { $ref: "#/$defs/CallRefusal" }
+      # Why it failed when it ended without a call refusal.
       reason: { type: string, minLength: 1, maxLength: 1024 }
       # What it came of. It is for whoever looks back, and is no right.
       origin: { type: string, enum: [interactive, programmatic, schedule, webhook, feed] }

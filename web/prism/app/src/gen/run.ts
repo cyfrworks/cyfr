@@ -37,6 +37,8 @@ export interface RunEventsSubject {
   run: RunId;
 }
 
+export type CallRefusal = "call_unknown_function" | "call_missing_argument" | "call_invalid_arguments" | "call_unsupported_type" | "call_arguments_too_large";
+
 export type CardId = string;
 
 export type Entry = string;
@@ -44,6 +46,7 @@ export type Entry = string;
 export type Function = string;
 
 export interface Run {
+  call_refusal?: CallRefusal;
   card?: CardId;
   ended_at?: Time;
   entry: Entry;
