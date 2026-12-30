@@ -50,33 +50,21 @@ type machineSeams struct {
 	// dockerHere is whether the Docker this process reaches runs its
 	// containers on this computer.
 	dockerHere func(ctx context.Context) (bool, error)
-	// appPresent is whether the CYFR app is installed here, whole or left
-	// part way (installedAppPresent).
-	appPresent func() bool
 	// installed is whether dpkg holds the package installed.
 	installed func(pkg string) bool
-	// appRelease is the release of the CYFR app this machine holds, as the
-	// app's own cyfr answers it within 10 s, on Linux only where dpkg holds
-	// its package installed for this machine's architecture; "" where it
-	// answers no version, and where it answers nothing.
-	appRelease func() string
+	// there is whether path is on this machine, a link among them.
+	there func(path string) bool
+	// programsFolder and configFolder are where this account's own programs
+	// and their settings are.
+	programsFolder, configFolder func() (string, error)
 	// running is whether the Docker service runs.
 	running func() bool
 	// groups lists the groups of account, or of this process when account
 	// is empty.
 	groups func(ctx context.Context, account string) []string
-	// displayManager is whether a display manager has the screen.
-	displayManager func() bool
-	// monitor is whether a monitor is connected to this machine.
-	monitor func() bool
 	// portTaken is whether a program answers at port on this machine's
 	// loopback.
 	portTaken func(port int) bool
-	// screenService is whether the cyfr-screen service is enabled, and
-	// whether it runs (any state but inactive and failed); err is not nil
-	// when systemctl gave no state for whether it runs (it could not run,
-	// or ran past its bound), active then being no answer.
-	screenService func() (enabled, active bool, err error)
 	// system is the operating system this program runs on.
 	system func() string
 	// passwordless is whether sudo runs any command now without asking for
@@ -108,11 +96,6 @@ type machineSeams struct {
 	applyInput func(commands []string, input []byte) error
 	// forget invalidates sudo's cached login.
 	forget func()
-	// cyfrInTerminal is whether a cyfr answers in a new terminal.
-	cyfrInTerminal func() bool
-	// asAdministrator runs AppleScript through osascript, its
-	// administrator dialog macOS's own.
-	asAdministrator func(script string) error
 }
 
 // machine is this machine, as cyfr observes and changes it. Tests stand
@@ -140,47 +123,17 @@ var machine = machineSeams{
 	dockerHere: func(ctx context.Context) (bool, error) {
 		return access.DockerIsHere(ctx, dockerProgram{})
 	},
-	appPresent: installedAppPresent,
 	installed: func(pkg string) bool {
 		out, err := exec.Command("dpkg-query", "-W", "-f", "${db:Status-Status}", pkg).Output()
 		return err == nil && string(out) == "installed"
 	},
-	appRelease: func() string {
-		if runtime.GOOS == "linux" {
-			var out strings.Builder
-			query := exec.Command("dpkg-query", "-W", "-f", "${db:Status-Status} ${Architecture}", appPackage)
-			query.Stdout = &out
-			if err := runWithin(10*time.Second, query); err != nil || out.String() != "installed "+runtime.GOARCH {
-				return ""
-			}
-		}
-		path, err := appCyfr()
-		if err != nil {
-			return ""
-		}
-		var said strings.Builder
-		cmd := exec.Command(path, "--version")
-		cmd.Env = append(os.Environ(), "CYFR_NO_UPDATE_CHECK=1")
-		cmd.Stdout = &said
-		err = runWithin(10*time.Second, cmd)
-		first, _, _ := strings.Cut(said.String(), "\n")
-		answered, ok := strings.CutPrefix(strings.TrimRight(first, "\r"), "cyfr version ")
-		if err != nil || !ok || answered == "" {
-			return ""
-		}
-		return answered
+	programsFolder: programsFolder,
+	configFolder:   configFolder,
+	there: func(path string) bool {
+		_, err := os.Lstat(path)
+		return err == nil
 	},
 	running: func() bool { return exec.Command("systemctl", "is-active", "--quiet", "docker").Run() == nil },
-	displayManager: func() bool {
-		return exec.Command("systemctl", "is-active", "--quiet", "display-manager").Run() == nil
-	},
-	monitor: func() bool {
-		connectors, _ := filepath.Glob("/sys/class/drm/*/status")
-		return slices.ContainsFunc(connectors, func(path string) bool {
-			status, err := os.ReadFile(path)
-			return err == nil && strings.TrimSpace(string(status)) == "connected"
-		})
-	},
 	portTaken: func(port int) bool {
 		conn, err := net.DialTimeout("tcp", net.JoinHostPort("127.0.0.1", strconv.Itoa(port)), time.Second)
 		if err != nil {
@@ -188,25 +141,6 @@ var machine = machineSeams{
 		}
 		conn.Close()
 		return true
-	},
-	screenService: func() (bool, bool, error) {
-		enabled := runWithin(10*time.Second, exec.Command("systemctl", "is-enabled", "--quiet", "cyfr-screen")) == nil
-		// systemctl is-active prints the unit's state whatever it is, an
-		// absent unit's included; no state printed is no answer. Every
-		// state but inactive and failed runs: activating is its launcher
-		// between two starts of the app.
-		var said strings.Builder
-		query := exec.Command("systemctl", "is-active", "cyfr-screen")
-		query.Stdout = &said
-		err := runWithin(10*time.Second, query)
-		state := strings.TrimSpace(said.String())
-		if state == "" || errors.Is(err, errOverran) {
-			if err == nil {
-				err = errors.New("it printed no state")
-			}
-			return enabled, false, fmt.Errorf("systemctl is-active cyfr-screen gave no answer (%v)", err)
-		}
-		return enabled, state != "inactive" && state != "failed", nil
 	},
 	groups: func(ctx context.Context, account string) []string {
 		args := []string{"-nG"}
@@ -266,11 +200,7 @@ var machine = machineSeams{
 		cmd.Stdin, cmd.Stdout, cmd.Stderr = bytes.NewReader(input), os.Stdout, os.Stderr
 		return cmd.Run()
 	},
-	forget:         func() { _ = exec.Command("sudo", "-k").Run() },
-	cyfrInTerminal: cyfrInTerminal,
-	asAdministrator: func(script string) error {
-		return exec.Command(osascriptProgram, "-e", script).Run()
-	},
+	forget: func() { _ = exec.Command("sudo", "-k").Run() },
 }
 
 // rootPath is the PATH the commands run as root find their programs by,
@@ -352,9 +282,8 @@ func unlockSudo(out io.Writer, again string) error {
 const rootStepStop = "Ctrl-C at its prompt stops here, and nothing is changed."
 
 // rootStep is a step that needs root and asks nothing, since CYFR needs it
-// or the person typed the command that takes it: the first run's Docker,
-// the AppArmor profile and the screen. It says what is about to happen and
-// why (about, the line before the commands), shows the commands, and goes
+// or the person typed the command that takes it: the first run's Docker and
+// the AppArmor profile. It says what is about to happen and why (about, the line before the commands), shows the commands, and goes
 // to sudo (unlockSudo), saying, where sudo will ask, that Ctrl-C at its
 // prompt stops with nothing changed. An interrupt there ends as
 // interruptedStep(interrupted, again), exit 130; the caller runs the
@@ -482,6 +411,35 @@ func dockerNeeded(ctx context.Context, again string) error {
 		return fmt.Errorf("%s. Install it (%s), then run `%s` again", refusal, page, again)
 	}
 	return errors.New(refusal)
+}
+
+// dockerRemedy is what makes Docker answer this account here, for a person
+// to do: on Ubuntu 26.04 the commands to run as root, as cyfr up runs
+// them (requirementCommands); on macOS and Windows Docker Desktop's page;
+// on any other Linux Docker's own page on installing it.
+func dockerRemedy() (commands []string, page string) {
+	switch system := machine.system(); {
+	case system == "darwin" || system == "windows":
+		return nil, dockerDesktopPage
+	case machine.supported():
+		if account, err := user.Current(); err == nil {
+			return requirementCommands(account.Username), ""
+		}
+		return nil, ""
+	}
+	return nil, dockerEnginePage
+}
+
+// dockerAnswersHere refuses, before anything is written, a Docker that does
+// not run containers on this computer for this process. Where it runs them is
+// asked first, of Docker's own settings (seeDocker): a Docker elsewhere says
+// so, and only this computer's own Docker refusing a process still older than
+// the docker group is cured by a new login.
+func dockerAnswersHere(ctx context.Context) error {
+	if why, _ := dockerSentence(seeDocker(ctx, olderThanGroup(ctx))); why != "" {
+		return fmt.Errorf("%s. Nothing was written", why)
+	}
+	return nil
 }
 
 // requirementCommands are the commands that give account what this machine
@@ -846,14 +804,7 @@ func dockerSentence(s dockerSeen) (why string, fixable bool) {
 // is no sg to reach the group with, and Docker's socket refused this
 // process when asked: a daemon's own refusal is no missing login.
 func loginIsMissing(ctx context.Context) bool {
-	if machine.system() != "linux" {
-		return false
-	}
-	if _, err := os.Stat(sgProgram); err == nil {
-		return false
-	}
-	account, err := user.Current()
-	if err != nil || !staleGroup(ctx, account.Username) {
+	if _, err := os.Stat(sgProgram); err == nil || !olderThanGroup(ctx) {
 		return false
 	}
 	why, _ := whyNoLogin(ctx)
@@ -869,6 +820,16 @@ var sgProgram = "/usr/bin/sg"
 // this process lacks it, being older than that.
 func staleGroup(ctx context.Context, account string) bool {
 	return slices.Contains(machine.groups(ctx, account), dockerGroup) && !slices.Contains(machine.groups(ctx, ""), dockerGroup)
+}
+
+// olderThanGroup is whether this process lacks the docker group its account
+// is in (staleGroup), on the one system that has that group.
+func olderThanGroup(ctx context.Context) bool {
+	if machine.system() != "linux" {
+		return false
+	}
+	account, err := user.Current()
+	return err == nil && staleGroup(ctx, account.Username)
 }
 
 // continueWithGroup runs cyfr again with argv, the command's words and
@@ -894,7 +855,7 @@ func continueWithGroup(ctx context.Context, c continuation, account string, out,
 	if err != nil {
 		return true, fmt.Errorf("cyfr could not find its own program to go on with the docker group (%v). Run `newgrp docker`, or log out and in again. %s", err, again)
 	}
-	cmd, err := groupRun(sgProgram, self, c.run, os.Environ())
+	cmd, err := groupRun(sgProgram, self, c.run)
 	if err != nil {
 		why, err := whyNoLogin(ctx)
 		if err != nil || why == "" {
@@ -944,7 +905,7 @@ const (
 var plainPath = regexp.MustCompile(`^/[A-Za-z0-9/._+-]*$`)
 
 // groupRun is self run again with argv through sg with the docker group,
-// for continueWithGroup and setup's work alike, in environ: sg's string is
+// for continueWithGroup, in this process's environment: sg's string is
 // `exec <self> --continue-with-docker-group`, and argv travels in
 // groupRunVar, JSON in unpadded URL-safe base64, which no shell reads and
 // no value breaks out of. A self outside plainPath is refused: the caller
@@ -953,7 +914,7 @@ var plainPath = regexp.MustCompile(`^/[A-Za-z0-9/._+-]*$`)
 // from the second run's environment, which keeps every other one: there
 // os.TempDir is /tmp. The account's login shell runs its own startup files
 // first.
-func groupRun(sg, self string, argv, environ []string) (*exec.Cmd, error) {
+func groupRun(sg, self string, argv []string) (*exec.Cmd, error) {
 	if !plainPath.MatchString(self) {
 		return nil, fmt.Errorf("the program's path %q is not one sg's command line carries as it is", self)
 	}
@@ -965,7 +926,7 @@ func groupRun(sg, self string, argv, environ []string) (*exec.Cmd, error) {
 		return nil, err
 	}
 	cmd := exec.Command(sg, dockerGroup, "-c", "exec "+self+" "+groupWord)
-	cmd.Env = append(slices.DeleteFunc(slices.Clone(environ), func(e string) bool { return strings.HasPrefix(e, groupRunVar+"=") }),
+	cmd.Env = append(slices.DeleteFunc(os.Environ(), func(e string) bool { return strings.HasPrefix(e, groupRunVar+"=") }),
 		groupRunVar+"="+base64.RawURLEncoding.EncodeToString(data))
 	return cmd, nil
 }
@@ -1042,12 +1003,11 @@ func shellQuote(argv []string) string {
 // line, every flag and argument as given; and said, the words a sentence
 // gives a person to run it again (commandSaid), where a flag marked
 // credentialFlag stands with credentialPlaceholder for its value and a
-// hidden flag, one only the app passes, is not named at all.
+// hidden flag, one only cyfr passes itself, is not named at all.
 type continuation struct{ run, said []string }
 
 // typed is the command a sentence gives the person to run again: the one
-// they gave, or cyfr up for a first run no command line started (the
-// app's setup).
+// they gave, or cyfr up for a first run no command line started.
 func (c continuation) typed() string {
 	if len(c.said) == 0 {
 		return "cyfr up"

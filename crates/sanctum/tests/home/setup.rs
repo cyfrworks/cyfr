@@ -34,7 +34,7 @@ async fn drops_nobody(channel: &mut LinkChannel) -> bool {
 }
 
 /// The installation whose tunnel key is `byte` all over.
-fn peer(byte: u8) -> PeerKey {
+pub(super) fn peer(byte: u8) -> PeerKey {
     PeerKey::parse(&format!("{byte:02x}").repeat(32)).unwrap()
 }
 
@@ -155,7 +155,7 @@ impl Home {
         listed.await.is_ok()
     }
 
-    async fn reach(&self, peer: &PeerKey) -> Reach {
+    pub(super) async fn reach(&self, peer: &PeerKey) -> Reach {
         self.sanctum.link().reach(peer).await.unwrap()
     }
 }
@@ -713,6 +713,13 @@ async fn a_home_that_closes_to_newcomers_ends_at_once_what_a_stranger_holds() {
     let joining = home.holds_open(peer(4), true).await;
     demotes(&home, &admin, &bob()).await;
     let_go(joining, peer(4)).await;
+
+    // Or their account is closed.
+    invites(&home, &admin).await;
+    let joining = home.holds_open(peer(5), true).await;
+    home.directory.close(&alice().identifier);
+    testing::follow_all(&home.sanctum).await;
+    let_go(joining, peer(5)).await;
 }
 
 /// Keeps every thread that reads the home's file busy until what this

@@ -86,6 +86,10 @@ impl Teller {
         let mut left: Vec<u8> = Vec::new();
         loop {
             home.say_from(&mut left)?;
+            // What the upstream said next is heard once the home has all it
+            // was told before: a head is not lost to an end that follows it
+            // at once.
+            let is_told = left.is_empty() && home.has_said_all();
             tokio::select! {
                 turn = home.turn() => match turn? {
                     Turn::Written => {}
@@ -107,7 +111,7 @@ impl Teller {
                         home.say(ack)?;
                     }
                 }
-                said = heard.recv(), if left.is_empty() => match said {
+                said = heard.recv(), if is_told => match said {
                     Some(Said::Head(Head { status, headers })) => {
                         entry.status = Some(status);
                         home.say(Answer::Head { status, headers })?;

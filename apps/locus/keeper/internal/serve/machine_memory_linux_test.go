@@ -6,6 +6,7 @@ package serve
 import (
 	"context"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -127,6 +128,32 @@ func TestAVMShowsASessionMoreThanItHoldsAndGivesItBackAtRest(t *testing.T) {
 	if f.shown() < 4096 {
 		t.Fatalf("a session joined a VM at rest that shows it %d MiB", f.shown())
 	}
+}
+
+func TestAVMWithALateMemoryAPIAnswerKeepsItsSession(t *testing.T) {
+	k := newVMKeeper(t)
+	k.disk(t, "ath_a", "vlt_a1")
+	id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
+	f := k.guest.booted()[0]
+	f.may(t)
+	var attempts atomic.Int32
+	f.set(func(f *fakeVM) {
+		f.on = func(what string) error {
+			if strings.HasPrefix(what, "plug ") && attempts.Add(1) == 1 {
+				return context.DeadlineExceeded
+			}
+			return nil
+		}
+	})
+	f.ask(t, 6144)
+	f.may(t)
+	vmEventually(t, "the memory request to succeed or the VM to end", func() bool {
+		return f.shown() >= 6144+1024 || f.ended()
+	})
+	if n := attempts.Load(); n < 2 || f.ended() {
+		t.Fatalf("after %d memory requests the VM ended: %t", n, f.ended())
+	}
+	k.releaseNow(t, id)
 }
 
 // A session's program starts once the memory it is to see is there, since
