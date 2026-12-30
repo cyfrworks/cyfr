@@ -92,7 +92,7 @@ test("what is said to one's Aqua alone beside a shared thread is no part of it, 
   const kernel = new FakeKernel({ "message.send": ({ aside, thread }: { aside?: boolean; thread: string }) => ({ sent: { message: aside ? "msg_a" : "msg_b", seq: aside ? 1 : 9, thread: aside ? OWN : thread } }) });
   const thread = new Thread(kernel.as, () => {}, SHARED, ME);
   kernel.says(SHARED, message("m1", "theirs", { person: "usr_2" }), 1);
-  assert.deepEqual(await thread.send(words("what do you make of this?", { aside: true })), { message: "msg_a", elsewhere: { thread: OWN, place: 1 } });
+  assert.deepEqual(await thread.send(words("what do you make of this?", { aside: true })), { message: "msg_a", elsewhere: true });
   // Neither its place nor its thread is this one's: what stood there stands, and it is said where it went.
   assert.deepEqual([bodies(thread.state), thread.state.thread, [...kernel.reading.keys()]], [[[1, false, "theirs"]], SHARED, [SHARED]]);
   assert.deepEqual(await thread.send(words("to everyone")), { message: "msg_b" });

@@ -6,7 +6,6 @@
 // is written, sent, given back and dropped whole, and nothing of one is ever
 // part of another. So what was meant for a person's own Aqua goes nowhere else.
 
-import type { Asked } from "./beside.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Kernel } from "./kernel.ts";
 
@@ -17,8 +16,8 @@ export interface Draft {
   readonly files: readonly Attachment[];
   readonly pointing?: Pointing | undefined;
 }
-/** What became of one that was sent: the message it is, and where that is where it went to another thread than this, or why it did not go. */
-export type Outcome = { message: string; elsewhere?: Asked } | { why: string };
+/** What became of one that was sent: the message it is, and whether that went to another thread than this, or why it did not go. */
+export type Outcome = { message: string; elsewhere?: true } | { why: string };
 /** One that is not sent and is not what is being written: it went and came back, or was written before that. */
 export interface Unsent {
   draft: Draft;
@@ -41,9 +40,7 @@ export class Desk {
   sending: Draft | undefined;
   /** What did not go, while something else was being written. */
   unsent: Unsent[] = [];
-  /** From where on what was asked beside this thread is shown here, until its person closes that. */
-  asked: Asked | undefined;
-  /** What became of the last one, until the next is sent: why it is written again. */
+  /** What became of the last one, until the next is sent: where it went, or why it is written again. */
   last: Outcome | undefined;
   /** Its person chooses files for what is being written. They are that draft's from when they are asked for: it is not sent before they are there, or are let go of. */
   picking: AbortController | undefined;
@@ -102,8 +99,6 @@ export class Desk {
     this.sending = undefined;
     if (this.isOver) return outcome;
     if (!("why" in outcome) || this.gives({ draft, why: outcome.why })) this.last = outcome;
-    // What is asked in the same thread since is shown with it.
-    if ("message" in outcome && outcome.elsewhere && outcome.elsewhere.thread !== this.asked?.thread) this.asked = outcome.elsewhere;
     this.#tells();
     return outcome;
   }
@@ -111,12 +106,6 @@ export class Desk {
   /** Its page is closed: what it said of the last one was read. */
   closes(): void {
     [this.shows, this.last] = [undefined, undefined];
-  }
-
-  /** What was asked beside this thread is shown here no more. */
-  unasks(): void {
-    this.asked = undefined;
-    this.#tells();
   }
 
   drop(unsent: Unsent): void {
@@ -140,7 +129,7 @@ export class Desk {
 
   /** Nothing lies here any more, and nothing will. */
   ends(): void {
-    [this.isOver, this.draft, this.unsent, this.last, this.asked] = [true, BLANK, [], undefined, undefined];
+    [this.isOver, this.draft, this.unsent, this.last] = [true, BLANK, [], undefined];
     this.without();
   }
 

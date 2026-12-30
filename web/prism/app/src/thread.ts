@@ -25,8 +25,8 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread, and which one of the crew it is of, where it came of a turn that one answered. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
-export type Item = { place: number; member?: string } & ({ said: Said } | { card: PlacedCard });
+/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` as long as it is not known which turn it came of. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
+export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { card: PlacedCard });
 
 export interface State {
   /** The thread, once it is known: today's is, once something was said in it. */
@@ -72,6 +72,9 @@ export async function attachment(kernel: Pick<Kernel, "call">, file: FileOf, ove
   return joined(pieces);
 }
 
+/** A turn that is not over. */
+const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting"];
+
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;
 
@@ -83,6 +86,8 @@ export class Thread {
   #live: boolean;
   /** Nobody looks at it any more: what was on its way changes nothing and reads nothing. */
   #ended = false;
+  /** How its turns changed, each at its place. */
+  #changes: { place: number; turn: TurnChange }[] = [];
   readonly #kernel: Pick<Kernel, "call" | "follow">;
   readonly #changed: (state: State) => void;
 
@@ -103,7 +108,7 @@ export class Thread {
     if (restarted) {
       this.#stop?.();
       this.#stop = undefined;
-      this.#set({ items: [], turn: undefined, trouble: undefined });
+      this.#clear({ trouble: undefined });
     }
     this.#follow();
   }
@@ -133,7 +138,7 @@ export class Thread {
         ...(pointing ? { pointing } : {}),
       });
       // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.
-      if (thread !== undefined && sent.thread !== thread) return { message: sent.message, elsewhere: { thread: sent.thread, place: sent.seq } };
+      if (thread !== undefined && sent.thread !== thread) return { message: sent.message, elsewhere: true };
       if (this.#ended) return { message: sent.message };
       const attached = attachments.map(({ name, media_type, base64 }) => ({ name, media_type, size: sizeOf(base64) }));
       // The thread may have said it already, as the home has it, and else does soon: when it was said is the home's to say.
@@ -176,10 +181,10 @@ export class Thread {
       { thread },
       {
         item: (event, seq) => this.#apply(event, Number(seq)),
-        reread: () => this.#set({ items: [], turn: undefined }),
+        reread: () => this.#clear(),
         end: (reason, message) => {
           this.#stop = undefined;
-          if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#set({ items: [], turn: undefined, trouble: undefined });
+          if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#clear({ trouble: undefined });
           this.#set({ trouble: stopped(reason, "this thread", message), ...(reason === "revoked" || reason === "refused" ? { isOver: true } : {}) });
         },
       },
@@ -188,21 +193,41 @@ export class Thread {
   }
 
   #apply(event: ThreadEvent, place: number): void {
-    if ("turn" in event) return this.#turns(event.turn);
-    // It came of the turn that goes on, which says who answers it.
-    const { member } = this.state.turn ?? {};
-    const of = member === undefined ? {} : { member };
-    if ("card" in event) return this.#hear({ place, ...of, card: event.card });
+    if ("turn" in event) return this.#turns(event.turn, place);
+    if ("card" in event) return this.#hear({ place, ...this.#whose(place), card: event.card });
     const { id, author, body, at, attachments } = event.message;
     const mine = "person" in author && (!isShared(this.state.thread) || author.person === this.me);
-    this.#hear({ place, ...("aqua" in author ? of : {}), said: { id, mine, body, author, at, ...(attachments ? { attachments } : {}) } });
+    this.#hear({ place, ...("aqua" in author ? this.#whose(place) : {}), said: { id, mine, body, author, at, ...(attachments ? { attachments } : {}) } });
   }
 
-  #turns(turn: TurnChange): void {
-    const { member } = turn;
-    // What is held begins in the midst of a turn where the first that is heard of one is not that it began: what stands before that came of it.
-    if (this.state.turn !== undefined || turn.state === "working" || member === undefined) return this.#set({ turn });
-    this.#set({ turn, items: this.state.items.map((item) => ("card" in item || (item.said.author && "aqua" in item.said.author) ? { ...item, member } : item)) });
+  /**
+   * Whose what stands at `place` is, of those who answer here. It is said before its turn changes again, and a turn
+   * that is over is held with its last change alone: so it is of the turn that changed next, or else of the one that goes on.
+   */
+  #whose(place: number): { member?: string; unsigned?: true } {
+    const last = this.#changes.at(-1);
+    const of = this.#changes.find((change) => change.place > place) ?? (last && GOES_ON.includes(last.turn.state) ? last : undefined);
+    if (!of) return { unsigned: true };
+    return of.turn.member === undefined ? {} : { member: of.turn.member };
+  }
+
+  #turns(turn: TurnChange, place: number): void {
+    const before = this.#changes.findLast((change) => change.place < place)?.place ?? -1;
+    this.#changes = [...this.#changes.filter((change) => change.place !== place), { place, turn }].sort((one, other) => one.place - other.place);
+    const items = this.state.items.map((item) => {
+      if (item.place <= before || item.place >= place || !("card" in item || (item.said.author && "aqua" in item.said.author))) return item;
+      const { member, unsigned: _, ...is } = item;
+      const of = this.#whose(item.place);
+      // What was signed rightly is the thing it was, and is not drawn anew.
+      return item.unsigned || of.member !== member ? ({ ...is, ...of } as Item) : item;
+    });
+    this.#set({ turn: this.#changes.at(-1)?.turn ?? turn, items });
+  }
+
+  /** Nothing is held of it any more: it is read from its start. */
+  #clear(change: { trouble?: undefined } = {}): void {
+    this.#changes = [];
+    this.#set({ items: [], turn: undefined, ...change });
   }
 
   /** What is heard again stands where it stood, as it is now. */

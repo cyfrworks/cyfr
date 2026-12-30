@@ -20,7 +20,7 @@ import { files } from "../src/files.ts";
 import { Choices, type Ground, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
-import { plain } from "../src/programs.ts";
+import { ASKS, plain } from "../src/programs.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
@@ -31,7 +31,7 @@ import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { Page, page, settle } from "./page.ts";
+import { Page, happens, page, settle } from "./page.ts";
 
 /** What a thread's page asks of the list above it, where nothing is asked. */
 const update = async () => {};
@@ -97,15 +97,43 @@ function chooses(made: Page, legend: string, which: "all" | "only" | "", names: 
   }
 }
 
-/** Fills in the rows of the field `legend`, each by the names of its parts, in the place of those that are there. */
-function rowsOf(made: Page, legend: string, adds: string, filled: Record<string, string>[]): void {
+/** The part `label` of a row, which is one a person can see. */
+function partIn(row: Page, label: string): Page {
+  const part = row.tagged("input", "select", "textarea").find((one) => one.getAttribute("aria-label") === label);
+  assert.ok(part, label);
+  for (let one: Page | undefined = part; one && one !== row; one = one.parentElement) assert.equal(one.hidden, false, `${label} is not on the screen`);
+  return part;
+}
+const offeredIn = (row: Page, label: string) => partIn(row, label).tagged("option").map(({ textContent }) => textContent);
+/** Says one part of a row: of a few, by what one of them reads. */
+async function says(row: Page, label: string, value: string): Promise<void> {
+  const part = partIn(row, label);
+  const option = part.tagged("option").find(({ textContent }) => textContent === value);
+  if (part.tagName === "select") assert.ok(option, `${value} in ${label}: ${offeredIn(row, label).join(" | ")}`);
+  part.value = option?.getAttribute("value") ?? value;
+  part.dispatch("change");
+  await settle();
+}
+/** Fills in one field of a form, as its person does before the next. */
+async function sets(made: Page, label: string, value: string): Promise<void> {
+  const field = made.tagged("label").find((held) => held.tagged("span")[0]?.textContent === label)?.tagged("input", "select", "textarea")[0];
+  assert.ok(field, label);
+  field.value = value;
+  field.dispatch("change");
+  await settle();
+}
+/** What is said under a row, or beside a field, as it stands. */
+const wrongIn = (made: Page) => made.classed("row-trouble").map(({ textContent }) => textContent).join("");
+/** Fills in the rows of the field `legend`, each by the names of its parts and in their order, in the place of those that are there. */
+async function rowsOf(made: Page, legend: string, adds: string, filled: Record<string, string>[]): Promise<Page[]> {
   const field = made.tagged("fieldset").find((held) => held.tagged("legend")[0]?.textContent === legend) as Page;
   for (const remove of field.tagged("button").filter(({ textContent }) => textContent === "Remove")) remove.click();
   for (const values of filled) {
     field.button(adds).click();
-    const row = field.classed("filled-row").at(-1) as Page;
-    for (const [label, value] of Object.entries(values)) (row.tagged("input", "select", "textarea").find((part) => part.getAttribute("aria-label") === label) as Page).value = value;
+    await settle();
+    for (const [label, value] of Object.entries(values)) await says(field.classed("filled-row").at(-1) as Page, label, value);
   }
+  return field.classed("filled-row");
 }
 /** Presses a button that asks to be pressed again. */
 async function twice(on: Page, label: string): Promise<void> {
@@ -769,7 +797,7 @@ test("a decision says what was asked, what came of it and why, in words a person
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
-  const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } }, "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
+  const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }, { entry: ENTRY, name: "weather", kind: "api_key", state: "live", hosts: ["a.example"], placement: "authorization: Bearer {}", disclosable: true }], more: false } }, "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
   const made = await shown(view);
   await fill(made, "New schedule", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * 1-5", Reagent: "r:local.http", Function: "api#fetch", With: '{"url":"https://a.example"}' });
@@ -784,12 +812,11 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
 
   await fill(made, "New webhook", { Called: "Pushes", "Signed with": fixtureId("ent", 1), "Or a note in this thread of yours": THREAD, "Which says": "Look at it" });
   assert.deepEqual(kernel.asked("webhook.create"), [{ title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" }, starts: { thread: { thread: THREAD, note: "Look at it" } } }]);
-  const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   const adding = form(made, "Add this program");
   chooses(adding, "May reach", "only", ["a.example", "b.example"]);
-  rowsOf(adding, "Environment", "Add a variable", [{ Variable: "A", "Text or credential": "b=c" }, { Variable: "KEY", "What it is": "entry", "Text or credential": credential }, {}]);
+  await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "A", Text: "b=c" }, { Variable: "KEY", "What it is": "A credential", Credential: "weather, sent to a.example" }, {}]);
   await fill(made, "Add this program", { Called: "shell", Command: "bash", "Megabytes of a folder it keeps, or 0": "50" });
-  assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: credential } } }] }]);
+  assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], keys: [], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: ENTRY } } }] }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
 });
@@ -1167,16 +1194,312 @@ async function programming(is: () => Json = () => ({}), folder: Json = { scratch
   return { made: await shown(view), kernel, end: () => view.end?.() };
 }
 
-test("a program is given a provider's key by the provider's own address, or another's", async () => {
-  const { made, kernel, end } = await programming();
+/** What a person stored: a key for each of two providers, one for a gateway, and what is no key for any program. */
+const stored = (n: number, name: string, more: Json): Json => ({ entry: fixtureId("ent", n), name, kind: "api_key", state: "live", hosts: [], disclosable: false, placement: "authorization: Bearer {}", ...more });
+const VAULT = [
+  stored(1, "claude", { hosts: ["api.anthropic.com"], placement: "x-api-key: {}" }),
+  stored(2, "openai", { hosts: ["api.openai.com"] }),
+  stored(3, "gateway", { hosts: ["*.example"], kind: "oauth" }),
+  stored(4, "claude, sent wrong", { hosts: ["api.anthropic.com"] }),
+  stored(5, "old openai", { hosts: ["api.openai.com"], state: "revoked" }),
+  stored(6, "login", { kind: "registry", hosts: ["api.openai.com"] }),
+  stored(7, "weather", { hosts: ["api.weather.example"], disclosable: true }),
+  stored(8, "passwords", { kind: "bundle", disclosable: true, placement: undefined }),
+];
+const TO = { scheme: "https", port: 443, methods: ["GET", "HEAD", "POST"], paths: [] };
+/** What a home answers of them: their list, and of one all that is known of it, with where it goes as `to` has it. */
+const vault = (entries: Json[], to: Record<string, Json> = {}) => ({ entry }: Json) => {
+  const { hosts, ...one } = entries.find((held) => held.entry === entry) ?? {};
+  const { placement = one.placement, ...where } = to[one.name] ?? {};
+  return entry ? { entry: { entry: { ...one, placement, destination: { ...TO, hosts, ...where } } } } : { entries: { entries, more: false } };
+};
+/** A program for thinking that is being added, with `command`. */
+const thinks = async (made: Page, command: string): Promise<Page> => {
   const adding = form(made, "Add this program");
   chooses(adding, "May reach", "all");
-  rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: ENTRY }, { Provider: "openai", Credential: ENTRY, "Its address": "https://gateway.example/v1" }]);
-  await fill(made, "Add this program", { Called: "claude", "Used as": "brain", Command: "cyfr-claude-code claude", "Megabytes of a folder it keeps, or 0": "50" });
+  await sets(adding, "Used as", "brain");
+  await sets(adding, "Command", command);
+  return adding;
+};
+/** Sends a form, and says why it stays. */
+const sendsOf = async (made: Page, title: string): Promise<string> => {
+  await fill(made, title, {});
+  await turns();
+  // One that was sent is over, and may be there no more.
+  return (form(made, title) as Page | undefined)?.classed("trouble")[0]?.textContent ?? "";
+};
+
+test("a program's key is chosen of those that go to its provider, or to the address that is asked instead", async () => {
+  const { made, kernel, end } = await programming();
+  kernel.answers["vault.list"] = vault(VAULT);
+  const adding = await thinks(made, "cyfr-opencode opencode");
+  const [first, second] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "claude, sent to api.anthropic.com" }, { Provider: "openai", "Its address": "https://gateway.example/v1", Credential: "gateway, sent to *.example" }])) as [Page, Page];
+  assert.deepEqual(offeredIn(first, "Credential"), ["Choose one", "claude, sent to api.anthropic.com"]);
+  assert.deepEqual(offeredIn(second, "Credential"), ["Choose one", "gateway, sent to *.example"]);
+  await fill(made, "Add this program", { Called: "claude", "Megabytes of a folder it keeps, or 0": "50" });
   assert.deepEqual(kernel.asked("program.create")[0]?.keys, [
-    { provider: "anthropic", entry: ENTRY, url: "https://api.anthropic.com" },
-    { provider: "openai", entry: ENTRY, url: "https://gateway.example/v1" },
+    { provider: "anthropic", entry: fixtureId("ent", 1), url: "https://api.anthropic.com" },
+    { provider: "openai", entry: fixtureId("ent", 3), url: "https://gateway.example/v1" },
   ]);
+  assert.equal(made.textContent.includes("ent_"), false);
+  end();
+});
+
+test("a key is offered for the providers that the program's driver asks, and for none where it takes none", async () => {
+  const { made, kernel, end } = await programming();
+  kernel.answers["vault.list"] = vault(VAULT);
+  const adding = form(made, "Add this program");
+  const adds = () => [adding.button("Add a key").disabled, adding.textContent.match(/Only a program your Aqua thinks with[^.]*\.|A key is given to[^.]*\.|cyfr-antigravity takes no key\./)?.[0]];
+  // It is at its terminal until its person says otherwise.
+  assert.deepEqual(adds(), [true, "Only a program your Aqua thinks with is given a provider's key."]);
+  await thinks(made, "");
+  assert.deepEqual(adds(), [false, undefined]);
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "anthropic", Credential: "claude, sent to api.anthropic.com" }])) as [Page];
+  assert.deepEqual(offeredIn(row, "Provider"), ["anthropic", "openai", "xai"]);
+  await sets(adding, "Called", "codex");
+  // What was chosen is neither changed nor left out unsaid.
+  for (const [command, says] of [
+    ["cyfr-codex codex", "cyfr-codex asks openai with a key, and not anthropic. Choose another provider, or remove this key."],
+    ["/opt/cyfr/bin/cyfr-antigravity agy", "cyfr-antigravity takes no key. Sign in to it instead. Remove this key."],
+    ["bash", "A key is given to a program that begins with its driver, and bash is none of cyfr-claude-code, cyfr-codex, cyfr-opencode, cyfr-grok. Remove this key."],
+  ] as const) {
+    await sets(adding, "Command", command);
+    assert.deepEqual([wrongIn(row), await sendsOf(made, "Add this program"), partIn(row, "Provider").value], [says, says, "anthropic"]);
+  }
+  await sets(adding, "Command", "cyfr-codex codex");
+  await says(row, "Provider", "openai");
+  assert.deepEqual([offeredIn(row, "Provider"), offeredIn(row, "Credential"), partIn(row, "Credential").value], [["openai"], ["Choose one", "openai, sent to api.openai.com"], ""]);
+  assert.match(await sendsOf(made, "Add this program"), /^Which credential is the key for openai has to be chosen, or the key removed/);
+  assert.deepEqual(kernel.asked("program.create"), []);
+  end();
+});
+
+test("a key that is not sent as its provider is asked is said to be, as it is chosen and before anything is sent", async () => {
+  for (const [to, url, why] of [
+    [{ methods: ["GET"] }, "", /^openai goes with GET, and this is asked with POST\. Choose another/],
+    [{ port: 8443 }, "", /^openai goes to https at port 8443, and this address is https at port 443\./],
+    [{}, "https://api.openai.com:8443/v1", /^openai goes to https at port 443, and this address is https at port 8443\./],
+    [{ scheme: "http" }, "", /^openai goes to http at port 443/],
+    [{ placement: "x-api-key: {}" }, "", /^openai is sent as x-api-key: \{\}, and this is read as authorization: Bearer \{\}\./],
+    // Which paths it goes to is asked of each request.
+    [{ paths: ["/other"] }, "", undefined],
+  ] as [Json, string, RegExp | undefined][]) {
+    const { made, kernel, end } = await programming();
+    kernel.answers["vault.list"] = vault(VAULT, { openai: to });
+    const adding = await thinks(made, "cyfr-codex codex");
+    await sets(adding, "Called", "codex");
+    const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ "Its address": url, Credential: "openai, sent to api.openai.com" }])) as [Page];
+    await turns();
+    const said = [wrongIn(row), await sendsOf(made, "Add this program")];
+    if (why) {
+      for (const says of said) assert.match(says, why);
+      assert.deepEqual(kernel.asked("program.create"), []);
+    } else assert.deepEqual([said, kernel.asked("program.create").length], [["", ""], 1]);
+    end();
+  }
+});
+
+/** The drivers Locus ships, each with the providers it asks with a key. */
+const DRIVERS = JSON.parse(readFileSync(new URL("../../../../apps/locus/keeper/internal/drivers/drivers.json", import.meta.url), "utf8")).drivers as { driver: string; keys: { providers: string[] } }[];
+test("the providers a key is offered for are those of the drivers Locus ships", () => {
+  assert.deepEqual(ASKS, Object.fromEntries(DRIVERS.map(({ driver, keys }) => [driver, keys.providers])));
+});
+
+test("where no credential fits, what is missing is said, and one that is stored then is there to be chosen", async () => {
+  const { made, kernel, end } = await programming();
+  const adding = await thinks(made, "cyfr-opencode opencode");
+  const [variable] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "KEY", "What it is": "A credential" }])) as [Page];
+  const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "xai" }])) as [Page];
+  assert.match(key.textContent, /You have no credential that is sent to api\.x\.ai as authorization: Bearer \{\}\. You sign for a new one, and what you filled in here is gone afterwards\./);
+  assert.match(variable.textContent, /You have no credential that code may see\./);
+  // Another address is another place it has to go to.
+  await says(key, "Its address", "https://grok.example/v1");
+  assert.match(key.textContent, /sent to grok\.example as/);
+  // Whoever gives it up has nothing read again as they come back.
+  const reads = () => kernel.asked("vault.list").length;
+  const before = reads();
+  kernel.comes = { state: "closed" };
+  for (let time = 0; time < 3; time++) key.button("Add a credential").click();
+  await turns();
+  happens("focus");
+  await turns();
+  assert.equal(reads(), before);
+  // It is signed for after the form that asks for it is over, and is there once its person is back.
+  kernel.comes = { state: "signing" };
+  for (let time = 0; time < 2; time++) key.button("Add a credential").click();
+  await turns();
+  assert.deepEqual(offeredIn(key, "Credential"), ["None fits"]);
+  kernel.answers["vault.list"] = vault(VAULT);
+  happens("focus");
+  await turns();
+  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "gateway, sent to *.example"]);
+  assert.deepEqual(offeredIn(variable, "Credential"), ["Choose one", "weather, sent to api.weather.example", "passwords"]);
+  for (const row of [key, variable]) assert.throws(() => row.button("Add a credential"));
+  // It is read once for all of them, and no more once it is there.
+  assert.equal(reads(), before + 1);
+  happens("focus");
+  await turns();
+  assert.equal(reads(), before + 1);
+  end();
+});
+
+test("a credential that was replaced under a form that stands is looked into as it is by now", async () => {
+  const [name, GETS, BY_GET] = ["openai, sent to api.openai.com", { openai: { methods: ["GET"] } }, /^openai goes with GET, and this is asked with POST\./];
+  for (const isChosenAnew of [true, false]) {
+    const { made, kernel, end } = await programming();
+    kernel.answers["vault.list"] = vault(VAULT, GETS);
+    const adding = await thinks(made, "cyfr-codex codex");
+    await sets(adding, "Called", "codex");
+    const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: name }])) as [Page];
+    await turns();
+    const again = async () => {
+      if (!isChosenAnew) return;
+      await says(row, "Credential", "Choose one");
+      await says(row, "Credential", name);
+      await turns();
+    };
+    assert.match(wrongIn(row), BY_GET);
+    // Good by now, it is not held to what it was.
+    kernel.answers["vault.list"] = vault(VAULT);
+    await again();
+    assert.equal(wrongIn(row) === "", isChosenAnew);
+    // And one that is good no more is let through by nothing it was.
+    kernel.answers["vault.list"] = vault(VAULT, GETS);
+    await again();
+    assert.match(await sendsOf(made, "Add this program"), BY_GET);
+    assert.match(wrongIn(row), BY_GET);
+    assert.deepEqual(kernel.asked("program.create"), []);
+    kernel.answers["vault.list"] = vault(VAULT);
+    assert.equal(await sendsOf(made, "Add this program"), "");
+    assert.equal(kernel.asked("program.create").length, 1);
+    end();
+  }
+});
+
+test("what is said under a key is of the credential as it is once the form is sent", async () => {
+  const { made, kernel, end } = await programming();
+  kernel.answers["vault.list"] = vault(VAULT);
+  const adding = await thinks(made, "cyfr-codex codex");
+  await sets(adding, "Called", "codex");
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "openai, sent to api.openai.com" }])) as [Page];
+  await turns();
+  assert.equal(wrongIn(row), "");
+  kernel.answers["vault.list"] = vault(VAULT, { openai: { methods: ["GET"] } });
+  const says = await sendsOf(made, "Add this program");
+  assert.match(says, /^openai goes with GET/);
+  assert.deepEqual([wrongIn(row), kernel.asked("program.create")], [says, []]);
+  end();
+});
+
+test("one that could not be looked into is said to be, and is its home's to judge", async () => {
+  const { made, kernel, end } = await programming();
+  const all = vault(VAULT);
+  kernel.answers["vault.list"] = (args: Json) => (args.entry ? refusal("busy", "Not now.", "unavailable") : all(args));
+  const adding = await thinks(made, "cyfr-codex codex");
+  await sets(adding, "Called", "codex");
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "openai, sent to api.openai.com" }])) as [Page];
+  await turns();
+  assert.match(row.textContent, /could not be read, so your CYFR says it once this is sent\./);
+  await sendsOf(made, "Add this program");
+  assert.equal(kernel.asked("program.create").length, 1);
+  end();
+});
+
+test("nobody is sent to store a key that the program's driver does not take", async () => {
+  const { made, end } = await programming();
+  const adding = await thinks(made, "cyfr-claude-code claude");
+  const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ "Its address": "https://gateway.example" }])) as [Page];
+  assert.ok(key.button("Add a credential"));
+  await sets(adding, "Command", "cyfr-codex codex");
+  assert.match(wrongIn(key), /Choose another provider, or remove this key\./);
+  assert.throws(() => key.button("Add a credential"));
+  // Nor for one that takes none, from a row that nothing was filled in yet either.
+  for (const [use, command] of [["brain", "cyfr-antigravity agy"], ["brain", "bash"], ["terminal", "cyfr-codex codex"]] as const) {
+    await thinks(made, "cyfr-codex codex");
+    const [blank] = (await rowsOf(adding, KEYS, "Add a key", [{}])) as [Page];
+    assert.ok(blank.button("Add a credential"));
+    await sets(adding, "Used as", use);
+    await sets(adding, "Command", command);
+    assert.throws(() => blank.button("Add a credential"), `${use} ${command}`);
+    assert.doesNotMatch(blank.textContent, /undefined|You have no credential/);
+  }
+  end();
+});
+
+test("a page that was left reads no credential any more", async () => {
+  const { made, kernel, end } = await programming();
+  const adding = await thinks(made, "cyfr-opencode opencode");
+  const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ Provider: "xai" }])) as [Page];
+  kernel.comes = { state: "signing" };
+  key.button("Add a credential").click();
+  await turns();
+  const before = kernel.asked("vault.list").length;
+  end();
+  happens("focus");
+  await turns();
+  assert.equal(kernel.asked("vault.list").length, before);
+});
+
+test("a variable is a text or a credential that code may see, and a bundle's says which of it", async () => {
+  const { made, kernel, end } = await programming();
+  kernel.answers["vault.list"] = vault([...VAULT, stored(10, "logins", { kind: "bundle", disclosable: true, placement: undefined })]);
+  const adding = form(made, "Add this program");
+  chooses(adding, "May reach", "all");
+  await sets(adding, "Called", "shell");
+  await sets(adding, "Command", "bash");
+  const [row] = (await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TOKEN", Text: "typed first", "What it is": "A credential" }])) as [Page];
+  // A credential that nobody chose is asked for, and no text is sent in its place.
+  assert.match(await sendsOf(made, "Add this program"), /^Which credential TOKEN is has to be chosen/);
+  await says(row, "Credential", "passwords");
+  assert.match(await sendsOf(made, "Add this program"), /^TOKEN is one of the secrets of a bundle\. Say which\./);
+  // What was typed of one bundle is of that one alone.
+  await says(row, "Which of a bundle's", "db");
+  await says(row, "Credential", "logins");
+  assert.equal(partIn(row, "Which of a bundle's").value, "");
+  await says(row, "Which of a bundle's", "mail");
+  await says(row, "Credential", "weather, sent to api.weather.example");
+  assert.throws(() => partIn(row, "Which of a bundle's"));
+  assert.deepEqual(kernel.asked("program.create"), []);
+  await sendsOf(made, "Add this program");
+  assert.deepEqual(kernel.asked("program.create").at(-1)?.environment, [{ name: "TOKEN", is: { credential: { entry: fixtureId("ent", 7) } } }]);
+  end();
+});
+
+test("a credential that a program was given stays as its form is opened, also where it cannot be used any more", async () => {
+  const is = {
+    command: "cyfr-codex codex",
+    environment: [{ name: "OLD", is: { credential: { entry: fixtureId("ent", 5) } } }],
+    keys: [{ provider: "openai", entry: fixtureId("ent", 5), url: "https://api.openai.com/v1" }, { provider: "anthropic", entry: fixtureId("ent", 9), url: "https://api.anthropic.com" }],
+    folder: { scratch: {} },
+  };
+  const { made, kernel, end } = await programming(() => is);
+  // Nor is it lost where the list could not be read, which is read once more by the next form. What was not touched is not looked into.
+  for (const answer of [refusal("busy", "Not now.", "unavailable"), vault(VAULT)]) {
+    kernel.answers["vault.list"] = answer;
+    made.button("Change").click();
+    await turns();
+    await fill(made, "Change shell", { Command: "cyfr-codex codex" });
+    assert.deepEqual(kernel.asked("program.update").at(-1), { program: "shell", seen: 7, ...is });
+  }
+  made.button("Change").click();
+  await turns();
+  const [variable, key, gone] = form(made, "Change shell").classed("filled-row") as [Page, Page, Page];
+  assert.ok(offeredIn(variable, "Credential").includes("old openai, which cannot be used here"));
+  assert.deepEqual(offeredIn(key, "Credential"), ["Choose one", "openai, sent to api.openai.com", "old openai, which cannot be used here"]);
+  assert.ok(offeredIn(gone, "Credential").includes("Not in this list any more"));
+  assert.deepEqual(kernel.asked("vault.list").filter(({ entry }) => entry), []);
+  // Once it is to go elsewhere, another is asked for: a key is never left out unsaid.
+  await says(key, "Its address", "https://gateway.example/v1");
+  assert.equal(partIn(key, "Credential").value, "");
+  assert.match(await sendsOf(made, "Change shell"), /^Which credential is the key for openai has to be chosen, or the key removed/);
+  await says(key, "Credential", "gateway, sent to *.example");
+  // So does a command whose driver asks another provider.
+  await sets(form(made, "Change shell"), "Command", "cyfr-claude-code claude");
+  assert.match(await sendsOf(made, "Change shell"), /^cyfr-claude-code asks anthropic with a key, and not openai\./);
+  const sent = kernel.asked("program.update").length;
+  key.button("Remove").click();
+  await sendsOf(made, "Change shell");
+  assert.deepEqual(kernel.asked("program.update").slice(sent).map(({ keys }) => keys), [[is.keys[1]]]);
   end();
 });
 
@@ -1232,16 +1555,17 @@ test("a program is changed from how it is, and what was read of it goes back to 
   end();
 });
 
-test("the id of a credential, and an address, are read without what was pasted around them", async () => {
+test("a provider's address is read without what was pasted around it, and a text to the letter", async () => {
   const { made, kernel, end } = await programming();
-  const adding = form(made, "Add this program");
-  chooses(adding, "May reach", "all");
-  rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TOKEN", "What it is": "entry", "Text or credential": ` ${ENTRY}\n` }, { Variable: "TZ", "Text or credential": " UTC " }]);
-  rowsOf(adding, KEYS, "Add a key", [{ Provider: "openai", Credential: ` ${ENTRY} `, "Its address": " https://gateway.example/v1 " }, { Provider: "xai", Credential: ENTRY, "Its address": " " }]);
-  await fill(made, "Add this program", { Called: "claude", Command: "bash" });
+  kernel.answers["vault.list"] = vault(VAULT);
+  const adding = await thinks(made, "cyfr-codex codex");
+  await rowsOf(adding, "Environment", "Add a variable", [{ Variable: "TZ", Text: " UTC " }]);
+  await rowsOf(adding, KEYS, "Add a key", [{ Provider: "openai", "Its address": " https://gateway.example/v1 ", Credential: "gateway, sent to *.example" }, { Provider: "openai", "Its address": " ", Credential: "openai, sent to api.openai.com" }]);
+  await fill(made, "Add this program", { Called: "codex" });
+  await turns();
   const [asked] = kernel.asked("program.create") as Json[];
-  assert.deepEqual(asked?.environment, [{ name: "TOKEN", is: { credential: { entry: ENTRY } } }, { name: "TZ", is: { text: " UTC " } }]);
-  assert.deepEqual(asked?.keys, [{ provider: "openai", entry: ENTRY, url: "https://gateway.example/v1" }, { provider: "xai", entry: ENTRY, url: "https://api.x.ai/v1" }]);
+  assert.deepEqual(asked?.environment, [{ name: "TZ", is: { text: " UTC " } }]);
+  assert.deepEqual(asked?.keys.map(({ url }: Json) => url), ["https://gateway.example/v1", "https://api.openai.com/v1"]);
   end();
 });
 
@@ -2563,6 +2887,28 @@ test("the words of a message's time are made once, however much comes after it",
   assert.deepEqual([time.mock.callCount(), whole.mock.callCount()], [101, 101]);
   const shows = (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-at") ?? "");
   assert.deepEqual([shows[0], shows.slice(1).some((words) => words.includes("2026"))], [when(at + 60_000), false]);
+});
+
+test("what came of a turn is signed by whoever answered that, as it is said and as the thread is read anew with the last change of each turn alone", async () => {
+  const says = (id: string, seq: number) => [{ message: { id, body: id, at: 1, author: { aqua: ME } } }, seq] as const;
+  const card = (seq: number) => [{ card: { id: fixtureId("tcd", seq), card_kind: "task", title: `C${seq}`, at: 1, author: { aqua: ME } } }, seq] as const;
+  const turn = (id: string, state: string, seq: number, member?: string) => [{ turn: { id, state, ...(member ? { member } : {}) } }, seq] as const;
+  // Scout answers, is retired, their person's Aqua answers, and scout is back and still at work.
+  const live = [turn("t1", "working", 1, "scout"), card(2), says("m1", 3), turn("t1", "answered", 4, "scout"), turn("t2", "working", 5), card(6), says("m2", 7), turn("t2", "answered", 8), turn("t3", "working", 9, "scout"), card(10), says("m3", 11)];
+  const held = live.filter(([, seq]) => seq !== 1 && seq !== 5);
+  const signed = ["scout", "scout", "Your Aqua", "Your Aqua", "scout", "scout"];
+  for (const [how, events, retired] of [["live", live, false], ["read anew", held, false], ["read anew as scout is retired again", [...held, turn("t3", "answered", 12, "scout")], true]] as const) {
+    const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+    const listed = { id: THREAD, kind: "crew" as const, member: "scout", title: "Finds", archived: false, at: 1, ...(retired ? { retired } : {}) };
+    const made = await shown(threadView(on, { listed, known() {}, changed() {}, update }, THREAD));
+    const by = () => (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-by") ?? (line as Page).classed("by")[0]?.textContent);
+    for (const [event, seq] of events) {
+      kernel.says(THREAD, event, seq);
+      // Whose a thing is that comes before its turn is heard of is said to be nobody's until then, and never another's.
+      by().forEach((who, nth) => assert.ok(who === signed[nth] || (who === "" && how !== "live"), `${how} ${seq}: ${who}`));
+    }
+    assert.deepEqual(by(), signed, how);
+  }
 });
 
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
@@ -3997,7 +4343,9 @@ function writes(entry: string, held: Json = {}) {
       else files.set(path, content.text);
       return { written: { revision: (state.revision = ++state.last) } };
     },
-    "entry.inspect": ({ file, log }: Json) => {
+    "entry.search": ({ after }: Json) => ({ entries: after ? { entries: [{ entry: "r:local.http", origin: "seed", active: "2.0.4" }, { entry, origin: "built" }], more: false } : { entries: [{ entry: "r:local.begun" }], more: true } }),
+    "entry.inspect": ({ entry: asked, file, log }: Json) => {
+      if (asked === "r:local.http") return { entry: { entry: asked, active: "2.0.4", versions: ["2.1.0", "2.0.4"].map((version) => ({ version, digest: fixtureDigest(1), origin: "seed", stored_at: 1 })) } };
       if (log) return { log: { build: log, text: state.logs[log] } };
       if (!isThere()) return refusal("entry_not_found", "There is no such entry here.", "not_found");
       if (file) return files.has(file) ? { file: { path: file, revision: state.revision, content: { text: files.get(file) } } } : refusal("file_not_found", "The source has no such file.", "not_found");
@@ -4009,6 +4357,12 @@ function writes(entry: string, held: Json = {}) {
     "build.validate": () => ({ valid: { entry: `${entry}:0.1.0`, toolchain: "rust" } }),
   };
   return { files, state, answers };
+}
+/** Has a build of the entry on the page have a reagent built in, chosen of those there are and by its version. */
+async function buildsIn(made: Page): Promise<void> {
+  const [row] = (await rowsOf(form(made, "Build this"), "Built in", "Add a reagent", [{ Reagent: "r:local.http" }])) as [Page];
+  assert.deepEqual([offeredIn(row, "Reagent"), offeredIn(row, "Version")], [["Choose one", "r:local.http", "r:local.mine"], ["Choose one", "2.1.0", "2.0.4, in use"]]);
+  await says(row, "Version", "2.0.4, in use");
 }
 const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.1.0/skills/builder/${path}`, import.meta.url), "utf8");
 const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
@@ -4115,7 +4469,8 @@ test("a source is built as the version its manifest names, and the page says how
   made.button("Check this source").click();
   await turns();
   assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /built as r:local\.mine:0\.1\.0/);
-  await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+  await buildsIn(made);
+  await fill(made, "Build this", {});
   assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);
 
   rowOf(made, "src/lib.rs").button("Edit").click();
@@ -4165,7 +4520,8 @@ test("a build is of what is saved: what is not is said, and is saved and built a
   await turns();
   assert.deepEqual([home.files.get("c.txt"), areaOf(made).value], ["c", "what I wrote"]);
 
-  await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+  await buildsIn(made);
+  await fill(made, "Build this", {});
   await turns();
   form(made, "Build this").button("Save and build").click();
   await turns();
@@ -4189,6 +4545,18 @@ test("a build is of what is saved: what is not is said, and is saved and built a
   view.end?.();
 });
 
+test("a reagent may have an earlier version of itself built in", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built", versions: [{ version: "0.1.0", digest: fixtureDigest(1), origin: "built", stored_at: 1 }] });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on, kernel } = await ground(home.answers);
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  await rowsOf(form(made, "Build this"), "Built in", "Add a reagent", [{ Reagent: "r:local.mine", Version: "0.1.0" }]);
+  await fill(made, "Build this", {});
+  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.mine:0.1.0"] }]);
+  view.end?.();
+});
+
 test("what was saved and could not be built is said to be saved, with what to do about the build", async () => {
   const home = writes("r:local.mine", { revision: 3, origin: "built", versions: [{ version: "0.1.0", digest: `sha256:${"a".repeat(64)}`, origin: "built", stored_at: 1 }] });
   home.files.set("src/lib.rs", "a").set("b.txt", "b").set("cyfr-manifest.json", "0.1.0");
@@ -4201,7 +4569,8 @@ test("what was saved and could not be built is said to be saved, with what to do
     rowOf(made, path).button("Edit").click();
     await turns();
     areaOf(made).value = text;
-    await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+    await buildsIn(made);
+    await fill(made, "Build this", {});
     await turns();
     form(made, "Build this").button("Save and build").click();
     await turns(16);
@@ -4534,17 +4903,15 @@ test("no entry offers to be published", async () => {
 const REGISTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
 const OLD_REGISTRY_CREDENTIAL = fixtureId("ent", 2);
 /** What a home answers of registries, whatever each change of them asks for. */
-const chosen = (registries: Json[], namespaces: Json[], defaults: string[], theirs: Json[] = []) => {
+const KEPT = { entry: REGISTRY, name: "Work registry", kind: "registry", state: "live", hosts: ["registry.example", "more.example"], placement: "authorization: Bearer {}" };
+const OLD_KEPT = { ...KEPT, entry: OLD_REGISTRY_CREDENTIAL, name: "Old", state: "suspended", hosts: ["old.example"] };
+const chosen = (registries: Json[], namespaces: Json[], defaults: string[], theirs: Json[] = [], more: Json[] = [], to: Record<string, Json> = {}) => {
   const everyones = { revision: 3, registries: defaults, namespaces: theirs };
   const standing = { registries: { revision: 7, registries, namespaces, defaults: everyones } };
   return {
     ...Object.fromEntries(["inspect", "set", "add"].map((name) => [`registry.${name}`, standing])),
     ...Object.fromEntries(["defaults", "offer"].map((name) => [`registry.${name}`, { defaults: everyones }])),
-    "vault.list": ({ after }: Json) => ({
-      entries: after
-        ? { entries: [{ entry: REGISTRY, name: "Work registry", kind: "registry", state: "live", hosts: [] }], more: false }
-        : { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", state: "live", hosts: [] }, { entry: OLD_REGISTRY_CREDENTIAL, name: "Old", kind: "registry", state: "suspended", hosts: [] }], more: true },
-    }),
+    "vault.list": ({ after, entry }: Json) => (entry ? vault([KEPT, ...more], to)({ entry }) : { entries: after ? { entries: [KEPT, ...more], more: false } : { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", kind: "api_key", state: "live", hosts: [] }, OLD_KEPT], more: true } }),
   };
 };
 
@@ -4571,16 +4938,23 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   const made = await shown(settings(on, "registries"));
   assert.ok(made.textContent.includes("Uses Work registry") && made.textContent.includes("Its credential can no longer be used"));
   assert.equal(made.textContent.includes("ent_"), false);
-  const choice = form(made, "Use a registry").tagged("select")[0] as Page;
-  assert.deepEqual(choice.tagged("option").map(({ textContent }) => textContent), ["None: what is public needs none", "Work registry"]);
+  const using = form(made, "Use a registry");
+  const NOBODYS = "None: what is public needs none";
+  assert.deepEqual(offeredIn(using, "Credential"), ["Choose one", NOBODYS, "Work registry, sent to registry.example, more.example"]);
+  // One that cannot be used any more is there by its name, and stays until another is chosen.
+  const [, old] = made.tagged("details").filter((one) => one.tagged("summary")[0]?.textContent === "Choose its credential") as [Page, Page];
+  assert.deepEqual([offeredIn(old, "Credential"), partIn(old, "Credential").value], [["Choose one", NOBODYS, "Old, which cannot be used here"], OLD_REGISTRY_CREDENTIAL]);
 
   // Another address is added by itself, which its person signs for.
-  await fill(made, "Use a registry", { Address: "https://more.example", Credential: REGISTRY });
+  await sets(using, "Address", "https://more.example");
+  await says(using, "Credential", "Work registry, sent to registry.example, more.example");
+  await sendsOf(made, "Use a registry");
   assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://more.example", entry: REGISTRY }]);
   // Anything else is what was read with one thing changed, at the revision it was read at.
   const whole = { seen: 7, registries: [USED, OLD], namespaces: [PLACED] };
   const last = () => kernel.asked("registry.set").at(-1);
-  await fill(made, "Choose its credential", { Credential: "" });
+  await says(form(made, "Choose its credential"), "Credential", NOBODYS);
+  await sendsOf(made, "Choose its credential");
   assert.deepEqual(last(), { ...whole, registries: [{ address: AT }, OLD] });
   await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: HOMES });
   assert.deepEqual(last(), { ...whole, namespaces: [PLACED, { namespace: "bob", registry: HOMES }] });
@@ -4589,6 +4963,46 @@ test("a registry is used with a credential chosen by its name, and nobody types 
   await settle();
   assert.deepEqual(last(), { ...whole, registries: [OLD, USED] });
   assert.equal(kernel.asked("registry.add").length, 1);
+});
+
+test("a registry's credential is one that its address reads, and one that was chosen for another address is chosen no more", async () => {
+  const NEAR = { ...KEPT, entry: fixtureId("ent", 7), name: "Near", hosts: ["near.example"] };
+  const adds = async (to: Json = {}) => {
+    const { ground: on, kernel } = await ground(chosen([], [], [], [], [NEAR], { "Work registry": to }));
+    const made = await shown(settings(on, "registries"));
+    const using = form(made, "Use a registry");
+    await sets(using, "Address", "https://registry.example");
+    await says(using, "Credential", "Work registry, sent to registry.example, more.example");
+    await turns();
+    return { made, kernel, using };
+  };
+  for (const [to, why] of [
+    [{ methods: ["GET", "POST"] }, /^Work registry goes with GET, POST, and this is asked with GET and HEAD\./],
+    [{ paths: ["/different"] }, /^Work registry goes to \/different alone, and this is asked under \/v2\/\./],
+    [{ port: 5000 }, /^Work registry goes to https at port 5000/],
+    [{ paths: ["/v2"] }, undefined],
+    [{ paths: ["/v2/alice"] }, undefined],
+    [{ paths: ["/"] }, undefined],
+  ] as [Json, RegExp | undefined][]) {
+    const { made, kernel, using } = await adds(to);
+    const said = [wrongIn(using), await sendsOf(made, "Use a registry")];
+    if (why) for (const says of said) assert.match(says, why);
+    else assert.deepEqual(said, ["", ""]);
+    assert.equal(kernel.asked("registry.add").length, why ? 0 : 1, JSON.stringify(to));
+  }
+
+  const { ground: bare } = await ground({ ...chosen([], [], []), "vault.list": { entries: { entries: [], more: false } } });
+  assert.match(form(await shown(settings(bare, "registries")), "Use a registry").textContent, /You keep none for a registry\. Add one under/);
+  const { made, kernel, using } = await adds();
+  await sets(using, "Address", "https://near.example");
+  assert.deepEqual([offeredIn(using, "Credential"), partIn(using, "Credential").value], [["Choose one", "None: what is public needs none", "Near, sent to near.example"], ""]);
+  assert.match(await sendsOf(made, "Use a registry"), /^What was chosen does not go to this address\. Choose another credential, or none\./);
+  assert.deepEqual(kernel.asked("registry.add"), []);
+  await sets(using, "Address", "https://far.example");
+  assert.match(using.textContent, /You keep none that goes to far\.example\. Add one under Settings, Credentials\./);
+  await says(using, "Credential", "None: what is public needs none");
+  await sendsOf(made, "Use a registry");
+  assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://far.example" }]);
 });
 
 test("a registry goes with what comes from it said first, and each of that is placed or let go in the same step", async () => {

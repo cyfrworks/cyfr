@@ -609,6 +609,34 @@ func TestASilentClientIsLetGo(t *testing.T) {
 	}
 }
 
+// newPlace is the place in p that is not in seen yet, which it is then.
+func newPlace(t *testing.T, p *places, seen map[*held]bool) *held {
+	t.Helper()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for h := range p.held {
+		if !seen[h] {
+			seen[h] = true
+			return h
+		}
+	}
+	t.Fatal("no place is taken anew")
+	return nil
+}
+
+// rests waits until what went through the connection of h is noted. That is done
+// after the bytes came out, so whoever read them may be ahead of the note, and
+// use another connection before it is made.
+func rests(h *held) {
+	last := h.passed.Load()
+	for still := 0; still < 50; still++ {
+		time.Sleep(2 * time.Millisecond) // sleep-ok: the note has no other sign than that it stands
+		if now := h.passed.Load(); now != last {
+			last, still = now, 0
+		}
+	}
+}
+
 // With every place taken, another home's next connection is served, and the
 // one it takes the place of is broken off: that which passed nothing longest.
 func TestAFullGuardServesWhoeverHoldsLess(t *testing.T) {
@@ -620,15 +648,19 @@ func TestAFullGuardServesWhoeverHoldsLess(t *testing.T) {
 	}
 	one, other := of("a/one"), of("b/one")
 	var open []*tls.Conn
+	var places []*held
+	seen := map[*held]bool{}
 	for i := range 3 {
 		c, err := one.ask(t, server, "allowed.test", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
 		mustEcho(t, c, fmt.Sprint("connection ", i))
-		open = append(open, c)
+		open, places = append(open, c), append(places, newPlace(t, server.guarded, seen))
+		rests(places[i])
 	}
 	mustEcho(t, open[0], "still at work")
+	rests(places[0])
 	c, err := other.ask(t, server, "allowed.test", nil)
 	if err != nil {
 		t.Fatalf("another home's connection: %v", err)
@@ -653,15 +685,18 @@ func TestTheIdlestIsWhatNothingWentThroughLongest(t *testing.T) {
 	server.whose = "b/one"
 	other := spliceTo(t, server, hosts)
 	var open []*tls.Conn
+	var places []*held
+	seen := map[*held]bool{}
 	for range 3 {
 		c, err := one.ask(t, server, "allowed.test", nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		open = append(open, c)
+		open, places = append(open, c), append(places, newPlace(t, server.guarded, seen))
 	}
-	for _, c := range open {
+	for i, c := range open {
 		mustEcho(t, c, "in turn")
+		rests(places[i])
 	}
 	// The first is the idlest, and ends its side with nothing more to say.
 	if err := open[0].NetConn().(*net.TCPConn).CloseWrite(); err != nil {

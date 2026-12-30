@@ -55,8 +55,13 @@ const (
 
 // newAsks is the room there is for all of a service's homes.
 func newAsks() *asks {
-	bound, share := int64(*locusroles.Runtime.Memory.Bodies), int64(*locusroles.Runtime.Memory.BodiesShare)
-	return &asks{count: count.Shared(bound, share), bound: bound, share: share, still: standsStill, held: map[*request]bool{}}
+	return roomOf(int64(*locusroles.Runtime.Memory.Bodies), int64(*locusroles.Runtime.Memory.BodiesShare), standsStill)
+}
+
+// roomOf is a room of bound for all homes and share for each, where what stood still for so
+// long gives way.
+func roomOf(bound, share int64, still time.Duration) *asks {
+	return &asks{count: count.Shared(bound, share), bound: bound, share: share, still: still, held: map[*request]bool{}}
 }
 
 // longest is the longest frame there is room for: its text, and its body out of it.

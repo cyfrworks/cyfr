@@ -119,3 +119,32 @@ func TestAnOrderGoesBetweenTwoPiecesOfALongAnswer(t *testing.T) {
 		t.Fatalf("the answer was written %v, the same %v, cut %v", err, bytes.Equal(got, answer), sp.Cut())
 	}
 }
+
+// The writer of a piece hears that the runner took it though the owner still owes its word
+// for a line that came before: an owner may take a line only once it has written.
+func TestThatAPieceWasTakenIsHeardWhileTheOwnerOwesItsWord(t *testing.T) {
+	sp, control, answers := relayedSpawn(t)
+	if _, err := control.Write([]byte("a line\n")); err != nil {
+		t.Fatal(err)
+	}
+	if e := next(t, sp); e.Kind != EventData || string(e.Data) != "a line\n" {
+		t.Fatalf("heard %+v", e)
+	}
+	go func() { _, _ = io.Copy(io.Discard, answers) }()
+	ctx, ends := context.WithTimeout(context.Background(), 2*time.Second)
+	defer ends()
+	if err := sp.Write(ctx, frame.StreamRelay, []byte("a piece")); err != nil {
+		t.Fatalf("a piece the runner took was answered %v", err)
+	}
+	if _, err := control.Write([]byte("its next\n")); err != nil {
+		t.Fatal(err)
+	}
+	if e, silent := quiet(sp, 300*time.Millisecond); !silent {
+		t.Fatalf("before the owner's word it heard %+v", e)
+	}
+	sp.Taken()
+	if e := next(t, sp); e.Kind != EventData || string(e.Data) != "its next\n" {
+		t.Fatalf("heard %+v", e)
+	}
+	sp.Taken()
+}

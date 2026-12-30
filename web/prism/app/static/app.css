@@ -682,6 +682,7 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 }
 .said > li[data-by]::before { content: attr(data-by); }
 .said > li[data-by][data-at]::before { content: attr(data-by) " · " attr(data-at); }
+.said > li[data-by=""][data-at]::before { content: attr(data-at); }
 .by[data-at]::after { content: " · " attr(data-at); font-weight: var(--weight-normal); }
 .said > li > .icon { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .said :is(p, ul, ol) { margin: 0 0 var(--space-2); }
@@ -736,12 +737,6 @@ figure { margin: var(--space-2) 0 0; }
 .composer:focus-within { outline: 2px solid var(--accent); }
 .composer textarea { width: 100%; padding-block: var(--space-1); resize: none; border: 0; padding-inline: var(--space-2); }
 .composer textarea:focus-visible { outline: 0; }
-.beside { display: flex; flex-direction: column; max-block-size: 45vh; margin: var(--space-2) var(--space-3) 0; border: 1px solid var(--accent); border-radius: var(--radius-lg); background: var(--accent-soft); }
-.beside-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-1) var(--space-3); padding: var(--space-2) var(--space-3) 0; font-size: 13px; }
-.beside p { margin: 0; }
-.beside .said { min-block-size: 0; padding: var(--space-2) var(--space-3); }
-.beside > p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); padding: 0 var(--space-3) var(--space-2); font-size: 13px; }
-.beside > p:empty { display: none; }
 .unsent { display: grid; gap: var(--space-2); max-block-size: 40vh; overflow: auto; padding: var(--space-2); border-block-end: 1px solid var(--border-default); font-size: 13px; }
 .unsent > * { display: grid; gap: var(--space-1); }
 .unsent p { margin: 0; overflow-wrap: anywhere; }
@@ -867,7 +862,10 @@ summary::-webkit-details-marker { display: none; }
 select + .filled { margin-block-start: var(--space-2); }
 .filled-rows { width: 100%; }
 .filled-row { display: flex; flex-wrap: wrap; gap: var(--space-2); width: 100%; }
-.filled-row :is(input, textarea) { flex: 1 1 8rem; min-width: 0; }
+.filled-row :is(input, textarea), .filled-row > .picker { flex: 1 1 8rem; min-width: 0; }
+.filled-row > p { flex-basis: 100%; margin: 0; }
+.row-trouble { margin: 0; color: var(--status-bad); }
+.row-trouble:empty { display: none; }
 .filling small { font-size: 12px; font-weight: var(--weight-normal); }
 .picker { display: grid; gap: var(--space-1); }
 .picker select[size] { padding: var(--space-1); }
