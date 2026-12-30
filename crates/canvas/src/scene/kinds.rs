@@ -370,14 +370,29 @@ pub(crate) fn let_go(what: &str, value: &Json) -> Option<Json> {
 
 /// The assets the property `what` names.
 pub(crate) fn assets<'a>(what: &str, value: &'a Json) -> Vec<&'a str> {
-    let texture = |material: Option<&'a Json>| material?.get("texture")?.as_str();
-    let named = match list_of(what) {
+    let named = match what {
         "asset" => value.as_str(),
-        "material" => texture(Some(value)),
-        "blocks" | "parts" => texture(value.get("material")),
-        _ => None,
+        _ => pictured(what, value).map(|(asset, _)| asset),
     };
     named.into_iter().collect()
+}
+
+/// The picture that the material in the property `what` is drawn with, and
+/// whether it is read blocky: as the material says, and else as a block's is
+/// and nothing else's.
+pub(crate) fn pictured<'a>(what: &str, value: &'a Json) -> Option<(&'a str, bool)> {
+    let (material, otherwise) = match list_of(what) {
+        "material" => (Some(value), false),
+        "blocks" => (value.get("material"), true),
+        "parts" => (value.get("material"), false),
+        _ => return None,
+    };
+    let material = material?;
+    let is_blocky = material.get("blocky").and_then(Json::as_bool);
+    Some((
+        material.get("texture")?.as_str()?,
+        is_blocky.unwrap_or(otherwise),
+    ))
 }
 
 #[cfg(test)]
@@ -440,6 +455,32 @@ mod tests {
                 assert_eq!(made_of(kind), other, "{kind:?}");
             }
         }
+    }
+
+    #[test]
+    fn a_picture_is_read_as_its_material_says_and_blocky_on_a_block() {
+        let of = |more: Json| {
+            let mut material = json!({ "texture": "wood" });
+            material
+                .as_object_mut()
+                .unwrap()
+                .extend(more.as_object().unwrap().clone());
+            material
+        };
+        for (more, smooth, block) in [
+            (json!({}), false, true),
+            (json!({ "blocky": true }), true, true),
+            (json!({ "blocky": false }), false, false),
+        ] {
+            let material = of(more);
+            let within = json!({ "material": material });
+            let read = |what, value| pictured(what, value).unwrap();
+            assert_eq!(read("material", &material), ("wood", smooth));
+            assert_eq!(read("parts.3", &within), ("wood", smooth));
+            assert_eq!(read("blocks.a", &within), ("wood", block));
+        }
+        assert_eq!(pictured("blocks.a", &json!({ "key": "a" })), None);
+        assert_eq!(pictured("asset", &json!("wood")), None);
     }
 
     #[test]

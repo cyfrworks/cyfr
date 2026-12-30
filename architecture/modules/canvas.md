@@ -440,7 +440,7 @@ Every division rounds down. No side is under 1 or over 20,000. What is wider or 
 
 ### 4.4 Bounds
 
-Every bound is checked against the whole canvas as the batch would leave it. A batch that would pass one is refused whole, naming the bound. All are **Default**s of the release, and no caller raises one:
+Every bound is checked against the whole canvas as the batch would leave it. A scene is held to its own only by a batch that did something to a thing in it as it is then: what is written beside a scene neither waits for its sum nor is refused for it, and a scene that is past a bound can be emptied bit by bit. A batch that would pass one is refused whole, naming the bound. All are **Default**s of the release, and no caller raises one:
 
 | Bound | Value |
 |---|---|
@@ -465,7 +465,7 @@ Every bound is checked against the whole canvas as the batch would leave it. A b
 
 **What was taken out is remembered as far as there is room**, so that whoever writes it from an older reading is told that it went. Each node keeps 2 KiB of such marks beside its 24 KiB, the newest first. Of the others it keeps one revision, up to which anything may have been taken out: a batch or an undo that goes by something older, and names what is not there and has no mark, is told that it changed, at revision 0, as of a node nobody remembers. What undoes a removal keeps no more of them than the node does. The marks count toward no bound, and no batch is refused for them. Taking out what is not there leaves none.
 
-A triangle costs two. Each drawn index of a point or line primitive costs one, as does each vertex of an unindexed point or line primitive. The count includes each node that draws a mesh, each solid copy, each standing block's visible faces, and every use of an asset. Scene memory counts each blob once. The 3D figures are Prism's desk budgets, and both sides hold a file to them by one count, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
+A triangle costs two. Each drawn index of a point or line primitive costs one, as does each vertex of an unindexed point or line primitive. The count includes each node that draws a mesh, each solid copy, each standing block's visible faces, and every use of an asset. Scene memory counts each blob once, however many nodes show it, and a picture of the scene's materials once for each way they read it, blocky and smooth, as a graphics card holds it. The 3D figures are Prism's desk budgets, and both sides hold a file to them by one count, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
 
 ### 4.5 One batch
 
