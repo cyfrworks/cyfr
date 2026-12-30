@@ -324,14 +324,13 @@ func TestPeersLeaveTheControlChannelItsPlace(t *testing.T) {
 	c := r.client(t, key.NodePrivate{})
 	r.ep.list(c.PublicKey())
 	r.admitted(t, c)
-	var held []net.Conn
-	for range homeConns {
-		conn, err := r.svc.dialForPeer(context.Background())
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { conn.Close() })
-		held = append(held, conn)
+	last, err := r.svc.dialForPeer(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { last.Close() })
+	for range homeConns - 1 {
+		r.svc.home <- struct{}{}
 	}
 	status := func() int {
 		resp, err := httpVia(c).Get("http://" + r.host() + "/served")
@@ -347,8 +346,8 @@ func TestPeersLeaveTheControlChannelItsPlace(t *testing.T) {
 	r.ep.closeControl()
 	r.ep.await(t, "the control channel to open again", func() bool { return len(r.ep.opens) == 2 })
 	waitUntil(t, "the service to hold the channel open", func() bool { return r.svc.channel() != nil })
-	held[0].Close()
-	held[0].Close()
+	last.Close()
+	last.Close()
 	if got := status(); got != http.StatusOK {
 		t.Errorf("a request with a connection to the endpoint free was answered %d", got)
 	}
