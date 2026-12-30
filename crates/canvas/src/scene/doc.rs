@@ -112,6 +112,29 @@ impl Held {
         let marks = self.marks.iter();
         marks.filter(move |(what, _)| *what != "place" && !there.contains(*what))
     }
+
+    /// Keeps as many marks of what was taken out as are no longer than `room`
+    /// together, the newest, and of the others only up to when they were.
+    pub(crate) fn folds(&mut self, room: usize) {
+        let gone = self.gone().map(|(what, mark)| {
+            // Each with what stands between the two, and before the next.
+            (mark.at, bytes(what) + bytes(mark) + 2, what.clone())
+        });
+        let mut gone: Vec<(u64, usize, String)> = gone.collect();
+        gone.sort_by_key(|(at, ..)| Reverse(*at));
+        let mut long = 0;
+        let stays = gone.iter().take_while(|(_, each, _)| {
+            long += each;
+            long <= room
+        });
+        let old = gone.split_off(stays.count());
+        if let Some((last, ..)) = old.first() {
+            self.folded = self.folded.max(*last);
+        }
+        for (.., what) in &old {
+            self.marks.remove(what);
+        }
+    }
 }
 
 mod shared {
@@ -331,29 +354,10 @@ impl Node {
         let_go
     }
 
-    /// Keeps as many marks of what was taken out as are no longer than `room`
-    /// together, the newest, and of the others only up to when they were.
+    /// Folds what it keeps of what was taken out, as `Held::folds` does.
     pub(crate) fn folds(&mut self, room: usize) {
-        let Some(held) = self.bag.held_mut() else {
-            return;
-        };
-        let gone = held.gone().map(|(what, mark)| {
-            // Each with what stands between the two, and before the next.
-            (mark.at, bytes(what) + bytes(mark) + 2, what.clone())
-        });
-        let mut gone: Vec<(u64, usize, String)> = gone.collect();
-        gone.sort_by_key(|(at, ..)| Reverse(*at));
-        let mut long = 0;
-        let stays = gone.iter().take_while(|(_, each, _)| {
-            long += each;
-            long <= room
-        });
-        let old = gone.split_off(stays.count());
-        if let Some((last, ..)) = old.first() {
-            held.folded = held.folded.max(*last);
-        }
-        for (.., what) in &old {
-            held.marks.remove(what);
+        if let Some(held) = self.bag.held_mut() {
+            held.folds(room);
         }
     }
 

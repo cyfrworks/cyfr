@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use arca::testkit::{by_hand, read_by_hand};
 use prima::ThreadRef;
 use sanctum::Caller;
 use serde_json::{Value as Json, json};
@@ -108,6 +109,46 @@ async fn what_nobody_remembers_is_told_as_that() {
     let unknown = told.iter().filter(|it| it["revision"] == 0).count();
     assert!(unknown > 0, "{came}");
     assert_eq!(told.len() as u64 + came["more"].as_u64().unwrap(), 100);
+}
+
+/// A table that is kept with any number of marks of what was taken out of it
+/// is removed, and neither that nor anything before it is past undoing.
+#[tokio::test]
+async fn an_old_table_that_is_removed_takes_no_history_with_it() {
+    let folder = Folder::new();
+    let home = Home::in_folder(&folder.0).await;
+    let is = json!({ "table": { "columns": [{ "key": "c" }] } });
+    let ops = json!([note("n", "first"), { "add": { "node": "t", "is": is } }]);
+    home.draws(&home.alice, home.own, ops).await;
+    let said = home
+        .draws(&home.alice, home.own, json!([text("n", "second")]))
+        .await;
+    let marks = read_by_hand(&folder.0, "SELECT marks FROM canvas_nodes WHERE node = 't'");
+    let marks = marks[0][0].1.strip_suffix('}').unwrap();
+    let person = person_of(&home.alice);
+    let old = (0..240_000).map(|nth| {
+        let at = 3 + nth / 6_000;
+        format!(r#","rows.r{nth}":[{at},"hand","{person}",{at}]"#)
+    });
+    let old: String = old.collect();
+    by_hand(
+        &folder.0,
+        &format!(
+            "UPDATE canvas_nodes SET marks = '{marks}{old}}}', changed = 42 WHERE node = 't';
+             UPDATE canvas_scenes SET revision = 42;"
+        ),
+    );
+    let gone = home
+        .draws(&home.alice, home.own, json!([{ "remove": "t" }]))
+        .await;
+    for undone in [gone, said] {
+        let undo = json!([{ "undo": undone }]);
+        let came = home.apply(&home.alice, batch(home.own, gone, undo)).await;
+        assert_eq!(came.is("applied")["replaced"], json!([]));
+    }
+    let node = home.node(&home.alice, home.own, "n").await;
+    assert_eq!(node["is"]["note"]["text"], "first");
+    home.node(&home.alice, home.own, "t").await;
 }
 
 /// It says nothing of a build that is not optimised, or of a machine that is

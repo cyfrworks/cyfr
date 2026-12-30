@@ -8,6 +8,8 @@ use serde_json::json;
 use super::*;
 use crate::changes::change;
 use crate::ops::canvas::Change;
+use crate::scene::doc::{Bag, Mark};
+use crate::scene::undo;
 use crate::tables::LogRow;
 
 fn group(node: &str) -> Json {
@@ -556,4 +558,51 @@ fn as_much_as_a_batch_takes_out_fills_nothing() {
         assert_eq!(board.timeless(), before);
         assert_eq!(long(&board), full);
     }
+}
+
+/// A table that was kept with any number of marks goes, and comes back, at
+/// once, and is no longer in what is kept of that than any other is.
+#[test]
+fn a_node_with_any_number_of_marks_is_removed_and_put_back() {
+    let mut board = Board::default();
+    board.hand(json!([table("t", "r", 1)])).applied();
+    let mut node = board.doc.get(&id("t")).unwrap().clone();
+    let (props, _, _) = node.bag.written().unwrap();
+    let mut marks = node.bag.held().marks.clone();
+    let by = By::hand(person(1));
+    for nth in 0..240_000 {
+        let at = 2 + nth / 6_000;
+        marks.insert(format!("rows.none{nth}"), Mark { at, by, made: at });
+    }
+    let marks = serde_json::to_string(&marks).unwrap();
+    node.bag = Bag::stored(props, marks, 0);
+    board.doc = Doc::new(41, [node], []);
+    let before = board.timeless();
+    board.hand(json!([{ "remove": "t" }])).applied();
+    let kept = |board: &Board, at: u64| undo::written(&board.kept[&at].1).unwrap().len();
+    assert!(kept(&board, 42) < 4 * 1024, "{}", kept(&board, 42));
+    assert_eq!(board.hand(json!([{ "undo": 42 }])).applied(), []);
+    assert_eq!(board.timeless(), before);
+    // Whoever read it before any of that is told, though nobody knows when.
+    let late = json!([{ "set": { "node": "t", "to": { "table": {
+        "rows": [{ "key": "none7" }] } } } }]);
+    let Came::Changed(newer) = board.aqua(1, late) else {
+        panic!("it was written");
+    };
+    assert_eq!((newer[0].what.as_str(), newer[0].at), ("rows.none7", 0));
+    // Nor is there more of what the batch that removes it took out before.
+    board.hand(json!([rows("t", "s", 190)])).applied();
+    let before = board.timeless();
+    board
+        .hand(json!([cleared("t"), { "remove": "t" }]))
+        .applied();
+    let at = board.revision();
+    let pieces = &board.kept[&at].1;
+    let is_folded = |put: &undo::Put| match put {
+        undo::Put::Restore { nodes } => nodes[0].held.gone().count() < 190,
+        _ => true,
+    };
+    assert!(pieces.iter().flat_map(|it| &it.puts).all(is_folded));
+    assert_eq!(board.hand(json!([{ "undo": at }])).applied(), []);
+    assert_eq!(board.timeless(), before);
 }
