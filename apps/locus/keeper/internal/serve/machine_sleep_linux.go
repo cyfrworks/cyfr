@@ -1025,8 +1025,8 @@ func (s *server) releaseGuest(l *guestLink, sp *spawn, req protocol.Request) boo
 			s.log.Info("spawn %s: ended while its person's VM sleeps, which it is released in as that wakes", sp.id)
 			// Its exit goes before its release, which follows at once.
 			killed := unix.SignalName(unix.SIGKILL)
-			s.guestExit(sp, nil, &killed, nil)
-			sp.gone(nil)
+			s.guestExit(sp, nil, &killed, nil, true)
+			sp.gone(nil, false)
 			return true
 		}
 		// Not yet past going on as it was, it does.

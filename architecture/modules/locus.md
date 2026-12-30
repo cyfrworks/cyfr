@@ -141,6 +141,8 @@ Outside a rest the host asked for, the end of the control or memory connection e
 
 A session that ends with its VM exits by `SIGKILL` with no memory cause. The reason is in the keeper's log alone: the keeper protocol carries no word for it.
 
+The keeper says with each exit whether it made the end itself, as it released the session: only where the process had not ended by then. A program that takes none of its input for 5 seconds is released at once, and counts as crashed only where the keeper did not make its end.
+
 A process that writes a line longer than 1 MiB is ended for it, and its home hears only that it ended: whoever waited is told that the program stopped, and the reason is with the keeper alone.
 
 A session does not outlive the keeper.

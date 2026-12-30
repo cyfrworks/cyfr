@@ -722,11 +722,11 @@ func (s *server) machineEnded(m *machine) {
 		s.log.Error("a person's VM is not released, and their next VM refused until the keeper starts again: a checkpoint of it is not removed: %v", kept)
 	}
 	if l != nil {
-		l.end(memory)
+		l.end(memory, how == vm.EndKilled)
 	}
 	for _, sp := range sessions {
 		sp.unheld()
-		sp.gone(memory)
+		sp.gone(memory, how == vm.EndKilled)
 	}
 	s.withdrawRoute(m.routeID, &m.route)
 	s.finishMachine(m)
@@ -1194,6 +1194,9 @@ func (s *server) guestStart(l *guestLink, sp *spawn, req *protocol.Request, at k
 		l.unexpect(spawnReq.ID)
 		return s.guestLost(l, sp, "sending its spawn", err)
 	}
+	s.mu.Lock()
+	sp.followed = make(chan struct{})
+	s.mu.Unlock()
 	go s.followGuest(sp)
 	// The host's half of the space's streams, by the guest's token: the
 	// guest's relay holds either half until the other comes.
@@ -1638,10 +1641,11 @@ func (sp *spawn) unheld() {
 
 // gone settles a session whose guest is lost to it, its VM or its
 // connection ended: no released will come from the guest, and its exit is
-// SIGKILL's, memory saying why where the VM's counters do.
-func (sp *spawn) gone(memory *string) {
+// SIGKILL's, memory saying why where the VM's counters do, and killed that the
+// keeper ended the VM.
+func (sp *spawn) gone(memory *string, killed bool) {
 	sp.goneOnce.Do(func() {
-		sp.lostMemory = memory
+		sp.lostMemory, sp.lostKilled = memory, killed
 		sp.lost = true
 		close(sp.guestEnded)
 	})
@@ -1656,44 +1660,58 @@ func (sp *spawn) guestReleased() {
 // exit, sent once its spawned has been, and its release, or its guest's
 // loss, either of which retires it here.
 func (s *server) followGuest(sp *spawn) {
-	for {
+	for ended := false; !ended; {
 		select {
 		case line := <-sp.guestEvents:
-			var ev struct {
-				Type   string  `json:"type"`
-				Code   *int    `json:"code"`
-				Signal *string `json:"signal"`
-				Memory *string `json:"memory"`
-			}
-			if json.Unmarshal(line, &ev) != nil {
-				continue
-			}
-			switch ev.Type {
-			case "exited":
-				s.guestExit(sp, ev.Code, ev.Signal, ev.Memory)
-			case "released":
-				sp.guestReleased()
-				s.retire(sp, 0, true)
-				return
-			}
+			ended = s.heardGuest(sp, line)
 		case <-sp.guestEnded:
+			// What its guest said of it before its loss goes first.
+			for len(sp.guestEvents) > 0 {
+				s.heardGuest(sp, <-sp.guestEvents)
+			}
+			ended = true
 			s.mu.Lock()
-			lost, memory := sp.lost, sp.lostMemory
+			lost, memory, retired := sp.lost, sp.lostMemory, sp.lostKilled && sp.retiring != 0
 			s.mu.Unlock()
 			if lost {
 				name := "SIGKILL"
-				s.guestExit(sp, nil, &name, memory)
+				// Where the keeper killed the VM with the session's release
+				// under way, the end is that release's.
+				s.guestExit(sp, nil, &name, memory, retired)
 			}
-			s.retire(sp, 0, true)
-			return
 		}
 	}
+	close(sp.followed)
+	s.retire(sp, 0, true)
+}
+
+// heardGuest takes one line of a session's guest, its exit or its release,
+// and answers whether it was the release.
+func (s *server) heardGuest(sp *spawn, line []byte) bool {
+	var ev struct {
+		Type    string  `json:"type"`
+		Code    *int    `json:"code"`
+		Signal  *string `json:"signal"`
+		Memory  *string `json:"memory"`
+		Retired bool    `json:"retired"`
+	}
+	if json.Unmarshal(line, &ev) != nil {
+		return false
+	}
+	switch ev.Type {
+	case "exited":
+		s.guestExit(sp, ev.Code, ev.Signal, ev.Memory, ev.Retired)
+	case "released":
+		sp.guestReleased()
+		return true
+	}
+	return false
 }
 
 // guestExit sends sp's one `exited`, once its `spawned` has gone: a spawn
 // refused once made has its exit settled as none before. What its guest
 // said of the end is read first (exitOf).
-func (s *server) guestExit(sp *spawn, code *int, signal, memory *string) {
+func (s *server) guestExit(sp *spawn, code *int, signal, memory *string, retired bool) {
 	code, signal, memory = exitOf(code, signal, memory)
 	<-sp.announced
 	sp.exitOnce.Do(func() {
@@ -1702,7 +1720,9 @@ func (s *server) guestExit(sp *spawn, code *int, signal, memory *string) {
 			sp.killedFor = *memory
 			s.mu.Unlock()
 		}
-		s.send(sp.client, protocol.NewExited(sp.id, code, signal, memory))
+		exited := protocol.NewExited(sp.id, code, signal, memory)
+		exited.Retired = retired && memory == nil
+		s.send(sp.client, exited)
 	})
 }
 
@@ -1747,6 +1767,9 @@ func (s *server) retireGuest(sp *spawn, grace time.Duration, notify bool) {
 	sp.retireOnce.Do(func() {
 		s.mu.Lock()
 		s.ending(sp)
+		if !sp.machine.lost {
+			sp.retiring = beginsWith(grace)
+		}
 		guest, l := sp.guest, sp.link
 		s.mu.Unlock()
 		go func() {
@@ -1773,7 +1796,14 @@ func (s *server) retireGuest(sp *spawn, grace time.Duration, notify bool) {
 			// release it: its follower ends here.
 			sp.guestReleased()
 			if notify {
-				// A spawn its guest never made is owed no exit.
+				// Its follower says how it ended, its VM's end among the
+				// ways. A spawn its guest never made is owed no exit.
+				s.mu.Lock()
+				followed := sp.followed
+				s.mu.Unlock()
+				if followed != nil {
+					<-followed
+				}
 				sp.exitOnce.Do(func() {})
 			}
 			s.leaveMachine(sp, removal{notify: notify})
@@ -2037,12 +2067,17 @@ func (l *guestLink) read() {
 	// A connection that ends with its VMM is the VM's end, said by the
 	// VMM's group's counters: the end is waited for briefly.
 	var memory *string
+	var killed bool
 	select {
 	case <-g.Done():
-		memory = memoryOf(g.KilledFor())
+		memory, killed = memoryOf(g.KilledFor()), g.HowEnded() == vm.EndKilled
 	case <-time.After(l.endWait):
+		// What the keeper kills may take longer to clear than that.
+		l.s.mu.Lock()
+		killed = l.m.lost
+		l.s.mu.Unlock()
 	}
-	l.end(memory)
+	l.end(memory, killed)
 }
 
 // dispatch hands one guest line to the request or the session it names,
@@ -2117,7 +2152,7 @@ func (l *guestLink) spend(n int, now time.Time) bool {
 }
 
 // end ends the link once: every session on it is lost to its guest.
-func (l *guestLink) end(memory *string) {
+func (l *guestLink) end(memory *string, killed bool) {
 	l.endOnce.Do(func() {
 		_ = l.ctl.Close()
 		l.mu.Lock()
@@ -2131,7 +2166,7 @@ func (l *guestLink) end(memory *string) {
 		l.mu.Unlock()
 		close(l.ended)
 		for _, sp := range sessions {
-			sp.gone(memory)
+			sp.gone(memory, killed)
 		}
 	})
 }
