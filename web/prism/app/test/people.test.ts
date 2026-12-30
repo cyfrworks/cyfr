@@ -41,17 +41,15 @@ async function people(answers: Record<string, unknown>) {
 
 test("everyone is called by the name they hold, and nobody by an id", async () => {
   const { people: here } = await people({ "shared_thread.everyone": everyone([mira, { person: BEN }, { person: ANA, name: "ana" }]) });
-  assert.deepEqual([here.name(ME), here.mine, here.name(ANA), here.name(BEN)], ["You", "@mira", "@ana", someone(BEN)]);
-  // Whoever is chosen among is everyone else, by what they are called.
-  assert.deepEqual(here.others(), [[ANA, "@ana"], [BEN, someone(BEN)]]);
+  assert.deepEqual([here.name(ME), here.name(ANA), here.name(BEN)], ["You", "@ana", someone(BEN)]);
   assert.deepEqual([here.by(undefined), here.by({ person: ANA }), here.by({ aqua: ME }), here.by({ aqua: ANA }), here.by({ home: ME })], ["You", "@ana", "Your Aqua", "@ana’s Aqua", "Your CYFR"]);
-  for (const said of [here.name(ANA), here.name(BEN), ...here.others().map(([, called]) => called)]) assert.doesNotMatch(said, /usr_|per_/);
+  for (const said of [here.name(ANA), here.name(BEN)]) assert.doesNotMatch(said, /usr_|per_/);
 });
 
 test("every page of the home's people is read", async () => {
   const { kernel, people: here } = await people({ "shared_thread.everyone": ({ after }: { after?: string }) => (after ? everyone([{ person: BEN, name: "ben" }]) : everyone([mira, { person: ANA, name: "ana" }], true)) });
   assert.deepEqual(kernel.asked("shared_thread.everyone"), [{}, { after: ANA }]);
-  assert.deepEqual(here.others(), [[ANA, "@ana"], [BEN, "@ben"]]);
+  assert.deepEqual([here.name(ANA), here.name(BEN)], ["@ana", "@ben"]);
 });
 
 test("who the person is has to be read: a failure is whoever asked's to show, and it is read when asked again", async () => {
@@ -59,7 +57,7 @@ test("who the person is has to be read: a failure is whoever asked's to show, an
   const kernel = new FakeKernel({ "athanor.get": () => (reached ? me : refusal("home_out_of_reach", "Your CYFR is out of reach.", "unavailable")) });
   const here = new People(kernel.as, () => () => {});
   await assert.rejects(here.know(), /out of reach/);
-  assert.equal(here.me, undefined);
+  assert.equal(here.me === undefined, true);
   reached = true;
   await here.know();
   assert.equal(here.me?.person, ME);
@@ -70,7 +68,7 @@ test("two people the home has no name for are told apart, and so are two it has 
   const { people: here } = await people({ "shared_thread.everyone": everyone([mira, { person: BEN }, { person: twin }, { person: ANA, name: "ana" }, { person: NEW, name: "ana" }]) });
   const called = [here.name(BEN), here.name(twin), here.name(ANA), here.name(NEW)];
   assert.deepEqual(called, [someone(BEN, 12), someone(twin, 12), `@ana (…${ANA.slice(-4)})`, `@ana (…${NEW.slice(-4)})`]);
-  assert.equal(new Set(here.others().map(([, label]) => label)).size, 4);
+  assert.equal(new Set(called).size, 4);
   for (const said of called) assert.ok(!said.includes(BEN.slice(4)) && !said.includes(twin.slice(4)));
 });
 
@@ -79,7 +77,7 @@ test("names that cannot be read leave the ones there were, and are read again", 
   const { people: here, later } = await people({ "shared_thread.everyone": () => (down ? refusal("busy", "Busy.", "unavailable") : everyone([mira, { person: ANA, name: "ana" }])) });
   down = true;
   assert.equal(await later(), AGAIN_MS);
-  assert.deepEqual([here.name(ANA), here.mine], ["@ana", "@mira"]);
+  assert.equal(here.name(ANA), "@ana");
   down = false;
   await later();
   assert.equal(here.name(ANA), "@ana");

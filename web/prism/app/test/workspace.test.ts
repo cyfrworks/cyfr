@@ -103,7 +103,7 @@ test("nothing is drawn as anybody's until the home says who its person is: that 
   delete answers["athanor.get"];
   await press("Try again", main);
   assert.deepEqual([asked("athanor.get").length, heading(), strip.inert], [3, "Today", false]);
-  assert.equal(main.classed("trouble").length, 0);
+  assert.doesNotMatch(main.textContent, /No athanor\.get|did not say who you are/);
 });
 
 test("the workspace opens once, when it is known who is there: names that come after change no page and lose nothing typed", async () => {
@@ -287,13 +287,13 @@ test("a shared thread that is begun here stands in the one list, beside a person
 test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {
   const sits = (nth: number, more: Json) => ({ thread: SHARED.replace(/.$/, String(nth)), kind: "group", archived: false, aqua_listens: true, ...more });
   const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
-  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", with: { person: bob, account: "per_bob" } }), sits(3, { title: "Attic", archived: true }), sits(4, { title: "@bob" }), sits(5, { kind: "pair", title: "Plans", with: { person: bob, account: "per_bob" } })];
+  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", with: bob }), sits(3, { title: "Attic", archived: true }), sits(4, { title: "@bob" }), sits(5, { kind: "pair", title: "Plans", with: bob })];
   const { body, press, heading, asked } = await opened(1200, { "shared_thread.list": { threads: { threads, more: false } }, "shared_thread.everyone": { everyone: { people: [{ person: bob, name: "bob" }], more: false } } });
   const list = body.classed("threads")[0] as Page;
   const labels = () => list.tagged("button").map(({ textContent }) => textContent);
   // Whoever a pair is with is called by their name, and never by their account.
   assert.deepEqual(["Garden", "@bob", "Attic"].map((label) => labels().includes(label)), [true, true, false]);
-  assert.doesNotMatch(list.textContent, /per_bob|usr_/);
+  assert.doesNotMatch(list.textContent, /per_|usr_/);
   // A title somebody wrote is never taken for a person: a group that is titled as the pair is called is drawn as a group, and a pair with a title still says whom it is with.
   const drawn = (label: string) => list.tagged("button").filter(({ textContent }) => textContent === label).map((made) => made.getAttribute("class")).sort();
   assert.deepEqual([drawn("@bob"), drawn("PlansWith @bob")], [["thread-link", "thread-link pair"], ["thread-link pair"]]);

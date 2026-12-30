@@ -163,7 +163,11 @@ test("only an administrator is shown the people of a CYFR and what changes its l
   const { ground: on } = await ground();
   assert.ok((await shown(settings(on, "home"))).button("Change settings"));
   assert.ok((await shown(settings(on, "home"))).button("People"));
-  assert.ok((await shown(settings(on, "people"))).tagged("h2").some((heading) => heading.textContent === "People here"));
+  const people = await shown(settings(on, "people"));
+  assert.ok(people.tagged("h2").some((heading) => heading.textContent === "People here"));
+  // Each is called what every other page calls them, with the account that is let in or removed beside it.
+  const rows = people.classed("row").map((row) => [row.tagged("strong")[0]?.textContent, row.classed("account")[0]?.textContent]);
+  assert.deepEqual(rows.slice(0, 2), [["You", "alice"], ["@bob", "bob"]]);
   (on.people.me as Json).administrator = false;
   const made = await shown(settings(on, "home"));
   assert.throws(() => made.button("Change settings"));

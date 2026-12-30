@@ -7,17 +7,18 @@ import { el } from "../dom.ts";
 import { type Ground, type Page, bytes, part, pill, row, when } from "../parts.ts";
 
 export function people(ground: Ground, page: Page): void {
-  const { kernel } = ground;
+  const { kernel, people: who } = ground;
   const list = page.list(
     async (after) => {
       const answer = await kernel.call("door.list", { show: "people", ...(after ? { after } : {}) });
       if (!("people" in answer)) return { items: [] };
       return { items: answer.people.people, next: answer.people.more ? answer.people.people.at(-1)?.account : undefined };
     },
-    ({ account, administrator, state, bytes: kept }, again) =>
+    // Each by what every other page calls them, with the account an administrator lets in, removes or promotes beside it.
+    ({ person, account, administrator, state, bytes: kept }, again) =>
       row(
-        account,
-        el("span", { class: "setting-meta" }, administrator && pill("Administrator"), state !== "live" && pill(state, "warn"), `${bytes(kept)} kept`),
+        who.shows(person),
+        el("span", { class: "setting-meta" }, el("span", { class: "account" }, account), administrator && pill("Administrator"), state !== "live" && pill(state, "warn"), `${bytes(kept)} kept`),
         administrator ? page.act("door.demote", { account }, again) : page.act("door.promote", { account }, again),
         state === "live" ? page.act("door.deny", { account }, again) : page.act("athanor.erase", { account }, again),
       ),

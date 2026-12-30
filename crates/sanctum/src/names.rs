@@ -34,6 +34,9 @@ pub(crate) const LASTS_MS: u64 = 24 * 60 * 60 * 1_000;
 pub(crate) const PACE_MS: u64 = 1_000;
 /// The most names one looking asks for. The rest wait for the next.
 pub(crate) const MOST: usize = 100;
+/// How many requests in a row a registry leaves unanswered before a looking
+/// ends: one account it cannot answer of is not the registry being out.
+pub(crate) const GIVES_UP: usize = 3;
 /// The longest a name is.
 const MAX_BYTES: usize = 39;
 const PROTOCOL: &str = "cyfr-handle/v1";
@@ -67,7 +70,7 @@ impl fmt::Display for Name {
 /// The name `answer` says `account` holds, where it is the answer of
 /// `registry`, the one that was asked, for that account and no other
 /// (`registry_wire.json`, `answers`).
-fn held(answer: &[u8], account: &str, registry: &str) -> Option<Name> {
+fn name_in(answer: &[u8], account: &str, registry: &str) -> Option<Name> {
     let value = json::read(answer).ok()?;
     let fields = value.as_object()?;
     let said = |field| fields.get(field).and_then(json::Value::as_text);
@@ -102,11 +105,12 @@ pub(crate) fn arrives(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) {
     });
 }
 
-/// Whose name is asked for in this looking, `MOST` of them at the most:
-/// whoever came in without one, and then those whose name the home never
-/// read or read longest ago, the ones it asked of longest ago first. Whoever
-/// came in and is not among them waits for the next.
-async fn listed(core: &Arc<Core>) -> Result<Vec<PersonId>, Refusal> {
+/// Whose name is asked for in this looking, `MOST` of them at the most, each
+/// with whether they came in: whoever came in and has no name here, and then
+/// those the home follows whose name the registry never answered of or
+/// answered of longest ago, the ones it was asked of longest ago first.
+/// Whoever came in and is not among them waits for the next.
+async fn listed(core: &Arc<Core>) -> Result<Vec<(PersonId, bool)>, Refusal> {
     let arrived = std::mem::take(&mut *lock(&core.asking.arrived));
     let (held, came) = (core.clone(), arrived.clone());
     let listed = core.store.read(move |tx| {
@@ -114,13 +118,13 @@ async fn listed(core: &Arc<Core>) -> Result<Vec<PersonId>, Refusal> {
         let mut listed = Vec::new();
         for person in came {
             if rows.named(person)?.is_some_and(|row| row.name.is_none()) {
-                listed.push(person);
+                listed.push((person, true));
             }
         }
-        let before = tx.now().0.saturating_sub(LASTS_MS);
-        for row in rows.names_due(before, MOST as u64)? {
-            if !listed.contains(&row.person) {
-                listed.push(row.person);
+        let now = tx.now().0;
+        for row in rows.names_due(now.saturating_sub(LASTS_MS), now, MOST as u64)? {
+            if !listed.contains(&(row.person, true)) {
+                listed.push((row.person, false));
             }
         }
         Ok::<_, Refusal>(listed)
@@ -133,8 +137,14 @@ async fn listed(core: &Arc<Core>) -> Result<Vec<PersonId>, Refusal> {
         }
     };
     let later = listed.split_off(listed.len().min(MOST));
-    lock(&core.asking.arrived).extend(later.into_iter().filter(|it| arrived.contains(it)));
+    keeps(core, later);
     Ok(listed)
+}
+
+/// Keeps those of `listed` who came in on the list for the next looking.
+fn keeps(core: &Core, listed: impl IntoIterator<Item = (PersonId, bool)>) {
+    let came = listed.into_iter().filter(|(_, came)| *came);
+    lock(&core.asking.arrived).extend(came.map(|(person, _)| person));
 }
 
 /// How asking for one name ended.
@@ -166,7 +176,7 @@ async fn ask(core: &Arc<Core>, person: PersonId) -> Result<Asked, Refusal> {
     let (read, asked) = match said {
         Ok(Naming::Nameless) => (Some(None), Asked::Answered),
         Ok(Naming::Answer { registry, answer }) => {
-            let name = held(&answer, &row.account, &registry);
+            let name = name_in(&answer, &row.account, &registry);
             (name.map(Some), Asked::Answered)
         }
         Err(_) => (None, Asked::Unanswered),
@@ -187,13 +197,27 @@ async fn ask(core: &Arc<Core>, person: PersonId) -> Result<Asked, Refusal> {
 }
 
 /// Looks once: asks for the name of everyone listed, one after another, and
-/// says whether the registry answered each time. At the first it gives no
-/// answer for, the looking ends, and whoever was not asked waits for the next.
+/// says whether the registry answers. Whoever came in and was not answered of
+/// stays on the list. An account that is not answered of holds up nobody
+/// behind it; after `GIVES_UP` of them in a row the registry is taken not to
+/// answer, and the looking ends.
 pub(crate) async fn look(core: &Arc<Core>) -> Result<bool, Refusal> {
     let mut listed = listed(core).await?.into_iter();
-    while let Some(person) = listed.next() {
-        if matches!(ask(core, person).await?, Asked::Unanswered) {
-            lock(&core.asking.arrived).extend(listed);
+    let mut unanswered = 0;
+    while let Some(one) = listed.next() {
+        match ask(core, one.0).await {
+            Ok(Asked::Answered) => unanswered = 0,
+            Ok(Asked::Unanswered) => {
+                keeps(core, [one]);
+                unanswered += 1;
+            }
+            Err(why) => {
+                keeps(core, [one].into_iter().chain(listed));
+                return Err(why);
+            }
+        }
+        if unanswered == GIVES_UP {
+            keeps(core, listed);
             return Ok(false);
         }
     }
@@ -201,7 +225,7 @@ pub(crate) async fn look(core: &Arc<Core>) -> Result<bool, Refusal> {
 }
 
 /// Looks when the home starts, whenever someone is let in, and every now and
-/// then after, for as long as it is open. After a registry that gave no
+/// then after, for as long as it is open. After a registry that does not
 /// answer it rests until the next time, whoever comes in meanwhile.
 pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
     let every = Duration::from_millis(core.freshness.poll_ms());
@@ -264,13 +288,13 @@ mod tests {
             });
             let named = named.map(|answer| answer["handle"].as_str().unwrap().to_owned());
             names += usize::from(named.is_some());
-            let read = held(bytes, ALICE, registry).map(Name::into_text);
+            let read = name_in(bytes, ALICE, registry).map(Name::into_text);
             assert_eq!(read, named, "{said}");
             // The same bytes are no answer of another account, nor of
             // another registry.
             let other = ALICE.replace("per_6", "per_7");
-            assert_eq!(held(bytes, &other, registry), None, "{said}");
-            assert_eq!(held(bytes, ALICE, "registry.test"), None, "{said}");
+            assert_eq!(name_in(bytes, &other, registry), None, "{said}");
+            assert_eq!(name_in(bytes, ALICE, "registry.test"), None, "{said}");
         }
         assert_eq!(names, 3);
     }

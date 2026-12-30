@@ -10,7 +10,7 @@ use std::ops::Range;
 use super::*;
 use crate::gate::CallKey;
 use crate::ops::settings::Caps;
-use crate::ops::shared_thread::{Person, Sitting, SittingKind};
+use crate::ops::shared_thread::{Sitting, SittingKind};
 use crate::rows::{AthanorRow, PersonRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::shared_threads::{
@@ -177,21 +177,16 @@ impl Seats for Allow {
         Ok(seats.map(|it| (seated(it), room.standing())).collect())
     }
 
-    fn named(&self, _rows: &Rows<'_, '_>, person: PersonId) -> Result<Person, Refusal> {
-        let account = format!("{person}.dir.test");
-        Ok(Person { account, person })
-    }
-
     fn how(
         &self,
-        rows: &Rows<'_, '_>,
+        _rows: &Rows<'_, '_>,
         thread: SharedThreadId,
         person: PersonId,
     ) -> Result<Sitting, Refusal> {
         let taken = lock(&self.rights.0);
         let room = taken.threads.0.get(&thread).ok_or(NOT_SEATED)?;
         let other = |(one, two)| if one == person { two } else { one };
-        let with = room.pair.map(|two| self.named(rows, other(two)));
+        let with = room.pair.map(other);
         Ok(Sitting {
             aqua_listens: taken.listens.contains(&(person, thread)),
             archived: false,
@@ -202,7 +197,7 @@ impl Seats for Allow {
             thread,
             // Whatever a test calls one is not kept.
             title: room.pair.is_none().then(|| "A shared thread".to_owned()),
-            with: with.transpose()?,
+            with,
         })
     }
 
@@ -370,10 +365,6 @@ impl Seats for Refuse {
         Err(self.why.clone())
     }
 
-    fn named(&self, _rows: &Rows<'_, '_>, _person: PersonId) -> Result<Person, Refusal> {
-        Err(self.why.clone())
-    }
-
     fn how(
         &self,
         _rows: &Rows<'_, '_>,
@@ -506,16 +497,6 @@ pub async fn kept_threads(
         Ok::<_, Refusal>(kept)
     });
     read.await.expect("the threads are read")
-}
-
-/// What `person`, of a home that decides by its rows, is known by.
-pub async fn account(sanctum: &Sanctum, person: PersonId) -> String {
-    let core = sanctum.core.clone();
-    let read = sanctum.core.store.read(move |tx| {
-        let known = core.judge.named(&core.rows(tx), person);
-        known.map(|person| person.account)
-    });
-    read.await.expect("they are of the home")
 }
 
 /// Someone the home lets in, with an athanor of their own, who never signed

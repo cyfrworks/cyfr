@@ -528,7 +528,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
         const after = here.at(-1);
         const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
         if (mine !== reading) return;
-        for (const one of page.people) here.push(one.person);
+        here.push(...page.people);
         more = page.more && page.people.length > 0;
       }
       seated = here;

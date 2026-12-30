@@ -160,7 +160,7 @@ operations:
           people:
             type: array
             maxItems: 100
-            items: { $ref: "#/$defs/Person" }
+            items: { $ref: "#/$defs/PersonId" }
           more: { type: boolean }
     words:
       title: People here
@@ -290,14 +290,6 @@ $defs:
       # it there. None for an account that holds none, and for one the home
       # has not read yet.
       name: { type: string, minLength: 1, maxLength: 39 }
-  Person:
-    type: object
-    additionalProperties: false
-    required: [person, account]
-    properties:
-      person: { $ref: "#/$defs/PersonId" }
-      # Their account at its directory, which is what they are known by.
-      account: { type: string, minLength: 1, maxLength: 255 }
   # A thread the caller sits in, and how they do.
   Sitting:
     type: object
@@ -309,6 +301,6 @@ $defs:
       # One of two people has none until either gives it one.
       title: { $ref: "#/$defs/Title" }
       # Of a pair: who the other one is.
-      with: { $ref: "#/$defs/Person" }
+      with: { $ref: "#/$defs/PersonId" }
       archived: { type: boolean }
       aqua_listens: { type: boolean }

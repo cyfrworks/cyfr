@@ -446,8 +446,9 @@ impl Sanctum {
 
     /// Starts Sanctum's own consumers of the records they are owed. What
     /// nobody reads any more is looked for, and so is what the directory says
-    /// of the accounts that are here and what its registry calls each. A card, a code and a session each end at
-    /// their time when they are next looked at.
+    /// of the accounts that are here and what its registry calls each. A
+    /// card, a code and a session each end at their time when they are next
+    /// looked at.
     pub fn start(&self) {
         self.consumes(purge::Purge {
             core: self.core.clone(),

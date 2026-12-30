@@ -147,11 +147,9 @@ impl SharedThreadHandlers for Sanctum {
                 people.retain(|person| *person > after);
             }
             let more = people.len() > PAGE;
-            let page = people.into_iter().take(PAGE);
-            let page = page.map(|person| threads.named(tx, person));
             Ok(SharedThreadPeopleAnswer::People {
                 more,
-                people: page.collect::<Result<_, _>>()?,
+                people: people.into_iter().take(PAGE).collect(),
             })
         }))
     }

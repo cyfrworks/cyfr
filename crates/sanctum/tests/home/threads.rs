@@ -340,7 +340,6 @@ async fn a_person_is_told_of_every_open_thread_they_sit_in_and_of_no_other() {
     };
     assert_eq!(lists(&carol, None).await, (vec![], false));
 
-    let account = sanctum::testing::account(&home.sanctum, b).await;
     let group = home.makes(&bob, "Garden").await;
     answer(home.adds(&bob, group, c).await);
     let pair = home.pairs_up(&bob, c).await;
@@ -354,9 +353,10 @@ async fn a_person_is_told_of_every_open_thread_they_sit_in_and_of_no_other() {
             "thread": group, "kind": "group", "title": "Garden",
             "archived": true, "aqua_listens": true,
         }),
-        // Two people's has no title, and is known by the other one.
+        // Two people's has no title, and is known by the other one, whom it
+        // tells by their id and nothing else.
         json!({
-            "thread": pair, "kind": "pair", "with": { "person": b, "account": account },
+            "thread": pair, "kind": "pair", "with": b,
             "archived": false, "aqua_listens": false,
         }),
     ];
@@ -958,12 +958,8 @@ async fn everyone_who_sits_there_is_named_to_whoever_sits_there_a_page_at_a_time
         }
         home.thread(&me, "people", raw(args))
     };
-    let sanctum = &home.sanctum;
-    let mut known = Vec::new();
-    for person in &everyone {
-        let account = sanctum::testing::account(sanctum, *person).await;
-        known.push(json!({ "person": person, "account": account }));
-    }
+    // Each is told by their id, and nobody's account.
+    let known: Vec<Value> = everyone.iter().map(|person| json!(person)).collect();
     let of = |people: &[Value], more: bool| json!({ "people": { "people": people, "more": more } });
     assert_eq!(answer(page(None).await), of(&known[..100], true));
     let second = answer(page(Some(everyone[99])).await);

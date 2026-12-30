@@ -20,7 +20,7 @@ use crate::entropy;
 use crate::events::{self, SeatChanged};
 use crate::gate::{CallKey, NOWHERE};
 use crate::live::{Live, whose};
-use crate::ops::shared_thread::{Person, Sitting, SittingKind};
+use crate::ops::shared_thread::{Sitting, SittingKind};
 use crate::reactions::Left;
 use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
@@ -222,12 +222,6 @@ impl SharedThreads {
         Ok(sitting.into_iter().map(|(seated, _)| seated).collect())
     }
 
-    /// Someone who sits in a thread, by what those who sit there know them
-    /// by.
-    pub(crate) fn named<'x>(&self, tx: &impl Tx<'x>, person: PersonId) -> Result<Person, Refusal> {
-        self.core.judge.named(&self.core.rows(tx), person)
-    }
-
     /// The thread of `seat`, and how its person sits there.
     pub(crate) fn sitting<'x>(
         &self,
@@ -388,9 +382,6 @@ pub(crate) trait Seats: Send + Sync {
         rows: &Rows<'_, '_>,
         thread: SharedThreadId,
     ) -> Result<Vec<(Seated, StandingRev)>, Refusal>;
-
-    /// What whoever sits with `person` knows them by.
-    fn named(&self, rows: &Rows<'_, '_>, person: PersonId) -> Result<Person, Refusal>;
 
     /// The thread, as `person`, who sits there, has it.
     fn how(
@@ -624,11 +615,6 @@ impl Seats for Live {
         Ok(seats.map(|seat| (seated(seat), standing(&row))).collect())
     }
 
-    fn named(&self, rows: &Rows<'_, '_>, person: PersonId) -> Result<Person, Refusal> {
-        let account = rows.person(person)?.ok_or(NOWHERE)?.account;
-        Ok(Person { account, person })
-    }
-
     fn how(
         &self,
         rows: &Rows<'_, '_>,
@@ -638,7 +624,7 @@ impl Seats for Live {
         let row = open(rows, thread)?.ok_or(NOWHERE)?;
         let seat = rows.seat(thread, person)?.ok_or(NOWHERE)?;
         let other = |(one, two)| if one == person { two } else { one };
-        let with = row.pair_of.map(|two| self.named(rows, other(two)));
+        let with = row.pair_of.map(other);
         Ok(Sitting {
             aqua_listens: seat.aqua_listens,
             archived: seat.archived,
@@ -648,7 +634,7 @@ impl Seats for Live {
             },
             thread,
             title: Some(row.title).filter(|title| !title.is_empty()),
-            with: with.transpose()?,
+            with,
         })
     }
 

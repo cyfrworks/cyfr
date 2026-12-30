@@ -113,7 +113,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "shared_thread.everyone":
       return { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }] } };
     case "shared_thread.people":
-      return { people: { more: false, people: [{ person: ME, account: "me" }, { person: OTHER_PERSON, account: "bob" }] } };
+      return { people: { more: false, people: [ME, OTHER_PERSON] } };
     default:
       return undefined;
   }

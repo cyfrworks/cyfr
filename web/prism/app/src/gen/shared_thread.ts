@@ -39,7 +39,7 @@ export interface SharedThreadPeopleArgs {
   after?: PersonId;
   thread: SharedThreadId;
 }
-export type SharedThreadPeopleAnswer = { people: { more: boolean; people: Array<Person> } };
+export type SharedThreadPeopleAnswer = { people: { more: boolean; people: Array<PersonId> } };
 
 /** Take a seat away in a shared thread, or leave it. */
 export interface SharedThreadRemoveArgs {
@@ -62,11 +62,6 @@ export interface Named {
   person: PersonId;
 }
 
-export interface Person {
-  account: string;
-  person: PersonId;
-}
-
 export type PersonId = string;
 
 export type SharedThreadId = string;
@@ -77,7 +72,7 @@ export interface Sitting {
   kind: "group" | "pair";
   thread: SharedThreadId;
   title?: Title;
-  with?: Person;
+  with?: PersonId;
 }
 
 export type Title = string;

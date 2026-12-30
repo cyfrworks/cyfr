@@ -278,10 +278,11 @@ arca::statements! { SanctumTables;
     // is live (`live::whose`), each with what it last read of their name.
     NAMED = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id";
     NAMED_AFTER = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT 101";
-    // Those of them whose name the registry never answered of, or answered
-    // of at `before` or earlier: whoever was asked of longest ago first, and
-    // before them whoever never was.
-    NAMES_DUE = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND (n.read_at IS NULL OR n.read_at <= :before) ORDER BY coalesce(n.asked_at, -1), p.person_id LIMIT :most";
+    // Those of them the home follows at `now`, as `PEOPLE_HERE` has them,
+    // whose name the registry never answered of, or answered of at `before`
+    // or earlier: whoever was asked of longest ago first, and before them
+    // whoever never was. Nobody else is told to the registry.
+    NAMES_DUE = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND (n.read_at IS NULL OR n.read_at <= :before) AND (p.paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st WHERE st.athanor_id = a.athanor_id AND st.state = 'active')) ORDER BY coalesce(n.asked_at, -1), p.person_id LIMIT :most";
     ADD_NAME = insert sanctum_names (person_id, name, read_at, asked_at);
     SET_NAME = update sanctum_names set "name = :name, read_at = :asked_at, asked_at = :asked_at" where "person_id = :person_id";
     SET_NAME_ASKED = update sanctum_names set "asked_at = :asked_at" where "person_id = :person_id";
@@ -1753,12 +1754,13 @@ impl Rows<'_, '_> {
         self.many(NAMED_AFTER, Binds(vec![("after", text(after))]))
     }
 
-    /// At most `most` of those whose name the registry never answered of, or
-    /// answered of at `before` or earlier: whoever was asked of longest ago
-    /// first.
-    pub(crate) fn names_due(&self, before: u64, most: u64) -> Kept<Vec<NamedRow>> {
-        let binds = Binds(vec![("before", number(before)), ("most", number(most))]);
-        self.many(NAMES_DUE, binds)
+    /// At most `most` of those the home follows at `now` whose name the
+    /// registry never answered of, or answered of at `before` or earlier:
+    /// whoever was asked of longest ago first.
+    pub(crate) fn names_due(&self, before: u64, now: u64, most: u64) -> Kept<Vec<NamedRow>> {
+        let binds = [("before", before), ("now", now), ("most", most)];
+        let binds = binds.map(|(name, value)| (name, number(value)));
+        self.many(NAMES_DUE, Binds(binds.into()))
     }
 
     /// The installation that came through the link by `key`.

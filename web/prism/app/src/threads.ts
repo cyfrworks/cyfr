@@ -68,7 +68,7 @@ export class Threads {
     for (let after: string | undefined, more = true; more; ) {
       const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
       for (const { thread, title, with: other, ...how } of page.threads) {
-        if (how.archived === archived) sits.set(thread, { ...(title !== undefined && { title }), ...(other && { with: other.person }) });
+        if (how.archived === archived) sits.set(thread, { ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
       }
       after = page.threads.at(-1)?.thread;
       more = page.more && after !== undefined;

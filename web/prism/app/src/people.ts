@@ -136,18 +136,6 @@ export class People {
     if (!this.#reading && this.#calledOff) this.#again();
   }
 
-  /** The name this page's person holds, or none. */
-  get mine(): string | undefined {
-    const name = this.me && this.#names.get(this.me.person);
-    return name === undefined ? undefined : `@${name}`;
-  }
-
-  /** Everyone else of the home to choose among: each id with what they are called, in the order of that. */
-  others(): [person: string, called: string][] {
-    const others = [...this.#names.keys()].filter((person) => person !== this.me?.person);
-    return others.map((person): [string, string] => [person, this.name(person)]).sort(([, one], [, other]) => one.localeCompare(other));
-  }
-
   /** Who said something. */
   by(author: Author | undefined): string {
     if (!author || "person" in author) return author ? this.name(author.person) : "You";

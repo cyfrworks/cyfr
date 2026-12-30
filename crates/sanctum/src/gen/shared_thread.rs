@@ -362,7 +362,7 @@ pub mod shared_thread {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum SharedThreadPeopleAnswer {
         #[serde(rename = "people")]
-        People { more: bool, people: Vec<Person> },
+        People { more: bool, people: Vec<::prima::PersonId> },
     }
     ::prima::object_only!(SharedThreadPeopleAnswer);
     impl ::std::fmt::Debug for SharedThreadPeopleAnswer {
@@ -588,25 +588,6 @@ pub mod shared_thread {
             Ok(())
         }
     }
-    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
-    #[serde(remote = "Self", deny_unknown_fields)]
-    pub struct Person {
-        pub account: String,
-        pub person: ::prima::PersonId,
-    }
-    ::prima::object_only!(Person);
-    impl ::std::fmt::Debug for Person {
-        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
-            f.write_str("Person")
-        }
-    }
-    impl ::prima::op::Bounded for Person {
-        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("account", &self.account, 1, 255)?;
-            ::prima::op::check_written("person", &self.person, 40, 40)?;
-            Ok(())
-        }
-    }
     #[derive(
         Clone,
         Copy,
@@ -642,7 +623,7 @@ pub mod shared_thread {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub with: Option<Person>,
+        pub with: Option<::prima::PersonId>,
     }
     ::prima::object_only!(Sitting);
     impl ::std::fmt::Debug for Sitting {
@@ -657,7 +638,7 @@ pub mod shared_thread {
                 ::prima::op::check_text("title", value, 1, 120)?;
             }
             if let Some(value) = &self.with {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_written("with", value, 40, 40)?;
             }
             Ok(())
         }

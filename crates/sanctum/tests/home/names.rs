@@ -5,7 +5,7 @@
 //! registry, as the home read it there.
 
 use sanctum::ops::{SharedThreadEveryone, SharedThreadHandlers};
-use sanctum::testing::{by_device, neighbour, reads_names};
+use sanctum::testing::{by_device, comes, neighbour, reads_names};
 
 use super::*;
 
@@ -43,6 +43,14 @@ impl Home {
     }
 }
 
+/// Someone of the home beside whoever signed in, whom it follows as it does
+/// them: `neighbour-<number>.dir.test`.
+async fn here(home: &Home, number: u64) -> PersonId {
+    let person = neighbour(&home.sanctum, number).await;
+    comes(&home.sanctum, person).await;
+    person
+}
+
 /// These people in the order of their ids, each with the name given.
 fn listed(mut people: Vec<(PersonId, Option<&str>)>) -> Vec<Value> {
     people.sort_by_key(|(person, _)| person.to_string());
@@ -60,8 +68,8 @@ async fn everyone_the_home_lets_in_is_told_by_the_name_their_account_holds() {
     home.directory.names("neighbour-2.dir.test", "gone");
     let me = home.alice().await;
     let a = person_of(&me);
-    let nameless = neighbour(&home.sanctum, 1).await;
-    let gone = neighbour(&home.sanctum, 2).await;
+    let nameless = here(&home, 1).await;
+    let gone = here(&home, 2).await;
 
     // Nobody is called anything before the registry was asked.
     let unread = listed(vec![(a, None), (nameless, None), (gone, None)]);
@@ -181,11 +189,11 @@ async fn a_registry_that_gives_no_answer_of_an_account_leaves_what_the_home_has(
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_account_the_registry_never_answers_of_holds_nobody_else_up() {
+async fn an_account_the_registry_does_not_answer_of_holds_nobody_else_up() {
     let home = home();
     let me = home.alice().await;
-    let silent = neighbour(&home.sanctum, 1).await;
-    let other = neighbour(&home.sanctum, 2).await;
+    let silent = here(&home, 1).await;
+    let other = here(&home, 2).await;
     let [first, second] = [1, 2].map(|number| format!("neighbour-{number}.dir.test"));
     home.directory.names(&first, "one");
     home.directory.names(&second, "two");
@@ -193,28 +201,80 @@ async fn an_account_the_registry_never_answers_of_holds_nobody_else_up() {
     home.clock.advance_ms(DAY_MS);
     home.directory.named();
 
-    // The one that is never answered of comes before the other in every
-    // order there is.
+    // The one that is not answered of comes before the other, and the other
+    // is asked of all the same.
     home.directory.never_answers_of(&first);
     home.directory.unnames(&second);
     reads_names(&home.sanctum).await;
     let asked = home.directory.named();
-    assert_eq!(asked.last(), Some(&first));
-    assert!(!asked.contains(&second));
-    // The next looking begins with whoever was asked of longest ago.
-    reads_names(&home.sanctum).await;
-    assert_eq!(home.directory.named(), [second, first]);
+    let place = |account: &String| asked.iter().position(|it| it == account).unwrap();
+    assert!(place(&first) < place(&second));
     // What the home had of the one stays, and the other's is read.
     assert_eq!(home.name_of(&me, silent).await.as_deref(), Some("one"));
     assert_eq!(home.name_of(&me, other).await, None);
 }
 
 #[tokio::test(start_paused = true)]
+async fn a_registry_that_is_out_is_asked_three_times_and_whoever_came_in_stays_listed() {
+    let home = home();
+    let account = alice().identifier;
+    let me = home.alice().await;
+    for number in 1..=5 {
+        here(&home, number).await;
+    }
+    reads_names(&home.sanctum).await;
+    home.directory.named();
+
+    // She took a name and comes in while the registry is out.
+    home.directory.names(&account, "alice");
+    home.clock.advance_ms(DAY_MS);
+    home.alice().await;
+    home.directory.reachable(false);
+    reads_names(&home.sanctum).await;
+    let asked = home.directory.named();
+    assert_eq!((asked.len(), asked.first()), (3, Some(&account)));
+    // Once it is back she is the first it is asked of, though what the home
+    // read of her is not a day old.
+    home.directory.reachable(true);
+    home.clock.advance_ms(1);
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.directory.named().first(), Some(&account));
+    let named = home.name_of(&me, person_of(&me)).await;
+    assert_eq!(named.as_deref(), Some("alice"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_the_home_does_not_follow_is_not_told_to_the_registry_and_keeps_their_name() {
+    let home = home();
+    let me = home.alice().await;
+    let away = neighbour(&home.sanctum, 1).await;
+    let account = "neighbour-1.dir.test".to_owned();
+    home.directory.names(&account, "one");
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.directory.named(), [alice().identifier]);
+    assert_eq!(home.name_of(&me, away).await, None);
+
+    // They come: the home follows them, and asks.
+    comes(&home.sanctum, away).await;
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.directory.named(), [account.clone()]);
+    assert_eq!(home.name_of(&me, away).await.as_deref(), Some("one"));
+
+    // Gone again, their name stays as it was read, however old it is.
+    testing::goes(&home.sanctum, away).await;
+    home.directory.unnames(&account);
+    home.clock.advance_ms(3 * DAY_MS);
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.directory.named(), [alice().identifier]);
+    assert_eq!(home.name_of(&me, away).await.as_deref(), Some("one"));
+}
+
+#[tokio::test(start_paused = true)]
 async fn nobody_who_left_while_another_was_asked_of_is_told_to_the_registry() {
     let home = home();
     home.alice().await;
-    let stays = neighbour(&home.sanctum, 1).await;
-    let leaves = neighbour(&home.sanctum, 2).await;
+    let stays = here(&home, 1).await;
+    let leaves = here(&home, 2).await;
     // Whoever leaves is the last to be asked of.
     assert!(stays < leaves);
     let on_its_way = home.directory.slow();
@@ -240,7 +300,7 @@ async fn a_looking_asks_for_a_hundred_names_and_any_two_are_a_second_apart() {
     let home = home();
     home.alice().await;
     for number in 1..=101 {
-        neighbour(&home.sanctum, number).await;
+        here(&home, number).await;
     }
     reads_names(&home.sanctum).await;
     let first = home.directory.named_at();
@@ -282,7 +342,7 @@ async fn whoever_is_let_in_by_a_device_is_asked_of_as_whoever_signs_in_is() {
 async fn whoever_cannot_be_seated_is_not_listed_and_not_asked_of() {
     let home = home();
     let me = home.alice().await;
-    let away = neighbour(&home.sanctum, 1).await;
+    let away = here(&home, 1).await;
     home.directory.names("neighbour-1.dir.test", "one");
     reads_names(&home.sanctum).await;
     assert_eq!(home.name_of(&me, away).await.as_deref(), Some("one"));
@@ -304,4 +364,46 @@ async fn whoever_cannot_be_seated_is_not_listed_and_not_asked_of() {
     home.directory.named();
     reads_names(&home.sanctum).await;
     assert_eq!(home.directory.named(), [alice().identifier]);
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_unlocks_by_their_device_without_a_name_is_asked_of_at_once() {
+    let home = home();
+    let me = home.alice().await;
+    let account = alice();
+    let device = sessions::device_of(&home.lets_device_in(&me, &account).await);
+    reads_names(&home.sanctum).await;
+    home.directory.names(&account.identifier, "alice");
+    home.directory.named();
+    home.unlocks(&device, &account).await;
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.directory.named(), [account.identifier]);
+    let named = home.name_of(&me, person_of(&me)).await;
+    assert_eq!(named.as_deref(), Some("alice"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn nobody_learns_an_account_by_the_ids_they_are_told() {
+    let home = home();
+    home.alice().await;
+    let one = here(&home, 1).await;
+    here(&home, 2).await;
+    let caller = by_device(one);
+    for other in home.everyone(&caller).await {
+        if other["person"] != json!(one) {
+            let pairs = raw(json!({ "person": other["person"] }));
+            answer(home.thread(&caller, "pair", pairs).await);
+        }
+    }
+    let listed = answer(home.thread(&caller, "list", raw(json!({}))).await);
+    let listed = listed["threads"]["threads"].as_array().unwrap();
+    assert_eq!(listed.len(), 2);
+    for sat in listed {
+        // Whom a pair is with is their id, and nothing else of them.
+        assert!(sat["with"].is_string(), "{sat}");
+        let people = raw(json!({ "thread": sat["thread"] }));
+        let there = answer(home.thread(&caller, "people", people).await).to_string();
+        assert!(!there.contains("account") && !there.contains("dir.test"));
+        assert!(!sat.to_string().contains("dir.test"));
+    }
 }
