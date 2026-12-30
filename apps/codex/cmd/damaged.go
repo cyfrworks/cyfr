@@ -225,6 +225,12 @@ func (r *restorer) startsAgain() string {
 	if r.aside != "" {
 		return "CYFR does not start on its damaged database: run 'cyfr restore " + r.snap.dir + "' again to put the snapshot back"
 	}
+	if r.headless && neverBooted() {
+		return "This folder holds no CYFR, as before"
+	}
+	if r.headless {
+		return "This folder holds no CYFR that starts, as before"
+	}
 	return "Start the stack again with 'cyfr up'"
 }
 

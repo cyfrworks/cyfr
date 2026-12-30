@@ -22,7 +22,7 @@ use crate::entropy;
 use crate::events::{self, SeatChanged};
 use crate::gate::{CallKey, NOWHERE};
 use crate::live::{Live, whose};
-use crate::ops::shared_thread::{Person, Sitting, SittingKind};
+use crate::ops::shared_thread::{Sitting, SittingKind};
 use crate::rows::{Kept, SeatRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::tables::{Rows, RowsMut, paired};
@@ -47,6 +47,12 @@ pub(crate) const PAIR_STAYS: Refusal = Refusal::new(
     Reason::new("pair_is_of_two"),
     "This thread is between two people, and stays so.",
 );
+/// How many of the others who sit in a thread its row in a list names.
+pub(crate) const OTHERS: usize = 8;
+
+/// What stands for the title of two people's thread that nobody titled.
+const UNTITLED_PAIR: &str = "Two people";
+
 const CHANGED: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("seats_changed"),
@@ -114,18 +120,25 @@ impl SharedThreads {
         Self { core }
     }
 
-    /// Makes a thread with its maker seated in it, in the transaction that
-    /// holds their athanor open. The thread keeps the `key` of the call that
-    /// makes it, so that the same call again is answered with it.
+    /// Makes a thread with its maker seated in it and each of `people`
+    /// beside them, in the transaction that holds the maker's athanor open.
+    /// One of them who cannot be seated fails it all. The thread keeps the
+    /// `key` of the call that makes it, so that the same call again is
+    /// answered with it.
     pub fn make<'x>(
         &self,
         tx: &WriteTx<'x>,
         maker: &AthanorGrant<'x>,
         title: &str,
+        people: &[PersonId],
         key: Option<&CallKey>,
     ) -> Result<SharedThreadId, Refusal> {
-        let maker = maker.athanor();
-        self.core.judge.make(&self.core, tx, maker, title, key)
+        let (maker, judge) = (maker.athanor(), &self.core.judge);
+        let thread = judge.make(&self.core, tx, maker, title, key)?;
+        for person in people {
+            judge.add(&self.core, tx, thread, *person)?;
+        }
+        Ok(thread)
     }
 
     /// The one thread two people have between them: made when they have
@@ -218,12 +231,6 @@ impl SharedThreads {
         Ok(sitting.into_iter().map(|(seated, _)| seated).collect())
     }
 
-    /// Someone who sits in a thread, by what those who sit there know them
-    /// by.
-    pub(crate) fn named<'x>(&self, tx: &impl Tx<'x>, person: PersonId) -> Result<Person, Refusal> {
-        self.core.judge.named(&self.core.rows(tx), person)
-    }
-
     /// The thread of `seat`, and how its person sits there.
     pub(crate) fn sitting<'x>(
         &self,
@@ -264,8 +271,10 @@ impl SharedThreads {
         }
     }
 
-    /// What `person`, who sits in `thread`, knows it by: its title, or of two
-    /// people's the other one.
+    /// What stands where `thread` is titled, as `person`, who sits there,
+    /// has it: what someone titled it, or of two people's that nobody
+    /// titled, that it is theirs. Whom it is with is no title, and is told by
+    /// nothing here: neither a name nor an account.
     pub fn title<'x>(
         &self,
         tx: &impl Tx<'x>,
@@ -273,8 +282,8 @@ impl SharedThreads {
         person: PersonId,
     ) -> Result<String, Refusal> {
         let sits = self.core.judge.how(&self.core.rows(tx), thread, person)?;
-        let other = sits.with.map(|other| other.account);
-        Ok(sits.title.or(other).unwrap_or_default())
+        let untitled = matches!(sits.kind, SittingKind::Pair).then(|| UNTITLED_PAIR.to_owned());
+        Ok(sits.title.or(untitled).unwrap_or_default())
     }
 
     /// Leave to end `thing`, which `person` began in `thread`, once its time has
@@ -382,9 +391,6 @@ pub(crate) trait Seats: Send + Sync {
         rows: &Rows<'_, '_>,
         thread: SharedThreadId,
     ) -> Result<Vec<(Seated, StandingRev)>, Refusal>;
-
-    /// What whoever sits with `person` knows them by.
-    fn named(&self, rows: &Rows<'_, '_>, person: PersonId) -> Result<Person, Refusal>;
 
     /// The thread, as `person`, who sits there, has it.
     fn how(
@@ -619,11 +625,6 @@ impl Seats for Live {
         Ok(seats.map(|seat| (seated(seat), standing(&row))).collect())
     }
 
-    fn named(&self, rows: &Rows<'_, '_>, person: PersonId) -> Result<Person, Refusal> {
-        let account = rows.person(person)?.ok_or(NOWHERE)?.account;
-        Ok(Person { account, person })
-    }
-
     fn how(
         &self,
         rows: &Rows<'_, '_>,
@@ -632,8 +633,8 @@ impl Seats for Live {
     ) -> Result<Sitting, Refusal> {
         let row = open(rows, thread)?.ok_or(NOWHERE)?;
         let seat = rows.seat(thread, person)?.ok_or(NOWHERE)?;
-        let other = |(one, two)| if one == person { two } else { one };
-        let with = row.pair_of.map(|two| self.named(rows, other(two)));
+        let seats = rows.seats(thread)?;
+        let others = seats.iter().map(|seat| seat.person);
         Ok(Sitting {
             aqua_listens: seat.aqua_listens,
             archived: seat.archived,
@@ -641,9 +642,10 @@ impl Seats for Live {
                 ThreadKind::Group => SittingKind::Group,
                 ThreadKind::Pair => SittingKind::Pair,
             },
+            others: others.filter(|it| *it != person).take(OTHERS).collect(),
+            seated: seats.len() as u64,
             thread,
             title: Some(row.title).filter(|title| !title.is_empty()),
-            with: with.transpose()?,
         })
     }
 

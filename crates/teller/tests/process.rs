@@ -316,7 +316,7 @@ async fn it_stops_with_a_session_open() {
         let sealed = support::seal_as_a_browser(&intake, &binding, b"{\"value\":\"sk-1\"}");
         let seal = Job::Seal {
             generation: support::opening(1),
-            binding: binding.clone(),
+            binding: Box::new(binding.clone()),
             sealed,
         };
         let (_, Answer::Sealed { envelope }) = ask(seal).await else {
@@ -496,7 +496,7 @@ async fn sending(socket: &Path) -> Job {
     };
     let seal = Job::Seal {
         generation: support::opening(1),
-        binding: key.clone(),
+        binding: Box::new(key.clone()),
         sealed: support::seal_as_a_browser(&intake, &key, b"{\"value\":\"sk-1\"}"),
     };
     let Answer::Sealed { envelope } = answered(socket, seal).await else {

@@ -152,6 +152,8 @@ pub(crate) struct Names {
     exports: Vec<&'static Export>,
     row_bytes: Vec<&'static RowBytes>,
     pub(crate) stored_bytes: String,
+    /// None where no row gives way.
+    pub(crate) yielding_bytes: Option<String>,
 }
 
 /// What SQLite calls a table, as its schema does.
@@ -175,6 +177,7 @@ impl Names {
             prefixes: domains.iter().map(|it| (it.prefix, it.after)).collect(),
             exports: domains.iter().flat_map(|domain| domain.exports).collect(),
             stored_bytes: storage::sum(&row_bytes),
+            yielding_bytes: storage::yielding(&row_bytes),
             row_bytes,
         }
     }

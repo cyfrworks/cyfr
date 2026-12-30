@@ -3665,12 +3665,27 @@
           "slots": [
             "key"
           ],
-          "template": "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files, project or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER.",
+          "template": "`.env` sets `{key}`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER.",
           "example": {
             "payload": {
               "key": "COMPOSE_PROFILES"
             },
-            "sentence": "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files, project or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."
+            "sentence": "`.env` sets `COMPOSE_PROFILES`, which Docker Compose would read to choose this stack's files or services behind cyfr's back. Nothing started. Remove it; cyfr chooses them from CYFR_BROWSER."
+          }
+        },
+        {
+          "fixed": {
+            "key": "COMPOSE_PROJECT_NAME",
+            "why": "invalid"
+          },
+          "slots": [],
+          "template": "`COMPOSE_PROJECT_NAME` in `.env` is no name Docker Compose takes: it has lowercase letters, digits, `-` and `_`, begins with a letter or a digit, and is written as it is, without `$`. It says which stack in Docker is this folder's, so nothing was started or changed. Put the stack's own name back, which `docker volume ls` shows before `_cyfr-folder`, or take the line out of a folder that has no stack yet.",
+          "example": {
+            "payload": {
+              "key": "COMPOSE_PROJECT_NAME",
+              "why": "invalid"
+            },
+            "sentence": "`COMPOSE_PROJECT_NAME` in `.env` is no name Docker Compose takes: it has lowercase letters, digits, `-` and `_`, begins with a letter or a digit, and is written as it is, without `$`. It says which stack in Docker is this folder's, so nothing was started or changed. Put the stack's own name back, which `docker volume ls` shows before `_cyfr-folder`, or take the line out of a folder that has no stack yet."
           }
         },
         {

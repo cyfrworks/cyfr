@@ -226,6 +226,7 @@ pub(crate) fn reseal(
 #[cfg(test)]
 mod tests {
     use prima::dest::{HostPattern, Method, PathPrefix, Scheme};
+    use prima::placement::Placement;
 
     use super::*;
     use crate::document::Document;
@@ -263,7 +264,7 @@ mod tests {
         let opened = open(&keyring, &binding(), &sealed).unwrap();
         assert!(opened.eq_ct(&secret()));
 
-        let mut others = vec![binding(); 11];
+        let mut others = vec![binding(); 13];
         others[0].home = prima::HomeId::parse("abcdefghijklmnoq").unwrap();
         others[1].athanor =
             prima::AthanorId::parse("ath_01a09fee-045b-770b-b745-a62792bb8799").unwrap();
@@ -277,6 +278,8 @@ mod tests {
         others[8].destination.hosts[0] = HostPattern::parse("api.openai.con").unwrap();
         others[9].destination.methods.push(Method::Get);
         others[10].destination.paths = vec![PathPrefix::parse("/v2").unwrap()];
+        others[11].placement = Some(Placement::declared("x-note: {}"));
+        others[12].placement = None;
         for other in others {
             assert_ne!(other, binding());
             assert!(open(&keyring, &other, &sealed).is_err(), "{other:?}");

@@ -34,7 +34,8 @@ use opus::{EgressPolicy, LocusEndpoint, Opus};
 use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use prima::op::CameTo;
-use prima::teller::{Answer, CredentialKind, Job, Placement};
+use prima::placement::Placement;
+use prima::teller::{Answer, CredentialKind, Job};
 use prima::{
     AthanorId, Catalog, Class, EntryId, GateRejection, Generation, Operation, PersonId, Refusal,
     RunId, StandingId, TurnId,
@@ -42,7 +43,7 @@ use prima::{
 use sanctum::testing::{
     AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Outside,
     Parts, Rights, Signatures, alice, answers_kept, athanor_of, card_state, enters_anew, people,
-    person, revokes, store,
+    person, places, revokes, store,
 };
 use sanctum::{
     Caller, Custody, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
@@ -130,6 +131,7 @@ fn entry(number: u8, live: bool, destination: Destination) -> VaultEntry {
         revision: 1,
         name: format!("Key {number}"),
         destination,
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live,
         entered: 1,
@@ -563,24 +565,12 @@ async fn a_server_is_connected_by_a_signature_and_asked_what_it_offers() {
     assert_eq!(home.sent(), [sent("server/discover"), sent("tools/list")]);
     // The credential goes where its person said, by a leave for each.
     let (job, _) = home.custody.asked().remove(0);
-    let Job::Send {
-        placement,
-        head,
-        field,
-        binding,
-        ..
-    } = job
-    else {
+    let Job::Send { head, binding, .. } = job else {
         unreachable!();
     };
-    let Placement::Header { name, template } = placement else {
-        panic!("a credential goes in a header");
-    };
-    assert_eq!(
-        (name.as_str(), template.halves()),
-        ("authorization", ("Bearer ", ""))
-    );
-    assert_eq!((binding.entry, field), (home.key, None));
+    let placement = binding.placement.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
+    assert_eq!(binding.entry, home.key);
     assert!(head.headers.iter().all(|(name, _)| name != "authorization"));
     assert_eq!(home.attached(), [(athanor_of(home.me), home.key); 2]);
 
@@ -1052,6 +1042,32 @@ async fn a_card_says_that_a_credential_which_was_taken_back_is_given_again() {
     assert_eq!(said, expected);
 }
 
+/// A credential that was replaced to go elsewhere in a request goes with a
+/// server no more, and that is no reason to refuse the change by which its
+/// person sets the server up for it: the card says that it is given anew.
+#[tokio::test]
+async fn a_server_is_set_up_anew_for_a_credential_that_goes_elsewhere() {
+    let (home, browser) = Home::live().await;
+    home.connects_as(&browser, "github").await;
+    let placement = Placement::declared("x-api-key: {}");
+    places(&home.sanctum, home.key, Some(placement)).await;
+    let mut args = json!({ "server": "github", "seen": 1, "at": home.at(URL), "tools": ["get"] });
+    args["at"]["url"]["attached"] = json!({ "entry": home.key, "header": "x-api-key" });
+    let asked = home.update(&browser, raw(None, &args)).await;
+    let card = asked.unwrap_err().card().unwrap();
+    let facts = raised(&home.sanctum, &browser, card).await.facts;
+    let until_now = facts.iter().find(|it| it.label == "Credential until now");
+    assert!(until_now.unwrap().value.contains("or changed it, since"));
+    signs(&home.sanctum, &browser, card).await;
+    let signed = RawCall {
+        confirmation: Some(card),
+        ..raw(None, &args)
+    };
+    home.update(&browser, signed).await.unwrap();
+    let now = home.inspect(&browser, "github").await.unwrap();
+    assert_eq!(now["server"]["revision"], 2);
+}
+
 /// What a card said of a credential is held to until the change is made: one
 /// that was taken back since is given again by no card that did not say so,
 /// whether it waits, is signed, or was let in to be made already.
@@ -1239,6 +1255,10 @@ async fn the_longest_change_of_a_server_is_shown_whole() {
     let some = [&tools("a")[..12], &tools("b")[..12]].concat();
     let templates = [(Some(long), "b"), (Some("{}".to_owned()), "a"), (None, "b")];
     for (seen, (template, end)) in (1..).zip(templates) {
+        // Its person has a key that goes where the server is said to read it.
+        let read_as = template.as_deref().unwrap_or("{}");
+        let placement = Placement::header("authorization", read_as).unwrap();
+        places(&home.sanctum, home.key, Some(placement)).await;
         let mut at = home.at(&url(end));
         match template {
             Some(template) => at["url"]["attached"]["template"] = json!(template),

@@ -19,6 +19,7 @@ use hpke::{Deserializable as _, Kem, OpModeS, Serializable as _, single_shot_sea
 use prima::dest::Destination;
 use prima::json::Value;
 use prima::op::IdempotencyKey;
+use prima::placement::Placement;
 use prima::teller::{Binding, CredentialKind, OauthBinding, Sealed};
 use prima::{AthanorId, EntryId, HomeId, Secret, b64};
 use serde::Serialize;
@@ -181,6 +182,7 @@ pub struct Entered {
     pub name: String,
     pub provider: Option<String>,
     pub destination: Destination,
+    pub placement: Option<Placement>,
     pub disclosable: bool,
     pub typed: Typed,
 }
@@ -215,6 +217,7 @@ impl Entered {
             revision: self.revision,
             kind: self.typed.kind(),
             destination: self.destination.clone(),
+            placement: self.placement.clone(),
             disclosable: self.disclosable,
             oauth: self.typed.client().map(|client| OauthBinding {
                 token_endpoint: client.exchange_url.clone(),
@@ -237,6 +240,8 @@ impl Entered {
             client: Option<&'a Client>,
             #[serde(skip_serializing_if = "Option::is_none")]
             destination: Option<&'a Destination>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            placement: Option<&'a Placement>,
             disclosable: bool,
             sealed: Sealed,
         }
@@ -256,6 +261,7 @@ impl Entered {
             provider: self.provider.as_deref(),
             client: self.typed.client(),
             destination: Some(&binding.destination).filter(|it| !it.hosts.is_empty()),
+            placement: binding.placement.as_ref(),
             disclosable: binding.disclosable,
             sealed,
         };
@@ -349,9 +355,8 @@ mod tests {
         Secret::new(text(&document[name]).to_owned())
     }
 
-    /// A case of the vectors as its person would have entered it, or none
-    /// for the kind no person enters.
-    fn entered(case: &Json) -> Option<Entered> {
+    /// A case of the vectors as its person would have entered it.
+    fn entered(case: &Json) -> Entered {
         let document: Json = serde_json::from_str(text(&case["document"])).unwrap();
         let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
         let typed = match binding.kind {
@@ -375,17 +380,18 @@ mod tests {
                     client_secret: secret(&document, "client_secret"),
                 }
             }
-            CredentialKind::Oauth => return None,
+            CredentialKind::Oauth => panic!("no person enters an account's tokens"),
         };
-        Some(Entered {
+        Entered {
             entry: binding.entry,
             revision: binding.revision,
             name: "A name".to_owned(),
             provider: None,
             destination: binding.destination,
+            placement: binding.placement,
             disclosable: binding.disclosable,
             typed,
-        })
+        }
     }
 
     /// Every kind a person enters, sealed to the very bytes another
@@ -396,10 +402,7 @@ mod tests {
         let key = vectors.section("intake");
         let mut kinds = Vec::new();
         for case in vectors.cases("cases") {
-            let Some(entered) = entered(case) else {
-                assert_eq!(case["binding"]["kind"], "oauth");
-                continue;
-            };
+            let entered = entered(case);
             kinds.push(text(&case["binding"]["kind"]));
             let binding = &case["binding"];
             assert_eq!(binding["home"], "abcdefghijklmnop");
@@ -441,9 +444,7 @@ mod tests {
             DhP256HkdfSha256::derive_keypair(b"a key of this test's own 32bytes");
         let intake = intake_of(text(&key["kid"]), &b64::encode_url(&public.to_bytes()));
         for case in vectors.cases("cases") {
-            let Some(entered) = entered(case) else {
-                continue;
-            };
+            let entered = entered(case);
             let put = entered.seal(&intake, &FakeDraw::default()).unwrap();
             let mut args: Json = serde_json::from_str(put.args.as_str()).unwrap();
             let sealed: Sealed = serde_json::from_value(args["sealed"].take()).unwrap();
@@ -452,6 +453,9 @@ mod tests {
                 "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798"});
             for name in ["entry", "revision", "kind", "destination", "disclosable"] {
                 binding[name] = args[name].take();
+            }
+            if let Some(placement) = args.get_mut("placement") {
+                binding["placement"] = placement.take();
             }
             // What is sent nowhere is so by its kind, which the home knows.
             assert_eq!(
@@ -523,13 +527,13 @@ mod tests {
         }
         // A point that is none on the curve seals nothing.
         let off = intake_of("k", &b64::encode_url(&[4; 65]));
-        let entered = entered(&vectors.cases("cases")[0]).unwrap();
+        let entered = entered(&vectors.cases("cases")[0]);
         assert_eq!(entered.seal(&off, &FakeDraw::default()), Err(Unsealable));
     }
 
     #[test]
     fn nothing_typed_is_printed() {
-        let entered = entered(&own_vectors("teller_intake").cases("cases")[0]).unwrap();
+        let entered = entered(&own_vectors("teller_intake").cases("cases")[0]);
         assert!(!format!("{entered:?}").contains("sk-example"));
     }
 }

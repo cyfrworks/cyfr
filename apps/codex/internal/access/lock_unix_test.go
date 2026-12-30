@@ -51,7 +51,7 @@ func binaryHome(t *testing.T, running bool) (*testHome, string) {
 		h.fake.startStack(t, h.head())
 	}
 	state := filepath.Join(t.TempDir(), "docker.json")
-	writeFakeState(t, state, h.fake.st)
+	writeFakeState(t, state, *h.fake.st)
 	h.unlock()
 	e, err := Open(h.dir, nil)
 	if err != nil {
@@ -191,12 +191,12 @@ func TestUnrecordedDockerCallIsNotRun(t *testing.T) {
 // its status: the holder keeps the lock and its record names no watchdog.
 func TestWatchdogDeadBeforeItsGoAheadEndsTheCall(t *testing.T) {
 	h, state := binaryHome(t, false)
-	h.e.docker.(*systemDocker).watchdog = []string{"false"}
 	unlock, err := h.e.Lock("test")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer unlock()
+	h.e.docker.(*systemDocker).watchdog = []string{"false"}
 	_, err = h.e.Docker().Run(bg, Call{Args: []string{"ps", "-a"}})
 	var call *CallError
 	if !errors.As(err, &call) || call.ExitCode != 1 || call.Deadline {

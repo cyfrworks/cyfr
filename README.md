@@ -65,6 +65,8 @@ cyfr up
 
 The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys, pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever directory you type it in. One computer holds one CYFR.
 
+You can move or rename the folder while CYFR is stopped: run `cyfr up` in its new place with `CYFR_FOLDER` set to it. A copy of the folder is refused by every command that would touch the stack, since both have one name for Docker (`COMPOSE_PROJECT_NAME` in `.env`). The refusal names the other folder, and says how the copy gets a name of its own. Where Docker holds a stack and nothing says whose it is, no command touches it: the refusal says how you tell it that the stack is this folder's.
+
 On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing and loads CYFR's AppArmor profile. It shows the commands and runs them through `sudo`. On another Linux that uses AppArmor, load the profile once yourself: `cyfr apparmor-profile --help` prints the command.
 
 ### 3. Set up its first person
@@ -127,7 +129,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you.
 
-**Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it and never see it.
+**Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it and never see it.
 
 **Paired chats.** **Pair a chat** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A chat can say no to a card. It can say yes once only where you allowed that, and never always.
 
@@ -306,7 +308,8 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 - a `CYFR_` line in `.env` that nothing reads, such as a misspelt one;
 - a keyring in `.env` (`CYFR_CRYPTO_KEYRING`): the keys are in `data/teller` and nowhere else;
 - no `CYFR_INSTANCE_ID`, the id of this CYFR, without which its database does not open. Each snapshot's `.env` has it;
-- a `COMPOSE_` line in `.env`, or a changed `docker-compose.yml` that publishes CYFR somewhere else;
+- a folder that is a copy of another CYFR's, a stack in Docker that nothing says the folder of, or a `COMPOSE_PROJECT_NAME` in `.env` that is no name Docker takes;
+- any other `COMPOSE_` line in `.env`, or a changed `docker-compose.yml` that publishes CYFR somewhere else;
 - a port that is no port, or a trust in more than one proxy;
 - an AppArmor profile this machine has not loaded, or a device in `.env` that it does not have. `cyfr update` corrects the devices;
 - a restore that was cut short. Run the same `cyfr restore` again;
@@ -336,14 +339,14 @@ cyfr restore 20261016T120000Z      # puts one back
 
 A restore replaces everything CYFR holds now, on the release the snapshot was taken on. At a terminal it asks you to type the name of CYFR's folder first. Afterwards nothing acts for anybody by itself:
 
-- everyone signs in again, and devices, shares and answers of "always" are gone;
+- everyone signs in again, and devices, shares and answers of "always" are gone. Let a device of yours back in under **Security**;
 - credentials, paired chats, schedules, webhooks and feeds are suspended until each person turns their own on again. **Security** has the credentials and the chats;
 - someone you removed after the snapshot was taken can sign in again. Remove them again;
 - a program's sign-in works as it did in the snapshot.
 
 **A damaged database.** Restore a snapshot over it in the same way. The damaged files are not deleted: they are moved to `data/home.damaged-<UTC time>`. A damaged database cannot say whether another server still uses it, so `cyfr restore` asks you whether to go on. Without a terminal, `--force` says so. A restore is refused where another process on this machine has the database.
 
-**On a new machine.** Install `cyfr`, run `cyfr up`, copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` with its name. For a tailnet address, run `cyfr access browser tailnet` afterwards.
+**On a new machine.** Install `cyfr`, run `cyfr up`, copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` with its name. A folder that holds no CYFR takes one too: give the snapshot's full path. Where this computer already has a CYFR in another folder, that is refused. What is put back is always this folder's own stack, never the one the snapshot was taken of. For a tailnet address, run `cyfr access browser tailnet` afterwards.
 
 ### Updating
 

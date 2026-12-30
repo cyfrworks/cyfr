@@ -7,6 +7,7 @@
 use std::net::SocketAddr;
 
 use arca::testkit::by_hand;
+use prima::placement::Placement;
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
 use prima::testkit::{integer, own_vectors, text};
 use sanctum::ops::{VaultAuthorize, VaultProviders};
@@ -129,6 +130,7 @@ fn an_account(entry: &str, revision: u64) -> Value {
     json!({
         "entry": entry, "revision": revision, "name": "Mail", "provider": "example",
         "destination": a_key("It", "api_key", KEY, 1)["destination"],
+        "placement": "authorization: Bearer {}",
         "scopes": ["mail.read", "mail.send"], "returns": "browser",
     })
 }
@@ -281,6 +283,7 @@ impl Home {
             kind: CredentialKind::Oauth,
             destination: serde_json::from_value(an_account(ACCOUNT, 1)["destination"].take())
                 .unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             oauth: Some(oauth()),
         }
@@ -341,6 +344,7 @@ async fn an_account_is_authorized_connected_and_attached() {
         revision: 1,
         name: "Mail".to_owned(),
         destination: bound.destination.clone(),
+        placement: Some(Placement::declared("authorization: Bearer {}")),
         disclosable: false,
         live: true,
         entered: 1,
@@ -351,6 +355,7 @@ async fn an_account_is_authorized_connected_and_attached() {
     let whole = json!({
         "entry": ACCOUNT, "revision": 1, "name": "Mail", "kind": "oauth", "provider": "Example",
         "destination": an_account(ACCOUNT, 1)["destination"], "disclosable": false,
+        "placement": "authorization: Bearer {}",
         "default": false, "state": "live", "scopes": ["mail.read"],
     });
     assert_eq!(home.whole(&me, ACCOUNT).await, whole);
@@ -1120,6 +1125,52 @@ async fn an_account_that_was_renamed_meanwhile_keeps_its_name() {
     }
 }
 
+/// An account that is connected again is used first by the rule of any other
+/// credential that takes the place of one: it stays so where it goes as it
+/// did, and is so no more where it goes elsewhere in a request, where another
+/// may be first already. Its card says so, and the choice is held to it once
+/// its person is back.
+#[tokio::test]
+async fn an_account_connected_again_is_used_first_only_where_it_was() {
+    let home = home();
+    let me = home.connected(None).await;
+    let mut second = an_account_called(SECOND, "Second");
+    second["placement"] = json!("?token={}");
+    let state = home.sent(&me, second.clone()).await;
+    home.tells(tokens("tokens of the second", None, None));
+    home.back(&me, &state).await.unwrap();
+    for entry in [ACCOUNT, SECOND] {
+        let first = json!({ "entry": entry, "default": true });
+        answer(home.update(&me, first).await);
+    }
+    let first = async || {
+        let is_first = async |entry| home.whole(&me, entry).await["default"].take();
+        [is_first(ACCOUNT).await, is_first(SECOND).await]
+    };
+    assert_eq!(first().await, [json!(true), json!(true)]);
+
+    let says = async |args: &Value| {
+        let card = asked(home.authorize(&me, raw(args.clone())).await);
+        let facts = home.card(&me, card).await.facts;
+        facts.into_iter().any(|it| it.label == "Used first")
+    };
+    second["revision"] = json!(2);
+    assert!(!says(&second).await);
+    let state = home.sent(&me, second.clone()).await;
+    home.tells(tokens("tokens of the second, again", None, None));
+    home.back(&me, &state).await.unwrap();
+    assert_eq!(first().await, [json!(true), json!(true)]);
+
+    // The first one is used first of those that go in this place.
+    second["revision"] = json!(3);
+    second["placement"] = json!("authorization: Bearer {}");
+    assert!(says(&second).await);
+    let state = home.sent(&me, second).await;
+    home.tells(tokens("tokens of the second, elsewhere", None, None));
+    home.back(&me, &state).await.unwrap();
+    assert_eq!(first().await, [json!(true), json!(false)]);
+}
+
 /// Whoever puts another client in the place of one is told how many accounts
 /// have to be connected again: those of its ID at its token address, whoever's
 /// they are. Another secret of the same client cuts nobody off.
@@ -1697,8 +1748,9 @@ async fn what_was_allowed_with_an_account_ends_as_it_is_authorized_again() {
 
 /// Leave that was given for an account and not used yet is for that one,
 /// however often the home renews it. Once its person authorized it again, as
-/// somebody else it may be, or narrowed it, nothing is sent with it by leave
-/// of before, whether or not its token is about to run out.
+/// somebody else it may be or for another place in a request, or narrowed it,
+/// nothing is sent with it by leave of before, whether or not its token is
+/// about to run out.
 #[tokio::test]
 async fn leave_of_before_attaches_no_account_that_is_another_since() {
     let home = home();
@@ -1745,6 +1797,18 @@ async fn leave_of_before_attaches_no_account_that_is_another_since() {
     let narrower = json!({ "entry": ACCOUNT, "destination": to });
     answer(home.update(&me, narrower).await);
     refuses(before).await;
+
+    // Nor once it was connected to go elsewhere in a request, and what reads
+    // it where it went before is offered it no more.
+    let before = home.attaches(&me, 7).await;
+    let mut elsewhere = an_account(ACCOUNT, 6);
+    elsewhere["placement"] = json!("x-mail: {}");
+    let state = home.sent(&me, elsewhere).await;
+    home.tells(tokens("tokens 6", None, None));
+    home.back(&me, &state).await.unwrap();
+    refuses(before).await;
+    let asked = home.checks(to_send(person_of(&me), 8)).await;
+    assert_eq!(refused(asked), "no_credential_fits");
 }
 
 /// An account may be written after it was looked at and before the provider is

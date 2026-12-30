@@ -472,7 +472,7 @@ try {
   const raised = cards();
   await asksToPair("Discord", "Discord bot that cannot listen");
   const lacks = await until("why it is not paired", () => page.call(KERNEL, () => document.querySelector("dialog.form[open] .status")?.textContent));
-  assert.match(lacks, /^Discord needs the bot's token sent by GET to gateway\.discord\.gg and \*\.discord\.gg at the path \/, and this credential may not go there\./);
+  assert.match(lacks, /^Discord needs the bot's token sent as socket \/d\/token \+ authorization: Bot \{\} by GET to gateway\.discord\.gg and \*\.discord\.gg at the path \/, and this credential may not go so\./);
   // Each page numbers its calls from the first.
   const asked = carried().findLast(({ sent, op }) => sent && op === "channel.pair");
   const { refusal } = carried().findLast(({ sent, t, id }) => !sent && t === "ret" && id === asked.id);

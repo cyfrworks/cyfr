@@ -15,7 +15,7 @@ use crate::engine::{Engine, unsigned};
 use crate::error::StoreError;
 use crate::sql;
 use crate::store::OpeningId;
-use crate::tx::{ReadTx, WriteTx};
+use crate::tx::{ReadTx, Tx, WriteTx};
 
 type ReadCeiling = dyn Fn(&ReadTx<'_>) -> Result<CapacityCeiling, StoreError> + Send + Sync;
 
@@ -56,6 +56,25 @@ impl StorageAllowance {
 
     pub(crate) fn covers(&self, opening: OpeningId, payer: AthanorId) -> bool {
         self.opening == opening && self.payer == payer
+    }
+
+    /// How many bytes its payer stores past it as `tx` sees them, and none
+    /// without a ceiling. What was charged for, or is staged and in no row's
+    /// keeping yet, is no part of it: that may come to nothing. A domain whose
+    /// rows give way has so many of theirs go.
+    pub fn past<'x>(&self, tx: &impl Tx<'x>) -> Result<u64, StoreError> {
+        let tx = tx.reads();
+        if !self.covers(tx.engine().opening, self.payer) {
+            return Err(StoreError::Internal);
+        }
+        match (self.ceiling.0)(&tx)? {
+            CapacityCeiling::Unlimited => Ok(0),
+            CapacityCeiling::At(limit) => {
+                // As where nobody has any staging.
+                let stored = tx.engine().stored_bytes(self.payer, "\n")?;
+                Ok(stored.saturating_sub(limit))
+            }
+        }
     }
 
     pub(crate) fn limit(&self, tx: &WriteTx<'_>) -> Result<Option<u64>, StoreError> {
@@ -117,6 +136,19 @@ pub(crate) fn sum(columns: &[&RowBytes]) -> String {
     query
 }
 
+/// The sum of the stored bytes that give way as their payer needs the room.
+pub(crate) fn yielding(columns: &[&RowBytes]) -> Option<String> {
+    let of = |charge: &&RowBytes| {
+        let (column, table) = (sql::name(charge.yields?), sql::name(charge.table));
+        Some(format!(
+            "SELECT {column} AS bytes FROM main.{table} WHERE athanor_id = ?1"
+        ))
+    };
+    let all: Vec<String> = columns.iter().filter_map(of).collect();
+    let all = (!all.is_empty()).then(|| all.join(" UNION ALL "))?;
+    Some(format!("SELECT coalesce(sum(bytes), 0) FROM ({all})"))
+}
+
 /// Gives the writer connection its transaction-local balances. SQLite makes
 /// the adjustments with the rows they account for, including cascades and
 /// any changes it undoes when a statement fails.
@@ -174,6 +206,17 @@ impl Engine {
             )
         })?;
         Ok(stored.unwrap_or(0))
+    }
+
+    /// How many of those give way as `payer` needs the room.
+    pub(crate) fn yielding_bytes(&self, payer: AthanorId) -> Result<u64, StoreError> {
+        let Some(sum) = &self.db.names.yielding_bytes else {
+            return Ok(0);
+        };
+        let yields = self.own("stored_bytes", |db| {
+            db.row(sum, [payer.to_string()], |row| unsigned(row, 0))
+        })?;
+        Ok(yields.unwrap_or(0))
     }
 
     /// The writer sums a payer's rows once, then follows their changes.
@@ -249,8 +292,16 @@ impl Engine {
             })
             .and_then(|after| {
                 let after = after.ok_or(StoreError::Internal)?;
-                let used = after.checked_add(self.depot.promised(payer));
-                if after > before && used.is_none_or(|used| used > limit) {
+                let promised = self.depot.promised(payer);
+                let is_past = |stored: u64| {
+                    let used = stored.checked_add(promised);
+                    used.is_none_or(|used| used > limit)
+                };
+                // What gives way is added up only where it decides.
+                if after > before
+                    && is_past(after)
+                    && is_past(after.saturating_sub(self.yielding_bytes(payer)?))
+                {
                     Err(StoreError::StorageQuota)
                 } else {
                     Ok(())

@@ -18,6 +18,7 @@ use prima::b64;
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
+use prima::placement::Placement;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, GrantCode, Held, OauthBinding};
 use prima::{
@@ -36,7 +37,7 @@ use crate::custody::{
 use crate::deck::{self, Stands};
 use crate::entropy;
 use crate::gate::{Basis, Caller};
-use crate::handlers::{BINDING, read};
+use crate::handlers::{BINDING, read, stays_first};
 use crate::instead::{STAYS, instead};
 use crate::live::whose;
 use crate::ops::vault::Returns;
@@ -505,6 +506,7 @@ fn through(
         return Err(ANOTHER_ACCOUNT);
     }
     vault::free(rows, athanor, args.entry, &args.name)?;
+    vault::is_placed(CredentialKind::Oauth, Some(&args.placement))?;
     let scopes = args.scopes.as_deref().unwrap_or_default();
     if !scopes.iter().all(|scope| is_scope(scope)) {
         return Err(SCOPE_UNREAD);
@@ -550,27 +552,29 @@ fn shown(athanor: AthanorId, client: &Through) -> Vec<Also> {
 }
 
 /// What its person is shown of `held`, the account whose place is taken by one
-/// that is called `name` and is of `client`, bound to `destination` and asked
-/// for with `scopes`.
+/// that is called `name` and is of `client`, bound to `destination` and to go
+/// in `placement`, and asked for with `scopes`.
 fn taken(
     rows: &Rows<'_, '_>,
     held: Option<&EntryRow>,
     (name, provider, oauth): (&str, &str, &OauthBinding),
-    destination: &Destination,
+    (destination, placement): (&Destination, &Placement),
     scopes: &[String],
 ) -> Result<Stands, Refusal> {
     let Some(held) = held else {
         return Ok(Stands::default());
     };
-    let now = EntryRow {
+    let mut now = EntryRow {
         name: name.to_owned(),
         provider: Some(provider.to_owned()),
         destination: destination.clone(),
+        placement: Some(placement.clone()),
         oauth: Some(oauth.clone()),
         scopes: each_once(scopes.to_vec()),
         state: EntryState::Live,
         ..held.clone()
     };
+    now.preferred = stays_first(rows, held, &now)?;
     instead(rows, Some(held), &now, STAYS)
 }
 
@@ -596,7 +600,8 @@ impl AskedGrant {
     /// this in its place.
     fn is_instead_of(&self, rows: &Rows<'_, '_>, held: Option<&EntryRow>) -> Result<(), Refusal> {
         let of = (&*self.name, &*self.provider, &self.oauth);
-        let taken = taken(rows, held, of, &self.destination, &self.scopes)?;
+        let to = (&self.destination, &self.placement);
+        let taken = taken(rows, held, of, to, &self.scopes)?;
         (taken.stood == self.instead).then_some(()).ok_or(NOT_NEXT)
     }
 }
@@ -636,7 +641,8 @@ fn taken_by(
     let of = (&*args.name, &*client.provider, &client.oauth);
     let scopes = args.scopes.as_deref().unwrap_or_default();
     let held = rows.entry(args.entry)?;
-    taken(rows, held.as_ref(), of, &args.destination, scopes)
+    let to = (&args.destination, &args.placement);
+    taken(rows, held.as_ref(), of, to, scopes)
 }
 
 /// What `call` asks for, if everything about it may be so in `tx`, the page
@@ -663,6 +669,7 @@ fn asked<'x>(
         name: args.name.clone(),
         provider: client.provider,
         destination: args.destination.clone(),
+        placement: args.placement.clone(),
         oauth: client.oauth,
         scopes: args.scopes.clone().unwrap_or_default(),
         redirect_uri: format!("{}{CALLBACK_PATH}", home.as_str()),
@@ -741,6 +748,7 @@ pub(crate) async fn begin(
                         kind: CredentialKind::Oauth,
                         provider: Some(asked.provider),
                         destination: asked.destination,
+                        placement: Some(asked.placement),
                         disclosable: false,
                         preferred: false,
                         state: EntryState::Authorizing,
@@ -792,6 +800,7 @@ fn spend(rows: &RowsMut<'_, '_>, home: HomeId, entry: EntryId) -> Result<Attempt
             revision: asked.revision,
             kind: CredentialKind::Oauth,
             destination: asked.destination,
+            placement: Some(asked.placement),
             disclosable: false,
             oauth: Some(asked.oauth),
         }),
@@ -913,15 +922,16 @@ impl Vault {
                 drop(asked.client(&rows)?);
                 vault::free(&rows, athanor, entry, &asked.name)?;
                 vault::make_room(&rows, athanor, entry, &asked.name, now)?;
-                let row = EntryRow {
+                let mut row = EntryRow {
                     id: entry,
                     athanor,
                     name: asked.name,
                     kind: CredentialKind::Oauth,
                     provider: Some(asked.provider),
                     destination: binding.destination.clone(),
+                    placement: binding.placement.clone(),
                     disclosable: binding.disclosable,
-                    preferred: there.as_ref().is_some_and(|there| there.preferred),
+                    preferred: false,
                     state: EntryState::Live,
                     revision: binding.revision,
                     entered: binding.revision,
@@ -933,6 +943,7 @@ impl Vault {
                 };
                 match &there {
                     Some(held) => {
+                        row.preferred = stays_first(&rows, held, &row)?;
                         rows.set_entry(&row)?;
                         deck::gives_instead(&rows, held, &row)?;
                     }
@@ -1180,6 +1191,7 @@ mod tests {
                 methods: Vec::new(),
                 paths: Vec::new(),
             },
+            placement: Placement::declared("authorization: Bearer {}"),
             oauth: OauthBinding {
                 token_endpoint: "https://id.example/token".to_owned(),
                 client_id: "a client&id".to_owned(),

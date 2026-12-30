@@ -188,8 +188,11 @@ sweep_dead_runs() {
     ! ps -p "${BASH_REMATCH[1]}" >/dev/null 2>&1 || continue
     pkill -u "$(id -u)" -f -- "--state $dir/proof/" || true
     tags="$(docker image ls --format '{{.Repository}}:{{.Tag}}' | grep -E -- "(^$run:|:.*-$run\.[12]\$)" || true)"
+    local dead_project
+    dead_project="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$dir/.env" 2>/dev/null || true)"
+    [ -n "$dead_project" ] || dead_project="$(project_name "$run")"
     # shellcheck disable=SC2086 # one word each
-    if teardown "$(project_name "$run")" "$dir" "$LOCUS" "" $tags; then
+    if teardown "$dead_project" "$dir" "$LOCUS" "" $tags; then
       echo "removed $dir, left by a run that is gone"
     else
       echo "::warning::update proof: could not remove what a run that is gone left in $dir" >&2
@@ -344,9 +347,10 @@ states() {
   docker ps -a --filter "label=com.docker.compose.project=$PROJECT" \
     --format '{{.Label "com.docker.compose.service"}}={{.State}}/{{.Status}}' | sort
 }
-# Its networks or its volumes, `$1`, by the names the file gives them.
+# Its networks or its volumes, `$1`, by the names the file gives them: the one
+# volume that says whose folder the project is of has none.
 project_has() {
-  docker "$1" ls --filter "label=com.docker.compose.project=$PROJECT" --format "{{.Label \"com.docker.compose.$1\"}}" | sort
+  docker "$1" ls --filter "label=com.docker.compose.project=$PROJECT" --format "{{.Label \"com.docker.compose.$1\"}}" | sed '/^$/d' | sort
 }
 
 # Every service of the compose file `$1` that this install runs has a
@@ -568,6 +572,9 @@ cli "$OLD_CYFR" up-first up --no-interactive || status=$?
 rm -f "$PROOF/refuse-start"
 [ "$status" -ne 0 ] && [ -e "$PROOF/start-refused" ] && [ -f "$WORK/.env" ] && [ ! -e "$WORK/data/home" ] ||
   fail "the first run did not end where its start is refused, and ended with $status: $(tail -n 20 "$PROOF/logs/up-first.log")"
+if env_project="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$WORK/.env" 2>/dev/null || true)" && [ -n "$env_project" ]; then
+  PROJECT="$env_project"
+fi
 PORT="$(run_names_free_port)" || fail "no free port for the home"
 PRIVATE=fixture.test
 cp "$PROOF/directory/authority.pem" "$WORK/roots.pem"
@@ -611,6 +618,8 @@ without_secrets "$SECRETS" <"$PROOF/logs/update.log"
 ok "cyfr update ended with 0, in $((SECONDS - began))s"
 follow_report
 update_readings
+[ "$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$WORK/.env" | tail -n 1)" = "$PROJECT" ] ||
+  fail "after update, .env does not record COMPOSE_PROJECT_NAME=$PROJECT"
 
 has="$(person reads "$PORT")" || exit 1
 why="$(as_before "$had" "$has")" || fail "after the update $why"
