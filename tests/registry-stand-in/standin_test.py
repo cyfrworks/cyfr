@@ -520,8 +520,8 @@ def identity_checks():
     changing = [c for c in IDENTITY["chains"] if c["name"] in (
         "a passkey added by the recovery key", "a passkey added by another passkey", "a passkey removed by another passkey",
         "a device added by the passkey", "a device removed by the passkey")
-        or c["name"].endswith("by a device") and not c["name"].startswith("genesis")]
-    check(len(changing) == 12, "identity.json holds the chains of who changes an account", [c["name"] for c in changing])
+        or c["name"].endswith(("by a device", "by itself")) and not c["name"].startswith("genesis")]
+    check(len(changing) == 13, "identity.json holds the chains of who changes an account", [c["name"] for c in changing])
     chains = makers + changing
     for number, chain in enumerate(chains):
         standin = StandIn("identity-%d" % number, "--directory", IDENTITY["directory"])

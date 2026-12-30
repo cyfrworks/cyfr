@@ -676,6 +676,19 @@
       "entries": [
         "alice_genesis",
         "alice_add_device_1",
+        "add_key_of_a_passkey_by_a_device",
+        "add_key_after_a_passkey_a_device_added"
+      ],
+      "error": {
+        "index": 2,
+        "reason": "wrong_signer"
+      },
+      "name": "a log that goes on after a passkey a device added"
+    },
+    {
+      "entries": [
+        "alice_genesis",
+        "alice_add_device_1",
         "add_key_by_a_key_the_log_never_listed"
       ],
       "error": {
@@ -1092,6 +1105,19 @@
         "alice_genesis",
         "alice_add_device_1",
         "alice_add_passkey_1",
+        "remove_key_of_a_device_by_itself"
+      ],
+      "error": {
+        "index": 3,
+        "reason": "wrong_signer"
+      },
+      "name": "remove key of a device by itself"
+    },
+    {
+      "entries": [
+        "alice_genesis",
+        "alice_add_device_1",
+        "alice_add_passkey_1",
         "remove_key_by_the_key_it_removes"
       ],
       "error": {
@@ -1285,7 +1311,7 @@
       "name": "add key with a maker with a trailing LF"
     }
   ],
-  "comment": "The vectors pinning Prima.Identity (cyfr-identity/v2), read by CYFR, by cyfr.run and by the account pages. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar, and each kid as sha256:<hex> over the public key's bytes; re-signs every entry whose signer is an Ed25519 key and reproduces its sig byte for byte over the JCS bytes of the entry without sig (a passkey's signature is randomised, so an es256 signer's entries are verified, never re-signed); reproduces every hash and identifier as SHA-256 over the entry's JCS bytes; maps each identifier to its 32 user_id bytes (a passkey's WebAuthn user.id) and back; walks every chain to its state, or to the index and reason of the first entry refused; and checks every webauthn case's assertion over its challenge at its origin and relying party, reaching ok or a refusal named by the check that fails first, in the order type, challenge, origin, crossOrigin, authenticator data, rpIdHash, user presence, user verification, signature. A listed passkey and the recovery key change an account, and a device's key nothing: an entry it signs is wrong_signer. In a chain every WebAuthn refusal is wrong_signer, and a refusal that names a field or a kind carries it as field or kind, as each side's typed result does. A signer of null was altered after signing or is not signed by any key the vectors hold.",
+  "comment": "The vectors pinning Prima.Identity (cyfr-identity/v2), read by CYFR, by cyfr.run and by the account pages. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar, and each kid as sha256:<hex> over the public key's bytes; re-signs every entry whose signer is an Ed25519 key and reproduces its sig byte for byte over the JCS bytes of the entry without sig (a passkey's signature is randomised, so an es256 signer's entries are verified, never re-signed); reproduces every hash and identifier as SHA-256 over the entry's JCS bytes; maps each identifier to its 32 user_id bytes (a passkey's WebAuthn user.id) and back; walks every chain to its state, or to the index and reason of the first entry refused; and checks every webauthn case's assertion over its challenge at its origin and relying party, reaching ok or a refusal named by the check that fails first, in the order type, challenge, origin, crossOrigin, authenticator data, rpIdHash, user presence, user verification, signature. A listed passkey and the recovery key change an account, and a device's key nothing: an entry it signs is wrong_signer. A log that holds such an entry from before is refused as a whole, at that entry, whatever follows it: a reader holds every entry to the rule, not the newest alone. In a chain every WebAuthn refusal is wrong_signer, and a refusal that names a field or a kind carries it as field or kind, as each side's typed result does. A signer of null was altered after signing or is not signed by any key the vectors hold.",
   "directory": "https://directory.example",
   "entries": {
     "a_device_signature_in_passkey_form": {
@@ -1573,6 +1599,25 @@
       },
       "hash": "sha256:26c7f6017f7d3a3b1dec8dc443f88c68c53d36bfac73083eba574ebfcd3a47ef",
       "signer": "device_1"
+    },
+    "add_key_after_a_passkey_a_device_added": {
+      "entry": {
+        "at": 1790000003000,
+        "key": {
+          "alg": "ed25519",
+          "kid": "sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4",
+          "kind": "device",
+          "pub": "VP3B-iiYDoaT7a03y1zBwzbVo5PlYYN-h4cW1ZuqaTI"
+        },
+        "kind": "add_key",
+        "prev": "sha256:96c5c6362a2676602c0597ab14a97d169d69ba92831b66a1c81e02d2c9df33e1",
+        "protocol": "cyfr-identity/v2",
+        "seq": 3,
+        "sig": "lhqY36xUMgE0LgCrDgx1Dw0e2nrCS-lMevjtypd4e9dEag6Xjkw41-PkGXHAh5BhwMyK7eMSW-OBgZhZihAyCg",
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557"
+      },
+      "hash": "sha256:515d947f1bd842f53c64f2df8f4977d15d8a60984b71f668789aa0664c2b0824",
+      "signer": "kit_a"
     },
     "add_key_at_the_wrong_position": {
       "entry": {
@@ -3118,6 +3163,20 @@
       },
       "hash": "sha256:b472b5caa326610ef4986059c9d5fc845956a0021ed489b9ff312f9f025769f8",
       "signer": "device_2"
+    },
+    "remove_key_of_a_device_by_itself": {
+      "entry": {
+        "at": 1790000003000,
+        "kid": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4",
+        "kind": "remove_key",
+        "prev": "sha256:ab64728b8ed4e38f1822cdacd712c9b23b0e8b0e0d660b51413a1686b1f4161a",
+        "protocol": "cyfr-identity/v2",
+        "seq": 3,
+        "sig": "k-wmB4km9gqoMklYl5R5NZODrawYpP7ONJ22SxdTrPNl1XYI_lTTZUQf_abreUmEEOiiDnxZqWmpDWJgSU7uBg",
+        "signer": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
+      },
+      "hash": "sha256:6e04991f77a06a5c843aca05fc03c35d964edfc4578b16825e358ad5ec00f811",
+      "signer": "device_1"
     },
     "remove_key_of_a_key_the_log_does_not_list": {
       "entry": {
