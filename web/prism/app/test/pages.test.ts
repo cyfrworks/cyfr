@@ -12,7 +12,7 @@ import { automation } from "../src/automation.ts";
 import { words } from "../src/catalog.ts";
 import { threadView } from "../src/thread-view.ts";
 import type { View } from "../src/dom.ts";
-import { el } from "../src/dom.ts";
+import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
 import { type Choice, Choices, type Ground, picker } from "../src/parts.ts";
@@ -60,6 +60,7 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
     else control.value = value;
     control.dispatch("change");
   }
+  made.open = true;
   made.button(title).click();
   for (let turn = 0; turn < 5; turn++) await settle();
 }
@@ -157,6 +158,24 @@ test("what is remembered is read a page at a time, found by what it is about, an
   assert.deepEqual([kernel.asked("memory.recall"), memory.classed("row").map((row) => row.tagged("strong")[0]?.textContent)], [[{ about: "the blog" }], ["About the blog"]]);
   await twice(memory, "Forget this");
   assert.deepEqual(kernel.asked("memory.forget"), [{ memory: "m1" }]);
+});
+
+test("what asks for a second press waits for it however long that takes, and no longer than its person stays with it", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  page();
+  let done = 0;
+  const made = sure("Remove", () => void done++) as unknown as Page;
+  made.click();
+  t.mock.timers.tick(3_600_000);
+  assert.deepEqual([made.textContent, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove", 1]);
+
+  made.click();
+  made.dispatch("blur");
+  assert.equal(made.textContent, "Remove");
+  made.click();
+  assert.deepEqual([made.textContent, done], ["Remove: press again", 1]);
 });
 
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
@@ -464,7 +483,9 @@ test("a picker shows what it is handed by its words, finds in a long list, and k
 
   const many = Array.from({ length: 20 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]);
   await choices.offer(Promise.resolve([...many, ["b", "Plans"]]));
-  assert.deepEqual([free.read(), shows(one).length], ["b", 22]);
+  // A choice is of the list it was made from: of another, none is made yet.
+  assert.deepEqual([free.read(), shows(one).length], [undefined, 22]);
+  pick("b");
   const find = one.tagged("input")[0] as Page;
   find.value = "THREAD 1";
   find.dispatch("input");
@@ -483,6 +504,67 @@ test("a picker shows what it is handed by its words, finds in a long list, and k
   assert.deepEqual([shows(one), shows(other), kept.read()], [["This list could not be read."], ["This list could not be read.", "This list could not be read."], "gone"]);
   await choices.offer(Promise.resolve([]));
   assert.deepEqual([shows(one), kept.read()], [["You have none."], "gone"]);
+});
+
+test("files are offered to whoever was chosen of the thread that is chosen, and to nobody while who sits there is not known", async () => {
+  const [garden, plans] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
+  const seats = { people: { more: false, people: [{ person: ME, account: "me" }, { person: OTHER_PERSON, account: "bob" }] } };
+  let sits: unknown = seats;
+  let come: (offers: unknown) => void = () => {};
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [garden, plans].map((thread, at) => ({ thread, title: ["Garden", "Plans"][at], archived: false })) } },
+    "shared_thread.people": () => sits,
+    "file.offers": ({ thread }: Json) => (thread === garden ? { offers: { offers: [] } } : new Promise((resolve) => (come = resolve))),
+    "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const chooses = async (id: string) => {
+    thread.value = id;
+    thread.dispatch("change");
+    await shown(view);
+  };
+  await chooses(garden);
+  const open = form(made, "Offer files to someone");
+  open.open = true;
+  const to = open.tagged("select")[0] as Page;
+  to.value = OTHER_PERSON;
+  to.dispatch("change");
+
+  // Who sits in the next thread is still being read, and then was not.
+  let late: (people: unknown) => void = () => {};
+  for (const next of [new Promise((resolve) => (late = resolve)), refusal("unavailable", "Your CYFR is out of reach.")]) {
+    sits = next;
+    await chooses(plans);
+    open.button("Offer files to someone").click();
+    await shown(view);
+    assert.deepEqual([to.value, kernel.asked("file.offer")], ["", []]);
+    assert.match(open.classed("trouble")[0]?.textContent ?? "", /^To is missing/);
+    late(seats);
+    await shown(view);
+    // The same person sits there too, and was chosen for the other thread.
+    assert.equal(to.value, "");
+  }
+
+  // The offers of a thread that is chosen no more are not shown when they come.
+  await chooses("");
+  come({ offers: { offers: [{ offer: "ofr_2", files: [{ name: "a.txt", size: 1 }], from: OTHER_PERSON, to: ME, state: "offered", expires_at: 1 }] } });
+  await shown(view);
+  assert.ok(!made.textContent.includes("a.txt"));
+  assert.equal(open.hidden, true);
+});
+
+test("shared threads that read alike are told apart by who sits there, and then by when they were begun, and never by an id", async () => {
+  const id = (hour: number, end: string) => `sth_${(Date.UTC(2027, 0, 31, hour)).toString(16).padStart(12, "0").replace(/^(.{8})/, "$1-")}-770b-b745-a62792bb87${end}`;
+  const [garden, one, other, third] = [id(8, "01"), id(9, "02"), id(10, "03"), id(11, "04")];
+  const { ground: on } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [[garden, "Garden"], [one, "Plans"], [other, "Plans"], [third, "Plans"]].map(([thread, title]) => ({ thread, title, archived: false })) } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: [{ person: ME, account: "me" }, ...(thread === third ? [] : [{ person: OTHER_PERSON, account: "bob" }])] } }),
+  });
+  const words = (await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent) ?? [];
+  const at = (hour: number) => new Date(Date.UTC(2027, 0, 31, hour)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  assert.deepEqual(words, ["Choose one", "Garden", `Plans, with bob, begun ${at(9)}`, `Plans, with bob, begun ${at(10)}`, "Plans, with nobody else"]);
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {

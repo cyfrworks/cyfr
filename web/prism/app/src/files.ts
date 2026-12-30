@@ -9,12 +9,11 @@ import { type View, button, el } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { drawn } from "./markdown.ts";
 import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, several, when } from "./parts.ts";
-import { shared } from "./threads.ts";
+import { SHOWN } from "./there.ts";
+import { sharedChoices } from "./threads.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
-/** The most of a file that is shown. One that is longer is downloaded. */
-const SHOWN = 2_000_000;
 /** The most of a file one call writes: its base64 is a third longer, and a call holds no more. */
 const PIECE = 180_000;
 
@@ -150,13 +149,15 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
   const seated = new Choices("Nobody else sits in this thread.");
   const thread = picker("Shared thread", threads, {
     chose: () => {
+      // What is still being read is of the thread that was chosen before.
+      reading++;
       offer.hidden = thread.read() === undefined;
       if (offer.hidden) return shown.replaceChildren();
       void seated.offer(others());
       return read();
     },
   });
-  void threads.offer(shared(ground).then((sits) => [...sits].map(([id, { title, seat }]) => [id, seat && seat !== title ? `${title}, with ${seat}` : title])));
+  void threads.offer(sharedChoices(ground));
   const others = async () => {
     const found: Choice[] = [];
     const of = { thread: thread.read() as string };
