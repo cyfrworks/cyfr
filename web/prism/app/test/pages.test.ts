@@ -2537,6 +2537,34 @@ test("each message shows when it was said, and the first of a day on which day",
   }
 });
 
+test("one's own message shows no time and begins no day before the home said when it was said", async () => {
+  const [first, night] = [new Date(2026, 11, 30, 23, 40).getTime(), new Date(2026, 11, 30, 23, 59).getTime()];
+  const { ground: on, kernel } = await ground({ "message.send": { sent: { message: "m2", seq: 2, thread: THREAD } } });
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const shows = () => (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-at"));
+  kernel.says(THREAD, { message: { id: "m1", body: "Good evening", at: first, author: { aqua: ME } } }, 1);
+  const words = made.classed("composer")[0]?.tagged("textarea")[0] as Page;
+  words.value = "Good night";
+  words.dispatch("input");
+  made.button("Send").click();
+  await settle();
+  assert.deepEqual(shows(), [when(first), null]);
+  kernel.says(THREAD, { message: { id: "m2", body: "Good night", at: night, author: { person: ME } } }, 2);
+  assert.deepEqual(shows(), [when(first), new Date(night).toLocaleTimeString(undefined, { timeStyle: "short" })]);
+});
+
+test("the words of a message's time are made once, however much comes after it", async (t) => {
+  const { ground: on, kernel } = await ground();
+  const made = await shown(threadView(on, { known() {}, changed() {}, update }, THREAD));
+  const [time, whole] = [t.mock.method(Date.prototype, "toLocaleTimeString"), t.mock.method(Date.prototype, "toLocaleString")];
+  const at = new Date(2026, 11, 29, 9, 0).getTime();
+  // Then one that is heard last and stands first of the day: only which of the words are shown changes.
+  for (const seq of [...Array.from({ length: 100 }, (_, nth) => nth + 2), 1]) kernel.says(THREAD, { message: { id: `m${seq}`, body: "Hello", at: at + seq * 60_000, author: { aqua: ME } } }, seq);
+  assert.deepEqual([time.mock.callCount(), whole.mock.callCount()], [101, 101]);
+  const shows = (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-at") ?? "");
+  assert.deepEqual([shows[0], shows.slice(1).some((words) => words.includes("2026"))], [when(at + 60_000), false]);
+});
+
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});
