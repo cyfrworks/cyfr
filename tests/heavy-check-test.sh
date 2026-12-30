@@ -1757,6 +1757,14 @@ t_await_queue() {
   printf '%s\n' "_START=$$" '==> heavy-check: queued, 1 of 1 waiting, behind:' '==> heavy-check: running (quarter 1, processors 0) after 9s queued: x' > "$scratch/task"
   [ "$(AWAIT_POLL_SECONDS=1 await "$scratch/task" '' 2)" = 2 ] || fail 'a running check was awaited past its deadline'
   has_line '^DEADLINE after 2s' "$scratch/err" || fail 'the run deadline was not named'
+  # As scripts/github-check.sh says it, whose check waits here and then there.
+  printf '%s\n' "_START=$$" '==> github-check: queued here, 1 of 1 waiting: 24 of 24 run, 0 of 3 from this worktree' > "$scratch/task"
+  (sleep 3; printf '%s\n' '==> github-check: queued at GitHub' '==> github-check: running' "_EXIT=$$ 0" >> "$scratch/task") &  # sleep-ok: the check stays queued past the run deadline of 1 s
+  w=$!; started+=("$w")
+  [ "$(AWAIT_POLL_SECONDS=1 await "$scratch/task" '' 1)" = 0 ] || fail "the run deadline ran out while GitHub's check was queued"
+  wait "$w"
+  printf '%s\n' "_START=$$" '==> github-check: queued at GitHub' '==> github-check: running' > "$scratch/task"
+  [ "$(AWAIT_POLL_SECONDS=1 await "$scratch/task" '' 2)" = 2 ] || fail "GitHub's running check was awaited past its deadline"
 }
 
 cases=(

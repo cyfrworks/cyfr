@@ -15,10 +15,9 @@ import (
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
-// What Claude Code asks its person in a turn, as the Agent SDK hands it to the
-// bridge, carried on the wire as a `question` and answered by the person's
-// `reply` alone, by the SDK's documented way, once. The driver answers nothing
-// by itself.
+// What Claude Code asks in a turn, as the Agent SDK hands it to the bridge.
+// The driver carries it as a `question` and gives the holder's `reply` to the
+// SDK once, by its documented way.
 //
 //   - A permission (`canUseTool`, any tool but AskUserQuestion) is the
 //     options the SDK documents for its callback (the SDK's "Handle approvals
@@ -29,7 +28,7 @@ import (
 //     `localSettings`, as that page's example keeps them), never one that sets
 //     a mode or adds folders, offered only where there is one and Claude Code
 //     does not say to leave the choice out; and Reject, the call denied with
-//     that page's own message, after which Claude goes on.
+//     the reason CYFR gives, after which Claude goes on.
 //   - AskUserQuestion is one form with no words above its fields: a field
 //     per question, the question said once as its title (its short header,
 //     a label of Claude Code's own screen, is not passed on), a single pick
@@ -45,8 +44,8 @@ import (
 // types, a limit the wire does not carry, a question past the wire's bounds)
 // ends the turn `asked`.
 
-// rejected is the message a Reject gives Claude: the documentation's own.
-const rejected = "User declined"
+// rejected tells Claude why a turn gives no leave.
+const rejected = "CYFR does not grant permission in a turn."
 
 // question is one question carried and not yet answered or withdrawn: the
 // bridge's id for it, and the SDK's result for each of its options,
@@ -389,7 +388,7 @@ func (d *driver) question(a asking) error {
 	return d.h.Write(job(map[string]any{"op": "interrupt"}))
 }
 
-// reply gives the person's reply to the program, once, and answers it once
+// reply gives the holder's reply to the program, once, and answers it once
 // the bridge has said the program took it.
 func (d *driver) reply(r brainwire.Reply) error {
 	q, ok := d.waiting[r.Question]
@@ -413,6 +412,12 @@ func (d *driver) answered(bridge string, gone bool) error {
 	for wire, q := range d.waiting {
 		if q.bridge == bridge {
 			delete(d.waiting, wire)
+			if gone {
+				if err := d.c.Unasked(wire); err != nil {
+					return err
+				}
+			}
+			break
 		}
 	}
 	id, ok := d.replies[bridge]

@@ -143,8 +143,8 @@ COPY apps/locus/runner/ apps/locus/runner/
 RUN cargo build --locked --profile runner-release -p cyfr-runner \
     && install -D -m 0755 target/runner-release/cyfr-runner /out/cyfr-runner
 
-# ---- The process helper, cyfr-locus, cyfr-stub, cyfr-browser and the
-# brain drivers cyfr-claude-code, cyfr-codex and cyfr-acp: static Go binaries, pinned
+# ---- The process helper, cyfr-locus, cyfr-stub and the brain drivers
+# cyfr-claude-code, cyfr-codex and cyfr-acp: static Go binaries, pinned
 # to the Go release apps/locus/keeper/go.mod names ----
 FROM golang:1.27.5-alpine@sha256:8a75a689dd0c842764e6df05ff6d8a06fd2c2824f3668352f747bef28e6b39fa AS keeper
 WORKDIR /src
@@ -153,7 +153,6 @@ RUN go mod download
 COPY apps/locus/keeper/ ./
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-locus . \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-stub ./cmd/cyfr-stub \
-    && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-browser ./cmd/cyfr-browser \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-claude-code ./cmd/cyfr-claude-code \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-codex ./cmd/cyfr-codex \
     && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/cyfr-acp ./cmd/cyfr-acp \
@@ -221,24 +220,6 @@ LABEL org.opencontainers.image.licenses="Apache-2.0"
 # a published fix among them. The script, mounted for this layer alone,
 # holds apt's lists to that key, so no layer is cached under a key its
 # lists were not. A local build may leave it at 0, unchecked.
-#
-# Aqua's browser is Debian's Chromium (cyfr-browser, below), upgraded with
-# the rest at each build, with a font for the pages it renders. It is drawn
-# on a screen of its own, which a person sees and uses over VNC: TigerVNC's
-# Xtigervnc is the display and the VNC server in one, fvwm the window
-# manager, without which a window a page opens has no way to be closed and
-# a box of Aqua's takes the keyboard from the person, and xrandr
-# (x11-xserver-utils) gives the display the size of the person's view
-# (apps/locus/keeper/cmd/cyfr-browser/screen.go). Chromium and Xtigervnc
-# link libgbm and libGLX, and neither uses a GPU here: Chromium draws in
-# software of its own. So Mesa's gallium driver, which libgbm1 and
-# libglx-mesa0 depend on, is purged past the dependency check with what it
-# alone pulled in (LLVM, Z3 and theirs, about 190 MiB), so none of it is
-# present or listed: starting from mesa-libgallium, a package the browser
-# brought joins the purge when only the purge's own packages depend on it.
-# What depends on mesa-libgallium keeps that one unmet dependency, and
-# every other dependency stays met. No later layer and nothing at run time
-# calls apt, and one that did would have to install mesa-libgallium first.
 ARG APT_REFRESH=0
 RUN --mount=type=bind,source=scripts/apt-key.sh,target=/tmp/apt-key.sh \
     bash /tmp/apt-key.sh --update "${APT_REFRESH}" && apt-get upgrade -y && apt-get install -y \
@@ -252,27 +233,6 @@ RUN --mount=type=bind,source=scripts/apt-key.sh,target=/tmp/apt-key.sh \
     squashfs-tools \
     e2fsprogs \
     procps \
-    && apt-get install -y --no-install-recommends fonts-liberation fonts-dejavu-core fonts-noto-color-emoji fonts-noto-cjk \
-    && dpkg-query -W -f '${Package}\n' | sort > /tmp/before-browser \
-    && apt-get install -y --no-install-recommends chromium tigervnc-standalone-server fvwm x11-xserver-utils \
-    && dpkg-query -W -f '${Package}\n' | sort | comm -13 /tmp/before-browser - > /tmp/browser-brought \
-    && depends() { dpkg-query -W -f '${Depends},${Pre-Depends}\n' "$@" | tr ',' '\n' \
-         | sed 's/ *(.*//; s/ *|.*//; s/^ *//; s/:any$//' | grep . | sort -u; } \
-    && echo mesa-libgallium > /tmp/purged \
-    && while :; do \
-         { cat /tmp/purged; depends $(cat /tmp/purged) | grep -xF -f /tmp/browser-brought; } | sort -u > /tmp/candidates; \
-         dpkg-query -W -f '${Package}\n' | grep -vxF -f /tmp/candidates > /tmp/outside; \
-         depends $(cat /tmp/outside) | grep -vx mesa-libgallium > /tmp/wanted; \
-         { echo mesa-libgallium; grep -vxF -f /tmp/wanted /tmp/candidates; } | sort -u > /tmp/next; \
-         cmp -s /tmp/next /tmp/purged && break; \
-         mv /tmp/next /tmp/purged; \
-       done \
-    && grep -q '^libllvm' /tmp/purged \
-    && dpkg --purge --force-depends $(cat /tmp/purged) \
-    && rm /tmp/before-browser /tmp/browser-brought /tmp/purged /tmp/candidates /tmp/outside /tmp/wanted /tmp/next \
-    && ldconfig \
-    && ! ldd /usr/lib/chromium/chromium /usr/bin/Xtigervnc /usr/bin/fvwm /usr/bin/xrandr /usr/lib/*/libgbm.so.1 | grep -q 'not found' \
-    && ! apt-get check 2>&1 | grep 'Depends:' | grep -qv 'Depends: mesa-libgallium ' \
     && rm -rf /var/lib/apt/lists/* \
     && sed -i '/en_US.UTF-8/s/^# //g' /etc/locale.gen \
     && locale-gen
@@ -399,18 +359,6 @@ COPY --from=guest /out/ /usr/lib/cyfr/guest/
 # reaches CYFR's tools: it asks the driver's socket for the list and for
 # each call's answer, and holds nothing.
 COPY --from=keeper /out/cyfr-stub /opt/cyfr/bin/cyfr-stub
-# Aqua's browser: the command of a person's browser row, which the backends
-# role runs on a terminal in the row's kept home. It starts the image's
-# Chromium with its profile there, on a screen of its own, and drives it
-# over its debugging pipe, which stays inside the box: no debugging port is
-# opened. Chromium's managed policy holds a person at its screen to what
-# Aqua's own open reaches: http and https pages, in one profile with no
-# sign-in, extension, developer tools, download or file of the box's, and
-# no page of Chrome's own but a blank new tab and the panels its toolbar
-# opens; and it stops what the driver's switches do not of the traffic a
-# browser makes on its own.
-COPY --from=keeper /out/cyfr-browser /opt/cyfr/bin/cyfr-browser
-COPY apps/locus/keeper/cmd/cyfr-browser/screen/policy.json /etc/chromium/policies/managed/cyfr.json
 # Claude Code's driver, as a brain of CYFR's: the start of a brain row's
 # command, before the harness's own, which it starts and speaks the
 # harness's protocol to in the row's kept home; it speaks the brain wire to

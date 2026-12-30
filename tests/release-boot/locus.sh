@@ -80,6 +80,6 @@ server_stop "$CELL"
 asked="$(sort "$WORK/world.log" | uniq -c | xargs)"
 [ "$asked" = '2 {path:/let-in}' ] || fail "the world outside was not asked once by each run that was let there, and by no other: $asked"
 for secret in "${LOG_SECRETS[@]}"; do
-  ! grep -qF -- "$secret" "$CELL/boot.log" "$CELL/locus.log" || fail "a log of the cell has a secret of the run's"
+  ! grep -qF -- "$secret" "$CELL"/{boot,teller,locus}.log || fail "a log of the cell has a secret of the run's"
 done
 step "a reagent runs in the Locus beside a home, is let to the host its person says and is answered there, and to none it is not"

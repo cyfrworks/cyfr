@@ -71,15 +71,14 @@ func (k *keeper) keepHomesAt(t *testing.T, root string) *keeper {
 }
 
 // homeRequest sends a home request naming the kept home at path by its id
-// and answers its reply; a home_make must be answered home_made with uid,
-// the uid the draw gives the home.
+// and answers its reply. A successful home_make must name uid when uid is nonzero.
 func (k *keeper) homeRequest(t *testing.T, typ, id, path string, uid int) map[string]any {
 	t.Helper()
 	req := &protocol.Request{V: protocol.Version, Type: typ, ID: id, Home: filepath.Base(path)}
 	req.Athanor = k.athanorOf(req.Home)
 	k.s.handle(k.c, req)
 	reply := k.reply(t)
-	if typ == protocol.TypeHomeMake && reply["type"] == protocol.TypeHomeMade && reply["uid"] != float64(uid) {
+	if uid != 0 && typ == protocol.TypeHomeMake && reply["type"] == protocol.TypeHomeMade && reply["uid"] != float64(uid) {
 		t.Fatalf("home_make %s of %s answered uid %v, want %d", id, path, reply["uid"], uid)
 	}
 	return reply
@@ -236,14 +235,19 @@ func TestAKeptHomeLivesUnderItsOwnUID(t *testing.T) {
 // uid's.
 func TestAPooledUIDCannotReadAKeptHome(t *testing.T) {
 	k := keptKeeper(t)
-	uid := testKeptFirst
 	path := k.keptPath("vlt_home-b")
-	if made := k.homeRequest(t, protocol.TypeHomeMake, "m1", path, uid); made["type"] != protocol.TypeHomeMade {
+	made := k.homeRequest(t, protocol.TypeHomeMake, "m1", path, 0)
+	assigned, ok := made["uid"].(float64)
+	if made["type"] != protocol.TypeHomeMade || !ok || assigned < testKeptFirst || assigned > testKeptLast {
 		t.Fatalf("home_make: %v", made)
 	}
-	kept, rcK := k.spawnKept(t, "k1", `echo secret > "$HOME/notes"; echo done`, path, uid)
+	uid := int(assigned)
+	kept, rcK := k.spawnKept(t, "k1", `echo secret > "$HOME/notes" && echo done`, path, uid)
 	rcK.readUntil(t, func() bool { return false })
 	k.releasedPair(t, kept)
+	if got := string(rcK.got[frame.StreamStdout]); got != "done\n" {
+		t.Fatalf("the kept spawn did not write its notes: %q", got)
+	}
 
 	spawnID, _, rc := k.spawn(t, "p1", `if cat `+path+`/notes; then echo read; else echo refused; fi; ls `+k.s.cfg.Kept.Root+` || echo unlisted`, map[string]string{}, false)
 	rc.readUntil(t, func() bool { return false })

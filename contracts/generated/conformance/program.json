@@ -95,7 +95,7 @@
               ]
             },
             "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "way": "browser"
+            "way": "brain"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -163,7 +163,7 @@
               ]
             },
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "browser"
+            "brain"
           ],
           "expect": "refused",
           "why": "as a list of its members"
@@ -2288,7 +2288,7 @@
                           16
                         ]
                       },
-                      "way": "browser"
+                      "way": "brain"
                     }
                   ],
                   32

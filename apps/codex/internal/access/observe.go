@@ -17,6 +17,7 @@ import (
 // it puts on a join container, which compose does not start.
 const (
 	labelProject      = "com.docker.compose.project"
+	labelWorkingDir   = "com.docker.compose.project.working_dir"
 	labelService      = "com.docker.compose.service"
 	labelJoinProject  = "com.cyfr.access.project"
 	labelJoinID       = "com.cyfr.access.join-id"

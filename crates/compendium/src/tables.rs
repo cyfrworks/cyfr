@@ -17,6 +17,7 @@ arca::domain! {
         compendium_seeded: Athanor,
         compendium_shipped: Home,
         compendium_sources: Athanor,
+        compendium_source_revisions: Athanor,
         compendium_builds: Athanor,
         compendium_orders: Home,
         compendium_registries: Athanor,
@@ -99,6 +100,9 @@ arca::statements! { CompendiumTables;
     SET_SOURCE = update compendium_sources
         set "revision = :revision, files_digest = :files_digest, files_holder = :files_holder, files_bytes = :files_bytes"
         where "entry = :entry";
+    LAST_REVISION = query "SELECT r.revision AS n FROM own_compendium_source_revisions r";
+    ADD_REVISION = insert compendium_source_revisions (revision);
+    DROP_REVISIONS = delete compendium_source_revisions where "revision < :revision";
     DROP_SOURCE = delete compendium_sources where "entry = :entry";
 
     BUILD = query "SELECT b.build, b.entry, b.version, b.source_revision, b.sources_digest, b.sources_bytes,
