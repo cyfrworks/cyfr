@@ -1015,7 +1015,8 @@ mod tests {
         // The same bytes from somebody who had read more are from there too.
         home.puts_from(me, path, b"1", from(&[other])).await;
         assert_eq!(drew_on().await, from(&[one, other]));
-        // Moved, it is the same file, and written over it is another.
+        // Moved, it is the same file. What it is called now was chosen by
+        // whoever moved it.
         let moved = home.rows(me, |rows| {
             let way = Way::parse("data/a", "data/b").unwrap();
             Moving::of(rows, way)?.moves(rows, &ScopeSet::new())?;
@@ -1023,8 +1024,12 @@ mod tests {
         });
         let moved = moved.await.unwrap().unwrap();
         assert_eq!(moved.drew_on, from(&[one, other]));
+        // Written over it has other bytes, and is called what it was.
         home.puts_from(me, path, b"2", from(&[other])).await;
         assert_eq!(drew_on().await, from(&[other]));
+        home.puts(me, path, b"3").await;
+        assert_eq!(drew_on().await, from(&[other]));
+        home.deletes(me, path).await;
         home.puts(me, path, b"3").await;
         assert_eq!(drew_on().await, ScopeSet::new());
     }

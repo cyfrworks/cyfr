@@ -258,15 +258,16 @@ async fn a_file_is_found_as_it_stands_for_whoever_copies_it() {
         assert_eq!(at(me, named).await, invalid, "{named}");
     }
 
-    // Written over, it is at another revision, by which whoever saw it knows.
+    // Written over, it is at another revision, by which whoever saw it knows,
+    // and is still called what whoever wrote it first called it.
     home.puts(me, "data/a.glb", b"another").await;
     let found = at(me, "data/a.glb").await.unwrap();
     assert_eq!((found.revision, found.size), (Revision(2), 7));
-    assert_eq!(found.drew_on, ScopeSet::new());
+    assert_eq!(found.drew_on, all(&[elsewhere(7)]));
 }
 
 /// A run names what it writes, so a name says something of what the run had
-/// read, and so does that there is one. A folder is there by a file in it.
+/// read, and so does that there is one. A folder is there by what is in it.
 #[tokio::test]
 async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
     let (home, [own, studio, pair]) = written_from_elsewhere().await;
@@ -275,7 +276,7 @@ async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
         ("data/in/", None, &[own, studio, pair][..]),
         ("data/in/", Some("a.txt"), &[own, pair]),
         ("data/in/", Some("deep/"), &[own]),
-        ("data/", None, &[own, studio]),
+        ("data/", None, &[own, studio, pair]),
         ("data/", Some("in/"), &[own]),
         ("data/none/", None, &[own]),
     ] {
@@ -508,8 +509,11 @@ async fn whoever_is_refused_something_for_a_file_has_read_what_it_drew_on() {
             .await;
         refused(named, came)
     };
-    for (named, read) in [("data/in", studio), ("data/in/a.txt/b.txt", studio)] {
-        let taken = told("file_path_taken", &[read]);
+    for (named, read) in [
+        ("data/in", &[studio, pair][..]),
+        ("data/in/a.txt/b.txt", &[studio]),
+    ] {
+        let taken = told("file_path_taken", read);
         assert_eq!(writes(named, "x", None).await, taken, "{named}");
     }
 
@@ -583,7 +587,7 @@ async fn whoever_is_refused_something_of_an_offer_has_read_its_thread() {
         ScopeId::Shared(home.thread),
         ScopeId::Athanor(athanor_of(home.sender)),
     ];
-    let turn = home.turn(home.sender);
+    let turn = home.turn_beside(home.sender, Some(home.thread));
     home.puts(home.sender, "data/a.txt", TEN).await;
     let args = FileOfferArgs {
         thread: home.thread,
@@ -692,8 +696,8 @@ async fn whoever_writes_a_file_has_read_what_is_said_of_it() {
     assert_eq!(writes("another", None, Some(4)).await, its, "it does not");
     assert_eq!(writes(" More.", None, Some(10)).await, its, "it goes on");
     assert_eq!(writes("another", None, None).await, its, "it was there");
-    let own = all(&[own]);
-    assert_eq!(writes("another", None, None).await, own, "nothing is left");
+    // Nothing is left of its bytes, and it is called what it was.
+    assert_eq!(writes("another", None, None).await, its, "it has its name");
 }
 
 /// What a turn writes was written from all it had read by then, and whoever
