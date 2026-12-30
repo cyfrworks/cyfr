@@ -17,7 +17,6 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
-	"github.com/cyfr/codex/internal/version"
 	"github.com/spf13/pflag"
 )
 
@@ -201,9 +200,6 @@ func TestAnUpdateOfACopyAsksTheOriginalNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	useRealEngine(t, &markedDocker{marks: map[string]string{projectName(r.project): original}})
-	saved := latestRelease
-	t.Cleanup(func() { latestRelease = saved })
-	latestRelease = func(context.Context) (string, error) { return version.Version, nil }
 	flagsAsTheyWere(t, []string{"update"})
 	os.Remove(filepath.Join(r.fake, "log"))
 	out, err := runCommand(t, t.Context(), "update", "--yes")
