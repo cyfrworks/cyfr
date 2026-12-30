@@ -990,6 +990,8 @@ async fn a_build_from_before_its_person_s_account_was_closed_stores_nothing() {
             tokio::join!(tasks.settle(), meanwhile);
         } else {
             home.comes_back().await;
+            // Were it run, it would not be held back.
+            goes.notify_one();
             tasks.settle().await;
         }
         assert_eq!(builds.1.load(Ordering::SeqCst), usize::from(runs));
