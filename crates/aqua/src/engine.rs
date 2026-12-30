@@ -26,8 +26,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, Picture, Place, Sight, StopReason, ToolCall, ToolOutcome,
-    TurnEvent, heard,
+    BrainEnd, BrainRequest, CallId, NO_KEY, Picture, Place, Sight, StopReason, ToolCall,
+    ToolOutcome, TurnEvent, heard,
 };
 use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WallTime, WriteTx};
 use canvas::Canvas;
@@ -39,12 +39,13 @@ use opus::{
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::model::Tool;
+use prima::op::Replay;
 use prima::task::{Exit, Token};
 use prima::{
     Actor, CardId, Class, OpName, Operation as _, Reason, Refusal, Revision, RunId, ScopeSet,
     SharedThreadId, Stage, ThreadRef,
 };
-use sanctum::{Answered, Caller, Clearance, RawCall, Said, Sanctum, asking};
+use sanctum::{Answered, Caller, Clearance, RawCall, Repeat, Said, Sanctum, asking};
 use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
@@ -54,7 +55,7 @@ use crate::crew::{Crew, Crewed};
 use crate::hand::{Doing, Hand, Held};
 use crate::ops::crew::{Brain as Thinks, Model, Program};
 use crate::tables::{EVENTS, TurnRow};
-use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, Turns, Work};
+use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, SESSION_LOST, Turns, Work};
 
 /// Rises when a run ends.
 const RUN_ENDED: Head = Head::new("opus.run.ended");
@@ -71,6 +72,9 @@ const NO_SUCH_TOOL: Refusal = Refusal::new(
     Reason::new("tool_not_found"),
     "There is no such tool.",
 );
+/// What the Gate says of a call that may have been made and of which no row
+/// says what came of it.
+const LOST: Refusal = Repeat::<RunStart>::unanswerable();
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("answer_unreadable"),
@@ -93,10 +97,30 @@ fn retry(failures: u32) -> Option<Duration> {
 /// What a call of a step came to.
 enum Came {
     /// It was a run, which ended so and drew on these.
-    Ran(RunEnd, ScopeSet),
+    Ran(Ran),
     /// It was answered at once.
     Answered(Answered),
     Refused(Refusal),
+}
+
+/// A run that ended.
+struct Ran {
+    end: RunEnd,
+    /// What it drew on.
+    read: ScopeSet,
+    /// The defaults its person changed that have its key go somewhere else.
+    moved: Option<String>,
+}
+
+impl Ran {
+    /// One of which nobody can say what came of it.
+    fn unknown() -> Self {
+        Self {
+            end: RunEnd::Uncertain,
+            read: ScopeSet::new(),
+            moved: None,
+        }
+    }
 }
 
 enum Expiry {
@@ -138,11 +162,12 @@ impl Engine {
     pub(crate) fn start(&self, turn: Begun) {
         let Begun { carrying, held } = turn;
         // It is somebody's until one who carries it on is through with it,
-        // however often that takes another start.
-        let begun = Arc::new(Mutex::new(Some(held)));
-        let (engine, turn) = (self.clone(), Arc::new(carrying));
+        // however often that takes another start. That is let go of first, and
+        // then what this carrying has not written of it.
+        let of = (Arc::new(Mutex::new(Some(held))), carrying);
+        let engine = self.clone();
         let work = move |token: Token| {
-            let (engine, turn, begun) = (engine.clone(), turn.clone(), begun.clone());
+            let (engine, (begun, turn)) = (engine.clone(), of.clone());
             // And that one's for as long as they are there, and no longer.
             let carries = engine.hand.take(Doing::Carrying(turn.turn));
             let carried = async move {
@@ -215,6 +240,7 @@ impl Engine {
     /// for as long: it rests once the turn is answered, and ends with
     /// whatever else ends the carrying.
     async fn carry(&self, turn: &Arc<Carrying>, token: &Token) -> Result<(), Exit> {
+        let _leaves = Leaves(turn, &self.hand);
         let mut mind = None;
         let left = self.carries(turn, token, &mut mind).await;
         if let Some(mind) = mind {
@@ -238,7 +264,9 @@ impl Engine {
         let over = loop {
             let why = match self.goes(turn, &stops, mind).await {
                 Ok(_) if token.is_cancelled() => return Err(Exit::Done),
-                Ok(_) if revoked.is_cancelled() => break StopReason::StandingEnded,
+                Ok(_) if revoked.is_cancelled() => {
+                    break TurnEvent::Stop(StopReason::StandingEnded);
+                }
                 Ok(Left::Over) => return Err(Exit::Done),
                 Ok(Left::Idle) => return Ok(()),
                 // Nothing of it has failed: it is taken up again once its
@@ -249,8 +277,8 @@ impl Engine {
             match why.class {
                 // Whoever has the home now ends what this one left.
                 Class::NotOwner => return Err(Exit::Done),
-                Class::Unauthenticated => break StopReason::StandingEnded,
-                _ if !may_pass(&why) => break StopReason::Abandoned,
+                Class::Unauthenticated => break TurnEvent::Stop(StopReason::StandingEnded),
+                _ if !may_pass(&why) => break TurnEvent::Failed(why),
                 _ => {}
             }
             // One that has come further since has not failed at that yet.
@@ -258,7 +286,7 @@ impl Engine {
                 (failures, at) = (0, landed());
             }
             let Some(wait) = retry(failures) else {
-                break StopReason::Abandoned;
+                break TurnEvent::Failed(why);
             };
             failures += 1;
             either(sleep(wait), stops.cancelled()).await;
@@ -272,9 +300,9 @@ impl Engine {
     /// Ends `turn` for `why`, as soon as that can be written. One of which it
     /// cannot for so long is left as one is that the home was closed on: the
     /// next message in its thread ends it, or the next stop of it.
-    async fn ends(&self, turn: &Arc<Carrying>, why: StopReason, token: &Token) -> Exit {
+    async fn ends(&self, turn: &Arc<Carrying>, why: TurnEvent, token: &Token) -> Exit {
         let mut failures = 0;
-        while let Err(why) = self.gives_up(turn, why).await {
+        while let Err(why) = self.gives_up(turn, why.clone()).await {
             if why.class == Class::NotOwner {
                 return Exit::Done;
             }
@@ -296,7 +324,7 @@ impl Engine {
     /// Ends `turn`, which may go on no more, and what it had going. One that
     /// has ended stays as it did. The rows of somebody the home has let go
     /// are opened by nothing, and stay as they are.
-    async fn gives_up(&self, turn: &Arc<Carrying>, why: StopReason) -> Result<(), Refusal> {
+    async fn gives_up(&self, turn: &Arc<Carrying>, why: TurnEvent) -> Result<(), Refusal> {
         let id = turn.turn;
         let ended = self.end(turn, move |turns| turns.give_up(id, why));
         match ended.await {
@@ -314,6 +342,9 @@ impl Engine {
         mind: &mut Option<Mind>,
     ) -> Result<Left, Refusal> {
         loop {
+            if self.catches_up(turn).await?.is_none() {
+                return Ok(Left::Over);
+            }
             let id = turn.turn;
             let open = self.read(turn, move |_, rows| turns::open(rows, id));
             let open = match open.await? {
@@ -342,6 +373,23 @@ impl Engine {
                 None => return Ok(Left::Over),
             }
         }
+    }
+
+    /// Writes down what the turn has read by another session of its program's,
+    /// where that is still to be: before anything else is done for it, by
+    /// whoever takes it up, the first time or again. None when it has ended or
+    /// was taken over.
+    async fn catches_up(&self, turn: &Arc<Carrying>) -> Result<Option<()>, Refusal> {
+        if !turn.is_behind() {
+            return Ok(Some(()));
+        }
+        let id = turn.turn;
+        let written = self.write(turn, move |_, _, turns| turns.note_written_to(id));
+        let written = written.await?;
+        if written.is_some() {
+            turn.caught_up();
+        }
+        Ok(written)
     }
 
     /// Waits for the step under the turn's deadline. If a card renewed the
@@ -539,10 +587,10 @@ impl Engine {
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
         if let Some(run) = open.run {
             // It was started before whoever did this started over.
-            let ended = self.ended(turn, run, token).await?;
+            let ended = self.ended(turn, run, token).await?.map(Came::Ran);
             return Ok(ended.map(|came| said(&open.work, came)));
         }
-        let mut events = Vec::new();
+        let mut omitted_history = false;
         let (name, raw) = match &open.work {
             Work::Brain(request) => {
                 let Some((who, tools)) = self.who(turn, open, request).await? else {
@@ -563,16 +611,20 @@ impl Engine {
                             None => Err(Sight::Older),
                             Some((_, _, picture)) => {
                                 let sees = self.sees(turn, open, picture, model, token);
-                                let Some((seen, read)) = sees.await? else {
+                                let Some(seen) = sees.await? else {
                                     return Ok(None);
                                 };
-                                events.push(TurnEvent::BrainDrew(read));
                                 seen
                             }
                         };
                         let seen = seen.as_deref().map_err(|sight| *sight);
-                        let run = brain::run(request, model, &who, &tools, seen);
-                        (Ok(RunStart::NAME), run.and_then(|run| RawCall::of(&run)))
+                        let run = brain::run(request, model, &who, &tools, seen).and_then(
+                            |(run, omitted_person)| {
+                                omitted_history = omitted_person;
+                                RawCall::of(&run)
+                            },
+                        );
+                        (Ok(RunStart::NAME), run)
                     }
                 }
             }
@@ -584,12 +636,12 @@ impl Engine {
         };
         let came = match (name, raw) {
             (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why)),
-            (Ok(name), Ok(raw)) => self.calls(turn, open, name, raw, token).await?,
+            (Ok(name), Ok(raw)) => {
+                self.calls(turn, open, name, raw, omitted_history, token)
+                    .await?
+            }
         };
-        Ok(came.map(|came| {
-            events.extend(said(&open.work, came));
-            events
-        }))
+        Ok(came.map(|came| said(&open.work, came)))
     }
 
     /// Waits for the fence of `turn` to close. A retryable read leaves the
@@ -609,8 +661,8 @@ impl Engine {
     }
 
     /// `picture` as `model` sees it: its bytes, or how it is seen in their
-    /// place, and what was drawn on to say so. None when the turn is at this
-    /// step no more, or `token` was cancelled.
+    /// place. None when the turn is at this step no more, or `token` was
+    /// cancelled.
     async fn sees(
         &self,
         turn: &Arc<Carrying>,
@@ -618,49 +670,58 @@ impl Engine {
         picture: &Picture,
         model: &Model,
         token: &Token,
-    ) -> Result<Option<(Result<Vec<u8>, Sight>, ScopeSet)>, Refusal> {
-        let Some((takes, read)) = self.takes(turn, open, model, token).await? else {
+    ) -> Result<Option<Result<Vec<u8>, Sight>>, Refusal> {
+        let Some(takes) = self.takes(turn, open, model, token).await? else {
             return Ok(None);
         };
         if !takes.contains(&picture.media_type) {
-            return Ok(Some((Err(Sight::NotTaken), read)));
+            return Ok(Some(Err(Sight::NotTaken)));
         }
-        let shown = self.shown(turn, picture).await?;
-        Ok(shown.map(|seen| (seen, read)))
+        self.shown(turn, picture).await
     }
 
-    /// The kinds of file `model` takes, as its reagent says when it is asked,
-    /// and what that drew on: nothing else in the home knows. It is asked
-    /// once for as long as the turn is carried, and again where it gave no
-    /// answer: until it does it takes none.
+    /// The kinds of file `model` takes, as its reagent says when it is asked:
+    /// nothing else in the home knows. It is asked once for as long as the
+    /// turn is carried, and again where it gave no answer: until it does it
+    /// takes none.
+    ///
+    /// Whether it is shown a picture follows from this, whatever it said. So
+    /// the turn has read what that drew on before the model is asked anything
+    /// else, and what asks it then is told from that too.
     async fn takes(
         &self,
         turn: &Arc<Carrying>,
         open: &Arc<Open>,
         model: &Model,
         token: &Token,
-    ) -> Result<Option<(Vec<String>, ScopeSet)>, Refusal> {
+    ) -> Result<Option<Vec<String>>, Refusal> {
         if let Some(takes) = turn.takes.get() {
             return Ok(Some(takes.clone()));
         }
-        let nothing = (Vec::new(), ScopeSet::new());
         let Ok(raw) = brain::describes(model).and_then(|run| RawCall::of(&run)) else {
-            return Ok(Some(nothing));
+            return Ok(Some(Vec::new()));
         };
         let key = brain::describing(&open.idem);
-        let Some(asked) = self.asks(turn, RunStart::NAME, raw, key, token).await? else {
+        let Some(asked) = self
+            .asks(turn, open, RunStart::NAME, raw, key, token)
+            .await?
+        else {
             return Ok(None);
         };
         let Ok(run) = asked.and_then(|answer| started(&answer)) else {
-            return Ok(Some(nothing));
+            return Ok(Some(Vec::new()));
         };
-        let Some(Came::Ran(end, read)) = self.ended(turn, run, token).await? else {
+        let Some(Ran { end, read, .. }) = self.ended(turn, run, token).await? else {
             return Ok(None);
         };
-        let said = brain::takes(end).map(|takes| (takes, read));
-        Ok(Some(match said {
+        let of = open.clone();
+        let noted = self.write(turn, move |_, _, turns| turns.note_read(&of, &read));
+        if noted.await?.is_none() {
+            return Ok(None);
+        }
+        Ok(Some(match brain::takes(end) {
             Some(takes) => turn.takes.get_or_init(|| takes).clone(),
-            None => nothing,
+            None => Vec::new(),
         }))
     }
 
@@ -748,11 +809,10 @@ impl Engine {
                 Err(why) => return failed(why).await,
             };
             let began = brain.began().clone();
-            // One that is new, or another than the turn had, heard nothing.
-            let fresh = began.fresh || open.session.as_deref() != Some(&began.session);
             *mind = Some(Mind {
                 brain,
-                fresh,
+                // One that is new heard nothing.
+                fresh: began.fresh,
                 began: Some(began),
                 noted: false,
                 posts: Vec::new(),
@@ -779,7 +839,11 @@ impl Engine {
             let noted = self.write(turn, move |_, _, turns| {
                 turns.note_session(&of, &session, named, fresh)
             });
-            if noted.await?.is_none() {
+            let noted = match noted.await {
+                Err(why) if why == SESSION_LOST => return failed(why).await,
+                noted => noted?,
+            };
+            if noted.is_none() {
                 return Ok(None);
             }
             (mind.noted, mind.posts) = (true, posts);
@@ -869,16 +933,23 @@ impl Engine {
             };
             match told {
                 Err(why) => return failed(why).await,
-                Ok(told) if told.iter().any(|it| matches!(it, BrainPosted::Refused(_))) => {
-                    return failed(UNREADABLE).await;
+                Ok(told) => {
+                    let no = told.into_iter().find_map(|it| match it {
+                        BrainPosted::Refused(why) => Some(why.how),
+                        BrainPosted::Taken | BrainPosted::Later => None,
+                    });
+                    if let Some(no) = no {
+                        return failed(brain::not_taken(&no)).await;
+                    }
                 }
-                Ok(_) => {}
             }
             mind.began = None;
+            turn.listens.store(true, Ordering::Relaxed);
             mind.at = Some(Thinking {
                 seq: open.seq,
                 hearing: mind.hearing(turn.turn),
                 has_it,
+                kept: None,
                 notice: None,
                 came: None,
             });
@@ -902,9 +973,24 @@ impl Engine {
                 at.notice = None;
             }
             if let Some(came) = &at.came {
+                turn.listens.store(false, Ordering::Relaxed);
                 return Ok(Some(came.clone()));
             }
-            let events = match mind.brain.next().await {
+            let said = match at.kept.take() {
+                Some(kept) => Some(kept),
+                None => mind.brain.next().await,
+            };
+            if let Some(told @ BrainSaid::Rests { from: Some(_), .. }) = &said {
+                // Whatever ends the turn from here on writes it down too, and
+                // whoever takes it up again does.
+                turn.falls_behind(&self.hand);
+                at.kept = Some(told.clone());
+                if self.catches_up(turn).await?.is_none() {
+                    return Ok(None);
+                }
+                at.kept = None;
+            }
+            let events = match said {
                 None => Some(brain::over()),
                 Some(BrainSaid::Asks(question)) => {
                     let replied = match brain::rejection(&question) {
@@ -975,8 +1061,11 @@ impl Engine {
         body: &'static str,
     ) -> Result<Option<()>, Refusal> {
         let id = turn.turn;
-        self.write(turn, move |_, _, turns| turns.program_notice(id, body))
-            .await
+        let key = format!("{id}:prompt:{}", Digest::of(body.as_bytes()));
+        self.write(turn, move |_, _, turns| {
+            turns.notice(&turns.turn(id)?, &key, body)
+        })
+        .await
     }
 
     /// Shows the program the picture of `look` in a post of its own, before
@@ -1042,10 +1131,12 @@ impl Engine {
     }
 
     /// Asks the Gate for `name` under `key`, as the turn, and answers what it
-    /// says. None when `token` was cancelled.
+    /// says. None when `token` was cancelled. The step `open` may have asked for
+    /// it before, and the Gate is told since when.
     async fn asks(
         &self,
         turn: &Arc<Carrying>,
+        open: &Open,
         name: OpName,
         raw: RawCall,
         key: String,
@@ -1054,6 +1145,7 @@ impl Engine {
         let step = Caller::Turn(turn.claim());
         let raw = RawCall {
             idem: Some(key),
+            first_at: Some(open.at),
             ..raw
         };
         let gate = self.sanctum.gate();
@@ -1077,13 +1169,28 @@ impl Engine {
         open: &Arc<Open>,
         name: OpName,
         raw: RawCall,
+        omitted_history: bool,
         token: &Token,
     ) -> Result<Option<Came>, Refusal> {
         let starts = name == RunStart::NAME;
         let key = open.idem.clone();
-        let answer = match self.asks(turn, name, raw, key, token).await? {
+        let decl = self.sanctum.gate().catalog().operation(&name);
+        // One that only reads may be made as often as anyone likes.
+        let does = decl.is_some_and(|decl| decl.replay != Replay::Safe);
+        if does && !open.handed_out {
+            let of = open.clone();
+            let noted = self.write(turn, move |_, _, turns| turns.hand_out(&of));
+            if noted.await?.is_none() {
+                return Ok(None);
+            }
+        }
+        let answer = match self.asks(turn, open, name, raw, key, token).await? {
             None => return Ok(None),
-            Some(Err(why)) => return Ok(Some(Came::Refused(why))),
+            Some(Err(why)) => {
+                let is_lost = does && open.handed_out && says_nothing_of_the_first(&why);
+                let why = if is_lost { LOST } else { why };
+                return Ok(Some(Came::Refused(why)));
+            }
             Some(Ok(answered)) => answered,
         };
         if !starts {
@@ -1094,9 +1201,11 @@ impl Engine {
             Err(why) => return Ok(Some(Came::Refused(why))),
         };
         let of = open.clone();
-        let noted = self.write(turn, move |_, _, turns| turns.note(&of, run));
+        let noted = self.write(turn, move |_, _, turns| {
+            turns.note(&of, run, omitted_history)
+        });
         match noted.await? {
-            Some(()) => self.ended(turn, run, token).await,
+            Some(()) => Ok(self.ended(turn, run, token).await?.map(Came::Ran)),
             // The turn has ended, and the run with it.
             None => Ok(None),
         }
@@ -1108,20 +1217,35 @@ impl Engine {
         turn: &Arc<Carrying>,
         run: RunId,
         token: &Token,
-    ) -> Result<Option<Came>, Refusal> {
+    ) -> Result<Option<Ran>, Refusal> {
         let mut heads = [RUN_ENDED, EVENTS].map(|head| self.store().signal(head));
         loop {
             // What happens after this is heard below.
             for head in &mut heads {
                 head.borrow_and_update();
             }
-            let seen = self.read(turn, move |engine, rows| engine.opus.runs().get(rows, run));
+            let seen = self.read(turn, move |engine, rows| {
+                let runs = engine.opus.runs();
+                let Some(view) = runs.get(rows, run)? else {
+                    return Ok(None);
+                };
+                // It is asked of one that is over alone.
+                let moved = match view.state {
+                    RunState::Ended(_) => runs.moved(rows, run)?,
+                    _ => None,
+                };
+                Ok(Some((view, moved)))
+            });
             match seen.await? {
                 None => return Ok(None),
-                Some(None) => return Ok(Some(Came::Ran(RunEnd::Uncertain, ScopeSet::new()))),
-                Some(Some(view)) => {
+                Some(None) => return Ok(Some(Ran::unknown())),
+                Some(Some((view, moved))) => {
                     if let RunState::Ended(end) = view.state {
-                        return Ok(Some(Came::Ran(end, view.read_scopes)));
+                        return Ok(Some(Ran {
+                            end,
+                            read: view.read_scopes,
+                            moved,
+                        }));
                     }
                 }
             }
@@ -1259,6 +1383,21 @@ impl Engine {
     }
 }
 
+/// Whoever leaves a turn while its program is listened to does not know what
+/// that said that they did not come to hear. So what the turn has read by it is
+/// still to be written, however they leave: whoever takes the turn up again
+/// goes on with the same session.
+struct Leaves<'c>(&'c Carrying, &'c Hand);
+
+impl Drop for Leaves<'_> {
+    fn drop(&mut self) {
+        let Self(turn, hand) = self;
+        if turn.listens.swap(false, Ordering::Relaxed) {
+            turn.falls_behind(hand);
+        }
+    }
+}
+
 /// How whoever carried a turn leaves it.
 enum Left {
     /// It has no step open, and may go on: it waits for its person.
@@ -1322,10 +1461,29 @@ struct Thinking {
     /// Whether the program took what this step posted, and that is still to
     /// be written down.
     has_it: bool,
+    /// What the program said last, until what follows from it for the turn is
+    /// written down: nothing it says after is heard before that.
+    kept: Option<BrainSaid>,
     /// A turned-down prompt that still needs to be written to the thread.
     notice: Option<&'static str>,
     /// What it came to, until that has landed.
     came: Option<Vec<TurnEvent>>,
+}
+
+/// Has a model that no key fits be told from one whose person had it asked
+/// somewhere else: what they changed is named, and how to undo it.
+fn named(why: &mut Refusal, moved: Option<&str>) {
+    const CHARS: usize = 64;
+    let Some(moved) = moved.filter(|_| why.reason == Reason::new(NO_KEY)) else {
+        return;
+    };
+    let name: String = moved.escape_debug().take(CHARS).collect();
+    why.reason = Reason::new("model_key_elsewhere");
+    why.message = format!(
+        "No key fits where this model is asked. You changed {name}: add a key for that address, or \
+         undo the change on the reagent's page under Entries."
+    )
+    .into();
 }
 
 fn brain_failed(why: Refusal) -> Vec<TurnEvent> {
@@ -1396,8 +1554,15 @@ fn is_being_made(why: &Refusal) -> bool {
     why.stage == Stage::Once && why.class == Class::Unavailable
 }
 
+/// Whether `why` refused a call before the Gate looked whether the same one was
+/// made before. Who asks may have left the thread it reached since, and is told
+/// of their own turn's call and of nothing that is there.
+fn says_nothing_of_the_first(why: &Refusal) -> bool {
+    !matches!(why.stage, Stage::Once | Stage::Recorded | Stage::Handler)
+}
+
 /// Whether the same thing may well be done a little later.
-fn may_pass(why: &Refusal) -> bool {
+pub(crate) fn may_pass(why: &Refusal) -> bool {
     matches!(why.class, Class::Unavailable | Class::Timeout)
 }
 
@@ -1465,10 +1630,13 @@ fn said(work: &Work, came: Came) -> Vec<TurnEvent> {
 /// its turn has read that.
 fn brain_said(came: Came) -> Vec<TurnEvent> {
     let why = match came {
-        Came::Ran(end, read) => match end.returned() {
+        Came::Ran(Ran { end, read, moved }) => match end.returned() {
             Ok(answer) => {
                 let mut said = vec![TurnEvent::BrainDrew(read)];
                 said.extend(heard(&json::write(&answer)));
+                if let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last_mut() {
+                    named(why, moved.as_deref());
+                }
                 return said;
             }
             Err(why) => why,
@@ -1523,7 +1691,7 @@ fn asked(answer: &Value) -> Option<CardId> {
 
 fn tool_said(call: &ToolCall, came: Came) -> TurnEvent {
     let (result, read) = match came {
-        Came::Ran(end, read) => {
+        Came::Ran(Ran { end, read, .. }) => {
             let result = end.returned().map_or_else(unsure, ToolOutcome::of);
             (result, read)
         }
@@ -1570,15 +1738,49 @@ mod tests {
         let lent = ScopeSet::from_iter([ScopeId::Athanor(AthanorId::mint(1, [2; 10]))]);
         let answer = r#"{"ok":{"model":"m","content":[{"text":"Hello."}],"stop-reason":"end-turn","usage":{"input-tokens":1,"output-tokens":1,"cache-read-tokens":0,"cache-write-tokens":0}}}"#;
         let answer = json::read(answer.as_bytes()).unwrap();
-        let said = brain_said(Came::Ran(RunEnd::Completed(answer), lent.clone()));
+        let said = brain_said(Came::Ran(Ran {
+            end: RunEnd::Completed(answer),
+            read: lent.clone(),
+            moved: None,
+        }));
         assert_eq!(said[0], TurnEvent::BrainDrew(lent));
         let ends = TurnEvent::BrainDone(BrainEnd::Said("Hello.".to_owned()));
         assert_eq!(said.last(), Some(&ends));
         // One that failed answered nothing, and nothing of it is read.
-        let failed = brain_said(Came::Ran(RunEnd::Uncertain, ScopeSet::new()));
+        let failed = brain_said(Came::Ran(Ran::unknown()));
         assert!(matches!(
             failed[..],
             [TurnEvent::BrainDone(BrainEnd::Failed(_))]
         ));
+    }
+
+    #[test]
+    fn a_model_no_key_fits_names_what_its_person_changed() {
+        let said = |kind: &str, moved: Option<&str>| {
+            let answer =
+                format!(r#"{{"err":{{"kind":"{kind}","message":"No.","provider":null}}}}"#);
+            let said = brain_said(Came::Ran(Ran {
+                end: RunEnd::Completed(json::read(answer.as_bytes()).unwrap()),
+                read: ScopeSet::new(),
+                moved: moved.map(str::to_owned),
+            }));
+            let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last() else {
+                panic!("{said:?}")
+            };
+            (
+                why.reason.as_str().to_owned(),
+                why.message.clone().into_owned(),
+            )
+        };
+        let changed = Some("base_url");
+        let (reason, message) = said("secret-denied", changed);
+        assert_eq!(reason, "model_key_elsewhere");
+        assert_eq!(
+            message,
+            "No key fits where this model is asked. You changed base_url: add a key for that \
+             address, or undo the change on the reagent's page under Entries."
+        );
+        assert_eq!(said("secret-denied", None).0, NO_KEY);
+        assert_eq!(said("overloaded", changed).0, "model_unavailable");
     }
 }

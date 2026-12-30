@@ -10,11 +10,12 @@ use arca::AthanorRead;
 use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
-use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet};
+use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq};
 use sanctum::cards::{Defining, Definition};
 use sanctum::{BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::Programs;
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
 
@@ -183,6 +184,24 @@ impl Fences {
             || crate::toolservers::holds(rows, run, attempt)?)
     }
 
+    /// The place among the home's records of what asked for `run`, a run or a
+    /// session of a program, while `attempt` is the one it has open. None for
+    /// whatever else goes on as an attempt: what the home does by itself with
+    /// what is a person's already, such as putting files they accepted in their
+    /// places.
+    pub fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        run: RunId,
+        attempt: Generation,
+    ) -> Result<Option<Seq>, Refusal> {
+        if !crate::rows::holds(rows, run, attempt)? && !crate::programs::holds(rows, run, attempt)?
+        {
+            return Ok(None);
+        }
+        Ok(crate::rows::asked_by(rows, run)?)
+    }
+
     /// Everything `run` was shown so far, while `attempt` is the one it has
     /// open. What goes on as an attempt and is no run, a transfer or a
     /// session of a program, keeps no such account and has none.
@@ -247,6 +266,10 @@ impl Definitions for DefinitionTable {
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
     ) -> Result<Defining, Refusal> {
-        crate::toolservers::shows(rows, operation, args, lost)
+        let shown = match crate::toolservers::shows(rows, operation, args, lost)? {
+            None => Programs::shows(rows, operation, args, lost)?,
+            of_a_server => of_a_server,
+        };
+        Ok(shown.unwrap_or_default())
     }
 }

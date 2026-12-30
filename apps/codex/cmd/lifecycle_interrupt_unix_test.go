@@ -18,8 +18,6 @@ import (
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/cyfr/codex/internal/access"
 )
 
 // An interrupt during cyfr up's docker compose up keeps the lock until the
@@ -173,7 +171,7 @@ func TestUpdateOnASignalBeforeTheSwitchSwitchesNothing(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
 			ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM)
 			defer stop()
-			s.signalDuring(ctx, step+access.ProjectName(s.project))
+			s.signalDuring(ctx, step+projectName(s.project))
 			out, err := s.run(ctx)
 			if ctx.Err() == nil {
 				t.Fatal("the signal never arrived")

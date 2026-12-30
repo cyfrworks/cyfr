@@ -25,20 +25,20 @@ use arca::{AthanorGrant, Lane, Tx, WriteTx};
 use prima::dest::Method;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, RequestHead, SendLimits};
+use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, PersonId, Reason, Refusal};
 use sanctum::cards::Allowed;
 use sanctum::{Attach, Attached as Answered, Unattached};
 use tokio::time::{Instant, timeout, timeout_at};
 
+use super::TOOL_CHANGED;
 use super::allowed::Using;
 use super::asks::entered;
 use super::rows::{self, Server};
-use super::{TOOL_CHANGED, placed};
 use crate::core::Url;
 use crate::mcp::Transport;
 use crate::mcp::http::{Http, Post, Posts};
-use crate::ops::toolserver::{At, Attached};
+use crate::ops::toolserver::At;
 use crate::places::{Place, Use};
 use crate::programs::entering;
 use crate::{EgressPolicy, Opus};
@@ -168,7 +168,7 @@ impl Opus {
             At::Url(address) => Ok(Box::new(Http(Arc::new(Outward {
                 opus: self.clone(),
                 to: Url::parse(&address.url).ok_or(rows::CORRUPT)?,
-                attached: address.attached.clone(),
+                is_attached: address.attached.is_some(),
                 server: server.clone(),
                 whose,
             })))),
@@ -190,7 +190,8 @@ impl Opus {
 struct Outward {
     opus: Opus,
     to: Url,
-    attached: Option<Attached>,
+    /// Whether a credential goes with each.
+    is_attached: bool,
     server: Server,
     whose: Whose,
 }
@@ -214,9 +215,10 @@ impl Outward {
             url: self.to.form(),
             headers: std::mem::take(&mut post.headers),
         };
-        let going = match self.attached.clone() {
-            Some(attached) => self.readies_attached(post, head, &attached).await?,
-            None => self.readies_bare(post, head).await?,
+        let going = if self.is_attached {
+            self.readies_attached(post, head).await?
+        } else {
+            self.readies_bare(post, head).await?
         };
         Ok((place, going))
     }
@@ -253,15 +255,13 @@ impl Outward {
         }))
     }
 
-    /// The same for one with the credential that `attached` names, and the
+    /// The same for one with the credential its person signed for, and the
     /// leave to attach it.
     async fn readies_attached(
         self: Arc<Self>,
         post: Post,
         head: RequestHead,
-        attached: &Attached,
     ) -> Result<Going, Refusal> {
-        let (name, template) = placed(attached)?;
         let request = rows::json(&(&head, Digest::of(&post.body)))?;
         let line = Digest::of(request.as_bytes());
         let store = self.opus.sanctum.store();
@@ -284,8 +284,6 @@ impl Outward {
             line,
             head,
             address,
-            placement: Placement::Header { name, template },
-            field: None,
             limits: post.limits(),
             body: post.body,
         };

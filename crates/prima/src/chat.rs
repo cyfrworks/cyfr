@@ -14,8 +14,9 @@ use std::time::Duration;
 
 use crate::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
 use crate::id::{COMPACT_CHARS, CardId, StandingId};
+use crate::placement::Placement;
 use crate::task::BoxFuture;
-use crate::teller::{Placement, Template};
+use crate::teller::Template;
 
 /// A chat platform CYFR speaks to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -52,6 +53,144 @@ impl Platform {
     /// The platform `word` names.
     pub fn of(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|it| it.word() == word)
+    }
+
+    /// The most that one message of it with buttons below it holds, as the
+    /// platform counts it: Telegram in the units of UTF-16, every other in
+    /// characters.
+    pub const fn card_room(self) -> usize {
+        match self {
+            Self::Telegram => 4_096,
+            Self::Slack => 3_000,
+            Self::Discord => 2_000,
+            Self::WhatsApp => 1_024,
+        }
+    }
+
+    /// The text it is sent for `body` and the address to open after it, as
+    /// its bridge has it. Slack has a button for the address.
+    pub fn text(self, body: &str, link: Option<&str>) -> String {
+        let text = match link.filter(|_| self != Self::Slack) {
+            Some(link) => format!("{body}\n{link}"),
+            None => body.to_owned(),
+        };
+        match self {
+            Self::Discord => unmarked(&text),
+            Self::Telegram | Self::Slack | Self::WhatsApp => text,
+        }
+    }
+
+    /// Whether one message of it with buttons below it holds all of a card
+    /// that says `body`, and `link` with it. One that takes more has its
+    /// buttons below the last of several, and may be there without the others:
+    /// nobody says yes to it from that chat.
+    pub fn shows_whole(self, body: &str, link: Option<&str>) -> bool {
+        let units = |c: char| match self {
+            Self::Telegram => c.len_utf16(),
+            Self::Discord | Self::Slack | Self::WhatsApp => 1,
+        };
+        let text = self.text(body, link);
+        text.chars().map(units).sum::<usize>() <= self.card_room()
+    }
+}
+
+/// `text` with nothing in it that Discord takes for markup: it shows what a
+/// backslash is before as it is. An address is left whole, since Discord reads
+/// one as it stands, backslash and all.
+fn unmarked(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut rest, mut begins_line) = (text, true);
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with("https://") || rest.starts_with("http://") {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            out.push_str(&rest[..end]);
+            (rest, begins_line) = (&rest[end..], false);
+            continue;
+        }
+        let marks = matches!(c, '\\' | '*' | '_' | '~' | '`' | '|' | '[' | '<');
+        let marks_line = begins_line && matches!(c, '#' | '-' | '>');
+        if marks || marks_line {
+            out.push('\\');
+        }
+        out.push(c);
+        begins_line = c == '\n' || begins_line && c == ' ';
+        rest = &rest[c.len_utf8()..];
+    }
+    out
+}
+
+/// One fact of a card.
+#[derive(Clone, Copy)]
+pub struct CardFact<'a> {
+    pub label: &'a str,
+    pub value: &'a str,
+    /// Somebody else's words, which may say anything.
+    pub untrusted: bool,
+}
+
+/// A card in the words a chat is told it in, each part of it on a line of its
+/// own and whole: how long its texts may be is for whoever raised it to hold.
+fn card_body(
+    (title, sentence): (&str, Option<&str>),
+    facts: &[CardFact<'_>],
+    below: Option<&str>,
+) -> String {
+    let plain = |text: &str| -> String {
+        let shown = |c: char| if c.is_control() { ' ' } else { c };
+        text.chars().map(shown).collect()
+    };
+    let mut lines = vec![plain(title)];
+    lines.extend(sentence.map(plain));
+    lines.extend(facts.iter().map(|fact| {
+        let whose = if fact.untrusted { " (not checked)" } else { "" };
+        format!("{}{whose}: {}", plain(fact.label), plain(fact.value))
+    }));
+    lines.extend(below.map(str::to_owned));
+    lines.join("\n")
+}
+
+/// What a chat is sent for a card: its text, and where else it is answered.
+pub struct CardText<'l> {
+    pub body: String,
+    pub link: Option<&'l str>,
+    /// Whether one message had room for all of it.
+    pub is_whole: bool,
+}
+
+impl Platform {
+    /// Whether one message of it holds what a card asks, with nothing below
+    /// that. It is of the card alone, whatever its chat may answer.
+    pub fn holds_card(self, asked: (&str, Option<&str>), facts: &[CardFact<'_>]) -> bool {
+        self.shows_whole(&card_body(asked, facts, None), None)
+    }
+
+    /// A card as it is sent to a chat that `allows` it or does not. What is
+    /// asked goes before what stands below it: `link`, and the line that says
+    /// what it is for, are left out where they would take another message.
+    pub fn card<'l>(
+        self,
+        asked: (&str, Option<&str>),
+        facts: &[CardFact<'_>],
+        (allows, link): (bool, Option<&'l str>),
+    ) -> CardText<'l> {
+        let elsewhere = (!allows).then_some("To allow this, open CYFR.");
+        let more = link.map(|_| "There is more you can answer in CYFR.");
+        let below = [(elsewhere.or(more), link, true), (elsewhere, None, false)];
+        for (below, link, is_whole) in below {
+            let body = card_body(asked, facts, below);
+            if self.shows_whole(&body, link) {
+                return CardText {
+                    body,
+                    link,
+                    is_whole,
+                };
+            }
+        }
+        CardText {
+            body: card_body(asked, facts, None),
+            link: None,
+            is_whole: false,
+        }
     }
 }
 
@@ -224,16 +363,6 @@ pub struct Outbound {
     pub link: Option<String>,
 }
 
-impl Outbound {
-    /// The body, and the link on a line of its own after it.
-    pub fn text(&self) -> String {
-        match &self.link {
-            Some(link) => format!("{}\n{link}", self.body),
-            None => self.body.clone(),
-        }
-    }
-}
-
 /// How long it is and what is with it, and never what it says: whoever has
 /// the link of a card knows where its person's home is.
 impl fmt::Debug for Outbound {
@@ -334,16 +463,19 @@ pub enum Credential {
 }
 
 /// What a bridge asks of its platform with one of a channel's tokens: a
-/// credential that may not go to all of it carries no chat.
+/// credential that may not go to all of it, or goes elsewhere in a request,
+/// carries no chat.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Need {
     pub with: Credential,
     /// No path is any path: the token is in it.
     pub to: Destination,
+    /// Where in a request the platform reads the token.
+    pub placement: Placement,
 }
 
-/// One request a bridge makes of its platform. The token goes where
-/// `placement` says and appears nowhere else.
+/// One request a bridge makes of its platform. The token goes where its
+/// `Need` says, and is no part of this.
 #[derive(Clone, PartialEq, Eq)]
 pub struct BridgeRequest {
     pub method: Method,
@@ -351,7 +483,6 @@ pub struct BridgeRequest {
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     pub credential: Credential,
-    pub placement: Placement,
 }
 
 impl fmt::Debug for BridgeRequest {
@@ -432,8 +563,9 @@ pub trait Socket: Send {
     /// What comes next. One that is given up on loses nothing.
     fn next(&mut self) -> BoxFuture<'_, Result<Came, BridgeError>>;
     fn say(&mut self, text: String) -> BoxFuture<'_, Result<(), BridgeError>>;
-    /// Has the message with the token in it go out here. It goes once, and
-    /// on a socket opened alone there is none.
+    /// Has the message with the token in it go out, the first that the
+    /// platform is sent: what was said before goes right behind it. It goes
+    /// once, and on a socket opened alone there is none.
     fn identifies(&mut self) -> BoxFuture<'_, Result<(), BridgeError>>;
     /// Has a `Came::Beat` come `every` so often, and the first after some
     /// part of that: not every home's at once.
@@ -657,6 +789,40 @@ mod tests {
 
     use super::*;
 
+    #[test]
+    fn a_platform_shows_a_card_whole_where_one_message_holds_it_as_it_counts() {
+        for platform in Platform::ALL {
+            let room = platform.card_room();
+            let body = |chars: usize| "x".repeat(chars);
+            assert!(platform.shows_whole(&body(room), None));
+            assert!(!platform.shows_whole(&body(room + 1), None));
+            // An address is one more line of it, where it is no button.
+            let link = "https://home.example/#card";
+            let beside = room - link.len() - 1;
+            assert!(platform.shows_whole(&body(beside), Some(link)));
+            let is_a_button = platform == Platform::Slack;
+            assert_eq!(
+                platform.shows_whole(&body(beside + 1), Some(link)),
+                is_a_button
+            );
+        }
+        let half = |platform: Platform, c: &str| c.repeat(platform.card_room() / 2);
+        for (platform, c) in [(Platform::Telegram, "🌧"), (Platform::Discord, "*")] {
+            let text = half(platform, c);
+            assert!(platform.shows_whole(&text, None));
+            assert!(!platform.shows_whole(&format!("{text}x"), None));
+        }
+        // Discord takes these for markup where they begin a line alone, and
+        // nothing for it in an address.
+        for text in [
+            "a-".repeat(1_000),
+            format!("https://x.example/{}", "_".repeat(1_982)),
+        ] {
+            assert!(Platform::Discord.shows_whole(&text, None));
+        }
+        assert!(!Platform::Discord.shows_whole(&"-\n".repeat(700), None));
+    }
+
     const CARD: &str = "card_01a09fee-045b-770b-b745-a62792bb8798";
     const CHANNEL: &str = "std_01a09fee-045b-770b-b745-a62792bb8799";
     /// The two as a press has them.
@@ -698,9 +864,6 @@ mod tests {
             headers: vec![("x".into(), said())],
             body: said().into_bytes(),
             credential: Credential::Opener,
-            placement: Placement::Path {
-                template: Template::parse("/bot{}/sendMessage").unwrap(),
-            },
         };
         let response = BridgeResponse {
             status: 200,
@@ -866,15 +1029,17 @@ mod tests {
     }
 
     #[test]
-    fn a_message_without_buttons_has_its_link_on_a_line_of_its_own() {
-        let mut out = Outbound {
-            chat: "1".into(),
-            body: "Look".into(),
-            buttons: Vec::new(),
-            link: None,
-        };
-        assert_eq!(out.text(), "Look");
-        out.link = Some("https://home.example/#card".into());
-        assert_eq!(out.text(), "Look\nhttps://home.example/#card");
+    fn a_link_stands_on_a_line_of_its_own_but_where_it_is_a_button() {
+        let link = Some("https://home.example/#card");
+        for platform in Platform::ALL {
+            assert_eq!(platform.text("Look", None), "Look");
+            let is_a_button = platform == Platform::Slack;
+            let text = if is_a_button {
+                "Look"
+            } else {
+                "Look\nhttps://home.example/#card"
+            };
+            assert_eq!(platform.text("Look", link), text);
+        }
     }
 }

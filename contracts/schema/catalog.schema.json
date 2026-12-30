@@ -135,6 +135,26 @@
           }
         },
         "args": { "$ref": "#/$defs/Object" },
+        "message_content": {
+          "description": "The call must contain visible text in words or at least one item in attachments. blank_ranges lists the inclusive Unicode code points that do not count as words.",
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["words", "attachments", "blank_ranges"],
+          "properties": {
+            "words": { "$ref": "#/$defs/Word" },
+            "attachments": { "$ref": "#/$defs/Word" },
+            "blank_ranges": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "array",
+                "minItems": 2,
+                "maxItems": 2,
+                "items": { "type": "integer", "minimum": 0, "maximum": 1114111 }
+              }
+            }
+          }
+        },
         "answers": {
           "type": "object",
           "minProperties": 1,
@@ -146,12 +166,12 @@
           }
         },
         "comes_to": {
-          "description": "What each answer of a recorded operation says came of the call, which is what its record keeps: `done` is what was asked, `begun` is what goes on, or what somebody has still to finish, `asked` is that nothing was done and its person is asked first, and `nothing` is that nothing was changed. `done_unless` names a boolean of the answer that says itself that it failed.",
+          "description": "What each answer of a recorded operation says came of the call, which is what its record keeps: `done` is what was asked, `begun` is what goes on, or what somebody has still to finish, `asked` is that nothing was done and its person is asked first, `nothing` is that nothing was changed, and `failed` is that whoever did it says that it failed, which does not say that nothing came of it. `done_unless` names a boolean of the answer that says itself that it failed.",
           "type": "object",
           "propertyNames": { "$ref": "#/$defs/Word" },
           "additionalProperties": {
             "oneOf": [
-              { "enum": ["done", "begun", "asked", "nothing"] },
+              { "enum": ["done", "begun", "asked", "nothing", "failed"] },
               {
                 "type": "object",
                 "additionalProperties": false,
@@ -341,7 +361,8 @@
         "prima::ThreadCardId",
         "prima::ThreadId",
         "prima::ThreadRef",
-        "prima::TurnId"
+        "prima::TurnId",
+        "prima::placement::Placement"
       ]
     },
     "RustObject": {
@@ -663,13 +684,26 @@
                         "type": "array",
                         "uniqueItems": true,
                         "items": {
-                          "type": "object",
-                          "additionalProperties": false,
-                          "required": ["operation", "kind"],
-                          "properties": {
-                            "operation": { "$ref": "#/$defs/Name" },
-                            "kind": { "enum": ["r", "t", "s"] }
-                          }
+                          "oneOf": [
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["operation", "kind"],
+                              "properties": {
+                                "operation": { "$ref": "#/$defs/Name" },
+                                "kind": { "enum": ["r", "t", "s"] }
+                              }
+                            },
+                            {
+                              "type": "object",
+                              "additionalProperties": false,
+                              "required": ["operation", "elsewhere"],
+                              "properties": {
+                                "operation": { "$ref": "#/$defs/Name" },
+                                "elsewhere": { "const": "sends" }
+                              }
+                            }
+                          ]
                         }
                       }
                     }

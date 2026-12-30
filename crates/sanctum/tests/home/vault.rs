@@ -4,8 +4,8 @@
 //! The vault in a home: what is known of each credential, and never what it holds.
 
 use prima::teller::{CredentialKind, TellerRefusal};
-use sanctum::ops::{VaultList, VaultRevoke, VaultUpdate};
-use sanctum::testing::{sealed, shown_to};
+use sanctum::ops::{VaultList, VaultRevoke, VaultUpdate, system};
+use sanctum::testing::{holds_back, renames, sealed, shown_to};
 use sanctum::{MacScheme, PresentedMac, Raw, Reader, VaultEntry};
 
 use super::shares::lendable;
@@ -44,7 +44,7 @@ impl Home {
         .await
     }
 
-    async fn vault_list(&self, caller: &Caller, args: Value) -> Outcome {
+    pub(super) async fn vault_list(&self, caller: &Caller, args: Value) -> Outcome {
         let first = self.sanctum.clone();
         let gate = self.sanctum.gate();
         gate.answer::<VaultList>(
@@ -82,6 +82,7 @@ pub(super) fn to_send(person: PersonId, number: u64) -> Line {
         kind: LineKind::Credential {
             need: "OpenAI".to_owned(),
             destination: lendable("OpenAI", KEY, 1).destination,
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: "api.example.com".to_owned(),
@@ -92,8 +93,8 @@ pub(super) fn to_send(person: PersonId, number: u64) -> Line {
     }
 }
 
-/// A list says a credential's name, its hosts and how it stands; one entry
-/// says all that is known of it. Neither says what it holds, sealed or not.
+/// A list says a credential's name, its hosts, where in a request it goes and
+/// how it stands; one entry says all that is known of it. Neither says what it holds, sealed or not.
 #[tokio::test]
 async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
     let home = home();
@@ -118,19 +119,22 @@ async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
         known(KEY, 1, "OpenAI", "live"),
         known(BOT, 3, "Work", "suspended"),
     );
-    let hosts = || json!(["api.example.com"]);
+    let goes = |said: Value| {
+        let said = with(said, "hosts", json!(["api.example.com"]));
+        with(said, "placement", json!("authorization: Bearer {}"))
+    };
     let listed = answer(home.vault_list(&me, json!({})).await);
+    // It names no path yet: it can be shared once it does.
+    let lent = with(goes(key.clone()), "shareable", json!("narrowed"));
     let expected = json!({ "entries": {
-        "entries": [
-            with(key.clone(), "hosts", hosts()),
-            with(work.clone(), "hosts", hosts()),
-        ],
+        "entries": [lent, goes(work.clone())],
         "more": false,
     } });
     assert_eq!(listed, expected);
     let one = answer(home.vault_list(&me, json!({ "entry": KEY })).await);
-    let destination = a_key("OpenAI", "api_key", KEY, 1)["destination"].take();
-    let whole = with(key, "destination", destination);
+    let mut stored = a_key("OpenAI", "api_key", KEY, 1);
+    let whole = with(key, "destination", stored["destination"].take());
+    let whole = with(whole, "placement", stored["placement"].take());
     assert_eq!(one, json!({ "entry": { "entry": whole } }));
     for said in [listed.to_string(), one.to_string()] {
         for held in [SEALED, "ccccc", "eeeee"] {
@@ -139,7 +143,7 @@ async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
     }
     // The next page is after the last of this one.
     let next = answer(home.vault_list(&me, json!({ "after": KEY })).await);
-    let rest = json!({ "entries": [with(work, "hosts", hosts())], "more": false });
+    let rest = json!({ "entries": [goes(work)], "more": false });
     assert_eq!(next, json!({ "entries": rest }));
     // The facade has both, and says which may be attached now.
     let (all, one) = home.known(&me, BOT).await;
@@ -149,6 +153,147 @@ async fn a_vault_says_what_is_known_of_each_and_never_what_it_holds() {
         [("OpenAI", true), ("Work", false)]
     );
     assert_eq!(one, Some(suspended));
+}
+
+/// The card of a new credential shows where in a request it goes, as it is
+/// sealed and as it is kept, and nothing its form said another way is taken.
+#[tokio::test]
+async fn a_credential_is_signed_for_with_where_it_goes_in_a_request() {
+    let home = home();
+    let me = home.alice().await;
+    let mut key = a_key("OpenAI", "api_key", KEY, 1);
+    key["placement"] = json!("x-api-key: {}");
+    let card = asked(home.put(&me, raw(key.clone())).await);
+    let shown = home.card(&me, card).await;
+    let sent_as = shown.facts.iter().find(|fact| fact.label == "Sent as");
+    let sent_as = sent_as.map(|fact| fact.value.as_str());
+    assert_eq!(sent_as, Some("x-api-key: {}"));
+    answer(home.signs(&me, &alice(), card).await);
+    home.seals();
+    answer(home.put(&me, with(card, key.clone())).await);
+    let asked_of_it = home.teller.asked();
+    let Some((Job::Seal { binding, .. }, _)) = asked_of_it.last() else {
+        panic!("a secret is sealed")
+    };
+    let bound = binding.placement.as_ref().map(Placement::as_str);
+    assert_eq!(bound, Some("x-api-key: {}"));
+    assert_eq!(home.whole(&me, KEY).await["placement"], "x-api-key: {}");
+
+    // Every call says it in the one spelling, or is none.
+    for spelled in ["X-API-Key: {}", "x-api-key: ", "content-length: {}", "{}"] {
+        let mut other = a_key("Other", "api_key", BOT, 1);
+        other["placement"] = json!(spelled);
+        let refused = why(home.put(&me, raw(other)).await);
+        assert_eq!(refused.0, Class::InvalidArgument, "{spelled}");
+    }
+}
+
+/// What CYFR sends says where in a request it goes, a key that code may see
+/// too, and a kind that goes in none says nothing. Whatever says otherwise is
+/// refused before its person signs for it.
+#[tokio::test]
+async fn a_credential_says_where_it_goes_unless_it_goes_nowhere() {
+    let home = home();
+    let me = home.alice().await;
+    let header = Some("authorization: Bearer {}");
+    let (path, query) = (Some("/bot{}"), Some("?key={}"));
+    let socket = Some("socket /d/token + authorization: Bot {}");
+    let wrongly = Some("placement_refused");
+    let unsaid = Some("placement_unsaid");
+    for (kind, placement, refused) in [
+        ("api_key", header, None),
+        ("api_key", query, None),
+        ("api_key", path, wrongly),
+        ("api_key", socket, wrongly),
+        ("api_key", None, unsaid),
+        ("registry", header, None),
+        ("registry", path, wrongly),
+        ("registry", None, unsaid),
+        ("chat", path, None),
+        ("chat", socket, None),
+        ("chat", None, unsaid),
+        ("bundle", None, None),
+        ("bundle", header, wrongly),
+        ("signing", None, None),
+        ("signing", header, wrongly),
+    ] {
+        let mut credential = a_key("It", kind, KEY, 1);
+        let members = credential.as_object_mut().unwrap();
+        members.remove("placement");
+        members.extend(placement.map(|it| ("placement".to_owned(), json!(it))));
+        if matches!(kind, "bundle" | "signing") {
+            members.remove("destination");
+        }
+        let seen: &[bool] = match kind {
+            "api_key" => &[false, true],
+            "bundle" => &[true],
+            _ => &[false],
+        };
+        for disclosable in seen {
+            credential["disclosable"] = json!(disclosable);
+            let on = format!("{kind} {placement:?} {disclosable}");
+            let put = home.put(&me, raw(credential.clone())).await;
+            match refused {
+                Some(reason) => {
+                    let expected = at(Class::InvalidArgument, reason, Stage::Fresh);
+                    assert_eq!(why(put), expected, "{on}");
+                }
+                None => drop(asked(put)),
+            }
+        }
+    }
+    assert!(home.teller.asked().is_empty());
+}
+
+/// What a run may have a credential for is where that is bound to go in a
+/// request. A manifest that names another place, where the service would show
+/// it, finds none that fits and raises no card.
+#[tokio::test]
+async fn a_credential_fits_only_what_has_it_where_it_is_bound_to_go() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let line = |number, placement| {
+        let line = to_send(person_of(&me), number);
+        let LineKind::Credential {
+            need,
+            destination,
+            to,
+            ..
+        } = line.kind
+        else {
+            panic!("a request with a credential")
+        };
+        let placement = Placement::declared(placement);
+        let kind = LineKind::Credential {
+            need,
+            destination,
+            placement,
+            to,
+        };
+        Line { kind, ..line }
+    };
+    for (number, elsewhere) in [(1, "x-note: {}"), (2, "?user={}"), (3, "authorization: {}")] {
+        let Checked::Refused(refused) = home.checks(line(number, elsewhere)).await else {
+            panic!("{elsewhere} is allowed or asked about")
+        };
+        assert_eq!(refused.reason.as_str(), "no_credential_fits");
+        assert!(refused.message.contains(elsewhere), "{}", refused.message);
+    }
+    assert!(home.waiting(&me).await.is_empty());
+    let card = asked_card(home.checks(line(4, "authorization: Bearer {}")).await);
+    answer(home.says(&me, card, "allow_always").await);
+    // What is always allowed is still for the one place.
+    let there = home.checks(line(5, "authorization: Bearer {}")).await;
+    assert!(matches!(there, Checked::Allowed(_)));
+    let Checked::Refused(why) = home.checks(line(6, "x-note: {}")).await else {
+        panic!("it is sent where the service would show it")
+    };
+    assert_eq!(why.reason.as_str(), "no_credential_fits");
+    // Its person is told what is needed, and where they add it.
+    for said in ["sent as x-note: {}", "Credentials in Settings"] {
+        assert!(why.message.contains(said), "{}", why.message);
+    }
 }
 
 /// Another person's vault is one nobody else learns of: what is in it is what
@@ -191,9 +336,11 @@ async fn a_credential_that_ended_holds_nothing_again() {
     home.keeps_key(&me, key.clone()).await;
     assert_eq!(home.known(&me, KEY).await, (vec![key.clone()], Some(key)));
     let everyone = || json!({ "everyone": {} });
-    let share = home.lends(owner, KEY, everyone()).await;
-    let beside = home.lends(owner, WEATHER, everyone()).await;
-    assert!(home.enters(bob, share).await.is_ok());
+    let share = home.lends_key(owner, KEY, everyone()).await;
+    let third = PersonId::mint(1, [3; 10]);
+    testing::resident(&home.sanctum, third).await;
+    let beside = home.lends(third, json!({ "person": bob })).await;
+    assert!(home.offered(bob, share).await.is_some());
     // Its person lets the reagent use it always.
     let card = asked_card(home.checks(to_send(owner, 1)).await);
     answer(home.says(&me, card, "allow_always").await);
@@ -207,9 +354,8 @@ async fn a_credential_that_ended_holds_nothing_again() {
     assert_eq!(home.known(&me, KEY).await, (Vec::new(), None));
     let sent = home.checks(to_send(owner, 3)).await;
     assert_eq!(refused(sent), "no_credential_fits");
-    let nothing = home.nothing(bob).await;
-    assert_eq!(home.enters(bob, share).await, Err(nothing));
-    assert!(home.enters(bob, beside).await.is_ok());
+    assert_eq!(home.offered(bob, share).await, None);
+    assert_eq!(home.offered(bob, beside).await, Some(third));
     let listed = answer(home.vault_list(&me, json!({ "entry": KEY })).await);
     assert_eq!(listed["entry"]["entry"]["state"], "revoked");
 
@@ -254,6 +400,16 @@ fn to_paths(paths: &[&str]) -> Value {
     let mut destination = a_key("It", "api_key", KEY, 1)["destination"].take();
     destination["paths"] = json!(paths);
     destination
+}
+
+/// Of what a card says, each fact of what stands there now, by its label.
+pub(super) fn of_before(facts: Vec<system::Fact>) -> Vec<(String, String)> {
+    let is_of = |fact: &system::Fact| {
+        let labels = ["Takes the place of", "Used first", "What you share of it"];
+        labels.contains(&fact.label.as_str()) || fact.label.starts_with("Until now")
+    };
+    let of = facts.into_iter().filter(is_of);
+    of.map(|fact| (fact.label, fact.value)).collect()
 }
 
 /// A name and a default are changed with nobody asked to sign, and one
@@ -465,6 +621,282 @@ async fn a_card_says_who_can_read_what_is_stored() {
     assert!(signs.contains("compares signatures"), "{signs}");
 }
 
+/// What the card of `put` says of what stands there now: each of its facts that
+/// is of that, by its label.
+async fn says_of_before(home: &Home, me: &Caller, put: Value) -> Vec<(String, String)> {
+    let card = home.card(me, asked(home.put(me, raw(put)).await)).await;
+    of_before(card.facts)
+}
+
+/// Whoever replaces a credential is shown what stands there now and what will,
+/// whatever kinds the two are: that what it holds is gone, each thing that
+/// will be otherwise, and that it is used first no more. What stays as it is
+/// is not said twice, and a new one takes nothing's place.
+#[tokio::test]
+async fn a_replacement_shows_what_stands_there_now() {
+    let home = home();
+    let me = home.alice().await;
+    let mut key = a_key("OpenAI", "api_key", KEY, 1);
+    key["provider"] = json!("openai.example");
+    assert_eq!(says_of_before(&home, &me, key.clone()).await, []);
+    home.stores(&me, key.clone()).await;
+    let first = json!({ "entry": KEY, "default": true });
+    answer(home.update(&me, first).await);
+
+    let of = |facts: &[(&str, &str)]| {
+        let facts = facts.iter();
+        let owned = |(label, value): &(&str, &str)| ((*label).to_owned(), (*value).to_owned());
+        facts.map(owned).collect::<Vec<_>>()
+    };
+    let gone = (
+        "Takes the place of",
+        "OpenAI. What it holds is gone for good once this is done.",
+    );
+    key["revision"] = json!(2);
+    assert_eq!(says_of_before(&home, &me, key.clone()).await, of(&[gone]));
+
+    key["name"] = json!("Other");
+    key["disclosable"] = json!(true);
+    key["destination"]["hosts"] = json!(["api.example.com", "b.example"]);
+    key["destination"]["paths"] = json!(["/v1"]);
+    key["placement"] = json!("x-api-key: {}");
+    let wider = of(&[
+        gone,
+        ("Until now: sent to", "api.example.com"),
+        ("Until now: paths", "Every path"),
+        ("Until now: sent as", "authorization: Bearer {}"),
+        ("Until now: code may see it", "no"),
+        // What it was first among goes elsewhere in a request than it will.
+        ("Used first", "It is now, and is no more once this is done."),
+    ]);
+    assert_eq!(says_of_before(&home, &me, key.clone()).await, wider);
+
+    let mut signs = a_key("Hook", "signing", KEY, 2);
+    signs.as_object_mut().unwrap().remove("destination");
+    let another = of(&[
+        gone,
+        ("Until now: kind", "api_key"),
+        ("Until now: provider", "openai.example"),
+        ("Until now: sent to", "api.example.com"),
+        ("Until now: scheme and port", "https, 443"),
+        ("Until now: methods", "POST"),
+        ("Until now: paths", "Every path"),
+        ("Until now: sent as", "authorization: Bearer {}"),
+        ("Used first", "It is now, and is no more once this is done."),
+    ]);
+    assert_eq!(says_of_before(&home, &me, signs).await, another);
+}
+
+/// A credential that a restore holds back is put in use by a replacement, and
+/// its card says so. One that was held back since, or was given back since, is
+/// signed for anew.
+#[tokio::test]
+async fn a_replacement_says_that_it_puts_what_is_held_back_in_use() {
+    let held_back = (
+        "Until now: in use".to_owned(),
+        "Held back since the restore. This puts it in use.".to_owned(),
+    );
+    for is_held_back in [true, false] {
+        let home = home();
+        let me = home.alice().await;
+        let entry = EntryId::parse(KEY).unwrap();
+        home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+        let put = |revision: u64| a_key("OpenAI", "api_key", KEY, revision);
+        if is_held_back {
+            holds_back(&home.sanctum, entry).await;
+        }
+        let said = says_of_before(&home, &me, put(2)).await;
+        assert_eq!(said.contains(&held_back), is_held_back);
+        let card = asked(home.put(&me, raw(put(2))).await);
+        answer(home.signs(&me, &alice(), card).await);
+        if is_held_back {
+            // It is what was signed for, and in use from here on.
+            home.seals();
+            answer(home.put(&me, with(card, put(2))).await);
+            assert_eq!(home.whole(&me, KEY).await["state"], "live");
+        } else {
+            holds_back(&home.sanctum, entry).await;
+            let again = asked(home.put(&me, with(card, put(2))).await);
+            assert_ne!(again, card);
+            assert!(
+                says_of_before(&home, &me, put(2))
+                    .await
+                    .contains(&held_back)
+            );
+            assert_eq!(home.whole(&me, KEY).await["state"], "suspended");
+        }
+    }
+    // Given back while its card said that it was held back.
+    let home = home();
+    let me = home.alice().await;
+    let entry = EntryId::parse(KEY).unwrap();
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    holds_back(&home.sanctum, entry).await;
+    let put = a_key("OpenAI", "api_key", KEY, 2);
+    let card = asked(home.put(&me, raw(put.clone())).await);
+    answer(home.signs(&me, &alice(), card).await);
+    answer(door::gives_back(&home, &me, &alice(), KEY.to_owned()).await);
+    let again = asked(home.put(&me, with(card, put.clone())).await);
+    assert_ne!(again, card);
+    assert!(!says_of_before(&home, &me, put).await.contains(&held_back));
+}
+
+/// What there was is told from what there was not by itself, and not by how a
+/// card writes it: a provider may be called what is said where there is none.
+#[tokio::test]
+async fn a_replacement_tells_a_name_from_none() {
+    let home = home();
+    let me = home.alice().await;
+    let mut key = a_key("OpenAI", "api_key", KEY, 1);
+    key["provider"] = json!("There was none");
+    home.stores(&me, key).await;
+    let said = says_of_before(&home, &me, a_key("OpenAI", "api_key", KEY, 2)).await;
+    let provider = said
+        .iter()
+        .find(|(label, _)| label == "Until now: provider");
+    assert_eq!(provider.unwrap().1, "There was none");
+}
+
+/// A bundle is for code to see. Kept from code it would be of use to nothing,
+/// so that is refused, as it is where one is entered, and the teller is asked
+/// nothing.
+#[tokio::test]
+async fn a_bundle_is_not_kept_from_code() {
+    let home = home();
+    let me = home.alice().await;
+    let mut bundle = a_key("Pair", "bundle", KEY, 1);
+    bundle.as_object_mut().unwrap().remove("destination");
+    let unfit = at(Class::InvalidArgument, "disclosure_unfit", Stage::Fresh);
+    assert_eq!(why(home.put(&me, raw(bundle.clone())).await), unfit);
+    bundle["disclosable"] = json!(true);
+    home.stores(&me, bundle).await;
+    let (before, sealed) = (home.whole(&me, KEY).await, home.teller.asked().len());
+    let change = json!({ "entry": KEY, "disclosable": false });
+    let unfit = at(Class::InvalidArgument, "disclosure_unfit", Stage::Handler);
+    assert_eq!(why(home.update(&me, change).await), unfit);
+    assert_eq!(home.whole(&me, KEY).await, before);
+    assert_eq!(home.teller.asked().len(), sealed);
+}
+
+/// What is stored takes the place of what its person was shown it does. One
+/// that is called otherwise since, or that is used first since, stands as it
+/// was until they sign for that: a card that waits is withdrawn for another,
+/// and one that was signed lets nothing on.
+#[tokio::test]
+async fn a_replacement_is_of_what_its_person_was_shown() {
+    let named = json!({ "entry": KEY, "name": "Work" });
+    // Written as it was by whatever shows it.
+    let unseen = json!({ "entry": KEY, "name": "Open\u{200b}AI" });
+    let first = json!({ "entry": KEY, "default": true });
+    for change in [named, unseen, first] {
+        let home = home();
+        let me = home.alice().await;
+        home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+        let mut other = a_key("Hook", "signing", KEY, 2);
+        other.as_object_mut().unwrap().remove("destination");
+        let waits = asked(home.put(&me, raw(other.clone())).await);
+        answer(home.update(&me, change).await);
+        let card = asked(home.put(&me, raw(other.clone())).await);
+        assert_ne!(card, waits);
+        let state = testing::card_state(&home.sanctum, waits).await;
+        assert_eq!(state, "withdrawn");
+        assert_eq!(asked(home.put(&me, raw(other.clone())).await), card);
+
+        answer(home.signs(&me, &alice(), card).await);
+        let back = json!({ "entry": KEY, "name": "Before" });
+        answer(home.update(&me, back).await);
+        let before = home.whole(&me, KEY).await;
+        let again = asked(home.put(&me, with(card, other.clone())).await);
+        assert_ne!(again, card);
+        assert_eq!(home.whole(&me, KEY).await, before);
+        answer(home.signs(&me, &alice(), again).await);
+        home.seals();
+        answer(home.put(&me, with(again, other)).await);
+    }
+}
+
+/// The commit is held to the same: what becomes another thing while the teller
+/// seals what takes its place stays, and nothing is stored.
+#[tokio::test]
+async fn a_replacement_is_of_what_stands_there_as_it_is_written() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let put = a_key("OpenAI", "api_key", KEY, 2);
+    let card = asked(home.put(&me, raw(put.clone())).await);
+    answer(home.signs(&me, &alice(), card).await);
+    let sanctum = home.sanctum.clone();
+    let seals = move |_: &Job| {
+        let renamed = std::thread::spawn(move || {
+            let runtime = tokio::runtime::Builder::new_current_thread().build();
+            let entry = EntryId::parse(KEY).unwrap();
+            runtime.unwrap().block_on(renames(&sanctum, entry, "Work"));
+        });
+        renamed.join().unwrap();
+        Answer::Sealed {
+            envelope: Envelope(SEALED.to_owned()),
+        }
+    };
+    let _ = home.teller.clone().goes_by(seals, Vec::new());
+    let outdated = at(Class::Conflict, "confirmation_outdated", Stage::Handler);
+    assert_eq!(why(home.put(&me, with(card, put)).await), outdated);
+    let stands = home.whole(&me, KEY).await;
+    assert_eq!(
+        (&stands["name"], &stands["revision"]),
+        (&json!("Work"), &json!(1))
+    );
+}
+
+/// A credential that is stored again and may then do more than others were
+/// given is theirs no more, however it is stored afterwards, and its card says
+/// so. One bound to the same or to less still is.
+#[tokio::test]
+async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
+    let bearer = "authorization: Bearer {}";
+    let put = |revision: u64, kind: &str, paths: &[&str], placement: &str, disclosable: bool| {
+        let mut args = a_key("OpenAI", kind, KEY, revision);
+        args["destination"]["paths"] = json!(paths);
+        args["disclosable"] = json!(disclosable);
+        if matches!(kind, "bundle" | "signing") {
+            args.as_object_mut().unwrap().remove("destination");
+        } else {
+            args["placement"] = json!(placement);
+        }
+        args
+    };
+    for (kind, paths, placement, disclosable, lent) in [
+        ("api_key", &["/v1"][..], bearer, false, true),
+        ("api_key", &["/v1/chat"], bearer, false, true),
+        ("bundle", &["/v1"], bearer, true, false),
+        ("api_key", &["/v1", "/v2"], bearer, false, false),
+        ("api_key", &[], bearer, false, false),
+        ("api_key", &["/v1"], "x-api-key: {}", false, false),
+        ("api_key", &["/v1"], bearer, true, false),
+        ("signing", &["/v1"], bearer, false, false),
+    ] {
+        let home = home();
+        let me = home.alice().await;
+        let (owner, bob) = (person_of(&me), PersonId::mint(1, [2; 10]));
+        testing::resident(&home.sanctum, bob).await;
+        let on = format!("{kind} {paths:?} {placement} {disclosable}");
+        home.stores(&me, put(1, "api_key", &["/v1"], bearer, false))
+            .await;
+        let share = home.lends_key(owner, KEY, json!({ "everyone": {} })).await;
+        let next = put(2, kind, paths, placement, disclosable);
+        let said = says_of_before(&home, &me, next.clone()).await;
+        let ends = said
+            .iter()
+            .any(|(label, _)| label == "What you share of it");
+        assert_eq!(ends, !lent, "{on}");
+        home.stores(&me, next).await;
+        assert_eq!(home.offered(bob, share).await.is_some(), lent, "{on}");
+        home.stores(&me, put(3, "api_key", &["/v1"], bearer, false))
+            .await;
+        let still = home.offered(bob, share).await.is_some();
+        assert_eq!(still, lent && paths == ["/v1"], "{on}");
+    }
+}
+
 /// Whoever is asked to sign can have what they sign for: a name that is taken
 /// and a credential that changed are told before.
 #[tokio::test]
@@ -522,6 +954,15 @@ async fn a_default_is_compared_as_what_it_will_be() {
     });
     answer(home.update(&me, narrower).await);
     assert!(first(KEY).await && first(BOT).await);
+    // Nor from one that goes elsewhere in a request to the same service.
+    let fourth = "ent_01a09fee-045b-770b-b745-a62792bb8796";
+    let mut placed = a_key("Placed", "api_key", fourth, 1);
+    placed["destination"] = hosts(&["other.example"]);
+    placed["placement"] = json!("x-api-key: {}");
+    home.stores(&me, placed).await;
+    let change = json!({ "entry": fourth, "default": true });
+    answer(home.update(&me, change).await);
+    assert!(first(KEY).await && first(fourth).await);
     // Nor from one that no request could go with instead: by its method, or by
     // where it is narrowed to.
     for (revision, method, paths) in [(2, "GET", json!([])), (3, "POST", json!(["/v1", "/v2"]))] {
@@ -568,6 +1009,30 @@ async fn a_default_is_compared_as_what_it_will_be() {
             .await,
     );
     assert!(first(KEY).await && !first(third).await);
+}
+
+/// Naming no path and naming `/` are one: neither is a change of the other,
+/// and the secret is not sealed again for it.
+#[tokio::test]
+async fn every_path_spelled_another_way_changes_nothing() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let before = home.whole(&me, KEY).await;
+    let asked = home.teller.asked().len();
+    for paths in [&["/"][..], &[]] {
+        let same = json!({ "entry": KEY, "destination": to_paths(paths) });
+        let unchanged = json!({ "updated": { "entry": KEY, "revision": 1 } });
+        assert_eq!(answer(home.update(&me, same).await), unchanged);
+    }
+    assert_eq!(home.whole(&me, KEY).await, before);
+    assert_eq!(home.teller.asked().len(), asked);
+    // Nor does a card say that it was otherwise.
+    let mut again = a_key("OpenAI", "api_key", KEY, 2);
+    again["destination"] = to_paths(&["/"]);
+    let said = says_of_before(&home, &me, again).await;
+    let labels: Vec<_> = said.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["Takes the place of"]);
 }
 
 /// Narrowing has the teller seal the same secret for less, as the next
@@ -686,7 +1151,7 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     let (owner, bob) = (person_of(&me), PersonId::mint(1, [2; 10]));
     testing::resident(&home.sanctum, bob).await;
     home.keeps_key(&me, lendable("OpenAI", KEY, 1)).await;
-    let share = home.lends(owner, KEY, json!({ "everyone": {} })).await;
+    let share = home.lends_key(owner, KEY, json!({ "everyone": {} })).await;
     let card = asked_card(home.checks(to_send(owner, 1)).await);
     answer(home.says(&me, card, "allow_always").await);
     let sent = home.checks(to_send(owner, 2)).await;
@@ -695,7 +1160,7 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     home.seals();
     let change = json!({ "entry": KEY, "destination": to_paths(&["/v1/chat"]) });
     answer(home.update(&me, change).await);
-    assert!(home.enters(bob, share).await.is_ok());
+    assert!(home.offered(bob, share).await.is_some());
     asked_card(home.checks(to_send(owner, 3)).await);
     // And what goes past it now fits nothing.
     home.seals();
@@ -703,6 +1168,57 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     answer(home.update(&me, change).await);
     let sent = home.checks(to_send(owner, 4)).await;
     assert_eq!(refused(sent), "no_credential_fits");
+}
+
+/// A secret that code may see is seen by none from the moment its person says
+/// so: it is sealed again for what it was, less that, on a home without room
+/// too. Letting code see one is entering it again.
+#[tokio::test]
+async fn code_is_kept_from_a_secret_in_place_and_let_see_none() {
+    let home = home();
+    let me = home.alice().await;
+    let mut key = a_key("OpenAI", "api_key", KEY, 1);
+    key["disclosable"] = json!(true);
+    home.stores(&me, key).await;
+    let before = home.whole(&me, KEY).await;
+    let to = |disclosable: bool| json!({ "entry": KEY, "disclosable": disclosable });
+    let updated = |revision: u64| json!({ "updated": { "entry": KEY, "revision": revision } });
+    // What it is already changes nothing.
+    assert_eq!(answer(home.update(&me, to(true)).await), updated(1));
+    home.depletes();
+    let no_room = at(Class::Unavailable, "storage_depleted", Stage::Room);
+    let mut named = to(false);
+    named["name"] = json!("Work");
+    for gives in [named, to(true)] {
+        assert_eq!(why(home.update(&me, gives).await), no_room);
+    }
+    home.seals();
+    assert_eq!(answer(home.update(&me, to(false)).await), updated(2));
+    let mut expected = before;
+    (expected["revision"], expected["disclosable"]) = (json!(2), json!(false));
+    assert_eq!(home.whole(&me, KEY).await, expected);
+    let asked = home.teller.asked();
+    let Some((
+        Job::Rewrap {
+            binding, narrower, ..
+        },
+        _,
+    )) = asked.last()
+    else {
+        panic!("it was sealed again")
+    };
+    let mut bound = binding.clone();
+    (bound.revision, bound.disclosable) = (2, false);
+    assert_eq!(*narrower, bound);
+
+    home.has_room(true);
+    let widened = at(Class::Forbidden, "binding_widened", Stage::Handler);
+    let mut wider = to(true);
+    wider["destination"] = to_paths(&["/v1"]);
+    for change in [to(true), wider] {
+        assert_eq!(why(home.update(&me, change).await), widened);
+    }
+    assert_eq!(home.whole(&me, KEY).await, expected);
 }
 
 /// A home without room narrows where a credential may be sent, which only
@@ -940,6 +1456,7 @@ async fn a_mask_is_of_every_revision_that_was_shown() {
             kind: LineKind::Secret {
                 need: "openai".to_owned(),
                 field: field.to_owned(),
+                addresses: Vec::new(),
                 to: reader(1),
             },
             ..http(RunId::mint(1, [1; 10]), person, number, "a reagent")
@@ -970,7 +1487,7 @@ async fn a_mask_is_of_every_revision_that_was_shown() {
     let sealed: Vec<_> = asked
         .iter()
         .filter_map(|(job, _)| match job {
-            Job::Seal { binding, .. } => Some((binding.clone(), SEALED)),
+            Job::Seal { binding, .. } => Some(((**binding).clone(), SEALED)),
             Job::Rewrap { narrower, .. } => Some(((**narrower).clone(), "narrower")),
             _ => None,
         })

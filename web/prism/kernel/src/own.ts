@@ -9,7 +9,7 @@
 // ended.
 
 import type { Confirmations } from "./confirm.ts";
-import { button, el } from "./dom.ts";
+import { el } from "./dom.ts";
 import { CHATS, type Filled, type Forms } from "./forms.ts";
 import { isObject } from "./wire/port.ts";
 
@@ -38,8 +38,8 @@ const part = (title: string, rows: HTMLElement[], none = ""): HTMLElement[] => [
 
 /** Reads how all of it stands and shows it, if `may` still says so by then and whoever asked did not call it off. */
 export async function showOwn(calls: Confirmations, forms: Forms, may: () => boolean, called?: AbortSignal): Promise<Filled> {
-  /** A button that gives something to somebody: a click that was on its way before the page was there gives nobody anything. */
-  const gives = (label: string, run: () => unknown) => button(label, () => void (forms.guard.holds || run()));
+  /** A button that gives something to somebody: a press that was on its way before the page was there gives nobody anything. */
+  const gives = (label: string, run: () => unknown) => forms.guard.button(label, () => void run());
   /** One thing, how it stands, and what its person can do about it. */
   const row = (what: unknown, stands: string, ...acts: Act[]): HTMLElement => {
     const made = el("div", { class: "row" }, el("p", {}, el("strong", {}, String(what)), ` ${stands}`));
@@ -68,9 +68,12 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     calls.call("athanor.get", {}),
   ]);
   if (called?.aborted || !may()) return { state: "closed" };
+  /** A device by the name its person let it in by, and by what it calls itself since. */
+  const goesBy = (name: unknown, since: unknown) => (since ? `${name}, which calls itself ${since} now,` : name);
   const devices = [
     ...(waiting ?? []).map(({ device, name }) => row(name, "asks to sign in as you", ["Refuse", "pairing.settle", { device, verdict: "refuse" }], ["Let in", "pairing.settle", { device, verdict: "admit" }])),
-    ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name }) => row(name, "removed", ["Let back in", "pairing.readmit", { device }])),
+    ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "put out by a restore, and waits for you", ["Remove", "pairing.remove", { device }], ["Let back in", "pairing.readmit", { device }])),
+    ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "removed", ["Let back in", "pairing.readmit", { device }])),
   ];
   const answered = (answers ?? []).map(({ answer, verdict, caller, about }) => {
     const broaden: Act[] = verdict === "allow" && String(caller).startsWith("r:") ? [["Allow for any reagent", "system.broaden", { answer }]] : [];

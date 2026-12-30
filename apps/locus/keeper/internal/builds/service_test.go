@@ -227,7 +227,7 @@ func startService(t *testing.T, setup func(*ServiceOptions), wrap func(http.Hand
 	r.k.homes[r.home] = r.key
 	o := ServiceOptions{
 		Keys: homekeys.New(r.k, ""), TimeoutMs: 270_000, Cap: 2, Keeper: r.k, Log: r.log,
-		Count:  count.New(int64(locusroles.Builds.Memory.Answering)),
+		Count:  count.New(int64(*locusroles.Builds.Memory.Answering)),
 		Nonces: &nonceTable{seen: map[string]bool{}},
 	}
 	if setup != nil {

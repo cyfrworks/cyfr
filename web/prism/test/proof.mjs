@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, proof, says, within } from "./browser.mjs";
 import { FRAME_POLICY } from "./frame-policy.mjs";
-import { ACCOUNT, APP, CARD, FORM, GUARD_MS, fill, person, say } from "./person.mjs";
+import { ACCOUNT, APP, CARD, FORM, GUARD_MS, fill, person, say, send } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SECRET = "sk-test-not-a-real-key-4729";
@@ -82,7 +82,7 @@ async function slice() {
   step("an invitation is still there when its page is loaded again, and once it is used Back is the application");
 
   // ── the application's frame ──────────────────────────────
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   const { sandbox, allow } = FRAME_POLICY.application_frame;
   assert.deepEqual(await page.call(KERNEL, () => {
     const frame = document.querySelector("iframe[src^='/_app/']");
@@ -110,28 +110,27 @@ async function slice() {
   step("a secret typed in the kernel's form is sealed there, signed for on the account's pages, and opened only by the teller");
 
   // ── a chat, paired with a bot's own credential ─────────────
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
-  const asked = home.heard.length;
-  await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
+  await page.call(KERNEL, send, GUARD_MS);
   await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Add your bot's token as a credential first.");
-  assert.equal(home.heard.length, asked);
+  assert.equal(home.heard.some((text) => text.includes('"channel.pair"')), false, "the home was asked to pair nothing");
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
   step("an API key is no bot: with no chat credential stored, there is nothing to pair");
 
   await store("chat", "Telegram bot", TOKEN, "api.telegram.org");
   assert.deepEqual(home.opened.map(({ fields, binding }) => [fields.value, binding.kind]), [[SECRET, "api_key"], [TOKEN, "chat"]]);
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
-  await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
+  await page.call(KERNEL, send, GUARD_MS);
   await answer("Pair a chat", "Sign");
   await sign();
   await page.waitFor(KERNEL, "the pairing code", says, FORM, "Send this code to your bot");
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.form p").textContent), "PAIR-4729");
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   assert.equal(await page.call(APP, () => document.documentElement.innerHTML.includes("PAIR-4729")), false);
   await page.call(KERNEL, click, "dialog.form button", "Close");
   const pairings = home.heard.map((text) => JSON.parse(text)).filter(({ op, confirmation }) => op === "channel.pair" && confirmation);
@@ -142,18 +141,20 @@ async function slice() {
   await page.call(APP, click, "button", "Add a credential");
   await page.waitFor(KERNEL, "the secret form", says, FORM, "Add a credential");
   await page.call(KERNEL, fill, "api_key", "Unused", SECRET, "api.example.com");
+  await page.call(KERNEL, send, GUARD_MS);
   await answer("Store this credential", "Sign");
   await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
   await page.call(ACCOUNT, () => history.back());
   await page.waitFor(KERNEL, "the card, back from the account's page", says, CARD, "Store this credential");
   await page.waitFor(KERNEL, "the socket back", () => document.querySelector("header p").textContent === "");
+  await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Cancel");
   await page.waitFor(KERNEL, "the card cancelled", () => !document.querySelector("dialog.system").open);
   assert.equal(home.opened.length, 2);
   step("back from the account's page without signing, the card is still answered: it is cancelled, and nothing is stored");
 
   // ── no form over a card ────────────────────────────────────
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   const waits = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
@@ -237,6 +238,90 @@ async function slice() {
   await page.resize(1280, 900);
   step("a card that moved under the pointer takes no approving click until it has stood still again");
 
+  // ── a press, and the window's focus ────────────────────────
+  const pressed = home.raise({ kind: "line", title: "Send a request?", verdicts: ["deny", "allow_once", "allow_always"] });
+  await page.waitFor(KERNEL, "the card", says, CARD, "Send a request?");
+  const spot = await page.call(KERNEL, () => {
+    const { x, y, width, height } = [...document.querySelectorAll("dialog.system button")].find((made) => made.textContent === "Allow once").getBoundingClientRect();
+    return { x: x + width / 2, y: y + height / 2 };
+  });
+  const mouse = (type) => page.devtools("Input.dispatchMouseEvent", { type, ...spot, button: "left", clickCount: 1 });
+  const enter = (type, more = {}) => page.devtools("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...more });
+  /** Another window takes the focus, as one that opens over this one does, and gives it back. */
+  const away = async () => {
+    const { targetId } = await page.devtools("Target.createTarget", { url: "about:blank" });
+    await page.waitFor(KERNEL, "the focus gone", () => !document.hasFocus());
+    await sleep(GUARD_MS + 50);
+    await page.devtools("Page.bringToFront");
+    return () => page.devtools("Target.closeTarget", { targetId });
+  };
+  const stands = async (why) => {
+    await sleep(100);
+    assert.equal(await page.call(KERNEL, says, CARD, "Send a request?"), true, why);
+  };
+  await sleep(GUARD_MS + 50);
+  let close = await away();
+  await mouse("mousePressed");
+  await mouse("mouseReleased");
+  await stands("a press as the window gets the focus back is not taken");
+  await close();
+  step("a card whose window lost the focus and has it back takes no approving press until it has stood again");
+
+  await sleep(GUARD_MS + 50);
+  close = await away();
+  await mouse("mousePressed");
+  await sleep(GUARD_MS + 50);
+  await mouse("mouseReleased");
+  await stands("a button that went down before the card was armed gives nothing as it comes up");
+  await close();
+  // The press left the focus on the approving answer. A key that was down before presses nothing there, and neither does one that repeats.
+  await enter("keyDown", { text: "\r", autoRepeat: true });
+  await enter("keyDown", { text: "\r", autoRepeat: true });
+  await enter("keyUp");
+  await stands("a key that was held down answers nothing");
+  await enter("keyDown", { text: "\r" });
+  await enter("keyDown", { text: "\r", autoRepeat: true });
+  await enter("keyUp");
+  await stands("a key that repeated answers nothing");
+  // Enter answers as it comes up, and not while it is down.
+  await enter("keyDown", { text: "\r" });
+  await stands("Enter answers nothing while it is down");
+  await enter("keyUp");
+  assert.equal(await within(pressed, "the card's answer at the home"), "allow_once");
+  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+  step("an answer is pressed by a key that went down on it once it was armed, as it comes up, and by no button or key that was down before");
+
+  // ── a card longer than its window ──────────────────────────
+  const headers = Array.from({ length: 32 }, (_, at) => ({ label: `Header ${at + 1}`, value: `value-${at + 1} `.repeat(12), untrusted: true }));
+  const long = home.raise({ kind: "line", title: "Send a long request?", sentence: "Your Aqua asks a tool to send it.", facts: headers, verdicts: ["deny", "allow_once", "allow_always"] });
+  await page.waitFor(KERNEL, "the long card", says, CARD, "Send a long request?");
+  const opened = () => {
+    const dialog = document.querySelector("dialog.system");
+    const box = dialog.getBoundingClientRect();
+    /** Whether all of `made` is in the part of the card that is drawn. */
+    const seen = (made) => {
+      const { top, bottom } = made.getBoundingClientRect();
+      return top >= box.top && bottom <= Math.min(box.bottom, innerHeight);
+    };
+    return {
+      longer: dialog.scrollHeight > dialog.clientHeight,
+      at: dialog.scrollTop,
+      title: seen(dialog.querySelector("h2")),
+      approving: [...dialog.querySelectorAll("button.approve")].filter(seen).length,
+      focus: document.activeElement?.textContent,
+    };
+  };
+  assert.deepEqual(await page.call(KERNEL, opened), { longer: true, at: 0, title: true, approving: 0, focus: "Deny" });
+  // Escape closes it and it comes straight back: it is read from where its person was, not from its end.
+  for (const type of ["keyDown", "keyUp"]) await page.devtools("Input.dispatchKeyEvent", { type, key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await sleep(100);
+  assert.deepEqual(await page.call(KERNEL, opened), { longer: true, at: 0, title: true, approving: 0, focus: "Deny" });
+  await sleep(GUARD_MS + 50);
+  await page.call(KERNEL, click, "dialog.system button", "Allow once");
+  assert.equal(await within(long, "the card's answer at the home"), "allow_once");
+  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+  step("a card that is longer than its window opens at its beginning: its title is in view, no approving answer is, and nothing is scrolled to the answer that has the focus");
+
   // ── the other kinds of card ────────────────────────────────
   const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
   const ask = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
@@ -249,10 +334,44 @@ async function slice() {
   await page.waitFor(KERNEL, "the checklist", says, CARD, "Your CYFR was restored");
   assert.deepEqual(await page.call(KERNEL, drawn), ["system restore_checklist", "Dismiss"]);
   assert.equal(await page.call(KERNEL, () => document.activeElement?.textContent), "Dismiss");
+  await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Dismiss");
   assert.deepEqual(await within(Promise.all([ask, restored]), "the cards' answers at the home"), ["allow_once", "dismiss"]);
   await page.waitFor(KERNEL, "no card", () => !document.querySelector("dialog.system").open);
   step("an ask and a restore's checklist are drawn as text with their own answers, and settled by the kernel");
+
+  // ── a card with long names for its facts ───────────────────
+  const entry = "ent_01a09fee-07cc-791f-a598-e7f90608c9e2";
+  const given = [
+    ["New in its environment", '{"is":{"text":"CET"},"name":"TZ"}'],
+    ["Given again in its environment, after you took it back or changed it", `{"is":{"credential":{"entry":"${entry}"}},"name":"API_TOKEN"}`],
+    ["Provider keys given again, after you took them back or changed them", `{"entry":"${entry}","provider":"anthropic","url":"https://gateway.example/v1"}`],
+    ["Command", "cyfr-claude-code claude"],
+  ];
+  const named = home.raise({ kind: "line", title: "Change this program?", facts: given.map(([label, value]) => ({ label, value, untrusted: false })), verdicts: ["deny", "allow_once"] });
+  await page.waitFor(KERNEL, "the card with long names", says, CARD, "Change this program?");
+  /** What of the card is out of view to a side, and the least of a line that what a fact says has. */
+  const beside = () => {
+    const dialog = document.querySelector("dialog.system");
+    const within = dialog.getBoundingClientRect();
+    const drawn = [...dialog.querySelectorAll("dt, dd")];
+    const line = dialog.querySelector("dl").getBoundingClientRect().width;
+    return {
+      out: drawn.filter((made) => made.getBoundingClientRect().left < within.left || made.getBoundingClientRect().right > within.right).map((made) => made.textContent),
+      scrolls: dialog.scrollWidth > dialog.clientWidth,
+      half: [...dialog.querySelectorAll("dd")].every((made) => made.getBoundingClientRect().width >= line / 2),
+    };
+  };
+  for (const width of [1280, 360, 240]) {
+    await page.resize(width, 900);
+    await page.waitFor(KERNEL, "the card at its width", (most) => innerWidth === most && document.querySelector("dialog.system").getBoundingClientRect().right <= most, width);
+    assert.deepEqual(await page.call(KERNEL, beside), { out: [], scrolls: false, half: true }, `${width} wide`);
+  }
+  await page.resize(1280, 900);
+  await page.call(KERNEL, click, "dialog.system button", "Deny");
+  assert.equal(await within(named, "the card's answer at the home"), "deny");
+  await page.waitFor(KERNEL, "the card with long names answered", () => !document.querySelector("dialog.system").open);
+  step("what a card says is in view beside however long a name, in the narrowest window too");
 
   // ── the session ends ─────────────────────────────────────
   await page.call(APP, click, "button", "Add a credential");
@@ -270,7 +389,7 @@ async function slice() {
 
   await page.call(KERNEL, click, "button", "Sign in");
   await sign();
-  await page.waitFor(APP, "a new application realm", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "a new application realm", () => document.querySelector(".composer textarea") !== null);
   assert.equal(await page.call(KERNEL, () => document.querySelectorAll("dialog.form[open]").length), 0);
   step("signing in again opens a fresh application realm with no open form");
 

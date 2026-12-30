@@ -7,11 +7,15 @@
 #![no_main]
 
 use libfuzzer_sys::fuzz_target;
+use prima::placement::Placement;
 use prima::teller::{End, Exchange, FRAME_HEAD_BYTES, Frame, FrameKind, Template};
 
 fuzz_target!(|bytes: &[u8]| {
     if let Ok(text) = std::str::from_utf8(bytes) {
         let _ = Template::parse(text);
+        if let Ok(placement) = Placement::parse(text) {
+            assert_eq!(placement.as_str(), text);
+        }
     }
     let (mut home, mut teller) = (Exchange::new(), Exchange::new());
     let mut rest = bytes;

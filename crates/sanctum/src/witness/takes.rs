@@ -98,6 +98,7 @@ impl Takes for EntryRow {
         is_moved && (was.state == EntryState::Live || self.state == EntryState::Revoked)
             || was.disclosable && !self.disclosable
             || !was.destination.is_within(&self.destination)
+            || was.placement != self.placement
     }
 }
 
@@ -167,12 +168,13 @@ pub(crate) fn shuts(was: Option<&DoorRow>, now: Option<&DoorRow>) -> bool {
 mod tests {
     use prima::dest::Destination;
     use prima::digest::Digest;
+    use prima::placement::Placement;
     use prima::teller::CredentialKind;
     use prima::{AthanorId, EntryId, Ingress, PersonId, SessionId, ShareId, StandingId};
 
     use super::*;
     use crate::authority::{self, StandingKind};
-    use crate::rows::{Audience, CardKind, Paused, Subject};
+    use crate::rows::{Audience, CardKind, Paused};
 
     fn person(n: u8) -> PersonId {
         PersonId::mint(1, [n; 10])
@@ -260,9 +262,11 @@ mod tests {
             kid: Digest::of(b"device"),
             person: person(1),
             name: "a phone".to_owned(),
+            calls_itself: None,
             certificate: None,
             signer: None,
             state: DeviceState::Waiting,
+            put_out: false,
             at: 1,
         };
         held(
@@ -349,6 +353,7 @@ mod tests {
             kind: CredentialKind::ApiKey,
             provider: None,
             destination: wide,
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: true,
             preferred: false,
             state: EntryState::Live,
@@ -368,6 +373,12 @@ mod tests {
             &[
                 ("sent to less", narrower, true, false),
                 ("sent elsewhere", |it| it.destination.port = 444, true, true),
+                (
+                    "sent as something else",
+                    |it| it.placement = Some(Placement::declared("x-api-key: {}")),
+                    true,
+                    true,
+                ),
                 (
                     "disclosed no more",
                     |it| it.disclosable = false,
@@ -393,12 +404,13 @@ mod tests {
         let share = ShareRow {
             id: ShareId::mint(1, [1; 10]),
             athanor: ATHANOR(),
-            subject: Subject::Entry(entry(1)),
+            entry: entry(1),
             audience: Audience::Everyone,
             cap_each: None,
             cap_all: Some(5),
             live: true,
             made_at: 1,
+            revision: 1,
         };
         held(
             &share,

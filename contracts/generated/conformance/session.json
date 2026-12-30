@@ -98,6 +98,7 @@
           "least": {
             "listed": {
               "devices": [],
+              "more": false,
               "sessions": []
             }
           },
@@ -108,6 +109,7 @@
                   [
                     {
                       "at": 9007199254740991,
+                      "calls_itself": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "device": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "state": "removed"
@@ -116,6 +118,7 @@
                   64
                 ]
               },
+              "more": true,
               "sessions": {
                 "$repeat": [
                   [
@@ -147,7 +150,9 @@
           "why": "well formed"
         },
         {
-          "args": {},
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
           "expect": "accepted",
           "why": "every argument at its most"
         },
@@ -159,9 +164,51 @@
           "why": "with a member it does not have"
         },
         {
-          "args": [],
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
           "expect": "refused",
           "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "after left out"
+        },
+        {
+          "args": {
+            "after": null
+          },
+          "expect": "refused",
+          "why": "after null"
+        },
+        {
+          "args": {
+            "after": ""
+          },
+          "expect": "refused",
+          "why": "after empty"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "after one character past its most"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "after at its most"
+        },
+        {
+          "args": {
+            "after": 1
+          },
+          "expect": "refused",
+          "why": "after a number"
         }
       ]
     },

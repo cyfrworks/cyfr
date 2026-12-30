@@ -22,14 +22,21 @@ export interface VaultRevokeArgs {
 }
 export type VaultRevokeAnswer = { revoked: { entry: EntryId } };
 
-/** Rename a credential, make it the one used first, or narrow where it may be sent. */
+/** Rename a credential, make it the one used first, or narrow where it may be sent and whether code may see it. */
 export interface VaultUpdateArgs {
   default?: boolean;
   destination?: Destination;
+  disclosable?: boolean;
   entry: EntryId;
   name?: string;
 }
 export type VaultUpdateAnswer = { updated: { entry: EntryId; revision: number } };
+
+export interface Client {
+  exchange_url: string;
+  id: string;
+  sign_in_url: string;
+}
 
 export interface Destination {
   hosts: Array<string>;
@@ -40,14 +47,17 @@ export interface Destination {
 }
 
 export interface Entry {
+  client?: Client;
   default: boolean;
   destination?: Destination;
   disclosable: boolean;
   entry: EntryId;
   kind: EntryKind;
   name: string;
+  placement?: Placement;
   provider?: Provider;
   revision: number;
+  scopes?: Scopes;
   state: EntryState;
 }
 
@@ -64,16 +74,24 @@ export interface Listed {
   hosts: Array<string>;
   kind: EntryKind;
   name: string;
+  placement?: Placement;
   provider?: Provider;
   revision: number;
+  shareable?: Shareable;
   state: EntryState;
 }
+
+export type Placement = string;
 
 export type Provider = string;
 
 export interface ProviderHere {
   provider: Provider;
 }
+
+export type Scopes = Array<string>;
+
+export type Shareable = "now" | "narrowed";
 
 export interface Operations {
   "vault.list": { args: VaultListArgs; answer: VaultListAnswer };
@@ -115,6 +133,7 @@ export const operations = {
       "labels": {
         "default": "Used first",
         "destination": "Where it may be sent",
+        "disclosable": "Whether code may see it",
         "entry": "Credential",
         "name": "Name"
       },

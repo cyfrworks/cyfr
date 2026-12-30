@@ -15,8 +15,8 @@ use compendium::testkit::{FakeBuilds, seed_folder};
 use compendium::{Compendium, SHIPPED, Shipped};
 use prima::digest::Digest;
 use prima::entry::EntryKind;
+use prima::placement::Placement;
 use prima::task::Exit;
-use prima::teller::Placement;
 use prima::{AthanorId, Class, Ingress, Refusal};
 use sanctum::testing::{Account, Directory, Inline, LiveGate, NoQuota, Outside, Parts, alice};
 use sanctum::{Caller, EntryFacts, RawCall, Sanctum};
@@ -24,7 +24,7 @@ use sanctum::{Caller, EntryFacts, RawCall, Sanctum};
 use crate::support::{Home, entry};
 
 const HTTP: &str = "r:local.http:2.0.4";
-const OPENAI: &str = "r:local.openai:2.0.3";
+const OPENAI: &str = "r:local.openai:2.1.0";
 
 /// A shipped file, as the release holds it.
 fn shipped_file(path: &str) -> Vec<u8> {
@@ -103,7 +103,7 @@ async fn every_entry_the_release_ships_is_read_whole_and_used_in_a_new_athanor()
     });
     let used = used.await.unwrap().into_iter();
     let used: Vec<_> = used.map(|it| (it.entry.to_string(), it.mount)).collect();
-    assert_eq!(used, [("s:local.cyfr:1.0.0".to_owned(), "cyfr".to_owned())]);
+    assert_eq!(used, [("s:local.cyfr:1.1.0".to_owned(), "cyfr".to_owned())]);
 }
 
 #[tokio::test]
@@ -131,13 +131,13 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
         .unwrap();
 
     // Its blob is the shipped bytes, named by what they hash to.
-    let shipped = shipped_file("r/openai/2.0.3/reagent.wasm");
+    let shipped = shipped_file("r/openai/2.1.0/reagent.wasm");
     assert_eq!(bytes, shipped);
     assert_eq!(runnable.artifact.digest, Digest::of(&shipped));
     assert_eq!(runnable.artifact.size, shipped.len() as u64);
 
     // Its manifest's digest is of the canonical text of the shipped file.
-    let manifest = shipped_file("r/openai/2.0.3/cyfr-manifest.json");
+    let manifest = shipped_file("r/openai/2.1.0/cyfr-manifest.json");
     let canonical = prima::jcs::canonical(&prima::json::read(&manifest).unwrap()).unwrap();
     assert_eq!(runnable.manifest, Digest::of(canonical.as_bytes()));
 
@@ -147,11 +147,8 @@ async fn the_model_reagent_loads_with_its_key_attached_at_its_own_host() {
     };
     assert_eq!((need.name.as_str(), need.required), ("api_key", true));
     assert_eq!(need.hosts, ["api.openai.com"]);
-    let Some(Placement::Header { name, template }) = &need.attach else {
-        panic!("attached in a header")
-    };
-    assert_eq!(name, "Authorization");
-    assert_eq!(template.halves(), ("Bearer ", ""));
+    let placement = need.attach.as_ref().map(Placement::as_str);
+    assert_eq!(placement, Some("authorization: Bearer {}"));
     assert_eq!(runnable.egress.domains, ["api.openai.com"]);
     assert_eq!(runnable.egress.schemes, ["https"]);
     assert_eq!(runnable.limits.timeout, "3m");
@@ -577,6 +574,7 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
             from: None,
             functions: None,
             log: None,
+            webhook: None,
         });
         let call = sanctum.gate().admit::<EntryInspect>(&me, call.unwrap());
         let call = call.await.unwrap();

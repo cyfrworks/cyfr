@@ -92,20 +92,28 @@ pub struct ReadTx<'x>  { /* private: one snapshot */ }
 pub trait Tx<'x>       { /* sealed: WriteTx and ReadTx; exposes read_athanor(&AthanorGrant<'x>) */ }
 
 /// "In this transaction, this athanor may be entered." Carries the standing the transaction read.
-pub struct AthanorGrant<'x> { athanor: AthanorId, access: Access, standing: StandingRev, /* brand 'x */ }
+pub struct AthanorGrant<'x> { athanor: AthanorId, standing: StandingRev, /* brand 'x */ }
 /// "In this transaction, this person sits in this open shared thread."
 pub struct SeatCheck<'x>    { thread: SharedThreadId, person: PersonId, standing: StandingRev, /* brand 'x */ }
+
+/// "In this transaction, this one thing this person had begun in this shared thread may be ended." It is no seat.
+pub struct EndingCap<'x, D> { end: &'static End<D>, thread: SharedThreadId, person: PersonId, thing: String, /* brand 'x */ }
 
 /// "In this transaction, what is left of this one scope may be deleted." It opens nothing.
 pub struct PurgeCap<'x>     { scope: ScopeId, /* brand 'x */ }
 
 impl<'x> AthanorGrant<'x> { pub fn mint(_: &SecurityCap, tx: &impl Tx<'x>, /* … */) -> Self; }
 impl<'x> SeatCheck<'x>    { pub fn mint(_: &SecurityCap, tx: &impl Tx<'x>, /* … */) -> Self; }
+impl<'x, D: Domain> EndingCap<'x, D> {   // None unless `tx` finds the thing there, open and theirs
+    pub fn due(_: &SecurityCap, tx: &WriteTx<'x>, end: &'static End<D>, whose: (SharedThreadId, PersonId), thing: &str) -> Result<Option<Self>, StoreError>;
+    pub fn begun(/* the same, and the revision of the thread it must be older than */) -> Result<Option<Self>, StoreError>;
+}
 impl<'x> PurgeCap<'x>     { pub fn mint(_: &SecurityCap, tx: &WriteTx<'x>, scope: ScopeId) -> Self; }
 
 impl<'x> WriteTx<'x> {
     pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorTx<'_, 'x>;
     pub fn shared(&self, seat: &SeatCheck<'x>) -> SharedTx<'_, 'x>;
+    pub fn end<D: Domain>(&self, cap: EndingCap<'x, D>) -> Result<(), StoreError>;   // that thing, as its `end` statement says, and nothing else
     pub fn home<D: Domain>(&self) -> HomeTx<'_, 'x, D>;              // domain-owned `Home` tables (cursors, bridge offsets)
     pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x>;
     pub fn purge(&self, cap: &PurgeCap<'x>) -> PurgeTx<'_, 'x>;      // §4.4: deletes, and nothing else
@@ -114,6 +122,7 @@ impl<'x> WriteTx<'x> {
     pub fn before_commit(&self, name: &'static str, f: impl for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError> + 'static);
                                                                     // the last step of the transaction, once under a name (§4.2)
     pub fn after_commit(&self, f: impl FnOnce() + Send + 'static);   // writer-thread post-commit hook (discarded on rollback/timeout/panic)
+    pub fn apart<T, E: From<StoreError>>(&self, work: impl FnOnce() -> Result<T, E>) -> Result<T, E>;   // a part that is undone alone where it fails
 }
 impl<'x> ReadTx<'x> {                            // the same doors, for reading
     pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x>;
@@ -154,6 +163,7 @@ The lifetime brand and private constructors catch witness misuse before code com
 | Using a `SeatCheck` or `AthanorGrant` from one open transaction inside a concurrent transaction | Compile error |
 | Returning a `SeatCheck` or `AthanorGrant` from its closure or caching it for a later transaction | Compile error |
 | Constructing either witness without `SecurityCap` | Compile error |
+| Reading or writing through an `EndingCap` | Compile error (it opens no transaction view; `WriteTx::end` takes it, once) |
 | Reading or executing normal writes through a `PurgeCap` | Compile error (`PurgeTx` exposes only `rows`) |
 | Minting a witness without reading seat or standing state first | Sanctum's own tests: Sanctum owns both minting paths, and each reads before minting ([sanctum.md](sanctum.md) §4.2) |
 
@@ -191,6 +201,14 @@ arca::statements! { AquaTables;
     DROP_NOTE     = delete aqua_notes where "note_id = :note";
 }
 
+arca::statements! { OpusTables;
+    // How something in a shared thread ends: whose it is, the first of them who began it, the state it leaves and
+    // the one it ends in by itself, since which revision of the thread it is there and until when, and the blob it keeps.
+    END_OFFER = end opus_file_offers by offer_id of (sender, recipient)
+        from state "offered" to "ended" since thread_rev until expires_at
+        letting go of snapshot held by holder;
+}
+
 // In crates/aqua-memory. Its own crate-private marker keeps Memory's tables and FTS index isolated from crates/aqua.
 pub(crate) enum AquaMemoryTables {}
 
@@ -217,6 +235,8 @@ arca::statements! { AquaMemoryTables;
 Valid table scopes are `Athanor`, `Shared`, `Either`, `Home`, and `Security`; enforcement details follow in §4.3.
 
 **`Shared` tables and `:seat` binding.** `Shared` holds rows that exist specifically between participants—such as Opus's `opus_file_offers` keyed by `(shared_thread_id, offer)`, reached by either party through their own seat. Because not every row in a shared thread is visible to every participant, `SharedTx` and `SharedRead` automatically bind `:seat` to the `PersonId` from their `SeatCheck`. A query such as `:seat IN (sender, recipient)` restricts access to the active caller, and no caller can rebind `:seat`.
+
+**How something ends is declared.** An `end` statement is the one way a row is ended for somebody who may not sit in its thread any more. Arca writes the lookup and the change from it, so an `EndingCap` is given only for a row the same transaction finds open: one that its beginner's time is up for (`due`), or one that either of its people had there before they left (`begun`). Ending it moves that one thing out of its open state, lets go of the blob it kept, and touches nothing else. Someone who does sit there ends their own by the same statement through `SharedTx::end`, and says as what.
 
 ### 3.3 Tables
 
@@ -280,6 +300,8 @@ One dedicated OS thread owns the sole SQLite write connection and executes closu
 6. **Post-commit signals and hooks.** In-memory signals and lightweight `WriteTx::after_commit` hooks (such as Sanctum's session and right-revocation token cancellations) fire on the writer thread strictly after SQLite commits, before the next write and before answering the caller—even if the caller's future was dropped—and are discarded on refusal, rollback, timeout, panic, or commit failure. Closures never publish signals or cancellations directly.
 
 **The last step.** `WriteTx::before_commit` runs a closure once everything else of the transaction is done and before it commits. What it writes commits with the rest or not at all, and where it fails nothing does. It runs once under a name, however often it is asked for, and `WriteTx::has_changed` tells it whether any row was changed by then.
+
+**A part by itself.** `WriteTx::apart` does its closure within a savepoint. Where that fails, its rows, records, signals, hooks, claims on blobs and its place in the authority mark are undone, `has_changed` says nothing of it, and everything before it stays to be committed; one may be done inside another. That goes for a part that is refused for the storage quota too. It saves nothing of a transaction that SQLite has ended or whose time is up, and answers with that.
 
 **Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) at a single point (`Engine::fold`), which for a home kept in object storage waits until everything in the journal is acknowledged there (§4.10).
 
@@ -402,6 +424,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 
 - For an insert or update, obtain `blobs.allowance(payer).await` before the write transaction, then call `rows.run_charged(change, params, RowQuota::Within(&allowance))`. The writer checks any increase against the same ceiling as blobs, using the settings as this transaction sees them. It sums the payer's bytes once for the batch and adjusts that temporary total as rows and blobs change. A write over the quota rolls back the transaction with `storage_quota_reached`.
 - For a write that ends work or takes authority away, call `rows.run_charged(change, params, RowQuota::Ending)` on the Control lane. The bytes count even when the payer exceeds the allowance.
+- A second column, `row_bytes { table.stored_bytes yields yields_bytes }`, says how many of a row's bytes give way as their payer needs the room. They count in the displayed total, and take no room from what is charged for. The domain that declared them deletes as many as `StorageAllowance::past` says its payer stores over the ceiling.
 
 ### 4.6 The storage reserve
 

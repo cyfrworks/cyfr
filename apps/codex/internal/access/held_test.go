@@ -52,7 +52,7 @@ func TestAStartBesideAnotherCYFRSaysThisComputerHasOne(t *testing.T) {
 			case a[0] == "ps":
 				for project, folder := range folders {
 					if slices.Contains(a, "label="+labelProject+"="+project) {
-						return &fakeAnswer{Stdout: folder + "\n"}
+						return &fakeAnswer{Stdout: "[\"" + folder + "\"]\n"}
 					}
 				}
 			}
@@ -76,7 +76,7 @@ func TestAStartBesideAnotherCYFRSaysThisComputerHasOne(t *testing.T) {
 	}{
 		{"a CYFR running, its folder named", "cyfr up: the stack did not start: this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/cyfr",
 			append(stack("OWN"), stack("cyfr-old")...), map[string]string{"cyfr-old": "/home/ada/cyfr"}},
-		{"a CYFR stopped, Docker's name for it said", "cyfr up: the stack did not start: this computer already has a CYFR, stopped, which Docker names cyfr-old after its folder, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to that folder's full path",
+		{"a CYFR stopped, Docker's name for it said", "cyfr up: the stack did not start: this computer already has a CYFR, stopped, which Docker names cyfr-old, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to its folder's full path",
 			stack("cyfr-old"), nil},
 		{"a photo service on one of its ranges", alone, []string{network("photos", "default", fixedNetworks[1][1])}, photos},
 		{"a project holding part of them", alone, []string{network("photos", fixedNetworks[0][0], fixedNetworks[0][1])}, photos},

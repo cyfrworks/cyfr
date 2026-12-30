@@ -89,7 +89,7 @@ func buildsServiceOn(t *testing.T, ck *clientKeeper, wrap func(http.Handler) htt
 	k := &recordingKeeper{Keeper: builds.Keepers(ck.client)}
 	svc, err := builds.NewService(t.Context(), builds.ServiceOptions{
 		Keys: homekeys.New(k, ""), TimeoutMs: 120_000, Cap: 2, Keeper: k, Log: &runtimeLog{},
-		Count:  count.New(int64(locusroles.Builds.Memory.Answering)),
+		Count:  count.New(int64(*locusroles.Builds.Memory.Answering)),
 		Nonces: everyNonce{},
 	})
 	if err != nil {

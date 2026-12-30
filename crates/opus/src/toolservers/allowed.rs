@@ -19,7 +19,7 @@
 use std::sync::{Arc, OnceLock};
 
 use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
-use prima::json::Value;
+use prima::json;
 use prima::{CardId, Class, Reason, Refusal};
 use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
@@ -80,20 +80,6 @@ impl From<StoreError> for Looked {
     fn from(why: StoreError) -> Self {
         Self::Failed(why.into())
     }
-}
-
-/// What a card shows of a use beside its server and its tool, which are
-/// Sanctum's to show: what the tool is called with, as an outsider wrote it.
-fn facts(arguments: &Value) -> Vec<Fact> {
-    let fact = |label: &str, value: String, untrusted| Fact {
-        label: label.to_owned(),
-        value,
-        untrusted,
-    };
-    let (pieces, left) = tools::shown(arguments);
-    let with = pieces.into_iter().map(|piece| fact("With", piece, true));
-    let left = (left > 0).then(|| fact("Not shown", format!("{left} more characters"), false));
-    with.chain(left).collect()
 }
 
 impl Using {
@@ -164,7 +150,7 @@ impl Using {
             Execution::Turn { fence, .. } => (fence, asking::aqua(rows.scope()), None),
             Execution::Run { run, attempt } => {
                 let run = crate::rows::run(rows, run)?.ok_or(RUN_GONE)?;
-                let runnable = opus.compendium.entries().runnable(rows, &run.entry)?;
+                let runnable = run.runnable(&opus.compendium.entries(), rows)?;
                 (attempt, runnable.manifest, Some(run))
             }
         };
@@ -189,7 +175,8 @@ impl Using {
                 server: args.server.clone(),
                 tool: args.tool.clone(),
             },
-            facts: facts(arguments),
+            // Beside its server and its tool, which are Sanctum's to show.
+            facts: Fact::whole("With", &json::write(arguments)),
         };
         match cards.check(tx, line)? {
             Checked::Allowed(_) => Ok(Leave::Given(number)),

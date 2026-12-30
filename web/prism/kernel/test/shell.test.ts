@@ -5,13 +5,14 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 
+import { OTHER_PERSON } from "./stub-roster.ts";
 import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
-import { Guard } from "../src/cards.ts";
+import { GUARD_MS, Guard } from "../src/cards.ts";
 import { boot } from "../src/shell.ts";
-import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
+import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, opensShare, send, settle, until } from "./fakes.ts";
 import { curve } from "./teller.ts";
 import "./gathered.ts";
 
@@ -27,7 +28,7 @@ afterEach(() => {
 });
 
 /** The kernel document opened at `page` over a fake home: its body, and what it left for. */
-async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean; unreached?: boolean; pages?: string; clock?: FakeClock; busy?: number; often?: number } = {}) {
+async function document_(with_: { store?: FakeStore; page?: string; fragment?: string; query?: string; refuses?: boolean | Json; unreached?: boolean; pages?: string; clock?: FakeClock; busy?: number; often?: number } = {}) {
   const document = fakeDocument();
   const home = new FakeHome();
   const clock = with_.clock ?? new FakeClock();
@@ -69,7 +70,7 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
       if (with_.unreached) return undefined;
       const unread = busy-- > 0;
       const status = unread || with_.often ? 429 : with_.refuses ? 403 : 200;
-      const said = status === 200 ? { request: "cmVxdWVzdA" } : { class: "rate_limited", reason: unread ? "too_many_at_once" : "rate_limited" };
+      const said = status === 200 ? { request: "cmVxdWVzdA" } : typeof with_.refuses === "object" ? with_.refuses : { class: "rate_limited", reason: unread ? "too_many_at_once" : "rate_limited" };
       return { ok: status === 200, status, headers: { get: (name: string) => (name === "retry-after" && !unread && with_.often ? `${with_.often}` : null) }, json: async () => said };
     },
     room: 1_000_000,
@@ -284,6 +285,55 @@ test("the application stays across reconnects, and its streams end when the acti
   kernel.end();
 });
 
+test("a call answered with another card once its person signed waits for that one, which says that something changed, and is done once", async () => {
+  const NEXT = CARD.replace(/.$/, (last) => (last === "0" ? "1" : "0"));
+  const refusal = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: NEXT };
+  const shown = { card: NEXT, revision: 1, kind: "fresh_confirmation", state: "open", title: "Store this credential", facts: [], verdicts: ["cancel", "sign"], signing: "eyJhIjoxfQ" };
+  const entry = fixtureId("ent", 1);
+  const of = { entry, revision: 2, name: "OpenAI", provider: "example", placement: "authorization: Bearer {}" };
+  const done: [string, Json, Json, string][] = [
+    ["vault.put", { ...of, kind: "api_key", disclosable: false, sealed: { kid: "k1", enc: "e".repeat(87), ciphertext: "c".repeat(22) } }, { stored: { entry, revision: 2 } }, "Stored"],
+    ["vault.authorize", { ...of, destination: { scheme: "https", hosts: ["id.example"], port: 443, methods: ["GET"], paths: [] }, returns: "browser" }, { sign_in: { url: "https://id.example/authorize", expires_at: 1 } }, "Sign in at example"],
+  ];
+  for (const [op, args, ok, title] of done) for (const isShownFirst of [true, false]) {
+    const kept = { op, args, idem: "k1" };
+    const store = new FakeStore();
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
+    /** The page that comes back from signing `card`, with its call on its way again. */
+    const back = async (card: string, revision: number) => {
+      store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card, revision }));
+      const page = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
+      page.home.greet();
+      await settle();
+      const settles = page.home.sent.at(-1) as Json;
+      assert.deepEqual([settles.op, settles.args.card], ["system.settle", card]);
+      page.home.say({ t: "ret", id: settles.id, ok: {} });
+      await settle();
+      const again = page.home.sent.at(-1) as Json;
+      assert.deepEqual([again.op, again.args, again.idem, again.confirmation], [op, kept.args, "k1", card]);
+      const cards = page.home.sent.find(({ t, stream }) => t === "sub" && stream === "system.cards") as Json;
+      const says = async (outcome: Json) => (page.home.say({ t: "ret", id: again.id, ...outcome }), await settle());
+      return { page, says, shows: () => page.home.say({ t: "ev", id: cards.id, seq: "1", data: shown }) };
+    };
+
+    const first = await back(CARD, 2);
+    if (isShownFirst) first.shows();
+    await first.says({ refusal });
+    if (!isShownFirst) first.shows();
+    // The card speaks, and no form says that nothing came of it.
+    assert.deepEqual([first.page.form.open, first.page.system.open], [false, true]);
+    assert.match(first.page.system.textContent, /Something changed since you signed, so nothing was done\. This shows how it stands now\./);
+    assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? ""), { [NEXT]: { ...kept, again: true } });
+
+    const second = await back(NEXT, 1);
+    await second.says({ ok });
+    assert.equal(second.page.form.querySelectorAll("h2")[0]?.textContent, title);
+    assert.equal(store.getItem("cyfr.waiting"), "{}");
+    assert.equal(second.page.home.sent.filter((sent) => sent.op === op).length, 1);
+    second.page.end();
+  }
+});
+
 test("back from the account's pages, only the tab that asked settles the card and makes the call", async () => {
   // The originating tab: it holds the call, and left to sign its card.
   const store = new FakeStore();
@@ -496,6 +546,36 @@ test("a word is gone from the tab before its door hears it, and one that is refu
   }
 });
 
+test("whoever is not let in reads why, and whoever was removed is told that whichever way they come", async () => {
+  const of = (reason: string, message: string) => ({ class: "forbidden", reason, message, stage: "handler" });
+  const removed = of("removed", "This CYFR's administrators took you out of it. What you kept is still here.");
+  const stranger = of("not_admitted", "This CYFR does not let this account in.");
+  const comes = async (left: Json, refuses: Json) => {
+    const store = new FakeStore();
+    store.setItem("cyfr.handoff", JSON.stringify(left));
+    const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk", refuses });
+    return kernel;
+  };
+  for (const refuses of [removed, stranger]) {
+    const kernel = await comes({ kind: "sign_in" }, refuses);
+    kernel.home.last.heard.open();
+    kernel.home.say({ t: "revoke", reason: "no_session" });
+    assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden], [refuses.message, false]);
+    kernel.end();
+    // Somebody who is signed in here still is not told of the account that was refused.
+    const open = await comes({ kind: "sign_in" }, refuses);
+    open.home.greet();
+    assert.deepEqual([open.status.textContent, open.signIn.hidden], ["", true]);
+    open.end();
+  }
+  for (const { page, word, name } of links) {
+    for (const [refuses, says] of [[removed, removed.message], [stranger, "This link was not accepted."]] as const) {
+      const kernel = await comes({ kind: page.slice(1), [name]: word }, refuses);
+      assert.deepEqual([kernel.status.textContent, kernel.signIn.hidden, kernel.home.sockets.length], [says, false, 0]);
+    }
+  }
+});
+
 /** Moves `clock` past `times` waits of a page whose home is busy. */
 async function waits(clock: FakeClock, times: number) {
   for (let nth = 0; nth < times; nth++) {
@@ -691,6 +771,8 @@ test("another session's ready drops all that the last one showed, and shows what
   kernel.home.greet("app1");
   const app = application(kernel);
   app.send({ t: "host", id: 2, act: "share_form" });
+  await until(() => kernel.home.sent.some(({ op }) => op === "shared_thread.list"));
+  await opensShare(kernel.home);
   app.send({ t: "op", id: 3, op: "message.send", args: { body: "hi" }, idem: "k1" });
   await settle();
   store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: VAULT_PUT, idem: "k1" } }));
@@ -811,7 +893,8 @@ test("the application may open the credential form and learns only how it ends",
     else {
       const key = await crypto.subtle.generateKey(curve, true, ["deriveBits"]);
       const public_key = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey)));
-      kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
+      kernel.clock.advance(GUARD_MS);
+      send(kernel.form);
       const intake = await called(kernel, "vault.intake");
       kernel.home.say({ t: "ret", id: intake.id, ok: { intake: { home: "h", athanor: "a", kid: "k1", public_key } } });
       const put = await called(kernel, "vault.put");
@@ -876,6 +959,7 @@ test("the application hears the refusal when its call's card ends without a sign
   const unavailable = { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" };
   const ways: [string, (at: Awaited<ReturnType<typeof asked>>) => Promise<void> | void][] = [
     ["cancelled here", async ({ kernel }) => {
+      kernel.clock.advance(GUARD_MS);
       kernel.system.querySelectorAll("button")[0]?.click();
       kernel.home.say({ t: "ret", id: (await called(kernel, "system.settle")).id, ok: { settled: {} } });
     }],
@@ -905,10 +989,14 @@ test("a call whose card nobody waits for here is not made again when the card is
   kernel.home.greet();
   const app = application(kernel);
   app.send({ t: "host", id: 2, act: "share_form" });
-  await until(() => kernel.form.open);
-  const [what, who] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement];
-  [what.value, who.value] = ["t:local.a:1.0.0", fixtureId("usr", 1)];
-  kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
+  await until(() => kernel.home.sent.some(({ op }) => op === "shared_thread.list"));
+  await opensShare(kernel.home);
+  const [what, , who] = kernel.form.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement];
+  [what.value, who.value] = [fixtureId("ent", 1), OTHER_PERSON];
+  kernel.clock.advance(GUARD_MS);
+  send(kernel.form);
+  await settle();
+  await opensShare(kernel.home);
   const calls = () => kernel.home.sent.filter(({ op }) => op === "share.create");
   await until(() => calls().length === 1);
   kernel.home.say({ t: "ret", id: calls()[0]?.id, refusal: signs });

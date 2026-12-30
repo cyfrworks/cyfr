@@ -20,8 +20,8 @@ use prima::chat::{
 };
 use prima::dest::Method;
 use prima::json::{self, Value};
+use prima::placement::Placement;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, Template};
 
 use wire::Heard;
 
@@ -54,7 +54,6 @@ impl Slack {
         (method, credential): (&'static str, Credential),
         body: Option<&Value>,
     ) -> Result<Value, BridgeError> {
-        let template = Template::parse("Bearer {}").map_err(|_| BridgeError::Malformed)?;
         let content_type = if body.is_some() { JSON } else { FORM };
         let request = BridgeRequest {
             method: Method::Post,
@@ -62,10 +61,6 @@ impl Slack {
             headers: vec![("content-type".to_owned(), content_type.to_owned())],
             body: body.map(json::write).unwrap_or_default().into_bytes(),
             credential,
-            placement: Placement::Header {
-                name: "authorization".to_owned(),
-                template,
-            },
         };
         wire::result(&cx.send(request).await?)
     }
@@ -98,6 +93,7 @@ impl ChatBridge for Slack {
             to: self
                 .base
                 .takes(Method::Post, Some(&format!("api/{method}"))),
+            placement: Placement::declared("authorization: Bearer {}"),
         };
         vec![
             calls(Credential::Bot, SAYS),

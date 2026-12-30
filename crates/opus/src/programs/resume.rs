@@ -305,6 +305,7 @@ impl Opus {
             argv: live.argv.clone(),
             size: live.size,
             packs: *lock(&live.packs),
+            apart: live.apart,
             nonce: nonce.clone(),
         };
         let opened = match locus.backends()?.open(of, open).await {

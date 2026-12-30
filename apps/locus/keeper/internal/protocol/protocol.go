@@ -19,7 +19,7 @@
 //	{"v":20,"type":"drop","place":…}
 //	{"v":20,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
 //	{"v":20,"type":"rest","place":…,"rests":…}
-//	{"v":20,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":20,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"apart":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
 //	{"v":20,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
 //	{"v":20,"type":"resize","spawn_id":…,"rows":…,"cols":…}
 //	{"v":20,"type":"release","spawn_id":…,"grace_ms":…}
@@ -234,7 +234,8 @@
 // `shared`: a kept spawn that carries it true is in one network with every
 // other such spawn of its person and sees their one /tmp and /var/tmp, from
 // the first of them to the last one's end, unless it names `hosts`, which
-// keep it in a network of its own. A
+// keep it in a network of its own. So is `apart`, which goes with neither
+// `shared` nor `packs`: such a spawn sees its home and no work folder. A
 // spawn's `pty` asks for a pseudo-terminal of its `rows` and `cols`,
 // exactly those two members, each 1..MaxPtySize; absent, the spawn has
 // none. The `home_make`, `home_measure`, `home_reset` and `home_retire`
@@ -253,8 +254,8 @@
 // anything else of the home is looked at, and nothing of it is touched. A
 // keeper given no --kept-homes refuses every home request and every kept
 // spawn as CodeUnavailable. The keeper runs a kept spawn under its disk's
-// uid in its home, with the disk's work folder at /work and no other home
-// in sight, and takes no uid of the pool for it; one naming a home no disk
+// uid in its home, with the disk's work folder at /work unless it is
+// `apart`, and no other home in sight, and takes no uid of the pool for it; one naming a home no disk
 // holds is refused as CodeHomeAbsent, and one whose home already holds
 // home_max_bytes as CodeHomeOverCap. A `pty`
 // spawn's stdin, stdout and stderr are a pseudo-terminal of the size it
@@ -866,6 +867,9 @@ type Request struct {
 	// Shared has a HomeKept spawn that names no hosts share its person's one
 	// network and temporary files.
 	Shared bool `json:"shared,omitempty"`
+	// Apart has a HomeKept spawn see its own kept home and nothing else of its
+	// person's: no work folder, no packs and nothing that others share.
+	Apart bool `json:"apart,omitempty"`
 	// Home is the id of the kept home a HomeKept spawn or a home request
 	// names (home.ValidID).
 	Home string `json:"home,omitempty"`
@@ -1359,8 +1363,8 @@ func validateAthanorMax(req *Request) error {
 }
 
 func validateSpawn(req *Request) error {
-	if !req.only("id", "place", "pool", "argv", "env", "rlimits", "control", "attach", "home_mode", "home", "home_max_bytes", "shared", "pty", "hosts", "packs") {
-		return errors.New("spawn carries only id, place, pool, argv, env, rlimits, control, attach, home_mode, home, home_max_bytes, shared, pty, hosts and packs")
+	if !req.only("id", "place", "pool", "argv", "env", "rlimits", "control", "attach", "home_mode", "home", "home_max_bytes", "shared", "apart", "pty", "hosts", "packs") {
+		return errors.New("spawn carries only id, place, pool, argv, env, rlimits, control, attach, home_mode, home, home_max_bytes, shared, apart, pty, hosts and packs")
 	}
 	if p := req.Packs; p != nil && (!athanorPattern.MatchString(p.Athanor) || !digestPattern.MatchString(p.Digest)) {
 		return errors.New("packs must name an athanor and a set digest")
@@ -1426,8 +1430,8 @@ func validateHome(req *Request) error {
 	}
 	switch mode {
 	case HomeScratch:
-		if req.present["home"] || req.present["home_max_bytes"] || req.present["shared"] {
-			return errors.New("home, home_max_bytes and shared need home_mode " + HomeKept)
+		if req.present["home"] || req.present["home_max_bytes"] || req.present["shared"] || req.present["apart"] {
+			return errors.New("home, home_max_bytes, shared and apart need home_mode " + HomeKept)
 		}
 		return nil
 	case HomeKept:
@@ -1439,6 +1443,9 @@ func validateHome(req *Request) error {
 	}
 	if b := req.HomeMaxBytes; b != nil && (*b < 1 || *b > MaxHomeBytes) {
 		return fmt.Errorf("home_max_bytes must be within 1..%d", uint64(MaxHomeBytes))
+	}
+	if req.Apart && (req.Shared || req.Packs != nil) {
+		return errors.New("a spawn that is apart shares nothing and has no packs")
 	}
 	return nil
 }

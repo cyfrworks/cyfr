@@ -16,8 +16,8 @@ use prima::chat::{
 };
 use prima::dest::Method;
 use prima::json::{self, Value, object};
+use prima::placement::Placement;
 use prima::task::BoxFuture;
-use prima::teller::{Placement, Template};
 
 /// Where Telegram answers its bots.
 pub const API: &str = "https://api.telegram.org/";
@@ -43,22 +43,19 @@ impl Telegram {
         method: &'static str,
         body: &Value,
     ) -> Result<Value, BridgeError> {
-        let request = self.request(method, body)?;
+        let request = self.request(method, body);
         wire::result(&cx.send(request).await?)
     }
 
-    fn request(&self, method: &'static str, body: &Value) -> Result<BridgeRequest, BridgeError> {
-        let template = Template::parse(&format!("/bot{{}}/{method}"));
-        Ok(BridgeRequest {
+    /// What is asked for comes after the token in the path.
+    fn request(&self, method: &'static str, body: &Value) -> BridgeRequest {
+        BridgeRequest {
             method: Method::Post,
-            url: self.base.as_str().to_owned(),
+            url: self.base.at(method),
             headers: vec![("content-type".to_owned(), "application/json".to_owned())],
             body: json::write(body).into_bytes(),
             credential: Credential::Bot,
-            placement: Placement::Path {
-                template: template.map_err(|_| BridgeError::Malformed)?,
-            },
-        })
+        }
     }
 }
 
@@ -77,6 +74,7 @@ impl ChatBridge for Telegram {
         vec![Need {
             with: Credential::Bot,
             to: self.base.takes(Method::Post, None),
+            placement: Placement::declared("/bot{}"),
         }]
     }
 
@@ -112,7 +110,7 @@ impl ChatBridge for Telegram {
                         // of it is said in the chat: whether Telegram is
                         // told in time changes nothing.
                         let answers = object([("callback_query_id", press.as_str().into())]);
-                        cx.tells(self.request("answerCallbackQuery", &answers)?);
+                        cx.tells(self.request("answerCallbackQuery", &answers));
                     }
                     // One nobody is handed is passed by all the same.
                     offset = Some(next);
@@ -137,7 +135,7 @@ impl ChatBridge for Telegram {
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             let (chat, mut messages) = (wire::chat(&out.chat)?, Vec::new());
-            let text = out.text();
+            let text = self.platform().text(&out.body, out.link.as_deref());
             let texts = pieces(&text, wire::MAX_MESSAGE_UNITS, char::len_utf16);
             for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let is_last = nth + 1 == texts.len();

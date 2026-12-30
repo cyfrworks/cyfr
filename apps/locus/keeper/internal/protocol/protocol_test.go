@@ -45,6 +45,7 @@ type vectors struct {
 	Frames          []frameVector     `json:"frames"`
 	ControlFrames   []frameVector     `json:"control_frames"`
 	RelayFrames     []frameVector     `json:"relay_frames"`
+	TakenFrames     []frameVector     `json:"taken_frames"`
 	ValidRequests   []json.RawMessage `json:"valid_requests"`
 	InvalidRequests []struct {
 		Why     string          `json:"why"`
@@ -147,7 +148,10 @@ func TestSharedFrameVectors(t *testing.T) {
 			t.Fatalf("relay frame vector on stream %d, want %d", f.Stream, frame.StreamRelay)
 		}
 	}
-	for _, f := range append(append(v.Frames, v.ControlFrames...), v.RelayFrames...) {
+	if len(v.TakenFrames) != 1 || v.TakenFrames[0].Stream != frame.StreamTaken {
+		t.Fatalf("the relay's word of what was taken: %+v", v.TakenFrames)
+	}
+	for _, f := range slices.Concat(v.Frames, v.ControlFrames, v.RelayFrames, v.TakenFrames) {
 		payload, _ := hex.DecodeString(f.PayloadHex)
 		encoded, err := frame.Append(nil, f.Stream, payload)
 		if err != nil {
@@ -345,7 +349,7 @@ func TestHomeFieldsAreDecoded(t *testing.T) {
 		t.Fatal(err)
 	}
 	if kept.HomeMode != HomeKept || kept.Home != "0f1e2d3c4b5a69788796a5b4c3d2e1f0" ||
-		kept.HomeMaxBytes == nil || *kept.HomeMaxBytes != 1<<30 || kept.Pty != nil || kept.Shared {
+		kept.HomeMaxBytes == nil || *kept.HomeMaxBytes != 1<<30 || kept.Pty != nil || kept.Shared || kept.Apart {
 		t.Fatalf("kept spawn decoded to %+v", kept)
 	}
 	shared, err := ParseRequest(v.HomeRequests[len(v.HomeRequests)-1])

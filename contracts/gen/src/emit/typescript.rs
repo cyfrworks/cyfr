@@ -110,6 +110,13 @@ pub fn app(family: &Family) -> String {
             .collect();
         out += &format!("\n{}\n", comment(&op.summary));
         out += &interface(&format!("{name}Args"), &op.args, &mut used);
+        if let Some(rule) = &op.args.message_content {
+            let predicate = format!("{}{}HasWords", name[..1].to_ascii_lowercase(), &name[1..]);
+            out += &format!(
+                "const {predicate}Pattern = new RegExp({}, \"u\");\nexport const {predicate} = (text: string): boolean => {predicate}Pattern.test(text);\n",
+                json!(rule.words_pattern())
+            );
+        }
         out += &format!("export type {name}Answer = {};\n", answers.join(" | "));
         if !op.refuses.is_empty() {
             let reasons: Vec<String> = op.refuses.iter().map(|it| format!("{it:?}")).collect();

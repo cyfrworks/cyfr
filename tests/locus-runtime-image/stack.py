@@ -52,7 +52,8 @@ with open(os.path.join(ROOT, "contracts", "vectors", "locus_roles.json"), encodi
     _TABLE = json.load(_roles)
 
 RELEASE = imagesuite.release_of(_TABLE["release"])
-ROLE = next((role for role in _TABLE["roles"] if role["name"] == "runtime"), None)
+ROLES = _TABLE["roles"]
+ROLE = next((role for role in ROLES if role["name"] == "runtime"), None)
 if ROLE is None:
     sys.exit("FAIL: contracts/vectors/locus_roles.json names no runtime role")
 

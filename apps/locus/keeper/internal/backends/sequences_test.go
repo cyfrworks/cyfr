@@ -246,7 +246,7 @@ func newRig(t *testing.T, v vectors, g given) *rig {
 	}
 	ids := append([]string{}, g.SessionIDs...)
 	var idMu sync.Mutex
-	r.count = count.Shared(int64(locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare))
+	r.count = count.Shared(int64(*locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare))
 	ctx, cancel := context.WithCancel(context.Background())
 	r.svc = New(ctx, Options{Keys: r.homes.keys(), Boot: boot, Reads: v.reads(t), Keeper: r.asked, Clock: r.clock, Count: r.count,
 		Unread: *locusroles.Backends.Memory.Unread, Log: testLog{t},
@@ -332,7 +332,7 @@ func (r *rig) setRoom(room int64) {
 		r.room.Return()
 		r.room = nil
 	}
-	bound := int64(locusroles.Backends.Memory.Answering)
+	bound := int64(*locusroles.Backends.Memory.Answering)
 	if room < bound {
 		g, ok := r.count.Ask(context.Background(), bound-room)
 		if !ok {

@@ -146,7 +146,9 @@ func setupNotFinished(dir string) string {
 // where it holds none, entering the folder where it exists and leaving its
 // making to the first run's first write (initProject); folderMay goes on
 // where it holds none, without entering it (cyfr update, which then
-// updates the program alone, folderHoldsCYFR).
+// updates the program alone, folderHoldsCYFR); folderRestores is cyfr
+// restore's, which puts a CYFR into a folder that holds none too
+// (restoresInto).
 const (
 	folderAnnotation = "cyfr.folder"
 	folderNeeded     = "needs"
@@ -154,6 +156,7 @@ const (
 	folderOff        = "off"
 	folderFirst      = "first"
 	folderMay        = "may"
+	folderRestores   = "restores"
 )
 
 // pathFlag marks a flag whose value is a path, and pathArgsAnnotation a
@@ -178,14 +181,26 @@ func folderMode(c *cobra.Command) string {
 	return ""
 }
 
+// restoresInto is whether a restore goes on in the folder dir, which holds state
+// and no CYFR set up: a first run not finished, a folder with nothing of a stack
+// in it, and one that a restore cut short left so. What a person keeps for
+// another stack there is theirs.
+func restoresInto(dir string, state folderHolding) bool {
+	if state == folderUnfinished {
+		return true
+	}
+	env := filepath.Join(dir, ".env")
+	_, barred := restoreBarred(env)
+	return !access.HasComposeFile(dir) && (barred || !fileExists(env))
+}
+
 // enterFolder is the root's first step for a command that acts on CYFR's
 // folder (folderAnnotation), so it never acts on the directory it was
 // started in: each relative path the person gave is made absolute against
 // that directory (pathFlag, pathArgsAnnotation), args rewritten in place,
 // the slice cobra hands the command too; then the folder becomes the
 // working directory, every relative name the command reads (.env, the
-// compose file, backups/) in it, and PWD names it as the folder is named,
-// so the compose project keeps the folder's name through a link. A run
+// compose file, backups/) in it, and PWD names it as the folder is named. A run
 // through the docker group (withDockerGroup) starts there with the paths
 // already absolute, and comes here again to the same folder.
 func enterFolder(c *cobra.Command, args []string) error {
@@ -220,6 +235,7 @@ func enterFolder(c *cobra.Command, args []string) error {
 		return nil
 	case mode == folderMay:
 		return nil
+	case mode == folderRestores && statErr == nil && restoresInto(dir, state):
 	default:
 		return folderRefusal(dir, state)
 	}
@@ -227,8 +243,7 @@ func enterFolder(c *cobra.Command, args []string) error {
 }
 
 // enter makes CYFR's folder dir the working directory, every relative
-// name a command reads in it, and PWD names it as the folder is named, so
-// the compose project keeps the folder's name through a link.
+// name a command reads in it, and PWD names it as the folder is named.
 func enter(dir string) error {
 	if err := os.Chdir(dir); err != nil {
 		return folderUnusable(dir, err)

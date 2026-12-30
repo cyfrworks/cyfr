@@ -52,6 +52,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -247,14 +248,15 @@ func server(handler http.Handler, log *Log) *listener.Server {
 }
 
 // runtimeService is the runtime role's service (package runtime): a boot of
-// its own, its pool's runners in the keeper's runner pool, the answering
-// count's bound, and the homes the keeper knows, each over the one stream it
-// makes.
+// its own, its pool's runners in the keeper's runner pool, and the homes the keeper
+// knows, each over the one stream it makes.
 func runtimeService(ctx context.Context, s Settings, k runtime.Keeper, log *Log) (serving, error) {
+	// All that the service can hold at once fits this (tests/locus-runtime-image's
+	// service_bound adds it up), so the heap does not grow to twice that.
+	debug.SetMemoryLimit(int64(*locusroles.Runtime.Memory.GoBytes))
 	ms := func(n int) time.Duration { return time.Duration(n) * time.Millisecond }
 	svc, err := runtime.StartService(ctx, runtime.ServiceOptions{
 		ServiceID: s.ServiceID, Boot: runtime.NewBoot(), Keeper: k,
-		Count:   count.New(int64(locusroles.Runtime.Memory.Answering)),
 		IdleTTL: ms(s.IdleTTLMs), WatchdogGrace: ms(s.WatchdogGraceMs), ReleaseGraceMs: int64(s.ReleaseGraceMs),
 		Log: log,
 	})
@@ -275,7 +277,7 @@ func buildsService(ctx context.Context, s roleSettings, k keeperOf, log *Log) (s
 	b := s.(BuildsSettings)
 	svc, err := builds.NewService(ctx, builds.ServiceOptions{
 		Keys: homekeys.New(k.builds, ""), TimeoutMs: uint64(b.TimeoutMs), Cap: b.MaxConcurrent, CargoSeed: b.CargoSeed,
-		Keeper: k.builds, Count: count.New(int64(locusroles.Builds.Memory.Answering)),
+		Keeper: k.builds, Count: count.New(int64(*locusroles.Builds.Memory.Answering)),
 		Nonces: NewNonces(builderprotocol.WindowMs), Log: log,
 	})
 	if err != nil {
@@ -297,7 +299,7 @@ func backendsService(ctx context.Context, _ roleSettings, k keeperOf, log *Log) 
 	}
 	return overTLS(ctx, k.backends, backends.New(ctx, backends.Options{
 		Keys: homekeys.New(k.backends, ""), Boot: boot, Reads: reads, Keeper: k.backends,
-		Count:  count.Shared(int64(locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare)),
+		Count:  count.Shared(int64(*locusroles.Backends.Memory.Answering), int64(*locusroles.Backends.Memory.AnsweringShare)),
 		Unread: *locusroles.Backends.Memory.Unread,
 		Log:    log,
 	}).Handler(), log)

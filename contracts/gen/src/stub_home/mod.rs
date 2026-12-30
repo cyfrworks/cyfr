@@ -259,6 +259,12 @@ fn read(family: &Family, object: &Object, by_hand: &[Case], args: &str) -> Resul
     }
     shape::read(family, object, &value).map_err(|fault| match fault {
         Fault::Malformed => malformed(),
+        Fault::MessageEmpty => Rejection::new(
+            "invalid_argument",
+            "shaped",
+            "message_empty",
+            "Write a message or attach a file.",
+        ),
         Fault::OutOfBounds(field) => Rejection::new(
             "invalid_argument",
             "shaped",

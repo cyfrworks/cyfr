@@ -19,6 +19,7 @@ import { inspectGlb, picture } from "../src/canvas/glb.ts";
 import { DESK, HAND } from "../src/canvas/preflight.ts";
 import { Transcoder } from "../src/canvas/transcoder.ts";
 import { ETC1_ADDS, ktx2, painted, settle } from "./canvas.ts";
+import { EDGE } from "./card.ts";
 
 const file = (name: string) => new Uint8Array(readFileSync(new URL(`../../../../tests/fixtures/canvas_assets/${name}`, import.meta.url)));
 const BASIS = new Uint8Array(readFileSync(new URL("../../node_modules/three/examples/jsm/libs/basis/basis_transcoder.wasm", import.meta.url)));
@@ -257,7 +258,7 @@ test("a hand draws from the first level that fits it, and as plain pixels where 
 
 test("a texture inside a model is found in its file and transcoded from it, and the file keeps its bytes", async (t) => {
   workers(t);
-  const read = inspectGlb(file("textured.glb"), DESK, 64);
+  const read = inspectGlb(file("textured.glb"), DESK, 64, EDGE);
   assert.ok("ok" in read);
   const [inside] = read.ok.pictures.filter(({ media }) => media === "ktx2");
   assert.ok(inside);

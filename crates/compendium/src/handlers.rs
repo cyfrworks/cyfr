@@ -9,7 +9,7 @@ use arca::ScopedRead;
 use prima::entry::EntryKind;
 use prima::json::Document;
 use prima::task::BoxFuture;
-use prima::{Class, Reason, Refusal, b64};
+use prima::{Class, EntryRef, Reason, Refusal, ScopeSet, b64};
 use sanctum::{Admitted, Repeat};
 use serde::de::DeserializeOwned;
 
@@ -17,7 +17,8 @@ use crate::activation::Follows;
 use crate::asking::Acted;
 use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::bundle;
-use crate::entries;
+use crate::entries::{self, Entries};
+use crate::manifest::Manifest;
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
     BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryDeactivate,
@@ -30,9 +31,10 @@ use crate::ops::{
     SourceWriteAnswer, build, entry, registry,
 };
 use crate::registry::{Changed, Published, Stands};
-use crate::rows::{self, CORRUPT, Held, NOT_FOUND};
+use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, TREE_BOUNDS};
+use crate::started::{DELIVERY_ARGUMENT, Start, takes_delivery};
 use crate::version::Origin;
 use crate::{Compendium, Core};
 
@@ -81,6 +83,8 @@ const PIECE_BYTES: usize = 32 * 1024;
 /// The most files of a tree and versions of an entry one answer lists.
 const FILES: usize = 64;
 const VERSIONS: usize = 100;
+/// The most functions a webhook may start that one answer names.
+const OTHERS: usize = 8;
 
 /// Where the piece of `bytes` that begins at `from` ends, and where the next
 /// one begins. None begins past the end or within a character of a text.
@@ -218,19 +222,20 @@ fn files_of<'h>(
 }
 
 /// What `entry.inspect` describes, as far as rows say, and the source whose
-/// files are still to be listed.
+/// files are still to be listed, and what was read in what it says of the
+/// changed defaults.
 fn described(
     core: &Core,
     rows: &impl ScopedRead,
     asked: &prima::EntryRef,
     (after, digest): (Option<&str>, Option<&str>),
-) -> Result<(EntryInspectAnswer, Option<sources::Tree>), Refusal> {
+) -> Result<(EntryInspectAnswer, Option<sources::Tree>, ScopeSet), Refusal> {
     let name = asked.unversioned();
     let source = sources::find(rows, &name)?;
     let held = match core.held(rows, asked) {
         Ok(held) => Some(held),
         // It may be written and not built, or run at no version.
-        Err(why) if why == NOT_FOUND && asked.version().is_none() => None,
+        Err(why) if (why == NOT_FOUND || why == NOT_ACTIVE) && asked.version().is_none() => None,
         Err(why) => return Err(why),
     };
     let versions = rows::versions(rows, &name)?;
@@ -239,6 +244,7 @@ fn described(
     }
     let activated = rows::activated(rows, &name)?;
     let active = activated.as_ref().map(|it| &it.active);
+    let changes = rows::last(rows, &name, activated.as_ref())?.changes;
     // Without a version, the page is of the source.
     let after = after.filter(|_| asked.version().is_some());
     let describe = |held: Held| {
@@ -261,11 +267,20 @@ fn described(
             version: held.manifest.entry.version().unwrap_or_default().to_owned(),
         })
     };
+    let unused = match (&activated, &changes) {
+        (Some(activated), Some(changes)) => {
+            let versions = rows::manifests(rows, &name)?;
+            let uses = |it: &&Manifest| it.entry.version() == Some(&*activated.active.version);
+            let uses = versions.iter().find(uses).ok_or(CORRUPT)?;
+            uses.unused(&versions, &changes.text)?
+        }
+        _ => Vec::new(),
+    };
     let answer = EntryInspectAnswer::Entry {
         active: active.map(|it| it.version.clone()),
         build: builds::last(rows, &name)?.map(|row| row.view.into()),
-        changes: match rows::last(rows, &name, activated.as_ref())?.changes {
-            Some(changes) => Some(document(&changes)?),
+        changes: match &changes {
+            Some(changes) => Some(document(&changes.text)?),
             None => None,
         },
         follows: active.map(|it| it.follows.into()),
@@ -273,6 +288,7 @@ fn described(
         origin: rows::origin(rows, &name)?.map(Into::into),
         described: held.map(describe).transpose()?,
         source: None,
+        unused: (!unused.is_empty()).then_some(unused),
         entry: name,
         versions: versions
             .into_iter()
@@ -285,7 +301,35 @@ fn described(
             })
             .collect(),
     };
-    Ok((answer, source))
+    let sources = changes.map(|it| it.sources).unwrap_or_default();
+    Ok((answer, source, sources))
+}
+
+/// Whether a webhook may start `function` of `entry`, and what may be started
+/// so.
+fn webhook(
+    core: &Arc<Core>,
+    rows: &impl ScopedRead,
+    entry: &EntryRef,
+    function: &str,
+) -> Result<EntryInspectAnswer, Refusal> {
+    let entries = Entries::new(core.clone());
+    use entry::EntryInspectWebhookIs as Is;
+    let (is, at) = match entries.start(rows, entry, function)? {
+        Start::Unused => (Is::Unused, None),
+        Start::Unknown(at) => (Is::Unknown, Some(at)),
+        Start::Function(at, function) if takes_delivery(&function) => (Is::Takes, Some(at)),
+        Start::Function(at, _) => (Is::TakesNone, Some(at)),
+    };
+    Ok(EntryInspectAnswer::Webhook {
+        fills: DELIVERY_ARGUMENT.to_owned(),
+        is,
+        digest: at
+            .map(|at| entries.content(rows, &at))
+            .transpose()?
+            .map(|it| it.to_string()),
+        others: entries.receiving(rows, entry, OTHERS)?,
+    })
 }
 
 async fn inspect(
@@ -327,7 +371,14 @@ async fn inspect(
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
         }
-        let (answer, source) = described(&of, &rows, asked, page)?;
+        if let Some(function) = &call.args().webhook {
+            let answer = webhook(&of, &rows, asked, function)?;
+            return Ok(Read::Entry(Box::new(answer), None));
+        }
+        let (answer, source, written_from) = described(&of, &rows, asked, page)?;
+        for scope in written_from.iter() {
+            call.drew_on(*scope);
+        }
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))
     });
     match read.await? {

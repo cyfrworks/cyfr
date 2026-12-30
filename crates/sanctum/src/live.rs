@@ -403,28 +403,34 @@ pub(crate) fn holder(
     })
 }
 
-/// Once, and written down as let in if it is `recorded`, in the one write.
+/// Once, and `met` written down as let in if it is one that is, in the one
+/// write.
 /// What it answers within is decided, and what it fails with is that nothing
 /// was.
 fn once(
     core: &Core,
     tx: &WriteTx<'_>,
     mut row: DecisionRow,
-    (once, recorded): (bool, bool),
+    met: &Met,
 ) -> Result<Result<Recorded, Refusal>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     row.at = now;
-    if once && let Some(idem) = &row.idem {
+    if met.once
+        && let Some(idem) = &row.idem
+    {
         match holder(core, &rows, row.person, idem, now)? {
+            Holder::Nobody | Holder::Over(_) if met.is_forgotten(tx.now()) => {
+                return Ok(Err(NOT_KNOWN));
+            }
             Holder::Nobody => {}
             Holder::Over(earlier) => rows.drop_decision(earlier)?,
             Holder::By(earlier) => return Ok(again(core, &earlier, &row)),
         }
     }
-    if !recorded {
+    if !met.recorded {
         return Ok(Ok(Recorded::First(None)));
     }
-    row.keyed = once;
+    row.keyed = met.once;
     rows.add_decision(&mut row)?;
     // At work before anyone else can read the row.
     let working = core.at_work.begin(RecordId(row.id));
@@ -555,11 +561,10 @@ impl Judge for Live {
                 return again(core, earlier, &row);
             }
             if !met.reduces {
-                let held = core.clone();
-                let flags = (met.once, met.recorded);
+                let (held, of) = (core.clone(), met.clone());
                 let decided = core
                     .store
-                    .write(Lane::Audit, move |tx| once(&held, tx, row, flags));
+                    .write(Lane::Audit, move |tx| once(&held, tx, row, &of));
                 return match decided.await {
                     // A home without room lets it in, and takes nothing on for
                     // it: neither does its row.
@@ -568,6 +573,9 @@ impl Judge for Live {
                     }
                     decided => decided?,
                 };
+            }
+            if met.is_forgotten(core.store.now()) {
+                return Err(NOT_KNOWN);
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);

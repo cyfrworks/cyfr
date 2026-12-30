@@ -678,6 +678,14 @@ fn of_operations() -> Vec<Planted> {
             "words label an argument there is none of",
         ),
         (
+            "message content names arguments that are not there",
+            vec![op(
+                "message_content",
+                json!({ "words": "body", "attachments": "attachments", "blank_ranges": [[0, 32]] }),
+            )],
+            "message_content needs required plain text, an optional list, and ordered scalar ranges",
+        ),
+        (
             "a sealed secret with a label",
             vec![kernels(), title(sealed())],
             SHOWN,
@@ -1405,6 +1413,10 @@ fn tables_that_contradict_themselves_are_refused() {
         |tables| tables["lines"][0]["once_only"] = json!("turn_approval"),
         |tables| {
             let of = json!([{ "operation": "entry.activate", "kind": "x" }]);
+            tables["lines"][0]["once_only"] = json!({ "declared": "turn_approval", "entries": of });
+        },
+        |tables| {
+            let of = json!([{ "operation": "entry.activate", "elsewhere": "sometimes" }]);
             tables["lines"][0]["once_only"] = json!({ "declared": "turn_approval", "entries": of });
         },
         |tables| {

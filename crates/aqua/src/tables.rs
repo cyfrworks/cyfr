@@ -59,7 +59,7 @@ arca::statements! { AquaTables;
         where "thread_id = :thread";
     STOP_THREAD = update aqua_threads set "stopped_at = :at" where "thread_id = :thread";
     // Those in which something is to be done and no turn goes on.
-    WAITING_THREADS = query "SELECT t.* FROM own_aqua_threads t
+    WAITING_THREADS = query "SELECT t.thread_id FROM own_aqua_threads t
         WHERE NOT EXISTS (
             SELECT 1 FROM own_aqua_turns l WHERE l.thread_id = t.thread_id AND l.live = 1
         ) AND (EXISTS (
@@ -123,13 +123,14 @@ arca::statements! { AquaTables;
 
     ADD_TURN = insert aqua_turns (
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
-        standing_id, beside, read_scopes, ended, brain_session, brain_posts, brain_heard,
-        brain_unheard, crew_revisions,
+        standing_id, beside, read_scopes, ended, brain_program, brain_session, brain_began, brain_posts,
+        brain_heard, brain_unheard, crew_revisions,
         settled_call, settled_allowed, stopped_by, at, record
     );
     SAVE_TURN = update aqua_turns
-        set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
+        set "seq = :seq, asked = :asked, fence = :fence, live = :live, shown = :shown, state = :state,
             read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
+            brain_began = :brain_began,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
             brain_unheard = :brain_unheard, settled_call = :settled_call,
             settled_allowed = :settled_allowed, stopped_by = :stopped_by, at = :at, record = :record"
@@ -142,6 +143,9 @@ arca::statements! { AquaTables;
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     LIVE_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 1";
+    // By their names alone, so that one that does not read is by itself.
+    GOING_TURNS = query "SELECT t.turn_id FROM own_aqua_turns t
+        WHERE t.live = 1 ORDER BY t.turn_id";
     LIVE_TURNS = query "SELECT t.* FROM own_aqua_turns t WHERE t.live = 1 ORDER BY t.turn_id";
     SETTLED_TURNS = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.settled_call IS NOT NULL
@@ -149,12 +153,25 @@ arca::statements! { AquaTables;
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id,
             t.record
         FROM own_aqua_turns t WHERE t.turn_id = :turn AND t.live = 1";
-    LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
+    // The session that a turn is to go on with which has its name alone: the
+    // one that the last turn of the thread to be in one of that name was in.
+    SESSION_NAMED = query "SELECT t.brain_began FROM own_aqua_turns t
+        WHERE t.thread_id = :thread AND t.brain_program IS :program
+            AND t.brain_session = :session AND t.brain_began IS NOT NULL
+        ORDER BY t.asked DESC LIMIT 1";
+    READ_IN_SESSION = query "SELECT DISTINCT t.read_scopes FROM own_aqua_turns t
+        WHERE t.brain_began = :began";
+    READ_BY_PROGRAMS = query "SELECT DISTINCT t.read_scopes FROM own_aqua_turns t
+        WHERE t.brain_began IS NOT NULL";
+    SESSION_OVER = update aqua_turns set "brain_session = NULL" where "brain_began = :began";
+    NAME_TAKEN = update aqua_turns set "brain_session = NULL"
+        where "brain_program = :program AND brain_session = :session";
+    LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
-    CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
+    CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.seq > :after ORDER BY t.seq LIMIT :limit";
     // Those of the turns `:standing` began, and that it stopped another's.
-    CHANGES_OF = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
+    CHANGES_OF = query "SELECT t.seq, t.turn_id, t.shown, t.member FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.seq > :after
             AND (t.standing_id = :standing OR (t.stopped_by = :standing AND t.shown = 'stopped'))
         ORDER BY t.seq LIMIT :limit";
@@ -181,6 +198,8 @@ arca::statements! { AquaTables;
     SETTLE_STEP = update aqua_steps set "outcome = :outcome"
         where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
     NOTE_RUN = update aqua_steps set "run_id = :run_id"
+        where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
+    HAND_OUT = update aqua_steps set "handed_out = 1"
         where "turn_id = :turn AND seq = :seq AND outcome = 'pending'";
     NOTE_PICTURE = update aqua_steps set "picture = :picture"
         where "turn_id = :turn AND seq = :seq";
@@ -213,6 +232,7 @@ arca::statements! { AquaTables;
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r
             ON r.name = c.name AND r.revision = c.revision
         WHERE c.name = :name";
+    CREW_HEAD = query "SELECT c.kind, c.retired FROM own_aqua_crew c WHERE c.name = :name";
     ADD_CREW = insert aqua_crew (name, kind, revision, retired, shipped, offered, at);
     SET_CREW = update aqua_crew
         set "revision = :revision, retired = :retired, shipped = :shipped,
@@ -225,6 +245,11 @@ arca::statements! { AquaTables;
             r.text, r.tools, r.brain, r.content
         FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r ON r.name = c.name
         WHERE c.name = :name AND r.revision = :revision";
+    // What a release brought last of it, whatever its person made of it.
+    CREW_SHIPPED = query "SELECT c.name, c.kind, r.revision, c.retired, c.shipped, c.offered,
+            r.text, r.tools, r.brain, r.content
+        FROM own_aqua_crew c CROSS JOIN own_aqua_crew_revisions r ON r.name = c.name
+        WHERE c.name = :name AND r.content = c.shipped ORDER BY r.revision DESC LIMIT 1";
     LAST_REVISION = query "SELECT r.revision FROM own_aqua_crew_revisions r
         WHERE r.name = :name ORDER BY r.revision DESC LIMIT 1";
 
@@ -386,6 +411,21 @@ impl Record for ThreadRow {
     }
 }
 
+/// The name of a thread or of a turn, and nothing else of it.
+pub(crate) struct NamedRow<Id>(pub(crate) Id);
+
+impl Record for NamedRow<ThreadId> {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        parsed(row, "thread_id").map(Self)
+    }
+}
+
+impl Record for NamedRow<TurnId> {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        parsed(row, "turn_id").map(Self)
+    }
+}
+
 /// Who a message is by.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Author {
@@ -492,8 +532,14 @@ pub(crate) struct TurnRow {
     /// The one of the crew that answers. None is the person's Aqua itself.
     pub(crate) member: Option<String>,
     pub(crate) standing: Option<StandingId>,
-    /// The session of the program that thinks for it, once it has one.
+    /// The program that thinks for it, as its person calls it. None where a
+    /// model does.
+    pub(crate) brain_program: Option<String>,
+    /// What that program calls its session: the one it has,
+    /// or is to go on with. None where it is to begin one.
     pub(crate) brain_session: Option<String>,
+    /// Which session that is, by the step that began it, once it has it.
+    pub(crate) brain_began: Option<String>,
     /// The posts of that session nobody knows its program to have answered.
     pub(crate) posts: Vec<String>,
     /// The place in the thread up to which that session was told what was
@@ -531,7 +577,9 @@ impl Record for TurnRow {
             state: read_json(row, "state")?,
             member: text(row, "member")?,
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            brain_program: text(row, "brain_program")?,
             brain_session: text(row, "brain_session")?,
+            brain_began: text(row, "brain_began")?,
             posts: read_json(row, "brain_posts")?,
             heard: Seq(number(row, "brain_heard")?),
             unheard: number(row, "brain_unheard")?,
@@ -573,10 +621,30 @@ impl Record for FenceRow {
     }
 }
 
+/// What some turn has drawn on.
+pub(crate) struct ReadRow(pub(crate) ScopeSet);
+
+impl Record for ReadRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        read_json(row, "read_scopes").map(Self)
+    }
+}
+
+/// The step that began a session.
+pub(crate) struct BeganRow(pub(crate) String);
+
+impl Record for BeganRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(row.text("brain_began")?.to_owned()))
+    }
+}
+
 pub(crate) struct ChangeRow {
     pub(crate) seq: Seq,
     pub(crate) turn: TurnId,
     pub(crate) shown: String,
+    /// Who of the crew answers it. None is the person's Aqua itself.
+    pub(crate) member: Option<String>,
 }
 
 impl Record for ChangeRow {
@@ -585,6 +653,7 @@ impl Record for ChangeRow {
             seq: Seq(number(row, "seq")?),
             turn: parsed(row, "turn_id")?,
             shown: row.text("shown")?.to_owned(),
+            member: text(row, "member")?,
         })
     }
 }
@@ -612,6 +681,8 @@ pub(crate) struct StepRow {
     pub(crate) call: Option<String>,
     pub(crate) idem: String,
     pub(crate) run: Option<RunId>,
+    /// Whether its call was handed out, and so may have been made.
+    pub(crate) handed_out: bool,
     /// When it was written.
     pub(crate) at: WallTime,
 }
@@ -624,7 +695,23 @@ impl Record for StepRow {
             call: text(row, "call_id")?,
             idem: row.text("idem")?.to_owned(),
             run: unless_null(row, "run_id", || parsed(row, "run_id"))?,
+            handed_out: flag(row, "handed_out")?,
             at: WallTime(number(row, "at")?),
+        })
+    }
+}
+
+/// Whether one of the crew is there, whatever becomes of reading them.
+pub(crate) struct HeadRow {
+    pub(crate) kind: String,
+    pub(crate) retired: bool,
+}
+
+impl Record for HeadRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            kind: row.text("kind")?.to_owned(),
+            retired: flag(row, "retired")?,
         })
     }
 }
@@ -637,6 +724,8 @@ pub(crate) struct CrewRow {
     pub(crate) retired: bool,
     /// The digest of what it shipped with.
     pub(crate) shipped: Option<String>,
+    /// The revision a release brought beside what its person changed.
+    pub(crate) offered: Option<u64>,
     pub(crate) text: String,
     pub(crate) tools: Option<String>,
     pub(crate) brain: Option<String>,
@@ -652,6 +741,7 @@ impl Record for CrewRow {
             revision: number(row, "revision")?,
             retired: flag(row, "retired")?,
             shipped: text(row, "shipped")?,
+            offered: unless_null(row, "offered", || number(row, "offered"))?,
             text: row.text("text")?.to_owned(),
             tools: text(row, "tools")?,
             brain: text(row, "brain")?,

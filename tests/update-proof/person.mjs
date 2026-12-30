@@ -194,7 +194,7 @@ const commands = {
       return JSON.stringify(entries).includes(FILES) || undefined;
     });
     await session.call("note.add", { body: mark });
-    await session.call("crew.set", { name: NAME, text: mark });
+    await session.call("crew.set", { name: NAME, seen: 0, text: mark });
     const bytes = randomBytes(BYTES);
     await session.call("file.write", { path: KEPT, content: { base64: bytes.toString("base64") } });
     const { created } = await session.call("thread.create", { title: mark });

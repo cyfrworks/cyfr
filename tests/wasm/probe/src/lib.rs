@@ -132,6 +132,11 @@ async fn call(op: Op) -> Result<Done, Error> {
             clock::sleep(milliseconds).await?;
             Done::Nothing
         }
+        Op::Environment => Done::Paths(
+            std::env::vars()
+                .map(|(name, value)| format!("{name}={value}"))
+                .collect(),
+        ),
         Op::Fill(spare) => Done::Size(fill(spare as usize)),
     })
 }

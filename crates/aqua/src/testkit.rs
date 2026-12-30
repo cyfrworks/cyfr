@@ -23,14 +23,16 @@ use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 use canvas::Canvas;
 
 use crate::Aqua;
-use crate::Crew;
 use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
 use crate::ops::{
     MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer,
     ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
     ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
-use crate::tables::{AquaTables, CREW_AT, CREW_ONE, CrewRow, TURN, TurnRow};
+use crate::tables::{
+    ADD_REVISION, AquaTables, CREW_AT, CREW_HEAD, CREW_ONE, CrewRow, HeadRow, SET_CREW, TURN,
+    TurnRow, integer,
+};
 
 /// The canvases of `sanctum`'s threads, where nobody has a file to bring in.
 pub fn canvas(sanctum: &Arc<Sanctum>) -> Arc<Canvas> {
@@ -171,12 +173,6 @@ pub fn shared_message<'x>(
     Ok(first.id)
 }
 
-/// Has the person of `rows` change their rules to `text`, and answers the
-/// revision that is.
-pub fn changes_rules(rows: &AthanorTx<'_, '_>, text: &str) -> Result<u64, Refusal> {
-    Crew::changes_rules(rows, text)
-}
-
 /// Aqua's tables as its first four migrations leave a home, whose crew has
 /// files as well, and the bytes of each.
 enum Older {}
@@ -199,33 +195,83 @@ arca::statements! { Older;
     ADD_BYTES = insert aqua_crew_revisions (name, revision, digest, holder, size, content, at);
 }
 
+/// The columns that later migrations give a table those leave.
+const ADDED_SINCE: [&str; 6] = [
+    "stopped_at",
+    "waits",
+    "record",
+    "brain_program",
+    "brain_began",
+    "handed_out",
+];
+
+/// Whether `statement` is of the tables as those migrations leave them.
+fn is_of_older(statement: &arca::Statement) -> bool {
+    let says: Vec<&str> = match statement.shape {
+        arca::Shape::Query { sql } => vec![sql],
+        arca::Shape::Search { condition, .. } | arca::Shape::Delete { condition, .. } => {
+            vec![condition]
+        }
+        arca::Shape::Insert { columns, .. } => columns.to_vec(),
+        arca::Shape::Update { set, condition, .. } => vec![set, condition],
+    };
+    let names = |column: &str| says.iter().any(|it| it.contains(column));
+    !ADDED_SINCE.into_iter().any(names)
+}
+
 /// This crate's domain as those migrations leave it.
 pub fn older() -> arca::DomainSpec {
     let now = crate::DOMAIN;
-    // Its threads do not say where they were stopped, nor its messages that
-    // they wait, nor either what recorded what asked for it.
-    const LATER: [&str; 11] = [
-        "STOP_THREAD",
-        "WAITING_THREADS",
-        "UNANSWERED",
-        "ANSWERED",
-        "HOLD_MESSAGE",
-        "DROP_WAITS",
-        "FIRST_WAITING",
-        "ADD_MESSAGE",
-        "ADD_TURN",
-        "SAVE_TURN",
-        "OPEN_FENCE",
-    ];
-    let is_later = |it: &&arca::Statement| LATER.contains(&it.name);
-    let fits = now.statements.iter().filter(|it| !is_later(it));
-    let fits: Vec<_> = fits.copied().collect();
+    let statements = now.statements.iter().copied().filter(is_of_older);
+    let its_own = <Older as arca::Statements>::ALL.iter().copied();
     arca::DomainSpec {
         migrations: &now.migrations[..4],
         blobs: [now.blobs, <Older as arca::Domain>::BLOBS].concat().leak(),
-        statements: [&fits, <Older as arca::Statements>::ALL].concat().leak(),
+        statements: statements.chain(its_own).collect::<Vec<_>>().leak(),
         ..now
     }
+}
+
+/// Has `name` of the crew be at a revision that is there, and of which no row
+/// can be read.
+pub fn crew_is_garbled(rows: &AthanorTx<'_, '_>, name: &str) -> Result<(), Refusal> {
+    let garbled = ("revision", arca::Value::Integer(-1));
+    let row = [
+        ("name", arca::Value::Text(name)),
+        garbled,
+        ("text", arca::Value::Text("")),
+        ("tools", arca::Value::Null),
+        ("brain", arca::Value::Null),
+        ("content", arca::Value::Text("")),
+        ("at", integer(1)),
+    ];
+    rows.run(ADD_REVISION, row)?;
+    let head = [
+        ("name", arca::Value::Text(name)),
+        garbled,
+        ("retired", integer(0)),
+        ("shipped", arca::Value::Null),
+        ("offered", arca::Value::Null),
+        ("at", integer(1)),
+    ];
+    rows.run(SET_CREW, head)?;
+    Ok(())
+}
+
+/// Has `name` of the crew be at `revision`, whether or not that is there.
+pub fn crew_is_at(rows: &AthanorTx<'_, '_>, name: &str, revision: u64) -> Result<(), Refusal> {
+    let name = ("name", arca::Value::Text(name));
+    let head: Option<HeadRow> = rows.one(CREW_HEAD, [name])?;
+    let row = [
+        name,
+        ("revision", integer(revision)),
+        ("retired", integer(head.is_some_and(|it| it.retired).into())),
+        ("shipped", arca::Value::Null),
+        ("offered", arca::Value::Null),
+        ("at", integer(1)),
+    ];
+    rows.run(SET_CREW, row)?;
+    Ok(())
 }
 
 /// Keeps what is `staged` as the file `path` of the crew, as a home of those
@@ -253,7 +299,7 @@ pub fn keeps_file(
         ("revision", arca::Value::Integer(1)),
         ("digest", digest),
         ("holder", arca::Value::Text(&held_by)),
-        ("size", crate::tables::integer(staged.blob().size)),
+        ("size", integer(staged.blob().size)),
         ("content", digest),
         ("at", at),
     ];
@@ -280,10 +326,9 @@ pub fn stands(rows: &impl ScopedRead, name: &str) -> Result<Option<Stands>, Refu
     let Some(row) = rows.one::<_, CrewRow>(CREW_ONE, [("name", name)])? else {
         return Ok(None);
     };
-    let offered: Option<OfferedRow> = rows.one(CREW_ONE, [("name", name)])?;
-    let offered = match offered.and_then(|it| it.0) {
+    let offered = match row.offered {
         Some(at) => {
-            let at = [("name", name), ("revision", arca::Value::Integer(at))];
+            let at = [("name", name), ("revision", crate::tables::integer(at))];
             rows.one::<_, CrewRow>(CREW_AT, at)?.map(|row| row.text)
         }
         None => None,
@@ -294,14 +339,6 @@ pub fn stands(rows: &impl ScopedRead, name: &str) -> Result<Option<Stands>, Refu
         content: row.text,
         offered,
     }))
-}
-
-struct OfferedRow(Option<i64>);
-
-impl Record for OfferedRow {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        crate::tables::unless_null(row, "offered", || row.integer("offered")).map(Self)
-    }
 }
 
 /// Where a thread's rows would be: in its person's scope, or in one of its
@@ -490,6 +527,7 @@ impl ThreadHandlers for ScriptedThreads {
                     Some(_) => ThreadKind::Crew,
                 },
                 member: args.member.clone(),
+                retired: None,
                 title: args.title.clone(),
             };
             kept.made.entry(scope).or_default().push(thread);
