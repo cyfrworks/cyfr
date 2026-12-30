@@ -118,8 +118,7 @@ func TestTheKeptLinesFileFollowsNoLink(t *testing.T) {
 	}
 }
 
-// A snapshot's part that does not open empties nothing: the volume is as
-// it was when the restore fails.
+// A snapshot's homes part that does not open is refused before anything stops.
 func TestAHomesPartThatDoesNotOpenLeavesTheFoldersAsTheyAre(t *testing.T) {
 	if os.Geteuid() == 0 {
 		t.Skip("root opens any file")
@@ -136,11 +135,12 @@ func TestAHomesPartThatDoesNotOpenLeavesTheFoldersAsTheyAre(t *testing.T) {
 	}
 	t.Cleanup(func() { os.Chmod(part, 0o600) })
 	out, err := r.restore(false)
-	if err == nil || !strings.Contains(err.Error(), "Putting the snapshot back failed") {
+	if err == nil || !strings.Contains(err.Error(), "its homes does not read (") || !strings.Contains(err.Error(), "nothing was changed") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
+	r.nothingStopped()
 	if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "signed in again since" {
-		t.Errorf("the program's sign-in reads %q after the failed restore", got)
+		t.Errorf("the program's sign-in reads %q after the refused restore", got)
 	}
 }
 

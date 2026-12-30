@@ -58,10 +58,10 @@ impl From<Peer> for Client {
 }
 
 impl Client {
-    /// What its tries are counted under. Whoever has one address of the
-    /// newer kind has the whole network of 64 bits it is in, and every
-    /// address of that is theirs.
-    fn network(self) -> String {
+    /// What it is counted under, its tries and whatever else it has at once.
+    /// Whoever has one address of the newer kind has the whole network of 64
+    /// bits it is in, and every address of that is theirs.
+    pub fn network(self) -> String {
         match self {
             Self::Here => "here".to_owned(),
             Self::Address(at) => match at.to_canonical() {

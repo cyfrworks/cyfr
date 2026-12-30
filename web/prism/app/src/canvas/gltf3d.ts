@@ -50,13 +50,13 @@ import {
   RepeatWrapping,
   SRGBColorSpace,
   Skeleton,
-  SkinnedMesh,
   Texture,
   VectorKeyframeTrack,
 } from "three";
 
 import { own } from "./checked.ts";
 import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, OF_SHAPES, type Picture, elements, isSrgb, pictureOf, samplerOf } from "./glb.ts";
+import { type Patches, SkinnedPart, patchesOf } from "./skinned3d.ts";
 
 /** A texture as a graphics card holds it: a level at a time from the largest, each in the blocks of one compressed format or in plain pixels. */
 export interface Levels {
@@ -269,6 +269,8 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
     return made;
   }
 
+  /** Of each shape that joints can carry, the patches a ray takes it in. */
+  const patches = new Map<BufferGeometry, Patches>();
   function geometry(primitive: GltfPrimitive): BufferGeometry {
     const made = new BufferGeometry();
     for (const [name, index] of Object.entries(primitive.attributes)) {
@@ -292,6 +294,7 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
       });
     }
     made.morphTargetsRelative = true;
+    if (mode >= 4 && made.getAttribute("skinIndex")) patches.set(made, patchesOf(made));
     disposed.push(made);
     return made;
   }
@@ -366,20 +369,21 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
         const mode = primitive.mode ?? 4;
         const lit = materials[primitive.material ?? -1] ?? plain;
         const drawn = mode >= 4 && !(lit instanceof MeshBasicMaterial) && !shape.getAttribute("normal") ? flat(lit) : lit;
+        const carried = patches.get(shape);
         let part: Object3D;
         if (mode === 0) part = new Points(shape, dots);
         else if (mode === 1) part = new LineSegments(shape, lines);
         else if (mode === 2) part = new LineLoop(shape, lines);
         else if (mode === 3) part = new Line(shape, lines);
-        else if (skeleton && shape.getAttribute("skinIndex")) {
-          const skinned = new SkinnedMesh(shape, drawn);
+        else if (skeleton && carried) {
+          const skinned = new SkinnedPart(shape, drawn, carried);
           skinned.bind(skeleton, skinned.matrixWorld);
           part = skinned;
         } else part = new Mesh(shape, drawn);
         const weights = said.weights ?? mesh.weights;
         if (part instanceof Mesh && weights && part.morphTargetInfluences) part.morphTargetInfluences = [...weights];
         const morphed = (primitive.targets?.length ?? 0) > 0;
-        part.userData.part = { node_index: index, mesh: said.mesh, primitive: nth, shaped: part instanceof SkinnedMesh || morphed, ...(said.name ? { part_name: said.name } : {}) } satisfies PartData;
+        part.userData.part = { node_index: index, mesh: said.mesh, primitive: nth, shaped: part instanceof SkinnedPart || morphed, ...(said.name ? { part_name: said.name } : {}) } satisfies PartData;
         (nodes[index] as Object3D).add(part);
       }
     });

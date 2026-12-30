@@ -130,6 +130,13 @@ func (b *buffers) stderr(o *output, data []byte) {
 	b.changedLocked(o)
 }
 
+// stdinTimeout records the input fault readers hear after the process ends.
+func (b *buffers) stdinTimeout(o *output) {
+	b.mu.Lock()
+	o.endedBy = lb.EndStdinTimeout
+	b.mu.Unlock()
+}
+
 // refused is a host the process asked for by name and did not reach. One that
 // spells a value it was shown is not kept.
 func (b *buffers) refused(o *output, host protocol.RefusedHost) {
@@ -169,6 +176,7 @@ func (b *buffers) end(o *output, exit protocol.Exited, byService bool) (killed b
 	}
 	o.ended = true
 	if !byService {
+		o.endedBy = ""
 		if exit.Code != nil {
 			code := *exit.Code
 			o.exitCode = &code

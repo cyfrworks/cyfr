@@ -19,6 +19,7 @@
   "devDependencies": {
     "@types/node": "26.6.12",
     "@types/three": "0.188.0",
+    "ajv": "8.17.1",
     "esbuild": "0.28.2",
     "typescript": "7.1.2"
   },
