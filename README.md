@@ -131,7 +131,7 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 - **Today** is your daily thread with Aqua, one a day.
 - **Your threads** are for one piece of work each. **Begin a thread** makes one.
 - **With your crew**: a crew member is another assistant beside Aqua, with instructions, tools and a model of its own.
-- **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can add or remove people, rename it and draw on its canvas. No Aqua answers there. You can ask yours about a shared thread, beside it, and only you read the answer. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
+- **Shared threads** are for talking with other people, in a pair or a group. Everyone in one is equal: each can add or remove people, rename it and draw on its canvas. No Aqua answers there. You can ask yours about a shared thread without anyone else there seeing it. It answers in **Today**, where only you read it. When Aqua would put something there that someone in the thread could not read before, CYFR asks you first.
 
 **Pages**
 
@@ -139,8 +139,9 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 - **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
+- **?** beside a page's title says what to do there first.
 
-**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you.
+**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. **Later** sets a card aside without answering it: it waits, the bar at the top counts what waits, and pressing the count asks again. A card you are to sign runs out all the same, and the count says when. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you. That run is over: what you always allow there holds from the next one on.
 
 **Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it and never see it.
 
@@ -280,7 +281,7 @@ An administrator invites someone from **Security**, in the bar at the top: **Inv
 - It opens at the address you were at when you made it. Make it at an address the other person can reach, not at `localhost`.
 - **Settings → People** lists the invitations nobody has used, and takes one back. When whoever gave it stops being an administrator, or CYFR is restored from a snapshot, it opens nothing.
 
-The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, removes them, and lets back in whoever was removed. Removing someone signs them out everywhere, takes them out of every shared thread and stops their schedules and shares. What they kept stays sealed, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
+The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, removes them, and lets back in whoever was removed. Removing someone signs them out everywhere, takes them out of every shared thread, closes their one-to-one threads for both, and stops their schedules and shares. What they kept stays sealed until they are let back in, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
 
 ## Running it
 

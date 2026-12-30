@@ -179,10 +179,66 @@ await proof(async (keep) => {
   await page.waitFor(APP, "the answer", () => document.querySelectorAll(".said > li").length === 4);
   step("a message is drawn as its Markdown, a card its Aqua put is read and answered where it stands, and a turn is answered");
 
+  // ── what is asked twice ────────────────────────────────────
+  for (const [width, height] of [[360, 740], [1520, 810]]) {
+    await page.resize(width, height);
+    const title = `Pack, ${width} wide`;
+    home.say({ card: { card_kind: "task", title } });
+    const outer = await page.waitFor(APP, "the card", (title) => [...document.querySelectorAll(".said [data-card]")].find((card) => card.querySelector("h3")?.textContent === title)?.dataset.card, title);
+    home.say({ card: { card_kind: "note", title: "What is to go, whose title is longer than the thread is wide wherever that stands", inside: outer } });
+    /** Where all of the thread stands, what the note at Dismiss says, and whether all of that can be seen. */
+    const asks = () => page.call(APP, (outer) => {
+      const made = [...document.querySelectorAll(`.said [data-card="${outer}"] button`)].find(({ textContent }) => textContent === "Dismiss");
+      const [note] = document.querySelectorAll(".asks");
+      const reaches = ({ left, right, top, bottom }) => [[left + 1, top + 4], [right - 1, bottom - 4]].every(([x, y]) => note.contains(document.elementFromPoint(x, y)));
+      return {
+        stands: [...document.querySelectorAll(".said > li, .said button")].filter((one) => !one.closest(".asks")).map((one) => JSON.stringify(one.getBoundingClientRect())).join(),
+        focused: document.activeElement === made,
+        says: note && [note.querySelector("strong")?.textContent, ...[...note.querySelectorAll("li")].map(({ textContent }) => textContent.split(" ").at(-1))],
+        seen: note && [...note.querySelectorAll("strong, li")].every((one) => reaches(one.getBoundingClientRect())),
+      };
+    }, outer);
+    // Its key is there once it is read, which is the last that moves the thread.
+    await page.waitFor(APP, "the card inside", () => document.querySelector(".said > li:last-child .tc-kind")?.textContent.startsWith("note · C"));
+    // A key goes to the frame that its person last pressed in. The first press after a window became another size may not reach it.
+    const head = await page.call(APP, (outer) => {
+      const made = document.querySelector(`.said [data-card="${outer}"] h3`);
+      made.scrollIntoView({ block: "center" });
+      const { x, y } = made.getBoundingClientRect();
+      return { x: x + 4, y: y + 4 };
+    }, outer);
+    const frame = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().toJSON());
+    await until("the press in the thread", async () => {
+      for (const type of ["mousePressed", "mouseReleased"]) await page.devtools("Input.dispatchMouseEvent", { type, x: frame.x + head.x, y: frame.y + head.y, button: "left", clickCount: 1 });
+      return page.call(APP, () => document.hasFocus());
+    });
+    await page.call(APP, (outer) => [...document.querySelectorAll(`.said [data-card="${outer}"] button`)].find(({ textContent }) => textContent === "Dismiss").focus({ preventScroll: true }), outer);
+    const { stands } = await asks();
+    const key = (type, more = {}) => page.devtools("Input.dispatchKeyEvent", { type, key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, ...(type === "keyDown" ? { text: "\r" } : {}), ...more });
+    const sent = () => page.carried.filter(({ sent, text }) => sent && text.includes("card.act") && text.includes("dismiss")).length;
+    const before = sent();
+    await key("keyDown");
+    await page.waitFor(APP, "what goes with the card", () => document.querySelector(".asks li") !== null);
+    for (let times = 0; times < 4; times++) await key("keyDown", { autoRepeat: true });
+    assert.deepEqual([await asks(), sent()], [{ stands, focused: true, says: ["Dismiss: press again", "stands"], seen: true }, before], `${width} pixels wide`);
+    await page.resize(width, height - 40);
+    await page.waitFor(APP, "the question gone", () => document.querySelector(".asks") === null);
+    await key("keyUp");
+    for (let times = 0; times < 2; times++) {
+      await key("keyDown");
+      await key("keyUp");
+      if (times === 0) await page.waitFor(APP, "the question again", () => document.querySelector(".asks li") !== null);
+    }
+    await until("the dismissal", () => sent() === before + 1);
+  }
+  await page.resize(1280, 860);
+  step("what ends something is asked for twice at its button, where nothing moves by it and all of what goes is seen, and a key that is held down asks once");
+
   // ── what the kernel does for it ────────────────────────────
   await press("the docs", "button.link");
   await barred(`Open ${new URL(home.accounts).host}`);
-  await sleep(GUARD_MS);
+  // The press comes once the guard is over, with some room.
+  await sleep(GUARD_MS + 50);
   // A tab is opened by a press of the pointer, and by no script's.
   const { x, y } = await page.call(KERNEL, () => {
     const { x, y, width, height } = document.querySelector("header aside a").getBoundingClientRect();
@@ -287,7 +343,7 @@ await proof(async (keep) => {
   // The tab opens on the page its person was on, which was their files. They go to their threads.
   await page.waitFor(APP, "the page they were on", () => document.body.getAttribute("data-page") === "files");
   await page.call(APP, click, "nav.rail button", "Threads");
-  await page.waitFor(APP, "the thread's history", () => document.querySelectorAll(".said > li").length === 5);
+  await page.waitFor(APP, "the thread's history", () => document.querySelectorAll(".said > li").length === 9);
   await page.waitFor(APP, "the declarative canvas node", () => document.querySelector(".cv-markdown strong")?.textContent === "Canvas from the home");
   await page.waitFor(APP, "PNG pixels on the board", () => {
     const board = document.querySelector("canvas.cv-ink");

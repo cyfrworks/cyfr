@@ -40,6 +40,8 @@ export interface Card {
   verdicts: Verdict[];
   /** Until when it may be answered, in milliseconds since 1970. */
   deadline?: number;
+  /** When it was asked, of one that was left for its person: they were not there. */
+  asked_at?: number;
   /** What it was answered with, once it was. */
   verdict?: Verdict;
   /** What the account's pages sign, with `sign` among the verdicts. */
@@ -281,7 +283,7 @@ const CHANGED = "Something changed since you signed, so nothing was done. This s
 /** `value` as a card, or nothing when it is none. */
 export function readCard(value: unknown): Card | undefined {
   if (!isObject(value)) return undefined;
-  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload } = value;
+  const { card, revision, kind, state, title, sentence, facts, verdicts: offered, deadline, signing, line, payload, asked_at } = value;
   const known = typeof kind === "string" && Object.hasOwn(kinds, kind);
   const may: readonly unknown[] = known ? kinds[kind as Kind] : [];
   const whole =
@@ -290,6 +292,7 @@ export function readCard(value: unknown): Card | undefined {
     Number.isSafeInteger(revision) &&
     ["open", "left", "settled", "expired", "withdrawn"].includes(state as string) &&
     said(title) &&
+    (asked_at === undefined || Number.isSafeInteger(asked_at)) &&
     [sentence, line, payload].every((text) => text === undefined || typeof text === "string") &&
     (deadline === undefined || Number.isSafeInteger(deadline)) &&
     Array.isArray(offered) &&
@@ -363,6 +366,16 @@ export class SystemLayer {
     return undefined;
   }
 
+  /** How many cards wait, those that were set aside among them. */
+  get waiting(): number {
+    return this.#waiting.size;
+  }
+
+  /** Whether any card that waits, set aside or not, is one of which `is` says so. */
+  some(is: (card: Card) => boolean): boolean {
+    return [...this.#waiting.values()].some(is);
+  }
+
   /** Takes up again every card that was set aside, the first of them first. */
   resume(): void {
     this.#aside.clear();
@@ -375,7 +388,11 @@ export class SystemLayer {
     if (!card) return;
     // A card nobody was watching (`left`) waits for its answer as an open one does. One with no answer here is not asked.
     if ((card.state === "open" || card.state === "left") && card.verdicts.length > 0) this.#waiting.set(card.card, card);
-    else this.#waiting.delete(card.card);
+    else {
+      this.#waiting.delete(card.card);
+      // A card that is over is set aside no more.
+      this.#aside.delete(card.card);
+    }
     this.#draw();
     return card;
   }
@@ -416,19 +433,20 @@ export class SystemLayer {
     this.#draw();
   }
 
-  /** The session is over: nothing is asked any more. */
-  clear(): void {
+  /** Nothing is asked any more: the cards are read anew from their start, where the session goes on. What was set aside stays so for the card that is told again; with the session `over`, that is forgotten too. */
+  clear(over = false): void {
     this.#waiting.clear();
+    if (over) this.#aside.clear();
     this.#draw();
   }
 
   #draw(): void {
-    // A card that is over is set aside no more.
-    for (const card of [...this.#aside]) if (!this.#waiting.has(card)) this.#aside.delete(card);
     const first = this.#first();
     this.#answers.state(first !== undefined, this.#waiting.size);
-    const until = [...this.#aside].flatMap((card) => this.#waiting.get(card)?.deadline ?? []);
-    this.#answers.later(this.#aside.size, until.length > 0 ? Math.min(...until) : undefined);
+    // What was set aside is counted while it is known to wait: over a gap in the stream it is kept, and counted again as its card is told again.
+    const aside = [...this.#aside].flatMap((card) => this.#waiting.get(card) ?? []);
+    const until = aside.flatMap(({ deadline }) => deadline ?? []);
+    this.#answers.later(aside.length, until.length > 0 ? Math.min(...until) : undefined);
     if (!first) {
       this.#shown = undefined;
       if (this.dialog.open) this.dialog.close();
@@ -449,6 +467,7 @@ export class SystemLayer {
     // What approves waits until its person can see who is signed in. What says no does not.
     const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict) ? "guard" : "all"));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
+    if (first.asked_at !== undefined) facts.push(el("dt", {}, "Asked at"), el("dd", {}, new Date(first.asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })));
     this.dialog.setAttribute("class", `system ${first.kind}${first.line === "secret" ? " secret" : ""}`);
     this.#made = [
       this.whose,

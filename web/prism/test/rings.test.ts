@@ -403,7 +403,7 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   const { app, answer, sys, end } = rings();
   const states: State[] = [];
   const thread = new Thread(app, (state) => void states.push(state));
-  await thread.send("What is the weather in Paris?");
+  await thread.send({ text: "What is the weather in Paris?", aside: false, files: [] });
   await until(() => thread.working);
   await answer("Send your OpenAI key?", "Allow once");
   await until(() => thread.state.turn?.state === "answered");
@@ -415,7 +415,7 @@ test("a message is sent, its turn streams, and the line card it raises is settle
   assert.deepEqual(sys.at(-1), [false, 0]);
 
   // A turn that waits at a card is stopped, and its card is withdrawn.
-  await thread.send("And tomorrow?");
+  await thread.send({ text: "And tomorrow?", aside: false, files: [] });
   await until(() => thread.state.turn?.state === "waiting" && sys.at(-1)?.[0] === true);
   await thread.stop();
   await until(() => thread.state.turn?.state === "stopped" && sys.at(-1)?.[0] === false);

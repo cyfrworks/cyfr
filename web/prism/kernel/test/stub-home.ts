@@ -397,7 +397,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
         const { provider } = args;
-        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
+        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), ...(placement ? { placement } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
         return { ok: { stored: { entry, revision } } };
       }
       case "vault.providers":
@@ -478,7 +478,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "message.send": {
         const message = id("msg");
-        const of = args.thread ?? thread;
+        // What is asked of one's Aqua alone, beside a shared thread, is said in today's.
+        const of = args.aside ? thread : (args.thread ?? thread);
         if (args.attachments) attached.set(message, args.attachments);
         const attachments = args.attachments?.map(({ name, media_type, base64 }: Json) => ({ name, media_type, size: Buffer.from(base64, "base64").length }));
         const seq = say({ message: { at: Date.now(), author: { person: ME }, body: args.body, id: message, ...(attachments ? { attachments } : {}) } }, of);
@@ -508,14 +509,18 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { updated: { thread: Object.assign(held, change) } } };
       }
       case "shared_thread.create": {
-        const made = { thread: id("sth"), kind: "group", title: args.title, seated: 1, others: [], archived: false, aqua_listens: true };
+        const made = { thread: id("sth"), kind: "group", title: args.title, seated: 1, others: [], archived: false, aqua_listens: false };
         sharedThreads.push(made);
         return { ok: { created: { thread: made.thread } } };
       }
       case "shared_thread.list":
         return { ok: { threads: { threads: sharedThreads, more: false } } };
-      case "shared_thread.update":
+      case "shared_thread.update": {
+        const held = sharedThreads.find(({ thread }) => thread === args.thread);
+        if (!held) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
+        Object.assign(held, args);
         return { ok: { updated: { thread: args.thread } } };
+      }
       case "thread.stop": {
         if (!turn) return { ok: { idle: {} } };
         const stopped = turn;

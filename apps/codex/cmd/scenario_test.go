@@ -353,15 +353,18 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	s.answer("schema.out", "booting\nCYFR_SCHEMA="+schemaRelease+"\nCYFR_RELEASE=0.8.0\n")
 
 	savedVersion, savedFetch, savedScaffold, savedNow := version.Version, fetchManifest, fetchScaffold, updateNow
+	savedLatest := latestRelease
 	savedWindow, savedPoll := liveSlotsWindow, liveSlotsPoll
 	savedName := schemaContainerName
 	schemaContainerName = func() string { return testSchemaContainer }
 	t.Cleanup(func() {
 		schemaContainerName = savedName
 		version.Version, fetchManifest, fetchScaffold, updateNow = savedVersion, savedFetch, savedScaffold, savedNow
+		latestRelease = savedLatest
 		liveSlotsWindow, liveSlotsPoll = savedWindow, savedPoll
 	})
 	version.Version = testVersion
+	latestRelease = func(context.Context) (string, error) { return testVersion, nil }
 	fetchManifest = func(ctx context.Context, v string) (*release.Manifest, error) {
 		return &release.Manifest{Version: v, Images: testImages, SchemaFingerprint: schemaRelease}, nil
 	}

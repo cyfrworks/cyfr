@@ -128,6 +128,9 @@ func (e *Engine) closeHold() error {
 // says last is then true. One that cannot be removed costs that sentence
 // alone.
 func (e *Engine) forgetFailedHolds() {
+	if e.still() != nil {
+		return
+	}
 	entries, _ := os.ReadDir(e.path(receiptsDir))
 	removed := false
 	for _, entry := range entries {

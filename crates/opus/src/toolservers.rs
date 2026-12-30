@@ -36,7 +36,7 @@ use prima::json;
 use prima::placement::Placement;
 use prima::task::{Canceller, Token};
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
-use sanctum::cards::{self, Confirmed, Defined, Defining};
+use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
 use tokio::time::Instant;
 
@@ -55,7 +55,7 @@ use crate::ops::{
 };
 use crate::revisions;
 use crate::tables::OpusTables;
-use crate::{Opus, Programs};
+use crate::{EgressPolicy, Opus, Programs};
 use allowed::{LEAVE_OVER, Using};
 use asks::ASKS;
 use reach::Whose;
@@ -318,8 +318,10 @@ pub(crate) fn declared(
 /// part that is another than it was, what it was stands beside it. `lost` says
 /// whether the server is not given its credential any more: one that its person
 /// took back is given again by a change that names it. It is the server they
-/// looked at, and `update` changes no other.
+/// looked at, and `update` changes no other. One at an address that `egress`
+/// lets nothing go to is refused, and nobody is asked to sign for it.
 pub(crate) fn shows(
+    egress: &EgressPolicy,
     rows: &impl ScopedRead,
     operation: &OpName,
     args: &str,
@@ -343,32 +345,26 @@ pub(crate) fn shows(
         first,
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
-    let every = || text("tools", "Tools", "Every tool it offers");
-    // One that is written as it stands is shown so with the other arguments.
-    let alone = |at: &At| {
-        let (_, attached) = reached(at);
-        let alone = attached.is_some_and(|it| it.template.is_none());
-        alone.then(|| {
-            text(
-                "sent",
-                "The credential is sent",
-                "Alone, with nothing around it",
-            )
-        })
+    let goes = |at: &At| match at {
+        At::Program(_) => Ok(()),
+        At::Url(address) => is_reached(egress, &address.url),
     };
+    let every = || text("tools", "Tools", "Every tool it offers");
     if *operation == ToolserverCreate::NAME {
         let args: ToolserverCreateArgs = said(args)?;
+        goes(&args.at)?;
         let mut shown = match &args.tools {
             None => vec![every()],
             Some(patterns) => tools(patterns, &|_| true),
         };
-        shown.extend(alone(&args.at));
+        shown.extend(place(&args.at));
         return Ok(Some(gives(&args.at, shown)));
     }
     if *operation != ToolserverUpdate::NAME {
         return Ok(None);
     }
     let args: ToolserverUpdateArgs = said(args)?;
+    goes(&args.at)?;
     let was = rows::server(rows, &args.server)?.ok_or(NO_SERVER)?;
     if was.revision != args.seen {
         return Err(CHANGED_SINCE);
@@ -384,9 +380,10 @@ pub(crate) fn shows(
         let was = was.map_or("Every tool it offered".to_owned(), tools::shortened);
         shown.push(text("until_now_tools", "Tools until now", &was));
     }
-    let ((place, attached), (place_was, attached_was)) = (reached(&args.at), reached(&was.at));
-    if place != place_was {
-        shown.push(text("until_now_at", "At until now", &place_was));
+    shown.extend(place(&args.at));
+    let ((at, attached), (at_was, attached_was)) = (reached(&args.at), reached(&was.at));
+    if at != at_was {
+        shown.push(text("until_now_at", at_was.until_now, at_was.named));
     }
     let (is, before) = (placement(attached), placement(attached_was));
     let again = match (attached, attached_was, was.as_signed()?) {
@@ -405,16 +402,68 @@ pub(crate) fn shows(
     if attached.is_none() && attached_was.is_some() {
         shown.push(text("sent", "Credential", "None"));
     }
-    shown.extend(alone(&args.at));
     Ok(Some(gives(&args.at, shown)))
 }
 
-/// Where a server is, for its person to read, and what it is given.
-fn reached(at: &At) -> (String, Option<&Attached>) {
-    match at {
-        At::Program(program) => (format!("The program {program}"), None),
-        At::Url(Address { url, attached }) => (url.clone(), attached.as_ref()),
+/// Refuses `address` where nothing is ever sent to a server there, as far as
+/// that is known by how it is written. A name is looked up before each
+/// request, and judged then.
+fn is_reached(egress: &EgressPolicy, address: &str) -> Result<(), Refusal> {
+    let url = tools::address(address, |host| egress.is_listed(host))?;
+    match egress.known(url.name()) {
+        Some(at) => reach::picked(egress, &url, &at).map(drop),
+        None => Ok(()),
     }
+}
+
+/// Where a server is, for its person to read.
+#[derive(PartialEq, Eq)]
+struct Reached<'a> {
+    label: &'static str,
+    until_now: &'static str,
+    named: &'a str,
+}
+
+/// Where the server at `at` is, and what it is given.
+fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
+    match at {
+        At::Program(program) => {
+            let at = Reached {
+                label: "Program",
+                until_now: "Program until now",
+                named: program,
+            };
+            (at, None)
+        }
+        At::Url(Address { url, attached }) => {
+            let at = Reached {
+                label: "Address",
+                until_now: "Address until now",
+                named: url,
+            };
+            (at, attached.as_ref())
+        }
+    }
+}
+
+/// All that the argument `at` says, each part of it under a name of its own
+/// that begins with the argument's.
+fn place(at: &At) -> Vec<Also> {
+    let (reached, attached) = reached(at);
+    let mut shown = vec![text("at", reached.label, reached.named)];
+    if let Some(it) = attached {
+        // The argument is said here alone, so nothing it has is left out.
+        let Attached {
+            entry,
+            header,
+            template: _,
+        } = it;
+        let around = surrounds(it).unwrap_or("Alone, with nothing around it");
+        shown.push(text("at_entry", "Credential", &entry.to_string()));
+        shown.push(text("at_header", "Sent in the header", header));
+        shown.push(text("at_template", "Sent as", around));
+    }
+    shown
 }
 
 /// What stands around a credential in its header. None where nothing does.
@@ -725,17 +774,7 @@ impl ToolServers<'_> {
         let at = match at {
             At::Program(program) => At::Program(program.clone()),
             At::Url(address) => {
-                let egress = &self.opus.egress;
-                let listed = |host: &str| {
-                    let private = |it: &String| it.eq_ignore_ascii_case(host);
-                    egress.private_hosts.iter().any(private)
-                };
-                let url = tools::address(&address.url, listed)?;
-                // A name is looked up before each request. What is an
-                // address already is refused here.
-                if let Some(literal) = url.literal() {
-                    reach::picked(egress, &url, &[literal])?;
-                }
+                is_reached(&self.opus.egress, &address.url)?;
                 let attached = address.attached.as_ref().map(|attached| {
                     let header = attached.header.to_ascii_lowercase();
                     placed(attached)?;

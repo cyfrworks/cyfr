@@ -65,9 +65,10 @@ export type ToApp =
 /** The one home of this page, as the application is told it. `epoch` counts its sessions here. */
 export type Home = { origin: string; name: string; epoch: number; activation: string; state: "live" | "lost" };
 
-/** The host to the application. */
 /** A call of the application's own that its person signed for and the home then refused: handed back to it once, so that what was filled in for it need not be typed again. */
 export type Refused = { op: string; args: Record<string, unknown> };
+
+/** The host to the application. */
 export type FromHost =
   | { epoch: number; msg: ToApp }
   /** Whenever anything of the home changes. A draft it held comes with the first alone, and so does the page its person was on. */

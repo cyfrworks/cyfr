@@ -55,7 +55,7 @@ export function among(some: readonly string[], all: number, name: (person: strin
 }
 
 /** What a shared thread is called that has no title, and whose others are not known. */
-export const untitled = (thread: string): string => `Shared thread (…${thread.slice(-TAIL)})`;
+const untitled = (thread: string): string => `Shared thread (…${thread.slice(-TAIL)})`;
 
 /** `words` as they are read on a screen: a browser shows any space in an option as one, and a letter looks the same however its accent is spelled. */
 export const asRead = (words: string): string => words.trim().replace(/\s+/g, " ").normalize("NFC");
@@ -65,8 +65,10 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 /** A title somebody wrote, as it is compared and shown everywhere: on one line, and nothing in it that nobody sees. None where nothing is left. */
 export const titled = (title: string | undefined): string | undefined => (title === undefined ? undefined : asRead(title.replace(/[\s\u2028\u2029]/g, " ").replace(UNSEEN, "")) || undefined);
 
-/** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
-export const begun = (id: string): string => new Date(parseInt(letters(id).slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+/** When `id` was given, in milliseconds: it is a UUIDv7, whose first 48 bits are that time. */
+export const givenAt = (id: string): number => parseInt(letters(id).slice(0, 12), 16);
+/** When something was begun, as the id it was given then says. */
+export const begun = (id: string): string => new Date(givenAt(id)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
 /** Adds what `more` says to each of `these` that reads as another does. */
 export function told<One extends { words: string }>(these: One[], more: (one: One) => string): void {

@@ -31,7 +31,7 @@ export function files(ground: Ground, at = ROOT): View {
 
 function folder(ground: Ground, at: string): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.");
+  const page = new Page(ground, "Files", "Browse your files and offer copies in shared threads.", "Put files here for your Aqua and your reagents to work with. To give somebody a copy, choose a thread you share under Offered files.");
   const list = page.list(
     async (after) => {
       const { files } = await kernel.call("file.list", { folder: at, ...(after ? { after } : {}) });
@@ -42,18 +42,21 @@ function folder(ground: Ground, at: string): View {
         const inner = `${at}${listed.folder}/`;
         // Everything in it goes: how much that is is said first, and only that goes.
         const look = async () => {
-          const counted = await page.does(() => kernel.call("file.list", { folder: inner, whole: true }));
-          const whole = counted?.files.whole;
-          if (counted && !whole) {
-            page.feedback(`${listed.folder}/ is gone already.`);
-            again();
-          }
-          return whole && { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${listed.folder}/`, seen: whole.digest };
+          const counted = await kernel.call("file.list", { folder: inner, whole: true }).catch((error: unknown) => ({ trouble: why(error, "What is in this folder could not be counted.") }));
+          if ("trouble" in counted) return counted;
+          const { whole } = counted.files;
+          if (whole) return { label: `Delete ${whole.files.toLocaleString()} ${whole.files === 1 ? "file" : "files"} in ${listed.folder}/`, seen: whole.digest };
+          return {
+            instead() {
+              page.feedback(`${listed.folder}/ is gone already.`);
+              again();
+            },
+          };
         };
         const remove = async (whole: string) => {
           if (await page.does(() => kernel.call("file.delete", { path: inner, whole }))) again();
         };
-        return row(`${listed.folder}/`, pill("Folder"), button("Open", () => go({ page: "files", path: inner })), sure(words("file.delete").title, remove, look));
+        return row(`${listed.folder}/`, pill("Folder"), button("Open", () => go({ page: "files", path: inner })), sure(words("file.delete").title, remove, { look, reads: "Counting what is in it…" }));
       }
       const { name, size, revision, written_at } = listed.file;
       const path = `${at}${name}`;

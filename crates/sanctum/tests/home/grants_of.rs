@@ -499,19 +499,19 @@ async fn what_is_signed_for_is_given_its_credentials() {
     let mut expected = vec![
         json!({
             "caller": "Tool server docs", "line": "credential", "verdict": "allow",
-            "about": "Use OpenAI at api.example.com",
+            "about": "Use OpenAI at api.example.com", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program coder", "line": "secret", "verdict": "allow",
-            "about": "Show api_key of OpenAI",
+            "about": "Show api_key of OpenAI", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program coder", "line": "secret", "verdict": "allow",
-            "about": "Show token of Tokens",
+            "about": "Show token of Tokens", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program thinker", "line": "credential", "verdict": "allow",
-            "about": "Use OpenAI at api.example.com",
+            "about": "Use OpenAI at api.example.com", "may_be_for_any": false,
         }),
     ];
     let mut answers = two.answers().await;

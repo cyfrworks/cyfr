@@ -10,6 +10,7 @@ use prima::{
 use serde::{Deserialize, Serialize};
 
 use crate::Widening;
+use crate::brain::to_model;
 use crate::cards::CardEdit;
 use crate::parse::{Parsed, THREAD, parse};
 use crate::words::{Picture, Pointed};
@@ -195,6 +196,25 @@ impl Transcript {
             } => Some((at, call, picture)),
             _ => None,
         })
+    }
+
+    /// The tool that what stands at `at` came of, by the name a brain knows
+    /// it by: that of the nearest call before it with its id. An id is one
+    /// call's alone only within one answer, and a later answer may use it again.
+    pub fn tool_at(&self, at: usize) -> String {
+        let (before, after) = self.0.split_at(at.min(self.0.len()));
+        let Some(Message::Tool { call: id, .. }) = after.first() else {
+            return String::new();
+        };
+        let mut calls = before.iter().rev().flat_map(|message| match message {
+            Message::Aqua { calls, .. } => calls.as_slice(),
+            Message::Person { .. }
+            | Message::Note { .. }
+            | Message::Context { .. }
+            | Message::Tool { .. } => &[],
+        });
+        let made = calls.find(|call| call.id == *id);
+        made.map_or_else(String::new, |call| to_model(&call.operation))
     }
 
     /// The calls of the last answer that asked for any, each with whether
