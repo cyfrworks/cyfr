@@ -62,10 +62,18 @@ export interface Seen {
 /** What a press in a scene met. */
 export type Met = { node: NodeId; hit: Hit } | undefined;
 
+/** What came of a frame: where the words of each scene that was drawn stand, and the scene that could not be, where there is one. Those after it were not drawn. */
+export interface Frame {
+  placed: Map<NodeId, (Point | undefined)[]>;
+  failed?: NodeId;
+}
+
 /** What draws. It is loaded on first use. */
 export interface Staging {
   /** What this device's own texture format takes for a block. */
   readonly block: BlockBytes;
+  /** The longest edge of a texture this device's graphics card takes. */
+  readonly edge: number;
   resize(width: number, height: number, ratio: number): void;
   /** Makes a model file ready to draw, unless `signal` calls it off first. */
   model(file: Inspected, signal: AbortSignal): Promise<Model>;
@@ -74,8 +82,8 @@ export interface Staging {
   /** Makes a scene anew. What drew it before is let go of first. */
   set(scene: NodeId, input: SceneInput): Seen;
   drop(scene: NodeId): void;
-  /** Draws each scene in its region, and tells `fails` of each that could not be drawn: the others are. */
-  frame(shown: readonly Region[], seconds: number, fails: (scene: NodeId) => void): Map<NodeId, (Point | undefined)[]>;
+  /** Draws each scene in its region. Once one could not be drawn, it holds what cannot be let go of, and draws no more. */
+  frame(shown: readonly Region[], seconds: number): Frame;
   cast(region: Region, at: Point, surfaces: (node: NodeId) => boolean): Met | Promise<Met>;
   dispose(): void;
   /** Gives its context up for good, once it is disposed of: its surface is drawn on by nothing any more. */
@@ -177,6 +185,8 @@ interface Shown {
   refused: Map<Blob, string | undefined>;
   /** It was let go of to make room, and is drawn again when its person asks. */
   evicted: boolean;
+  /** Something in it could not be drawn: it is not tried again as it is, whatever has the other scenes made anew for it. */
+  failed: boolean;
 }
 
 export class Viewports {
@@ -232,15 +242,11 @@ export class Viewports {
   /** Nothing of the third layer is looked at for now, and something else draws: what draws it is let go of with its context, and made anew when a scene is next shown. */
   rest(): void {
     if (this.#ended || this.#shown.size > 0) return;
-    const [stage, canvas] = [this.#stage, this.#canvas];
     this.#restoring?.();
     this.#restoring = undefined;
     this.#lost = false;
     this.#resume.hidden = true;
-    this.#canvas = this.#surface();
-    canvas.remove();
-    this.#letGo();
-    stage?.release();
+    this.#giveBack();
   }
 
   /** Whether anything of the third layer was loaded. */
@@ -271,6 +277,7 @@ export class Viewports {
       pending: new Map(),
       refused: new Map(),
       evicted: false,
+      failed: false,
     };
     slot.setAttribute("tabindex", "0");
     slot.append(shown.poster, shown.words, shown.note, shown.views);
@@ -438,6 +445,15 @@ export class Viewports {
     this.#last = 0;
   }
 
+  /** Lets go of everything on the graphics card, and of the context it was drawn with: what draws next has a surface of its own. */
+  #giveBack(): void {
+    const [stage, canvas] = [this.#stage, this.#canvas];
+    this.#canvas = this.#surface();
+    canvas.remove();
+    this.#letGo();
+    stage?.release();
+  }
+
   #remake(): void {
     this.#letGo();
     this.#lost = false;
@@ -475,6 +491,24 @@ export class Viewports {
     this.#release(scene, shown);
     shown.why = `This scene is not drawn: ${why}`;
     this.#unposter(shown);
+  }
+
+  /**
+   * A scene could not be drawn: it is let go of, and says so in its place.
+   * What drew it holds on to it all the same, and is given up with its
+   * context. The other scenes are made anew for what draws next, and their
+   * last pictures stand in until then.
+   */
+  #fails(scene: NodeId): void {
+    const shown = this.#shown.get(scene) as Shown;
+    // It is not tried again as it is. A making of it that is under way began from a later document, and begins again with the others.
+    shown.failed = shown.making === shown.drawn?.making;
+    this.#refuse(scene, shown, "something in it could not be drawn.");
+    // There is nothing to look at from another place, and nothing for its words to stand by.
+    shown.views.replaceChildren();
+    shown.words.replaceChildren();
+    this.#giveBack();
+    for (const [other, { evicted, failed }] of this.#shown) if (!evicted && !failed) void this.#make(other);
   }
 
   /** A scene's last picture stands in its place. */
@@ -568,6 +602,7 @@ export class Viewports {
     const { store, port, palette } = this.#to;
     const view = store.view(scene);
     if (!shown || !view || this.#lost) return;
+    shown.failed = false;
     if (store.away) {
       shown.retry = true;
       return;
@@ -614,7 +649,7 @@ export class Viewports {
       shown.retry = true;
       return;
     }
-    const { block } = stage;
+    const { block, edge } = stage;
     if (block !== counted) {
       fit = preflightScene(nodes, assetOf, budget, block);
       if (fit.refused !== undefined) return refuse(fit.refused);
@@ -674,7 +709,7 @@ export class Viewports {
       try {
         const { bytes } = await readAsset(blob);
         if (stale()) return;
-        const file = inspectGlb(new Uint8Array(bytes), budget, block);
+        const file = inspectGlb(new Uint8Array(bytes), budget, block, edge);
         if ("refused" in file) for (const other of models) blobOf(other.node) === blob && skipped.set(other.node, file.refused);
         else files.set(blob, file.ok);
       } catch (error) {
@@ -867,18 +902,13 @@ export class Viewports {
     if (sized !== this.#sized) stage.resize(over.w, over.h, ratio);
     this.#sized = sized;
     const moves = regions.some(({ scene }) => this.#shown.get(scene)?.seen?.moves);
-    const failed = new Set<NodeId>();
-    const placed = stage.frame(regions, Math.min(elapsed, 100) / 1000, (scene) => failed.add(scene));
+    const { placed, failed } = stage.frame(regions, Math.min(elapsed, 100) / 1000);
     for (const { scene, rect, seen } of regions) {
       const shown = this.#shown.get(scene) as Shown;
-      if (failed.has(scene)) {
-        // It is not tried again as it is. A making of it that is under way began from a later document, and begins again.
-        const isRemade = shown.making !== shown.drawn?.making;
-        this.#refuse(scene, shown, "something in it could not be drawn.");
-        if (isRemade) void this.#make(scene);
-        continue;
-      }
-      (placed.get(scene) ?? []).forEach((at, nth) => {
+      const words = placed.get(scene);
+      // One that was not drawn keeps the last picture it had.
+      if (!words) continue;
+      words.forEach((at, nth) => {
         const word = shown.words.children[nth] as HTMLElement | undefined;
         if (!word) return;
         word.hidden = at === undefined;
@@ -902,9 +932,9 @@ export class Viewports {
       ink?.clearRect(0, 0, width, height);
       ink?.drawImage(this.#canvas, seen.x * ratio, seen.y * ratio, seen.w * ratio, seen.h * ratio, 0, 0, width, height);
     }
+    if (failed !== undefined) return this.#fails(failed);
     this.#last = moves ? ms : 0;
-    // What there is of one that failed is cleared from its place.
-    if (moves || failed.size > 0) this.#ask();
+    if (moves) this.#ask();
   }
 
   /** A scene takes gestures once a tap has given it the focus: one pointer turns it, two move nearer and across, and a press that did not move picks. */

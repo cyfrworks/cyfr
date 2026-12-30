@@ -6,9 +6,10 @@
 // and an extension outside the list has no effect. A file's geometry,
 // materials and pictures are made once and shared by every node that shows
 // it; each node has its own parts, skeleton and movements. What is put on
-// the graphics card of its geometry is what its home counted: one buffer
-// for each accessor, whichever parts name it, and the shapes a part morphs
-// to for that part alone.
+// the graphics card of its geometry is what its header was charged for: one
+// buffer for each accessor, whichever parts name it, and the shapes a part
+// morphs to for that part alone, which three.js packs into one texture as it
+// first draws the part.
 
 import {
   AnimationClip,
@@ -122,8 +123,6 @@ export interface Model {
   instance(): Instance;
   /** Pictures that are not drawn on this screen, and why. */
   missing: string[];
-  /** The bytes of the buffers that were made of its geometry: what its file's header says a screen makes (`Inspected.upload_bytes`). */
-  geometry_bytes: number;
   /** What its pictures take there: of those that could be read, what its file's header says (`Inspected.texture_upload_bytes`). */
   texture_bytes: number;
   dispose(): void;
@@ -252,19 +251,13 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   const plain = material(undefined);
   disposed.push(plain, ...materials);
 
-  let geometry_bytes = 0;
-  /** Counts a buffer that was made, as it is made. */
-  const counted = (made: BufferAttribute): BufferAttribute => {
-    geometry_bytes += made.array.byteLength;
-    return made;
-  };
   /** One buffer for each accessor a part is drawn by: every part that names the accessor shares it. */
   const buffers = new Map<number, BufferAttribute>();
   function buffer(index: number): BufferAttribute {
     let made = buffers.get(index);
     if (!made) {
       const { array, size, normalized } = elements(file, index);
-      buffers.set(index, (made = counted(new BufferAttribute(array, size, normalized))));
+      buffers.set(index, (made = new BufferAttribute(array, size, normalized)));
     }
     return made;
   }
@@ -284,14 +277,14 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
     if (mode === 5 || mode === 6) {
       // A strip or a fan is drawn as the triangles it makes: their order is written out, in place of the order its file has.
       const order = primitive.indices === undefined ? undefined : elements(file, primitive.indices).array;
-      made.setIndex(counted(new BufferAttribute(triangles(mode, order?.length ?? points, points, (nth) => (order ? (order[nth] as number) : nth)), 1)));
+      made.setIndex(new BufferAttribute(triangles(mode, order?.length ?? points, points, (nth) => (order ? (order[nth] as number) : nth)), 1));
     } else if (primitive.indices !== undefined) made.setIndex(buffer(primitive.indices));
     // The shapes it morphs to are this primitive's own, whichever share an accessor: each a place for every point, and zeros where a shape says nothing.
     const targets = primitive.targets ?? [];
     for (const from of laidBy(targets)) {
       made.morphAttributes[from === "POSITION" ? "position" : "normal"] = targets.map((target) => {
         const index = target[from];
-        return counted(new BufferAttribute(index === undefined ? new Float32Array(points * 3) : (elements(file, index).array as Float32Array), 3));
+        return new BufferAttribute(index === undefined ? new Float32Array(points * 3) : (elements(file, index).array as Float32Array), 3);
       });
     }
     made.morphTargetsRelative = true;
@@ -406,7 +399,6 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   return {
     instance,
     missing: [...new Set(missing)],
-    geometry_bytes,
     texture_bytes: file.pictures.reduce((sum, { charge, uploads }, nth) => (sources[nth] ? sum + charge * uploads : sum), 0),
     dispose: () => {
       for (const one of disposed) one.dispose();

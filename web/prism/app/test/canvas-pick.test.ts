@@ -18,14 +18,17 @@ import { chosen, pickOf, pointing } from "../src/canvas/pick.ts";
 import { DESK } from "../src/canvas/preflight.ts";
 import { buildScene, castRay } from "../src/canvas/scene3d.ts";
 import type { NodeView, Pick } from "../src/canvas/types.ts";
+import type { Staging } from "../src/canvas/viewport3d.ts";
 import { BLOB, GlbFile, SQUARE, view } from "./canvas.ts";
+import { Card, EDGE } from "./card.ts";
+import { Page } from "./page.ts";
 
 const SCENE = view("yard", { scene: { ground: "grid", unit: "m" } }, { rect: { x: 0, y: 0, w: 640, h: 400 } });
 const within = (node: string, is: NodeView["is"], more: Partial<NodeView> = {}) => view(node, is, { inside: "yard", ...more });
 
 /** A scene of `nodes`, the model among them made from `file`. */
 async function scene(nodes: NodeView[], file?: Uint8Array, whole = true, avatar?: Extensions["avatar"]) {
-  const read = file ? inspectGlb(file, DESK, 16) : undefined;
+  const read = file ? inspectGlb(file, DESK, 16, EDGE) : undefined;
   if (read && "refused" in read) throw new Error(read.refused);
   const model = read ? await buildModel(read.ok) : undefined;
   const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, file: read.ok, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), pictures: new Map(), ...(avatar ? { avatar } : {}) });
@@ -495,53 +498,82 @@ test("which way a face looks is told by the inverse transpose of what moves its 
   assert.deepEqual([met?.normal, met?.point], [{ x: -447_214, y: 0, z: 894_427 }, { x: 500_000, y: 250_000, z: 250_000 }]);
 });
 
-/** A file made ready, what its header says a screen makes of it and is charged for, what its home counts, and the geometry of each of its parts. */
-async function ready(bytes: Uint8Array) {
-  const read = inspectGlb(bytes, DESK, 16);
+/** A file drawn once by a graphics card whose textures are up to `edge` texels an edge: what the card was given of its geometry, how much of that as textures, what its header says a screen makes of it and is charged for, what its home counts, and the geometry of each of its parts. */
+async function ready(bytes: Uint8Array, edge = EDGE) {
+  const card = new Card(edge);
+  const stage = (await card.load(new Page("canvas") as never, {}, () => true)) as Staging;
+  const read = inspectGlb(bytes, DESK, stage.block, stage.edge);
   if ("refused" in read) throw new Error(read.refused);
-  const model = await buildModel(read.ok);
+  const model = await stage.model(read.ok, new AbortController().signal);
+  const { around } = stage.set("yard", { scene: view("yard", { scene: { ground: "none" } }), nodes: [bracket()], skipped: new Set(), budget: DESK, colour: () => "#888888", model: () => ({ model, file: read.ok, blob: BLOB, tags: undefined }), pictures: new Map() });
+  assert.equal(stage.frame([{ scene: "yard", rect: { x: 0, y: 0, w: 320, h: 200 }, look: around }], 0).failed, undefined);
   const geometries: BufferGeometry[] = [];
   model.instance().root.traverse((object) => object instanceof Mesh && geometries.push(object.geometry));
-  return { made: model.geometry_bytes, charged: read.ok.upload_bytes, counted: read.ok.geometry_bytes, geometries };
+  const packed = card.layered.reduce((sum, taken) => sum + taken, 0);
+  return { given: card.buffers.reduce((sum, taken) => sum + taken, packed), packed, charged: read.ok.upload_bytes, counted: read.ok.geometry_bytes, geometries };
 }
 
-test("what is made of a file for drawing is exactly what its header was charged for", async () => {
+test("what a graphics card is given of a file's geometry is exactly what its header was charged for", async () => {
   const flat = await ready(plate());
   // A square without normals: its points and their order, and no normals made for it.
-  assert.deepEqual([flat.made, flat.charged, flat.geometries.map((geometry) => Object.keys(geometry.attributes))], [4 * 12 + 6 * 2, 4 * 12 + 6 * 2, [["position"]]]);
+  assert.deepEqual([flat.given, flat.charged, flat.geometries.map((geometry) => Object.keys(geometry.attributes))], [4 * 12 + 6 * 2, 4 * 12 + 6 * 2, [["position"]]]);
 
   const morphed = await ready(plate((file) => {
     file.json.meshes[0].primitives[0].attributes.NORMAL = file.list(new Float32Array(12), "VEC3");
     file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { NORMAL: file.list(new Float32Array(12), "VEC3") }];
   }));
-  // Two shapes, each with a place and a direction for every point, whichever of them it says.
-  assert.deepEqual([morphed.made, morphed.charged], [2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 12, 2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 12]);
+  // Two shapes, each with a place and a direction for every point, whichever of them it says: a texel of 16 bytes for each.
+  assert.deepEqual([morphed.given, morphed.charged], [2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 16, 2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 16]);
 });
 
-test("a part whose morph turns only its normals is drawn and pressed where it stands, and what its morph is laid out by is charged for", async () => {
+test("the shapes a part morphs to are charged as the texture they are packed into, whose rows are filled up where one does not hold them", async () => {
+  const shaped = (...shapes: string[][]) => plate((file) => {
+    const [mesh] = file.json.meshes;
+    mesh.primitives[0].attributes.NORMAL = file.list(new Float32Array(12), "VEC3");
+    mesh.primitives[0].targets = shapes.map((names) => Object.fromEntries(names.map((name) => [name, file.list(new Float32Array(12), "VEC3")])));
+  });
+  const plain = 2 * 4 * 12 + 6 * 2;
+  for (const [what, file, edge, texels] of [
+    ["a place for each point", shaped(["POSITION"]), 16, 4],
+    ["a place and a direction for each", shaped(["POSITION", "NORMAL"]), 16, 8],
+    ["a direction for each, and a place of zeros beside it", shaped(["NORMAL"]), 16, 8],
+    ["one row, full", shaped(["NORMAL"]), 8, 8],
+    ["two rows for each of two shapes, the second of them nearly empty", shaped(["POSITION", "NORMAL"], ["POSITION"]), 7, 2 * 14],
+    ["three rows", shaped(["NORMAL"]), 3, 9],
+  ] as const) {
+    const { given, packed, charged } = await ready(file, edge);
+    assert.deepEqual([packed, given, charged], [texels * 16, plain + texels * 16, plain + texels * 16], what);
+  }
+  // A screen that has room for what its home counts and not for what is packed of it draws none of it.
+  const { charged, counted } = await ready(shaped(["NORMAL"]));
+  const fits = (most: number) => "ok" in inspectGlb(shaped(["NORMAL"]), { ...DESK, asset_geometry_bytes: most }, 16, EDGE);
+  assert.deepEqual([counted, fits(charged), fits(charged - 1)], [plain + 4 * 12, true, false]);
+});
+
+test("a part whose morph turns only its normals is drawn and pressed where it stands, and what its morph is packed into is charged for", async () => {
   const turned = plate((file) => {
     const [mesh] = file.json.meshes;
     mesh.primitives[0].attributes.NORMAL = file.list(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), "VEC3");
     mesh.primitives[0].targets = [{ NORMAL: file.list(new Float32Array([0.5, 0, 0, 0.5, 0, 0, 0.5, 0, 0, 0.5, 0, 0]), "VEC3") }];
     mesh.weights = [1];
   });
-  const { made, charged, counted, geometries } = await ready(turned);
+  const { given, charged, counted, geometries } = await ready(turned);
   // three.js draws a morph by its places, and throws where it has none: it is given one for every point, and none of them moves it.
   assert.deepEqual(geometries.map(({ morphAttributes: { position } }) => position?.map(({ array }) => [...array])), [[Array(12).fill(0)]]);
-  // Its home counts the direction of each point, and a screen a place beside each.
+  // Its home counts the three numbers of each point's direction, and a screen a texel for it and one for its place.
   const held = 2 * 4 * 12 + 6 * 2;
-  assert.deepEqual([made, charged, counted], [held + 2 * 4 * 12, held + 2 * 4 * 12, held + 4 * 12]);
+  assert.deepEqual([given, charged, counted], [held + 2 * 4 * 16, held + 2 * 4 * 16, held + 4 * 12]);
   const { built, pick } = await scene([bracket()], turned);
   assert.deepEqual([drawnAt(built, 2), drawnAt(built, 22), pick([2.75, 0.25, 5])?.pick.world, pick([4.75, 0.25, 5])], [[true], [false], { x: 2_750_000, y: 250_000, z: 0 }, undefined]);
 });
 
 test("two parts that name the same lists of a file are drawn from one buffer of each", async () => {
-  const { made, charged, geometries } = await ready(plate((file) => {
+  const { given, charged, geometries } = await ready(plate((file) => {
     const [mesh] = file.json.meshes;
     mesh.primitives[0].attributes.NORMAL = file.list(new Float32Array(12), "VEC3");
     mesh.primitives.push({ attributes: { ...mesh.primitives[0].attributes }, indices: mesh.primitives[0].indices });
   }));
-  assert.deepEqual([made, charged, geometries.length], [2 * 4 * 12 + 6 * 2, 2 * 4 * 12 + 6 * 2, 2]);
+  assert.deepEqual([given, charged, geometries.length], [2 * 4 * 12 + 6 * 2, 2 * 4 * 12 + 6 * 2, 2]);
   const [one, other] = geometries as [BufferGeometry, BufferGeometry];
   assert.ok(one !== other && one.index !== null);
   assert.ok(one.getAttribute("position") === other.getAttribute("position") && one.getAttribute("normal") === other.getAttribute("normal") && one.index === other.index);
@@ -556,12 +588,12 @@ test("a strip or a fan is made with its triangles written out, and is charged fo
   delete fan.json.meshes[0].primitives[0].indices;
   for (const [what, file, own, order] of [["a strip", strip, 4 * 2, [0, 1, 3, 3, 1, 2]], ["a fan", fan, 0, [0, 1, 2, 0, 2, 3]]] as const) {
     const bytes = file.done();
-    const { made, charged, counted, geometries } = await ready(bytes);
+    const { given, charged, counted, geometries } = await ready(bytes);
     // Its home counts its points and the order its file has. A screen holds the points and two triangles of three places each.
-    assert.deepEqual([counted, charged, made], [4 * 12 + own, 4 * 12 + 2 * 3 * 2, 4 * 12 + 2 * 3 * 2], what);
+    assert.deepEqual([counted, charged, given], [4 * 12 + own, 4 * 12 + 2 * 3 * 2, 4 * 12 + 2 * 3 * 2], what);
     assert.deepEqual([...(geometries[0]?.index?.array ?? [])], order, what);
     // A screen that has room for what its home counts and not for what is made of it draws none of it.
-    const fits = (most: number) => "ok" in inspectGlb(bytes, { ...DESK, asset_geometry_bytes: most }, 16);
+    const fits = (most: number) => "ok" in inspectGlb(bytes, { ...DESK, asset_geometry_bytes: most }, 16, EDGE);
     assert.deepEqual([fits(charged), fits(charged - 1), counted < charged], [true, false, true], what);
   }
 });
@@ -598,7 +630,7 @@ test("an avatar is played by what a host's build gives for it, with the face and
   const file = new GlbFile();
   file.mesh(SQUARE.positions, SQUARE.indices, { name: "body" });
   file.json.extensionsUsed = ["VRMC_vrm"];
-  const read = inspectGlb(file.done(), DESK, 16);
+  const read = inspectGlb(file.done(), DESK, 16, EDGE);
   assert.ok("ok" in read);
   const model = await buildModel(read.ok);
   const did: unknown[] = [];

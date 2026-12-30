@@ -18,7 +18,7 @@ import { type BuiltScene, type SceneInput, buildScene, castRay } from "./scene3d
 import { Laid } from "./laid3d.ts";
 import { Transcoder } from "./transcoder.ts";
 import type { NodeId, Point } from "./types.ts";
-import type { Look, Met, Region, Seen } from "./viewport3d.ts";
+import type { Frame, Look, Met, Region, Seen } from "./viewport3d.ts";
 
 /** The worlds a thread is walked in wait with the rest of what draws 3D. */
 export { mountWorld } from "./world3d.ts";
@@ -43,6 +43,11 @@ export class Stage {
   /** What this device's own texture format takes for a block. */
   get block(): BlockBytes {
     return this.#transcoder.block;
+  }
+
+  /** The longest edge of a texture this device's graphics card takes. */
+  get edge(): number {
+    return this.#renderer.capabilities.maxTextureSize;
   }
 
   resize(width: number, height: number, ratio: number): void {
@@ -103,8 +108,8 @@ export class Stage {
     this.#camera.updateMatrixWorld(true);
   }
 
-  /** Draws each scene that is on the screen into its own region, `seconds` on. Answers where each scene's words stand, and tells `fails` of each that could not be drawn. */
-  frame(shown: readonly Region[], seconds: number, fails: (scene: NodeId) => void): Map<NodeId, (Point | undefined)[]> {
+  /** Draws each scene that is on the screen into its own region, `seconds` on. Where one cannot be drawn it stops there: three.js holds on to what it was drawing as it stopped, and is not to draw again. */
+  frame(shown: readonly Region[], seconds: number): Frame {
     const renderer = this.#renderer;
     const placed = new Map<NodeId, (Point | undefined)[]>();
     renderer.setScissorTest(false);
@@ -134,12 +139,10 @@ export class Stage {
           }),
         );
       } catch {
-        // It may have stopped within a pass of its own: the next scene is drawn on the surface again.
-        renderer.setRenderTarget(null);
-        fails(region.scene);
+        return { placed, failed: region.scene };
       }
     }
-    return placed;
+    return { placed };
   }
 
   /** What a press at `at`, within a scene's region, met. */
