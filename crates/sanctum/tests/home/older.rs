@@ -184,6 +184,56 @@ async fn a_home_with_a_closed_account_ends_what_its_person_shared() {
     assert_eq!(answers, ["here", "waits"]);
 }
 
+/// Two owners who share a key by name with whoever was removed, whose account is
+/// closed, whose account is only waited for, and who is here; and one of them
+/// with a thread and with everyone. One more was ended before. Somebody allowed
+/// each for good.
+const NAMED: &str = "
+    INSERT INTO sanctum_people (person_id, account, administrator, state, security_rev, account_log,
+            read_at, paused)
+        VALUES ('own', 'hers', 1, 'admitted', 1, '', 7, 0), ('gone', 'his', 0, 'denied', 2, '', 7, 0),
+               ('closed', 'theirs', 0, 'admitted', 1, '', 0, 2),
+               ('waits', 'its', 0, 'admitted', 1, '', 7, 2), ('here', 'one', 0, 'admitted', 1, '', 7, 0);
+    INSERT INTO sanctum_athanors
+        VALUES ('own', 'own', '', 'live', 1, NULL), ('here', 'here', '', 'live', 1, NULL);
+    INSERT INTO sanctum_shares (share_id, athanor_id, entry_id, audience_kind, audience, state,
+            made_at)
+        SELECT 'own-' || person_id, 'own', 'ent', 'person', person_id, 'live', 1
+        FROM sanctum_people WHERE person_id <> 'own'
+        UNION ALL VALUES ('here-gone', 'here', 'ent', 'person', 'gone', 'live', 1),
+               ('thread', 'own', 'ent', 'thread', 'sth', 'live', 1),
+               ('all', 'own', 'ent', 'everyone', NULL, 'live', 1),
+               ('before', 'own', 'ent', 'person', 'gone', 'revoked', 1);
+    INSERT INTO sanctum_answers (answer_id, athanor_id, caller, line, kind, verdict, share,
+            named, about)
+        SELECT share_id, 'here', '', share_id, 'credential', 'allow', share_id, '', ''
+        FROM sanctum_shares WHERE state = 'live'
+        UNION ALL SELECT 'none', 'here', '', 'none', 'http', 'allow', NULL, '', '';";
+
+/// What was shared by name with somebody who went before that ended it ends as
+/// the home is opened, whoever shared it, with what was allowed by it: it is not
+/// back once they are. All that somebody can use goes on.
+#[tokio::test]
+async fn a_home_that_somebody_was_removed_from_ends_what_was_shared_with_them_by_name() {
+    let (folder, clock) = (Folder::new(), clock());
+    let says = |it: &arca::Migration| it.sql.contains("audience_kind = 'person'");
+    let had = sanctum::DOMAIN.migrations.iter().position(says).unwrap();
+    opens(&folder, &clock, before(had, &[])).await;
+    by_hand(&folder.0, NAMED);
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    // Each at its revision, which rises as it ends.
+    let states = |state: &str| {
+        let of = format!("sanctum_shares WHERE state = '{state}'");
+        named(&folder, "share_id || ' ' || revision", &of)
+    };
+    let stay = ["all", "own-here", "own-waits", "thread"];
+    assert_eq!(states("live"), stay.map(|share| format!("{share} 1")));
+    let ended = ["before 1", "here-gone 2", "own-closed 2", "own-gone 2"];
+    assert_eq!(states("revoked"), ended);
+    let answers = named(&folder, "answer_id", "sanctum_answers");
+    assert_eq!(answers, ["all", "none", "own-here", "own-waits", "thread"]);
+}
+
 /// Of whose account was closed before that was written down, nobody can say
 /// when. All they had asked for by the time this home opens was before it; of
 /// whoever is only waited for, and of whoever is read, nothing is over.
