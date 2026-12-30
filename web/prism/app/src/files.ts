@@ -61,11 +61,11 @@ function folder(ground: Ground, at: string): View {
       async unshown(why, size, revision) {
         const written = when(await writtenAt(kernel, path, revision));
         // The kernel saves whatever is there then. No revision comes back, so what is at this one before and after was this one throughout.
-        const isStill = () => kernel.call("file.read", { path }).then(({ piece }) => piece.revision === revision, isGone);
+        const isStill = () => kernel.call("file.read", { path }).then(({ piece }) => piece.revision === revision, isAnother);
         const save = async () => {
-          const isIt = await page.does(async () => (await isStill()) && (await kernel.download({ kind: "file", path }), await isStill()));
+          const isIt = await page.does(async () => (await isStill()) && (await kernel.download({ kind: "file", path }).then(() => true, isAnother)) && isStill());
           // A prompt that is there no more is asked about no more, whatever became of its file.
-          if (isIt === false && (await anew())) page.say(`${name} was changed or removed meanwhile, and what was saved may be another than was described here. This is how it stands now.`);
+          if (isIt === false && (await anew())) page.say(`${name} was changed or removed meanwhile, and what was saved, if anything was, may be another than was described here. This is how it stands now.`);
         };
         return {
           shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button("Download the one that is here", save)],
@@ -152,9 +152,9 @@ function folder(ground: Ground, at: string): View {
   return { element: page.element, end: () => left.abort() };
 }
 
-/** Takes a file that is not there for one that is another. */
-function isGone(error: unknown): false {
-  if (error instanceof Refused && error.refusal.reason === "file_not_found") return false;
+/** Takes a refusal that a file is gone, or was changed as it was read, for its being another than was asked for. */
+function isAnother(error: unknown): false {
+  if (error instanceof Refused && ["file_not_found", "file_changed"].includes(error.refusal.reason)) return false;
   throw error;
 }
 

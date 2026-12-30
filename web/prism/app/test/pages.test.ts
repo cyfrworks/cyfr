@@ -577,6 +577,40 @@ test("a prompt goes with the file it is about, and an answer that comes late bri
   assert.throws(() => open.button(offered));
 });
 
+test("a file that goes or changes as it is downloaded takes its prompt with it, and one that could not be saved keeps it", async () => {
+  for (const [refused, isLeft] of [[refusal("file_not_found", "There is no such file.", "not_found"), false], [refusal("file_changed", "That file changed while it was read. Try again."), false], [refusal("too_large", "That file is over 64 MB, more than this page saves.", "invalid_argument"), true]] as const) {
+    const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } };
+    const listed = () => ({ files: { files: Object.entries(held).map(([path, { revision, text }]: [string, Json]) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: 1 } })) } });
+    const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": listed });
+    const view = files(on);
+    const made = await shown(view);
+    const rest = async () => {
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+    };
+    kernel.picked = [picked("a.bin", "mine")];
+    made.button("Put files here").click();
+    await rest();
+    await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+    await rest();
+    const open = form(made, "New text file");
+    const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+    // It was still there as the download began, and the kernel found another as it read on.
+    kernel.download = async () => {
+      if (refused.refusal.reason === "file_not_found") delete held["data/a.bin"];
+      if (refused.refusal.reason === "file_changed") held["data/a.bin"] = { revision: 6, text: "text by now" };
+      throw refused;
+    };
+    for (const prompt of [() => open, upload]) {
+      if (!isLeft) Object.assign(held, { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } });
+      prompt().button("Download the one that is here").click();
+      await rest();
+      const labels = prompt().tagged("button").map(({ textContent }) => textContent);
+      assert.equal(labels.includes("Replace it unseen"), isLeft, refused.message);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", isLeft ? /over 64 MB/ : /changed or removed meanwhile/);
+    }
+  }
+});
+
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
   const sent = { "message.send": { sent: { message: "m9", seq: 9, thread: SHARED } }, "shared_thread.update": { updated: { thread: SHARED } }, "shared_thread.remove": { unseated: { open: true, person: ME, thread: SHARED } } };
   const { ground: on, kernel } = await ground(sent);
@@ -898,15 +932,24 @@ test("a choice keeps apart from others however any of them is called, a number o
   const choices = new Choices("You have none.");
   const made = picker("Thread", choices, { optional: true }).element as unknown as Page;
   const shows = () => made.tagged("option").map((option) => option.textContent);
-  const listed: Choice[] = [["c", "Plans"], ["a", "Plans"], ["b", "Plans (1 of 2)"], ["d", " Plans  (2 of 2) "], ["e", "Plans (2 of 2)"], ["f", "None"]];
+  const listed: Choice[] = [["c", "Plans"], ["a", "Plans"], ["b", "Plans (1 of 2)"], ["d", " Plans  (2 of 2) "], ["e", "Plans (2 of 2)"], ["f", "None"], ["g", "Caf\u00e9"], ["h", "Cafe\u0301"]];
   await choices.offer(Promise.resolve(listed));
   const words = shows();
-  assert.deepEqual([words.length, new Set(words.map((one) => one.replace(/\s+/g, " ").trim())).size], [7, 7]);
+  assert.deepEqual([words.length, new Set(words.map((one) => one.replace(/\s+/g, " ").trim().normalize("NFC"))).size], [9, 9]);
   // Each is called the same whatever order they come in.
   const called = Object.fromEntries(listed.map(([of], nth) => [of, words[nth + 1]]));
   await choices.offer(Promise.resolve([...listed].reverse()));
   assert.deepEqual(shows().slice(1), [...listed].reverse().map(([of]) => called[of]));
   assert.deepEqual([called.b, called.a], ["Plans (1 of 2)", "Plans (1 of 2) (2)"]);
+});
+
+test("two threads whose titles are one word spelled in two ways are told apart as any two alike", async () => {
+  const [one, other] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
+  const { ground: on } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: one, title: "Caf\u00e9", archived: false }, { thread: other, title: "Cafe\u0301", archived: false }] } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: [{ person: ME, account: "me" }, ...(thread === one ? [{ person: OTHER_PERSON, account: "bob" }] : [])] } }),
+  });
+  assert.deepEqual((await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent), ["Choose one", "Caf\u00e9, with bob", "Caf\u00e9"]);
 });
 
 test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {

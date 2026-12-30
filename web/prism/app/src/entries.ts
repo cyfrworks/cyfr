@@ -201,7 +201,7 @@ export function entry(ground: Ground, named: string): View {
       const file = await page.does(() => whole(pieceOf(path)), "That file could not be read whole. Try again.");
       // Another file was asked for since.
       if (!file || mine !== opening) return;
-      const text = file.bytes && textOf(file.bytes);
+      const text = file.bytes && textOf(file.bytes, { keepsMark: true });
       if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
       const editor = page.form("source.write", [{ name: "content", kind: "source", label: path, value: text, optional: true }], ({ content = "" }, over = file.revision) => ({ entry, path, at: over, content: { text: content } }), () => (open.replaceChildren(), read()), `Edit ${path}`, undefined, {
         of: () => fileOf(path),
