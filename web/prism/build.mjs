@@ -180,7 +180,7 @@ async function kernelScript(root) {
  */
 async function application(root) {
   const naming = new Map();
-  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: { app: "app/src/main.ts" }, outdir: "app/out", format: "esm", splitting: true, chunkNames: "[name]-[hash]", loader: { ".wasm": "binary" }, define: marked, plugins: [makers(root, naming)] });
+  const { outputFiles, metafile } = await bundle({ ...BUNDLED, absWorkingDir: root, entryPoints: { app: "app/src/main.ts" }, outdir: "app/out", format: "esm", splitting: true, chunkNames: "[name]-[hash]", loader: { ".wasm": "binary" }, define: { ...marked, CYFR_RELEASE: JSON.stringify(RELEASE) }, plugins: [makers(root, naming)] });
   const wrong = await strays(root, "app", metafile);
   const named = (path) => path.slice(path.lastIndexOf("/") + 1);
   const files = Object.fromEntries(outputFiles.map(({ path, contents }) => [named(path), contents]));

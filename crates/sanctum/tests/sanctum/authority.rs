@@ -413,6 +413,7 @@ fn a_depleted_home_takes_only_what_takes_authority_away() {
                 for reduces_authority in [false, true] {
                     let now = Circumstances {
                         channel_allows_once: true,
+                        asker_is_over: false,
                         depleted: true,
                         reduces_authority,
                     };
@@ -429,6 +430,25 @@ fn a_depleted_home_takes_only_what_takes_authority_away() {
                     );
                 }
             }
+        }
+    }
+}
+
+/// What is allowed once is allowed to whoever asked: where that goes on no
+/// more it is allowed from nowhere, and every other answer is as it was.
+#[test]
+fn whoever_asked_and_is_over_is_allowed_nothing_once() {
+    for card in Card::ALL {
+        for surface in Surface::ALL {
+            let mut now = Circumstances {
+                channel_allows_once: true,
+                ..Circumstances::default()
+            };
+            let mut expected = tables().verdicts(card, surface, now);
+            expected.retain(|verdict| *verdict != Verdict::AllowOnce);
+            now.asker_is_over = true;
+            let may = tables().verdicts(card, surface, now);
+            assert_eq!(may, expected, "{card:?} {surface:?}");
         }
     }
 }
@@ -999,6 +1019,7 @@ fn a_card_of_nothing_but_control_characters_fits_a_frame() {
         value: text(512),
     };
     let widest = Item {
+        asked_at: Some(9_007_199_254_740_991),
         card: prima::CardId::mint(u64::MAX >> 16, [0xff; 10]),
         deadline: Some(9_007_199_254_740_991),
         facts: (0..32).map(|_| fact()).collect(),

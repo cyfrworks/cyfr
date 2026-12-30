@@ -183,6 +183,9 @@ func (e *Engine) composeArgsFor(ctx context.Context, h Head, args ...string) ([]
 // extra names. Unless finishing, it keeps every file the journal names:
 // an unfinished operation keeps exactly those until its receipt.
 func (e *Engine) dropFiles(extra []string, finishing bool) error {
+	if err := e.still(); err != nil {
+		return err
+	}
 	var j *journal
 	if !finishing {
 		j, _ = e.readJournal()

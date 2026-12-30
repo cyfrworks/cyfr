@@ -17,6 +17,7 @@ import (
 	"testing"
 
 	"github.com/cyfr/codex/internal/access"
+	"github.com/spf13/pflag"
 )
 
 // markedDocker is a Docker that says whose each project is, by its marks, as the
@@ -149,6 +150,7 @@ func TestNoCommandOfACopyTouchesTheOriginal(t *testing.T) {
 		t.Run(strings.Join(args, " "), func(t *testing.T) {
 			docker.calls = nil
 			os.Remove(filepath.Join(r.fake, "log"))
+			flagsAsTheyWere(t, args)
 			out, err := runCommand(t, t.Context(), args...)
 			if err == nil || !strings.Contains(err.Error(), "is of the CYFR in "+original) || !strings.Contains(err.Error(), "Nothing was started or changed") {
 				t.Fatalf("it answered %v\n%s", err, out)
@@ -171,6 +173,24 @@ func TestNoCommandOfACopyTouchesTheOriginal(t *testing.T) {
 	}
 }
 
+// flagsAsTheyWere has the flags that the command line args sets be none again once
+// the test is over: a command keeps them, and the next test runs it too.
+func flagsAsTheyWere(t *testing.T, args []string) {
+	t.Helper()
+	command, _, err := rootCmd.Find(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		command.Flags().Visit(func(f *pflag.Flag) {
+			if err := f.Value.Set(f.DefValue); err != nil {
+				t.Errorf("--%s: %v", f.Name, err)
+			}
+			f.Changed = false
+		})
+	})
+}
+
 // An update to another release asks CYFR itself which schema it has, and in a copy
 // never the original's.
 func TestAnUpdateOfACopyAsksTheOriginalNothing(t *testing.T) {
@@ -180,6 +200,7 @@ func TestAnUpdateOfACopyAsksTheOriginalNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	useRealEngine(t, &markedDocker{marks: map[string]string{projectName(r.project): original}})
+	flagsAsTheyWere(t, []string{"update"})
 	os.Remove(filepath.Join(r.fake, "log"))
 	out, err := runCommand(t, t.Context(), "update", "--yes")
 	if err == nil || !strings.Contains(err.Error(), "is of the CYFR in "+original) {

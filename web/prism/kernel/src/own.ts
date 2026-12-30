@@ -76,8 +76,8 @@ export async function showOwn(calls: Confirmations, forms: Forms, may: () => boo
     ...(known ?? []).filter(({ state }) => state === "suspended").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "put out by a restore, and waits for you", ["Remove", "pairing.remove", { device }, "takes"], ["Let back in", "pairing.readmit", { device }])),
     ...(known ?? []).filter(({ state }) => state === "removed").map(({ device, name, calls_itself }) => row(goesBy(name, calls_itself), "removed", ["Let back in", "pairing.readmit", { device }])),
   ];
-  const answered = (answers ?? []).map(({ answer, verdict, caller, about }) => {
-    const broaden: Act[] = verdict === "allow" && String(caller).startsWith("r:") ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
+  const answered = (answers ?? []).map(({ answer, verdict, caller, about, may_be_for_any }) => {
+    const broaden: Act[] = may_be_for_any === true ? [["Allow for any reagent", "system.broaden", { answer }]] : [];
     return row(caller, `${verdict === "allow" ? "always allowed" : "always denied"}: ${about}`, ["Forget", "system.forget", { answer }], ...broaden);
   });
   const reaching = (chats ?? []).filter(({ state }) => state !== "revoked").map(({ channel, platform, label, chat, state, reason, allow_once }) => {

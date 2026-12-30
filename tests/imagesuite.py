@@ -172,6 +172,7 @@ def pool_header(service, home, key, ts, body):
 # Takes whatever certificate a role shows: it is signed by its Locus's own key,
 # which no authority has. Whose it is, the image's health probe says.
 ANYBODY = ssl.create_default_context()
+ANYBODY.minimum_version = ssl.TLSVersion.TLSv1_3
 ANYBODY.check_hostname = False
 ANYBODY.verify_mode = ssl.CERT_NONE
 

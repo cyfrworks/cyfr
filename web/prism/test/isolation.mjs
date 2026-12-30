@@ -430,11 +430,17 @@ async function hostile() {
       tags: [...new Set(all.map(({ tagName }) => tagName))].filter((tag) => !may.includes(tag)),
       attributes: [...new Set(all.flatMap((made) => made.getAttributeNames()))].sort(),
       authors: all.filter((made) => made.hasAttribute("data-by")).map((made) => [made.matches(".said > li"), made.getAttribute("data-by")]),
+      times: all.filter((made) => made.hasAttribute("data-at")).map((made) => [made.matches(".said > li"), made.getAttribute("data-at")]),
+      // What the page itself makes of the time each was sent at: the first of a day says the date too.
+      day: new Date(1).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" }),
+      time: new Date(1).toLocaleTimeString(undefined, { timeStyle: "short" }),
     };
   });
-  assert.deepEqual(drawn, {
-    ran: null, tags: [], attributes: ["aria-label", "class", "data-by", "title", "type"],
+  const { day, time, ...of } = drawn;
+  assert.deepEqual(of, {
+    ran: null, tags: [], attributes: ["aria-label", "class", "data-at", "data-by", "title", "type"],
     authors: PAYLOADS.map(() => [true, "Your Aqua"]),
+    times: PAYLOADS.map((_, nth) => [true, nth === 0 ? day : time]),
   });
   assert.deepEqual(arrived("xss"), []);
   step(`${PAYLOADS.length} messages of markup, scripts and hostile links are drawn as their letters: nothing runs, nothing loads, and no element is there that could`);

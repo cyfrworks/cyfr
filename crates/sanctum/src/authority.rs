@@ -381,6 +381,8 @@ const fn plane_word(plane: Plane) -> &'static str {
 pub struct Circumstances {
     /// Whether the chat that answers was enabled to allow once.
     pub channel_allows_once: bool,
+    /// Whether whatever asked goes on no more, however it is answered.
+    pub asker_is_over: bool,
     /// Whether the home's storage is depleted.
     pub depleted: bool,
     /// Whether the change the card is for only takes authority away.
@@ -509,7 +511,9 @@ impl Tables {
                 Depleted::Never => false,
                 Depleted::Reducing => now.reduces_authority,
             };
-        met && room
+        // What is allowed once is allowed to whoever asked.
+        let heard = verdict != Verdict::AllowOnce || !now.asker_is_over;
+        met && heard && room
     }
 
     /// Every verdict that settles `card` from `surface` now, in the order

@@ -6,12 +6,14 @@
 // that opens reads it from the home, and one that fell behind reads it anew.
 
 import { fromBase64, joined } from "./blobs.ts";
+import type { Draft, Outcome } from "./drafts.ts";
 import { messageSendHasWords } from "./gen/message.ts";
-import type { Attachment, MessageAttachmentAnswer, Pointing } from "./gen/message.ts";
+import type { Attachment, MessageAttachmentAnswer } from "./gen/message.ts";
 import type { Attached, Author, PlacedCard, ThreadEvent, TurnChange } from "./gen/thread.ts";
 import { type FileOf, type Kernel, Refused } from "./kernel.ts";
 import { told } from "./refusals.ts";
 import { stopped } from "./stopped.ts";
+import { givenAt } from "../../shared/src/names.ts";
 
 /** Something said. */
 export interface Said {
@@ -24,8 +26,8 @@ export interface Said {
   attachments?: Attached[];
 }
 
-/** What stands at a place in the thread. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
-export type Item = { place: number } & ({ said: Said } | { card: PlacedCard });
+/** What stands at a place in the thread. Of what came of a turn: which one of the crew answered that, where one did, and that it is `unsigned` where it is not known who that was. Of a card that is that it was put there: the card itself is read of the home by whoever draws it. */
+export type Item = { place: number; member?: string; unsigned?: true } & ({ said: Said } | { card: PlacedCard });
 
 export interface State {
   /** The thread, once it is known: today's is, once something was said in it. */
@@ -34,11 +36,10 @@ export interface State {
   items: Item[];
   /** What the Aqua's turn last became. */
   turn?: TurnChange;
-  sending: boolean;
   /** Why the last thing asked was not done. */
   trouble?: string;
-  /** Where the last thing said went, where it is not here. */
-  elsewhere?: string;
+  /** The person may read it no more. */
+  isOver?: true;
 }
 
 /** What was not done, in a sentence for a person. */
@@ -72,38 +73,15 @@ export async function attachment(kernel: Pick<Kernel, "call">, file: FileOf, ove
   return joined(pieces);
 }
 
+/** A turn that is not over. */
+const GOES_ON: readonly TurnChange["state"][] = ["working", "waiting"];
+
+/** Whether it is something an Aqua said. */
+const isWord = (item: Item): boolean => "said" in item && item.said.author !== undefined && "aqua" in item.said.author;
+const madeAt = (item: Item): number => ("said" in item ? (item.said.at ?? 0) : item.card.at);
+
 /** Whether a thread is one several people sit in. */
 export const isShared = (thread: string | undefined): boolean => thread?.startsWith("sth_") === true;
-
-/** The draft the host keeps for this workspace, owned by the composer that wrote it. */
-export class Draft {
-  #kept: { owner: symbol; text: string } | undefined;
-  readonly #kernel: Pick<Kernel, "draft">;
-
-  constructor(kernel: Pick<Kernel, "draft">) {
-    this.#kernel = kernel;
-  }
-
-  restore(owner: symbol, text: string): void {
-    this.#kept = { owner, text };
-  }
-
-  edit(owner: symbol, text: string): void {
-    this.restore(owner, text);
-    this.#kernel.draft(text);
-  }
-
-  /** Captures the draft being sent. A later edit replaces it, even if the text is identical. */
-  clearOnSend(owner: symbol, text: string): (() => void) | undefined {
-    const sent = this.#kept;
-    if (sent?.owner !== owner || sent.text !== text) return undefined;
-    return () => {
-      if (this.#kept !== sent) return;
-      this.#kept = undefined;
-      this.#kernel.draft("");
-    };
-  }
-}
 
 export class Thread {
   state: State;
@@ -113,19 +91,18 @@ export class Thread {
   #live: boolean;
   /** Nobody looks at it any more: what was on its way changes nothing and reads nothing. */
   #ended = false;
+  /** How each of its turns changed last, at its place, and when it was begun. The home says no more of them to whoever reads the thread anew. */
+  #changes: { place: number; turn: TurnChange; begun: number }[] = [];
   readonly #kernel: Pick<Kernel, "call" | "follow">;
   readonly #changed: (state: State) => void;
-  readonly #draft: Draft | undefined;
-  readonly #composer = Symbol();
 
   /** Follows `thread`, or today's once something is said in it. */
-  constructor(kernel: Pick<Kernel, "call" | "follow">, changed: (state: State) => void, thread?: string, me?: string, live = true, draft?: Draft) {
-    this.state = { items: [], sending: false, ...(thread ? { thread } : {}) };
+  constructor(kernel: Pick<Kernel, "call" | "follow">, changed: (state: State) => void, thread?: string, me?: string, live = true) {
+    this.state = { items: [], ...(thread ? { thread } : {}) };
     this.me = me;
     this.#kernel = kernel;
     this.#changed = changed;
     this.#live = live;
-    this.#draft = draft;
     this.#follow();
   }
 
@@ -136,7 +113,7 @@ export class Thread {
     if (restarted) {
       this.#stop?.();
       this.#stop = undefined;
-      this.#set({ items: [], turn: undefined, trouble: undefined });
+      this.#clear({ trouble: undefined });
     }
     this.#follow();
   }
@@ -152,20 +129,10 @@ export class Thread {
     this.#follow();
   }
 
-  editDraft(text: string): void {
-    this.#draft?.edit(this.#composer, text);
-  }
-
-  restoreDraft(text: string): void {
-    this.#draft?.restore(this.#composer, text);
-  }
-
-  /** Says `body` here, with what its person picked out on the thread's canvas, and resolves to the message it became, or nothing where it was not said. */
-  async send(body: string, attachments: Attachment[] = [], aside = false, pointing?: Pointing): Promise<string | undefined> {
-    if (this.state.sending || !hasMessage(body, attachments)) return undefined;
-    attachments = attachments.filter((file) => file.base64.length > 0);
-    const clearDraft = this.#draft?.clearOnSend(this.#composer, body);
-    this.#set({ sending: true, trouble: undefined, elsewhere: undefined });
+  /** Says `draft` here, or to the person's Aqua alone. */
+  async send({ text: body, aside, files, pointing }: Draft): Promise<Outcome> {
+    const attachments = files.filter((file) => file.base64.length > 0);
+    this.#set({ trouble: undefined });
     try {
       const { thread } = this.state;
       const { sent } = await this.#kernel.call("message.send", {
@@ -175,21 +142,17 @@ export class Thread {
         ...(aside ? { aside } : {}),
         ...(pointing ? { pointing } : {}),
       });
-      clearDraft?.();
-      if (this.#ended) return sent.message;
       // To one's Aqua alone, it is said in today's thread and answered there: this one holds none of it.
-      if (thread !== undefined && sent.thread !== thread) {
-        this.#set({ sending: false, elsewhere: "Said to your Aqua alone, in today's thread. It answers there." });
-        return sent.message;
-      }
+      if (thread !== undefined && sent.thread !== thread) return { message: sent.message, asked: { message: sent.message, thread: sent.thread } };
+      if (this.#ended) return { message: sent.message };
       const attached = attachments.map(({ name, media_type, base64 }) => ({ name, media_type, size: sizeOf(base64) }));
-      this.#hear({ place: sent.seq, said: { id: sent.message, mine: true, body, ...(attached.length > 0 ? { attachments: attached } : {}) } });
-      this.#set({ sending: false, thread: sent.thread });
+      // The thread may have said it already, as the home has it, and else does soon: when it was said is the home's to say.
+      if (!this.state.items.some(({ place }) => place === sent.seq)) this.#hear({ place: sent.seq, said: { id: sent.message, mine: true, body, ...(attached.length > 0 ? { attachments: attached } : {}) } });
+      this.#set({ thread: sent.thread });
       this.#follow();
-      return sent.message;
+      return { message: sent.message };
     } catch (error) {
-      this.#set({ sending: false, trouble: why(error, "That could not be sent.") });
-      return undefined;
+      return { why: why(error, "That could not be sent.") };
     }
   }
 
@@ -223,11 +186,11 @@ export class Thread {
       { thread },
       {
         item: (event, seq) => this.#apply(event, Number(seq)),
-        reread: () => this.#set({ items: [], turn: undefined }),
+        reread: () => this.#clear(),
         end: (reason, message) => {
           this.#stop = undefined;
-          if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#set({ items: [], turn: undefined, trouble: undefined });
-          this.#set({ trouble: stopped(reason, "this thread", message) });
+          if (reason === "session" || reason === "session_changed" || reason === "activation_changed") return this.#clear({ trouble: undefined });
+          this.#set({ trouble: stopped(reason, "this thread", message), ...(reason === "revoked" || reason === "refused" ? { isOver: true } : {}) });
         },
       },
       { retryActivation: false },
@@ -235,11 +198,48 @@ export class Thread {
   }
 
   #apply(event: ThreadEvent, place: number): void {
-    if ("turn" in event) return this.#set({ turn: event.turn });
-    if ("card" in event) return this.#hear({ place, card: event.card });
+    if ("turn" in event) return this.#turns(event.turn, place);
+    if ("card" in event) return this.#hear({ place, ...this.#whose({ place, card: event.card }), card: event.card });
     const { id, author, body, at, attachments } = event.message;
     const mine = "person" in author && (!isShared(this.state.thread) || author.person === this.me);
-    this.#hear({ place, said: { id, mine, body, author, at, ...(attachments ? { attachments } : {}) } });
+    const said = { id, mine, body, author, at, ...(attachments ? { attachments } : {}) };
+    this.#hear({ place, ...("aqua" in author ? this.#whose({ place, said }) : {}), said });
+  }
+
+  /**
+   * Whose `item` is, of those who answer here. A turn says its last words with its end, right before it. Of all else the home
+   * does not say which turn it came of: it may be any that was begun by then and changed since, or goes on, as one that waits
+   * while another is answered. Where those are not all of one, it is nobody's.
+   */
+  #whose(item: Item): { member?: string; unsigned?: true } {
+    const { place } = item;
+    const next = this.#changes.find((change) => change.place > place);
+    const between = () => this.state.items.filter((one) => one.place > place && one.place < (next?.place ?? 0) && isWord(one)).length;
+    const isLast = "said" in item && next?.turn.state === "answered" && between() === next.place - place - 1;
+    const of = isLast ? [next] : this.#changes.filter((change) => change.begun <= madeAt(item) && (change.place > place || GOES_ON.includes(change.turn.state)));
+    const [who, ...others] = new Set(of.map(({ turn }) => turn.member));
+    if (of.length === 0 || others.length > 0) return { unsigned: true };
+    return who === undefined ? {} : { member: who };
+  }
+
+  #turns(turn: TurnChange, place: number): void {
+    const begun = givenAt(turn.id);
+    this.#changes = [...this.#changes.filter((change) => change.turn.id !== turn.id), { place, turn, begun }].sort((one, other) => one.place - other.place);
+    const items = this.state.items.map((item) => {
+      // What was there before the turn is none of its.
+      if (madeAt(item) < begun || !("card" in item || isWord(item))) return item;
+      const { member, unsigned, ...is } = item;
+      const of = this.#whose(item);
+      // What was signed rightly is the thing it was, and is not drawn anew.
+      return of.unsigned !== unsigned || of.member !== member ? ({ ...is, ...of } as Item) : item;
+    });
+    this.#set({ turn: this.#changes.at(-1)?.turn ?? turn, items });
+  }
+
+  /** Nothing is held of it any more: it is read from its start. */
+  #clear(change: { trouble?: undefined } = {}): void {
+    this.#changes = [];
+    this.#set({ items: [], turn: undefined, ...change });
   }
 
   /** What is heard again stands where it stood, as it is now. */
@@ -252,7 +252,7 @@ export class Thread {
   #set(change: { [Key in keyof State]?: State[Key] | undefined }): void {
     if (this.#ended) return;
     const next = { ...this.state, ...change };
-    for (const name of ["thread", "turn", "trouble", "elsewhere"] as const) if (next[name] === undefined) delete next[name];
+    for (const name of ["thread", "turn", "trouble"] as const) if (next[name] === undefined) delete next[name];
     this.state = next as State;
     this.#changed(this.state);
   }

@@ -605,13 +605,19 @@ test("a change is signed on the account's pages, settled, and made again to the 
 
 test("a card nobody was watching still waits, and is answered as an open one", async () => {
   const { layer, dialog, button, home, states, wait } = layered();
-  layer.take({ ...line, state: "left" });
+  layer.take(line);
+  assert.equal(dialog.textContent.includes("Asked at"), false);
+  // It says when it was asked: its person was not there.
+  const asked_at = Date.UTC(2026, 11, 30, 8);
+  layer.take({ ...line, revision: 2, state: "left", asked_at });
+  assert.deepEqual(dialog.querySelectorAll("dl")[0]?.elements.slice(-2).map((made) => made.textContent), ["Asked at", new Date(asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })]);
+  assert.equal(readCard({ ...line, asked_at: "noon" }), undefined);
   assert.equal(dialog.open, true);
   assert.deepEqual(states.at(-1), [true, 1]);
   wait(GUARD_MS);
   button("Allow once").click();
   const call = home.sent.at(-1) as Json;
-  assert.deepEqual(call.args, { card: line.card, revision: 1, verdict: "allow_once" });
+  assert.deepEqual(call.args, { card: line.card, revision: 2, verdict: "allow_once" });
   home.say({ t: "ret", id: call.id, ok: {} });
   await settle();
   assert.equal(dialog.open, false);
