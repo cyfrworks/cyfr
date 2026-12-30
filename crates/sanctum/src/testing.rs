@@ -90,8 +90,8 @@ pub use threads::{
 
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
-    enters_anew, gives_more, holds_back, lets, lets_in, makes, may_do, places, renews, revokes,
-    stood,
+    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renews,
+    revokes, stood,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
@@ -798,6 +798,7 @@ fn attachable(
     };
     Attachable {
         generation: core.store.generation(),
+        bound: Digest::of(b"as it stands"),
         binding: Binding {
             home: core.store.home(),
             athanor,
@@ -982,7 +983,10 @@ pub fn lines(script: impl IntoIterator<Item = LineAnswer>) -> AllowGate {
 pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: bool) {
     let core = sanctum.core.clone();
     let settled = sanctum.core.store.write(Lane::Normal, move |tx| {
-        let said = crate::CardSettled { card, allowed };
+        let said = crate::CardSettled {
+            card,
+            asks_again: allowed,
+        };
         let record = arca::OutboxRecord {
             kind: crate::CARD_SETTLED,
             source_id: card.to_string(),
@@ -1767,6 +1771,7 @@ pub mod custody {
             line: Digest::of(held.binding.entry.to_string().as_bytes()),
             credential: Some(Box::new(Attachable {
                 generation,
+                bound: Digest::of(b"as it stands"),
                 binding: (*held.binding).clone(),
                 envelope: held.envelope.clone(),
             })),
@@ -1800,6 +1805,7 @@ pub mod custody {
     ) -> Allowed {
         let shown = Attachable {
             generation,
+            bound: Digest::of(b"as it stands"),
             binding: (*held.binding).clone(),
             envelope: held.envelope.clone(),
         };

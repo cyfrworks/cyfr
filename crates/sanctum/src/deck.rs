@@ -39,6 +39,7 @@ use crate::flow;
 use crate::gate::{Admission, Basis, Execution, Found};
 use crate::grants;
 use crate::handlers::BINDING;
+use crate::instead::BOUND;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, Verdict};
 use crate::people::{Belief, RETURN_PATH};
@@ -60,9 +61,12 @@ pub const CARD_SETTLED: RecordKind = RecordKind::new("sanctum.card.settled");
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardSettled {
     pub card: CardId,
-    /// Whether its person said yes. One that was denied, was cancelled,
-    /// expired or was withdrawn allows nothing.
-    pub allowed: bool,
+    /// Whether whoever asked asks again, and is decided then: its person said
+    /// yes, or the credential it asked about is no more, and the home says so.
+    /// One that was denied, was cancelled, expired or was withdrawn otherwise
+    /// is answered no.
+    #[serde(rename = "allowed")]
+    pub asks_again: bool,
 }
 
 /// How long a confirmation waits for its signature.
@@ -75,8 +79,6 @@ const USE_MS: u64 = 120_000;
 pub(crate) const MAX_SIGNING_CHARS: usize = 16_384;
 pub(crate) const MAX_FACTS: usize = 32;
 const MAX_LABEL_CHARS: usize = 80;
-/// The most items of a list that a card gives a fact each.
-const MAX_LISTED: usize = 16;
 pub(crate) const MAX_VALUE_CHARS: usize = 512;
 
 pub(crate) const NOT_FOUND: Refusal = Refusal::new(
@@ -473,15 +475,21 @@ pub(crate) fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 /// Keeps a change that ends `row`'s waiting, and owes whoever asked a
 /// reaction to it.
 pub(crate) fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
-    keep(rows, row)?;
     let answered = matches!(row.state, CardState::Settled | CardState::Spent);
+    let is_yes = matches!(
+        row.verdict,
+        Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
+    );
+    ends(rows, row, answered && is_yes)
+}
+
+/// The same, where whoever asked `asks_again` or is answered no
+/// (`CardSettled`).
+fn ends(rows: &RowsMut<'_, '_>, row: &mut CardRow, asks_again: bool) -> Kept<()> {
+    keep(rows, row)?;
     let settled = CardSettled {
         card: row.id,
-        allowed: answered
-            && matches!(
-                row.verdict,
-                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
-            ),
+        asks_again,
     };
     let record = OutboxRecord {
         kind: CARD_SETTLED,
@@ -537,23 +545,33 @@ fn fact(label: &str, value: String) -> system::Fact {
 /// What a confirmation shows: every labelled detail of its preview, in the
 /// order the catalog gives them, and what it is on where none of them says so.
 /// A list that is longer than one fact holds is shown item by item, or as many
-/// to a fact as it holds where they are many. What a
+/// to a fact as it holds where a card would be too long otherwise. What a
 /// secret is bound to comes last: it is there to be signed, and says nothing
 /// to whoever reads the rest.
 pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
-    let (bound, said): (Vec<_>, Vec<_>) =
-        preview.labels.iter().partition(|(name, _)| name == BINDING);
-    let mut facts = details(preview, &said);
-    let resource = preview.resource.iter();
-    let unsaid = resource.filter(|on| facts.iter().all(|fact| fact.value != **on));
-    let on: Vec<_> = unsaid.map(|on| fact("On", on.clone())).collect();
-    facts.extend(on);
-    facts.extend(details(preview, &bound));
-    facts
+    let is_bound = |(name, _): &&(String, String)| [BINDING, BOUND].contains(&name.as_str());
+    let (bound, said): (Vec<_>, Vec<_>) = preview.labels.iter().partition(is_bound);
+    let shown = |are_filled| {
+        let mut facts = details(preview, &said, are_filled);
+        let resource = preview.resource.iter();
+        let unsaid = resource.filter(|on| facts.iter().all(|fact| fact.value != **on));
+        let on: Vec<_> = unsaid.map(|on| fact("On", on.clone())).collect();
+        facts.extend(on);
+        facts.extend(details(preview, &bound, are_filled));
+        facts
+    };
+    let facts = shown(false);
+    if facts.len() <= MAX_FACTS {
+        facts
+    } else {
+        shown(true)
+    }
 }
 
-/// The details of `preview` that `labels` name, each under its label.
-fn details(preview: &Preview, labels: &[&(String, String)]) -> Vec<system::Fact> {
+/// The details of `preview` that `labels` name, each under its label. The items
+/// of a list too long for one fact have one each, or are filled into as few as
+/// hold them.
+fn details(preview: &Preview, labels: &[&(String, String)], are_filled: bool) -> Vec<system::Fact> {
     let mut facts = Vec::new();
     for (name, label) in labels {
         match preview.details.get(name) {
@@ -562,10 +580,10 @@ fn details(preview: &Preview, labels: &[&(String, String)]) -> Vec<system::Fact>
                 let joined = items.join(", ");
                 if joined.chars().count() <= MAX_VALUE_CHARS {
                     facts.push(fact(label, joined));
-                } else if items.len() <= MAX_LISTED {
-                    facts.extend(items.iter().map(|item| fact(label, item.clone())));
-                } else {
+                } else if are_filled {
                     facts.extend(filled(items).map(|line| fact(label, line)));
+                } else {
+                    facts.extend(items.iter().map(|item| fact(label, item.clone())));
                 }
             }
             None => {}
@@ -1108,7 +1126,7 @@ impl Offer {
 /// How a credential stands now: what its person said of it, and which secret
 /// they entered or which account they authorized. An account's tokens are
 /// renewed with nobody there, and it is the same one after that.
-fn bound(entry: &EntryRow) -> Result<Digest, Refusal> {
+pub(crate) fn bound(entry: &EntryRow) -> Result<Digest, Refusal> {
     let stands = (
         entry.kind,
         &entry.destination,
@@ -1733,6 +1751,7 @@ fn attachable(core: &Core, rows: &Rows<'_, '_>, entry: &EntryRow) -> Result<Atta
     let held = held.ok_or(NO_CREDENTIAL)?;
     Ok(Attachable {
         generation: core.store.generation(),
+        bound: bound(entry)?,
         binding: *held.binding,
         envelope: held.envelope,
     })
@@ -2866,12 +2885,12 @@ pub(crate) fn withdraw(
     Ok(())
 }
 
-/// Ends the cards that wait for leave to use `entry`, whoever they ask: it is
-/// no more, and whoever asked is told.
+/// Ends the cards that wait for leave to use `entry`, whoever they ask. It is
+/// no more, and nobody said no: whoever asked asks again, and is told that.
 pub(crate) fn withdraw_of(rows: &RowsMut<'_, '_>, entry: EntryId) -> Result<(), Refusal> {
     for mut row in rows.cards_waiting_for(entry)? {
         row.state = CardState::Withdrawn;
-        close(rows, &mut row)?;
+        ends(rows, &mut row, true)?;
     }
     Ok(())
 }

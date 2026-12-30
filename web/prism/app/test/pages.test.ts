@@ -220,6 +220,24 @@ test("a credential is used first only where CYFR picks one, and the page promise
   }
 });
 
+test("a credential that is only renamed is asked for nothing else, whatever its paths hold, and one path is taken away by itself", async () => {
+  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["a.example"], default: false, disclosable: false, revision: 1, state: "live" };
+  const destination = { hosts: ["a.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/a", "/a,", "/v1,b"] };
+  const { ground: on, kernel } = await ground({
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
+    "vault.update": { updated: { entry: "ent_1", revision: 2 } },
+  });
+  const made = await shown(settings(on, "credentials"));
+  const changes = async (filled: Record<string, string>) => {
+    made.button("Change").click();
+    await settle();
+    await fill(made, "Change OpenAI", filled);
+    return kernel.asked("vault.update").at(-1);
+  };
+  assert.deepEqual(await changes({ Name: "Work" }), { entry: "ent_1", name: "Work" });
+  assert.deepEqual(await changes({ "Paths, of those it may now, one on each line": "/a,\n/v1,b" }), { entry: "ent_1", destination: { ...destination, paths: ["/a,", "/v1,b"] } });
+});
+
 test("what waits for a signature says so, and what is refused says why", async () => {
   const { ground: on, kernel } = await ground({ "pairing.remove": refusal("confirmation_required", "Confirm this change first.", "confirmation_required") });
   const made = await shown(settings(on, "devices"));

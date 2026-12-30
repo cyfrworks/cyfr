@@ -1405,6 +1405,7 @@ fn held(allowed: Allowed) -> Result<(Generation, Held), Refusal> {
         generation,
         binding,
         envelope,
+        bound: _,
     } = *allowed.credential.ok_or(NOTHING_TO_ATTACH)?;
     let binding = Box::new(binding);
     Ok((generation, Held { binding, envelope }))

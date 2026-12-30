@@ -320,6 +320,9 @@ impl Allowed {
 /// A credential as it is handed to the teller, which alone opens it.
 pub(crate) struct Attachable {
     pub(crate) generation: Generation,
+    /// How the credential stood as leave to use it was given (`deck::bound`):
+    /// it is handed over as that and as no other.
+    pub(crate) bound: Digest,
     pub(crate) binding: Binding,
     pub(crate) envelope: Envelope,
 }

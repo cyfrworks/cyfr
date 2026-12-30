@@ -6,7 +6,8 @@
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el } from "./dom.ts";
 import type { Program, ProgramCreateArgs } from "./gen/program.ts";
-import { type Ground, type Listing, type Page, metadata, part, row, several } from "./parts.ts";
+import { type Ground, type Listing, type Page, metadata, part, row } from "./parts.ts";
+import { words } from "../../shared/src/lists.ts";
 
 /** Where each provider is asked, unless its key is one of another address. */
 const PROVIDERS: Record<string, string> = { anthropic: "https://api.anthropic.com", openai: "https://api.openai.com/v1", xai: "https://api.x.ai/v1" };
@@ -54,7 +55,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     command,
     ...(keys.trim() ? { keys: keysOf(keys) as NonNullable<ProgramCreateArgs["keys"]> } : {}),
     folder: kept > 0 ? { kept: { megabytes: kept } } : { scratch: {} },
-    hosts: several(hosts),
+    hosts: words.read(hosts),
     environment: (environment as string)
       .split("\n")
       .filter((line) => line.includes("="))

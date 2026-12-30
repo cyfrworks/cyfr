@@ -277,9 +277,6 @@ export function bytes(count: number): string {
   return `${at === 0 ? count : (count / 1000 ** at).toFixed(1)} ${units[at]}`;
 }
 
-/** The parts of a list a person typed: by commas, spaces or lines. One that was in it before (`held`) is one still, though it has a comma in it. */
-export const several = (typed: string, held: readonly string[] = []): string[] => typed.split(/\s+/).flatMap((part) => [part, part.replace(/,$/, "")].find((whole) => held.includes(whole)) ?? part.split(",")).filter(Boolean);
-
 function control({ kind = "text", value, options = [], like }: Field): { element: HTMLElement; read(): Value; clear(): void } {
   const first = value === undefined ? "" : String(value);
   if (kind === "check") {
