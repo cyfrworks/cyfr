@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
@@ -56,7 +57,7 @@ func TestAServerListsHoldsAnswersAndCloses(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer s.Close()
+	defer s.Close(time.Time{})
 	if _, err := Serve(name, l.inbox, l); err == nil {
 		t.Fatal("a space has one listener")
 	}
@@ -106,7 +107,7 @@ func TestAServerListsHoldsAnswersAndCloses(t *testing.T) {
 	l.refuse = ""
 	last := asked[Result](name, Request{Op: "call", Name: "files"})
 	turn()
-	s.Close()
+	s.Close(time.Time{})
 	if got := <-last; !got.IsError || !strings.Contains(got.Text, "closed the session") {
 		t.Fatalf("a call held at the close is answered an error: %v", got)
 	}

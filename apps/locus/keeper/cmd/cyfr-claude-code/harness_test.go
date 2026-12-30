@@ -7,13 +7,12 @@ package main
 
 import (
 	"bytes"
+	"os/exec"
 	"reflect"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf16"
-
-	"github.com/cyfr/locus/keeper/internal/brainwire"
 )
 
 // A tool's result longer than Claude Code takes from one call is cut to
@@ -65,9 +64,19 @@ func TestTheBridgeIsStartedByTheImagesOwnPaths(t *testing.T) {
 	t.Cleanup(func() { nodePath = was })
 	want := []string{"/usr/local/bin/node", "/opt/cyfr/lib/claude-code/bridge.mjs",
 		"/work/.local/share/cyfr/claude-code/node_modules/@anthropic-ai/claude-agent-sdk/sdk.mjs",
-		"/work/.local/share/cyfr/claude-code/compiled", strconv.FormatInt(brainwire.HarnessEOFWait.Milliseconds(), 10)}
+		"/work/.local/share/cyfr/claude-code/compiled"}
 	if got := bridgeArgv("/work"); !reflect.DeepEqual(got, want) || stubBinary != "/opt/cyfr/bin/cyfr-stub" {
 		t.Fatalf("the bridge is started as %q, its stub %q", got, stubBinary)
+	}
+}
+
+func TestTheBridgeUsesTheDriversDeadlineWhileStopping(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil || exec.Command(node, "-e", "require('node:module').enableCompileCache()").Run() != nil {
+		t.Skip("the bridge's Node runtime is unavailable")
+	}
+	if out, err := exec.Command(node, "--test", "bridge.test.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("the bridge's shutdown tests: %v\n%s", err, out)
 	}
 }
 

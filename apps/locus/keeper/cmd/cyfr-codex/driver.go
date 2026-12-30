@@ -680,20 +680,17 @@ func (d *driver) Ended() error {
 	return brainwire.Fail(status, brainwire.WhyEnded, "the harness ended")
 }
 
-// leaveWait bounds the driver's leaving of its thread before the harness is
-// closed, inside the grace the box gives a closed session.
-const leaveWait = brainwire.LeaveBudget
-
 // Close closes the harness, if one runs: the thread is Codex's to keep in
 // its folder, and the next start resumes it. The driver leaves it in
 // Codex's own way first, then closes the calls it holds and the harness.
 // What ran apart is stopped, with its app-server.
 func (d *driver) Close() {
+	deadline := d.c.BeginClose()
 	if d.aside != nil {
 		close(d.aside.stop)
 	}
 	if d.h != nil && d.session != "" {
-		d.leave()
+		d.leave(deadline)
 	}
 	d.closeTools()
 	if d.h != nil {
@@ -701,7 +698,10 @@ func (d *driver) Close() {
 		d.h = nil
 	}
 	if d.aside != nil {
-		<-d.aside.ended
+		select {
+		case <-d.aside.ended:
+		case <-d.c.CloseDue():
+		}
 		d.aside = nil
 	}
 	d.waiting = nil
@@ -721,10 +721,10 @@ func (d *driver) Close() {
 
 // leave interrupts the native turn under way (`turn/interrupt`), waits for
 // its end, and leaves the thread (`thread/unsubscribe`), all within
-// leaveWait. A harness that does not read holds neither the writes, each
+// the remaining close budget. A harness that does not read holds neither the writes, each
 // away from the loop, nor the bound.
-func (d *driver) leave() {
-	over := time.After(leaveWait)
+func (d *driver) leave(deadline time.Time) {
+	over := time.After(time.Until(deadline))
 	until := func(line []byte, ends func(rpc) bool) bool {
 		go d.h.WriteUnchecked(line)
 		for {
@@ -763,7 +763,7 @@ func (d *driver) leave() {
 // answered.
 func (d *driver) closeTools() {
 	if d.sock != nil {
-		d.sock.Close()
+		d.sock.Close(d.c.CloseDeadline())
 		d.sock = nil
 	}
 	d.tools, d.server, d.calls, d.early = nil, "", nil, nil

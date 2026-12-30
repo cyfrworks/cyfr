@@ -147,14 +147,17 @@ func (s *Server) Holding() bool { return len(s.held) > 0 }
 
 // Close stops accepting, answers every call still held an error and closes
 // the listener: no request reaches a closed session's loop.
-func (s *Server) Close() {
+func (s *Server) Close(by time.Time) {
 	if s.closed {
 		return
 	}
 	s.closed = true
 	close(s.quit)
 	_ = s.l.Close()
-	deadline := time.Now().Add(brainwire.LeaveBudget / 8)
+	deadline := time.Now().Add(answerWrite)
+	if !by.IsZero() && by.Before(deadline) {
+		deadline = by
+	}
 	for _, conn := range s.held {
 		_ = conn.SetWriteDeadline(deadline)
 		_ = WriteAnswer(conn, Result{Text: closedSentence, IsError: true})

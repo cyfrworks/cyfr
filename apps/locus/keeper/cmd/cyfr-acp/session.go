@@ -26,9 +26,9 @@ import (
 // answers. Close stops it, and returns once it has ended its program.
 func (d *driver) apart(work func(stop <-chan struct{}) func() error) error {
 	stop, done := make(chan struct{}), make(chan struct{})
-	d.stopApart = func() {
+	d.stopApart = func() <-chan struct{} {
 		close(stop)
-		<-done
+		return done
 	}
 	go func() {
 		defer close(done)
@@ -75,6 +75,8 @@ func (d *driver) ran(stop <-chan struct{}, words ...string) (int, error) {
 	select {
 	case <-stop:
 		return 0, brainwire.ErrUnanswered
+	case <-d.c.CloseDue():
+		return 0, brainwire.ErrUnanswered
 	default:
 	}
 	p, err := d.c.Spawn(append(append([]string{}, d.harnessCommand...), words...))
@@ -94,6 +96,8 @@ func (d *driver) ran(stop <-chan struct{}, words ...string) (int, error) {
 		case <-deadline:
 			return 0, brainwire.ErrUnanswered
 		case <-stop:
+			return 0, brainwire.ErrUnanswered
+		case <-d.c.CloseDue():
 			return 0, brainwire.ErrUnanswered
 		}
 	}
@@ -117,10 +121,11 @@ type oneOff struct {
 	n int
 	// wait bounds each request's answer, each its own, and stop, where it is
 	// set, closes when it is to answer no more.
-	wait time.Duration
-	stop <-chan struct{}
-	init initialized
-	caps agentCapabilities
+	wait     time.Duration
+	stop     <-chan struct{}
+	closeDue <-chan struct{}
+	init     initialized
+	caps     agentCapabilities
 	// options are the config options of its session, as the program last
 	// answered or told of them.
 	options []configOption
@@ -148,7 +153,7 @@ func (d *driver) greet(stop <-chan struct{}) (*oneOff, error) {
 	if err != nil {
 		return nil, err
 	}
-	o := &oneOff{p: p, wait: d.answerWait, stop: stop}
+	o := &oneOff{p: p, wait: d.answerWait, stop: stop, closeDue: d.c.CloseDue()}
 	answer, err := o.call("initialize", initializeParams())
 	switch {
 	case err != nil:
@@ -176,6 +181,19 @@ func (o *oneOff) close() {
 // own. A question of the program's is cancelled, and the request that asked
 // it is then awaited no longer than cleanupWait.
 func (o *oneOff) call(method string, params any) (rpc, error) {
+	select {
+	case <-o.stop:
+		return rpc{}, brainwire.ErrUnanswered
+	case <-o.closeDue:
+		return rpc{}, brainwire.ErrUnanswered
+	default:
+	}
+	stop := o.stop
+	if method == "session/new" {
+		// Once a disposable session is being made, its id is needed to
+		// remove it. Keep reading through shutdown up to its deadline.
+		stop = nil
+	}
 	due := time.Now().Add(o.wait)
 	over := time.NewTimer(time.Until(due))
 	defer over.Stop()
@@ -224,7 +242,9 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 				return rpc{}, errAsked
 			}
 			return rpc{}, brainwire.ErrUnanswered
-		case <-o.stop:
+		case <-stop:
+			return rpc{}, brainwire.ErrUnanswered
+		case <-o.closeDue:
 			return rpc{}, brainwire.ErrUnanswered
 		}
 	}
@@ -234,9 +254,8 @@ func (o *oneOff) call(method string, params any) (rpc, error) {
 // harness that has taken the request can still remove a disposable session
 // when its caller stops waiting for the answer.
 func (o *oneOff) writeBy(due time.Time, line []byte) error {
-	_, inTime := o.p.Bound(due, o.stop)
-	err := o.p.Write(line)
-	if !inTime() {
+	inTime, err := o.p.WriteBy(due, line)
+	if !inTime {
 		return brainwire.ErrUnanswered
 	}
 	if err != nil {
@@ -323,7 +342,7 @@ func readPage(result json.RawMessage, session string) (here bool, next string, e
 
 // cleanupWait bounds each request to remove a disposable session, and
 // removalWait bounds removal by the program's own command. During driver
-// shutdown those requests have only the protocol work portion of the grace.
+// shutdown those requests share its deadline.
 const (
 	cleanupWait = 3 * time.Second
 	removalWait = 12 * time.Second
@@ -334,30 +353,13 @@ const (
 // gone: by the profile's own removal, once the program that made it has
 // ended, or by its delete and its listing of that folder.
 func (d *driver) discard(o *oneOff, session, cwd string) bool {
-	bound, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	go func(stop <-chan struct{}) {
-		select {
-		case <-bound.Done():
-			return
-		case <-stop:
-		}
-		timer := time.NewTimer(brainwire.LeaveBudget)
-		defer timer.Stop()
-		select {
-		case <-bound.Done():
-		case <-timer.C:
-			cancel()
-		}
-	}(o.stop)
-
 	if d.p.removal != nil {
 		o.close()
-		bound, over := context.WithTimeout(bound, removalWait)
+		bound, over := context.WithTimeout(context.Background(), removalWait)
 		defer over()
 		return byCommand(d, bound.Done(), session, true) == left{}
 	}
-	o.stop, o.wait = bound.Done(), cleanupWait
+	o.stop, o.wait = d.c.CloseDue(), cleanupWait
 	if m, err := o.call("session/delete", map[string]any{"sessionId": session}); err != nil || !deletes(m) {
 		return false
 	}

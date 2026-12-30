@@ -3,7 +3,7 @@
 //
 // The driver's hands on Anthropic's TypeScript Agent SDK: it makes the calls
 // the driver asks for and hands back what they answer, deciding nothing
-// (driver.go does). `node bridge.mjs SDK CACHE CLOSE_MS`, SDK the absolute path
+// (driver.go does). `node bridge.mjs SDK CACHE`, SDK the absolute path
 // of the pinned SDK's module and CACHE a folder beside it, does one job, its
 // first line on standard input, and ends. One JSON object a line, each way:
 //
@@ -37,6 +37,7 @@
 import { execFile } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import { enableCompileCache } from 'node:module';
+import { Socket } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -51,15 +52,37 @@ const sdk = await import(pathToFileURL(process.argv[2]).href);
 // minutes, nor gives it up. TOOL_WAIT_MS is the longest a timer takes.
 process.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS = '0';
 const TOOL_WAIT_MS = 2 ** 31 - 1;
-// The driver gives the interrupt and the query's end one deadline after EOF.
-// Closing the query early can interrupt a sign-in renewal.
-const CLOSE_MS = Number(process.argv[4]);
+const INTERRUPT_MS = 1500;
+const END_MS = 3000;
+// Descriptor 3 carries the driver's deadline, including during an ordinary
+// query stop. Leave time to close the SDK query and exit after waiting.
+const CLOSE_RETURN_MS = 25;
+let driverDeadline = Infinity;
+const shortened = Symbol('shortened');
+const closePipe = new Socket({ fd: 3, readable: true, writable: false });
+const closeNotice = createInterface({ input: closePipe });
+const deadlineNotice = new Promise((resolve) => {
+  closeNotice.once('line', (line) => {
+    driverDeadline = performance.now() + Number(line) - Date.now() - CLOSE_RETURN_MS;
+    resolve(shortened);
+    closeNotice.close();
+    closePipe.destroy();
+  });
+});
+
 async function within(ms, done) {
-  let timer;
-  try {
-    await Promise.race([done, new Promise((resolve) => { timer = setTimeout(resolve, ms); })]);
-  } finally {
-    clearTimeout(timer);
+  const until = performance.now() + ms;
+  for (;;) {
+    const left = Math.min(until, driverDeadline) - performance.now();
+    if (left <= 0) return;
+    let timer;
+    try {
+      const elapsed = new Promise((resolve) => { timer = setTimeout(resolve, left); });
+      const wait = driverDeadline === Infinity ? [done, elapsed, deadlineNotice] : [done, elapsed];
+      if (await Promise.race(wait) !== shortened) return;
+    } finally {
+      clearTimeout(timer);
+    }
   }
 }
 
@@ -130,9 +153,9 @@ const PROBE = {
 
 // Ends a query's input and waits for Claude Code to end by itself, which
 // `ended` says it did.
-async function end(query, posts, ended, deadline = performance.now() + CLOSE_MS) {
+async function end(query, posts, ended) {
   posts.end();
-  await within(Math.max(0, deadline - performance.now()), ended);
+  await within(END_MS, ended);
   query.close();
 }
 
@@ -297,15 +320,14 @@ async function start(job, commands) {
     }
   }
   closing = true;
-  const deadline = performance.now() + CLOSE_MS;
   if (busy) {
     interrupt();
     const settled = async () => {
       while (busy) await new Promise((resolve) => setTimeout(resolve, 20));
     };
-    await within(CLOSE_MS / 3, Promise.race([settled(), ended]));
+    await within(INTERRUPT_MS, Promise.race([settled(), ended]));
   }
-  await end(query, posts, ended, deadline);
+  await end(query, posts, ended);
 }
 
 // CYFR's server under the name the driver chose beside the person's own, and,
@@ -343,4 +365,6 @@ try {
   say({ t: 'failed', words: words(error) });
   status = 1;
 }
+closeNotice.close();
+closePipe.destroy();
 process.stdout.write('', () => process.exit(status));

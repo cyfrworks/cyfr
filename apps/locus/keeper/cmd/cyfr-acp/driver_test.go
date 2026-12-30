@@ -1218,7 +1218,7 @@ func TestAStopWaitsForACancelledTurnNoLongerThanItsBound(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
 	t.Setenv(fakeEnv, "1")
-	s := startDriverWith(t, antigravity, home, func(d *driver) { d.leaveWait = 300 * time.Millisecond })
+	s := startDriverWith(t, antigravity, home)
 	startFresh(s, map[string]any{})
 	postText(s, "stp_slow", "trn_1", "slow")
 	s.expect("text")
@@ -1229,8 +1229,9 @@ func TestAStopWaitsForACancelledTurnNoLongerThanItsBound(t *testing.T) {
 	if took := time.Since(began); took >= time.Duration(lb.StopGraceMs)*time.Millisecond {
 		t.Fatalf("the driver took %v to close", took)
 	}
-	if log, _ := os.ReadFile(filepath.Join(home, "fake-acp.log")); !strings.HasSuffix(string(log), "\ncancel\nterm\n") {
-		t.Fatalf("the turn is cancelled before TERM without waiting for session/close: %q", log)
+	if log, _ := os.ReadFile(filepath.Join(home, "fake-acp.log")); !strings.Contains(string(log), "\ncancel\n") ||
+		strings.Contains(string(log), "\nclose\n") {
+		t.Fatalf("the turn is cancelled and no session/close is asked: %q", log)
 	}
 }
 

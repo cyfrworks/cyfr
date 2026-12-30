@@ -225,7 +225,7 @@ func (d *driver) start(members map[string]json.RawMessage, str func(string) stri
 	if packs == nil {
 		packs = []string{}
 	}
-	h, err := d.c.Spawn(bridgeArgv(d.home))
+	h, err := d.c.SpawnWithCloseNotice(bridgeArgv(d.home))
 	if err != nil {
 		return brainwire.Fail(1, brainwire.WhyUnrunnable, "")
 	}
@@ -353,7 +353,7 @@ func (d *driver) ask(work map[string]any, bound time.Duration, done func(*reply,
 		return done(nil, brainwire.ErrNotStarted)
 	}
 	work["claude"] = claude
-	h, err := d.c.Spawn(bridgeArgv(d.home))
+	h, err := d.c.SpawnWithCloseNotice(bridgeArgv(d.home))
 	if err != nil {
 		return done(nil, err)
 	}
@@ -842,7 +842,7 @@ func (d *driver) Called(ask, name string, arguments json.RawMessage) (string, er
 
 func (d *driver) closeSocket() {
 	if d.sock != nil {
-		d.sock.Close()
+		d.sock.Close(d.c.CloseDeadline())
 		d.sock = nil
 	}
 }
@@ -869,13 +869,17 @@ func (d *driver) Ended() error {
 }
 
 func (d *driver) Close() {
+	d.c.BeginClose()
 	close(d.closed)
 	if d.aside != nil {
 		close(d.aside.stop)
 	}
 	d.stop()
 	if d.aside != nil {
-		<-d.aside.ended
+		select {
+		case <-d.aside.ended:
+		case <-d.c.CloseDue():
+		}
 	}
 }
 
