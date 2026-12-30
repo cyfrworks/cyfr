@@ -79,7 +79,10 @@ fn posted() -> Vec<(&'static str, Vec<Pushed>)> {
             "refused-outside-the-service-window-later",
             vec![Pushed::Undelivered(format!("wamid.MADEUP{:023}", 131))],
         ),
-        ("refused-undeliverable", vec![]),
+        (
+            "refused-undeliverable",
+            vec![Pushed::Refused(format!("wamid.MADEUP{:023}", 130))],
+        ),
         ("only-delivery-statuses", vec![]),
         ("ignored-another-field", vec![]),
         ("ignored-changed-number", vec![]),
@@ -221,8 +224,11 @@ fn what_the_bot_says_is_sent_as_it_is_and_what_is_refused_is_told_apart() {
             link,
         };
         let played = played.plays();
-        let sent = played.sends(&bridge(), out).map(|sent| sent.message);
-        let wanted = wanted.map(|id| format!("wamid.MADEUP{id:023}"));
+        let sent = played.sends(&bridge(), out);
+        let wanted = wanted.map(|id| Delivered {
+            messages: vec![format!("wamid.MADEUP{id:023}")],
+            missing: None,
+        });
         assert_eq!(sent, wanted, "{name}");
         played.is_over();
     }
@@ -300,8 +306,91 @@ fn a_failure_is_told_apart_by_its_number() {
         (302, "", Refused),
         (200, "", Malformed),
         (200, r#"{"messages":[]}"#, Malformed),
+        (201, r#"{"messages":[{"id":"w"}]}"#, Malformed),
+        (202, "", Malformed),
+        (204, "", Malformed),
     ] {
         assert_eq!(sent(status, body), Err(why), "{status}");
+    }
+}
+
+/// Whatever Meta says it failed for, it failed: its person is told, or gets it
+/// once they write. What it says of one that went is nothing to do.
+#[test]
+fn a_failure_that_is_told_later_is_told_apart_as_well() {
+    let read = |status: &str| {
+        let body = format!(
+            r#"{{"object":"whatsapp_business_account","entry":[{{"changes":[{{
+                "field":"messages","value":{{"statuses":[{status}]}}}}]}}]}}"#
+        );
+        let body = body.into_bytes();
+        bridge().parse_push(&RawPush { body }).unwrap()
+    };
+    let (undelivered, refused) = (
+        vec![Pushed::Undelivered("w".to_owned())],
+        vec![Pushed::Refused("w".to_owned())],
+    );
+    for (status, wanted) in [
+        (
+            r#"{"id":"w","status":"failed","errors":[{"code":131047}]}"#,
+            &undelivered,
+        ),
+        (
+            r#"{"id":"w","status":"failed","errors":[{"code":131026}]}"#,
+            &refused,
+        ),
+        (
+            r#"{"id":"w","status":"failed","errors":[{"code":131049}]}"#,
+            &refused,
+        ),
+        (r#"{"id":"w","status":"failed","errors":[]}"#, &refused),
+        (r#"{"id":"w","status":"failed"}"#, &refused),
+        (r#"{"id":"w","status":"delivered"}"#, &vec![]),
+        (r#"{"status":"failed"}"#, &vec![]),
+    ] {
+        assert_eq!(&read(status), wanted, "{status}");
+    }
+}
+
+/// Meta says of each part by itself what became of it, so each one's id is
+/// kept.
+#[test]
+fn one_too_long_goes_in_parts_that_are_each_known() {
+    let long = "word ".repeat(1_000);
+    let texts = pieces(&long, wire::MAX_MESSAGE_CHARS, |_| 1);
+    assert_eq!(texts.len(), 2);
+    let sent = |nth: usize, answer: serde_json::Value| {
+        let body = json::write(&wire::message(ROBIN, texts[nth], &[]));
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let url = format!("{API}{VERSION}/100000000000002/messages");
+        [
+            serde_json::json!({ "by": "bridge", "http": {
+                "method": "POST", "url": url,
+                "headers": { "authorization": "Bearer {}", "content-type": "application/json" },
+                "body": body,
+            } }),
+            serde_json::json!({ "by": "platform", "http": answer }),
+        ]
+    };
+    let taken =
+        |id: &str| serde_json::json!({ "status": 200, "body": { "messages": [{ "id": id }] } });
+    let refused = serde_json::json!({ "status": 400, "body": { "error": { "code": 131_026 } } });
+    for (second, messages, missing) in [
+        (taken("w2"), &["w1", "w2"][..], None),
+        (refused, &["w1"], Some(BridgeError::Refused)),
+    ] {
+        let steps = [sent(0, taken("w1")), sent(1, second)].concat();
+        let played = Transcript::of_steps("long", &serde_json::json!(steps)).plays();
+        let out = Outbound {
+            chat: format!("100000000000002:{ROBIN}"),
+            body: long.clone(),
+            buttons: Vec::new(),
+            link: None,
+        };
+        let sent = played.sends(&bridge(), out).unwrap();
+        assert_eq!(sent.messages, messages);
+        assert_eq!(sent.missing, missing);
+        played.is_over();
     }
 }
 

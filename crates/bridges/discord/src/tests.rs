@@ -347,8 +347,11 @@ fn what_the_bot_says_is_sent_as_it_is_and_what_is_refused_is_told_apart() {
             link,
         };
         let played = played.plays();
-        let sent = played.sends(&bridge(), out).map(|sent| sent.message);
-        let wanted = wanted.map(|id| format!("1310000000000000{id}"));
+        let sent = played.sends(&bridge(), out);
+        let wanted = wanted.map(|id| Delivered {
+            messages: vec![format!("1310000000000000{id}")],
+            missing: None,
+        });
         assert_eq!(sent, wanted, "{name}");
         played.is_over();
     }
@@ -423,20 +426,55 @@ fn one_too_long_goes_in_pieces_and_the_last_has_the_buttons() {
         link: None,
     };
     let played = Transcript::of_steps("long", &json!(steps)).plays();
-    assert_eq!(played.sends(&bridge(), out.clone()).unwrap().message, "3");
+    let sent = played.sends(&bridge(), out.clone()).unwrap();
+    assert_eq!((sent.messages.concat(), sent.missing), ("123".into(), None));
     played.is_over();
-    // What stops the second leaves the first where it is.
-    let mut stopped = steps[..4].to_vec();
-    stopped[3]["http"] = json!({ "status": 500, "body_text": "" });
-    let played = Transcript::of_steps("stopped", &json!(stopped)).plays();
-    let sent = played.sends(&bridge(), out.clone());
-    assert_eq!(sent, Err(BridgeError::Uncertain));
+    // What stops the second leaves the first where it is, and says why.
+    for (status, why) in [
+        (500, BridgeError::Unavailable),
+        (400, BridgeError::Refused),
+        (202, BridgeError::Malformed),
+    ] {
+        let mut stopped = steps[..4].to_vec();
+        stopped[3]["http"] = json!({ "status": status, "body_text": "" });
+        let played = Transcript::of_steps("stopped", &json!(stopped)).plays();
+        let sent = played.sends(&bridge(), out.clone()).unwrap();
+        assert_eq!(
+            (sent.messages.concat(), sent.missing),
+            ("1".into(), Some(why))
+        );
+        played.is_over();
+    }
     let nothing = Outbound {
         body: String::new(),
         ..out
     };
     let played = Transcript::of_steps("nothing", &json!([])).plays();
     assert_eq!(played.sends(&bridge(), nothing), Err(BridgeError::Refused));
+}
+
+/// Discord says that it did a thing in one way. What it answers in any other
+/// may have been done, unless it says that it was not.
+#[test]
+fn a_refusal_is_told_apart_from_an_answer_that_says_nothing() {
+    use BridgeError::{Malformed, Refused, Unauthorized, Unavailable};
+    for (status, body, why) in [
+        (200, "", Malformed),
+        (201, r#"{"content":"x"}"#, Malformed),
+        (202, r#"{"id":"1"}"#, Malformed),
+        (204, "", Malformed),
+        (299, "<html>", Malformed),
+        (302, "", Refused),
+        (400, "", Refused),
+        (401, "", Unauthorized),
+        (403, "", Refused),
+        (429, "", Unavailable),
+        (503, "", Unavailable),
+    ] {
+        let body = body.as_bytes().to_vec();
+        let read = wire::sent(&prima::chat::BridgeResponse { status, body });
+        assert_eq!(read, Err(why), "{status}");
+    }
 }
 
 #[test]

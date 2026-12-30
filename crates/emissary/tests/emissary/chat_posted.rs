@@ -4,6 +4,8 @@
 //! A platform that posts what is written: how it finds that an address is a
 //! chat's, what it signs, and what of a delivery is taken.
 
+use std::time::Duration;
+
 use prima::chat::{BridgeError, Platform};
 use prima::teller::{Job, MacScheme};
 use prima::{Ingress, StandingId};
@@ -12,7 +14,7 @@ use sanctum::testing::{bob, stop};
 use serde_json::json;
 
 use crate::chat::{BOT, Chats, NOT_PAIRED, SIGNED, credential, paired_on, sealed};
-use crate::support::{Ask, House, Reply};
+use crate::support::{Ask, House, Reply, WITHIN};
 
 fn refused(class: &str, reason: &str) -> (String, String) {
     (class.to_owned(), reason.to_owned())
@@ -51,6 +53,22 @@ impl Chats {
     /// The platform posts `body` to the address of `channel`.
     async fn posts(&self, channel: StandingId, body: &str) -> Reply {
         self.posts_to(&path(channel), body).await
+    }
+
+    /// What it says became of a message, as often as it is told to say so
+    /// again.
+    async fn reports(&self, channel: StandingId, body: &str) {
+        let says = async {
+            loop {
+                let reply = self.posts(channel, body).await;
+                if !is_later(&reply) {
+                    return reply;
+                }
+                tokio::time::sleep(Duration::from_millis(2)).await;
+            }
+        };
+        let reply = tokio::time::timeout(WITHIN, says).await;
+        assert_eq!(reply.expect("it is taken").status, 200, "{body}");
     }
 
     async fn gets(&self, path: &str) -> Reply {
@@ -279,8 +297,8 @@ async fn nothing_is_taken_at_the_address_of_a_chat_that_ended() {
 }
 
 /// A platform may say only later that it did not deliver what it took, since
-/// its person wrote too long ago. How far the chat was told goes back, and
-/// all from there on is said once they write.
+/// its person wrote too long ago. That is said again once they write, and
+/// nothing beside.
 #[tokio::test]
 async fn what_did_not_reach_its_person_after_all_is_said_again() {
     let mut chats = Chats::posted(|custody| custody).await;
@@ -292,8 +310,9 @@ async fn what_did_not_reach_its_person_after_all_is_said_again() {
         assert_eq!(chats.hears().await.1, said);
     }
     // The greeting was the first that was sent, and these the next three.
-    for lost in ["sent-3", "sent-4", "sent-3"] {
-        assert_eq!(chats.posts(channel, lost).await.status, 200);
+    // What is said of them comes in no order.
+    for lost in ["sent-4", "sent-3", "sent-4"] {
+        chats.reports(channel, lost).await;
     }
     chats.hears_nothing().await;
     assert_eq!(chats.posts(channel, "77 m3 I am back").await.status, 200);
@@ -302,7 +321,7 @@ async fn what_did_not_reach_its_person_after_all_is_said_again() {
     }
     chats.hears_nothing().await;
     // What nobody here sent is nobody's.
-    assert_eq!(chats.posts(channel, "sent-99").await.status, 200);
+    chats.reports(channel, "sent-99").await;
     chats.hears_nothing().await;
 }
 
@@ -319,25 +338,169 @@ async fn a_notice_that_comes_twice_or_late_says_nothing_twice() {
         thread.aqua_says(said);
         assert_eq!(chats.hears().await.1, said);
     }
-    assert_eq!(chats.posts(channel, "sent-2").await.status, 200);
+    chats.reports(channel, "sent-2").await;
     assert_eq!(chats.posts(channel, "77 m3 I am back").await.status, 200);
-    for said in all {
-        assert_eq!(chats.hears().await.1, said);
-    }
-    for (again, message) in [("twice", "sent-2"), ("late", "sent-4"), ("twice", "sent-2")] {
-        assert_eq!(chats.posts(channel, message).await.status, 200, "{again}");
+    // The others reached them, as far as anyone knows.
+    assert_eq!(chats.hears().await.1, "One.");
+    for again in ["sent-2", "sent-2"] {
+        chats.reports(channel, again).await;
         chats.hears_nothing().await;
     }
+    // What is heard of another only now is said as soon as it is: they wrote
+    // since that was sent.
+    chats.reports(channel, "sent-4").await;
+    assert_eq!(chats.hears().await.1, "Three.");
     // Nor does it hold up what comes next, which is known by an id of its
     // own.
     thread.aqua_says("Four.");
     assert_eq!(chats.hears().await.1, "Four.");
-    assert_eq!(chats.posts(channel, "sent-7").await.status, 200);
+    chats.reports(channel, "sent-7").await;
     chats.hears_nothing().await;
     assert_eq!(chats.posts(channel, "77 m4 Yes?").await.status, 200);
-    for said in ["Three.", "Four."] {
+    assert_eq!(chats.hears().await.1, "Four.");
+    chats.hears_nothing().await;
+}
+
+/// The one line a chat is told in the place of what it did not take.
+const NOT_TAKEN: &str =
+    "Your CYFR has something for you that this chat did not take. Open CYFR to read it.";
+
+/// What may have arrived is not said again, whatever is found out of what was
+/// said before it: neither at once nor by the next opening.
+#[tokio::test]
+async fn what_may_have_arrived_is_never_said_again() {
+    for opens_again in [false, true] {
+        let mut chats = Chats::posted(|custody| custody).await;
+        let channel = chats.paired_by_post().await;
+        assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+        let thread = chats.house.thread.clone();
+        thread.aqua_says("One.");
+        assert_eq!(chats.hears().await.1, "One.");
+        chats.refuses([BridgeError::Uncertain]);
+        thread.aqua_says("Two, perhaps.");
+        thread.aqua_says("Three.");
+        assert_eq!(chats.hears().await.1, "Three.");
+
+        chats.reports(channel, "sent-2").await;
+        chats.hears_nothing().await;
+        if opens_again {
+            // Whether it may write there by now is for the platform to say.
+            chats.closes().await;
+            chats.opens_again();
+        } else {
+            assert_eq!(chats.posts(channel, "77 m3 I am back").await.status, 200);
+        }
+        assert_eq!(chats.hears().await.1, "One.");
+        thread.aqua_says("Four.");
+        assert_eq!(chats.hears().await.1, "Four.");
+        chats.hears_nothing().await;
+    }
+}
+
+/// A platform that finds out later that it cannot deliver a message says so
+/// as well as one that refuses it at once, and its person is told the same:
+/// once, however often it is said. The same of a card, which waits as it did.
+#[tokio::test]
+async fn what_is_refused_after_all_is_said_to_be_in_cyfr() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let channel = chats.paired_by_post().await;
+    chats.house.begins_by(BegunBy::Standing(channel));
+    assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+    let thread = chats.house.thread.clone();
+    for said in ["One.", "Two."] {
+        thread.aqua_says(said);
         assert_eq!(chats.hears().await.1, said);
     }
+    chats.reports(channel, "lost sent-2").await;
+    assert_eq!(chats.hears().await.1, NOT_TAKEN);
+    chats.reports(channel, "lost sent-2").await;
+    chats.hears_nothing().await;
+
+    let card = chats.house.asks_leave(&chats.cookie, "out.example").await;
+    assert!(chats.hears().await.1.contains("out.example"));
+    for _ in 0..2 {
+        chats.reports(channel, "lost sent-5").await;
+    }
+    assert_eq!(chats.hears().await.1, NOT_TAKEN);
+    chats.hears_nothing().await;
+    assert!(chats.waits(card).await);
+    // It went on throughout.
+    thread.aqua_says("Three.");
+    assert_eq!(chats.hears().await.1, "Three.");
+}
+
+/// Whoever does not get even the notice gets nothing there. It waits until
+/// they write, however often it is lost, and it is all that waits.
+#[tokio::test]
+async fn a_notice_that_is_lost_waits_for_its_person() {
+    for lost in ["", "lost "] {
+        let mut chats = Chats::posted(|custody| custody).await;
+        let channel = chats.paired_by_post().await;
+        assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+        chats.house.thread.aqua_says("One.");
+        assert_eq!(chats.hears().await.1, "One.");
+        chats.reports(channel, "lost sent-2").await;
+        assert_eq!(chats.hears().await.1, NOT_TAKEN);
+        for (notice, writes) in [("sent-3", "77 m3 Yes?"), ("sent-4", "77 m4 And?")] {
+            let push = format!("{lost}{notice}");
+            chats.reports(channel, &push).await;
+            chats.hears_nothing().await;
+            assert_eq!(chats.posts(channel, writes).await.status, 200);
+            assert_eq!(chats.hears().await.1, NOT_TAKEN);
+        }
+        chats.hears_nothing().await;
+    }
+}
+
+/// An answer that went in parts is known by each of them. It is said again
+/// only where none of it arrived; where one may have, its person is told that
+/// there is more, and once.
+#[tokio::test]
+async fn a_lost_part_of_an_answer_is_not_silent() {
+    for (lost, now, later) in [
+        // Too long ago for both, so none of it is there.
+        (&["sent-2", "sent-3"][..], None, Some("Long.")),
+        // The other may be there.
+        (&["sent-2"], None, Some(NOT_TAKEN)),
+        (&["sent-3"], None, Some(NOT_TAKEN)),
+        (&["lost sent-2"], Some(NOT_TAKEN), None),
+        (&["lost sent-3", "lost sent-2"], Some(NOT_TAKEN), None),
+    ] {
+        let mut chats = Chats::posted(|custody| custody).await;
+        let channel = chats.paired_by_post().await;
+        assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+        chats.takes_in_parts(2, None);
+        chats.house.thread.aqua_says("Long.");
+        assert_eq!(chats.hears().await.1, "Long.");
+        for message in lost {
+            chats.reports(channel, message).await;
+        }
+        if let Some(now) = now {
+            assert_eq!(chats.hears().await.1, now, "{lost:?}");
+        }
+        chats.hears_nothing().await;
+        assert_eq!(chats.posts(channel, "77 m3 I am back").await.status, 200);
+        if let Some(later) = later {
+            assert_eq!(chats.hears().await.1, later, "{lost:?}");
+        }
+        chats.hears_nothing().await;
+    }
+}
+
+/// Which message is on its way is not known until its platform took it. What
+/// is said of one that nobody knows meanwhile is to be said again.
+#[tokio::test]
+async fn what_is_said_of_a_message_on_its_way_comes_again() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let channel = chats.paired_by_post().await;
+    assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+    let fails = chats.holds_the_next();
+    chats.house.thread.aqua_says("One.");
+    assert_eq!(chats.hears().await.1, "One.");
+    assert!(is_later(&chats.posts(channel, "lost sent-9").await));
+    fails.send(BridgeError::Uncertain).unwrap();
+    chats.hears_nothing().await;
+    chats.reports(channel, "lost sent-9").await;
     chats.hears_nothing().await;
 }
 
@@ -360,7 +523,7 @@ async fn a_card_that_did_not_go_out_is_shown_by_the_next_round() {
         chats.house.asks_leave(&chats.cookie, "held.example").await;
         let held = chats.is_sent().await;
         assert!(held.body.contains("held.example"), "{held:?}");
-        assert_eq!(chats.posts(channel, "sent-2").await.status, 200);
+        chats.reports(channel, "sent-2").await;
         // The next round has seen by now which cards wait.
         chats.hears_nothing().await;
         fails.send(why).unwrap();

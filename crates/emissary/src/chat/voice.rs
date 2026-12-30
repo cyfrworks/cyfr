@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use prima::StandingId;
-use prima::chat::{BridgeCx, BridgeError, ChatBridge, Outbound};
+use prima::chat::{BridgeCx, BridgeError, ChatBridge, Delivered, Outbound};
 use prima::task::Token;
 use tokio::sync::Semaphore;
 use tokio::time::{sleep, timeout};
@@ -25,7 +25,7 @@ const REPLIED_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// Said in the place of what a platform will not take: a card it finds
 /// something wrong with, or an answer.
-const NOT_TAKEN: &str =
+pub(super) const NOT_TAKEN: &str =
     "Your CYFR has something for you that this chat did not take. Open CYFR to read it.";
 
 /// What a bot says in the chats of one channel, by that channel's right to
@@ -45,21 +45,32 @@ pub(super) struct Voice {
 
 /// What became of a message.
 pub(super) enum Went {
-    /// The platform took it: its own id of it, and how often the chat's
-    /// person had written by then.
-    Out { message: String, wrote: u64 },
-    /// The platform may have taken it. It is not said again.
+    /// The platform took it, or the first parts of it: its own ids of those,
+    /// and how often the chat's person had written by then.
+    Out {
+        messages: Vec<String>,
+        rest: Rest,
+        wrote: u64,
+    },
+    /// The platform may have taken it.
     Unknown,
+    /// The platform will not take it, however often it is asked.
+    Refused { wrote: u64 },
     /// The platform takes it once the chat's person writes again.
     Later,
     /// The channel has ended: nothing more is said there.
     Over,
 }
 
-/// The platform will not take a message, however often it is asked: how often
-/// the chat's person had written by then.
-struct Refused {
-    wrote: u64,
+/// What became of the parts of a message after those the platform took.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Rest {
+    /// There are none.
+    Out,
+    /// It may have taken more.
+    Unknown,
+    /// It did not take them.
+    Missing,
 }
 
 /// A message of text alone.
@@ -87,6 +98,7 @@ impl Voice {
             home: self.home.clone(),
             rights: self.rights.clone(),
             asides: self.asides.clone(),
+            opener: Arc::default(),
         })
     }
 
@@ -101,9 +113,7 @@ impl Voice {
         let (this, one) = (self.clone(), self.home.opened());
         let work = async move {
             let says = async {
-                while this.may_write().await && matches!(this.delivers(&out).await, Ok(Went::Later))
-                {
-                }
+                while this.may_write().await && matches!(this.delivers(&out).await, Went::Later) {}
             };
             let _ = timeout(REPLIED_WITHIN, says).await;
             drop((aside, one));
@@ -111,35 +121,9 @@ impl Voice {
         self.home.tasks.effect("chat.reply", Box::pin(work));
     }
 
-    /// Tells the chat `out`, however long it is until the platform may take
-    /// it.
-    pub(super) async fn says(&self, out: &Outbound) -> Went {
-        loop {
-            if !self.may_write().await {
-                return Went::Over;
-            }
-            match self.tells(out).await {
-                Went::Later => {}
-                went => return went,
-            }
-        }
-    }
-
-    /// Tells the chat `out`, or that there is something it did not take. A
-    /// platform that takes neither takes nothing there, as one does whose
-    /// person has blocked the bot: `out` is told once they write again.
-    pub(super) async fn tells(&self, out: &Outbound) -> Went {
-        if let Ok(went) = self.delivers(out).await {
-            return went;
-        }
-        let notice = text(out.chat.clone(), NOT_TAKEN);
-        match self.delivers(&notice).await {
-            Ok(went) => went,
-            Err(Refused { wrote }) => {
-                self.windows.shuts(self.channel, wrote);
-                Went::Later
-            }
-        }
+    /// Whether the platform lets the bot write there now, as far as is known.
+    pub(super) fn is_shut(&self) -> bool {
+        self.windows.of(self.channel).is_shut
     }
 
     /// Waits until the platform lets the bot write there. False once the
@@ -153,10 +137,10 @@ impl Voice {
         }
     }
 
-    /// Has the platform take `out`, trying again while it may. What is on its
-    /// way is let go of as soon as the channel's right has ended. A home
-    /// that closes waits for it.
-    async fn delivers(&self, out: &Outbound) -> Result<Went, Refused> {
+    /// Has the platform take `out`, trying again while it took none of it and
+    /// may. What is on its way is let go of as soon as the channel's right has
+    /// ended. A home that closes waits for it.
+    pub(super) async fn delivers(&self, out: &Outbound) -> Went {
         let mut backoff = Backoff::new();
         let right = self.rights.of(self.channel);
         while !self.over.is_cancelled() {
@@ -164,21 +148,32 @@ impl Voice {
             let cx = BridgeCx::new(self.channel, None, self.sender());
             let sent = tokio::select! {
                 biased;
-                () = right.cancelled() => return Ok(Went::Over),
+                () = right.cancelled() => return Went::Over,
                 sent = self.bridge.send(&cx, out.clone()) => sent,
             };
             let wait = match sent {
-                Ok(sent) => {
-                    let message = sent.message;
-                    return Ok(Went::Out { message, wrote });
+                Ok(Delivered { messages, missing }) => {
+                    if missing == Some(BridgeError::CannotWriteNow) {
+                        self.windows.shuts(self.channel, wrote);
+                    }
+                    let rest = match missing {
+                        None => Rest::Out,
+                        Some(BridgeError::Malformed | BridgeError::Uncertain) => Rest::Unknown,
+                        Some(_) => Rest::Missing,
+                    };
+                    return Went::Out {
+                        messages,
+                        rest,
+                        wrote,
+                    };
                 }
-                Err(BridgeError::Refused) => return Err(Refused { wrote }),
+                Err(BridgeError::Refused) => return Went::Refused { wrote },
                 // An answer that does not read says nothing of the message.
-                Err(BridgeError::Malformed | BridgeError::Uncertain) => return Ok(Went::Unknown),
-                Err(BridgeError::Ended) => return Ok(Went::Over),
+                Err(BridgeError::Malformed | BridgeError::Uncertain) => return Went::Unknown,
+                Err(BridgeError::Ended) => return Went::Over,
                 Err(BridgeError::CannotWriteNow) => {
                     self.windows.shuts(self.channel, wrote);
-                    return Ok(Went::Later);
+                    return Went::Later;
                 }
                 Err(why @ (BridgeError::Unauthorized | BridgeError::Unavailable)) => {
                     backoff.after(why)
@@ -186,10 +181,10 @@ impl Voice {
             };
             tokio::select! {
                 () = self.over.cancelled() => {}
-                () = right.cancelled() => return Ok(Went::Over),
+                () = right.cancelled() => return Went::Over,
                 () = sleep(wait) => {}
             }
         }
-        Ok(Went::Over)
+        Went::Over
     }
 }

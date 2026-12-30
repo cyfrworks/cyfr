@@ -54,6 +54,9 @@ struct Side {
     said: mpsc::UnboundedSender<Outbound>,
     /// What it does not take, and why, before it takes anything more.
     refuses: Mutex<VecDeque<BridgeError>>,
+    /// How many parts it takes of each of the next messages, and why not the
+    /// rest. Of any other it takes the whole, in one.
+    parts: Mutex<VecDeque<(usize, Option<BridgeError>)>>,
     /// What it delivers, each with its place in the queue, to whichever
     /// bridge asks: to one, however many do.
     queue: tokio::sync::Mutex<mpsc::UnboundedReceiver<(Inbound, String)>>,
@@ -126,11 +129,12 @@ impl ChatBridge for Platforms {
     }
 
     /// A line for each: a chat, an id and what was written there, or an id
-    /// alone of what did not reach anyone.
+    /// alone of what did not reach anyone. One that is `lost` never will.
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError> {
         let text = std::str::from_utf8(&raw.body).map_err(|_| BridgeError::Malformed)?;
         let read = |line: &str| match line.splitn(3, ' ').collect::<Vec<_>>()[..] {
             [chat, message, body] => Pushed::Said(wrote(chat, message, body)),
+            ["lost", message] => Pushed::Refused(message.to_owned()),
             _ => Pushed::Undelivered(line.to_owned()),
         };
         Ok(text.lines().map(read).collect())
@@ -155,9 +159,11 @@ impl ChatBridge for Platforms {
             if let Some(why) = held {
                 return Err(why.await.unwrap());
             }
-            let sent = self.0.sent.fetch_add(1, Ordering::Relaxed) + 1;
-            let message = format!("sent-{sent}");
-            Ok(Delivered { message })
+            let parts = self.0.parts.lock().unwrap().pop_front();
+            let (parts, missing) = parts.unwrap_or((1, None));
+            let sent = self.0.sent.fetch_add(parts, Ordering::Relaxed);
+            let messages = (1..=parts).map(|part| format!("sent-{}", sent + part));
+            Delivered::of(messages.collect(), missing)
         })
     }
 }
@@ -248,6 +254,7 @@ impl Chats {
             platform,
             said: says,
             refuses: Mutex::default(),
+            parts: Mutex::default(),
             sent: AtomicUsize::new(0),
             queue: tokio::sync::Mutex::new(queue),
             began: Mutex::default(),
@@ -357,6 +364,13 @@ impl Chats {
     /// The platform takes the next messages for these reasons not.
     pub fn refuses(&self, why: impl IntoIterator<Item = BridgeError>) {
         self.platforms.0.refuses.lock().unwrap().extend(why);
+    }
+
+    /// Of the next message it takes so many parts, and the rest for `missing`
+    /// not.
+    pub fn takes_in_parts(&self, parts: usize, missing: Option<BridgeError>) {
+        let mut all = self.platforms.0.parts.lock().unwrap();
+        all.push_back((parts, missing));
     }
 
     /// They take whatever comes again.

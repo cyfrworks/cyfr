@@ -297,6 +297,8 @@ pub(crate) fn sent(response: &BridgeResponse) -> Result<String, BridgeError> {
             let id = sent.and_then(|sent| text(&sent, "id"));
             id.ok_or(BridgeError::Malformed)
         }
+        // It says neither that it did this nor that it did not.
+        202..=299 => Err(BridgeError::Malformed),
         401 => Err(BridgeError::Unauthorized),
         429 | 500.. => Err(BridgeError::Unavailable),
         // It will not do this, however often it is asked: the person wants

@@ -76,9 +76,8 @@ impl ChatBridge for WhatsApp {
         wire::pushed(&raw.body)
     }
 
-    /// Sends `out`, in as many messages as it takes, and answers the last,
-    /// which has its buttons. Once one of them has gone, whatever stops the
-    /// rest is said to have left it uncertain: the whole is not sent again.
+    /// Sends `out`, in as many messages as it takes, of which the last has its
+    /// buttons.
     /// WhatsApp shows a few characters as markup whoever writes them, and
     /// has no way to say otherwise.
     fn send<'a>(
@@ -90,8 +89,7 @@ impl ChatBridge for WhatsApp {
             let (number, whom) = wire::parties(&out.chat).ok_or(BridgeError::Refused)?;
             let template = Template::parse("Bearer {}").map_err(|_| BridgeError::Malformed)?;
             let url = self.base.at(&format!("{VERSION}/{number}/messages"));
-            // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Refused);
+            let mut taken = Vec::new();
             let most = if out.buttons.is_empty() {
                 wire::MAX_MESSAGE_CHARS
             } else {
@@ -115,16 +113,12 @@ impl ChatBridge for WhatsApp {
                     },
                 };
                 let sent = cx.send(request).await;
-                delivered = match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => Ok(Delivered { message }),
-                    // The rest is not said again, or all of it would be.
-                    Err(why) if delivered.is_ok() && why != BridgeError::Refused => {
-                        return Err(BridgeError::Uncertain);
-                    }
-                    Err(why) => return Err(why),
-                };
+                match sent.and_then(|sent| wire::sent(&sent)) {
+                    Ok(message) => taken.push(message),
+                    Err(why) => return Delivered::of(taken, Some(why)),
+                }
             }
-            delivered
+            Delivered::of(taken, None)
         })
     }
 }

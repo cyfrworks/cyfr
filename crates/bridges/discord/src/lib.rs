@@ -240,9 +240,8 @@ impl ChatBridge for Discord {
         Err(BridgeError::Malformed)
     }
 
-    /// Sends `out`, in as many messages as it takes, and answers the last,
-    /// which has its buttons. Once one of them has gone, whatever stops the
-    /// rest is said to have left it uncertain: the whole is not sent again.
+    /// Sends `out`, in as many messages as it takes, of which the last has its
+    /// buttons.
     fn send<'a>(
         &'a self,
         cx: &'a BridgeCx,
@@ -250,25 +249,22 @@ impl ChatBridge for Discord {
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             let path = format!("channels/{}/messages", out.chat);
-            // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Refused);
+            let mut taken = Vec::new();
             let text = wire::escaped(&out.text());
             let texts = pieces(&text, wire::MAX_MESSAGE_CHARS, |_| 1);
             for (nth, text) in texts.iter().enumerate() {
                 let is_last = nth + 1 == texts.len();
                 let buttons = if is_last { &out.buttons[..] } else { &[] };
-                let message = self.request(&path, &wire::message(text, buttons))?;
-                let sent = cx.send(message).await;
-                delivered = match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => Ok(Delivered { message }),
-                    // The rest is not said again, or all of it would be.
-                    Err(why) if delivered.is_ok() && why != BridgeError::Refused => {
-                        return Err(BridgeError::Uncertain);
-                    }
-                    Err(why) => return Err(why),
+                let sent = match self.request(&path, &wire::message(text, buttons)) {
+                    Ok(message) => cx.send(message).await,
+                    Err(why) => Err(why),
                 };
+                match sent.and_then(|sent| wire::sent(&sent)) {
+                    Ok(message) => taken.push(message),
+                    Err(why) => return Delivered::of(taken, Some(why)),
+                }
             }
-            delivered
+            Delivered::of(taken, None)
         })
     }
 }

@@ -311,6 +311,24 @@ impl Allowed {
     pub fn line(&self) -> Digest {
         self.line
     }
+
+    /// Which credential it attaches, if it does. Whoever goes on with what a
+    /// leave began asks for another, and compares the two.
+    pub fn attaches(&self) -> Option<Attaches> {
+        let binding = &self.credential.as_ref()?.binding;
+        Some(Attaches {
+            entry: binding.entry,
+            revision: binding.revision,
+        })
+    }
+}
+
+/// A credential as it was last entered or narrowed: one that was since is
+/// another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Attaches {
+    entry: EntryId,
+    revision: u64,
 }
 
 /// A credential as it is handed to the teller, which alone opens it.

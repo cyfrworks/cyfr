@@ -23,7 +23,7 @@ pub(crate) fn result(response: &BridgeResponse) -> Result<Value, BridgeError> {
         // its own.
         (409 | 429 | 500.., _) => Err(BridgeError::Unavailable),
         // It says neither that it did this nor that it did not.
-        (200, None) => Err(BridgeError::Malformed),
+        (200, None) | (201..=299, _) => Err(BridgeError::Malformed),
         _ => Err(BridgeError::Refused),
     }
 }

@@ -235,12 +235,12 @@ pub trait ChatBridge: Send + Sync {
     fn platform(&self) -> Platform;
     fn transport(&self) -> Transport;                       // Poll | Socket | Webhook
     fn run<'a>(&'a self, cx: &'a BridgeCx, sink: InboundSink) -> BoxFuture<'a, Result<(), BridgeError>>;
-    fn parse_push(&self, raw: &RawPush) -> Result<Vec<Inbound>, BridgeError>;
+    fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError>;
     fn send<'a>(&'a self, cx: &'a BridgeCx, out: Outbound) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
 }
 ```
 
-`Inbound` carries a chat, user, message ID, and body; `Outbound` carries a chat and body. `BridgeCx` wraps an object-safe sender implemented by the gateway. All of these types live in `prima::chat` ([prima.md](prima.md)).
+`Inbound` carries a chat, user, message ID, and body; `Outbound` carries a chat and body. `Delivered` carries the platform's ID of every part it took, and why the rest did not go; `Pushed` is an `Inbound`, or the ID of a message the platform took and then did not deliver. `BridgeCx` wraps an object-safe sender implemented by the gateway. All of these types live in `prima::chat` ([prima.md](prima.md)).
 
 Emissary integrates four first-party chat platform bridges:
 
@@ -251,11 +251,21 @@ Emissary integrates four first-party chat platform bridges:
 | Discord | `bridge-discord` | Gateway, outbound |
 | WhatsApp Business Cloud | `bridge-whatsapp` | Webhook at `/chat/whatsapp/<channel_id>`: requires a public address or the optional stateless relay at `cyfr.run` over the link |
 
-A bridge holds no credentials. It names the vault entry, and `BridgeCx` sends the request as an attach order through Sanctum's `Custody` to Teller, bound to the platform's address. The right to the token is asked for last, once the address was looked up: a token that was revoked meanwhile, or a chat that ended, has nothing go out. Because Discord's Gateway requires its token inside a WebSocket frame, it uses Teller's socket job ([teller.md](teller.md) §4.7). Teller verifies push webhook signatures before the bridge parses the payload.
+A bridge holds no credentials. It names the vault entry, and `BridgeCx` sends the request as an attach order through Sanctum's `Custody` to Teller, bound to the platform's address. The right to the token is asked for last, once the address was looked up, so that no lookup stands between it and the request. Because Discord's Gateway requires its token inside a WebSocket frame, it uses Teller's socket job ([teller.md](teller.md) §4.7). A socket is good for the right it was opened by, the bot's for Discord and the opener's for Slack: the right is asked for again before the token goes in, and whenever a credential or a channel changes, and the socket ends when that right has ended or is another, as after the token was entered again. Teller verifies push webhook signatures before the bridge parses the payload.
 
 - **Pairing.** `channel.pair` (under a fresh confirmation) creates an unpaired standing and a one-use code valid for ten minutes (up to 5 tries). The person sends that code to the bot, and the gateway calls Sanctum's redeem endpoint with the platform, account, external user, chat, message ID, and code (`ChannelPairing`), committing the binding and redeeming message ID atomically so replaying the pairing update never starts an Aqua turn. Unpaired senders receive one fixed, rate-limited reply.
 - **Inbound.** Bridge → `Inbound` → Sanctum resolves the standing's `Caller` → dispatches `/stop` or `message.send` to the channel's followed thread (today's Daily thread by default) via `Gate::dispatch`; `/new`, `/threads`, and `/crew` return a fixed reply directing the person to CYFR (matching the channel permission ceiling in `contracts/authority.json`). The gateway passes the platform's message ID as `idem` so the message's owner deduplicates it; Emissary stores only the transport offset and per-channel cursor.
-- **Outbound.** Acting as the channel's caller, the gateway opens the thread's declared stream and `system.cards`, projects items to `Outbound`, and persists the delivered `seq` in `emissary_bridge_cursors`. A card is marked shown only after delivery succeeds (so an interrupted round retries unsent cards rather than dropping them); WhatsApp 24-hour window refusals (`CannotWriteNow`) and delivery-failure callbacks (`Undelivered`) pause outbound delivery and replay from the last delivered cursor once the person writes again. A message the platform refuses (`Refused`) is not tried again: one fixed notice is said in its place, that there is something to read in CYFR, and the cursor passes it. Where the notice is refused too, as by a person who blocked the bot, the chat takes nothing: delivery pauses and replays once they write again. A message whose outcome is unknown (`Uncertain`, or an answer that does not read) is neither sent again nor said to be missing.
+- **Outbound.** Acting as the channel's caller, the gateway opens the thread's declared stream and `system.cards`, projects items to `Outbound`, and persists the delivered `seq` in `emissary_bridge_cursors`, which only ever goes on. A card is marked shown only after delivery succeeds (so an interrupted round retries unsent cards rather than dropping them). What went out is never sent again, and what became of a message decides what the chat is still owed:
+
+| What the platform said, at once or in a later callback | What follows |
+|---|---|
+| It takes nothing until the person writes again (`CannotWriteNow`, `Undelivered`), and no part of the message arrived | Delivery pauses, and the message is sent once they write |
+| It will not take the message (`Refused`) | One fixed notice in its place, that there is something to read in CYFR |
+| It took a part, and not the rest, or lost a part | The notice, and never the message |
+| It refuses the notice too, as for a person who blocked the bot | Delivery pauses; what is owed is said once they write, the message itself only where no part of it was ever taken |
+| Nothing that reads, or a 2xx its interface does not name (`Uncertain`, `Malformed`) | The outcome is unknown: nothing is sent again or said to be missing |
+
+What is owed of an item the cursor has passed is a row of `emissary_bridge_owed`, so it outlasts a restart. The platform's IDs of the last 32 things a chat was told are kept in memory to match callbacks; a callback about an ID nobody knows while a message is on its way is answered 503, and the platform reports it again.
 - **System cards in chat.** The gateway, bridges, and Emissary impose no ceiling of their own; Sanctum's ceiling is fixed and authoritative. A channel may always Deny or Cancel any card its person could—including secret lines and `FreshConfirmation` cards—exactly as listed in `contracts/authority.json`. For positive verdicts, a channel may grant Allow once only on an eligible `Line` that is neither `secret` nor `once_only`, and only when enabled on that channel's row; it can never approve an `Ask`, never grant Always, and never give a positive verdict on a secret line or a `FreshConfirmation` (those require Prism). Rendering and tests derive from `contracts/authority.json`, never from a duplicate table in Emissary:
 
 | Channel setting | What the bridge renders for a system card |

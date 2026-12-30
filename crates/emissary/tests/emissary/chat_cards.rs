@@ -458,3 +458,96 @@ async fn a_chat_that_takes_nothing_is_told_all_of_it_once_its_person_writes() {
     assert_eq!(chats.hears().await, said("And your bins."));
     chats.hears_nothing().await;
 }
+
+/// The same of a card: it is shown once they write, if it waits still.
+#[tokio::test]
+async fn a_card_waits_for_whoever_takes_nothing() {
+    let mut chats = Chats::new().await;
+    let channel = chats.paired().await;
+    chats.house.begins_by(BegunBy::Standing(channel));
+    chats.refuses([BridgeError::Refused; 2]);
+    let card = chats.house.asks_leave(&chats.cookie, "one.example").await;
+    chats.hears_nothing().await;
+    assert_eq!(chats.writes("77", "I am back").await, Ok(()));
+    assert!(chats.hears().await.1.contains("one.example"));
+    chats.hears_nothing().await;
+    assert!(chats.waits(card).await);
+}
+
+/// The notice is a message like any other: one that is taken later waits with
+/// what it is of, and one that may have gone out is not said again.
+#[tokio::test]
+async fn what_becomes_of_the_notice_is_no_other_than_of_an_answer() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let thread = chats.house.thread.clone();
+    chats.refuses([BridgeError::Refused, BridgeError::CannotWriteNow]);
+    thread.aqua_says("One.");
+    chats.hears_nothing().await;
+    assert_eq!(chats.writes("77", "I am back").await, Ok(()));
+    assert_eq!(chats.hears().await, said("One."));
+
+    chats.refuses([BridgeError::Refused, BridgeError::Uncertain]);
+    thread.aqua_says("Two.");
+    thread.aqua_says("Three.");
+    assert_eq!(chats.hears().await, said("Three."));
+    chats.hears_nothing().await;
+}
+
+/// What went out of an answer is never sent again. Whatever stopped the rest,
+/// the notice is all that is owed from there on, whoever opens the home next.
+#[tokio::test]
+async fn what_went_out_of_an_answer_is_never_sent_again() {
+    use BridgeError::{CannotWriteNow, Refused, Unavailable};
+    for (stopped, opens_again) in [
+        (Refused, false),
+        (Refused, true),
+        (Unavailable, false),
+        (CannotWriteNow, false),
+        (CannotWriteNow, true),
+    ] {
+        let mut chats = Chats::new().await;
+        chats.paired().await;
+        assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+        let thread = chats.house.thread.clone();
+        chats.takes_in_parts(1, Some(stopped));
+        // The notice is tried at once where it may go, and its person has
+        // blocked the bot by then.
+        if stopped != CannotWriteNow {
+            chats.takes_in_parts(0, Some(Refused));
+        }
+        thread.aqua_says("Long.");
+        assert_eq!(chats.hears().await, said("Long."));
+        if stopped != CannotWriteNow {
+            assert_eq!(chats.hears().await, said(NOT_TAKEN), "{stopped:?}");
+        }
+        thread.aqua_says("Next.");
+        chats.hears_nothing().await;
+        if opens_again {
+            chats.closes().await;
+            chats.opens_again();
+        } else {
+            assert_eq!(chats.writes("77", "I am back").await, Ok(()));
+        }
+        assert_eq!(chats.hears().await, said(NOT_TAKEN), "{stopped:?}");
+        assert_eq!(chats.hears().await, said("Next."));
+        chats.hears_nothing().await;
+    }
+}
+
+/// Where it is not known whether the rest went out, nothing is owed.
+#[tokio::test]
+async fn an_answer_whose_rest_is_not_known_is_left_at_that() {
+    for unknown in [BridgeError::Uncertain, BridgeError::Malformed] {
+        let mut chats = Chats::new().await;
+        chats.paired().await;
+        assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+        chats.takes_in_parts(1, Some(unknown));
+        chats.house.thread.aqua_says("Long.");
+        assert_eq!(chats.hears().await, said("Long."));
+        chats.hears_nothing().await;
+        assert_eq!(chats.writes("77", "And?").await, Ok(()));
+        chats.hears_nothing().await;
+    }
+}

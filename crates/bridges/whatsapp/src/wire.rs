@@ -92,20 +92,21 @@ fn said_to(number: &str, message: &Value) -> Option<Inbound> {
     })
 }
 
-/// A message Meta had taken and did not deliver, where it will once the
-/// person writes again. Any other it did not is as good as one it refused.
+/// A message Meta had taken and did not deliver. It will once the person
+/// writes again, where that is why, and never for any other reason.
 fn undelivered(status: &Value) -> Option<Pushed> {
     (status.get("status")?.as_text()? == "failed").then_some(())?;
     let too_long_ago = |why: &Value| {
         let code = why.get("code").and_then(Value::as_integer);
         code == Some(WROTE_TOO_LONG_AGO)
     };
-    let errors = status.get("errors")?.as_list()?;
+    let errors = status.get("errors").and_then(Value::as_list);
     let id = status.get("id")?.as_text()?.to_owned();
-    errors
-        .iter()
-        .any(too_long_ago)
-        .then_some(Pushed::Undelivered(id))
+    Some(if errors.unwrap_or_default().iter().any(too_long_ago) {
+        Pushed::Undelivered(id)
+    } else {
+        Pushed::Refused(id)
+    })
 }
 
 fn button(button: &Button) -> Value {
@@ -154,6 +155,10 @@ pub(crate) fn sent(response: &BridgeResponse) -> Result<String, BridgeError> {
         let sent = member("messages").and_then(Value::as_list);
         let id = sent.and_then(|sent| sent.first()?.get("id")?.as_text());
         return id.map(str::to_owned).ok_or(BridgeError::Malformed);
+    }
+    // It says neither that it did this nor that it did not.
+    if (201..=299).contains(&response.status) {
+        return Err(BridgeError::Malformed);
     }
     // Meta says to go by the number, and not by the status.
     let code = member("error").and_then(|it| it.get("code")?.as_integer());

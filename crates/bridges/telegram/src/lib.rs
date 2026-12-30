@@ -126,9 +126,8 @@ impl ChatBridge for Telegram {
         Err(BridgeError::Malformed)
     }
 
-    /// Sends `out`, in as many messages as it takes, and answers the last,
-    /// which has its buttons. Once one of them has gone, whatever stops the
-    /// rest is said to have left it uncertain: the whole is not sent again.
+    /// Sends `out`, in as many messages as it takes, of which the last has its
+    /// buttons.
     /// No text is said to be marked up, so all of it is shown as it is.
     fn send<'a>(
         &'a self,
@@ -136,14 +135,13 @@ impl ChatBridge for Telegram {
         out: Outbound,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
-            // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Refused);
+            let (chat, mut taken) = (wire::chat(&out.chat)?, Vec::new());
             let text = out.text();
             let texts = pieces(&text, wire::MAX_MESSAGE_UNITS, char::len_utf16);
             for (nth, text) in texts.iter().enumerate() {
                 let is_last = nth + 1 == texts.len();
                 let message = object([
-                    ("chat_id", wire::chat(&out.chat)?),
+                    ("chat_id", chat.clone()),
                     ("text", (*text).into()),
                     // Or Telegram itself opens every address in it, a card's
                     // link to its person's own home among them.
@@ -155,16 +153,12 @@ impl ChatBridge for Telegram {
                 let buttons = wire::keyboard(&out.buttons).filter(|_| is_last);
                 let message = wire::with(message, "reply_markup", buttons);
                 let sent = self.call(cx, "sendMessage", &message).await;
-                delivered = match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => Ok(Delivered { message }),
-                    // The rest is not said again, or all of it would be.
-                    Err(why) if delivered.is_ok() && why != BridgeError::Refused => {
-                        return Err(BridgeError::Uncertain);
-                    }
-                    Err(why) => return Err(why),
-                };
+                match sent.and_then(|sent| wire::sent(&sent)) {
+                    Ok(message) => taken.push(message),
+                    Err(why) => return Delivered::of(taken, Some(why)),
+                }
             }
-            delivered
+            Delivered::of(taken, None)
         })
     }
 }

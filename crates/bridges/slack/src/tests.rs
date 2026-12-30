@@ -272,8 +272,11 @@ fn what_is_not_taken_is_not_told_to_be_heard_and_comes_again() {
 #[test]
 fn what_the_bot_says_is_sent_as_it_is_and_what_is_refused_is_told_apart() {
     for (name, out, wanted) in outgoing() {
-        let sent = sends(name, out).map(|sent| sent.message);
-        assert_eq!(sent, wanted.map(str::to_owned), "{name}");
+        let wanted = wanted.map(|id| Delivered {
+            messages: vec![id.to_owned()],
+            missing: None,
+        });
+        assert_eq!(sends(name, out), wanted, "{name}");
     }
     // A token Slack does not know opens no socket.
     let played = transcript("refused-bad-token").plays();
@@ -385,8 +388,22 @@ fn one_too_long_goes_in_pieces_and_the_last_has_the_buttons() {
         chat: "D1".to_owned(),
         ..text(&long)
     };
-    let last = played.sends(&bridge(), out.clone()).unwrap();
-    assert_eq!(last.message, (texts.len() - 1).to_string());
+    let sent = played.sends(&bridge(), out.clone()).unwrap();
+    let all: Vec<_> = (0..texts.len()).map(|nth| nth.to_string()).collect();
+    assert_eq!((sent.messages, sent.missing), (all, None));
+    played.is_over();
+    // What stops the second leaves the first where it is, and says why.
+    let mut stopped = steps(&bodies[..2]);
+    stopped[3]["http"] = serde_json::json!({
+        "status": 200, "body": { "ok": false, "error": "is_archived" },
+    });
+    let played = Transcript::of_steps("stopped", &stopped).plays();
+    let sent = played.sends(&bridge(), out.clone()).unwrap();
+    let refused = Some(BridgeError::Refused);
+    assert_eq!(
+        (sent.messages, sent.missing),
+        (vec!["0".to_owned()], refused)
+    );
     played.is_over();
 
     let card = Outbound {
@@ -426,6 +443,9 @@ fn a_refusal_is_told_apart_from_an_answer_that_says_nothing() {
         (200, "", Malformed),
         (200, "<html>", Malformed),
         (200, r#"{"ts":"1"}"#, Malformed),
+        (201, r#"{"ok":true,"ts":"1"}"#, Malformed),
+        (202, "", Malformed),
+        (204, "", Malformed),
     ] {
         assert_eq!(read(status, body), Err(why), "{status} {body}");
     }
