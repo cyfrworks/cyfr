@@ -78,7 +78,7 @@ pub(crate) fn free(
     name: &str,
 ) -> Result<(), Refusal> {
     let holds = |row: &EntryRow| match row.state {
-        EntryState::Live | EntryState::Suspended => row.id != entry && row.name == name,
+        EntryState::Live | EntryState::Suspended => row.id != entry && row.is_called(name),
         EntryState::Revoked | EntryState::Authorizing => false,
     };
     let taken = rows.entries(athanor)?.iter().any(holds);
@@ -97,7 +97,7 @@ pub(crate) fn make_room(
 ) -> Result<(), Refusal> {
     let over = |row: &EntryRow| {
         let late = row.grant.as_ref().is_none_or(|it| now >= it.expires_at);
-        row.state == EntryState::Authorizing && row.id != entry && (row.name == name || late)
+        row.state == EntryState::Authorizing && row.id != entry && (row.is_called(name) || late)
     };
     let all = rows.entries(athanor)?.into_iter();
     all.filter(over)
