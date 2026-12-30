@@ -72,8 +72,8 @@ struct Side {
     base: Option<&'static str>,
     /// Whether each asking for more is such a request too.
     asks: bool,
-    /// What the next message waits for instead of an answer: why it is not
-    /// taken.
+    /// What the next message waits for before it is answered: why it is not
+    /// taken. It is, where that is never said.
     holds: Mutex<Option<oneshot::Receiver<BridgeError>>>,
 }
 
@@ -167,8 +167,10 @@ impl ChatBridge for Platforms {
             self.0.had.store(taken, Ordering::Relaxed);
             self.0.said.send(out).unwrap();
             let held = self.0.holds.lock().unwrap().take();
-            if let Some(why) = held {
-                return Err(why.await.unwrap());
+            if let Some(why) = held
+                && let Ok(why) = why.await
+            {
+                return Err(why);
             }
             let parts = self.0.parts.lock().unwrap().pop_front();
             let (parts, missing) = parts.unwrap_or((1, None));
@@ -391,8 +393,8 @@ impl Chats {
     }
 
     /// The next message is on its way until what this answers says why the
-    /// platform does not take it. That is closed once the home has let go of
-    /// the message.
+    /// platform does not take it, or is dropped, and it does. That is closed
+    /// once the home has let go of the message.
     pub fn holds_the_next(&self) -> oneshot::Sender<BridgeError> {
         let (fails, why) = oneshot::channel();
         *self.platforms.0.holds.lock().unwrap() = Some(why);

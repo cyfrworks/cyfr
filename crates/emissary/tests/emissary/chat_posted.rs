@@ -556,6 +556,92 @@ async fn a_pause_forgets_nothing_a_chat_is_owed() {
     chats.hears_nothing().await;
 }
 
+/// A chat that was given back and is written nothing in for its Aqua is told
+/// all the same what became of an answer.
+#[tokio::test]
+async fn a_loss_is_told_in_a_chat_that_follows_no_thread() {
+    let mut chats = Chats::posted(|custody| custody).await;
+    let channel = chats.paired_by_post().await;
+    assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+    let thread = chats.house.thread.clone();
+    for said in ["One.", "Two."] {
+        thread.aqua_says(said);
+        assert_eq!(chats.hears().await.1, said);
+    }
+    chats.hears_nothing().await;
+    for paused in [true, false] {
+        let args = json!({ "channel": channel, "paused": paused });
+        let updated = chats.house.calls(&chats.cookie, "channel.update", &args);
+        assert_eq!(updated.await.status, 200);
+        chats.hears_nothing().await;
+    }
+    // Nothing else of the thread is said again with it.
+    chats.reports(channel, "lost sent-2").await;
+    assert_eq!(chats.hears().await.1, NOT_TAKEN);
+    chats.reports(channel, "sent-3").await;
+    assert_eq!(chats.hears().await.1, "Two.");
+    chats.hears_nothing().await;
+}
+
+/// Somebody may write before they send their code, and is answered. What the
+/// platform says became of that answer holds up no code, before it or with it.
+#[tokio::test]
+async fn a_report_of_what_arrived_holds_up_no_code() {
+    for at_once in [true, false] {
+        let mut chats = Chats::posted(|custody| custody).await;
+        let (channel, code) = chats.pairs().await;
+        assert_eq!(chats.posts(channel, "77 m1 Hello?").await.status, 200);
+        assert_eq!(chats.hears().await.1, NOT_PAIRED);
+        let code = format!("77 m2 {code}");
+        let posts = if at_once {
+            vec![format!("there sent-1\n{code}")]
+        } else {
+            vec!["there sent-1".to_owned(), code]
+        };
+        for post in posts {
+            assert_eq!(chats.posts(channel, &post).await.status, 200, "{post}");
+        }
+        assert_eq!(chats.hears().await.1, paired_on("WhatsApp"));
+    }
+}
+
+/// The first part of a card may be known to be lost, or to be there, before
+/// the rest of it has gone or while that is on its way. A lost one is spoken
+/// of once the rest went, and one that is there is never sent again.
+#[tokio::test]
+async fn what_is_known_of_the_first_part_outlasts_the_rest() {
+    for (first, on_its_way) in [("there", false), ("lost", true), ("", true)] {
+        let mut chats = Chats::posted(|custody| custody).await;
+        let channel = chats.paired_by_post().await;
+        chats.house.begins_by(BegunBy::Standing(channel));
+        assert_eq!(chats.posts(channel, "77 m2 Hi").await.status, 200);
+        chats.takes_in_parts(1, Some(BridgeError::CannotWriteNow));
+        chats.house.asks_leave(&chats.cookie, "out.example").await;
+        let card = chats.is_sent().await;
+        chats.hears_nothing().await;
+        let report = format!("{first} sent-2").trim_start().to_owned();
+        let held = on_its_way.then(|| chats.holds_the_next());
+        if !on_its_way {
+            chats.reports(channel, &report).await;
+        }
+        assert_eq!(chats.posts(channel, "77 m3 Back").await.status, 200);
+        assert_eq!((chats.is_sent().await, chats.had()), (card, 1), "{first}");
+        if let Some(held) = held {
+            chats.reports(channel, &report).await;
+            drop(held);
+        } else {
+            // The rest is lost, and the first is there.
+            chats.hears_nothing().await;
+            chats.reports(channel, "sent-3").await;
+            chats.hears_nothing().await;
+            assert_eq!(chats.posts(channel, "77 m4 Again").await.status, 200);
+        }
+        assert_eq!(chats.hears().await.1, NOT_TAKEN, "{first}");
+        chats.reports(channel, &report).await;
+        chats.hears_nothing().await;
+    }
+}
+
 /// The parts of an answer are known to the next opening each by itself.
 #[tokio::test]
 async fn the_parts_of_an_answer_outlast_the_home() {

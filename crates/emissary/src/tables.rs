@@ -43,6 +43,8 @@ arca::statements! { EmissaryTables;
 
     OWED = query "SELECT o.said, o.seq, o.owed, o.taken, o.text FROM emissary_bridge_owed o
         WHERE o.channel = :channel ORDER BY o.said, o.seq";
+    OWED_OF = query "SELECT o.said, o.seq, o.owed, o.taken, o.text FROM emissary_bridge_owed o
+        WHERE o.channel = :channel AND o.said = :said AND o.seq = :seq";
     OWES_FIRST = insert emissary_bridge_owed (channel, said, seq, owed, taken, text);
     OWES_NO_MORE = delete emissary_bridge_owed
         where "channel = :channel AND said = :said AND seq = :seq";
@@ -354,13 +356,15 @@ fn owes(
 
 /// Keeps that the chat of `channel` was told of `said`, but for what it is
 /// still `owed` of it, and what it was `sent`. How far it was told of a thread
-/// only ever goes on, and only in the one it goes on in.
+/// only ever goes on, and only in the one it goes on in. A part that went out
+/// before the rest may be known by then to have arrived, or to be lost: what
+/// is owed of that is not taken back by the rest of it.
 pub(crate) async fn tells(
     store: &Store,
     channel: StandingId,
     said: What,
-    owed: Option<Owed>,
-    sent: Option<Sent>,
+    mut owed: Option<Owed>,
+    mut sent: Option<Sent>,
 ) -> Result<(), StoreError> {
     let tells = store.write(Lane::Normal, move |tx| {
         let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
@@ -373,9 +377,19 @@ pub(crate) async fn tells(
             ];
             rows.run(TELLS, item)?;
         }
+        let of = place(&channel, &name, seq);
+        if let Some(sent) = sent.as_mut().filter(|sent| sent.goes_on) {
+            let known: Vec<Message> = rows.many(SENT_OF, of)?;
+            match rows.one(OWED_OF, of)? {
+                // One that arrived has no row any more.
+                Some(Owes(_, Some(Owed::Rest { taken, .. }))) => {
+                    sent.is_whole &= known.len() == taken;
+                }
+                _ => (owed, sent.is_whole) = (Some(Owed::Notice), false),
+            }
+        }
         owes(&rows, &channel, said, owed)?;
 
-        let of = place(&channel, &name, seq);
         // Whatever becomes of what went out of it before, there is no more to
         // do about that, unless this is the rest of it.
         if !sent.as_ref().is_some_and(|sent| sent.goes_on) {

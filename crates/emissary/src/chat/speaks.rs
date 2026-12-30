@@ -204,6 +204,16 @@ impl Round {
                 let tells = self.clone().tells_thread(told, owes, ended);
                 tasks.effect("chat.thread", Box::pin(tells));
             }
+            // One that nothing was written in since it was given back follows
+            // no thread, and is owed what it was.
+            if told == Ok(None) && std::mem::take(&mut owes) {
+                let this = self.clone();
+                let tells = async move {
+                    let _one = this.voice.home.opened();
+                    this.tells_owed(&this.voice).await;
+                };
+                tasks.effect("chat.owed", Box::pin(tells));
+            }
             let unread = told.is_err();
             tokio::select! {
                 () = self.voice.over.cancelled() => return,

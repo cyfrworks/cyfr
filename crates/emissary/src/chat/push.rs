@@ -191,6 +191,10 @@ impl Gateway {
             };
             let channels = sanctum.channels();
             let takes = channels.takes_more_than_a_code(&posted).await;
+            if became == Became::Arrived && takes.is_err() {
+                // There is nothing to do about it, and it holds up no code.
+                continue;
+            }
             takes.map_err(|why| refused(&why))?;
             self.became(&bot, &message, became).await?;
         }
