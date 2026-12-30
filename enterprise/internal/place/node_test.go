@@ -269,6 +269,12 @@ func (n *node) has(homes ...string) {
 	}
 }
 
+// wasOpen has the home be closed that was open at the node, as every home is that came to it.
+func (n *node) wasOpen(home string) {
+	n.Helper()
+	must(n.T, errors.Join(n.rows.Opened(home, "an-opening"), n.rows.Move(home, store.Closed)))
+}
+
 // knows is the credential that the node's Locus knows the home by, or nothing.
 func (n *node) knows(home string) string {
 	n.Helper()
@@ -318,6 +324,7 @@ func (n *node) opened(home string) asking {
 	must(n.T, os.MkdirAll(at, 0o711))
 	o, err := n.begin(home, at)
 	must(n.T, err)
+	n.wasOpen(home)
 	return asking{n, o}
 }
 

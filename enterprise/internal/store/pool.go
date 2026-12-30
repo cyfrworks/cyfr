@@ -20,23 +20,53 @@ type Credential struct {
 	// the one it is has signed (word), or by the node's own operator (Rebind): what a home
 	// keeps there is known by its id, and is whoever's has a credential of it.
 	Node, By string
-	// Epoch counts what the one says to the other of it. It only rises, also once
-	// the home is known there no more: what is said by one that is not greater is
-	// old, and is not heeded.
+	// Term counts how often the home came to be known at the node by another's word than
+	// before, or by its operator's. The node that has the Locus alone counts it. So what a
+	// node said while its word counted there is not taken for what it, or the next one, says
+	// now, by whatever number.
+	Term int64
+	// Epoch counts what the one says to the other of it within the term, from the start in
+	// each. It only rises, also once the home is known there no more: what is said by one that
+	// is not greater is old, and is not heeded.
 	Epoch int64
 	// Live is whether the home may be known there.
 	Live bool
-	// Opening is the last opening of the home that the node has heard of from By, which it
-	// has for itself: 0 on the node that has the home.
+	// Opening is the last opening of the home that By has said is its own, as the node that has
+	// the Locus heard: 0 where it has said none, and on the node that has the home.
 	Opening int64
+	// Silent is whether the home is known by By's word since something else than that word said
+	// so, as the node's operator, and By has yet to say of which opening it is. No handover that
+	// it signed counts until then: which are from before is not known.
+	Silent bool
 }
 
-// Behind is of what is said of a home's credential by an epoch that is no later
-// than the last that was heeded.
-type Behind struct{ Epoch int64 }
+// MostEpoch is later than any term or epoch by which anything is said of a home's credential,
+// by any node, so that each can be counted on and has room in the text that says it.
+const MostEpoch = 1 << 52
+
+// next is what the next thing is said by, where the node said last what it has heard: nil where
+// it said nothing. Where it counts in another term by now, that is the one. If there is no later
+// epoch it is the first: then the node says again how far it counts.
+func (c Credential) next(heard *Behind) (term, epoch int64) {
+	term, epoch = c.Term, c.Epoch
+	switch {
+	case heard != nil && heard.Term != term:
+		term, epoch = heard.Term, heard.Epoch
+	case heard != nil:
+		epoch = max(epoch, heard.Epoch)
+	}
+	if epoch >= MostEpoch-1 {
+		return term, 1
+	}
+	return term, epoch + 1
+}
+
+// Behind is of what is said of a home's credential in another term than the node is in, or by
+// an epoch that is no later than the last that was heeded in it. It is what that node is at.
+type Behind struct{ Term, Epoch int64 }
 
 func (b *Behind) Error() string {
-	return fmt.Sprintf("it is of epoch %d at the latest by now", b.Epoch)
+	return fmt.Sprintf("it is of epoch %d of term %d at the latest by now", b.Epoch, b.Term)
 }
 
 // ErrUnknown is of a home that was never known here by another node's word.
@@ -51,7 +81,7 @@ var ErrRemoved = errors.New("the home is not this node's")
 
 // Credentials are all there are, those too that are live no more.
 func (s *Store) Credentials() ([]Credential, error) {
-	rows, err := s.db.Query("SELECT home_id, node_id, by_node, epoch, live, opening FROM credentials ORDER BY home_id, node_id")
+	rows, err := s.db.Query("SELECT home_id, node_id, by_node, term, epoch, live, opening, silent FROM credentials ORDER BY home_id, node_id")
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +89,7 @@ func (s *Store) Credentials() ([]Credential, error) {
 	var all []Credential
 	for rows.Next() {
 		var c Credential
-		if err := rows.Scan(&c.Home, &c.Node, &c.By, &c.Epoch, &c.Live, &c.Opening); err != nil {
+		if err := rows.Scan(&c.Home, &c.Node, &c.By, &c.Term, &c.Epoch, &c.Live, &c.Opening, &c.Silent); err != nil {
 			return nil, err
 		}
 		all = append(all, c)
@@ -67,17 +97,21 @@ func (s *Store) Credentials() ([]Credential, error) {
 	return all, rows.Err()
 }
 
-const written = `INSERT INTO credentials (home_id, node_id, by_node, epoch, live, opening) VALUES (?, ?, ?, ?, ?, ?)
-	ON CONFLICT (home_id, node_id) DO UPDATE SET by_node = excluded.by_node, epoch = excluded.epoch, live = excluded.live, opening = excluded.opening`
+// writes has c be what is written down.
+func (c Credential) writes(tx *sql.Tx) error {
+	_, err := tx.Exec("INSERT OR REPLACE INTO credentials (home_id, node_id, by_node, term, epoch, live, opening, silent) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+		c.Home, c.Node, c.By, c.Term, c.Epoch, c.Live, c.Opening, c.Silent)
+	return err
+}
 
-// Draw is the epoch by which the node by, which is this one and has the home, says
+// Draw is the term and the epoch by which the node by, which is this one and has the home, says
 // the next thing of the home's credential at the node: later than every one before
-// it and than after. It is on the disk before anything is said by it, and from then
-// on the home may be known there, until Ended. It is ErrUntrusted for a node that is
-// not trusted, and ErrRemoved for a home that is on its way, that this node stands by for,
+// it, and than what that one says that it heard. It is on the disk before anything is
+// said by it, and from then on the home may be known there, until Ended. It is
+// ErrUntrusted for a node that is not trusted, and ErrRemoved for a home that is on its way, that this node stands by for,
 // or that is removed: where such a one keeps something is written down for the next node.
-func (s *Store) Draw(home, node, by string, after int64) (epoch int64, err error) {
-	return epoch, s.write(func(tx *sql.Tx) error {
+func (s *Store) Draw(home, node, by string, heard *Behind) (term, epoch int64, err error) {
+	return term, epoch, s.write(func(tx *sql.Tx) error {
 		if err := isNode(tx, node); err != nil {
 			return err
 		}
@@ -85,20 +119,29 @@ func (s *Store) Draw(home, node, by string, after int64) (epoch int64, err error
 		if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ? AND state NOT IN (?, ?, ?))", home, Moving, Standby, Removed).Scan(&has); err != nil || !has {
 			return errors.Join(ErrRemoved, err)
 		}
-		if err := tx.QueryRow("SELECT coalesce((SELECT max(epoch) FROM credentials WHERE home_id = ? AND node_id = ?), 0)", home, node).Scan(&epoch); err != nil {
+		was, _, err := bound(tx, home, node)
+		if err != nil {
 			return err
 		}
-		epoch = max(epoch, after) + 1
-		_, err := tx.Exec(written, home, node, by, epoch, true, 0)
-		return err
+		term, epoch = was.next(heard)
+		return Credential{Home: home, Node: node, By: by, Term: term, Epoch: epoch, Live: true}.writes(tx)
 	})
 }
 
-// Withdraw is the epoch by which this node says that the home, whoever has it by
+// Withdraw is the term and the epoch by which this node says that the home, whoever has it by
 // now, is to be known at the node no more. It may be known there until Ended.
-func (s *Store) Withdraw(home, node string, after int64) (epoch int64, err error) {
-	return epoch, s.write(func(tx *sql.Tx) error {
-		return tx.QueryRow("UPDATE credentials SET epoch = max(epoch, ?) + 1 WHERE home_id = ? AND node_id = ? RETURNING epoch", after, home, node).Scan(&epoch)
+func (s *Store) Withdraw(home, node string, heard *Behind) (term, epoch int64, err error) {
+	return term, epoch, s.write(func(tx *sql.Tx) error {
+		was, is, err := bound(tx, home, node)
+		if err != nil {
+			return err
+		}
+		if !is {
+			return fmt.Errorf("the credential of %s at %s: %w", home, node, sql.ErrNoRows)
+		}
+		term, epoch = was.next(heard)
+		_, err = tx.Exec("UPDATE credentials SET term = ?, epoch = ? WHERE home_id = ? AND node_id = ?", term, epoch, home, node)
+		return err
 	})
 }
 
@@ -110,8 +153,12 @@ func (s *Store) Ended(home, node string) error {
 
 // Heed writes down what the node c.By says of a home's credential at this node,
 // c.Node, before anything comes of it: from then on nothing of the same epoch or an
-// earlier one is heeded, whoever says it again, which is *Behind. It is ErrUntrusted
-// unless By is trusted by the key.
+// earlier one is heeded, whoever says it again, nor anything of another term, which is *Behind.
+// It is ErrUntrusted unless By is trusted by the key.
+//
+// As another node's word comes to count than before, the next term begins, and what that node
+// says has to be of it: it is told so by *Behind. What the one before said by whatever number,
+// of an epoch or an opening, is nothing to it.
 //
 // The first node by whose word a home is known here is the only one whose word counts,
 // also once the home is known no more, until that one has signed the home over (word) or
@@ -137,29 +184,44 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 			return &Elses{c.Home, has}
 		}
 		if own {
-			_, err := tx.Exec("UPDATE credentials SET live = 0, epoch = max(epoch, ?) WHERE home_id = ? AND node_id = ? AND by_node = ? AND NOT ?", c.Epoch, c.Home, c.Node, c.By, c.Live)
+			_, err := tx.Exec("UPDATE credentials SET live = 0, epoch = CASE term WHEN ? THEN max(epoch, ?) ELSE epoch END WHERE home_id = ? AND node_id = ? AND by_node = ? AND NOT ?",
+				c.Term, c.Epoch, c.Home, c.Node, c.By, c.Live)
 			return err
 		}
 		var was Credential
+		var is bool
 		if has == c.By {
 			// Nothing is kept here but by its word, since the home was to come here from it.
-			was, _, err = bound(tx, c.Home, c.Node)
+			was, is, err = bound(tx, c.Home, c.Node)
 		} else {
-			was, err = word(tx, c.Home, c.Node, c.By, kept, shown)
+			was, is, err = word(tx, c.Home, c.Node, c.By, kept, shown)
 		}
 		if err != nil {
 			return err
 		}
-		if c.Epoch <= was.Epoch {
-			return &Behind{was.Epoch}
+		if is && was.By != c.By {
+			was = was.passes(c.By)
 		}
-		_, err = tx.Exec(written, c.Home, c.Node, c.By, c.Epoch, c.Live, max(was.Opening, c.Opening))
-		return err
+		if c.Term != was.Term || c.Epoch <= was.Epoch {
+			return &Behind{was.Term, was.Epoch}
+		}
+		// One that says no opening has not said which is its own.
+		says := c
+		says.Silent = was.Silent && c.Opening == 0
+		// It says less of itself than it did where its hostd.db was put back.
+		says.Opening = max(c.Opening, was.Opening)
+		return says.writes(tx)
 	})
 	if err == nil && own {
 		return ErrOwn
 	}
 	return err
+}
+
+// passes is the credential as the word of the node to comes to count in the place of c.By's:
+// nothing is heard of that one yet, and the home is known by nothing.
+func (c Credential) passes(to string) Credential {
+	return Credential{Home: c.Home, Node: c.Node, By: to, Term: c.Term + 1, Silent: true}
 }
 
 // While has do done if what was heeded of a home's credential is what counts here still, and
@@ -188,8 +250,8 @@ func (s *Store) While(c Credential, do func() error) error {
 			return err
 		case is.By != c.By:
 			return &Elses{c.Home, is.By}
-		case is.Epoch != c.Epoch || c.Live && !is.Live:
-			return &Behind{is.Epoch}
+		case is.Term != c.Term || is.Epoch != c.Epoch || c.Live && !is.Live:
+			return &Behind{is.Term, is.Epoch}
 		}
 		return do()
 	})
@@ -235,8 +297,8 @@ func (s *Store) Inherit(home, by string, nodes []string) error {
 			if node == by {
 				continue // What it keeps here is the home's own by now.
 			}
-			// The node says which epoch it heard last, once it is told something older.
-			if _, err := tx.Exec(`INSERT INTO credentials (home_id, node_id, by_node, epoch, live) VALUES (?1, ?2, ?3, 1, EXISTS (SELECT 1 FROM nodes WHERE id = ?2))
+			// The node says which term it is in, once it is told something of another.
+			if _, err := tx.Exec(`INSERT INTO credentials (home_id, node_id, by_node, term, epoch, live, opening, silent) VALUES (?1, ?2, ?3, 0, 0, EXISTS (SELECT 1 FROM nodes WHERE id = ?2), 0, 0)
 				ON CONFLICT (home_id, node_id) DO NOTHING`, home, node, by); err != nil {
 				return err
 			}
@@ -259,21 +321,27 @@ func (s *Store) Unbind(home, node, to string) (was Credential, err error) {
 }
 
 // Rebind writes down that a home is known at this node, node, by the word of the node to
-// from now on, whoever's it was: this node's operator says so. It is of a later epoch than
-// any that was heeded, and is no more live than Unbind left it. It is ErrUntrusted for a
-// node that is not trusted, ErrUnknown for a home that was never known here, and ErrOwn
-// for one of this node's own. One that is another node's yet is that one's alone.
+// from now on, whoever's it was: this node's operator says so. The next term begins by that, and
+// until to has said of which opening it is no handover that it signed counts (Silent). The home
+// is no more live than Unbind left it. One that is known by to's word already stays as it is,
+// but for the term, where its epoch leaves no later one.
+//
+// It is ErrUntrusted for a node that is not trusted, ErrUnknown for a home that was never known
+// here, and ErrOwn for one of this node's own. One that is another node's yet is that one's
+// alone.
 func (s *Store) Rebind(home, node, to string) error {
 	return s.write(func(tx *sql.Tx) error {
 		was, err := boundTo(tx, home, node, to)
-		if err != nil || was.By == to {
+		switch {
+		case err != nil || was.By == to && was.Epoch < MostEpoch-1:
 			return err
-		}
-		if was.Live {
+		case was.By == to:
+			was.Term, was.Epoch = was.Term+1, 0
+			return was.writes(tx)
+		case was.Live:
 			return errors.New("the home may be known here still")
 		}
-		_, err = tx.Exec(written, home, node, to, was.Epoch+1, false, was.Opening)
-		return err
+		return was.passes(to).writes(tx)
 	})
 }
 
@@ -283,8 +351,7 @@ func (s *Store) Bind(home, node, to string) error {
 		if _, err := boundTo(tx, home, node, to); !errors.Is(err, ErrUnknown) {
 			return err
 		}
-		_, err := tx.Exec(written, home, node, to, 1, false, 0)
-		return err
+		return Credential{Home: home, Node: node, By: to, Silent: true}.writes(tx)
 	})
 }
 
@@ -341,8 +408,8 @@ func awaited(tx *sql.Tx, home, has string) error {
 // was one. A home of this node's own (Home.Theirs) has none that is live by another's word.
 func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
 	c = Credential{Home: home, Node: node}
-	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = credentials.home_id AND NOT `+theirs+`), opening
-		FROM credentials WHERE home_id = ? AND node_id = ?`, home, node).Scan(&c.By, &c.Epoch, &c.Live, &c.Opening)
+	err = s.db.QueryRow(`SELECT by_node, term, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = credentials.home_id AND NOT `+theirs+`), opening, silent
+		FROM credentials WHERE home_id = ? AND node_id = ?`, home, node).Scan(&c.By, &c.Term, &c.Epoch, &c.Live, &c.Opening, &c.Silent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
 	}

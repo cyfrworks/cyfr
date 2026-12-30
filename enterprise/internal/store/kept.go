@@ -38,7 +38,7 @@ func (e *Elses) Error() string {
 // bound is what is written down of the home at the node, if anything is.
 func bound(tx *sql.Tx, home, node string) (c Credential, is bool, err error) {
 	c = Credential{Home: home, Node: node}
-	err = tx.QueryRow("SELECT by_node, epoch, live, opening FROM credentials WHERE home_id = ? AND node_id = ?", home, node).Scan(&c.By, &c.Epoch, &c.Live, &c.Opening)
+	err = tx.QueryRow("SELECT by_node, term, epoch, live, opening, silent FROM credentials WHERE home_id = ? AND node_id = ?", home, node).Scan(&c.By, &c.Term, &c.Epoch, &c.Live, &c.Opening, &c.Silent)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
 	}
@@ -49,44 +49,47 @@ func bound(tx *sql.Tx, home, node string) (c Credential, is bool, err error) {
 // node, this one, for the home and for what is kept here under its id: it does already; or
 // nobody's does, and nothing is kept; or the one whose word it is has signed the home over
 // to by, itself or by way of others, as the handovers shown have it. It is what is written
-// down, with the opening that is known of by then, and with no By where that is nobody's.
+// down, if anything is, and with no By where that is nobody's.
 //
 // Each handover counts for the one that signed it, whom this node has to trust, and only
-// where nothing of a later opening was heard from that one since.
-func word(tx *sql.Tx, home, node, by string, kept bool, shown [][]byte) (was Credential, err error) {
-	was, is, err := bound(tx, home, node)
+// where nothing of a later opening was heard from that one since. None does of one of which it
+// is yet to be heard which opening is its own (Credential.Silent).
+func word(tx *sql.Tx, home, node, by string, kept bool, shown [][]byte) (was Credential, is bool, err error) {
+	was, is, err = bound(tx, home, node)
 	switch {
 	case err != nil || is && was.By == by:
-		return was, err
+		return was, is, err
 	case !is && kept:
-		return was, &Elses{Home: home}
+		return was, is, &Elses{Home: home}
 	case !is:
-		return was, nil
+		return was, is, nil
 	case !kept && !was.Live:
 		// Of one that is trusted no more, and by whose word nothing is here, there is
 		// nothing to hold on to.
 		if err := isNode(tx, was.By); !errors.Is(err, ErrUntrusted) {
 			if err != nil {
-				return was, err
+				return was, is, err
 			}
 			break
 		}
 		was.By = ""
-		return was, nil
+		return was, is, nil
+	}
+	if was.Silent {
+		return was, is, &Elses{home, was.By}
 	}
 	signed, err := signedOver(tx, home, shown)
 	if err != nil {
-		return was, err
+		return was, is, err
 	}
 	for now, opening := was.By, was.Opening; ; {
-		next, is := signed[now]
-		if !is || next.Opening < opening {
-			return was, &Elses{home, was.By}
+		next, has := signed[now]
+		if !has || next.Opening < opening {
+			return was, is, &Elses{home, was.By}
 		}
 		delete(signed, now) // Nobody's is followed twice.
 		if now, opening = next.To, next.Opening; now == by {
-			was.Opening = opening
-			return was, nil
+			return was, is, nil
 		}
 	}
 }
@@ -128,7 +131,7 @@ func (s *Store) Whose(home, node, by string, kept bool, shown [][]byte) error {
 			err = &Elses{home, has}
 		}
 		if err == nil && has == "" {
-			_, err = word(tx, home, node, by, kept, shown)
+			_, _, err = word(tx, home, node, by, kept, shown)
 		}
 		return err
 	})
@@ -140,15 +143,14 @@ func (s *Store) Whose(home, node, by string, kept bool, shown [][]byte) error {
 // counts here as it was. What the Locus knew the home by from anybody but the one that it
 // comes from is gone before that.
 func (s *Store) comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]byte) error {
-	was, err := word(tx, home, node, from, kept, shown)
+	was, _, err := word(tx, home, node, from, kept, shown)
 	if err != nil || was.By == from {
 		return err
 	}
 	if err := s.unknown(home); err != nil || was.By == "" {
 		return err
 	}
-	_, err = tx.Exec(written, home, node, from, was.Epoch+1, false, was.Opening)
-	return err
+	return was.passes(from).writes(tx)
 }
 
 // gives does what may make a home this node's own that is another's yet (Home.Theirs). Where
@@ -190,20 +192,21 @@ func (s *Store) unknown(home string) error {
 
 // Follows writes down, of a home that this node has a row of and that is the node to's since
 // that opening, that it is known here by to's word once the row is gone. Whoever has the home
-// after that shows it by what to signs. What was heeded before the home was here is behind
-// from then on, also where it goes back to the node it came from. Where the home was never
-// known here by another's word the next is the first, and nothing is written: but with kept,
-// which is of a home that may keep something here still after its row is gone.
+// after that shows it by what to signs, after an opening that is no earlier than the last here:
+// that much this node knows itself. The next term begins, so nothing that was said before the
+// home was here is heeded any more, also where it goes back to the node it came from. Where the
+// home was never known here by another's word the next is the first, and nothing is written: but
+// with kept, which is of a home that may keep something here still after its row is gone.
 func (s *Store) Follows(home, node, to string, last int64, kept bool) error {
 	return s.write(func(tx *sql.Tx) error {
 		if kept {
-			if _, err := tx.Exec(`INSERT INTO credentials (home_id, node_id, by_node, epoch, live, opening) SELECT ?1, ?2, ?3, 1, 0, ?4 WHERE EXISTS (SELECT 1 FROM homes WHERE id = ?1)
+			if _, err := tx.Exec(`INSERT INTO credentials (home_id, node_id, by_node, term, epoch, live, opening, silent) SELECT ?1, ?2, ?3, 0, 0, 0, ?4, 0 WHERE EXISTS (SELECT 1 FROM homes WHERE id = ?1)
 				ON CONFLICT (home_id, node_id) DO NOTHING`, home, node, to, last); err != nil {
 				return err
 			}
 		}
-		_, err := tx.Exec(`UPDATE credentials SET by_node = ?3, live = 0, epoch = epoch + 1, opening = max(opening, ?4)
-			WHERE home_id = ?1 AND node_id = ?2 AND (by_node <> ?3 OR live OR opening < ?4) AND EXISTS (SELECT 1 FROM homes WHERE id = ?1)`, home, node, to, last)
+		_, err := tx.Exec(`UPDATE credentials SET by_node = ?3, term = term + 1, epoch = 0, live = 0, opening = ?4, silent = 0
+			WHERE home_id = ?1 AND node_id = ?2 AND (by_node <> ?3 OR live OR silent OR opening <> ?4) AND EXISTS (SELECT 1 FROM homes WHERE id = ?1)`, home, node, to, last)
 		return err
 	})
 }

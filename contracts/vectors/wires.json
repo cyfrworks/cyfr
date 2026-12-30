@@ -7,6 +7,7 @@
       "host_api": ["crates/opus", "crates/prima", "crates/teller"],
       "instance_wire": ["crates/prima"],
       "keeper_protocol": ["crates/compendium", "crates/opus", "crates/prima"],
+      "locus_groups": [],
       "locus_homes": ["crates/cyfrd", "crates/prima", "crates/teller"],
       "locus_pool": ["crates/opus", "crates/prima"],
       "locus_roles": [],

@@ -132,52 +132,52 @@ func TestAFileThatIsRefusedIsAsItWas(t *testing.T) {
 				does(t, db, wal)
 				does(t, db, third[:2]...)
 				does(t, db, "PRAGMA wal_checkpoint(TRUNCATE)", third[2])
-			}, []string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 9",
+			}, []string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 10",
 		},
 		"of a layout that is in its log alone": {
 			func(db *sql.DB) { does(t, db, wal); does(t, db, third...) },
-			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 9",
+			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 10",
 		},
 		"of layout 3, with no log": {
-			func(db *sql.DB) { does(t, db, third...) }, nil, "layout is 3, and this release reads 9",
+			func(db *sql.DB) { does(t, db, third...) }, nil, "layout is 3, and this release reads 10",
 		},
 		"of layout 3, in the middle of a change": {
 			func(db *sql.DB) {
 				does(t, db, third...)
-				does(t, db, "PRAGMA cache_size = 1", "BEGIN IMMEDIATE", "PRAGMA user_version = 9", "CREATE TABLE more (x BLOB)", fifty+"INSERT INTO more SELECT randomblob(4000) FROM n")
-			}, []string{"hostd.db-journal"}, "layout is 3, and this release reads 9",
+				does(t, db, "PRAGMA cache_size = 1", "BEGIN IMMEDIATE", "PRAGMA user_version = 10", "CREATE TABLE more (x BLOB)", fifty+"INSERT INTO more SELECT randomblob(4000) FROM n")
+			}, []string{"hostd.db-journal"}, "layout is 3, and this release reads 10",
 		},
 		"of a later layout": {
-			func(db *sql.DB) { does(t, db, wal, "PRAGMA user_version = 10") },
-			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 10, and this release reads 9",
+			func(db *sql.DB) { does(t, db, wal, "PRAGMA user_version = 11") },
+			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 11, and this release reads 10",
 		},
 		"of no layout, with a table": {
-			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)") }, nil, "layout is 0, and this release reads 9",
+			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)") }, nil, "layout is 0, and this release reads 10",
 		},
 		"of no layout, with a table in its log": {
 			func(db *sql.DB) { does(t, db, wal, "CREATE TABLE theirs (x)") },
-			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 0, and this release reads 9",
+			[]string{"hostd.db-shm", "hostd.db-wal"}, "layout is 0, and this release reads 10",
 		},
 		"of no layout, with tables that say it has one": {
 			func(db *sql.DB) {
 				does(t, db, "CREATE TABLE pragma_user_version (user_version)", "INSERT INTO pragma_user_version VALUES (9)", "CREATE TABLE pragma_page_count (page_count)", "INSERT INTO pragma_page_count VALUES (0)")
-			}, nil, "layout is 0, and this release reads 9",
+			}, nil, "layout is 0, and this release reads 10",
 		},
 		"of layout 3, with tables in its log that say it is new": {
 			func(db *sql.DB) {
 				does(t, db, wal)
 				does(t, db, third...)
 				does(t, db, "CREATE TABLE pragma_user_version (user_version)", "INSERT INTO pragma_user_version VALUES (0)", "CREATE TABLE pragma_page_count (page_count)", "INSERT INTO pragma_page_count VALUES (0)")
-			}, []string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 9",
+			}, []string{"hostd.db-shm", "hostd.db-wal"}, "layout is 3, and this release reads 10",
 		},
 		"that says it is of this layout, and is another's": {
-			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "PRAGMA user_version = 9") }, nil, "is not as this release makes that",
+			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "PRAGMA user_version = 10") }, nil, "is not as this release makes that",
 		},
 		"that has a table more than this layout": {
 			func(db *sql.DB) { does(t, db, schema, "CREATE TABLE theirs (x)") }, nil, "is not as this release makes that",
 		},
 		"of no layout, with a page and no table": {
-			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "DROP TABLE theirs") }, nil, "layout is 0, and this release reads 9",
+			func(db *sql.DB) { does(t, db, "CREATE TABLE theirs (x)", "DROP TABLE theirs") }, nil, "layout is 0, and this release reads 10",
 		},
 	} {
 		t.Run(what, func(t *testing.T) {
@@ -207,7 +207,7 @@ func TestAFileThatIsRefusedIsAsItWas(t *testing.T) {
 // A log or a journal is the last there is of a file that is gone or empty.
 func TestWhatIsNoDatabaseAndWhatIsLeftOfOneAreAsTheyWere(t *testing.T) {
 	third := []string{"CREATE TABLE homes (id TEXT) STRICT", "PRAGMA user_version = 3"}
-	journal, err := os.ReadFile(torn(t, third, "PRAGMA user_version = 9") + "-journal")
+	journal, err := os.ReadFile(torn(t, third, "PRAGMA user_version = 10") + "-journal")
 	must(t, err)
 	log, err := os.ReadFile(left(t, func(db *sql.DB) { does(t, db, wal); does(t, db, third...) }) + "-wal")
 	must(t, err)
@@ -265,8 +265,8 @@ func TestWhatIsNoDatabaseAndWhatIsLeftOfOneAreAsTheyWere(t *testing.T) {
 // is none of it. Either is refused, and as it was.
 func TestAFileIsWhatItWasBeforeAChangeThatIsNotWhole(t *testing.T) {
 	for why, path := range map[string]string{
-		"layout is 3, and this release reads 9":  torn(t, []string{"CREATE TABLE homes (id TEXT) STRICT", "PRAGMA user_version = 3"}, "PRAGMA user_version = 9"),
-		"layout is 10, and this release reads 9": torn(t, []string{schema}, "PRAGMA user_version = 10"),
+		"layout is 3, and this release reads 10":  torn(t, []string{"CREATE TABLE homes (id TEXT) STRICT", "PRAGMA user_version = 3"}, "PRAGMA user_version = 10"),
+		"layout is 11, and this release reads 10": torn(t, []string{schema}, "PRAGMA user_version = 11"),
 	} {
 		was := folder(t, path)
 		if _, err := New(path); err == nil || !strings.Contains(err.Error(), why) {

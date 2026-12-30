@@ -386,7 +386,12 @@ so is one of which nothing is here. One that this node stands by for, or that is
 here, is that node's which has it, and is made no other's before that is over.
 
 If the home is known here by the old node's word still, all that it runs here ends
-first, which takes a few seconds. Nothing that the old node says of it is heeded after.`,
+first, which takes a few seconds. Nothing that the old node says of it is heeded after, and
+nothing that it said before is in the way of NODE.
+
+Typed with the node that places the home here already it changes nothing. The one exception
+is where that node says to type it: what it says of the home is numbered, no number is left
+after the last, and this has it begin anew.`,
 	},
 	{
 		name: "node list", typed: "node list [--json]", asked: true,
@@ -439,7 +444,10 @@ that node or another, until ` + "`node undrain`" + `.
 
 Typed on another node that trusts it, once that was done, it asks for the same word
 and changes nothing there. Take a machine out of the group only after this printed its
-id, and ask again right before if it was long ago.`,
+id, and ask again right before if it was long ago.
+
+The Locus on that machine has to run each time: how many virtual machines there are is
+known by it alone. Stop it once this is done.`,
 	},
 	{
 		name: "transfer list", typed: "transfer list [--json]", asked: true,

@@ -223,7 +223,10 @@ func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
 			return fmt.Errorf("--kvm-listen: %w", err)
 		}
 		is, err := machine.Measure()
-		if err != nil {
+		if errors.Is(err, place.ErrNoLocus) {
+			// Its Locus is started once what it is given is there, which this has made.
+			says.Warn("no home is placed on this machine before its Locus runs", "why", err)
+		} else if err != nil {
 			return fmt.Errorf("--kvm-listen: what this machine has is not to be measured: %w", err)
 		}
 		if !is.KVM {
