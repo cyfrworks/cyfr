@@ -55,12 +55,14 @@ const CEILING: Refusal = Refusal::new(
 /// Whether a right stands is the rows' to say. This only wakes whoever waits,
 /// so a right is ended here by the commit that changes its rows, and a token
 /// is taken before they are read: whoever took one by then is told, and
-/// whoever takes one later reads that the right is gone.
+/// whoever takes one later reads that the right is gone. One is taken for
+/// whatever is asked for, a thread that never was among it, so what nobody
+/// has a token of any more is let go of as the next is taken.
 #[derive(Default)]
 pub(crate) struct Rights(Mutex<Held>);
 
 /// By whose right, by which of their standings, and in which shared thread.
-type Held = BTreeMap<(PersonId, Option<StandingId>, Option<SharedThreadId>), (Canceller, Token)>;
+type Held = BTreeMap<(PersonId, Option<StandingId>, Option<SharedThreadId>), Canceller>;
 
 impl Rights {
     fn held(&self) -> std::sync::MutexGuard<'_, Held> {
@@ -76,9 +78,9 @@ impl Rights {
         thread: Option<SharedThreadId>,
     ) -> Token {
         let mut held = self.held();
+        held.retain(|_, canceller| canceller.is_waited_for());
         let entry = held.entry((person, via, thread));
-        let (_, token) = entry.or_insert_with(Token::new);
-        token.clone()
+        entry.or_insert_with(|| Token::new().0).token()
     }
 
     /// Ends what was opened or started by `standing`, which `tx` has act no
@@ -120,15 +122,13 @@ impl Rights {
     ) {
         let rights = self.clone();
         tx.after_commit(move || {
-            rights
-                .held()
-                .retain(|(person, via, thread), (canceller, _)| {
-                    let ended = ends(*person, *via, *thread);
-                    if ended {
-                        canceller.cancel();
-                    }
-                    !ended
-                });
+            rights.held().retain(|(person, via, thread), canceller| {
+                let ended = ends(*person, *via, *thread);
+                if ended {
+                    canceller.cancel();
+                }
+                !ended
+            });
         });
     }
 }
@@ -703,6 +703,15 @@ mod tests {
                 assert_eq!(cancelled(), if stays { after } else { before });
             }
         }
+        // One that nobody has any more is not kept.
+        for nth in 0..1_000_u64 {
+            let [.., a, b] = nth.to_be_bytes();
+            let never_was = SharedThreadId::mint(2, [a, b, 0, 0, 0, 0, 0, 0, 0, 0]);
+            drop(rights.of(other, None, Some(never_was)));
+        }
+        let waited_for = 1;
+        assert_eq!(rights.held().len(), waited_for + 1);
+        assert!(!cancelled()[5]);
         // Whoever comes after an end is not ended by it.
         let after = [(Some(chat), None), (None, Some(thread))];
         let after = after.map(|(via, thread)| rights.of(person, via, thread));
