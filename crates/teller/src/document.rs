@@ -16,7 +16,7 @@
 use std::collections::BTreeMap;
 
 use prima::Secret;
-use prima::mask::{Forms, MIN_SESSION_VALUE_BYTES};
+use prima::mask::{Forms, MASK, MIN_SESSION_VALUE_BYTES};
 use prima::teller::{Binding, CredentialKind, MAX_VALUE_BYTES};
 use zeroize::Zeroizing;
 
@@ -54,6 +54,14 @@ const fn is_printable(b: u8) -> bool {
 /// What one segment of a path takes.
 fn is_in_segment(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b"-._~!$&'()*+,=:@".contains(&b)
+}
+
+/// Whether masking `text` would leave it as it was: it is what stands where a
+/// credential was, or has that for its last word (`forms_of`). No credential is
+/// that. So whoever has a text masked and has it back unchanged knows that none
+/// was in it.
+fn is_the_mask(text: &str) -> bool {
+    text.rsplit(' ').next() == Some(MASK)
 }
 
 /// Whether a runner may ask a field by `name`.
@@ -194,7 +202,7 @@ impl Document {
             |text: &str| (1..=MAX_VALUE_BYTES).contains(&text.len()) && text.bytes().all(is_one_of);
         fields
             .iter()
-            .all(|(_, text)| fits(text))
+            .all(|(_, text)| fits(text) && !is_the_mask(text))
             .then_some(Self { kind, fields })
     }
 
@@ -342,6 +350,44 @@ mod tests {
             (Bundle, r#"{"a":"\u001F"}"#, false),
         ] {
             assert_eq!(read(kind, text).is_some(), held, "{text}");
+        }
+    }
+
+    /// Wherever a credential is found in a text, the text comes back another. What
+    /// would not is no credential, whichever kind it is given as and also behind
+    /// a scheme.
+    #[test]
+    fn no_credential_is_the_mask_itself() {
+        use CredentialKind::{ApiKey, Bundle, Oauth, OauthClient, Signing};
+        for (kind, document) in [
+            (ApiKey, r#"{"value":"[REDACTED]"}"#),
+            (Oauth, r#"{"access_token":"[REDACTED]"}"#),
+            (
+                Oauth,
+                r#"{"access_token":"ya29.a","refresh_token":"[REDACTED]"}"#,
+            ),
+            (OauthClient, r#"{"client_secret":"[REDACTED]"}"#),
+            (Signing, r#"{"value":"Bearer [REDACTED]"}"#),
+            (Bundle, r#"{"id":"AKIA","key":"[REDACTED]"}"#),
+            (Bundle, r#"{"header":"Basic a [REDACTED]"}"#),
+        ] {
+            assert!(read(kind, document).is_none(), "{document}");
+        }
+        // What holds the mask, or is a part of it, is found as any other is.
+        for text in [
+            "REDACTED",
+            "[REDACTED",
+            "[redacted]",
+            "[REDACTED]x",
+            "[REDACTED] x",
+            "[REDACTED][REDACTED]",
+        ] {
+            let bundle = Document::read(CredentialKind::Bundle, &written(&[("key", text)]));
+            let forms = disclosed_forms(&[bundle.expect(text)]);
+            let (said, mut stream) = (format!("it is {text}, they say"), forms.stream());
+            let mut masked = stream.push(said.as_bytes());
+            masked.extend(stream.finish());
+            assert_ne!(masked, said.as_bytes(), "{text}");
         }
     }
 
