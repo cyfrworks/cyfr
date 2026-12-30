@@ -67,6 +67,8 @@ pub const BEFORE_RIGHTS: &str = "
     ALTER TABLE opus_runs DROP COLUMN began_after;
     ALTER TABLE opus_schedules DROP COLUMN source_scopes;
     ALTER TABLE opus_feeds DROP COLUMN source_scopes;
+    ALTER TABLE opus_tool_asks DROP COLUMN looks;
+    ALTER TABLE opus_tool_asks DROP COLUMN heard;
     DELETE FROM migrations WHERE domain = 'opus_' AND number >= 14;
 ";
 

@@ -706,14 +706,14 @@ arca::statements! { OpusTables;
     DROP_TOOL = delete opus_tools where "server = :server AND tool = :tool";
     DROP_TOOLS = delete opus_tools where "server = :server";
 
-    TOOL_ASK = query "SELECT a.ask_id, a.person_id, a.revision, a.used_at, a.asked_at, a.due_at, a.failed
-        FROM opus_tool_asks a WHERE a.ask_id = :ask_id";
-    DUE_TOOL_ASKS = query "SELECT a.ask_id, a.person_id, a.revision, a.used_at, a.asked_at, a.due_at, a.failed
-        FROM opus_tool_asks a WHERE a.due_at <= :now ORDER BY a.due_at LIMIT :most";
+    TOOL_ASK = query "SELECT a.ask_id, a.person_id, a.revision, a.used_at, a.asked_at, a.due_at, a.failed,
+        a.looks, a.heard FROM opus_tool_asks a WHERE a.ask_id = :ask_id";
+    DUE_TOOL_ASKS = query "SELECT a.ask_id, a.person_id, a.revision, a.used_at, a.asked_at, a.due_at, a.failed,
+        a.looks, a.heard FROM opus_tool_asks a WHERE a.due_at <= :now ORDER BY a.due_at LIMIT :most";
     NEXT_TOOL_ASK = query "SELECT min(a.due_at) AS due_at FROM opus_tool_asks a";
     ADD_TOOL_ASK = insert opus_tool_asks (ask_id, athanor_id, person_id, revision, used_at, asked_at,
-        due_at, failed);
-    SET_TOOL_ASK = update opus_tool_asks set "revision = :revision, used_at = :used_at, asked_at = :asked_at, due_at = :due_at, failed = :failed"
+        due_at, failed, looks, heard);
+    SET_TOOL_ASK = update opus_tool_asks set "revision = :revision, used_at = :used_at, asked_at = :asked_at, due_at = :due_at, failed = :failed, looks = :looks, heard = :heard"
         where "ask_id = :ask_id";
     DROP_TOOL_ASK = delete opus_tool_asks where "ask_id = :ask_id";
 
