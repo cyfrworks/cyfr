@@ -591,10 +591,13 @@ async fn whoever_is_told_that_a_list_goes_on_has_read_what_the_next_is_from() {
         ("feed.set", "feed.list", &feed),
     ] {
         for n in 0..PAGE {
+            // Schedules are listed as they were made.
+            home.clock.advance_ms(1);
             home.does(&me, sets, args(n)).await.unwrap();
         }
         let mut expected = ScopeSet::from_iter([own]);
         for (n, from) in [(PAGE, studio), (PAGE + 1, other)] {
+            home.clock.advance_ms(1);
             let turn = home.turn(home.sender);
             home.turn_reads(home.sender, &ScopeSet::from_iter([own, from]));
             let card = home.is_asked(&turn, sets, args(n)).await;
