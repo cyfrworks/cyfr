@@ -467,6 +467,8 @@ impl Opus {
             let Some(owner) = self.synced(live, &greeting).await? else {
                 continue;
             };
+            // The service has what the last process wrote until this begins.
+            self.hears_errors(&owner).await;
             let lifetime = Lifetime::new(&greeting.boot, random()?);
             let process = Process {
                 program: PROGRAM.to_owned(),
@@ -522,6 +524,7 @@ impl Opus {
     pub(super) async fn ends(&self, live: &Live, over: Over) {
         live.finds(over.clone());
         let over = live.over().cloned().unwrap_or(over);
+        self.owes_errors(live, &over);
         let (opus, id) = (self.clone(), live.id);
         let ended = self.sanctum.store().write(Lane::Control, move |tx| {
             settle_anywhere(&opus, tx, id, &over)

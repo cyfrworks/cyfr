@@ -218,12 +218,61 @@ operations:
       title: Install or update this program
       labels: { program: Program }
 
-  # One act of a person at a program's terminal. program.output streams what
+  # Of a server of tools alone, and only until this CYFR stops. What a program
+  # wrote that keeps a folder is not shown: it may be of what its person signed
+  # in with there.
+  program.errors:
+    summary: What a server of tools of yours wrote of its errors as it last ended by itself.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      # The end of it, and when the program ended.
+      said:
+        type: object
+        additionalProperties: false
+        required: [program, at, text]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          at: { $ref: "#/$defs/Time" }
+          text: { type: string, minLength: 1, maxLength: 8192 }
+      withheld:
+        type: object
+        additionalProperties: false
+        required: [program, at, bytes]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          at: { $ref: "#/$defs/Time" }
+          bytes: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      nothing:
+        type: object
+        additionalProperties: false
+        required: [program]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+    words:
+      title: What it wrote of its errors
+      labels: { program: Program }
+
+  # One act of a person at a program's terminal. Closing ends any session of
+  # the program, whatever it is used as. program.output streams what
   # the program writes there. An act whose answer was lost is not done
   # again: what was opened is answered as it was, and of anything else that
   # it is not known.
   program.session:
-    summary: Open a program's terminal, type there, or close it.
+    summary: Open a program's terminal, type there, or end a session of the program.
     effect: execute
     planes: [external]
     caller: person
@@ -283,6 +332,7 @@ $defs:
   Name: { type: string, minLength: 1, maxLength: 40 }
   SessionName: { type: string, minLength: 1, maxLength: 64 }
   Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
   EntryId:
     type: string
     minLength: 40
@@ -419,9 +469,11 @@ $defs:
   Session:
     type: object
     additionalProperties: false
-    required: [session, state, opened_at]
+    required: [session, way, state, opened_at]
     properties:
       session: { $ref: "#/$defs/SessionName" }
+      # How it is used, which is at the terminal for any program.
+      way: { $ref: "#/$defs/Way" }
       state: { type: string, enum: [opening, open] }
       opened_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Ended:

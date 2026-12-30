@@ -6,10 +6,10 @@ use prima::{Refusal, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
 
 use crate::ops::{
-    ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramHandlers,
-    ProgramInspect, ProgramInspectAnswer, ProgramInstall, ProgramInstallAnswer, ProgramList,
-    ProgramListAnswer, ProgramOutput, ProgramSession, ProgramSessionAnswer, ProgramUpdate,
-    ProgramUpdateAnswer, program,
+    ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramErrors,
+    ProgramErrorsAnswer, ProgramHandlers, ProgramInspect, ProgramInspectAnswer, ProgramInstall,
+    ProgramInstallAnswer, ProgramList, ProgramListAnswer, ProgramOutput, ProgramSession,
+    ProgramSessionAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
 };
 use crate::{Acted, Opus, Programs};
 
@@ -55,6 +55,13 @@ impl ProgramHandlers for Opus {
             let program = self.programs().delete(call).await?;
             Ok(ProgramDeleteAnswer::Deleted { program })
         })
+    }
+
+    fn errors(
+        &self,
+        call: Admitted<ProgramErrors>,
+    ) -> BoxFuture<'_, Result<ProgramErrorsAnswer, Refusal>> {
+        Box::pin(async move { self.programs().errors(call).await })
     }
 
     fn inspect(

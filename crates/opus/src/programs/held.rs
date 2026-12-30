@@ -17,6 +17,7 @@ use prima::{AthanorId, Generation, RunId};
 use tokio::sync::{MappedMutexGuard, MutexGuard, Notify, OnceCell};
 
 use super::brain::Rests;
+use super::errors::Errors;
 use super::keys::{Kept, Room};
 use super::output::{Tail, Written};
 use super::resume::Resumes;
@@ -351,6 +352,8 @@ pub(crate) struct Held {
     pub(super) resumes: Resumes,
     /// The room there is for what programs ask their providers.
     pub(super) room: Room,
+    /// What they last wrote of their errors.
+    pub(super) errors: Errors,
 }
 
 /// Marks its program as it goes.
@@ -382,6 +385,7 @@ impl Default for Held {
             rests: Rests::default(),
             resumes: Resumes::default(),
             room: Room::default(),
+            errors: Errors::default(),
         }
     }
 }
@@ -608,6 +612,7 @@ impl Held {
 
     pub(crate) fn erases(&self, athanor: AthanorId) {
         self.known().erased.insert(athanor);
+        self.errors.is_erased(athanor);
         self.left_a_folder();
     }
 

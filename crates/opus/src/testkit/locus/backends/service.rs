@@ -788,7 +788,12 @@ impl State {
         let program = |program: &Program| {
             let name = &program.name;
             let running: Vec<&Running> = self.running_of(routed, name).collect();
-            let last = running.last().map(|it| &it.output);
+            // It has what the latest wrote though that is forgotten.
+            let mut ever = self
+                .running
+                .iter()
+                .filter(|it| it.start.of == routed.version && it.start.process.program == *name);
+            let last = ever.next_back().map(|it| &it.output);
             let restarts = routed.restarts.get(name);
             let homes: BTreeSet<&String> = running
                 .iter()

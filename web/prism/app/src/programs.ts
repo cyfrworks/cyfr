@@ -4,9 +4,9 @@
 // The programs a person added, and the terminal of each.
 
 import { fromBase64, toBase64 } from "./blobs.ts";
-import { button, el } from "./dom.ts";
+import { button, el, sure } from "./dom.ts";
 import type { Environment, Keys, ProgramCreateArgs, ProgramInspectAnswer } from "./gen/program.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, metadata, part, row } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, when } from "./parts.ts";
 import { type Column, type NamedWords, named, rows } from "./rows.ts";
 
 /** Where each provider is asked, unless its key is one of another address. */
@@ -49,6 +49,21 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   let close = () => {};
   ends.push(() => close());
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
+  /** Ends a session of a program that is at no terminal. */
+  const ending = (program: string, session: string, again: () => unknown) => sure(`End ${session}`, async () => {
+    if (await page.does(() => kernel.call("program.session", { program, act: { close: { session } } }))) again();
+  });
+  /** What a server of tools wrote of its errors, as its own words. */
+  async function wrote(program: string): Promise<void> {
+    const answer = await page.does(() => kernel.call("program.errors", { program }));
+    if (!answer) return;
+    close();
+    const says =
+      "said" in answer ? [el("p", { class: "quiet" }, `The end of its errors, ${when(answer.said.at)}:`), el("pre", { class: "log", tabindex: "0" }, answer.said.text)]
+      : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They are not shown: it keeps a folder, and they may be of what you signed in with there. Set its folder to 0 megabytes to see them.`)]
+      : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
+    terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
+  }
   /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands apart, as its own. */
   const installs = (program: string, again: () => unknown) => {
     const label = "Install or update";
@@ -74,7 +89,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`),
         way === "brain" && installs(name, again),
         way && way !== "mcp" && button(way === "brain" ? "Sign in at its terminal" : "Open a terminal", () => open(name)),
-        ...sessions.map(({ session }) => button(`Watch ${session}`, () => watch(name, session))),
+        ...sessions.map(({ session, way: used }) => (used === "terminal" ? button(`Watch ${session}`, () => watch(name, session)) : ending(name, session, again))),
+        way === "mcp" && ended.length > 0 && button("What it wrote as it ended", () => wrote(name)),
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
       );
@@ -120,7 +136,9 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
     const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", placeholder: "Type a line, and press Enter" });
     const reads = new TextDecoder();
-    const act = (act: object) => page.does(() => kernel.call("program.session", { program, act: act as never }));
+    // Said here, beside what was pressed: the head of the page may be out of view.
+    const trouble = el("p", { class: "trouble", role: "alert" });
+    const act = (act: object) => page.does(() => kernel.call("program.session", { program, act: act as never }), undefined, (sentence) => void (trouble.textContent = sentence));
     typed.addEventListener("keydown", (event) => {
       if (event.key !== "Enter" || event.isComposing) return;
       void act({ write: { session, base64: toBase64(new TextEncoder().encode(`${typed.value}\r`)) } });
@@ -149,7 +167,17 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       terminal.replaceChildren();
       close = () => {};
     };
-    terminal.replaceChildren(el("h3", {}, program), shown, typed, el("div", { class: "acts" }, button("Stop watching", () => close()), button("Close this terminal", async () => (await act({ close: { session } })) && (close(), list.again()))));
+    const ends = button("Close this terminal", async () => {
+      ends.disabled = true;
+      ends.textContent = "Closing…";
+      const done = await act({ close: { session } });
+      ends.disabled = false;
+      ends.textContent = "Close this terminal";
+      if (!done) return;
+      close();
+      void list.again();
+    });
+    terminal.replaceChildren(el("h3", {}, program), shown, typed, trouble, el("div", { class: "acts" }, button("Stop watching", () => close()), ends));
   }
   return part("Programs", list.element, changing, terminal, add);
 }

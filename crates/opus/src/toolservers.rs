@@ -455,14 +455,22 @@ impl ToolServers<'_> {
     /// Disconnects a server: what it offered is offered no more.
     pub async fn delete(&self, op: Admitted<ToolserverDelete>) -> Result<String, Refusal> {
         // It only takes away, and is done though the disk is nearly full.
-        let cards = self.opus.sanctum.cards();
+        let opus = self.opus.clone();
         let gone = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let owner = op.enter(tx)?;
             let rows = tx.athanor(&owner);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
             rows::remove(&rows, &server.name)?;
             let given = Defined::ToolServer(&server.name);
-            cards.removed(tx, &owner, given, &server.name)?;
+            opus.sanctum
+                .cards()
+                .removed(tx, &owner, given, &server.name)?;
+            if let At::Program(program) = &server.at {
+                let others = rows::servers(&rows)?;
+                if others.iter().all(|other| other.at != server.at) {
+                    opus.programs().serves_nobody(tx, &rows, program)?;
+                }
+            }
             rows::remove_ask(&tx.home::<OpusTables>(), server.ask)?;
             Ok::<_, Refusal>(server)
         });

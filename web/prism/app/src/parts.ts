@@ -132,7 +132,8 @@ export class Page implements View {
       made.disabled = false;
       if (done !== undefined) then();
     };
-    const made = ENDS.test(op) ? sure(label, run) : button(label, run);
+    const { sentence } = words(op);
+    const made = ENDS.test(op) ? sure(label, run, sentence ? () => this.feedback(sentence) : undefined) : button(label, run);
     return made;
   }
 

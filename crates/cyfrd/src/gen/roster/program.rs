@@ -40,6 +40,16 @@ pub(super) mod program {
             });
         table
             .operation::<
+                ::opus::ops::ProgramErrors,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.errors(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::opus::ops::ProgramInspect,
             >({
                 let owner = owner.clone();
@@ -130,6 +140,7 @@ pub(super) mod program {
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
         held.operation::<::opus::ops::ProgramCreate>().await;
         held.operation::<::opus::ops::ProgramDelete>().await;
+        held.operation::<::opus::ops::ProgramErrors>().await;
         held.operation::<::opus::ops::ProgramInspect>().await;
         held.operation::<::opus::ops::ProgramInstall>().await;
         held.operation::<::opus::ops::ProgramList>().await;

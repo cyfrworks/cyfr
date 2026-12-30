@@ -443,6 +443,34 @@ test("a program for thinking is installed from its row, and what came of it is s
   end();
 });
 
+test("what runs of a program at no terminal is ended from its row, and what a tool said as it crashed is shown", async () => {
+  const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [{ session: "s1", way: "mcp", state: "open", opened_at: 1 }, { session: "s2", way: "terminal", state: "open", opened_at: 1 }], ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { done: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  await twice(made, "End s1");
+  assert.deepEqual(kernel.asked("program.session"), [{ program: "tools", act: { close: { session: "s1" } } }]);
+  assert.ok(made.button("Watch s2"));
+  assert.throws(() => made.button("Watch s1"));
+  made.button("What it wrote as it ended").click();
+  await settle();
+  assert.equal(made.classed("terminal")[0]?.tagged("pre")[0]?.textContent, "boom: no such file");
+  // What cannot be closed says so beside its button.
+  kernel.answers["program.session"] = refusal("session_ended", "The session has ended.");
+  made.button("Watch s2").click();
+  made.button("Close this terminal").click();
+  await settle();
+  assert.equal(made.classed("terminal")[0]?.classed("trouble")[0]?.textContent, "The session has ended.");
+  view.end?.();
+});
+
+test("what cannot be taken back says what it comes to before it is done", async () => {
+  const { made, kernel } = await serving(() => ({}));
+  made.button("Disconnect this server").click();
+  assert.deepEqual(kernel.asked("toolserver.delete"), []);
+  assert.match(made.classed("feedback")[0]?.textContent ?? "", /stays under Programs with its folder/);
+});
+
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
   const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { done: { session: "s1" } }) });
   const view = automation(on);

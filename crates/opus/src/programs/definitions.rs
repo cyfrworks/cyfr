@@ -24,7 +24,7 @@ use crate::card::{Listed, said, text, until_now};
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
 use crate::locus::random;
-use crate::ops::program::{self, Made, SessionState};
+use crate::ops::program::{self, Made, SessionState, Way};
 use crate::ops::{
     ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramInspect, ProgramInspectAnswer,
     ProgramUpdate, ProgramUpdateArgs,
@@ -238,6 +238,9 @@ impl Programs<'_> {
             opus.programs().leaves(tx, program.folder.as_deref())?;
             ToolServers::asks_anew(tx, &rows, &program.name)?;
             rows.signal(PROGRAMS_CHANGED);
+            let (held, athanor) = (opus.held.clone(), owner.athanor());
+            let server = program.server;
+            tx.after_commit(move || held.errors.forgets(athanor, &server));
             Ok(program.name)
         });
         gone.await
@@ -401,6 +404,26 @@ impl Programs<'_> {
         Ok(())
     }
 
+    /// Nothing uses the program `name` as a server of tools any more: what
+    /// runs of it so ends. It stays, with its folder.
+    pub(crate) fn serves_nobody(
+        &self,
+        tx: &WriteTx<'_>,
+        rows: &arca::AthanorTx<'_, '_>,
+        name: &str,
+    ) -> Result<(), Refusal> {
+        let Some(program) = rows::program(rows, name)? else {
+            return Ok(());
+        };
+        let sessions = rows::sessions_of(rows, &program.server)?.into_iter();
+        let serving = |it: &Session| it.state != State::Ended && it.way == Way::Mcp;
+        for session in sessions.filter(serving) {
+            settle(&self.opus.held, tx, rows, session.id, &Over::CLOSED)?;
+        }
+        rows.signal(PROGRAMS_CHANGED);
+        Ok(())
+    }
+
     /// No program keeps `folder` from here on.
     fn leaves(&self, tx: &WriteTx<'_>, folder: Option<&str>) -> Result<(), Refusal> {
         if let Some(folder) = folder {
@@ -416,6 +439,7 @@ impl From<Session> for program::Session {
     fn from(session: Session) -> Self {
         Self {
             session: session.id.to_string(),
+            way: session.way,
             state: if session.state == State::Opening {
                 SessionState::Opening
             } else {

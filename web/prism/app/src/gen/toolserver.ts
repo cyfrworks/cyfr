@@ -138,6 +138,7 @@ export const operations = {
       "labels": {
         "server": "Server"
       },
+      "sentence": "Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that it is stops, and stays under Programs with its folder.",
       "title": "Disconnect this server"
     }
   },

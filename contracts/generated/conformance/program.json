@@ -2213,6 +2213,130 @@
         }
       ]
     },
+    "program.errors": {
+      "answers": {
+        "nothing": {
+          "least": {
+            "nothing": {
+              "program": "a"
+            }
+          },
+          "most": {
+            "nothing": {
+              "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        },
+        "said": {
+          "least": {
+            "said": {
+              "at": 0,
+              "program": "a",
+              "text": "a"
+            }
+          },
+          "most": {
+            "said": {
+              "at": 9007199254740991,
+              "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "text": {
+                "$repeat": [
+                  "a",
+                  8192
+                ]
+              }
+            }
+          }
+        },
+        "withheld": {
+          "least": {
+            "withheld": {
+              "at": 0,
+              "bytes": 1,
+              "program": "a"
+            }
+          },
+          "most": {
+            "withheld": {
+              "at": 9007199254740991,
+              "bytes": 9007199254740991,
+              "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "program": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "program": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "program left out"
+        },
+        {
+          "args": {
+            "program": null
+          },
+          "expect": "refused",
+          "why": "program null"
+        },
+        {
+          "args": {
+            "program": ""
+          },
+          "expect": "refused",
+          "why": "program empty"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "program one character past its most"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "program at its most"
+        },
+        {
+          "args": {
+            "program": 1
+          },
+          "expect": "refused",
+          "why": "program a number"
+        }
+      ]
+    },
     "program.inspect": {
       "answers": {
         "program": {
@@ -2537,7 +2661,8 @@
                             {
                               "opened_at": 9007199254740991,
                               "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-                              "state": "open"
+                              "state": "open",
+                              "way": "brain"
                             }
                           ],
                           16

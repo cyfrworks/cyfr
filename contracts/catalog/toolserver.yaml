@@ -179,6 +179,7 @@ operations:
           server: { $ref: "#/$defs/Name" }
     words:
       title: Disconnect this server
+      sentence: Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that it is stops, and stays under Programs with its folder.
       labels: { server: Server }
 
   # One whose answer was lost is not called again: asked for once more under

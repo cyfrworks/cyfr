@@ -40,8 +40,8 @@ export function icon(name: string, picture: SymbolName, run: () => unknown): HTM
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
   button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
-/** A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in. */
-export function sure(label: string, run: () => unknown): HTMLButtonElement {
+/** A button for what cannot be taken back: it asks once more in its own place, says what it comes to by `says`, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in. */
+export function sure(label: string, run: () => unknown, says?: () => unknown): HTMLButtonElement {
   let asks = false;
   const settle = () => {
     asks = false;
@@ -55,6 +55,7 @@ export function sure(label: string, run: () => unknown): HTMLButtonElement {
     made.classList.add("sure");
     // Some browsers give a button that is pressed no focus, and so could never tell that it lost it.
     made.focus();
+    says?.();
     return undefined;
   });
   made.addEventListener("blur", settle);

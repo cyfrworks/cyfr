@@ -21,6 +21,12 @@ export interface ProgramDeleteArgs {
 }
 export type ProgramDeleteAnswer = { deleted: { program: Name } };
 
+/** What a server of tools of yours wrote of its errors as it last ended by itself. */
+export interface ProgramErrorsArgs {
+  program: Name;
+}
+export type ProgramErrorsAnswer = { nothing: { program: Name } } | { said: { at: Time; program: Name; text: string } } | { withheld: { at: Time; bytes: number; program: Name } };
+
 /** What a program of yours runs, what it is given and where it may reach. */
 export interface ProgramInspectArgs {
   program: Name;
@@ -37,7 +43,7 @@ export type ProgramInstallAnswer = { done: { did: "installed" | "updated" | "unc
 export type ProgramListArgs = Record<string, never>;
 export type ProgramListAnswer = { programs: { programs: Array<Program> } };
 
-/** Open a program's terminal, type there, or close it. */
+/** Open a program's terminal, type there, or end a session of the program. */
 export interface ProgramSessionArgs {
   act: Act;
   program: Name;
@@ -137,6 +143,7 @@ export interface Session {
   opened_at: number;
   session: SessionName;
   state: "opening" | "open";
+  way: Way;
 }
 
 export type SessionName = string;
@@ -145,6 +152,8 @@ export interface Shown {
   entry: EntryId;
   field?: string;
 }
+
+export type Time = number;
 
 export interface Variable {
   is: { text: string } | { credential: Shown };
@@ -163,6 +172,7 @@ export type Written = { base64: string } | { missed: number } | { ended: { reaso
 export interface Operations {
   "program.create": { args: ProgramCreateArgs; answer: ProgramCreateAnswer };
   "program.delete": { args: ProgramDeleteArgs; answer: ProgramDeleteAnswer };
+  "program.errors": { args: ProgramErrorsArgs; answer: ProgramErrorsAnswer };
   "program.inspect": { args: ProgramInspectArgs; answer: ProgramInspectAnswer };
   "program.install": { args: ProgramInstallArgs; answer: ProgramInstallAnswer };
   "program.list": { args: ProgramListArgs; answer: ProgramListAnswer };
@@ -199,6 +209,15 @@ export const operations = {
       },
       "sentence": "Its sessions end, and what it kept in its folder is gone, its sign-in too.",
       "title": "Remove this program"
+    }
+  },
+  "program.errors": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "What it wrote of its errors"
     }
   },
   "program.inspect": {

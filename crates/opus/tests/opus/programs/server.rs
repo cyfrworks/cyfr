@@ -10,7 +10,10 @@ mod declared;
 use std::pin::pin;
 use std::sync::Mutex;
 
-use opus::ops::{ToolserverCall, ToolserverCreate, ToolserverHandlers, ToolserverList};
+use opus::ops::{
+    ProgramErrors, ToolserverCall, ToolserverCreate, ToolserverDelete, ToolserverHandlers,
+    ToolserverList,
+};
 use opus::testkit::locus::backends::{Code, Operation};
 
 use super::*;
@@ -81,7 +84,8 @@ impl Told {
     }
 
     /// Plays a server with one tool, which says its arguments back. `hold`
-    /// is answered by nothing, `die` ends it badly and `stop` well, `leave`
+    /// is answered by nothing, `die` ends it badly, `crash` too once it said
+    /// why where errors go, and `stop` well, `leave`
     /// ends it well once it has answered, and `ask` has it ask CYFR for
     /// something of its own first. For `consult` it waits until that was
     /// answered.
@@ -125,6 +129,12 @@ impl Told {
                     (Some("tools/call"), _) => match said["params"]["arguments"]["do"].as_str() {
                         Some("hold") => Vec::new(),
                         Some("die") => vec![Does::Exits(1)],
+                        Some("crash") => {
+                            vec![
+                                Does::Complains(b"boom: no such file\n".to_vec()),
+                                Does::Exits(1),
+                            ]
+                        }
                         // It answers once it was answered itself.
                         Some("consult") => {
                             let asks = json!({ "jsonrpc": "2.0", "method": "roots/list",
@@ -199,6 +209,28 @@ impl Home {
         Ok(read(content)["content"].take())
     }
 
+    async fn disconnects(&self, server: &str) {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ToolserverDelete>(
+            &self.who,
+            raw(&json!({ "server": server })),
+            |call| Box::pin(async move { ToolserverHandlers::delete(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        answered.await.unwrap();
+    }
+
+    async fn errors_of(&self, program: &str) -> Value {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramErrors>(
+            &self.who,
+            raw(&json!({ "program": program })),
+            |call| Box::pin(async move { ProgramHandlers::errors(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        read(answered.await.unwrap().get())
+    }
+
     async fn server_stands(&self) -> Value {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ToolserverList>(
@@ -241,6 +273,62 @@ async fn a_program_is_started_and_greeted_once_and_its_tools_are_used() {
     assert_eq!(own["error"]["code"], json!(-32_601));
     // It is a session of the program like any other.
     assert_eq!(home.stands().await.0, "open");
+}
+
+/// A server that is disconnected leaves nothing running of the program it was,
+/// which stays, and is used by whoever connects it again.
+#[tokio::test]
+async fn a_server_that_is_disconnected_stops_its_program() {
+    let (home, _told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    home.uses(json!({})).await.unwrap();
+    assert_eq!(home.lists().await[0]["sessions"][0]["way"], "mcp");
+    home.disconnects("mine").await;
+    home.backends.until_running(0).await;
+    let left = &home.lists().await[0];
+    assert_eq!(left["sessions"], json!([]));
+    assert_eq!(left["ended"][0]["reason"], "It was closed.");
+    home.connects().await.unwrap();
+    home.uses(json!({ "a": 1 })).await.unwrap();
+}
+
+/// Its person ends whatever runs of a program, also what is at no terminal.
+#[tokio::test]
+async fn a_session_of_a_server_of_tools_is_ended_by_its_person() {
+    let (home, _told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    home.uses(json!({})).await.unwrap();
+    let session = home.lists().await[0]["sessions"][0]["session"].take();
+    let session = RunId::parse(session.as_str().unwrap()).unwrap();
+    home.closes("tools", session).await.unwrap();
+    home.backends.until_running(0).await;
+    assert_eq!(home.stands().await.0, "ended");
+}
+
+/// A tool of a person's own that breaks down says why in its own words, to
+/// them, and only for as long as there is a program that said it. One that
+/// keeps a folder may say what they signed in with, and only how much is told.
+#[tokio::test]
+async fn a_program_that_crashed_says_why_in_its_own_words() {
+    let (home, _told) = Home::with_server().await;
+    let nothing = json!({ "nothing": { "program": "tools" } });
+    home.uses(json!({ "do": "die" })).await.unwrap_err();
+    assert_eq!(home.errors_of("tools").await, nothing);
+    home.clock.advance_ms(2_000);
+    home.uses(json!({ "do": "crash" })).await.unwrap_err();
+    let said = home.errors_of("tools").await;
+    assert_eq!(said["said"]["text"], "boom: no such file\n");
+    home.deletes("tools").await.unwrap();
+    home.creates(&server()).await.unwrap();
+    assert_eq!(home.errors_of("tools").await, nothing);
+
+    home.deletes("tools").await.unwrap();
+    let mut keeps = server();
+    keeps["folder"] = json!({ "kept": { "megabytes": 16 } });
+    home.creates(&keeps).await.unwrap();
+    home.uses(json!({ "do": "crash" })).await.unwrap_err();
+    let withheld = home.errors_of("tools").await;
+    assert_eq!(withheld["withheld"]["bytes"], 19);
 }
 
 /// Each of several at once is given its own answer.

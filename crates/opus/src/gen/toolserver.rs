@@ -229,7 +229,9 @@ pub mod toolserver {
             summary: "Disconnect a tool server.",
             args_schema: None,
             title: "Disconnect this server",
-            sentence: None,
+            sentence: Some(
+                "Its tools are offered no more, and what you allowed of them is forgotten. A program of yours that it is stops, and stays under Programs with its folder.",
+            ),
         };
         type Args = ToolserverDeleteArgs;
         type Answer = ToolserverDeleteAnswer;

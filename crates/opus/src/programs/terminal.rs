@@ -2,7 +2,8 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! A program at its terminal: a person opens it, types there, has it shown
-//! as large as their screen, and closes it.
+//! as large as their screen, and closes it. Any other session of a program is
+//! ended here too, whoever it was opened for: the program is its person's.
 //!
 //! It is theirs and no page's: whoever of theirs comes back to it reads on.
 //! What is typed is given to the program once. Where the service did not
@@ -149,14 +150,15 @@ impl Programs<'_> {
         self.opus.admits(id, None, enter, of).await
     }
 
-    /// Ends the terminal `id` of `program`. One that ended is closed.
+    /// Ends the session `id` of `program`, whatever it is used as. One that
+    /// ended is closed.
     async fn closes(&self, id: RunId, program: String, enter: Enter) -> Result<(), Refusal> {
         let held = self.opus.held.clone();
         let closed = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let rows = tx.athanor(&enter(tx)?);
             let session = rows::session(&rows, id)?.ok_or(NO_SESSION)?;
             let of = rows::program_of(&rows, &session.server)?.ok_or(NO_SESSION)?;
-            if !terminal_of(program)(&of, &session) {
+            if of.name != program {
                 return Err(NO_SESSION);
             }
             settle(&held, tx, &rows, id, &Over::CLOSED).map(drop)

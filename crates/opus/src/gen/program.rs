@@ -184,6 +184,73 @@ pub mod program {
             None
         }
     }
+    /// What a server of tools of yours wrote of its errors as it last ended by itself.
+    pub struct ProgramErrors;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramErrorsArgs {
+        pub program: String,
+    }
+    ::prima::object_only!(ProgramErrorsArgs);
+    impl ::std::fmt::Debug for ProgramErrorsArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramErrorsArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramErrorsArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramErrorsAnswer {
+        #[serde(rename = "nothing")]
+        Nothing { program: String },
+        #[serde(rename = "said")]
+        Said { at: u64, program: String, text: String },
+        #[serde(rename = "withheld")]
+        Withheld { at: u64, bytes: u64, program: String },
+    }
+    ::prima::object_only!(ProgramErrorsAnswer);
+    impl ::std::fmt::Debug for ProgramErrorsAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramErrorsAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramErrors {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.errors");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            summary: "What a server of tools of yours wrote of its errors as it last ended by itself.",
+            args_schema: None,
+            title: "What it wrote of its errors",
+            sentence: None,
+        };
+        type Args = ProgramErrorsArgs;
+        type Answer = ProgramErrorsAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// What a program of yours runs, what it is given and where it may reach.
     pub struct ProgramInspect;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -435,7 +502,7 @@ pub mod program {
             None
         }
     }
-    /// Open a program's terminal, type there, or close it.
+    /// Open a program's terminal, type there, or end a session of the program.
     pub struct ProgramSession;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -491,7 +558,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("act", "Do"), ("program", "Program")],
-            summary: "Open a program's terminal, type there, or close it.",
+            summary: "Open a program's terminal, type there, or end a session of the program.",
             args_schema: None,
             title: "Program",
             sentence: None,
@@ -1021,6 +1088,7 @@ pub mod program {
         pub opened_at: u64,
         pub session: String,
         pub state: SessionState,
+        pub way: Way,
     }
     ::prima::object_only!(Session);
     impl ::std::fmt::Debug for Session {
@@ -1228,6 +1296,11 @@ pub mod program {
             &self,
             call: ::sanctum::Admitted<ProgramDelete>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramDeleteAnswer, ::prima::Refusal>>;
+        /// What a server of tools of yours wrote of its errors as it last ended by itself.
+        fn errors(
+            &self,
+            call: ::sanctum::Admitted<ProgramErrors>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ProgramErrorsAnswer, ::prima::Refusal>>;
         /// What a program of yours runs, what it is given and where it may reach.
         fn inspect(
             &self,
@@ -1257,7 +1330,7 @@ pub mod program {
             &self,
             call: ::sanctum::Admitted<ProgramList>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramListAnswer, ::prima::Refusal>>;
-        /// Open a program's terminal, type there, or close it.
+        /// Open a program's terminal, type there, or end a session of the program.
         fn session(
             &self,
             call: ::sanctum::Admitted<ProgramSession>,
@@ -1298,6 +1371,7 @@ pub mod program {
         catalog
             .with::<ProgramCreate>()
             .with::<ProgramDelete>()
+            .with::<ProgramErrors>()
             .with::<ProgramInspect>()
             .with::<ProgramInstall>()
             .with::<ProgramList>()
@@ -1308,9 +1382,10 @@ pub mod program {
 }
 pub use program::{
     ProgramCreate, ProgramCreateAnswer, ProgramCreateArgs, ProgramDelete,
-    ProgramDeleteAnswer, ProgramDeleteArgs, ProgramHandlers, ProgramInspect,
-    ProgramInspectAnswer, ProgramInspectArgs, ProgramInstall, ProgramInstallAnswer,
-    ProgramInstallArgs, ProgramList, ProgramListAnswer, ProgramListArgs, ProgramOutput,
-    ProgramOutputSubject, ProgramSession, ProgramSessionAnswer, ProgramSessionArgs,
-    ProgramUpdate, ProgramUpdateAnswer, ProgramUpdateArgs,
+    ProgramDeleteAnswer, ProgramDeleteArgs, ProgramErrors, ProgramErrorsAnswer,
+    ProgramErrorsArgs, ProgramHandlers, ProgramInspect, ProgramInspectAnswer,
+    ProgramInspectArgs, ProgramInstall, ProgramInstallAnswer, ProgramInstallArgs,
+    ProgramList, ProgramListAnswer, ProgramListArgs, ProgramOutput, ProgramOutputSubject,
+    ProgramSession, ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate,
+    ProgramUpdateAnswer, ProgramUpdateArgs,
 };
