@@ -423,13 +423,13 @@ fn no_secret_leaves_by_any_job() {
         let every: BTreeSet<_> = vectors.texts("jobs").into_iter().collect();
         assert_eq!(jobs, every, "every kind of job there is");
 
-        // The tokens a provider granted are the only ones no upstream was
-        // sent, and the signing secret is sent to nobody.
+        // No upstream was sent the tokens a provider granted, the signing
+        // secret, or either field of the bundle.
         let seen = seen.lock().unwrap();
         let sent = secrets.iter().filter(|secret| holds(&seen, secret)).count();
         assert_eq!(
             sent,
-            secrets.len() - tokens.len() - 2,
+            secrets.len() - tokens.len() - 3,
             "the search finds what is there"
         );
         let logged = teller::testkit::logged();
