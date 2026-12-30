@@ -274,7 +274,7 @@ func TestUpAsksWhetherTheCYFRWasMovedHere(t *testing.T) {
 					}
 					return
 				}
-				if err == nil || !strings.Contains(err.Error(), " cyfr-kept"+markSuffix+"-2`") || !strings.Contains(err.Error(), "`cyfr up` asks at a terminal") {
+				if err == nil || strings.Contains(err.Error(), "docker ") || !strings.Contains(err.Error(), "run `cyfr up` in a terminal, which asks") {
 					t.Errorf("it answered %v", err)
 				}
 				if now := treeAt(t, s.project); !maps.Equal(now, files) || docker.marks["cyfr-kept"] != before {
@@ -304,7 +304,7 @@ func (t *typing) Read(p []byte) (int, error) {
 // by then, are refused, with Docker's mark and both folders as they were.
 func TestTheAnswerIsForTheFolderThatWasAsked(t *testing.T) {
 	for _, lost := range []bool{false, true} {
-		for _, while := range []string{"another is put in its place", "the old one is back"} {
+		for _, while := range []string{"another is put in its place", "the old one is back", "its project is another"} {
 			t.Run(fmt.Sprintf(".env lost %v, %s", lost, while), func(t *testing.T) {
 				s := newFirstRunScenario(t)
 				before, aside, other := filepath.Join(t.TempDir(), "gone"), filepath.Join(t.TempDir(), "aside"), t.TempDir()
@@ -333,6 +333,13 @@ func TestTheAnswerIsForTheFolderThatWasAsked(t *testing.T) {
 						cyfr(before)
 						return
 					}
+					if while == "its project is another" {
+						if err := os.WriteFile(".env", []byte("CYFR_BROWSER=none\n"+access.ProjectVar+"=cyfr-another\n"), 0o600); err != nil {
+							t.Error(err)
+						}
+						mine = treeAt(t, s.project)
+						return
+					}
 					at = aside
 					if err := os.Rename(s.project, aside); err != nil {
 						t.Skip("this system keeps a folder that is in use: ", err)
@@ -350,13 +357,16 @@ func TestTheAnswerIsForTheFolderThatWasAsked(t *testing.T) {
 					err = ownFolder(t.Context(), &out)
 				}
 				want := "is another folder by now than the one that was asked about"
-				if while == "the old one is back" {
+				switch while {
+				case "the old one is back":
 					want = "is of the CYFR in " + before
+				case "its project is another":
+					want = "has another project by now than cyfr-kept, which was asked about"
 				}
 				if err == nil || !strings.Contains(err.Error(), want) || !strings.Contains(out.String(), "Was that CYFR moved here?") {
 					t.Errorf("it answered %v\n%s", err, out.String())
 				}
-				if docker.marks["cyfr-kept"] != before || !maps.Equal(treeAt(t, at), mine) || !maps.Equal(treeAt(t, other), others) {
+				if len(docker.marks) != 1 || docker.marks["cyfr-kept"] != before || !maps.Equal(treeAt(t, at), mine) || !maps.Equal(treeAt(t, other), others) {
 					t.Errorf("the marks are %v, and the folders hold %v and %v", docker.marks, slices.Sorted(maps.Keys(treeAt(t, at))), slices.Sorted(maps.Keys(treeAt(t, other))))
 				}
 			})

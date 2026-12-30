@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -54,6 +53,9 @@ var whose = []struct {
 	// The folder at hand had the stack before, and comes back after it was handed to
 	// the one that is gone now: its record is its own.
 	{"gone, and had it from here", cell{stop, asked}, cell{stop, asked}, cell{stop, asked}, both(itsOwn)},
+	// The one that had it before is there again and says its name; a container that it
+	// left, and the record of the folder at hand, still name it. The mark does not.
+	{"gone, and had it from another", cell{stop, asked}, cell{stop, asked}, cell{stop, asked}, both(itsOwn)},
 }
 
 // Every row holds whether the project has the folder's name, as one of a release
@@ -138,15 +140,19 @@ func whoseIs(t *testing.T, original, copySays, copyNamed, project string, linked
 	if err := os.Mkdir(filepath.Dir(dir), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	recorded := place
-	if original == "gone, and had it from here" {
+	recorded, older := place, filepath.Join(temp, "older")
+	switch original {
+	case "gone, and had it from here":
 		recorded = dir
+	case "gone, and had it from another":
+		recorded = older
+		says(t, older, "both", project, older)
 	}
 	says(t, dir, copySays, project, recorded)
 	switch original {
 	case "another project":
 		says(t, place, "the line", "cyfr-another", place)
-	case "gone", "gone, and had it from here":
+	case "gone", "gone, and had it from here", "gone, and had it from another":
 		if err := os.Remove(place); err != nil {
 			t.Fatal(err)
 		}
@@ -162,6 +168,9 @@ func whoseIs(t *testing.T, original, copySays, copyNamed, project string, linked
 	docker.st.Containers["cyfrd"] = &fakeContainer{Name: "cyfrd", Service: CyfrService, State: "running", Folder: typed}
 	if !running {
 		clear(docker.st.Containers)
+	}
+	if original == "gone, and had it from another" {
+		docker.st.Containers["older"] = &fakeContainer{Name: "older", Service: "teller", State: "exited", Folder: older}
 	}
 
 	before := evidence(t, docker, place, dir)
@@ -351,96 +360,209 @@ func TestACYFRWhoseDiskIsAwayKeepsItsStack(t *testing.T) {
 	}
 }
 
-// A stack that was handed to another folder, by the question or by the command that
-// the refusal gives, is that one's: the folder that had it before comes back and is
-// refused beside it, and once the new one is away too it is refused while the stack
-// runs, and asked while it is stopped, as any other. It has it again by a word alone.
+// A stack that was handed to another folder is that one's: the folder that had it
+// before comes back and is refused beside it, and once the new one is away too it is
+// refused while the stack runs, and asked while it is stopped, as any other. It has
+// it again by a word alone.
 func TestAFolderThatHadTheStackBeforeIsAskedToo(t *testing.T) {
-	for _, typed := range []bool{false, true} {
-		for _, running := range []bool{false, true} {
-			t.Run(fmt.Sprintf("typed %v, running %v", typed, running), func(t *testing.T) {
-				a := newAway(t, false, false)
-				a.goes(t, a.h.dir, a.parked)
-				if typed {
-					var m *Moved
-					if err := takes(t, a.dir, a.copyOf, nil); !errors.As(err, &m) {
-						t.Fatalf("the copy answered %v", err)
-					}
-					args := markArgs("home", a.dir, 2)
-					if !strings.Contains(m.Error(), "`docker "+strings.Join(quoted(runtime.GOOS, args), " ")+"`") {
-						t.Fatalf("the refusal does not give docker %v:\n%v", args, m)
-					}
-					if _, err := a.copyOf.Run(bg, Call{Args: args}); err != nil {
-						t.Fatal(err)
-					}
-					if err := takes(t, a.dir, a.copyOf, nil); err != nil {
-						t.Fatalf("marked by hand, it answered %v", err)
-					}
-				} else {
-					movedTo(t, a.dir, a.copyOf)
+	for _, running := range []bool{false, true} {
+		t.Run(fmt.Sprintf("running %v", running), func(t *testing.T) {
+			a := newAway(t, false, false)
+			a.goes(t, a.h.dir, a.parked)
+			movedTo(t, a.dir, a.copyOf)
+			if a.first.st.Marks["home"] != a.dir || len(a.first.st.OldMarks) != 0 {
+				t.Errorf("the marks are %v, and of the turns before %v", a.first.st.Marks, a.first.st.OldMarks)
+			}
+			if running {
+				e, err := locks(t, a.dir, a.copyOf)
+				if err != nil {
+					t.Fatal(err)
 				}
-				if a.first.st.Marks["home"] != a.dir || len(a.first.st.OldMarks) != 0 {
-					t.Errorf("the marks are %v, and of the turns before %v", a.first.st.Marks, a.first.st.OldMarks)
+				a.copyOf.startStack(t, a.head)
+				e.unlock()
+			}
+			a.comes(t, a.h.dir, a.parked)
+			if err := takes(t, a.h.dir, a.first, nil); err == nil || !strings.Contains(err.Error(), "is of the CYFR in "+a.dir) {
+				t.Errorf("beside the new one, the old answered %v", err)
+			}
+			a.goes(t, a.dir, a.parked)
+			err := takes(t, a.h.dir, a.first, nil)
+			if running {
+				if !errors.As(err, new(errRuns)) || len(a.first.runningServices()) == 0 {
+					t.Fatalf("while it runs, the old one answered %v", err)
 				}
-				if running {
-					e, err := locks(t, a.dir, a.copyOf)
-					if err != nil {
-						t.Fatal(err)
-					}
-					a.copyOf.startStack(t, a.head)
-					e.unlock()
+				for _, c := range a.first.st.Containers {
+					c.State = "exited"
 				}
-				a.comes(t, a.h.dir, a.parked)
-				if err := takes(t, a.h.dir, a.first, nil); err == nil || !strings.Contains(err.Error(), "is of the CYFR in "+a.dir) {
-					t.Errorf("beside the new one, the old answered %v", err)
-				}
-				a.goes(t, a.dir, a.parked)
-				err := takes(t, a.h.dir, a.first, nil)
-				if running {
-					if !errors.As(err, new(errRuns)) || len(a.first.runningServices()) == 0 {
-						t.Fatalf("while it runs, the old one answered %v", err)
-					}
-					for _, c := range a.first.st.Containers {
-						c.State = "exited"
-					}
-				}
-				if a.first.st.Marks["home"] != a.dir {
-					t.Fatalf("the marks are %v", a.first.st.Marks)
-				}
-				movedTo(t, a.h.dir, a.first)
-				if a.first.st.Marks["home"] != a.h.dir {
-					t.Errorf("handed back, the marks are %v", a.first.st.Marks)
-				}
-			})
-		}
+			}
+			if a.first.st.Marks["home"] != a.dir {
+				t.Fatalf("the marks are %v", a.first.st.Marks)
+			}
+			movedTo(t, a.h.dir, a.first)
+			if a.first.st.Marks["home"] != a.h.dir {
+				t.Errorf("handed back, the marks are %v", a.first.st.Marks)
+			}
+		})
 	}
 }
 
-// The word is for the folder that was asked about, and for the one it is of: neither
-// another folder put in its place meanwhile, nor another away, has it by that word.
-func TestTheWordIsForTheFolderThatWasAsked(t *testing.T) {
+// Moved again and again, a CYFR goes on from where it was last, whatever the places
+// before still have: the first is there and says the name, each has left a container
+// that ended, the marks of the turns before could not be removed, and no folder but
+// the first has a record of its own.
+func TestMovesInALineGoOnFromTheLastOne(t *testing.T) {
 	a := newAway(t, false, false)
 	a.goes(t, a.h.dir, a.parked)
-	var m *Moved
-	if err := takes(t, a.dir, a.copyOf, nil); !errors.As(err, &m) {
-		t.Fatalf("the copy answered %v", err)
+	docker := a.first.beside(a.dir, "home")
+	leaves := func(dir string) {
+		a.first.st.Containers["left by "+dir] = &fakeContainer{Name: "left by " + dir, Service: CyfrService, State: "exited", Folder: dir}
 	}
-	if err := takes(t, a.dir, a.copyOf, &Moved{Project: "home", From: "/elsewhere", at: m.at}); !errors.As(err, new(*Moved)) {
-		t.Errorf("by the word for another folder it answered %v", err)
+	leaves(a.h.dir)
+	last := a.dir
+	for turn := 2; turn < 6; turn++ {
+		docker = a.first.beside(last, "home")
+		docker.hook = func(_ context.Context, c *fakeCall) *fakeAnswer {
+			if c.Args[0] == "volume" && c.Args[1] == "rm" {
+				return &fakeAnswer{Code: 1, Stderr: "volume is in use\n"}
+			}
+			return nil
+		}
+		record := read(t, filepath.Join(last, stateDir, claimFile))
+		movedTo(t, last, docker)
+		if a.first.st.Marks["home"] != last || a.first.st.Turns["home"] != turn {
+			t.Fatalf("moved for the turn %d, the marks are %v and %v", turn, a.first.st.Marks, a.first.st.Turns)
+		}
+		if turn == 2 {
+			a.comes(t, a.h.dir, a.parked)
+		}
+		leaves(last)
+		// The folder's own word was not written.
+		writeFile(t, filepath.Join(last, stateDir, claimFile), []byte(record))
+		next := filepath.Join(filepath.Dir(last), fmt.Sprintf("turn-%d", turn))
+		if err := os.Rename(last, next); err != nil {
+			t.Fatal(err)
+		}
+		last = next
+		if err := takes(t, a.h.dir, a.first, nil); !errors.As(err, new(*Moved)) {
+			t.Errorf("after the turn %d, the first folder is not asked: %v", turn, err)
+		}
 	}
-	aside := filepath.Join(t.TempDir(), "aside")
-	if err := os.Rename(a.dir, aside); err != nil {
-		t.Fatal(err)
+	// Once the stack runs from any of them, nobody else is given it.
+	a.first.st.Containers["left by "+a.h.dir].State = "running"
+	if err := takes(t, last, a.first.beside(last, "home"), nil); !errors.As(err, new(errRuns)) {
+		t.Errorf("while the first folder's runs, the last answered %v", err)
 	}
-	if err := os.CopyFS(a.dir, os.DirFS(aside)); err != nil {
-		t.Fatal(err)
+}
+
+// The word is for the folder that was asked about, for its project and for the CYFR it
+// is of, and is held to them before anything is given: also where the folder at hand
+// would have something of its own by then, or nobody has the stack.
+func TestTheWordIsForWhatWasAsked(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		// then is what happens between the question and the answer; moved is where
+		// the folder that was asked about is by then.
+		then func(t *testing.T, a *away, aside string)
+		says string
+	}{
+		{"a copy is put in its place", func(t *testing.T, a *away, aside string) {
+			if err := os.CopyFS(a.dir, os.DirFS(aside)); err != nil {
+				t.Fatal(err)
+			}
+		}, "is another folder by now"},
+		{"an empty folder is put in its place", func(t *testing.T, a *away, _ string) {
+			if err := os.Mkdir(a.dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+		}, "is another folder by now"},
+		{"a CYFR with another project is put in its place", func(t *testing.T, a *away, _ string) {
+			says(t, a.dir, "the line", "cyfr-another", a.dir)
+		}, "is another folder by now"},
+		{"its project is another", func(t *testing.T, a *away, aside string) {
+			if err := os.Rename(aside, a.dir); err != nil {
+				t.Fatal(err)
+			}
+			if err := EditEnvFile(filepath.Join(a.dir, ".env"), map[string]string{ProjectVar: "cyfr-another"}, nil); err != nil {
+				t.Fatal(err)
+			}
+		}, "has another project by now than home"},
+		{"it is empty", func(t *testing.T, a *away, aside string) {
+			if err := os.Rename(aside, a.dir); err != nil {
+				t.Fatal(err)
+			}
+			for _, name := range []string{".env", "docker-compose.yml", stateDir} {
+				if err := os.RemoveAll(filepath.Join(a.dir, name)); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}, "has another project by now than home"},
+	} {
+		for _, marked := range []bool{true, false} {
+			for _, back := range []bool{false, true} {
+				t.Run(fmt.Sprintf("%s, marked %v, the old one is back and runs %v", c.name, marked, back), func(t *testing.T) {
+					a := newAway(t, false, false)
+					// Without a mark, the containers that ended say whose it is.
+					a.first.st.Containers["cyfrd"] = &fakeContainer{Name: "cyfrd", Service: CyfrService, State: "exited", Folder: a.h.dir}
+					if !marked {
+						clear(a.first.st.Marks)
+					}
+					a.goes(t, a.h.dir, a.parked)
+					e, err := Open(a.dir, a.copyOf)
+					if err != nil {
+						t.Fatal(err)
+					}
+					var m *Moved
+					if err := e.CheckOwner(bg); !errors.As(err, &m) {
+						t.Fatalf("the copy answered %v", err)
+					}
+					aside := filepath.Join(t.TempDir(), "aside")
+					if err := os.Rename(a.dir, aside); err != nil {
+						t.Fatal(err)
+					}
+					c.then(t, a, aside)
+					if back {
+						a.comes(t, a.h.dir, a.parked)
+						a.first.st.Containers["cyfrd"].State = "running"
+					}
+					before := evidence(t, a.first, a.dir, aside, a.h.dir)
+					// By the engine that asked, as cyfr up goes on, and by a new one.
+					other, err := Open(a.dir, a.copyOf)
+					if err != nil {
+						t.Fatal(err)
+					}
+					for _, e := range []*Engine{e, other} {
+						e.SayMoved(m)
+						unlock, err := e.Lock("up")
+						if err == nil {
+							err = e.Take(bg)
+							unlock()
+						}
+						if err == nil || !strings.Contains(err.Error(), c.says) {
+							t.Errorf("it answered %v", err)
+						}
+					}
+					if after := evidence(t, a.first, a.dir, aside, a.h.dir); after != before {
+						t.Errorf("there is now\n%s\nof\n%s", after, before)
+					}
+				})
+			}
+		}
 	}
-	before := evidence(t, a.first, a.dir, aside)
-	if err := takes(t, a.dir, a.copyOf, m); err == nil || !strings.Contains(err.Error(), "is another folder by now than the one that was asked about") {
-		t.Errorf("the folder put in its place answered %v", err)
+	a := newAway(t, false, false)
+	a.goes(t, a.h.dir, a.parked)
+	if err := takes(t, a.dir, a.copyOf, &Moved{Project: "home", From: "/elsewhere", at: folderNow(a.dir)}); !errors.As(err, new(*Moved)) {
+		t.Errorf("by the word for another CYFR it answered %v", err)
 	}
-	if after := evidence(t, a.first, a.dir, aside); after != before {
-		t.Errorf("there is now\n%s\nof\n%s", after, before)
+}
+
+// What a move is refused with holds no command that would make it, whenever it is
+// typed: a terminal asks.
+func TestTheRefusalOfAMoveGivesNoCommandOfDockers(t *testing.T) {
+	a := newAway(t, false, false)
+	a.goes(t, a.h.dir, a.parked)
+	err := takes(t, a.dir, a.copyOf, nil)
+	if !errors.As(err, new(*Moved)) || strings.Contains(err.Error(), "docker ") || !strings.Contains(err.Error(), "run `cyfr up` in a terminal, which asks") {
+		t.Errorf("the refusal reads %v", err)
 	}
 }
 

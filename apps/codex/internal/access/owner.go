@@ -157,11 +157,11 @@ func (e *Engine) naming(ctx context.Context) (naming, error) {
 		}
 	}
 	if n.name == "" {
-		n.fresh = true
-		// The one it looked with, where it did.
-		if n.name = e.project; n.name == "" {
-			n.name, err = NewProject()
+		// The one it looked with, where it did. No other name is nobody's.
+		if e.minted == "" {
+			e.minted, err = NewProject()
 		}
+		n.name, n.fresh = e.minted, true
 	}
 	return n, err
 }
@@ -280,9 +280,19 @@ type owned struct {
 // and a person has said that it was moved here (Moved). What this folder says of
 // itself gives it nothing: a copy says the same, and so does one that had it before.
 //
+// Only the last mark says it, where there is one: a container that was left, and the
+// folder this one was when it took the project, may be of an owner before. But what
+// runs is asked of all of them.
+//
 // Of networks and volumes that neither is beside, nothing says whose they are, and
 // nobody takes them (errWhose).
+//
+// A person's word that was given is held to what it was given for first, whatever
+// comes after (heldTo).
 func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
+	if err := e.heldTo(n); err != nil {
+		return owned{}, err
+	}
 	if n.fresh {
 		return owned{}, nil
 	}
@@ -316,7 +326,10 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 	// started from here.
 	here, runs, elsewhere := false, "", ""
 	for _, c := range started {
-		other(c[0])
+		// By another spelling it may still be the owner's.
+		if len(marks) == 0 || c[0] != "" && sameFolder(c[0], marks[0].folder) {
+			other(c[0])
+		}
 		own := c[0] != "" && e.isOwn(c[0])
 		here = here || own
 		if running(c[1]) {
@@ -336,7 +349,9 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 		runs = elsewhere
 	}
 	held := len(from) > 0
-	other(n.folder)
+	if len(marks) == 0 {
+		other(n.folder)
+	}
 	// A spelling that has the name counts before one that says nothing.
 	var untold error
 	why := ""
@@ -370,15 +385,27 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 		}
 		return owned{}, errWhose{dir: e.dir, what: "Docker holds " + strings.Join(left, ", ") + ", and nothing says which folder's CYFR made them", how: how}
 	}
-	m := &Moved{Project: n.name, From: from[0], Dir: e.dir, Why: why, said: n.said, mark: markArgs(n.name, placeOf(e.dir), owner.turn+1)}
-	m.at = folderNow(e.dir)
-	switch said := e.moved; {
-	case said == nil || said.Project != m.Project || said.From != m.From:
-		return owned{}, m
-	case said.at == nil || m.at == nil || !os.SameFile(said.at, m.at):
-		return owned{}, fmt.Errorf("%s is another folder by now than the one that was asked about. Nothing was started or changed. Run this again", e.dir)
+	if e.moved == nil || e.moved.From != from[0] {
+		return owned{}, &Moved{Project: n.name, From: from[0], Dir: e.dir, Why: why, at: folderNow(e.dir)}
 	}
 	return owner, nil
+}
+
+// heldTo refuses where a person has said what was moved here (SayMoved), and the
+// folder or its project, as n has it, is another by now than the one they were asked
+// about.
+func (e *Engine) heldTo(n naming) error {
+	if e.moved == nil {
+		return nil
+	}
+	now := folderNow(e.dir)
+	switch {
+	case now == nil || e.moved.at == nil || !os.SameFile(e.moved.at, now):
+		return fmt.Errorf("%s is another folder by now than the one that was asked about. Nothing was started or changed. Run `cyfr up` again", e.dir)
+	case n.fresh || n.name != e.moved.Project:
+		return fmt.Errorf("%s has another project by now than %s, which was asked about. Nothing was started or changed. Run `cyfr up` again", e.dir, e.moved.Project)
+	}
+	return nil
 }
 
 // left are the networks and volumes Docker holds of the project named name, each
@@ -462,21 +489,13 @@ func (e errRuns) Error() string {
 // person's to say (Engine.SayMoved), whom cyfr up asks at a terminal.
 type Moved struct {
 	Project, From, Dir, Why string
-	// said is whether this folder says the project's name, and mark the docker
-	// arguments that mark the project as this folder's: the same word, typed.
-	said bool
-	mark []string
 	// at is the folder at Dir as it is refused: the word is for that one alone.
 	at os.FileInfo
 }
 
 func (m *Moved) Error() string {
-	typed := "type `docker " + strings.Join(quoted(runtime.GOOS, m.mark), " ") + "`"
-	if !m.said {
-		typed = "put the line " + ProjectVar + "=" + m.Project + " into the .env of " + m.Dir + " and " + typed
-	}
 	return fmt.Sprintf("What Docker holds as %s is of the CYFR in %s, and that folder %s. Whether that CYFR was moved to %s is yours to say. Nothing was started or changed. "+
-		"If it was, `cyfr up` asks at a terminal, or %s. If it is only away, as on a disk that is not plugged in, this folder is a copy: put the line %s=%s into its .env, which makes it a CYFR of its own", m.Project, m.From, m.Why, m.Dir, typed, ProjectVar, newName())
+		"If it was, run `cyfr up` in a terminal, which asks. If it is only away, as on a disk that is not plugged in, this folder is a copy: put the line %s=%s into its .env, which makes it a CYFR of its own", m.Project, m.From, m.Why, m.Dir, ProjectVar, newName())
 }
 
 // rivalOf refuses the project named name to the folder dir while the folder other,

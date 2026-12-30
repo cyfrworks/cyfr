@@ -101,6 +101,8 @@ type Engine struct {
 	project               string
 	projectErr            error
 	settled, fresh, taken bool
+	// minted is the name this engine made for a folder that says none.
+	minted string
 	// moved is what a person has said was moved to this folder (SayMoved).
 	moved *Moved
 	// mu guards lock, holder, files and updateRetirements.
