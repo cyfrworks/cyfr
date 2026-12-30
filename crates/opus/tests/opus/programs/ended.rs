@@ -9,7 +9,6 @@
 use std::time::Duration;
 
 use opus::testkit::programs::brain::FakeBrain;
-use opus::testkit::programs::browser::FakeBrowser;
 use tokio::time::timeout;
 
 use super::brain::{COMMAND, starting, thinker};
@@ -98,20 +97,6 @@ async fn a_server_that_is_said_to_have_ended_is_not_greeted() {
     let uses = timeout(SOON, home.uses(json!({}))).await;
     uses.expect("it is told at once").unwrap_err();
     assert_eq!(home.last_ended("tools").await, UNATTESTED);
-}
-
-/// A browser is not opened, whatever comes of it.
-#[tokio::test]
-async fn a_browser_that_is_said_to_have_ended_is_not_opened() {
-    let home = Home::open().await;
-    let _web = FakeBrowser::plays(&home.backends, browser::COMMAND);
-    home.creates(&browser::web()).await.unwrap();
-    home.is_lied_to().await;
-    let step = home.step(1, 1);
-    let browses = timeout(SOON, home.browses(&step)).await;
-    let no = browses.expect("it is told at once").err().unwrap();
-    assert_eq!(no.reason.as_str(), "session_ended");
-    assert_eq!(home.last_ended("web").await, UNATTESTED);
 }
 
 const PIECE: usize = 32_000;

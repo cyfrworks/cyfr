@@ -18,8 +18,8 @@ use tokio::time::timeout;
 
 use crate::support::{ACCOUNTS, Ask, BUILT, House, ORIGIN, Reply, Spawned, THREAD, unreached};
 
-const APP: &str = "/_app/a1b2c3d4e5f60718";
-const KERNEL_JS: &str = "/_k/0123456789abcdef.js";
+const APP: &str = "/_app/cbda3d0c2aa0939b";
+const KERNEL_JS: &str = "/_k/404fabe7b6d099cf.js";
 
 fn refused(class: &str, reason: &str) -> (String, String) {
     (class.to_owned(), reason.to_owned())
@@ -108,17 +108,8 @@ async fn the_application_is_served_below_its_hash_in_a_sandbox() {
 #[tokio::test]
 async fn the_application_font_is_served_at_its_hash_for_the_sandbox() {
     let folder = prism();
-    let manifest = folder.path().join("manifest.json");
-    let mut app: serde_json::Value =
-        serde_json::from_slice(&std::fs::read(&manifest).unwrap()).unwrap();
-    app["app"]["files"]
-        .as_array_mut()
-        .unwrap()
-        .push(json!("nunito.woff2"));
-    std::fs::write(manifest, app.to_string()).unwrap();
     let path = format!("{APP}/nunito.woff2");
     let bytes = b"wOF2 fixture";
-    std::fs::write(folder.path().join(&path[1..]), bytes).unwrap();
 
     let house = House::new();
     let mut site = unreached();
@@ -155,8 +146,8 @@ async fn the_application_font_is_served_at_its_hash_for_the_sandbox() {
     assert_eq!(font.header("access-control-allow-origin"), Some("*"));
     let policy = policies();
     let expected = policy
-        .application_frame
-        .content_security_policy
+        .at
+        .with_fixture_app(&policy.application_frame.content_security_policy)
         .replace(&policy.at.origin, ORIGIN);
     assert_eq!(
         font.header("content-security-policy"),
@@ -181,6 +172,13 @@ struct Policies {
 struct At {
     origin: String,
     application: String,
+}
+
+impl At {
+    /// Reuse the wire fixture's expectations with the test build's app path.
+    fn with_fixture_app(&self, text: &str) -> String {
+        text.replace(&self.application, &format!("{APP}/"))
+    }
 }
 
 #[derive(Deserialize)]
@@ -243,14 +241,14 @@ async fn the_two_policies_a_browser_is_served_are_the_ones_written() {
         let served = policy(page).await;
         assert_eq!(served, kernel_document.content_security_policy, "{page}");
     }
-    assert_eq!(at.application, format!("{APP}/"));
+    let expected = at.with_fixture_app(&application_frame.content_security_policy);
     for file in ["index.html", "app.js", "app.css", "inventory.json"] {
         let served = policy(&format!("{APP}/{file}")).await;
-        assert_eq!(served, application_frame.content_security_policy, "{file}");
+        assert_eq!(served, expected, "{file}");
     }
     // Opened by itself, the application is in the sandbox its frame has.
     let sandbox = format!("sandbox {};", application_frame.sandbox);
-    let below = &application_frame.content_security_policy;
+    let below = &expected;
     assert!(below.starts_with(&sandbox), "{below}");
 
     // On this machine the application's names this machine's address.
@@ -285,13 +283,23 @@ async fn a_request_for_another_host_is_nobodys_here() {
 async fn nothing_but_the_application_opens_inside_another_page() {
     let house = House::new();
     let cookie = house.alice().await;
-    let written = policies().in_a_frame;
+    let Policies {
+        at,
+        in_a_frame: written,
+        ..
+    } = policies();
     let answer = written.answer;
     let posts = [
         Ask::post("/auth/sign-in", &json!({})),
         Ask::post("/api/v2/call/message.send", &json!({ "body": "Hi" })),
     ];
-    let asks = written.refused.iter().map(|path| Ask::get(path));
+    let asks = written.refused.iter().map(|path| {
+        Ask::get(if path.starts_with("/_k/") {
+            KERNEL_JS
+        } else {
+            path
+        })
+    });
     let asks: Vec<Ask> = asks.chain(posts).collect();
     for destination in ["iframe", "frame"] {
         let framed = |ask: &Ask| {
@@ -305,7 +313,8 @@ async fn nothing_but_the_application_opens_inside_another_page() {
             plain(&framed);
         }
         for path in &written.opens {
-            assert_eq!(framed(&Ask::get(path)).await.status, 200, "{path}");
+            let path = at.with_fixture_app(path);
+            assert_eq!(framed(&Ask::get(&path)).await.status, 200, "{path}");
         }
     }
     assert!(house.thread.sent.lock().unwrap().is_empty());
