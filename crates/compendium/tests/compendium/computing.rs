@@ -16,9 +16,10 @@ use compendium::ops::{
 use compendium::testkit::FakeBuilds;
 use prima::Refusal;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
-use sanctum::testing::{AllowGate, Inline, Parts, athanor_of};
+use sanctum::testing::{AllowGate, FakeCustody, Inline, Parts, athanor_of};
 use tokio::time::timeout;
 
+use crate::registry::{published, pull, settle};
 use crate::seed::scroll;
 use crate::support::{Home, entry, me};
 
@@ -57,6 +58,12 @@ impl Held {
     /// Has `asked` go on until so many are held, none of them being answered,
     /// and a while longer.
     async fn holds(&self, count: usize, asked: &mut [Asked<'_>]) {
+        self.reaches(asked, || self.count() >= count).await;
+        assert_eq!(self.count(), count);
+    }
+
+    /// The same until it is `there`.
+    async fn reaches(&self, asked: &mut [Asked<'_>], there: impl Fn() -> bool) {
         let goes_on = async |asked: &mut [Asked<'_>]| {
             for one in asked {
                 let answer = timeout(Duration::from_millis(5), one).await;
@@ -64,7 +71,7 @@ impl Held {
             }
         };
         let reaches = async {
-            while self.count() < count {
+            while !there() {
                 goes_on(asked).await;
             }
         };
@@ -75,8 +82,56 @@ impl Held {
         for _ in 0..4 {
             goes_on(asked).await;
         }
-        assert_eq!(self.count(), count);
     }
+
+    /// What `asked` is answered once all of it was computed, and how often it
+    /// had to be.
+    async fn does(&self, mut asked: Asked<'_>) -> (Result<(), Refusal>, usize) {
+        let mut computed = 0;
+        let answers = async {
+            loop {
+                if let Ok(answer) = timeout(Duration::from_millis(5), &mut asked).await {
+                    return answer;
+                }
+                while self.count() > 0 {
+                    self.next();
+                    computed += 1;
+                }
+            }
+        };
+        let answer = timeout(Duration::from_secs(20), answers).await;
+        (answer.expect("it is answered"), computed)
+    }
+
+    /// A home whose computing is held here.
+    fn home(self: &Arc<Self>, parts: Parts) -> Home {
+        let parts = Parts {
+            tasks: self.clone(),
+            ..parts
+        };
+        let builds = Arc::new(FakeBuilds::default());
+        Home::started_by(self.0.clone(), builds, parts, |parts| {
+            AllowGate::default().sanctum(parts)
+        })
+    }
+}
+
+/// A call to read `file` of `named`, or to list what its source holds.
+fn reads<'a>(home: &'a Home, named: &str, file: Option<&str>) -> Asked<'a> {
+    let args = EntryInspectArgs {
+        entry: entry(named),
+        after: None,
+        digest: None,
+        file: file.map(str::to_owned),
+        from: None,
+        functions: None,
+        log: None,
+    };
+    Box::pin(async move {
+        let call = home.admit::<EntryInspect>(args).await;
+        let read = EntryHandlers::inspect(&*home.compendium, call).await;
+        read.map(drop)
+    })
 }
 
 /// Two are gone through at once, whoever asks for what, and one whose asker is
@@ -84,35 +139,13 @@ impl Held {
 #[tokio::test]
 async fn an_entry_is_gone_through_beside_everything_else() {
     let held = Arc::new(Held::default());
-    let parts = Parts {
-        tasks: held.clone(),
-        ..Home::parts()
-    };
-    let builds = Arc::new(FakeBuilds::default());
-    let home = Home::started_by(held.0.clone(), builds, parts, |parts| {
-        AllowGate::default().sanctum(parts)
-    });
+    let home = held.home(Home::parts());
     let named = entry("s:local.one:1.0.0");
     let root = scroll("one", "1.0.0", &[("SKILL.md", b"a")]);
     let shipped = Shipped::read(&root, &named).unwrap();
     assert_eq!(home.fill(athanor_of(me()), &[shipped]).await, Ok(1));
     let home = &home;
-    let reads = || -> Asked<'_> {
-        Box::pin(async {
-            let args = EntryInspectArgs {
-                entry: entry("s:local.one:1.0.0"),
-                after: None,
-                digest: None,
-                file: Some("SKILL.md".to_owned()),
-                from: None,
-                functions: None,
-                log: None,
-            };
-            let call = home.admit::<EntryInspect>(args).await;
-            let read = EntryHandlers::inspect(&*home.compendium, call).await;
-            read.map(drop)
-        })
-    };
+    let version = || reads(home, "s:local.one:1.0.0", Some("SKILL.md"));
     let forks: Asked<'_> = Box::pin(async {
         let args = EntryForkArgs {
             entry: entry("s:local.one"),
@@ -123,7 +156,7 @@ async fn an_entry_is_gone_through_beside_everything_else() {
         forked.map(drop)
     });
 
-    let mut asked = vec![reads(), reads(), forks];
+    let mut asked = vec![version(), version(), forks];
     held.holds(2, &mut asked).await;
     // Whoever asked for the first is gone, and it is still gone through.
     drop(asked.remove(0));
@@ -135,25 +168,92 @@ async fn an_entry_is_gone_through_beside_everything_else() {
     held.next();
     assert_eq!(asked.remove(0).await, Ok(()));
 
-    // So is what a build made, or a scroll that is its own source.
-    let source = r#"{"name":"mine","publisher":"local","version":"1.1.0","scroll":{}}"#;
-    home.write("s:local.mine", 1, &[("cyfr-manifest.json", source)])
-        .await
-        .unwrap();
-    let args = BuildCompileArgs {
-        entry: entry("s:local.mine"),
-        libraries: None,
-    };
-    let call = home.admit::<BuildCompile>(args).await;
-    BuildHandlers::compile(&*home.compendium, call)
-        .await
-        .unwrap();
-    let mut builds: Vec<Asked<'_>> = vec![Box::pin(async {
+    // A source is read, listed and written in the same places.
+    let source = || reads(home, "s:local.mine", Some("SKILL.md"));
+    let lists = || reads(home, "s:local.mine", None);
+    let mut asked = vec![version(), version(), source(), lists()];
+    held.holds(2, &mut asked).await;
+    for one in asked {
+        assert_eq!(held.does(one).await.0, Ok(()));
+    }
+    for one in [source(), lists()] {
+        assert_eq!(held.does(one).await, (Ok(()), 1));
+    }
+    let manifest = r#"{"name":"mine","publisher":"local","version":"1.1.0","scroll":{}}"#;
+    let writes: Asked<'_> = Box::pin(async {
+        let files = [("cyfr-manifest.json", manifest)];
+        home.write("s:local.mine", 1, &files).await.map(drop)
+    });
+    assert_eq!(held.does(writes).await, (Ok(()), 1));
+
+    // So is it read to be built, and what a build made, or a scroll that is its
+    // own source, is gone through there.
+    let orders: Asked<'_> = Box::pin(async {
+        let args = BuildCompileArgs {
+            entry: entry("s:local.mine"),
+            libraries: None,
+        };
+        let call = home.admit::<BuildCompile>(args).await;
+        let ordered = BuildHandlers::compile(&*home.compendium, call).await;
+        ordered.map(drop)
+    });
+    assert_eq!(held.does(orders).await, (Ok(()), 1));
+    let builds: Asked<'_> = Box::pin(async {
         home.tasks.settle().await;
         Ok(())
-    })];
-    held.holds(1, &mut builds).await;
-    held.next();
-    assert_eq!(builds.remove(0).await, Ok(()));
+    });
+    assert_eq!(held.does(builds).await, (Ok(()), 2));
     home.activate("s:local.mine:1.1.0").await.unwrap();
+}
+
+/// What a registry sends of a version is held for four pulls at once, and is
+/// checked where it is gone through. One more takes nothing of the kind before
+/// one of them is done.
+#[tokio::test]
+async fn what_registries_send_is_held_for_few_at_a_time() {
+    const NAMED: &str = "r:alice.weather:1.0.0";
+    let (mut shelf, _) = published().await;
+    let parts = shelf.parts("1.0.0");
+    let mut custody = FakeCustody::default();
+    for _ in 0..5 {
+        custody = shelf.pull(custody, "1.0.0", &parts);
+    }
+    let held = Arc::new(Held::default());
+    let home = held.home(Parts {
+        custody: custody.custody(),
+        ..Home::parts()
+    });
+    settle(&home, Vec::new()).await;
+    let home = &home;
+    let pulls = || -> Asked<'_> { Box::pin(async move { pull(home, NAMED).await.map(drop) }) };
+    let mut asked = Vec::new();
+    // Each asks for its tag, its image, its manifest and its three layers.
+    for sent in [6, 12, 18, 24, 27] {
+        asked.push(pulls());
+        held.reaches(&mut asked, || custody.asked().len() >= sent)
+            .await;
+        assert_eq!(custody.asked().len(), sent);
+    }
+    assert_eq!(held.count(), 2);
+    for one in asked {
+        assert_eq!(held.does(one).await.0, Ok(()));
+    }
+    assert_eq!(custody.asked().len(), 30);
+
+    // A layer that is another's is found to be where it is gone through.
+    for part in &parts[1..] {
+        shelf.lies(*part);
+        let custody = shelf.pull(FakeCustody::default(), "1.0.0", &parts);
+        shelf.lies(*part);
+        let held = Arc::new(Held::default());
+        let home = held.home(Parts {
+            custody: custody.custody(),
+            ..Home::parts()
+        });
+        settle(&home, Vec::new()).await;
+        let pulled = Box::pin(async { pull(&home, NAMED).await.map(drop) });
+        let (answer, computed) = held.does(pulled).await;
+        assert_eq!(answer.unwrap_err().reason.as_str(), "registry_digest_wrong");
+        assert_eq!(computed, 1);
+    }
 }

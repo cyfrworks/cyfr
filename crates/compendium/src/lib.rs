@@ -89,6 +89,10 @@ pub(crate) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
 /// How many go through what an entry is at once: an archive that is opened, a
 /// component that is checked. Each is held whole meanwhile.
 const COMPUTED_AT_ONCE: usize = 2;
+/// How many pulls have what a registry sends of a version at once, up to
+/// 32 MiB each: as it comes, as it waits to be gone through, and until it was.
+/// A registry that is slow holds up other pulls alone.
+const TAKEN_AT_ONCE: usize = 4;
 
 /// The home closes, and takes up nothing more of the kind.
 const NOT_COMPUTED: Refusal = Refusal::new(
@@ -109,6 +113,8 @@ pub(crate) struct Core {
     building: Mutex<BTreeSet<RunId>>,
     /// The places of those who go through what an entry is.
     computing: Arc<Semaphore>,
+    /// The places of those who take a version from a registry.
+    taking: Arc<Semaphore>,
     /// The entries a test lists, in place of the athanor's own rows.
     #[cfg(feature = "testkit")]
     listed: Option<testkit::Shelf>,
@@ -130,6 +136,7 @@ impl Core {
             names: Arc::new(registry::SystemNames),
             building: Mutex::default(),
             computing: Arc::new(Semaphore::new(COMPUTED_AT_ONCE)),
+            taking: Arc::new(Semaphore::new(TAKEN_AT_ONCE)),
             #[cfg(feature = "testkit")]
             listed: None,
         }
@@ -165,7 +172,7 @@ impl Core {
         &self,
         work: impl FnOnce() -> Result<T, Refusal> + Send + 'static,
     ) -> Result<T, Refusal> {
-        self.computes_in(self.place().await?, work).await
+        self.computes_in(place(&self.computing).await?, work).await
     }
 
     /// Has `looks` have the archive that `blob` is, as `computes` does its work.
@@ -175,14 +182,15 @@ impl Core {
         blob: &BlobRef,
         looks: impl FnOnce(Vec<u8>) -> Result<T, Refusal> + Send + 'static,
     ) -> Result<T, Refusal> {
-        let place = self.place().await?;
+        let place = place(&self.computing).await?;
         let archive = self.bytes(blob).await?;
         self.computes_in(place, move || looks(archive)).await
     }
 
-    async fn place(&self) -> Result<OwnedSemaphorePermit, Refusal> {
-        let place = self.computing.clone().acquire_owned().await;
-        place.map_err(|_| NOT_COMPUTED)
+    /// A place to take what a registry sends of a version, which is kept until
+    /// that was gone through.
+    async fn takes(&self) -> Result<OwnedSemaphorePermit, Refusal> {
+        place(&self.taking).await
     }
 
     async fn computes_in<T: Send + 'static>(
@@ -225,6 +233,11 @@ impl Core {
     ) -> Result<Put, Refusal> {
         self.put(scope, self.fits(payer, bytes).await?).await
     }
+}
+
+async fn place(of: &Arc<Semaphore>) -> Result<OwnedSemaphorePermit, Refusal> {
+    let place = of.clone().acquire_owned().await;
+    place.map_err(|_| NOT_COMPUTED)
 }
 
 /// Bytes there is room for, and nothing holds yet.

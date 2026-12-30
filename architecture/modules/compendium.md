@@ -42,7 +42,7 @@ Compendium lives in the L2 domain layer as a pure-Rust crate linked into `cyfrd`
 | Must not depend on | `opus`, `aqua-core`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any HTTP server, any WASM engine |
 | Posture | `#![forbid(unsafe_code)]`; no SQLite handle of its own; no socket of its own |
 
-Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. Archives are opened, components validated, and scrolls scanned on the home's computing threads (`Tasks::computes`), two at a time, so none of them holds up anyone else's call. It never executes what it parses and constructs no HTTP client. A pack's settings are read by parsers without unsafe code: JSON by Prima's, TOML by `toml`, and YAML by the events of `saphyr-parser`, which expand no alias.
+Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. Archives and source trees are opened and written, components validated, scrolls scanned, and what a registry sent hashed on the home's computing threads (`Tasks::computes`), two at a time, so none of them holds up anyone else's call. Four pulls at a time have a version's layers, up to 32 MiB each, from the first byte until they were gone through; a further one waits before it asks for them. It never executes what it parses and constructs no HTTP client. A pack's settings are read by parsers without unsafe code: JSON by Prima's, TOML by `toml`, and YAML by the events of `saphyr-parser`, which expand no alias.
 
 ## 3. Public contracts and owned state
 
