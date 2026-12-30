@@ -127,7 +127,7 @@ const schemaAsk = access.Cyfrd + " " + testSchema
 // schemaRead is the docker calls the schema read makes: through the running
 // cyfrd, or offline from the image the compose file names.
 func (s *updateScenario) schemaRead(running bool) []string {
-	reads := []string{"ps -q --filter label=com.docker.compose.project=" + access.ProjectName(s.project) +
+	reads := []string{"ps -q --filter label=com.docker.compose.project=" + projectName(s.project) +
 		" --filter label=com.docker.compose.service=cyfrd --filter label=com.docker.compose.oneoff=False --filter status=running"}
 	if running {
 		return append(reads, "exec c0ffee "+schemaAsk)

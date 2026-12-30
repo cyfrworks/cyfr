@@ -184,7 +184,7 @@ func TestTheBarNamesThisSnapshotThroughALink(t *testing.T) {
 	if err := os.Symlink(r.dir, link); err != nil {
 		t.Fatal(err)
 	}
-	env, err := withBarrier(r.live, link)
+	env, err := withBarrier(r.live, link, projectName("."))
 	if err != nil {
 		t.Fatal(err)
 	}

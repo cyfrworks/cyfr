@@ -357,7 +357,7 @@ func TestEveryDockerCallCarriesItsDeadline(t *testing.T) {
 			return stackReadBackstop
 		case strings.Contains(line, testCheck):
 			return homeCheckTimeout
-		case slices.Contains(c.Args, "stop") || c.Args[0] == "network" || line == containerList(access.ProjectName(".")):
+		case slices.Contains(c.Args, "stop") || c.Args[0] == "network" || line == containerList(projectName(".")):
 			return stopTimeout
 		}
 		return composeRunTimeout
@@ -524,7 +524,7 @@ func TestARefusedUpdateAfterTheProgramStepSaysCyfrItselfChanged(t *testing.T) {
 // answerNetworks answers the list of the scenario's project's networks
 // with lines, each a network's id and compose name.
 func (s *updateScenario) answerNetworks(lines ...string) {
-	s.answer("network-ls-"+access.ProjectName(s.project)+".out", strings.Join(lines, "\n")+"\n")
+	s.answer("network-ls-"+projectName(s.project)+".out", strings.Join(lines, "\n")+"\n")
 }
 
 // containerList is the list of the compose project's containers
@@ -536,7 +536,7 @@ func containerList(project string) string {
 // answerContainers answers the list of the scenario's project's containers
 // with lines, each a container's id and compose service.
 func (s *updateScenario) answerContainers(lines ...string) {
-	s.answer("containers-"+access.ProjectName(s.project)+".out", strings.Join(lines, "\n")+"\n")
+	s.answer("containers-"+projectName(s.project)+".out", strings.Join(lines, "\n")+"\n")
 }
 
 // networkList is the list of the compose project's networks removeNetworks
@@ -633,7 +633,7 @@ func (s *updateScenario) withProfiles(profiles map[string][]string) {
 func (s *updateScenario) buildsSelection() string {
 	h := scenarioHead
 	h.Profiles = []string{"domain", "builds"}
-	return strings.Join(composePrefixArgs(access.ProjectName(s.project), h), " ") + " "
+	return strings.Join(composePrefixArgs(projectName(s.project), h), " ") + " "
 }
 
 // The bundled stack is the services cyfrd and teller and a service running the
@@ -899,7 +899,7 @@ func TestUpdateWaitsUnderTheHeadItStarted(t *testing.T) {
 	if err != nil || head.Port != 4100 {
 		t.Fatalf("the switched .env's head is %+v (error %v), want one on port 4100", head, err)
 	}
-	started := strings.Join(composePrefixArgs(access.ProjectName(s.project), head), " ") + " "
+	started := strings.Join(composePrefixArgs(projectName(s.project), head), " ") + " "
 	log := s.log()
 	for _, call := range []string{started + "up -d", started + "config --services", started + "ps --format json", started + "stop"} {
 		if !slices.Contains(log, call) {

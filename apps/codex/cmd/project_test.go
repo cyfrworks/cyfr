@@ -1,0 +1,343 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package cmd
+
+import (
+	"context"
+	"fmt"
+	"io/fs"
+	"maps"
+	"os"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/cyfr/codex/internal/access"
+)
+
+// markedDocker is a Docker that says whose each project is, by its marks, as the
+// real engine asks it (access, owner.go). It keeps every other call, and under
+// answers it, or nothing where there is none.
+type markedDocker struct {
+	marks map[string]string
+	calls []string
+	under access.Docker
+	// before runs before a call is kept.
+	before func(line string)
+}
+
+// marked is d, beside whose answers every project is its folder's own. nil stays
+// this computer's Docker.
+func marked(d access.Docker) access.Docker {
+	if _, is := d.(*markedDocker); is || d == nil {
+		return d
+	}
+	return &markedDocker{marks: map[string]string{}, under: d}
+}
+
+const (
+	folderLabel  = "run.cyfr.folder"
+	projectLabel = "com.docker.compose.project"
+	markSuffix   = "_cyfr-folder"
+)
+
+func (d *markedDocker) Run(ctx context.Context, c access.Call) (access.Result, error) {
+	line := strings.Join(c.Args, " ")
+	after := func(prefix string) string {
+		_, rest, _ := strings.Cut(line, prefix)
+		value, _, _ := strings.Cut(rest, " ")
+		return value
+	}
+	var out strings.Builder
+	switch {
+	case strings.HasPrefix(line, "volume ls ") && strings.Contains(line, "label="+folderLabel):
+		for _, project := range slices.Sorted(maps.Keys(d.marks)) {
+			if of := after("label=" + projectLabel + "="); of == project {
+				fmt.Fprintf(&out, "[%q]\n", d.marks[project])
+			} else if of == "" {
+				fmt.Fprintf(&out, "[%q,%q]\n", d.marks[project], project)
+			}
+		}
+	case strings.HasPrefix(line, "volume create ") && strings.HasSuffix(line, markSuffix):
+		if project := after(projectLabel + "="); d.marks[project] == "" {
+			d.marks[project] = after(folderLabel + "=")
+		}
+	case strings.HasPrefix(line, "volume rm ") && strings.HasSuffix(line, markSuffix):
+		delete(d.marks, strings.TrimSuffix(c.Args[2], markSuffix))
+	case strings.HasPrefix(line, "ps ") && strings.Contains(line, projectLabel+".working_dir"):
+	default:
+		if d.before != nil {
+			d.before(line)
+		}
+		d.calls = append(d.calls, line)
+		if d.under != nil {
+			return d.under.Run(ctx, c)
+		}
+	}
+	return access.Result{Stdout: []byte(out.String())}, nil
+}
+
+// treeAt is every file under dir with its bytes, but the engine's own under
+// .cyfr/.
+func treeAt(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	files := map[string]string{}
+	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() || strings.Contains(p, string(filepath.Separator)+".cyfr"+string(filepath.Separator)) {
+			return err
+		}
+		if d.Type().IsRegular() {
+			files[strings.TrimPrefix(p, dir)] = read(t, p)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files
+}
+
+// Every command that touches the stack, run in a folder that is a copy of
+// another CYFR's, which runs or is stopped, is refused by the engine itself
+// before Docker is asked or told anything of that stack, names the folder it is
+// of, and leaves the copy as it was.
+func TestNoCommandOfACopyTouchesTheOriginal(t *testing.T) {
+	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+	original := filepath.Join(t.TempDir(), filepath.Base(r.project))
+	if err := os.MkdirAll(original, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for name, data := range map[string]string{
+		".env":               "CYFR_BROWSER=none\n" + access.ProjectVar + "=" + projectName(r.project) + "\n",
+		"docker-compose.yml": string(shippedCompose(t)),
+	} {
+		if err := os.WriteFile(filepath.Join(original, name), []byte(data), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	docker := &markedDocker{marks: map[string]string{projectName(r.project): original}}
+	useRealEngine(t, docker)
+	savedSelf, savedLink := selfExecutable, usrLocalLink
+	t.Cleanup(func() { selfExecutable, usrLocalLink = savedSelf, savedLink })
+	self := filepath.Join(t.TempDir(), "cyfr")
+	if err := os.WriteFile(self, []byte("program"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	selfExecutable = func() (string, error) { return self, nil }
+	usrLocalLink = filepath.Join(t.TempDir(), "no-link")
+	before := treeAt(t, r.project)
+	changes := regexp.MustCompile(`(^| )(up|down|stop|start|restart|kill|rm|create|run|exec|pull)( |$)`)
+	for _, args := range [][]string{
+		{"up", "--no-pull"},
+		{"up", "--force", "--no-pull"},
+		{"down"},
+		{"access", "browser", "none", "--yes"},
+		{"access", "link", "on", "--yes"},
+		{"access", "link", "rotate", "--yes"},
+		{"access", "--resume"},
+		{"setup-link", "--yes"},
+		{"backup"},
+		{"update", "--yes"},
+		{"restore", r.dir},
+		{"uninstall", "--yes"},
+	} {
+		t.Run(strings.Join(args, " "), func(t *testing.T) {
+			docker.calls = nil
+			os.Remove(filepath.Join(r.fake, "log"))
+			out, err := runCommand(t, t.Context(), args...)
+			if err == nil || !strings.Contains(err.Error(), "is of the CYFR in "+original) || !strings.Contains(err.Error(), "Nothing was started or changed") {
+				t.Fatalf("it answered %v\n%s", err, out)
+			}
+			for _, call := range slices.Concat(docker.calls, r.dockerLog()) {
+				if changes.MatchString(call) && !strings.Contains(call, "exec c0ffee "+schemaAsk) {
+					t.Errorf("docker ran: %s", call)
+				}
+			}
+			if after := treeAt(t, r.project); !maps.Equal(after, before) {
+				t.Errorf("the copy holds %v, want %v", slices.Sorted(maps.Keys(after)), slices.Sorted(maps.Keys(before)))
+			}
+			if !exists(self) {
+				t.Error("the program is gone")
+			}
+			if got := docker.marks[projectName(r.project)]; len(docker.marks) != 1 || got != original {
+				t.Errorf("Docker's marks are %v", docker.marks)
+			}
+		})
+	}
+}
+
+// quietDocker puts a docker on PATH that answers nothing to anything, or what
+// networks says of the networks this computer has.
+func quietDocker(t *testing.T, networks ...string) {
+	t.Helper()
+	bin := t.TempDir()
+	name, script := "docker", "#!/bin/sh\ncase \"$1 $2\" in\n\"network ls\") echo '"+strings.Repeat("n ", len(networks))+"' ;;\n\"network inspect\") printf '%s\\n' '"+strings.Join(networks, "' '")+"' ;;\nesac\n"
+	if runtime.GOOS == "windows" {
+		if len(networks) > 0 {
+			t.Skip("the stand-in that names networks is a shell script")
+		}
+		name, script = "docker.cmd", "@echo off\r\n"
+	}
+	if err := os.WriteFile(filepath.Join(bin, name), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+}
+
+// emptyFolder is a folder with nothing in it beside another CYFR's, original,
+// whose snapshot is snap, and the Docker of both: the original's stack is marked
+// as its own. The engine is the real one.
+func emptyFolder(t *testing.T) (dir, original, snap string, docker *markedDocker) {
+	t.Helper()
+	original = t.TempDir()
+	write := platformScenario(t, original)
+	write(".env", scenarioEnv+access.ProjectVar+"=cyfr-original\n", 0o600)
+	var out strings.Builder
+	if err := runBackup(t.Context(), &out, &out); err != nil {
+		t.Fatalf("the snapshot: %v\n%s", err, out.String())
+	}
+	snap = filepath.Join(original, "backups", "20261016T120000Z")
+	dir = filepath.Join(t.TempDir(), "elsewhere")
+	if err := os.Mkdir(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	config := scenarioConfig(&updateScenario{project: dir}, nil)
+	pool := func(subnet, gateway string) map[string]any {
+		return map[string]any{"ipam": map[string]any{"config": []map[string]any{{"subnet": subnet, "gateway": gateway}}}}
+	}
+	config["networks"] = map[string]any{"default": pool("172.16.241.128/25", "172.16.241.129"), "locus": pool("172.16.241.0/25", "172.16.241.1")}
+	config["services"].(map[string]any)[access.CyfrService].(map[string]any)["networks"] = map[string]any{
+		"default": map[string]any{"ipv4_address": "172.16.241.130"}, "locus": map[string]any{"ipv4_address": "172.16.241.2"},
+	}
+	config["services"].(map[string]any)[access.CyfrService].(map[string]any)["ports"] = []map[string]any{{"host_ip": "127.0.0.1", "published": "4000", "target": 4000, "protocol": "tcp"}}
+	docker = &markedDocker{marks: map[string]string{"cyfr-original": original}, under: &pureGoDocker{project: dir, config: config}}
+	useRealEngine(t, docker)
+	t.Setenv(folderVar, dir)
+	return dir, original, snap, docker
+}
+
+// A restore into a folder that holds no CYFR gives it a project of its own,
+// never the snapshot's: no call names the stack the snapshot was taken of, whose
+// folder is there and has it. Cut off right after its bar, or with .env in place
+// and no compose file yet, it is gone on with under the same name.
+func TestARestoreIntoAnEmptyFolderHasAProjectOfItsOwn(t *testing.T) {
+	for _, cut := range []string{"", "after its bar", "before the compose file"} {
+		t.Run("cut off "+cut, func(t *testing.T) {
+			dir, original, snap, docker := emptyFolder(t)
+			quietDocker(t)
+			before := treeAt(t, original)
+			barred := ""
+			switch cut {
+			case "after its bar":
+				barred = "cyfr-aaaaaaaaaaaa"
+				text, err := withBarrier(nil, snap, barred)
+				if err == nil {
+					err = os.WriteFile(filepath.Join(dir, ".env"), text, 0o600)
+				}
+				if err != nil {
+					t.Fatal(err)
+				}
+			case "before the compose file":
+				docker.before = func(string) {
+					// The first call that finds the bar in place is the kill.
+					if values, err := access.ReadEnvValues(filepath.Join(dir, ".env")); err == nil && values[restoreBarrier] != "" {
+						barred = values[access.ProjectVar]
+						docker.before = nil
+						runtime.Goexit()
+					}
+				}
+				done := make(chan struct{})
+				go func() {
+					defer close(done)
+					_, _ = runCommand(t, t.Context(), "restore", snap, "--no-start")
+				}()
+				<-done
+				if !strings.HasPrefix(barred, "cyfr-") || barred == "cyfr-original" {
+					t.Fatalf("cut off, .env states the project %q", barred)
+				}
+			}
+			out, err := runCommand(t, t.Context(), "restore", snap, "--no-start")
+			if err != nil {
+				t.Fatalf("cyfr restore answered %v\n%s", err, out)
+			}
+			values, err := access.ReadEnvValues(filepath.Join(dir, ".env"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			own := values[access.ProjectVar]
+			if !regexp.MustCompile(`^cyfr-[0-9a-f]{12}$`).MatchString(own) || cut != "" && own != barred || values[restoreBarrier] != "" || values["CYFR_BROWSER"] != "domain" {
+				t.Errorf("the restored .env states the project %q and %s=%q", own, restoreBarrier, values[restoreBarrier])
+			}
+			if got := read(t, filepath.Join(dir, databaseAt)); got != sqliteBytes {
+				t.Errorf("the database holds %q", got)
+			}
+			for _, call := range docker.calls {
+				if strings.Contains(call, "cyfr-original") || strings.HasPrefix(call, "compose ") && !strings.HasPrefix(call, "compose -p "+own+" ") {
+					t.Errorf("docker ran %s", call)
+				}
+			}
+			if docker.marks["cyfr-original"] != original || !maps.Equal(treeAt(t, original), before) {
+				t.Errorf("the original is not as it was, and the marks are %v", docker.marks)
+			}
+		})
+	}
+}
+
+// One computer holds one CYFR, so a restore into a folder that holds none is
+// refused beside another as a first run there is, with nothing written and
+// nothing of the other touched.
+func TestARestoreBesideAnotherCYFRWritesNothing(t *testing.T) {
+	dir, original, snap, docker := emptyFolder(t)
+	network := func(name, subnet string) string {
+		return fmt.Sprintf(`{"Labels":{%q:"cyfr-original","com.docker.compose.network":%q},"IPAM":{"Config":[{"Subnet":%q}]}}`, projectLabel, name, subnet)
+	}
+	quietDocker(t, network("default", "172.16.241.128/25"), network("locus", "172.16.241.0/25"))
+	before := treeAt(t, original)
+	out, err := runCommand(t, t.Context(), "restore", snap, "--no-start")
+	if err == nil || !strings.Contains(err.Error(), "this computer already has a CYFR, stopped, which Docker names cyfr-original") || !strings.Contains(err.Error(), "nothing was changed") {
+		t.Fatalf("cyfr restore answered %v\n%s", err, out)
+	}
+	if entries, _ := os.ReadDir(dir); len(entries) != 0 || len(docker.calls) != 0 || !maps.Equal(treeAt(t, original), before) {
+		t.Errorf("the folder holds %v, docker ran %v", entries, docker.calls)
+	}
+}
+
+// What a person keeps for another stack in the folder is no restore's to
+// replace.
+func TestARestoreLeavesAnotherStacksFolder(t *testing.T) {
+	for _, name := range []string{"docker-compose.yml", ".env"} {
+		dir, _, snap, docker := emptyFolder(t)
+		quietDocker(t)
+		if err := os.WriteFile(filepath.Join(dir, name), []byte("# mine\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := runCommand(t, t.Context(), "restore", snap, "--no-start"); err == nil || err.Error() != noCYFR(dir).Error() || len(docker.calls) != 0 {
+			t.Errorf("beside a %s of the person's, cyfr restore answered %v", name, err)
+		}
+	}
+}
+
+// A first run's name is the folder's own, whatever the folder is called, and one
+// that lost its .env goes on with the stack Docker holds of it.
+func TestTheFirstRunNamesItsProject(t *testing.T) {
+	for _, held := range []bool{false, true} {
+		s := newFirstRunScenario(t)
+		docker := &markedDocker{marks: map[string]string{}}
+		if held {
+			docker.marks["cyfr-kept"] = s.project
+		}
+		useRealEngine(t, docker)
+		var out strings.Builder
+		if err := initProject(t.Context(), initOptions{noPull: true}, &out, &out); err != nil {
+			t.Fatalf("the first run answered %v\n%s", err, out.String())
+		}
+		name := envAssignments(".env")[access.ProjectVar]
+		if held && name != "cyfr-kept" || !held && !regexp.MustCompile(`^cyfr-[0-9a-f]{12}$`).MatchString(name) {
+			t.Errorf("held before %v, the first run names its project %q", held, name)
+		}
+	}
+}

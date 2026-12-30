@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -90,7 +91,11 @@ type Engine struct {
 	docker Docker
 	lock   *os.File
 
-	project string
+	// project is the name of the folder's Compose project (takeProject), or
+	// before the lock is taken, for a command that only reads, the one .env
+	// gives it (namingOf): "" with projectErr where it gives none.
+	project    string
+	projectErr error
 	// mu guards lock, holder, files and updateRetirements.
 	mu     sync.Mutex
 	holder holderRecord
@@ -113,21 +118,21 @@ type Engine struct {
 }
 
 // Open opens the engine of the project at projectDir, running docker
-// through d, or through the system implementation when d is nil. A .env
-// compose cannot read, or one that sets any COMPOSE_* key, does not keep
-// it from opening, so recovery can still stop the stack; Start, Switch
-// and Join refuse it (compose_env_refused, naming the line or the key)
-// before any docker call, and Resume stops and verifies without compose,
-// then refuses it.
+// through d, or through the system implementation when d is nil. A .env that
+// does not read does not keep it from opening: Lock refuses it, since whose
+// the stack is cannot be told from it (takeProject). One that sets a
+// COMPOSE_* key beside the project's name does not keep recovery from stopping
+// the stack; Start, Switch and Join refuse it (compose_env_refused, naming
+// the key) before any docker call, and Resume stops and verifies without
+// compose, then refuses it.
 func Open(projectDir string, d Docker) (*Engine, error) {
 	dir, err := filepath.Abs(projectDir)
 	if err != nil {
 		return nil, fmt.Errorf("access: %w", err)
 	}
-	e := &Engine{dir: dir, project: projectName(dir), files: map[string]materialized{}}
-	if e.project == "" {
-		return nil, e.redactor().err(fmt.Errorf("access: %s has no name docker compose can take as its project's", dir))
-	}
+	e := &Engine{dir: dir, files: map[string]materialized{}}
+	n, err := namingOf(dir)
+	e.project, e.projectErr = n.name, err
 	e.docker = d
 	if d == nil {
 		e.docker = newSystemDocker(e)
@@ -152,13 +157,61 @@ func (e *ErrBusy) Error() string { return "access: " + e.Refusal().Error() }
 // Refusal is the lock's refusal as the CLI prints it.
 func (e *ErrBusy) Refusal() *Refusal { return e.refusal() }
 
-// Lock takes the project's kernel lock on .cyfr/lock without waiting and
-// durably writes the holder record, naming holder (the command). It
-// answers the function that releases it, or *ErrBusy. Every method below
-// but Status, Preview and Receipt requires the lock held by this engine.
+// Lock takes the folder's kernel lock on .cyfr/lock without waiting and
+// durably writes the holder record, naming holder (the command), then settles
+// that the project is this folder's own (takeProject), and refuses it where it
+// is not. It answers the function that releases the lock, or *ErrBusy. Every
+// method below but Status, Preview and Receipt requires the lock held by this
+// engine.
 func (e *Engine) Lock(holder string) (unlock func(), err error) {
-	unlock, err = e.lockProject(holder)
+	unlock, err = e.lockFolder(holder)
+	if err == nil {
+		if err = e.takeProject(context.Background()); err != nil {
+			unlock()
+			unlock = nil
+		}
+	}
 	return unlock, e.redactor().err(err)
+}
+
+// Project is the name of the folder's Compose project, settled once the lock is
+// held.
+func (e *Engine) Project() string { return e.project }
+
+// RefuseCopy refuses the folder where its project is another's (rivalOf), as Lock
+// does, changing nothing: for a command that writes into the folder before it
+// takes the lock.
+func (e *Engine) RefuseCopy(ctx context.Context) error {
+	name, err := e.FindProject(ctx)
+	if err == nil && name != "" {
+		_, err = e.ownerOf(ctx, name)
+	}
+	return e.redactor().err(err)
+}
+
+// FindProject is the name of the folder's project for a command that only reads:
+// the one .env gives it, or, of a folder with no .env, the one Docker holds as
+// this folder's, "" for none.
+func (e *Engine) FindProject(ctx context.Context) (string, error) {
+	if e.project != "" || e.projectErr != nil {
+		return e.project, e.redactor().err(e.projectErr)
+	}
+	name, err := e.marked(ctx)
+	return name, e.redactor().err(err)
+}
+
+// Volumes are the names of the volumes Docker holds of the folder's project
+// (FindProject), its mark among them.
+func (e *Engine) Volumes(ctx context.Context) ([]string, error) {
+	name, err := e.FindProject(ctx)
+	if err != nil || name == "" {
+		return nil, err
+	}
+	res, err := e.docker.Run(ctx, Call{Args: []string{"volume", "ls", "-q", "--filter", "label=" + labelProject + "=" + name}, Deadline: StopDeadline})
+	if err != nil {
+		return nil, e.redactor().err(errors.New(e.callFailed("docker volume ls", err, res.Stderr)))
+	}
+	return strings.Fields(string(res.Stdout)), nil
 }
 
 // Docker is the engine's docker runner, for a command that holds the lock
@@ -206,7 +259,9 @@ func (e *Engine) Head() (Head, error) {
 }
 
 // HeadForRestore reads the live head a restore stops. It accepts unknown
-// names in the live .env, which the restore replaces before starting.
+// names in the live .env, which the restore replaces before starting. A .env
+// that says no way CYFR is reached, or none at all, has no head, the empty one:
+// the restore puts one there.
 func (e *Engine) HeadForRestore() (Head, error) {
 	d, err := e.readEnv()
 	r := e.redactor()
@@ -220,6 +275,9 @@ func (e *Engine) HeadForRestore() (Head, error) {
 	var unknown *UnknownSettingsError
 	if err := checkSettings(values, nil); err != nil && !errors.As(err, &unknown) {
 		return Head{}, r.err(err)
+	}
+	if strings.TrimSpace(values["CYFR_BROWSER"]) == "" {
+		return Head{}, nil
 	}
 	h, err := linkedHead(values)
 	return h, r.err(err)

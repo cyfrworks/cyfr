@@ -2166,7 +2166,7 @@ func (u *updater) removeContainers(to []byte, which string, besides ...string) e
 	}
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
-	project := access.ProjectName(".")
+	project := u.engine.Project()
 	listed, err := u.dockerOutput(ctx, "ps", "-a", "--no-trunc", "--format", `{{.ID}} {{.Label "com.docker.compose.service"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's containers (%v)", u.command, err)
@@ -2207,7 +2207,7 @@ func (u *updater) removeNetworks(to []byte, which string) error {
 	}
 	ctx, cancel := u.detached(stopTimeout)
 	defer cancel()
-	project := access.ProjectName(".")
+	project := u.engine.Project()
 	listed, err := u.dockerOutput(ctx, "network", "ls", "--format", `{{.ID}} {{.Label "com.docker.compose.network"}}`, "--filter", "label=com.docker.compose.project="+project)
 	if err != nil {
 		return fmt.Errorf("cyfr %s could not list this project's networks (%v)", u.command, err)

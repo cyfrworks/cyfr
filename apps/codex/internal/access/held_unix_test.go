@@ -30,7 +30,7 @@ func TestHeldByReadsTheShippedComposeFile(t *testing.T) {
 		"case \"$1 $2\" in\n" +
 		"\"network ls\") printf 'n0\\nn1\\n' ;;\n" +
 		"\"network inspect\") printf '%s\\n%s\\n' '" + network(fixedNetworks[0][0], fixedNetworks[0][1]) + "' '" + network(fixedNetworks[1][0], fixedNetworks[1][1]) + "' ;;\n" +
-		"\"ps -a\") echo /home/ada/cyfr ;;\n" +
+		"\"ps -a\") case \"$*\" in *service=cyfrd*) ;; *) echo '[\"/home/ada/cyfr\"]' ;; esac ;;\n" +
 		"esac\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
 		t.Fatal(err)
@@ -38,19 +38,23 @@ func TestHeldByReadsTheShippedComposeFile(t *testing.T) {
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
 	compose := repotest.Stack(t)
 	t.Chdir(t.TempDir())
-	if got, err := HeldBy(bg, "cyfr", compose); err != nil || got != "this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/cyfr" {
+	if err := os.Mkdir("own", 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, "own/.env", []byte(ProjectVar+"=cyfr-old\n"))
+	if got, err := HeldBy(bg, "nobody", compose); err != nil || got != "this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/cyfr" {
 		t.Errorf("HeldBy answered %q, %v", got, err)
 	}
-	if got, err := HeldBy(bg, "cyfr-old", compose); err != nil || got != "" {
+	if got, err := HeldBy(bg, "own", compose); err != nil || got != "" {
 		t.Errorf("the project's own networks answered %q, %v", got, err)
 	}
-	if got, err := HeldBy(bg, "cyfr", []byte("networks: [not, a, map]")); err != nil || got != "" {
+	if got, err := HeldBy(bg, "nobody", []byte("networks: [not, a, map]")); err != nil || got != "" {
 		t.Errorf("a compose file that does not read answered %q, %v", got, err)
 	}
 	if err := os.WriteFile(filepath.Join(bin, "docker.down"), nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if got, err := HeldBy(bg, "cyfr", compose); err == nil || err.Error() != "Docker could not be asked whether this computer holds another CYFR (Cannot connect to the Docker daemon. Is it running?)" {
+	if got, err := HeldBy(bg, "nobody", compose); err == nil || err.Error() != "Docker could not say whose the stack is (Cannot connect to the Docker daemon. Is it running?)" {
 		t.Errorf("a Docker that does not answer answered %q, %v", got, err)
 	}
 }

@@ -9,8 +9,6 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
-	"path/filepath"
-	"strings"
 
 	"github.com/cyfr/codex/internal/access"
 )
@@ -101,24 +99,15 @@ func newDevices(ctx context.Context) map[string]string {
 // A Docker not installed, as the first run may not have installed it yet,
 // holds none.
 func projectVolumes(ctx context.Context) (bool, error) {
-	dir, err := filepath.Abs(".")
-	if err != nil {
-		return false, err
-	}
 	e, err := openEngine(".")
 	if err != nil {
 		return false, err
 	}
-	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + access.ProjectName(dir)}, Deadline: composeRunTimeout})
-	switch {
-	case errors.Is(err, exec.ErrNotFound):
+	volumes, err := e.Volumes(ctx)
+	if errors.Is(err, exec.ErrNotFound) {
 		return false, nil
-	case err != nil:
-		return false, err
-	case res.ExitCode != 0:
-		return false, fmt.Errorf("docker volume ls exited %d", res.ExitCode)
 	}
-	return len(strings.Fields(string(res.Stdout))) > 0, nil
+	return len(volumes) > 0, err
 }
 
 // What cyfr says of the devices. devicesSignInAgain is said, before

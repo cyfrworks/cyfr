@@ -102,7 +102,11 @@ func neverBooted() bool {
 // (errNothingToAsk). An own cyfrd that runs and does not answer has nothing
 // to say against its release either.
 func readRunningSchema(ctx context.Context, image string, own bool) (string, error) {
-	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+access.ProjectName("."), "--filter", "label=com.docker.compose.service="+access.CyfrService, "--filter", "label=com.docker.compose.oneoff=False", "--filter", "status=running")
+	project, err := access.ProjectOf(".")
+	if err != nil {
+		return "", engineFailure(err)
+	}
+	ids, err := schemaDocker(ctx, nil, "ps", "-q", "--filter", "label=com.docker.compose.project="+project, "--filter", "label=com.docker.compose.service="+access.CyfrService, "--filter", "label=com.docker.compose.oneoff=False", "--filter", "status=running")
 	if err != nil {
 		return "", err
 	}

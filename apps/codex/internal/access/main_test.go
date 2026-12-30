@@ -26,6 +26,10 @@ import (
 // a docker binary answering from a state file
 // (ACCESS_FAKE_DOCKER).
 func TestMain(m *testing.M) {
+	// No test takes a lock of this computer's, nor does a process of one.
+	const testLocks = "ACCESS_TEST_LOCKS"
+	locks := os.Getenv(testLocks)
+	ProjectLocks = func() string { return locks }
 	if len(os.Args) > 1 {
 		switch os.Args[1] {
 		case "-access.watchdog":
@@ -39,7 +43,15 @@ func TestMain(m *testing.M) {
 	if state := os.Getenv("ACCESS_FAKE_DOCKER"); state != "" {
 		os.Exit(fakeDockerMain(state))
 	}
-	os.Exit(m.Run())
+	var err error
+	if locks, err = os.MkdirTemp("", "cyfr-access-test-locks-"); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Setenv(testLocks, locks)
+	code := m.Run()
+	os.RemoveAll(locks)
+	os.Exit(code)
 }
 
 // testHome is a project directory with the shipped compose file and

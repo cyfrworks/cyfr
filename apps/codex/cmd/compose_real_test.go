@@ -237,7 +237,7 @@ services:
 			if err != nil {
 				t.Fatal(err)
 			}
-			r := &restorer{updater: updater{head: access.Head{Profiles: []string{"locus"}}}, snap: snap, files: files}
+			r := &restorer{updater: updater{head: access.Head{Profiles: []string{"locus"}}, engine: &fakeEngine{dir: "."}}, snap: snap, files: files}
 			if err := r.putFolderFiles(false); err != nil {
 				t.Fatal(err)
 			}
@@ -245,7 +245,7 @@ services:
 			if err := r.publishCompose(); err != nil {
 				t.Fatal(err)
 			}
-			active := composeConfigOf(t, "compose", "-p", access.ProjectName("."), "--profile", "locus", "config", "--format", "json")
+			active := composeConfigOf(t, "compose", "-p", projectName("."), "--profile", "locus", "config", "--format", "json")
 			if !reflect.DeepEqual(staged, active) {
 				t.Fatalf("the restore read\n%+v\nand compose runs\n%+v", staged, active)
 			}
@@ -302,7 +302,7 @@ func TestRestoreStagedReadSelectsAsTheEngine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	staged := (&restorer{updater: updater{head: head}, snap: &snapshotFiles{}}).stagedComposeArgs("ps")
+	staged := (&restorer{updater: updater{head: head, engine: e}, snap: &snapshotFiles{}}).stagedComposeArgs("ps")
 	selection := func(args []string) []string {
 		var kept []string
 		for i := 0; i+1 < len(args); i++ {

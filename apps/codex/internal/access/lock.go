@@ -30,7 +30,7 @@ func (h holderRecord) String() string {
 	return fmt.Sprintf("cyfr %s on %s, since %s", h.Command, h.Host, h.Started.UTC().Format(time.RFC3339))
 }
 
-func (e *Engine) lockProject(command string) (func(), error) {
+func (e *Engine) lockFolder(command string) (func(), error) {
 	if e.lock != nil {
 		return nil, errors.New("access: this engine already holds the lock")
 	}

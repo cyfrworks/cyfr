@@ -37,6 +37,10 @@ type stackEngine interface {
 	ResumeOwing(ctx context.Context) ([]access.Receipt, error)
 	Docker() access.Docker
 	Redactor() *access.Redactor
+	Project() string
+	RefuseCopy(ctx context.Context) error
+	FindProject(ctx context.Context) (string, error)
+	Volumes(ctx context.Context) ([]string, error)
 	ComposeArgs(ctx context.Context, h access.Head, args ...string) ([]string, error)
 	DeclaredProfiles(ctx context.Context) ([]string, error)
 	Head() (access.Head, error)

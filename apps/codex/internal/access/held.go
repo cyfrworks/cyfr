@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"path/filepath"
 	"slices"
 	"strings"
 
@@ -17,26 +18,40 @@ import (
 // labelNetwork is on every network compose makes.
 const labelNetwork = "com.docker.compose.network"
 
-// HeldBy answers, for compose, the content of the compose file the first
-// run lays down for the project named project, that this computer already
-// holds another CYFR's stack, or "" when Docker shows none. The first run
-// asks it before it writes anything, so a second CYFR on this computer is
-// refused with nothing written. It asks Docker about the machine and needs
-// no folder: the folder the first run would make may not exist yet, and
-// no call runs in it. A Docker that cannot be asked is its error, never an
-// answer of none. A compose file that does not read fixes nothing, and
-// answers "".
-func HeldBy(ctx context.Context, project string, compose []byte) (string, error) {
+// HeldBy answers, for compose, the content of the compose file that the
+// folder dir is to have, that this computer already holds another CYFR's
+// stack, or "" when Docker shows none; and refuses a folder that is a copy of
+// another's (ownerOf). The first run, and a restore into a folder that holds no
+// CYFR, ask it before they write anything, so a second CYFR on this computer
+// is refused with nothing written. It asks Docker about the machine and changes
+// nothing: the folder may not exist yet, and no call runs in it. A Docker that
+// cannot be asked is its error, never an answer of none. A compose file that
+// does not read fixes nothing, and answers "".
+func HeldBy(ctx context.Context, dir string, compose []byte) (string, error) {
 	var c struct {
 		Networks networks `yaml:"networks"`
 	}
 	if yaml.Unmarshal(compose, &c) != nil {
 		return "", nil
 	}
-	// An engine with no folder: its docker calls run in cyfr's own working
-	// directory and hold no lock.
-	e := &Engine{project: project}
-	e.docker = newSystemDocker(e)
+	dir, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	// Its docker calls run in cyfr's own working directory and hold no lock.
+	e := &Engine{dir: dir}
+	e.docker = newSystemDocker(&Engine{})
+	n, err := namingOf(dir)
+	if err == nil && !n.env {
+		n.name, err = e.marked(ctx)
+	}
+	if err == nil && n.name != "" {
+		_, err = e.ownerOf(ctx, n.name)
+	}
+	if err != nil {
+		return "", NewRedactor(dir).Err(err)
+	}
+	e.project = n.name
 	return e.heldBy(ctx, c.Networks)
 }
 
@@ -114,14 +129,15 @@ func (e *Engine) heldBy(ctx context.Context, c networks) (string, error) {
 		return "", nil
 	}
 	slices.Sort(other)
-	// A container left names the folder; with none, the project's name is
-	// Docker's for the folder, its name lowercased and stripped
-	// (ProjectName), which is not the folder's own.
-	where, folder := "stopped, which Docker names "+other[0]+" after its folder", "that folder's full path"
-	res, err = e.docker.Run(ctx, Call{Args: []string{"ps", "-a", "--no-trunc", "--filter", "label=" + labelProject + "=" + other[0],
-		"--format", `{{.Label "` + labelWorkingDir + `"}}`}, Deadline: probeDeadline})
-	if dir, _, _ := strings.Cut(strings.TrimSpace(string(res.Stdout)), "\n"); err == nil && dir != "" {
-		where, folder = "in "+dir, dir
+	// Its mark names the folder, or a container left where it has none yet.
+	where, folder := "stopped, which Docker names "+other[0], "its folder's full path"
+	of := "label=" + labelProject + "=" + other[0]
+	rows, err := e.labels(ctx, []string{labelFolder}, "volume", "ls", "--filter", of, "--filter", "label="+labelFolder)
+	if err == nil && len(rows) == 0 {
+		rows, err = e.labels(ctx, []string{labelWorkingDir}, "ps", "-a", "--no-trunc", "--filter", of)
+	}
+	if err == nil && len(rows) > 0 && rows[0][0] != "" {
+		where, folder = "in "+rows[0][0], rows[0][0]
 	}
 	return "this computer already has a CYFR, " + where + ", and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to " + folder, nil
 }
@@ -130,9 +146,14 @@ func (e *Engine) heldBy(ctx context.Context, c networks) (string, error) {
 // asked, in its own words where it gave some. The calls carry nothing
 // secret, so their output is said.
 func unasked(res Result, err error) error {
-	why := strings.Join(strings.Fields(string(res.Stderr)), " ")
-	if why == "" {
-		why = err.Error()
+	return fmt.Errorf("Docker could not be asked whether this computer holds another CYFR (%s)", dockerSaid(res, err))
+}
+
+// dockerSaid is why a docker call that carries nothing secret failed, in
+// Docker's own words where it gave some.
+func dockerSaid(res Result, err error) string {
+	if said := strings.Join(strings.Fields(string(res.Stderr)), " "); said != "" {
+		return said
 	}
-	return fmt.Errorf("Docker could not be asked whether this computer holds another CYFR (%s)", why)
+	return err.Error()
 }

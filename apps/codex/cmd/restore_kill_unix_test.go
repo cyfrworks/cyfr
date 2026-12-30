@@ -70,8 +70,8 @@ func TestARestoreKilledLeavesTheHomeBarredOrUntouched(t *testing.T) {
 					t.Errorf("killed before the bar, .env holds %q, want it as it was", got)
 				}
 			default:
-				if got := read(t, filepath.Join(r.project, ".env")); got != string(r.env) {
-					t.Errorf("killed after the declaration, .env holds %q, want the snapshot's", got)
+				if got := read(t, filepath.Join(r.project, ".env")); got != ofFolder(r.project, string(r.env)) {
+					t.Errorf("killed after the declaration, .env holds %q, want the snapshot's, of this folder's project", got)
 				}
 			}
 

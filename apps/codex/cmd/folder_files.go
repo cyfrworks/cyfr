@@ -243,8 +243,10 @@ func refuseFolder(snap *snapshotFiles) error {
 	refuse := func(format string, args ...any) error {
 		return fmt.Errorf("%s cannot be restored: %s; nothing was changed", snap.dir, fmt.Sprintf(format, args...))
 	}
-	if _, _, err := composeSet(); err != nil {
-		return refuse("%v", err)
+	if access.HasComposeFile(".") {
+		if _, _, err := composeSet(); err != nil {
+			return refuse("%v", err)
+		}
 	}
 	for _, name := range ownerFiles {
 		if _, err := os.Lstat(name); err == nil && !snap.parts[name] {

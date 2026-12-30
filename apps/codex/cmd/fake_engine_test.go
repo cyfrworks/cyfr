@@ -168,7 +168,7 @@ func okReceipt(op string) access.Receipt {
 func composeKeyInEnv(path string) string {
 	var keys []string
 	for name := range envAssignments(path) {
-		if strings.HasPrefix(name, "COMPOSE_") {
+		if strings.HasPrefix(name, "COMPOSE_") && name != access.ProjectVar {
 			keys = append(keys, name)
 		}
 	}
@@ -346,7 +346,34 @@ func (e *fakeEngine) DeclaredProfiles(ctx context.Context) ([]string, error) {
 }
 
 // name is compose's project of the engine.
-func (e *fakeEngine) name() string { return access.ProjectName(e.dir) }
+func (e *fakeEngine) name() string { return projectName(e.dir) }
+
+func (e *fakeEngine) Project() string { return e.name() }
+
+func (e *fakeEngine) RefuseCopy(context.Context) error { return nil }
+
+func (e *fakeEngine) FindProject(context.Context) (string, error) { return access.ProjectOf(e.dir) }
+
+// Volumes asks the scenario's docker as the engine does.
+func (e *fakeEngine) Volumes(ctx context.Context) ([]string, error) {
+	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + e.name()}})
+	return strings.Fields(string(res.Stdout)), err
+}
+
+// projectName is the project of the folder dir as its .env gives it, and a name
+// of its own of one with none.
+func projectName(dir string) string {
+	if name, err := access.ProjectOf(dir); err == nil && name != "" {
+		return name
+	}
+	return "cyfr-0123456789ab"
+}
+
+// ofFolder is env as a restore into the folder dir, whose .env stated no name,
+// leaves it: of the project the folder is named after.
+func ofFolder(dir, env string) string {
+	return env + access.ProjectVar + "=" + filepath.Base(dir) + "\n"
+}
 
 // composePrefixArgs is the engine's compose selection for head h of the
 // compose project named project.
@@ -840,6 +867,11 @@ func useRealEngine(t *testing.T, d access.Docker) {
 	saved, savedTerminal := openEngine, askTerminal
 	t.Cleanup(func() { openEngine, askTerminal = saved, savedTerminal })
 	askTerminal = func() bool { return false }
+	if d == nil {
+		// This computer's own Docker keeps no mark of a test's stack.
+		t.Cleanup(func() { exec.Command("docker", "volume", "rm", projectName(".")+markSuffix).Run() })
+	}
+	d = marked(d)
 	openEngine = func(dir string) (stackEngine, error) {
 		e, err := access.Open(dir, d)
 		if err != nil {

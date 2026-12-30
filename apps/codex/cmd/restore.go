@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"path"
@@ -38,7 +39,7 @@ func init() {
 
 var restoreCmd = &cobra.Command{
 	Use:         "restore <snapshot>",
-	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderNeeded, pathArgsAnnotation: snapshotArgs},
+	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderRestores, pathArgsAnnotation: snapshotArgs},
 	Short:       "Put a snapshot from backups/ back with the stack stopped, and declare the restore",
 	Long:        restoreLong,
 	GroupID:     "server",
@@ -391,6 +392,27 @@ func refuseOtherBar(snap *snapshotFiles) error {
 	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s was cut short (%s is set in .env), and may have left CYFR half written, so no other snapshot is put back over it. Nothing was changed. Run 'cyfr restore %s' again, which puts every part of that snapshot back", barredBy, restoreBarrier, barredBy))
 }
 
+// refuseSecond refuses the restore of snap into a folder that holds no CYFR where
+// this computer already has one, as a first run there is refused (oneCYFR): the
+// snapshot's stack would take the networks of the one that is here.
+func refuseSecond(ctx context.Context, snap *snapshotFiles) error {
+	if fileExists(".env") {
+		return nil
+	}
+	compose, err := os.ReadFile(snap.path(composePart))
+	if err != nil {
+		return err
+	}
+	held, err := access.HeldBy(ctx, ".", compose)
+	if err == nil && held != "" {
+		err = errors.New(held)
+	}
+	if err != nil {
+		return fmt.Errorf("%s was not put back, and nothing was changed: %w", snap.dir, err)
+	}
+	return nil
+}
+
 // runRestore is `cyfr restore <snapshot>` in the working directory. ctx is
 // cancelled by SIGINT, SIGTERM or SIGHUP (Main): before the stop the
 // cancellation ends the restore with nothing changed; from the stop until
@@ -421,6 +443,9 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 			return err
 		}
 		if err := refuseOtherBar(snap); err != nil {
+			return err
+		}
+		if err := refuseSecond(ctx, snap); err != nil {
 			return err
 		}
 		return refuseMissingRoots(snap)
@@ -466,9 +491,15 @@ func runRestore(ctx context.Context, snapshot string, start bool, out, errOut io
 	if err != nil {
 		return engineFailure(err)
 	}
-	r := &restorer{updater: updater{ctx: ctx, command: "restore", out: out, errOut: errOut, engine: e, head: head, toolLog: log}, snap: snap, start: start, force: restoreForce}
+	r := &restorer{updater: updater{ctx: ctx, command: "restore", out: out, errOut: errOut, engine: e, head: head, toolLog: log}, snap: snap, start: start, force: restoreForce, headless: isHeadless(head)}
 	return r.run()
 }
+
+// isHeadless is whether the folder has no stack that Compose can read, head being
+// its .env's: no way CYFR is reached, as where there is no .env, or no compose
+// file, as a restore into an empty folder leaves it that is cut off before the
+// last of its files.
+func isHeadless(head access.Head) bool { return head.Browser == "" || !access.HasComposeFile(".") }
 
 // reading is whether CYFR's database is known to read, before anything stops.
 type reading int
@@ -478,6 +509,9 @@ const (
 	readsWell
 	readsNot
 )
+
+// replacesAll is what a restore over a CYFR does to it, said before the question.
+const replacesAll = "It replaces everything this CYFR holds now: work made since that snapshot is gone."
 
 // confirmRestore asks a person at a terminal (personAtTerminal, the rule of
 // every call that destroys) for the name of CYFR's folder before snap
@@ -501,7 +535,8 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) err
 		return engineFailure(err)
 	}
 	unlock()
-	if _, err := e.HeadForRestore(); err != nil {
+	head, err := e.HeadForRestore()
+	if err != nil {
 		return engineFailure(err)
 	}
 	if _, err := e.Runs(ctx); err != nil {
@@ -521,16 +556,21 @@ func confirmRestore(ctx context.Context, snap *snapshotFiles, out io.Writer) err
 	}
 	// readSnapshot read both.
 	fmt.Fprintf(out, "This puts back the snapshot of release %s taken at %s (%s).\n", snap.manifest.Version, snap.manifest.taken(), snap.dir)
-	fmt.Fprintln(out, "It replaces everything this CYFR holds now: work made since that snapshot is gone.")
 	// cyfr backup refuses while any restore is undeclared, and copies no
 	// database that does not read.
 	switch reads := databaseReads(ctx, e); {
+	case isHeadless(head) && !barred && neverBooted():
+		fmt.Fprintln(out, "This folder holds no CYFR now, and is that one's from then on.")
 	case reads == readsNot:
+		fmt.Fprintln(out, replacesAll)
 		fmt.Fprintln(out, "Its database is damaged, so cyfr backup cannot copy it. The restore keeps the damaged files in data/, beside what it puts back.")
 	case barred:
+		fmt.Fprintln(out, replacesAll)
 	case reads == readsWell:
+		fmt.Fprintln(out, replacesAll)
 		fmt.Fprintln(out, "To keep what it holds now, stop here and run cyfr backup first.")
 	default:
+		fmt.Fprintln(out, replacesAll)
 		fmt.Fprintln(out, "To keep what it holds now, stop here and run cyfr backup first. It takes a snapshot only where the database reads, which cannot be told from here.")
 	}
 	typed, err := ask(ctx, bufio.NewReader(askInput), out, "  Type "+name+", the name of CYFR's folder, to go on", "")
@@ -567,6 +607,10 @@ type restorer struct {
 	// database is damaged (refuseLiveHome), as a container has it, and damage
 	// what cyfrd says of it then.
 	aside, damage string
+	// headless is whether Compose could read no configuration of what was there
+	// when this restore began (isHeadless): the stack is then stopped by what
+	// Docker holds of the folder's project alone.
+	headless bool
 	// barredBy is the snapshot the bar in .env named when this restore
 	// began, empty for none: a restore of it cut short left the bar, and
 	// may have left the SQLite file it wrote in place half written.
@@ -594,14 +638,16 @@ func (r *restorer) run() error {
 	if err := r.restoreDevices(); err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(r.ctx, composeRunTimeout)
-	err := r.listRunning(ctx)
-	cancel()
-	if r.ctx.Err() != nil {
-		return errRestoreInterrupted
-	}
-	if err != nil {
-		return err
+	if !r.headless {
+		ctx, cancel := context.WithTimeout(r.ctx, composeRunTimeout)
+		err := r.listRunning(ctx)
+		cancel()
+		if r.ctx.Err() != nil {
+			return errRestoreInterrupted
+		}
+		if err != nil {
+			return err
+		}
 	}
 	if err := r.removeLeftWrites(); err != nil {
 		return err
@@ -614,7 +660,11 @@ func (r *restorer) run() error {
 
 	// From the stop on every child runs detached from ctx, and an
 	// interrupt ends the restore at the next step.
-	if err := r.stop(); err != nil {
+	stop := r.stop
+	if r.headless {
+		stop = r.stopHeadless
+	}
+	if err := stop(); err != nil {
 		return fmt.Errorf("%v.\nThe stack may be partly stopped and nothing was restored; stop it with 'cyfr down' and run 'cyfr restore %s' again", err, r.snap.dir)
 	}
 	if r.ctx.Err() != nil {
@@ -673,7 +723,7 @@ func (r *restorer) run() error {
 	}
 	restoredAppArmor(r.out, m.Version)
 	fmt.Fprintf(r.out, "Starting release %s...\n", m.Version)
-	err = r.updater.start("restore")
+	err := r.updater.start("restore")
 	if local := (startedLocally{}); errors.As(err, &local) {
 		fmt.Fprintf(r.out, "\nRestored the snapshot of release %s taken at %s; restore %s. It runs on this machine alone.\n", m.Version, m.taken(), r.declaredWords())
 		r.sayNext()
@@ -695,6 +745,12 @@ func (r *restorer) run() error {
 	return nil
 }
 
+// stopHeadless stops and removes every container of the folder's project
+// (Engine.Stop).
+func (r *restorer) stopHeadless() error {
+	return answerFailure(r.engine.Stop(context.WithoutCancel(r.ctx), "restore", true))
+}
+
 // removeLeftWrites removes, before anything stops, every container of a
 // write through the stack this project's earlier restore left: one whose
 // client died with cyfr, where no watchdog removed it (Windows), runs on
@@ -704,7 +760,7 @@ func (r *restorer) run() error {
 func (r *restorer) removeLeftWrites() error {
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
-	names, err := r.dockerOutput(ctx, "ps", "-a", "--filter", "label="+restoreWriteLabel+"="+access.ProjectName("."), "--format", "{{.Names}}")
+	names, err := r.dockerOutput(ctx, "ps", "-a", "--filter", "label="+restoreWriteLabel+"="+r.engine.Project(), "--format", "{{.Names}}")
 	if err != nil {
 		return fmt.Errorf("cyfr restore could not look for a container an earlier restore's write left (%v); nothing was changed", err)
 	}
@@ -797,12 +853,14 @@ func (r *restorer) unselectedServices(data []byte) []string {
 }
 
 // withBarrier answers the dotenv text env with restoreBarrier set to the
-// snapshot through the engine's editor (access.EditEnv): its one
-// assignment, every other taken out, so no other line can set it empty,
-// and every other line, a quoted value's included, kept byte for byte. A
-// .env the editor cannot change so is refused, and nothing is written.
-func withBarrier(env []byte, snapshot string) ([]byte, error) {
-	out, err := access.EditEnv(env, map[string]string{restoreBarrier: snapshot}, nil)
+// snapshot and the project of the folder it is put back into stated, through
+// the engine's editor (access.EditEnv): one assignment of each, every other
+// taken out, so no other line can set the bar empty, and every other line, a
+// quoted value's included, kept byte for byte. A restore that is cut short here
+// so finds its own project again. A .env the editor cannot change so is
+// refused, and nothing is written.
+func withBarrier(env []byte, snapshot, project string) ([]byte, error) {
+	out, err := access.EditEnv(env, map[string]string{restoreBarrier: snapshot, access.ProjectVar: project}, nil)
 	return out, engineFailure(err)
 }
 
@@ -826,12 +884,16 @@ func writeDurable(name string, data []byte, mode os.FileMode) error {
 // only a new one, created from .env as it now stands, is barred.
 func (r *restorer) raiseBarrier() error {
 	r.offlineEnv = []string{restoreBarrier + "="}
-	barred, err := withBarrier(r.heldEnv.data, r.snap.dir)
+	barred, err := withBarrier(r.heldEnv.data, r.snap.dir, r.engine.Project())
 	if err == nil {
 		err = writeDurable(resolvedOr(".env"), barred, 0600)
 	}
 	if err != nil {
 		return fmt.Errorf("cyfr restore could not bar CYFR from starting (%v)", err)
+	}
+	if r.headless {
+		// The stop left no container (stopHeadless).
+		return nil
 	}
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
@@ -842,7 +904,7 @@ func (r *restorer) raiseBarrier() error {
 }
 
 // lowerBarrier puts the snapshot's .env back as the snapshot holds it,
-// with this machine's devices (restoredEnv) and without restoreBarrier,
+// with what is this machine's and this folder's own (restoredEnv) and without restoreBarrier,
 // once the restore is declared.
 func (r *restorer) lowerBarrier() error {
 	data, err := r.restoredEnv()
@@ -896,16 +958,16 @@ func (r *restorer) restoreDevices() error {
 }
 
 // restoredEnv is the snapshot's .env with this machine's device settings
-// (restoreDevices), every other line as the snapshot holds it.
+// (restoreDevices) and this folder's own project, never the snapshot's, which is
+// the stack's it was taken of, every other line as the snapshot holds it.
 func (r *restorer) restoredEnv() ([]byte, error) {
 	env, err := os.ReadFile(r.snap.path(".env"))
 	if err != nil {
 		return nil, err
 	}
-	if len(r.devices) == 0 {
-		return env, nil
-	}
-	out, err := access.EditEnv(env, r.devices, nil)
+	set := map[string]string{access.ProjectVar: r.engine.Project()}
+	maps.Copy(set, r.devices)
+	out, err := access.EditEnv(env, set, nil)
 	return out, engineFailure(err)
 }
 
@@ -920,7 +982,7 @@ func (r *restorer) putConfigFiles() error {
 	if err != nil {
 		return err
 	}
-	barred, err := withBarrier(env, r.snap.dir)
+	barred, err := withBarrier(env, r.snap.dir, r.engine.Project())
 	if err != nil {
 		return err
 	}
@@ -956,7 +1018,7 @@ func (r *restorer) publishCompose() error { return r.putFolderFiles(true) }
 // engine makes (the project, the directory and the snapshot's head's profiles).
 // A path in them is the project directory's, wherever they lie.
 func (r *restorer) stagedComposeArgs(args ...string) []string {
-	files := []string{"compose", "-p", access.ProjectName("."), "-f", r.snap.path(composePart)}
+	files := []string{"compose", "-p", r.engine.Project(), "-f", r.snap.path(composePart)}
 	if override := r.snap.override(); override != "" {
 		files = append(files, "-f", r.snap.path(override))
 	}

@@ -52,8 +52,8 @@ func TestRestoreReplacesLiveEnvWithUnknownSettings(t *testing.T) {
 		t.Fatalf("restore answered %v\n%s\n%v", err, out, r.log())
 	}
 	path := filepath.Join(r.project, ".env")
-	if got := read(t, path); got != string(r.env) {
-		t.Fatal("restore did not put back the snapshot's .env")
+	if got := read(t, path); got != ofFolder(r.project, string(r.env)) {
+		t.Fatalf("restore put back %q, want the snapshot's .env, of this folder's project", got)
 	}
 	if err := access.CheckEnvFile(path); err != nil {
 		t.Fatalf("the restored .env does not pass a normal boot check: %v", err)
@@ -69,7 +69,7 @@ func TestRestoreReplacesLiveEnvWithUnknownSettings(t *testing.T) {
 func TestRestoreOfASnapshotOnTheDefaultNetworkRemovesTheProjectsOthers(t *testing.T) {
 	r := newRestoreScenario(t, withoutNetworks(t, shippedCompose(t)), nil, nil)
 	r.edit("docker-compose.yml", string(shippedCompose(t)))
-	project := access.ProjectName(r.project)
+	project := projectName(r.project)
 	r.answerNetworks("netd default", "net9 locus")
 	r.answer("network-ours-net9.out", "ctrlocus\n")
 	r.answer("network-all-net9.out", "ctrlocus\n")
@@ -571,7 +571,8 @@ func TestRestoreRefusesAConfigurationTheBarCannotReach(t *testing.T) {
 
 // A snapshot's .env becomes the project's, so the restore refuses it as
 // the engine refuses a home's .env (access.CheckEnvFile), with its
-// sentence, before anything stops: a COMPOSE_* setting in any form, and a
+// sentence, before anything stops: a COMPOSE_* setting in any form but a
+// project's name that Docker takes, and a
 // head that does not boot, its CYFR_PUBLIC_URL not its host's, or no
 // CYFR_BROWSER at all.
 func TestRestoreRefusesASnapshotEnvTheEngineRefusesBeforeAnythingStops(t *testing.T) {
@@ -579,7 +580,7 @@ func TestRestoreRefusesASnapshotEnvTheEngineRefusesBeforeAnythingStops(t *testin
 	for name, edit := range map[string]func(env string) string{
 		"COMPOSE_FILE":                func(env string) string { return env + "COMPOSE_FILE=other.yml\n" },
 		"export COMPOSE_PROFILES":     func(env string) string { return env + "export COMPOSE_PROFILES=domain\n" },
-		"COMPOSE_PROJECT_NAME: other": func(env string) string { return env + "COMPOSE_PROJECT_NAME: other\n" },
+		"COMPOSE_PROJECT_NAME: Other": func(env string) string { return env + "COMPOSE_PROJECT_NAME: Other\n" },
 		"a public URL not the host's": func(env string) string {
 			return strings.Replace(env, "CYFR_PUBLIC_URL=https://cyfr.example.com\n", "CYFR_PUBLIC_URL=https://elsewhere.example.com\n", 1)
 		},
@@ -721,7 +722,7 @@ func TestARestoreLeftStoppedSaysTheBuildsAreNotStarted(t *testing.T) {
 
 // restoreBarred reads the bar as compose gives it to cyfrd: the last assignment, in any form, quoted or not; withBarrier
 // takes every earlier assignment out, in any form, so the one it writes is
-// the only one.
+// the only one, and names the folder's project beside it.
 func TestRestoreBarReadsEveryAssignment(t *testing.T) {
 	for text, want := range map[string]string{
 		"A=1\n":                      "",
@@ -741,11 +742,12 @@ func TestRestoreBarReadsEveryAssignment(t *testing.T) {
 			t.Errorf("restoreBarred(%q) = %q, %v; want %q", text, got, barred, want)
 		}
 	}
+	named := "COMPOSE_PROJECT_NAME=" + projectName(".") + "\n"
 	got := string(barredText(t, []byte("A=1\nexport CYFR_RESTORE_INCOMPLETE='old'\nB=2\nCYFR_RESTORE_INCOMPLETE: \n"), "/p/backups/x"))
-	if want := "A=1\nB=2\nCYFR_RESTORE_INCOMPLETE=/p/backups/x\n"; got != want {
+	if want := "A=1\nB=2\nCYFR_RESTORE_INCOMPLETE=/p/backups/x\n" + named; got != want {
 		t.Errorf("withBarrier answered %q, want %q", got, want)
 	}
-	if got := string(barredText(t, nil, "/p/b")); got != "CYFR_RESTORE_INCOMPLETE=/p/b\n" {
+	if got := string(barredText(t, nil, "/p/b")); got != named+"CYFR_RESTORE_INCOMPLETE=/p/b\n" {
 		t.Errorf("withBarrier of no .env answered %q", got)
 	}
 }
@@ -753,7 +755,7 @@ func TestRestoreBarReadsEveryAssignment(t *testing.T) {
 // barredText is env with the bar of a restore of snapshot (withBarrier).
 func barredText(t *testing.T, env []byte, snapshot string) []byte {
 	t.Helper()
-	text, err := withBarrier(env, snapshot)
+	text, err := withBarrier(env, snapshot, projectName("."))
 	if err != nil {
 		t.Fatal(err)
 	}

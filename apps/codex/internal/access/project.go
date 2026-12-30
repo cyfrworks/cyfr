@@ -4,25 +4,40 @@
 package access
 
 import (
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
-// ProjectName is Docker Compose's default project name for the directory
-// dir, the -p every engine compose call passes: its base name lowercased,
-// every character outside [a-z0-9_-] dropped, then any leading character
-// that is not a letter or a digit.
-func ProjectName(dir string) string {
-	if abs, err := filepath.Abs(dir); err == nil {
-		dir = abs
+// ProjectVar is the setting of .env that names the folder's Docker Compose
+// project, the -p every compose call of cyfr's passes: its containers,
+// networks and volumes are told from every other's by it alone.
+const ProjectVar = "COMPOSE_PROJECT_NAME"
+
+// projectPattern is a name Docker Compose takes as a project's.
+var projectPattern = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]*$`)
+
+// NewProject mints the name of a folder's project, which no other has.
+func NewProject() (string, error) {
+	var b [6]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return "", err
 	}
-	return projectName(dir)
+	return "cyfr-" + hex.EncodeToString(b[:]), nil
 }
 
-func projectName(dir string) string {
+// folderName is the name Docker Compose gives the project of the folder dir
+// where nothing states one: its base name lowercased, every character outside
+// [a-z0-9_-] dropped, then any leading character that is not a letter or a
+// digit. "" where that leaves nothing.
+func folderName(dir string) string {
 	var b strings.Builder
 	for _, r := range strings.ToLower(filepath.Base(dir)) {
 		if r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '-' {
@@ -30,6 +45,73 @@ func projectName(dir string) string {
 		}
 	}
 	return strings.TrimLeft(b.String(), "_-")
+}
+
+// naming is what the .env of a folder says of its project's name.
+type naming struct {
+	// env is whether there is a .env, and stated whether it states the name.
+	env, stated bool
+	// name is that name, or, of a .env that states none, the one the folder's
+	// stack has until the first command that changes something writes it there
+	// (takeProject): the folder's own. "" where there is neither.
+	name string
+}
+
+// namingOf reads the .env in dir. One that does not read, or that states a name
+// Docker Compose does not take, is refused: whose the stack is cannot be told
+// from it, and no other name stands in.
+func namingOf(dir string) (naming, error) {
+	data, err := os.ReadFile(filepath.Join(dir, ".env"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return naming{}, nil
+	}
+	if err != nil {
+		return naming{}, err
+	}
+	d, err := readDotenv(data, composeEnv)
+	if err != nil {
+		return naming{}, err
+	}
+	name, stated, ref := d.project()
+	switch {
+	case ref != nil:
+		return naming{}, ref
+	case stated:
+		return naming{env: true, stated: true, name: name}, nil
+	}
+	return naming{env: true, name: folderName(dir)}, nil
+}
+
+// project is the name .env states for its folder's project, literally: one it
+// takes from the caller's environment would be another's word. An empty one
+// states none.
+func (d *dotenv) project() (name string, stated bool, ref *Refusal) {
+	invalid := Refuse("compose_env_refused", map[string]string{"key": ProjectVar, "why": "invalid"})
+	for _, st := range d.statementsOf(ProjectVar) {
+		if st.inherit || st.quote != '\'' && strings.Contains(st.text, "$") {
+			return "", false, invalid
+		}
+	}
+	name = d.env[ProjectVar]
+	switch {
+	case name == "":
+		return "", false, nil
+	case !projectPattern.MatchString(name):
+		return "", false, invalid
+	}
+	return name, true, nil
+}
+
+// ProjectOf is the name of the project of the folder dir, as a command that only
+// reads takes it: "" where the folder has no .env, and so no stack that it
+// could name.
+func ProjectOf(dir string) (string, error) {
+	abs, err := filepath.Abs(dir)
+	if err != nil {
+		return "", err
+	}
+	n, err := namingOf(abs)
+	return n.name, NewRedactor(abs).Err(err)
 }
 
 // The file names docker compose loads from the project directory when no
@@ -42,8 +124,8 @@ var (
 
 // HasComposeFile reports whether dir holds a main compose file by any of
 // ComposeMainFiles, whatever else it holds. A stack is its directory's,
-// started from that file and named after the directory, so `cyfr down`
-// stops from a directory that holds one and refuses one that holds none.
+// started from that file, so `cyfr down` stops from a directory that holds
+// one and refuses one that holds none.
 // Which file compose loads when two are present is DefaultFiles'
 // refusal, a start's: a stop reaches every container of the project by
 // its label whichever file it is, and verifies the stop the same way.
