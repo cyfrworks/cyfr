@@ -56,7 +56,10 @@ export function fill(kind, name, secret, hosts) {
 
 /** In the application: says `text` in the thread. */
 export function say(text) {
-  document.querySelector(".composer textarea").value = text;
+  const box = document.querySelector(".composer textarea");
+  box.value = text;
+  // It is sent only once the box said that something was typed in it.
+  box.dispatchEvent(new Event("input"));
   document.querySelector(".composer button.send").click();
 }
 
