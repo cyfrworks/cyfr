@@ -22,5 +22,6 @@ pub(crate) use door::called as whom;
 pub(crate) use share::audience_of;
 pub(crate) use share::lending;
 pub(crate) use vault::{
-    BINDING, called, kind_word, may_be_entered, narrows, read, replacing, shown_too, stays_first,
+    ANY_PATH, BINDING, called, kind_named, may_be_entered, narrows, plainly, read, replacing,
+    shown_too, stays_first,
 };

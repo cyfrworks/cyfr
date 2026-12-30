@@ -1432,7 +1432,11 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
     assert_eq!(facts[at("Name").unwrap()].1, "OpenAI");
     assert_eq!(facts[at("On").unwrap()].1, on);
     assert!(at("Name") < at("On"), "{facts:?}");
-    assert_eq!(at("Bound as"), Some(facts.len() - 1), "{facts:?}");
+    assert_eq!(
+        at("Fingerprint of all this"),
+        Some(facts.len() - 1),
+        "{facts:?}"
+    );
     let request = testing::request(raised.signing.as_deref().unwrap());
     assert_eq!(request.audience.as_str(), ORIGIN);
     assert_eq!(request.return_to.as_str(), "https://home.example/login");
@@ -3219,7 +3223,7 @@ async fn a_credentials_card_shows_what_its_secret_is_bound_to() {
     let me = home.alice().await;
     let bound = |card: &Card| {
         let facts = card.facts.iter();
-        let fact = facts.filter(|fact| fact.label == "Bound as");
+        let fact = facts.filter(|fact| fact.label == "Fingerprint of all this");
         let said: Vec<_> = fact.map(|fact| fact.value.clone()).collect();
         assert_eq!(said.len(), 1, "{:?}", card.facts);
         said[0].clone()

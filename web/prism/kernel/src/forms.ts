@@ -87,6 +87,27 @@ export type Filled = { state: "done" | "signing" | "closed" };
 
 type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
 const field = (label: string, control: HTMLElement) => el("label", {}, el("span", {}, label), control);
+/** The same, with what it holds whatever is filled in to, and what it means to leave it empty. */
+const told = (label: string, control: HTMLElement, says: string) => {
+  const id = `told-${++count}`;
+  control.setAttribute("aria-describedby", id);
+  return el("div", { class: "told" }, field(label, control), el("small", { id }, says));
+};
+let count = 0;
+/** What each field of a credential does, for whoever does not know the word. */
+const TELLS = {
+  hosts: "CYFR sends it to these servers and to no other. *.example.com is every name under example.com.",
+  paths: "CYFR sends it only to addresses that begin with one of these: /v1 is /v1 itself and all under it, such as /v1/chat. Left empty, it goes to any address on those servers.",
+  methods: "The kinds of request CYFR sends it with, and no other: GET reads, POST sends something, DELETE removes. Name one at least.",
+  placement: "The one place in a request where it stands.",
+  provider: "The service it is for, such as openai.com. A reagent that names that service is offered this one first. Left empty, it is offered by where it goes.",
+  bundled: "The service it is for. Code that asks for a secret of that service is offered it. Left empty, it is found by its name.",
+  scopes: "What the account lets CYFR do there, in the provider’s own words. Left empty, the provider decides.",
+  client: "What everyone here connects their accounts at, such as github.com.",
+  id: "What the provider calls this CYFR. It gives you this together with the secret.",
+  page: "Where people are sent to sign in and to allow it. The provider names the address.",
+  exchange: "The provider names this address too. The secret is sent there and nowhere else.",
+};
 /** A field for one line of text, which nothing but its person fills in. */
 const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
 /** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
@@ -182,8 +203,8 @@ export class Forms {
     const at = choice([]);
     const note = el("p");
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
-    const goes = () => [field("Hosts it may be sent to", hosts), field("Paths, one on each line", paths), field("Methods", methods), field("Sent as, with {} for the secret", placement), place];
-    const whose = () => field("Provider (optional)", provider);
+    const goes = () => [told("Hosts it may be sent to", hosts, TELLS.hosts), told("Paths, one on each line", paths, TELLS.paths), told("Methods", methods, TELLS.methods), told("Sent as, with {} for the secret", placement, TELLS.placement), place];
+    const whose = () => told("Provider (optional)", provider, chosen() === "bundle" ? TELLS.bundled : TELLS.provider);
     /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
       const [key, value] = [line({ required: "", maxlength: "64" }), hidden()];
@@ -227,8 +248,8 @@ export class Forms {
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
         registry: () => [field("Secret", secret), ...goes()],
-        oauth: () => [field("Provider", at), ...goes(), field("What to ask it for (scopes, with a space between)", scopes)],
-        oauth_client: () => [field("Provider", provider), field("Client ID", id), field("Secret", secret), field("Its sign-in page", page), field("Where it trades a code for tokens", exchange)],
+        oauth: () => [field("Provider", at), ...goes(), told("What to ask it for (scopes, with a space between)", scopes, TELLS.scopes)],
+        oauth_client: () => [told("Provider", provider, TELLS.client), told("Client ID", id, TELLS.id), field("Secret", secret), told("Its sign-in page", page, TELLS.page), told("Where it trades a code for tokens", exchange, TELLS.exchange)],
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();

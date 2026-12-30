@@ -711,6 +711,26 @@ test("an invitation's link is shown once with what limits it, is copied by a key
   assert.equal(dialog.open, false);
 });
 
+test("each field of a credential says what it holds it to, and what it means to leave one empty", () => {
+  const { forms, dialog, field, choose } = forms_();
+  void forms.secret();
+  const says = (label: string) => {
+    const id = field(label).getAttribute("aria-describedby");
+    const told = dialog.querySelectorAll("small").filter((one: Json) => one.getAttribute("id") === id);
+    assert.equal(told.length, 1, label);
+    return told[0]?.textContent ?? "";
+  };
+  assert.match(says("Hosts"), /^CYFR sends it to these servers and to no other\./);
+  assert.match(says("Paths"), /Left empty, it goes to any address on those servers\./);
+  assert.match(says("Methods"), /GET reads, POST sends something.* Name one at least\./);
+  assert.match(says("Sent as"), /one place in a request/);
+  assert.match(says("Provider"), /Left empty, it is offered by where it goes\./);
+  for (const [kind, labels] of [["bundle", ["Provider"]], ["oauth", ["Hosts", "Paths", "Methods", "What to ask it for"]], ["oauth_client", ["Provider", "Client ID", "Its sign-in", "Where it trades"]]] as const) {
+    choose(kind);
+    for (const label of labels) assert.notEqual(says(label), "", `${kind} ${label}`);
+  }
+});
+
 test("each kind of credential is asked for what it is made of, and stored as that kind", async () => {
   const { key, intake } = await teller();
   const goes = ["Hosts it may be sent to", "Paths, one on each line", "Methods", "Sent as, with {} for the secret"];

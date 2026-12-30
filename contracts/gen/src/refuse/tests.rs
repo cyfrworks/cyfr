@@ -678,6 +678,11 @@ fn of_operations() -> Vec<Planted> {
             "words label an argument there is none of",
         ),
         (
+            "a label for no member",
+            vec![op("words/labels/title.other", json!("Other"))],
+            "words label an argument there is none of",
+        ),
+        (
             "message content names arguments that are not there",
             vec![op(
                 "message_content",

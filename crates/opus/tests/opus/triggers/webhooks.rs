@@ -3,13 +3,17 @@
 
 //! A webhook as whoever sends to it meets one.
 
+use std::collections::BTreeSet;
+
 use compendium::ops::entry::EntryInspectWebhookIs;
 use compendium::ops::{
     EntryDeactivateAnswer, EntryHandlers, EntryInspectAnswer, EntryRemoveAnswer,
 };
 use opus::WEBHOOK_RECEIVED;
+use opus::ops::WebhookCreate;
 use prima::EntryId;
 use prima::teller::Job;
+use sanctum::testing::{AllowGate, Parts, Signatures, people};
 
 use super::*;
 
@@ -56,6 +60,42 @@ async fn told(
     };
     assert_eq!(fills, "webhook");
     (is, digest, others)
+}
+
+/// The card of a webhook calls each part of it what its form does, and nothing
+/// by a name of the wire's.
+#[tokio::test]
+async fn the_card_of_a_webhook_says_each_part_of_it_in_words() {
+    let signatures = Signatures::default();
+    let gate = AllowGate {
+        signatures: Some(signatures.clone()),
+        ..AllowGate::default()
+    };
+    let sanctum = gate.sanctum(Parts::default());
+    let me = person(people().seated[0]);
+    let sent = [
+        "What stands before the signature",
+        "Header that tells deliveries apart",
+        "Header with the signature",
+    ];
+    for (args, starts) in [
+        (
+            pushing("api#push", json!({ "branch": "main" })),
+            vec!["Starts the reagent", "By its function", "With: branch"],
+        ),
+        (
+            noting(),
+            vec!["Writes in the thread", "What it writes there"],
+        ),
+    ] {
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let asked = sanctum.gate().admit::<WebhookCreate>(&me, call).await;
+        let card = asked.map(drop).unwrap_err().card().unwrap();
+        let shown = signatures.preview(card).unwrap();
+        let labels: BTreeSet<_> = shown.labels.iter().map(|(_, it)| it.as_str()).collect();
+        let whole = ["Called", "Signed with"].into_iter().chain(sent);
+        assert_eq!(labels, whole.chain(starts).collect());
+    }
 }
 
 /// Its person is told before they sign what the home would say after.

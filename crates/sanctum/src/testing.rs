@@ -38,8 +38,8 @@ use prima::{
 };
 
 use crate::cards::{
-    Allowed, Arguments, Attachable, Called, Checked, Confirmed, Content, Defining, Definition,
-    Disclosure, Line, LineKind, preview, unshowable,
+    Allowed, Arguments, Attachable, Checked, Confirmed, Content, Defining, Definition, Disclosure,
+    Line, LineKind, preview, unshowable,
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
@@ -706,7 +706,7 @@ impl Judge for Allow {
                 .read(move |tx| deck::defining(&held, tx, &basis, decl, Arguments(&members)));
             let asked = Content {
                 args: asked,
-                called: &Called::new(),
+                called: &crate::handlers::plainly(decl, asked),
                 first: first.await?.said,
                 also,
             };

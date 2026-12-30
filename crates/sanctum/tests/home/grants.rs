@@ -1044,8 +1044,11 @@ async fn an_account_connected_again_shows_what_stands_there_now() {
     assert_eq!(known_as.unwrap().value, "client-2");
     let expected = [
         stays,
-        of("Until now: client", "client-1"),
-        of("Until now: sent to", hosts[0].as_str().unwrap()),
+        of("Until now: known there as", "client-1"),
+        of(
+            "Until now: CYFR sent it only to",
+            hosts[0].as_str().unwrap(),
+        ),
         of("Until now: what it asked for", "mail.read, mail.send"),
     ];
     assert_eq!(says(other).await, expected);
