@@ -469,6 +469,12 @@ impl Held {
         live.chain(owners).collect()
     }
 
+    /// The version of the program `server` that the service runs, if it runs
+    /// any.
+    pub(super) fn runs(&self, server: &str) -> Option<Arc<Owner>> {
+        self.known().owners.get(server).cloned()
+    }
+
     /// Every version the service runs for this opening, and whether anything
     /// goes on of it.
     pub(super) fn owners(&self) -> Vec<(Arc<Owner>, bool)> {

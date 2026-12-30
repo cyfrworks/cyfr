@@ -15,11 +15,11 @@ use compendium::ports::Facts;
 use opus::ops::{
     FeedDelete, FeedList, FeedSet, FeedValues, FileAccept, FileDecline, FileDelete, FileList,
     FileLook, FileMove, FileOffer, FileOffers, FileRead, FileWithdraw, FileWrite, ProgramCreate,
-    ProgramDelete, ProgramErrors, ProgramInspect, ProgramInstall, ProgramList, ProgramOutput,
-    ProgramSession, ProgramUpdate, RunEvents, RunGet, RunList, RunStart, RunStop, RunsChanges,
-    ScheduleDelete, ScheduleList, ScheduleRunsChanges, ScheduleSet, SchedulesChanges,
-    ToolserverCall, ToolserverCreate, ToolserverDelete, ToolserverInspect, ToolserverList,
-    ToolserverUpdate, UsageRead, WebhookCreate, WebhookDelete, WebhookList,
+    ProgramDelete, ProgramEmpty, ProgramErrors, ProgramFolder, ProgramInspect, ProgramInstall,
+    ProgramList, ProgramOutput, ProgramSession, ProgramUpdate, RunEvents, RunGet, RunList,
+    RunStart, RunStop, RunsChanges, ScheduleDelete, ScheduleList, ScheduleRunsChanges, ScheduleSet,
+    SchedulesChanges, ToolserverCall, ToolserverCreate, ToolserverDelete, ToolserverInspect,
+    ToolserverList, ToolserverUpdate, UsageRead, WebhookCreate, WebhookDelete, WebhookList,
 };
 use prima::op::{CallerClass, Effect, Reduces, Replay, ScopeClass};
 use prima::testkit::contracts_json;
@@ -279,7 +279,9 @@ async fn every_example_of_the_eleven_families_is_met_as_it_says_by_every_caller(
     homes.operation::<FileWrite>().await;
     homes.operation::<ProgramCreate>().await;
     homes.operation::<ProgramDelete>().await;
+    homes.operation::<ProgramEmpty>().await;
     homes.operation::<ProgramErrors>().await;
+    homes.operation::<ProgramFolder>().await;
     homes.operation::<ProgramInspect>().await;
     homes.operation::<ProgramInstall>().await;
     homes.operation::<ProgramList>().await;
@@ -399,7 +401,7 @@ async fn whatever_its_person_signs_for_can_be_shown_to_them_whole() {
 fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for() {
     let catalog = opus::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 39);
+    assert_eq!(operations.len(), 41);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -447,9 +449,9 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
     // A run calls the tools its manifest names and nothing else of these.
     let on = |plane: Plane| move |decl: &OpDecl| decl.planes.contains(&plane);
     assert_eq!(named(&on(Plane::Run)), these(&["toolserver.call"]));
-    // What its person alone does: what is signed for, what ends one of
-    // those, what a change of one begins from, a terminal, whose it is to take or turn down a file, and how
-    // much was used.
+    // What its person alone does: what is signed for, what ends one of those,
+    // what a change of one begins from, what a program keeps and wrote, a
+    // terminal, whose it is to take or turn down a file, and how much was used.
     assert_eq!(
         named(&|decl| !decl.planes.contains(&Plane::Turn)),
         these(&[
@@ -457,7 +459,9 @@ fn the_eleven_families_keep_to_their_ceiling_and_to_what_their_person_signs_for(
             "file.decline",
             "program.create",
             "program.delete",
+            "program.empty",
             "program.errors",
+            "program.folder",
             "program.inspect",
             "program.install",
             "program.session",

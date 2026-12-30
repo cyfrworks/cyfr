@@ -64,6 +64,19 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
     terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
   }
+  /** The folder a program keeps: how full it is, as far as that is known, and the way to empty it. */
+  async function keeps(program: string, says?: string): Promise<void> {
+    const answer = await page.does(() => kernel.call("program.folder", { program }));
+    if (!answer) return;
+    close();
+    const { megabytes, bytes: holds } = answer.folder;
+    const full = holds === undefined ? "How much is in it is measured while the program runs, and is not known now." : `It holds ${bytes(holds)}.`;
+    terminal.replaceChildren(
+      el("h3", {}, `The folder of ${program}`),
+      el("p", { role: "status" }, `It keeps up to ${megabytes.toLocaleString()} megabytes. ${says ?? full}`),
+      el("div", { class: "acts" }, page.act("program.empty", { program }, () => (void keeps(program, "It is empty now."), list.again())), button("Close", () => terminal.replaceChildren())),
+    );
+  }
   /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands apart, as its own. */
   const installs = (program: string, again: () => unknown) => {
     const label = "Install or update";
@@ -83,7 +96,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const list: Listing = page.list(
     async () => ({ items: (await kernel.call("program.list", {})).programs.programs }),
     (program, again) => {
-      const { program: name, command, way, sessions, ended } = program;
+      const { program: name, command, way, folder, sessions, ended } = program;
       return row(
         name,
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`),
@@ -91,6 +104,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         way && way !== "mcp" && button(way === "brain" ? "Sign in at its terminal" : "Open a terminal", () => open(name)),
         ...sessions.map(({ session, way: used }) => (used === "terminal" ? button(`Watch ${session}`, () => watch(name, session)) : ending(name, session, again))),
         way === "mcp" && ended.length > 0 && button("What it wrote as it ended", () => wrote(name)),
+        way && "kept" in folder && button("Its folder", () => keeps(name)),
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
       );

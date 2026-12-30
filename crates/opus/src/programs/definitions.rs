@@ -24,10 +24,10 @@ use crate::card::{Listed, said, text, until_now};
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
 use crate::locus::random;
-use crate::ops::program::{self, Made, SessionState, Way};
+use crate::ops::program::{self, Folder, Made, SessionState, Way};
 use crate::ops::{
-    ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramInspect, ProgramInspectAnswer,
-    ProgramUpdate, ProgramUpdateArgs,
+    ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramEmpty, ProgramFolder,
+    ProgramFolderAnswer, ProgramInspect, ProgramInspectAnswer, ProgramUpdate, ProgramUpdateArgs,
 };
 use crate::revisions;
 use crate::tables::OpusTables;
@@ -42,6 +42,11 @@ const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_limit"),
     "You have as many programs as you may. Remove one first.",
+);
+const NO_FOLDER: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_keeps_nothing"),
+    "The program keeps no folder: what it writes is gone as each session ends.",
 );
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
@@ -72,6 +77,20 @@ const EVERY_HOST: &str = "Every public host";
 /// An item of a list as a card shows one that is several things together.
 fn written(item: &impl Serialize) -> String {
     serde_json::to_string(item).unwrap_or_default()
+}
+
+/// What becomes of what a program writes to `folder`, and of what it wrote to
+/// the one it keeps until now, if it `keeps` one.
+fn kept_in(folder: &Folder, keeps: bool) -> String {
+    match folder {
+        Folder::Kept(kept) => format!("Kept, up to {} megabytes", kept.megabytes),
+        Folder::Scratch(_) if keeps => {
+            "None from now on. Everything in the one it keeps is erased, what it installed and \
+             signed in to there too."
+                .to_owned()
+        }
+        Folder::Scratch(_) => "None: what it writes is gone as each session ends".to_owned(),
+    }
 }
 
 /// The most programs of one person: a list of them is one answer.
@@ -246,6 +265,59 @@ impl Programs<'_> {
         gone.await
     }
 
+    /// Empties the folder a program keeps: what runs of it ends, and it goes on
+    /// with another folder. The one it had is removed at the service
+    /// afterwards, however long that takes.
+    pub async fn empty(&self, op: Admitted<ProgramEmpty>) -> Result<String, Refusal> {
+        let another = drawn("fld")?;
+        let opus = self.opus.clone();
+        let emptied = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
+            let owner = op.enter(tx)?;
+            let rows = tx.athanor(&owner);
+            let program = rows::program(&rows, &op.args().program)?.ok_or(NO_PROGRAM)?;
+            let had = program.folder.as_deref().ok_or(NO_FOLDER)?;
+            opus.programs()
+                .ends_all(tx, &rows, &program.server, &Over::EMPTIED)?;
+            rows::set_folder(&rows, &program.name, &another)?;
+            let home = tx.home::<OpusTables>();
+            rows::add_folder(&home, &another, owner.athanor())?;
+            opus.programs().leaves(tx, Some(had))?;
+            rows.signal(PROGRAMS_CHANGED);
+            Ok(program.name)
+        });
+        emptied.await
+    }
+
+    /// How full the folder is that a program keeps, as far as the service
+    /// measured it: it does while something of the program runs.
+    pub async fn folder(
+        &self,
+        op: Admitted<ProgramFolder>,
+    ) -> Result<ProgramFolderAnswer, Refusal> {
+        let named = self.opus.sanctum.store().read(move |tx| {
+            let owner = op.enter(tx)?;
+            let program = rows::program(&tx.athanor(&owner), &op.args().program)?;
+            program.ok_or(NO_PROGRAM)
+        });
+        let program = named.await?;
+        let Folder::Kept(kept) = &program.definition.folder else {
+            return Err(NO_FOLDER);
+        };
+        let bytes = match self.opus.held.runs(&program.server) {
+            Some(owner) => self
+                .opus
+                .reported(&owner)
+                .await
+                .and_then(|it| it.home_bytes),
+            None => None,
+        };
+        Ok(ProgramFolderAnswer::Folder {
+            program: program.name,
+            megabytes: kept.megabytes,
+            bytes,
+        })
+    }
+
     /// What `op` made or changed, asked for again.
     pub(crate) fn changed<O: Operation>(
         rows: &impl ScopedRead,
@@ -328,6 +400,11 @@ impl Programs<'_> {
                 shown.extend(HOSTS.apart(hosts, there, String::clone));
             }
         }
+        shown.push(text(
+            "folder",
+            "Folder",
+            &kept_in(&now.folder, before.is_kept()),
+        ));
         let again = now.given_again(before, &lost);
         if !again.is_empty() {
             shown.push(Also {

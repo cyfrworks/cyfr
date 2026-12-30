@@ -552,6 +552,7 @@ arca::statements! { OpusTables;
     // it did as it was before is held against it no more.
     SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
         where "name = :name AND revision = :seen";
+    SET_FOLDER = update opus_programs set "folder_id = :folder_id" where "name = :name";
     DROP_PROGRAM = delete opus_programs where "name = :name";
     // Its next session is of another version than the last ones were.
     NEXT_VERSION = update opus_programs set "epoch = epoch + 1"

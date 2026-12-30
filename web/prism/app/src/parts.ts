@@ -29,7 +29,7 @@ export interface Ground {
 }
 
 /** What an operation does that is not undone: it is asked for twice. */
-const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget|deactivate)$/;
+const ENDS = /\.(?:delete|remove|revoke|deny|demote|erase|decline|withdraw|forget|deactivate|empty)$/;
 
 const failure = (error: unknown, otherwise: string): string =>
   error instanceof Refused && error.refusal.class === "confirmation_required"

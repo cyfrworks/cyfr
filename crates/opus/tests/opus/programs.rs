@@ -50,8 +50,8 @@ use arca::testkit::{Clock, opening_in};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
-    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramInspect, ProgramInstall, ProgramList,
-    ProgramOutput, ProgramSession, ProgramUpdate, program::Written,
+    ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInspect,
+    ProgramInstall, ProgramList, ProgramOutput, ProgramSession, ProgramUpdate, program::Written,
 };
 use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
@@ -381,6 +381,29 @@ impl Home {
             &self.who,
             raw(&json!({ "program": name })),
             |call| Box::pin(async move { ProgramHandlers::delete(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    async fn empties(&self, name: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramEmpty>(
+            &self.who,
+            raw(&json!({ "program": name })),
+            |call| Box::pin(async move { ProgramHandlers::empty(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    /// How full the folder is that the program `name` keeps.
+    async fn keeps(&self, name: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramFolder>(
+            &self.who,
+            raw(&json!({ "program": name })),
+            |call| Box::pin(async move { ProgramHandlers::folder(&*first, call).await }),
             sanctum::unrepeatable,
         );
         Ok(read(answered.await?.get()))

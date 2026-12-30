@@ -175,6 +175,71 @@ operations:
       sentence: Its sessions end, and what it kept in its folder is gone, its sign-in too.
       labels: { program: Program }
 
+  # How much is in the folder it keeps, and never what: a person looks at that
+  # by the program's own terminal. It is measured while something of the program
+  # runs, and is not known at any other time.
+  program.folder:
+    summary: How full the folder is that a program of yours keeps.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      folder:
+        type: object
+        additionalProperties: false
+        required: [program, megabytes]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          # The most it holds.
+          megabytes: { $ref: "#/$defs/Megabytes" }
+          bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
+    words:
+      title: Its folder
+      labels: { program: Program }
+
+  # The program goes on as it is, with an empty folder. What was in the one it
+  # had is removed after that.
+  program.empty:
+    summary: Empty the folder a program of yours keeps.
+    effect: destructive
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      emptied:
+        type: object
+        additionalProperties: false
+        required: [program]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+    words:
+      title: Empty its folder
+      sentence: Its sessions end, and everything in its folder is gone. What it installed and signed in to there is gone too.
+      labels: { program: Program }
+
   # The program's own updater, or its maker's installer where it is missing,
   # in the folder it keeps. It takes as long as that does. One whose answer
   # was lost may have been done, and is not done again.
@@ -363,7 +428,8 @@ $defs:
             additionalProperties: false
             required: [megabytes]
             properties:
-              megabytes: { type: integer, minimum: 1, maximum: 1048576 }
+              megabytes: { $ref: "#/$defs/Megabytes" }
+  Megabytes: { type: integer, minimum: 1, maximum: 1048576 }
   # The hosts it may reach. Without it, every public one: none at all is no
   # list of them.
   Hosts:

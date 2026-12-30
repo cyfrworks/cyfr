@@ -184,6 +184,71 @@ pub mod program {
             None
         }
     }
+    /// Empty the folder a program of yours keeps.
+    pub struct ProgramEmpty;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramEmptyArgs {
+        pub program: String,
+    }
+    ::prima::object_only!(ProgramEmptyArgs);
+    impl ::std::fmt::Debug for ProgramEmptyArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramEmptyArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramEmptyArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramEmptyAnswer {
+        #[serde(rename = "emptied")]
+        Emptied { program: String },
+    }
+    ::prima::object_only!(ProgramEmptyAnswer);
+    impl ::std::fmt::Debug for ProgramEmptyAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramEmptyAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramEmpty {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.empty");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Destructive,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            summary: "Empty the folder a program of yours keeps.",
+            args_schema: None,
+            title: "Empty its folder",
+            sentence: Some(
+                "Its sessions end, and everything in its folder is gone. What it installed and signed in to there is gone too.",
+            ),
+        };
+        type Args = ProgramEmptyArgs;
+        type Answer = ProgramEmptyAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// What a server of tools of yours wrote of its errors as it last ended by itself.
     pub struct ProgramErrors;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -247,6 +312,78 @@ pub mod program {
         };
         type Args = ProgramErrorsArgs;
         type Answer = ProgramErrorsAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// How full the folder is that a program of yours keeps.
+    pub struct ProgramFolder;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramFolderArgs {
+        pub program: String,
+    }
+    ::prima::object_only!(ProgramFolderArgs);
+    impl ::std::fmt::Debug for ProgramFolderArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramFolderArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramFolderArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramFolderAnswer {
+        #[serde(rename = "folder")]
+        Folder {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            bytes: Option<u64>,
+            megabytes: u64,
+            program: String,
+        },
+    }
+    ::prima::object_only!(ProgramFolderAnswer);
+    impl ::std::fmt::Debug for ProgramFolderAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramFolderAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramFolder {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.folder");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            summary: "How full the folder is that a program of yours keeps.",
+            args_schema: None,
+            title: "Its folder",
+            sentence: None,
+        };
+        type Args = ProgramFolderArgs;
+        type Answer = ProgramFolderAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -1296,11 +1433,21 @@ pub mod program {
             &self,
             call: ::sanctum::Admitted<ProgramDelete>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramDeleteAnswer, ::prima::Refusal>>;
+        /// Empty the folder a program of yours keeps.
+        fn empty(
+            &self,
+            call: ::sanctum::Admitted<ProgramEmpty>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ProgramEmptyAnswer, ::prima::Refusal>>;
         /// What a server of tools of yours wrote of its errors as it last ended by itself.
         fn errors(
             &self,
             call: ::sanctum::Admitted<ProgramErrors>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramErrorsAnswer, ::prima::Refusal>>;
+        /// How full the folder is that a program of yours keeps.
+        fn folder(
+            &self,
+            call: ::sanctum::Admitted<ProgramFolder>,
+        ) -> ::prima::task::BoxFuture<'_, Result<ProgramFolderAnswer, ::prima::Refusal>>;
         /// What a program of yours runs, what it is given and where it may reach.
         fn inspect(
             &self,
@@ -1371,7 +1518,9 @@ pub mod program {
         catalog
             .with::<ProgramCreate>()
             .with::<ProgramDelete>()
+            .with::<ProgramEmpty>()
             .with::<ProgramErrors>()
+            .with::<ProgramFolder>()
             .with::<ProgramInspect>()
             .with::<ProgramInstall>()
             .with::<ProgramList>()
@@ -1382,10 +1531,12 @@ pub mod program {
 }
 pub use program::{
     ProgramCreate, ProgramCreateAnswer, ProgramCreateArgs, ProgramDelete,
-    ProgramDeleteAnswer, ProgramDeleteArgs, ProgramErrors, ProgramErrorsAnswer,
-    ProgramErrorsArgs, ProgramHandlers, ProgramInspect, ProgramInspectAnswer,
-    ProgramInspectArgs, ProgramInstall, ProgramInstallAnswer, ProgramInstallArgs,
-    ProgramList, ProgramListAnswer, ProgramListArgs, ProgramOutput, ProgramOutputSubject,
-    ProgramSession, ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate,
-    ProgramUpdateAnswer, ProgramUpdateArgs,
+    ProgramDeleteAnswer, ProgramDeleteArgs, ProgramEmpty, ProgramEmptyAnswer,
+    ProgramEmptyArgs, ProgramErrors, ProgramErrorsAnswer, ProgramErrorsArgs,
+    ProgramFolder, ProgramFolderAnswer, ProgramFolderArgs, ProgramHandlers,
+    ProgramInspect, ProgramInspectAnswer, ProgramInspectArgs, ProgramInstall,
+    ProgramInstallAnswer, ProgramInstallArgs, ProgramList, ProgramListAnswer,
+    ProgramListArgs, ProgramOutput, ProgramOutputSubject, ProgramSession,
+    ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate, ProgramUpdateAnswer,
+    ProgramUpdateArgs,
 };

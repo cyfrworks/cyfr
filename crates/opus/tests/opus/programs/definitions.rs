@@ -265,6 +265,48 @@ async fn a_program_s_folder_is_removed_once_the_program_is() {
     speaks.cancel();
 }
 
+/// A folder that is emptied is another one: what ran in it ends, what comes
+/// next finds it empty, and what was in it goes at the service. The program is
+/// as it was, and its person signs for nothing.
+#[tokio::test]
+async fn a_program_s_folder_is_emptied_and_the_program_goes_on() {
+    let home = Home::open().await;
+    home.backends.plays("the-shell", || echoes);
+    home.creates(&shell()).await.unwrap();
+    let speaks = home.speaks();
+    let full = async || home.keeps("shell").await.unwrap()["folder"]["bytes"].take();
+    assert_eq!(full().await, Value::Null, "nothing of it runs");
+    let session = home.opens("shell").await.unwrap();
+    let mut shown = home.watches("shell", session, None).await.unwrap();
+    assert_eq!(shows(&mut shown).await, "$ ");
+    let folder = || home.backends.running().remove(0).1.process.home_id.unwrap();
+    let had = folder();
+    home.backends.measures(&had, 7_000_000);
+    assert_eq!(full().await, 7_000_000);
+
+    let was = home.inspects("shell").await.unwrap();
+    home.empties("shell").await.unwrap();
+    assert_eq!(
+        shows(&mut shown).await,
+        "ended: The program's folder was emptied."
+    );
+    assert_eq!(home.inspects("shell").await.unwrap(), was);
+    home.backends.until_running(0).await;
+    home.opens("shell").await.unwrap();
+    let has = folder();
+    assert_ne!(has, had);
+    home.until_folders(&[&has]).await;
+    assert_eq!(full().await, Value::Null);
+    speaks.cancel();
+
+    let bare = json!({ "program": "bare", "way": "terminal", "command": "x",
+        "folder": { "scratch": {} } });
+    home.creates(&bare).await.unwrap();
+    let why = (Class::Conflict, "program_keeps_nothing");
+    assert_eq!(refused(&home.empties("bare").await.unwrap_err()), why);
+    assert_eq!(refused(&home.keeps("bare").await.unwrap_err()), why);
+}
+
 /// A removal only takes away: it is done though the home takes on nothing.
 #[tokio::test]
 async fn a_program_is_removed_though_the_disk_is_nearly_full() {
@@ -383,12 +425,13 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
         said.iter().map(owned).collect()
     };
     const EVERY: (&str, &str) = ("May reach", "Every public host");
-    assert_eq!(home.shows_first(&shell()).await, facts(&[EVERY]));
+    const KEPT: (&str, &str) = ("Folder", "Kept, up to 64 megabytes");
+    assert_eq!(home.shows_first(&shell()).await, facts(&[EVERY, KEPT]));
     let mut named = shell();
     named["hosts"] = json!(["a.example"]);
     named["environment"] = json!([{ "name": "TZ", "is": { "text": "UTC" } }]);
     let zone = r#"{"is":{"text":"UTC"},"name":"TZ"}"#;
-    let whole = [("Environment", zone), ("May reach", "a.example")];
+    let whole = [("Environment", zone), ("May reach", "a.example"), KEPT];
     assert_eq!(home.shows_first(&named).await, facts(&whole));
     home.signs_for(&named, false).await;
 
@@ -407,12 +450,13 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
                 whole[0],
                 ("May reach from now on", "b.example"),
                 whole[1],
+                KEPT,
                 ("Until now", "May reach: a.example"),
             ],
         ),
         (
             json!({ "hosts": null }),
-            vec![whole[0], EVERY, ("Until now", "May reach: a.example")],
+            vec![whole[0], EVERY, KEPT, ("Until now", "May reach: a.example")],
         ),
         (
             json!({ "command": "sh", "environment": given }),
@@ -420,6 +464,7 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
                 ("New in its environment", &key),
                 whole[0],
                 whole[1],
+                KEPT,
                 ("Until now", "Command: the-shell; Environment: TZ"),
             ],
         ),
@@ -427,7 +472,22 @@ async fn a_card_says_what_a_change_of_a_program_adds_and_how_it_was() {
             json!({ "environment": [], "folder": { "kept": { "megabytes": 9 } } }),
             vec![
                 whole[1],
+                ("Folder", "Kept, up to 9 megabytes"),
                 ("Until now", "Environment: TZ; Folder: 64 megabytes kept"),
+            ],
+        ),
+        // What goes with the folder is said before it does.
+        (
+            json!({ "folder": { "scratch": {} } }),
+            vec![
+                whole[0],
+                whole[1],
+                (
+                    "Folder",
+                    "None from now on. Everything in the one it keeps is erased, what it installed \
+                     and signed in to there too.",
+                ),
+                ("Until now", "Folder: 64 megabytes kept"),
             ],
         ),
     ];

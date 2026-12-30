@@ -25,7 +25,7 @@ use super::{NO_PROGRAM, Programs, rows};
 use crate::Opus;
 use crate::core::session::Over;
 use crate::locus::backends::OwnerVersion;
-use crate::locus::backends::answer::Reported;
+use crate::locus::backends::answer::{ProgramReport, Reported};
 use crate::ops::program::Way;
 use crate::ops::{ProgramErrors, ProgramErrorsAnswer};
 
@@ -93,6 +93,21 @@ impl Opus {
         }
     }
 
+    /// How the program that `owner` runs fares, by the service, unless it does
+    /// not say in time.
+    pub(super) async fn reported(&self, owner: &Owner) -> Option<ProgramReport> {
+        let reported = async {
+            let locus = self.loci.programs_now(owner.of.athanor).ok()?;
+            let (backends, by) = (locus.backends().ok()?, self.controller(&owner.of.boot));
+            let version = OwnerVersion::from(&owner.of);
+            let owners = vec![version.owner.clone()];
+            let reports = backends.status(&by, owners, nonce().ok()?).await.ok()?;
+            let report = reports.into_iter().find(|it| it.of == version)?;
+            report.programs.into_iter().next()
+        };
+        timeout(WITHIN, reported).await.ok().flatten()
+    }
+
     /// Holds what the program that `owner` runs wrote of its errors, where
     /// that is only there yet. One the service does not tell of in time stays
     /// unknown.
@@ -110,16 +125,7 @@ impl Opus {
         let Some(session) = session else {
             return;
         };
-        let reported = async {
-            let locus = self.loci.programs_now(owner.of.athanor).ok()?;
-            let (backends, by) = (locus.backends().ok()?, self.controller(&owner.of.boot));
-            let version = OwnerVersion::from(&owner.of);
-            let owners = vec![version.owner.clone()];
-            let reports = backends.status(&by, owners, nonce().ok()?).await.ok()?;
-            let report = reports.into_iter().find(|it| it.of == version)?;
-            report.programs.into_iter().next().map(|it| it.errors)
-        };
-        let Ok(Some(errors)) = timeout(WITHIN, reported).await else {
+        let Some(errors) = self.reported(owner).await.map(|it| it.errors) else {
             return;
         };
         let errors = match errors {

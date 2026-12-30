@@ -6,10 +6,11 @@ use prima::{Refusal, Seq};
 use sanctum::{Admitted, Event, Grant, Repeat, Source};
 
 use crate::ops::{
-    ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramErrors,
-    ProgramErrorsAnswer, ProgramHandlers, ProgramInspect, ProgramInspectAnswer, ProgramInstall,
-    ProgramInstallAnswer, ProgramList, ProgramListAnswer, ProgramOutput, ProgramSession,
-    ProgramSessionAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
+    ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramEmpty,
+    ProgramEmptyAnswer, ProgramErrors, ProgramErrorsAnswer, ProgramFolder, ProgramFolderAnswer,
+    ProgramHandlers, ProgramInspect, ProgramInspectAnswer, ProgramInstall, ProgramInstallAnswer,
+    ProgramList, ProgramListAnswer, ProgramOutput, ProgramSession, ProgramSessionAnswer,
+    ProgramUpdate, ProgramUpdateAnswer, program,
 };
 use crate::{Acted, Opus, Programs};
 
@@ -57,11 +58,28 @@ impl ProgramHandlers for Opus {
         })
     }
 
+    fn empty(
+        &self,
+        call: Admitted<ProgramEmpty>,
+    ) -> BoxFuture<'_, Result<ProgramEmptyAnswer, Refusal>> {
+        Box::pin(async move {
+            let program = self.programs().empty(call).await?;
+            Ok(ProgramEmptyAnswer::Emptied { program })
+        })
+    }
+
     fn errors(
         &self,
         call: Admitted<ProgramErrors>,
     ) -> BoxFuture<'_, Result<ProgramErrorsAnswer, Refusal>> {
         Box::pin(async move { self.programs().errors(call).await })
+    }
+
+    fn folder(
+        &self,
+        call: Admitted<ProgramFolder>,
+    ) -> BoxFuture<'_, Result<ProgramFolderAnswer, Refusal>> {
+        Box::pin(async move { self.programs().folder(call).await })
     }
 
     fn inspect(

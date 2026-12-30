@@ -90,6 +90,8 @@ impl Over {
     /// Its program was changed, or removed.
     pub(crate) const CHANGED: Self = Self::of("changed");
     pub(crate) const REMOVED: Self = Self::of("removed");
+    /// Its program's folder was emptied.
+    pub(crate) const EMPTIED: Self = Self::of("emptied");
     /// What it ran on started again, or the home did.
     pub(crate) const RESTARTED: Self = Self::of("restarted");
     pub(crate) const REOPENED: Self = Self::of("reopened");
@@ -208,6 +210,7 @@ impl Over {
             "memory" => "It was ended for the memory it took.",
             "changed" => "The program was changed.",
             "removed" => "The program was removed.",
+            "emptied" => "The program's folder was emptied.",
             "restarted" => "What runs your programs started again.",
             "reopened" => "This CYFR started again.",
             "let_go" => "It was ended to make room for other work.",
@@ -394,6 +397,7 @@ mod tests {
             Over::MEMORY,
             Over::CHANGED,
             Over::REMOVED,
+            Over::EMPTIED,
             Over::RESTARTED,
             Over::REOPENED,
             Over::LET_GO,
@@ -446,6 +450,7 @@ mod tests {
             Over::CLOSED,
             Over::CHANGED,
             Over::REMOVED,
+            Over::EMPTIED,
             Over::RESTARTED,
             Over::REOPENED,
             Over::LET_GO,

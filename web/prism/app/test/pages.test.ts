@@ -443,6 +443,27 @@ test("a program for thinking is installed from its row, and what came of it is s
   end();
 });
 
+test("the folder a program keeps is looked at and emptied from its row", async () => {
+  const program = (name: string, folder: object) => ({ program: name, way: "terminal", command: "bash", revision: 1, folder, environment: [], keys: [], sessions: [], ended: [] });
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program("bare", { scratch: {} }), program("shell", { kept: { megabytes: 64 } })] } }, "program.folder": { folder: { program: "shell", megabytes: 64, bytes: 7_000_000 } }, "program.empty": { emptied: { program: "shell" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  assert.equal(made.tagged("button").filter((it) => it.textContent === "Its folder").length, 1);
+  const panel = () => made.classed("terminal")[0]?.tagged("p")[0]?.textContent;
+  made.button("Its folder").click();
+  await settle();
+  assert.equal(panel(), "It keeps up to 64 megabytes. It holds 7.0 MB.");
+  kernel.answers["program.folder"] = { folder: { program: "shell", megabytes: 64 } };
+  await twice(made, "Empty its folder");
+  await settle();
+  assert.deepEqual(kernel.asked("program.empty"), [{ program: "shell" }]);
+  assert.equal(panel(), "It keeps up to 64 megabytes. It is empty now.");
+  made.button("Its folder").click();
+  await settle();
+  assert.match(panel() ?? "", /is not known now\.$/);
+  view.end?.();
+});
+
 test("what runs of a program at no terminal is ended from its row, and what a tool said as it crashed is shown", async () => {
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [{ session: "s1", way: "mcp", state: "open", opened_at: 1 }, { session: "s2", way: "terminal", state: "open", opened_at: 1 }], ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { done: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });

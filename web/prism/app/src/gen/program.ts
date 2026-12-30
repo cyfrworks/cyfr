@@ -21,11 +21,23 @@ export interface ProgramDeleteArgs {
 }
 export type ProgramDeleteAnswer = { deleted: { program: Name } };
 
+/** Empty the folder a program of yours keeps. */
+export interface ProgramEmptyArgs {
+  program: Name;
+}
+export type ProgramEmptyAnswer = { emptied: { program: Name } };
+
 /** What a server of tools of yours wrote of its errors as it last ended by itself. */
 export interface ProgramErrorsArgs {
   program: Name;
 }
 export type ProgramErrorsAnswer = { nothing: { program: Name } } | { said: { at: Time; program: Name; text: string } } | { withheld: { at: Time; bytes: number; program: Name } };
+
+/** How full the folder is that a program of yours keeps. */
+export interface ProgramFolderArgs {
+  program: Name;
+}
+export type ProgramFolderAnswer = { folder: { bytes?: number; megabytes: Megabytes; program: Name } };
 
 /** What a program of yours runs, what it is given and where it may reach. */
 export interface ProgramInspectArgs {
@@ -88,7 +100,7 @@ export type EntryId = string;
 
 export type Environment = Array<Variable>;
 
-export type Folder = { scratch: Record<string, never> } | { kept: { megabytes: number } };
+export type Folder = { scratch: Record<string, never> } | { kept: { megabytes: Megabytes } };
 
 export type Hosts = Array<string>;
 
@@ -105,6 +117,8 @@ export interface Made {
   revision: Revision;
   warnings?: Array<string>;
 }
+
+export type Megabytes = number;
 
 export type Name = string;
 
@@ -172,7 +186,9 @@ export type Written = { base64: string } | { missed: number } | { ended: { reaso
 export interface Operations {
   "program.create": { args: ProgramCreateArgs; answer: ProgramCreateAnswer };
   "program.delete": { args: ProgramDeleteArgs; answer: ProgramDeleteAnswer };
+  "program.empty": { args: ProgramEmptyArgs; answer: ProgramEmptyAnswer };
   "program.errors": { args: ProgramErrorsArgs; answer: ProgramErrorsAnswer };
+  "program.folder": { args: ProgramFolderArgs; answer: ProgramFolderAnswer };
   "program.inspect": { args: ProgramInspectArgs; answer: ProgramInspectAnswer };
   "program.install": { args: ProgramInstallArgs; answer: ProgramInstallAnswer };
   "program.list": { args: ProgramListArgs; answer: ProgramListAnswer };
@@ -211,6 +227,16 @@ export const operations = {
       "title": "Remove this program"
     }
   },
+  "program.empty": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "sentence": "Its sessions end, and everything in its folder is gone. What it installed and signed in to there is gone too.",
+      "title": "Empty its folder"
+    }
+  },
   "program.errors": {
     "replay": "safe",
     "words": {
@@ -218,6 +244,15 @@ export const operations = {
         "program": "Program"
       },
       "title": "What it wrote of its errors"
+    }
+  },
+  "program.folder": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "Its folder"
     }
   },
   "program.inspect": {

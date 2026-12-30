@@ -25,8 +25,8 @@ use crate::tables::{
     ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED, DETACHED, DROP_FOLDER, DROP_PROGRAM,
     DROP_SESSION, END_ATTACHED, END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS,
     HAS_ATHANOR, HOLDS_SESSION, NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY,
-    PROGRAM_OF, PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_PROGRAM,
-    SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
+    PROGRAM_OF, PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER,
+    SET_PROGRAM, SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -229,6 +229,16 @@ pub(crate) fn set_program(
         ("seen", stored(seen)),
     ];
     Ok(rows.run(SET_PROGRAM, now)?.0 > 0)
+}
+
+/// The program `name` keeps `folder` from here on, in the place of the one it
+/// had.
+pub(crate) fn set_folder(rows: &impl ScopedTx, name: &str, folder: &str) -> Result<(), StoreError> {
+    let now = [
+        ("folder_id", Value::Text(folder)),
+        ("name", Value::Text(name)),
+    ];
+    rows.run(SET_FOLDER, now).map(drop)
 }
 
 pub(crate) fn drop_program(rows: &impl ScopedTx, name: &str) -> Result<(), StoreError> {
