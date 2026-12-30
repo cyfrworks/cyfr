@@ -170,6 +170,9 @@ impl Programs<'_> {
             opus.programs().gives(tx, &op, signed, &program)?;
             opus.programs()
                 .ends_all(tx, &rows, &was.server, &Over::CHANGED)?;
+            // It may be let reach others now. This is after its sessions ended.
+            let (held, server) = (opus.held.clone(), was.server.clone());
+            tx.after_commit(move || held.forgets(&server));
             if program.folder != was.folder {
                 let home = tx.home::<OpusTables>();
                 if let Some(folder) = &program.folder {
@@ -258,7 +261,7 @@ impl Programs<'_> {
         name: &str,
     ) -> Result<Vec<program::Refusal>, Refusal> {
         let program = rows::program(rows, name)?.ok_or(NO_PROGRAM)?;
-        let refused = self.opus.held.refused(&program.server, program.epoch);
+        let refused = self.opus.held.refused(&program.server);
         let told = refused.into_iter().map(|it| program::Refusal {
             host: it.of.host,
             reason: match it.of.reason {

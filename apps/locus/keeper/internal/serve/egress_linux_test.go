@@ -708,7 +708,7 @@ func TestARefusedHostIsToldTheRoleAfterItsSpawn(t *testing.T) {
 		early = spawnID
 		k.s.hostRefused(spawnID, notNamed("early.example.com"))
 	}
-	req := spawnRequest(t, k.attach, "r1", "sleep 30", nil, false, 64<<20)
+	req := spawnRequest(t, k.attach, "r1", "sleep 30", map[string]string{}, false, 64<<20)
 	k.handleSpawn(t, req)
 	spawned := k.reply(t)
 	if spawned["type"] != protocol.TypeSpawned || spawned["spawn_id"] != early {
