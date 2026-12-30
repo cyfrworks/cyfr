@@ -95,7 +95,7 @@ export function servers(ground: Ground, page: Page): void {
         const inspected = await page.does(() => kernel.call("toolserver.inspect", { server }), undefined, says);
         if (!inspected) return;
         const is = inspected.server;
-        const form = page.form("toolserver.update", fieldsOf(is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`);
+        const form = page.form("toolserver.update", fieldsOf(is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -164,6 +164,9 @@ export function servers(ground: Ground, page: Page): void {
       const { content, cut, failed } = called.returned;
       returned.hidden = false;
       returned.textContent = `${failed ? "Tool call failed:\n" : ""}${content}${cut ? "\n…" : ""}`;
+    }, undefined, undefined, {
+      of: () => `${server} ${tool}`,
+      ended: ({ returned }) => (returned.failed ? "The tool was called, and it failed." : "The tool was called, and it answered."),
     });
     form.setAttribute("open", "");
     shows(part(tool, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses().shows(offered(server)))));

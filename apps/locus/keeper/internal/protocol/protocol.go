@@ -375,9 +375,9 @@
 // knows a home by: it names the home by its own id, `home_id`, and, for a role
 // told apart by an id of its own, that `service`, and is answered `home_keyed`
 // with the key made for that role from the home's secret, which never leaves the
-// keeper. A home without a file, or with one that is not as it should be, is
-// refused as CodeUnknownHome, and one whose file this machine could not read as
-// CodeUnavailable. The file is read at each request, so a home taken away is
+// keeper. A home without a file is refused as CodeUnknownHome, one with a file
+// that is not as it should be as CodeUnreadHome, and one whose file this machine
+// could not read as CodeUnavailable. The file is read at each request, so a home taken away is
 // unknown from then on. An `identity`, of the role homes make their streams to
 // alone, is answered `identified` with the name they know the Locus by and the
 // seed of its TLS certificate's key.
@@ -588,6 +588,9 @@ const (
 	// CodeUnknownHome refuses a home_key, a place, an assign, a spawn and an
 	// operation in a person's VM of a home that has no file, or no more.
 	CodeUnknownHome = "unknown_home"
+	// CodeUnreadHome refuses a home_key of a home whose file is there and not as
+	// it should be: it is as unknown as one that has none, but it has not gone.
+	CodeUnreadHome = "unread_home"
 )
 
 // Bounds on a request. These, signals, reservedEnv, ceilings and floors

@@ -508,7 +508,7 @@ impl Answer for Opened {
 }
 
 named! {
-    /// What a process was ended for, when it was ended for memory.
+    /// What the service ended a process for.
     EndedBy {
         /// Its own bound.
         Cap = "cap",
@@ -516,6 +516,8 @@ named! {
         Machine = "machine",
         /// One of the two, and nothing says which.
         Either = "either",
+        /// The relay stopped taking input within its write bound.
+        StdinTimeout = "stdin_timeout",
     }
 }
 

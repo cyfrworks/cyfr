@@ -244,7 +244,7 @@ docker exec "$name-locus-1" sh -c "{ [ -d $kept ] || mkdir -m 1773 $kept; } && m
 does 'a snapshot' backup
 snapshot=$(find "$home/backups" -mindepth 1 -maxdepth 1 -type d)
 parts=$(python3 -I -c 'import json, sys; print(*json.load(open(sys.argv[1]))["parts"])' "$snapshot/snapshot.json")
-[ "$parts" = 'home teller homes scaffold .env compose' ] || fail "the snapshot holds $parts"
+[ "$parts" = 'home teller homes scaffold .env compose Caddyfile' ] || fail "the snapshot holds $parts"
 for held in home/home.db home/home.json teller/keyring.json teller/floor teller/policy.json; do
   [ -s "$snapshot/$held" ] || fail "the snapshot lacks $held"
 done

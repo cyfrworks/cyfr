@@ -1425,7 +1425,7 @@ pub(crate) const NOT_ITS_ANSWER: Refusal = Refusal::new(
 );
 /// The teller is not at its socket, or went away in the middle of a job
 /// that does nothing outside it.
-const UNAVAILABLE: Refusal = Refusal::new(
+pub(crate) const UNAVAILABLE: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("credentials_unavailable"),
     "Credentials cannot be used just now.",

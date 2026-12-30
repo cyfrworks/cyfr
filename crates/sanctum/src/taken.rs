@@ -11,9 +11,11 @@
 //! once for each card. One that finds nothing to take is written down as what
 //! is refused is, once its owner has answered (`tally`).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use arca::{WallTime, WriteTx};
+use prima::op::CameTo;
 use prima::{AthanorId, Refusal};
 
 use crate::Core;
@@ -38,6 +40,10 @@ pub(crate) struct Taking {
     athanor: AthanorId,
     footing: Arc<Footing>,
     pub(crate) unsaid: Unsaid,
+    /// What it came to as it changes something (`Operation::IF_CHANGED`).
+    if_changed: Option<CameTo>,
+    /// Whether all it changes is that its person is asked first.
+    asks: AtomicBool,
     /// Its decision, once a transaction that took something has committed.
     written: OnceLock<RecordId>,
 }
@@ -48,7 +54,7 @@ impl Taking {
         once: bool,
         (reach, athanor): (Reach, AthanorId),
         footing: Arc<Footing>,
-        unsaid: Unsaid,
+        (unsaid, if_changed): (Unsaid, Option<CameTo>),
     ) -> Self {
         Self {
             row,
@@ -57,8 +63,15 @@ impl Taking {
             athanor,
             footing,
             unsaid,
+            if_changed,
+            asks: AtomicBool::new(false),
             written: OnceLock::new(),
         }
+    }
+
+    /// Its person is asked first, by the transaction that is being made.
+    pub(crate) fn asks(&self) {
+        self.asks.store(true, Ordering::Relaxed);
     }
 
     pub(crate) fn written(&self) -> Option<RecordId> {
@@ -76,6 +89,10 @@ impl Taking {
             at: now.0,
             ended_at: Some(now.0),
             read_scopes: read.flatten(),
+            came_to: match self.asks.load(Ordering::Relaxed) {
+                true => Some(CameTo::Asked),
+                false => self.if_changed,
+            },
             ..self.row.clone()
         }
     }

@@ -48,6 +48,8 @@ checksum:
   extra_files:
     - glob: cyfr-scaffold.tar.gz
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
+    # The update proof takes the archive of the release's schema by this line.
+    - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"
 
 signs:
   # Repeated up to three times, as release.yml signs release.json, and for
@@ -91,3 +93,4 @@ release:
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json"
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json"
     - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
+    - glob: "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"

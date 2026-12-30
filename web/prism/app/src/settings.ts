@@ -36,7 +36,7 @@ const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["Personal", ["appearance"]],
   ["Access", ["credentials", "shares", "chats", "devices"]],
   ["Tools", ["aqua", "servers", "registries"]],
-  ["Home", ["usage", "people", "home"]],
+  ["CYFR", ["usage", "people", "home"]],
 ];
 
 /** What each section shows, and what ends with it. */
