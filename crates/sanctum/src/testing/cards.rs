@@ -118,6 +118,16 @@ impl Asking for Allow {
         Ok(())
     }
 
+    /// Whatever is given fits.
+    fn fits(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     /// Nobody takes anything back here.
     fn lost(
         &self,
@@ -189,21 +199,19 @@ impl Asking for Allow {
         program: &Program,
         to: &SessionOwner,
     ) -> Result<Vec<Allowed>, Refusal> {
-        let shown = program
-            .environment
-            .iter()
-            .map(|EntryField { entry, field }| {
-                let kind = CredentialKind::ApiKey;
-                let mut held = attachable(core, athanor, *entry, kind, None, None);
-                held.binding.disclosable = true;
-                let to = Reader::Session(to.clone());
-                Allowed {
-                    line: Digest::of(entry.to_string().as_bytes()),
-                    credential: None,
-                    lent: None,
-                    disclosure: Some(Box::new(Disclosure::unrecorded(held, field.clone(), to))),
-                }
-            });
+        let shown = program.environment.iter().map(|shown| {
+            let (entry, field) = (shown.entry, shown.field().to_owned());
+            let kind = CredentialKind::ApiKey;
+            let mut held = attachable(core, athanor, entry, kind, None, None);
+            held.binding.disclosable = true;
+            let to = Reader::Session(to.clone());
+            Allowed {
+                line: Digest::of(entry.to_string().as_bytes()),
+                credential: None,
+                lent: None,
+                disclosure: Some(Box::new(Disclosure::unrecorded(held, field, to))),
+            }
+        });
         Ok(shown.collect())
     }
 
@@ -303,6 +311,15 @@ impl Asking for Refuse {
         _athanor: AthanorId,
         _admission: &Admission,
         _signed: Confirmed<'x>,
+        _definition: &Definition,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn fits(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
         _definition: &Definition,
     ) -> Result<(), Refusal> {
         Err(self.why.clone())

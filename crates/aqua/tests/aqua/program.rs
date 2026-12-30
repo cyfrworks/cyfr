@@ -11,6 +11,7 @@ use std::time::Duration;
 use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewInspect, CrewInspectAnswer, CrewSet, CrewSetAnswer};
 use aqua::ports::Capture;
+use compendium::testkit::{self, Shelf};
 use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::{Code, FakeBackends, Operation};
 use opus::testkit::programs::brain::FakeBrain;
@@ -976,7 +977,7 @@ async fn what_her_stop_held_back_is_told_to_a_program_that_spoke_after_it() {
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "Water the plants").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Waiting");
 
@@ -1246,6 +1247,24 @@ async fn has_read(home: &Home, turn: prima::TurnId, besides: &[ScopeId]) {
     let own = ScopeId::Athanor(athanor_of(me()));
     let read = besides.iter().copied().chain([own]).collect();
     assert_eq!(home.drew(turn).await, read);
+}
+
+/// A program is given the scrolls its person uses before it is told anything,
+/// and answers from them: the turn has read what those were written from.
+#[tokio::test]
+async fn a_turn_has_read_what_the_scrolls_of_its_program_were_written_from() {
+    let (home, _program, _service) = thinking(|_| None).await;
+    let shelf = Arc::new(Shelf::default().compendium(home.sanctum.clone()));
+    let sums = || {
+        let named = prima::EntryRef::parse("s:local.sums:1.0.0").unwrap();
+        testkit::scroll(&named, &[("SKILL.md", b"# Sums")])
+    };
+    let (own, from) = (athanor_of(me()), ScopeSet::from_iter([studio()]));
+    testkit::uses(&shelf, own, &[sums()]).await.unwrap();
+    testkit::made_anew(&shelf, own, sums(), from).await.unwrap();
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    has_read(&home, turn(&home, thread).await, &[studio()]).await;
 }
 
 /// `me` says `body` in `thread`, and the turn that answers it.
@@ -1580,7 +1599,7 @@ async fn a_turn_goes_on_with_no_session_whose_name_was_given_away_while_it_waite
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Waiting");
 
@@ -1624,7 +1643,7 @@ async fn a_program_is_told_what_another_said_whose_session_is_called_the_same() 
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Waiting");
 
@@ -1686,7 +1705,7 @@ async fn a_turn_that_goes_on_from_a_card_has_read_what_its_session_heard_meanwhi
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     assert_eq!(last(&home, thread).await, "Waiting");
     let waits = *turns_of(&home, thread).await.last().unwrap();
@@ -1714,7 +1733,7 @@ async fn a_turn_that_goes_on_from_a_card_goes_on_with_no_session_that_was_said_t
     let thread = workspace(&home).await;
     let schedule = schedule(&home, thread, "What do I know?").await;
     home.tool_says(&asked_on(card()), ScopeSet::new());
-    fires(&home, schedule, thread, 1).await;
+    fires(&home, schedule, 1).await;
     home.carry().await;
     let waits = *turns_of(&home, thread).await.last().unwrap();
     hears_of_the_studio(&home, &program, thread).await;

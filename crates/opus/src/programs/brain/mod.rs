@@ -22,14 +22,14 @@ mod words;
 
 use std::sync::atomic::Ordering;
 
-use prima::{Class, Reason, Refusal, TurnId};
+use prima::{Class, Reason, Refusal, ScopeSet, TurnId};
 use sanctum::{Caller, Execution, TurnClaim};
 
 pub(super) use rests::Rests;
 pub use words::*;
 
 use self::mind::{Came, Mind, invalid};
-use super::held::Live;
+use super::held::{Live, lock};
 use super::rows::{self, Program};
 use super::sessions::{Does, Enter, TOO_MANY, Wants, over};
 use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
@@ -332,6 +332,16 @@ impl Brain {
     /// How it began for this turn.
     pub fn began(&self) -> &BrainBegan {
         &self.began
+    }
+
+    /// What it was given that nobody told it here was written from: the scrolls
+    /// its person uses. Whoever hears it has read that.
+    pub fn drew_on(&self) -> ScopeSet {
+        let given = lock(&self.mind.live.packs);
+        given
+            .as_ref()
+            .map(|it| it.drew_on.clone())
+            .unwrap_or_default()
     }
 
     /// Says `post` to the program, and answers what became of it. Whatever

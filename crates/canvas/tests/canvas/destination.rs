@@ -64,6 +64,24 @@ async fn a_turn_acts_in_its_own_thread_and_beside_the_one_it_was_asked_beside() 
     assert_eq!(comes_to(&home, bob, home.pair, "e").await, [true, true]);
 }
 
+/// Whether it may draw there is asked before anything is said of what it would
+/// draw: a turn asked elsewhere is told no more by a batch that does not read.
+#[tokio::test]
+async fn a_batch_that_does_not_read_is_refused_for_where_it_goes_first() {
+    let home = Home::new().await;
+    let turn = home.turn(&home.alice, 1, home.own, Some(home.shared));
+    let unread = |thread| batch(thread, 0, json!([note("a", "x"), note("a", "y")]));
+    for (thread, reason) in [
+        (home.own, "node_added_twice"),
+        (home.shared, "node_added_twice"),
+        (home.other, "not_found"),
+        (home.pair, "not_found"),
+    ] {
+        let came = home.apply(&turn, unread(thread)).await;
+        assert_eq!(came.refused(), reason, "{thread}");
+    }
+}
+
 #[tokio::test]
 async fn a_turn_that_ended_or_was_taken_over_comes_to_nothing() {
     let home = Home::new().await;

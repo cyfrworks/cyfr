@@ -11,12 +11,14 @@ use std::pin::pin;
 use std::sync::Mutex;
 
 use opus::ops::{
-    ProgramErrors, ToolserverCall, ToolserverCreate, ToolserverDelete, ToolserverHandlers,
-    ToolserverInspect, ToolserverList, ToolserverUpdate,
+    ProgramErrors, ToolserverCall, ToolserverCheck, ToolserverCreate, ToolserverDelete,
+    ToolserverHandlers, ToolserverInspect, ToolserverList, ToolserverUpdate,
 };
 use opus::testkit::locus::backends::{Code, Operation};
 
+use super::dropped::held;
 use super::*;
+use crate::support::Folder;
 
 /// How such a program answers whoever greets it.
 #[derive(Clone, Copy, Default)]
@@ -233,6 +235,18 @@ impl Home {
         Ok(read(content)["content"].take())
     }
 
+    /// Has the server be asked what it offers.
+    async fn checks(&self) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ToolserverCheck>(
+            &self.who,
+            raw(&json!({ "server": "mine" })),
+            |call| Box::pin(async move { ToolserverHandlers::check(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
     async fn disconnects(&self, server: &str) {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ToolserverDelete>(
@@ -336,6 +350,73 @@ async fn a_server_that_is_disconnected_stops_its_program() {
     home.connects().await.unwrap();
     home.uses(json!({ "a": 1 })).await.unwrap();
 }
+
+/// Two ask a server what it offers: one who has waited `waits` times as its
+/// program is changed, and then one who asks it as it is since. The second is
+/// told how it stands. It answers whether the first was told that it changed.
+async fn asked_across_a_change(waits: usize) -> bool {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let (home, told) = (Home::within(&folder, backends, at).await, Told::default());
+    told.plays(&home);
+    told.greets_with(Greets::Never);
+    let made = home.signs_for(&server(), false).await;
+    home.connects().await.unwrap();
+    let mut later = pin!(home.checks());
+    let first = held(home.checks(), waits, async {
+        let changed = json!({ "program": "tools", "seen": made["created"]["revision"],
+            "command": "the-server", "folder": { "scratch": {} },
+            "environment": [{ "name": "TZ", "is": { "text": "UTC" } }] });
+        home.signs_for(&changed, true).await;
+        let before = told.greeted();
+        tokio::select! {
+            _ = &mut later => panic!("it is not greeted yet"),
+            () = told.until(|told| told.greeted() > before) => {}
+        }
+    });
+    // The program answers once the first of them would have left.
+    let answers = async {
+        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+        told.greets_with(Greets::Well);
+        for (process, _) in home.backends.running() {
+            home.backends.has(&process, vec![told.greets_at_last()]);
+        }
+    };
+    let ((first, _), ()) = tokio::join!(first, answers);
+    let connected = json!({ "checked": { "server": "mine", "state": "connected" } });
+    assert_eq!(later.await.unwrap(), connected, "held at {waits}");
+    match first {
+        Ok(first) => {
+            assert_eq!(first, connected, "held at {waits}");
+            false
+        }
+        Err(why) => {
+            assert_eq!(refused(&why).1, "server_changed", "held at {waits}");
+            true
+        }
+    }
+}
+
+/// Whoever had a server asked before its program was changed takes nothing from
+/// whoever asks it as it is since, wherever the first of them was held up.
+#[tokio::test]
+async fn an_asking_from_before_a_change_of_its_program_costs_none_from_after_it() {
+    let all = tokio::task::LocalSet::new();
+    let asked = (0..MOST_WAITS).map(|waits| all.spawn_local(asked_across_a_change(waits)));
+    let asked: Vec<_> = asked.collect();
+    let mut told = Vec::new();
+    all.run_until(async {
+        for asked in asked {
+            told.push(asked.await.unwrap());
+        }
+    })
+    .await;
+    // They were held before they found the server as it was, and after that.
+    assert!(!told[0] && told[MOST_WAITS - 1], "{told:?}");
+}
+/// More than whoever asks waits before their asking begins.
+const MOST_WAITS: usize = 6;
 
 /// So does one that is another program from then on.
 #[tokio::test]

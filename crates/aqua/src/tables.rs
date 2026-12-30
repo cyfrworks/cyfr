@@ -10,7 +10,7 @@ use arca::{Head, Record, Row, StoreError, Value, WallTime};
 use prima::canvas::Pointing;
 use prima::digest::Digest;
 use prima::{
-    Generation, MessageId, PersonId, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
+    Generation, MessageId, PersonId, Revision, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
     ThreadCardId, ThreadId, ThreadRef, TurnId,
 };
 use serde::Serialize;
@@ -45,6 +45,20 @@ arca::domain! {
     blobs {
         aqua_attachments.digest held_by holder,
     }
+    sources {
+        aqua_messages (body, pointing) from source_scopes,
+        aqua_turns (state, brain_session) from read_scopes,
+        aqua_notes (body) from source_scopes,
+        aqua_cards (kind, title, text, asks, choices, params, words) from source_scopes,
+    }
+    sourceless {
+        aqua_threads: "A person names their threads.",
+        aqua_steps: "A step is its turn's, whose row says all it was decided and answered from.",
+        aqua_settled: "Which card was answered, and how.",
+        aqua_crew: "A person names their crew, and a release its own.",
+        aqua_crew_revisions: "A person writes their crew, and a release its own.",
+        aqua_attachments: "What a person sent with a message.",
+    }
 }
 
 arca::statements! { AquaTables;
@@ -74,8 +88,8 @@ arca::statements! { AquaTables;
         )) ORDER BY t.thread_id";
 
     ADD_MESSAGE = insert aqua_messages (
-        thread_id, seq, message_id, person_id, standing_id, author, member, body, turn_id,
-        source_scopes, surface, beside, pointing, idem, at, record
+        thread_id, seq, message_id, person_id, standing_id, standing_rev, author, member, body,
+        turn_id, source_scopes, surface, beside, pointing, idem, at, record
     );
     MESSAGE = query "SELECT m.* FROM own_aqua_messages m WHERE m.message_id = :message";
     SENT = query "SELECT m.* FROM own_aqua_messages m
@@ -123,9 +137,9 @@ arca::statements! { AquaTables;
 
     ADD_TURN = insert aqua_turns (
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
-        standing_id, beside, read_scopes, ended, brain_program, brain_session, brain_began, brain_posts,
-        brain_heard, brain_unheard, crew_revisions,
-        settled_call, settled_allowed, stopped_by, at, record
+        standing_id, standing_rev, beside, read_scopes, ended, brain_program, brain_session,
+        brain_began, brain_posts, brain_heard, brain_unheard, crew_revisions,
+        settled_call, settled_allowed, stopped_by, at, record, began_after
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, asked = :asked, fence = :fence, live = :live, shown = :shown, state = :state,
@@ -133,9 +147,15 @@ arca::statements! { AquaTables;
             brain_began = :brain_began,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
             brain_unheard = :brain_unheard, settled_call = :settled_call,
-            settled_allowed = :settled_allowed, stopped_by = :stopped_by, at = :at, record = :record"
+            settled_allowed = :settled_allowed, stopped_by = :stopped_by, at = :at, record = :record,
+            began_after = :began_after"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
+    // What was asked by `:standing` before its revision was kept beside it.
+    LOST_MESSAGES = update aqua_messages set "standing_rev = :gone"
+        where "standing_id = :standing AND standing_rev IS NULL";
+    LOST_TURNS = update aqua_turns set "standing_rev = :gone"
+        where "standing_id = :standing AND standing_rev IS NULL";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.asked DESC LIMIT 1";
     // The one that changed last: whoever goes on in a thread does so alone.
@@ -456,7 +476,7 @@ pub(crate) struct MessageRow {
     pub(crate) person: PersonId,
     /// What said it for them when they were not there, or, for Aqua's, what
     /// began the turn it was said in so.
-    pub(crate) standing: Option<StandingId>,
+    pub(crate) via: Option<Via>,
     pub(crate) author: Author,
     pub(crate) body: String,
     /// The turn it was said in, for Aqua's.
@@ -484,7 +504,7 @@ impl Record for MessageRow {
             seq: Seq(number(row, "seq")?),
             id: parsed(row, "message_id")?,
             person: parsed(row, "person_id")?,
-            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            via: via(row)?,
             author,
             body: row.text("body")?.to_owned(),
             turn: unless_null(row, "turn_id", || parsed(row, "turn_id"))?,
@@ -496,6 +516,24 @@ impl Record for MessageRow {
             record: Seq(number(row, "record")?),
         })
     }
+}
+
+/// What acts for a person when they are not there, by the revision of it that
+/// did (`Standings::acting`): what that asked for is of no later one. None
+/// where it asked before that was kept, and nothing became of its right that
+/// was heard of since.
+pub(crate) type Via = (StandingId, Option<Revision>);
+
+/// By which revision a standing asked once the right it asked by is gone, where
+/// which one that was is not known: a standing's own begin at 1.
+pub(crate) const GONE: Revision = Revision(0);
+
+fn via(row: &Row<'_>) -> Result<Option<Via>, StoreError> {
+    let of = || {
+        let by = unless_null(row, "standing_rev", || number(row, "standing_rev"))?;
+        Ok((parsed(row, "standing_id")?, by.map(Revision)))
+    };
+    unless_null(row, "standing_id", of)
 }
 
 pub(crate) struct AttachmentRow {
@@ -535,7 +573,8 @@ pub(crate) struct TurnRow {
     pub(crate) state: TurnState,
     /// The one of the crew that answers. None is the person's Aqua itself.
     pub(crate) member: Option<String>,
-    pub(crate) standing: Option<StandingId>,
+    /// What asked for its person when they were not there.
+    pub(crate) via: Option<Via>,
     /// The program that thinks for it, as its person calls it. None where a
     /// model does.
     pub(crate) brain_program: Option<String>,
@@ -563,6 +602,10 @@ pub(crate) struct TurnRow {
     /// The place among the home's records of what asked for it: of what it
     /// answers, or of its person's yes since.
     pub(crate) record: Seq,
+    /// The place of the home's last record as it began, or went on from the
+    /// card it had ended at. What a record of a later place takes away, it
+    /// began by.
+    pub(crate) began_after: Seq,
 }
 
 impl Record for TurnRow {
@@ -580,7 +623,7 @@ impl Record for TurnRow {
             shown: row.text("shown")?.to_owned(),
             state: read_json(row, "state")?,
             member: text(row, "member")?,
-            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            via: via(row)?,
             brain_program: text(row, "brain_program")?,
             brain_session: text(row, "brain_session")?,
             brain_began: text(row, "brain_began")?,
@@ -592,7 +635,16 @@ impl Record for TurnRow {
             stopped_by: unless_null(row, "stopped_by", || parsed(row, "stopped_by"))?,
             since: number(row, "at")?,
             record: Seq(number(row, "record")?),
+            began_after: Seq(number(row, "began_after")?),
         })
+    }
+}
+
+impl TurnRow {
+    /// What asked for its person when they were not there, whichever revision
+    /// of it did.
+    pub(crate) fn standing(&self) -> Option<StandingId> {
+        self.via.map(|(id, _)| id)
     }
 }
 

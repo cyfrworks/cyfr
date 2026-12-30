@@ -7,18 +7,18 @@
 use aqua_core::{MESSAGE_POSTED, MessagePosted, NewMessage};
 use arca::{
     AthanorTx, BlobRef, Charge, HolderId, OutboxRecord, RecordKind, ScopedRead, ScopedTx,
-    StagedBlob, Value,
+    StagedBlob, Value, WriteTx,
 };
 use prima::{
-    Actor, Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, Seq, SharedThreadId,
-    StandingId, ThreadRef, TurnId,
+    Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, Seq, SharedThreadId,
+    ThreadRef, TurnId,
 };
 use sanctum::{Admitted, CallKey};
 
 use crate::ops::MessageSend;
 use crate::tables::{
     ADD_ATTACHMENT, ADD_MESSAGE, ATTACHMENT, ATTACHMENTS, AttachmentRow, Author, EVENTS,
-    LAST_MESSAGES, MESSAGE, MessageRow, SENT, integer, json, maybe,
+    LAST_MESSAGES, MESSAGE, MessageRow, SENT, Via, integer, json, maybe,
 };
 use crate::threads::{self, NO_THREAD, Threads};
 
@@ -98,14 +98,18 @@ pub struct Attaching {
 
 /// Who says a message, and from what.
 pub(crate) enum By<'a> {
-    /// Whoever makes this call, and what they attach.
-    Caller(&'a Admitted<MessageSend>, Option<SharedThreadId>),
-    /// Their Aqua, in a turn that `standing` began, or they themselves, and
+    /// Whoever makes this call, by the chat they make it in, if it is one.
+    Caller(
+        &'a Admitted<MessageSend>,
+        Option<SharedThreadId>,
+        Option<Via>,
+    ),
+    /// Their Aqua, in a turn that `via` began, or they themselves, and
     /// that drew on these.
     Aqua {
         person: PersonId,
         turn: TurnId,
-        standing: Option<StandingId>,
+        via: Option<Via>,
         member: Option<&'a str>,
         read: &'a ScopeSet,
         key: Option<&'a str>,
@@ -114,7 +118,7 @@ pub(crate) enum By<'a> {
     /// fired, of a card that was pressed, or of a build that ended.
     Home {
         person: PersonId,
-        standing: Option<StandingId>,
+        via: Option<Via>,
         surface: &'static str,
         /// What it was fired by, once however often that is heard.
         key: &'a str,
@@ -127,17 +131,9 @@ pub(crate) enum By<'a> {
     },
 }
 
-/// What acts for its person in `call`, when they are not there.
-fn standing(call: &Admitted<MessageSend>) -> Option<StandingId> {
-    match call.actor() {
-        Actor::Standing { id, .. } => Some(id),
-        Actor::Person(_) | Actor::Run { .. } | Actor::Turn { .. } | Actor::Home => None,
-    }
-}
-
 /// Fails where `call` points at something and came in through a chat.
 pub(crate) fn may_point(call: &Admitted<MessageSend>) -> Result<(), Refusal> {
-    match (&call.args().pointing, standing(call)) {
+    match (&call.args().pointing, call.standing()) {
         (Some(_), Some(_)) => Err(CHAT_POINTS),
         _ => Ok(()),
     }
@@ -153,42 +149,36 @@ pub(crate) fn add(
     let id = MessageId::mint(at.0, threads::random()?);
     let nothing = ScopeSet::new();
     let (author, person, sources) = match by {
-        By::Caller(call, _) => (Author::Person, call.person(), &nothing),
+        By::Caller(call, ..) => (Author::Person, call.person(), &nothing),
         By::Aqua { person, read, .. } => (Author::Aqua, *person, *read),
         By::Home { person, read, .. } => (Author::Home, *person, *read),
     };
-    let (key, standing, surface, turn, member, beside) = match by {
-        By::Caller(call, beside) => {
-            let standing = standing(call);
-            let surface = if standing.is_some() {
-                "chat"
-            } else {
-                "session"
-            };
+    let (key, via, surface, turn, member, beside) = match by {
+        By::Caller(call, beside, via) => {
+            let surface = if via.is_some() { "chat" } else { "session" };
             let key = call.key().map(CallKey::key);
-            (key, standing, surface, None, None, *beside)
+            (key, *via, surface, None, None, *beside)
         }
         By::Aqua {
             turn,
-            standing,
+            via,
             member,
             key,
             ..
-        } => (*key, *standing, "turn", Some(*turn), *member, None),
+        } => (*key, *via, "turn", Some(*turn), *member, None),
         By::Home {
-            standing,
-            surface,
-            key,
-            ..
-        } => (Some(*key), *standing, *surface, None, None, None),
+            via, surface, key, ..
+        } => (Some(*key), *via, *surface, None, None, None),
     };
     let pointing = match by {
-        By::Caller(call, _) => call.args().pointing.as_ref().map(json).transpose()?,
+        By::Caller(call, ..) => call.args().pointing.as_ref().map(json).transpose()?,
         By::Aqua { .. } | By::Home { .. } => None,
     };
     let (thread_id, message_id) = (thread.to_string(), id.to_string());
     let (person, sources) = (person.to_string(), json(sources)?);
-    let standing = standing.map(|id| id.to_string());
+    let standing = via.map(|(id, _)| id.to_string());
+    let standing_rev = via.and_then(|(_, by)| by);
+    let standing_rev = standing_rev.map_or(Value::Null, |by| integer(by.0));
     let (turn, beside) = (
         turn.map(|id| id.to_string()),
         beside.map(|id| id.to_string()),
@@ -212,6 +202,7 @@ pub(crate) fn add(
         ("message_id", Value::Text(&message_id)),
         ("person_id", Value::Text(&person)),
         ("standing_id", maybe(standing.as_deref())),
+        ("standing_rev", standing_rev),
         ("author", Value::Text(author.name())),
         ("member", maybe(member)),
         ("body", Value::Text(&message.body)),
@@ -269,8 +260,8 @@ pub(crate) fn sent(
 /// Says in `thread` what the call says, once however often it is made, and
 /// whether this was the first time.
 pub(crate) fn say(
-    rows: &impl ScopedTx,
-    thread: ThreadRef,
+    tx: &WriteTx<'_>,
+    (rows, thread): (&impl ScopedTx, ThreadRef),
     op: &Admitted<MessageSend>,
     beside: Option<SharedThreadId>,
     message: &NewMessage,
@@ -281,7 +272,8 @@ pub(crate) fn say(
     {
         return Ok((said.id, false));
     }
-    let id = add(rows, thread, &By::Caller(op, beside), message)?;
+    let by = By::Caller(op, beside, op.via(tx)?.map(|(id, by)| (id, Some(by))));
+    let id = add(rows, thread, &by, message)?;
     Ok((id, true))
 }
 
@@ -320,16 +312,17 @@ impl Messages {
     /// names, or in today's Daily one. The same call twice posts once: its
     /// key names the message.
     pub fn post(
-        tx: &AthanorTx<'_, '_>,
+        tx: &WriteTx<'_>,
+        rows: &AthanorTx<'_, '_>,
         op: &Admitted<MessageSend>,
         message: NewMessage,
     ) -> Result<MessageId, Refusal> {
         let thread = match op.args().thread {
-            None => Threads::daily(tx)?,
-            Some(ThreadRef::Own(thread)) => Threads::get(tx, thread)?.id,
+            None => Threads::daily(rows)?,
+            Some(ThreadRef::Own(thread)) => Threads::get(rows, thread)?.id,
             Some(ThreadRef::Shared(_)) => return Err(NO_THREAD),
         };
-        let (id, _) = say(tx, ThreadRef::Own(thread), op, None, &message)?;
+        let (id, _) = say(tx, (rows, ThreadRef::Own(thread)), op, None, &message)?;
         Ok(id)
     }
 }

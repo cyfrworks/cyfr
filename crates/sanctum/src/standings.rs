@@ -6,22 +6,24 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorGrant, WriteTx};
+use arca::{AthanorGrant, Tx, WriteTx};
 use prima::digest::Digest;
 use prima::op::Fresh;
 use prima::secret::eq_ct;
 use prima::teller::CredentialKind;
-use prima::{AthanorId, Class, EntryId, PersonId, Reason, Refusal, Stage, StandingId};
+use prima::{
+    AthanorId, Class, EntryId, OpDecl, PersonId, Reason, Refusal, Revision, Stage, StandingId, json,
+};
 
 use crate::Core;
 use crate::authority::{self, CallerKind, Machine, StandingKind};
-use crate::cards::Confirmed;
+use crate::cards::{Arguments, Confirmed};
 use crate::channels;
 use crate::entropy;
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::gate::{Found, NOBODY};
 use crate::live::{Live, whose};
-use crate::rows::{Carried, ChannelRow, StandingRow, StandingState};
+use crate::rows::{Carried, ChannelRow, EntryRow, StandingRow, StandingState};
 use crate::tables::Rows;
 
 /// Why a standing is suspended, by the words `contracts/authority.json`
@@ -82,6 +84,7 @@ pub(crate) const NO_SIGNING_SECRET: Refusal = Refusal::new(
 pub struct StandingLive<'x> {
     person: PersonId,
     kind: StandingKind,
+    revision: Revision,
     grant: AthanorGrant<'x>,
 }
 
@@ -93,6 +96,11 @@ impl<'x> StandingLive<'x> {
     /// What it is, and by that the most it does whatever its person may.
     pub fn kind(&self) -> StandingKind {
         self.kind
+    }
+
+    /// Which of its own revisions acts here (`Standings::acting`).
+    pub fn revision(&self) -> Revision {
+        self.revision
     }
 
     /// Their athanor.
@@ -193,13 +201,32 @@ impl Standings {
     /// read here.
     pub fn hold<'x>(&self, tx: &WriteTx<'x>, id: StandingId) -> Result<StandingLive<'x>, Refusal> {
         let core = &self.core;
-        let (found, kind) = core.judge.hold(&core.rows(tx), id)?;
+        let rows = core.rows(tx);
+        let (found, kind) = core.judge.hold(&rows, id)?;
+        let revision = core.judge.acting(&rows, id)?;
+        let revision = revision.ok_or(NOBODY.at(Stage::Whose))?;
         let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, found.standing);
         Ok(StandingLive {
             person: found.person,
             kind,
+            revision,
             grant,
         })
+    }
+
+    /// The revision of the standing `id` while it acts in `tx`, and none once
+    /// it does not. One that was suspended and given back since acts by a
+    /// later one: whoever keeps what was made by it keeps this too, and what is
+    /// of an earlier one is of a right that was gone in between. It is no
+    /// right itself, and is told of a person who waits for their account as of
+    /// anyone.
+    pub fn acting<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        id: StandingId,
+    ) -> Result<Option<Revision>, Refusal> {
+        let core = &self.core;
+        core.judge.acting(&core.rows(tx), id)
     }
 }
 
@@ -389,6 +416,9 @@ pub(crate) trait Acting: Send + Sync {
     /// found now, and what it is (`Standings::hold`).
     fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, StandingKind), Refusal>;
 
+    /// Its revision, if it acts (`Standings::acting`).
+    fn acting(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal>;
+
     /// Makes a standing of `owner`'s (`Standings::mint`).
     fn mint(
         &self,
@@ -441,6 +471,31 @@ fn theirs(rows: &Rows<'_, '_>, owner: AthanorId, id: StandingId) -> Result<Stand
     row.ok_or(NOT_FOUND)
 }
 
+/// What `owner` keeps to sign with, if `entry` is that.
+fn signs_of(rows: &Rows<'_, '_>, owner: AthanorId, entry: EntryId) -> Result<EntryRow, Refusal> {
+    let signs = channels::credential(rows, owner, entry, CredentialKind::Signing)?;
+    signs.ok_or(NO_SIGNING_SECRET)
+}
+
+/// Fails for a call that makes a webhook to be signed with what signs
+/// nothing: nobody is asked to sign for it. Any other operation is none of
+/// this.
+pub(crate) fn may_be_signed(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<(), Refusal> {
+    let named = asked.get("signed_with").and_then(json::Value::as_text);
+    let is_made = decl.fresh == Some(Fresh::CredentialIssuance);
+    let Some(named) = named.filter(|_| is_made) else {
+        return Ok(());
+    };
+    let named = EntryId::parse(named).map_err(|_| NO_SIGNING_SECRET);
+    let signs = named.and_then(|entry| signs_of(rows, athanor, entry));
+    signs.map(drop).map_err(|why| why.at(Stage::Fresh))
+}
+
 impl Acting for Live {
     fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, StandingKind), Refusal> {
         const NOT_LIVE: Refusal = NOBODY.at(Stage::Whose);
@@ -449,6 +504,20 @@ impl Acting for Live {
         let found = whose(rows, athanor.person, Some(id))?;
         crate::people::unpaused(rows, athanor.person, Some(id))?;
         Ok((found, row.kind))
+    }
+
+    fn acting(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
+        let Some(row) = rows.standing(id)? else {
+            return Ok(None);
+        };
+        let Some(athanor) = rows.athanor(row.athanor)? else {
+            return Ok(None);
+        };
+        match whose(rows, athanor.person, Some(id)) {
+            Ok(_) => Ok(Some(Revision(row.rev))),
+            Err(why) if why.class == Class::Unauthenticated => Ok(None),
+            Err(why) => Err(why),
+        }
     }
 
     fn mint(
@@ -504,8 +573,7 @@ impl Acting for Live {
         if row.state == StandingState::Revoked {
             return Err(NOT_SO);
         }
-        let signs = channels::credential(&rows, owner, entry, CredentialKind::Signing)?;
-        row.signing = Some(signs.ok_or(NO_SIGNING_SECRET)?.id);
+        row.signing = Some(signs_of(&rows, owner, entry)?.id);
         row.rev += 1;
         Ok(rows.set_standing(&row)?)
     }

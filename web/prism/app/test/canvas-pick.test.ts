@@ -544,10 +544,12 @@ test("the shapes a part morphs to are charged as the texture they are packed int
     const { given, packed, charged } = await ready(file, edge);
     assert.deepEqual([packed, given, charged], [texels * 16, plain + texels * 16, plain + texels * 16], what);
   }
-  // A screen that has room for what its home counts and not for what is packed of it draws none of it.
-  const { charged, counted } = await ready(shaped(["NORMAL"]));
-  const fits = (most: number) => "ok" in inspectGlb(shaped(["NORMAL"]), { ...DESK, asset_geometry_bytes: most }, 16, EDGE);
-  assert.deepEqual([counted, fits(charged), fits(charged - 1)], [plain + 4 * 12, true, false]);
+  // A file is held to what its home counts of it, on whichever card: the rows one fills up are charged, and refuse nothing.
+  for (const edge of [EDGE, 3]) {
+    const { charged, counted } = await ready(shaped(["NORMAL"]), edge);
+    const fits = (most: number) => "ok" in inspectGlb(shaped(["NORMAL"]), { ...DESK, asset_geometry_bytes: most }, 16, edge);
+    assert.deepEqual([counted, charged, fits(counted), fits(counted - 1)], [plain + 8 * 16, plain + (edge === 3 ? 9 : 8) * 16, true, false]);
+  }
 });
 
 test("a part whose morph turns only its normals is drawn and pressed where it stands, and what its morph is packed into is charged for", async () => {
@@ -560,9 +562,9 @@ test("a part whose morph turns only its normals is drawn and pressed where it st
   const { given, charged, counted, geometries } = await ready(turned);
   // three.js draws a morph by its places, and throws where it has none: it is given one for every point, and none of them moves it.
   assert.deepEqual(geometries.map(({ morphAttributes: { position } }) => position?.map(({ array }) => [...array])), [[Array(12).fill(0)]]);
-  // Its home counts the three numbers of each point's direction, and a screen a texel for it and one for its place.
+  // A texel for each point's direction and one for its place, on the card and by its home's count.
   const held = 2 * 4 * 12 + 6 * 2;
-  assert.deepEqual([given, charged, counted], [held + 2 * 4 * 16, held + 2 * 4 * 16, held + 4 * 12]);
+  assert.deepEqual([given, charged, counted], [held + 2 * 4 * 16, held + 2 * 4 * 16, held + 2 * 4 * 16]);
   const { built, pick } = await scene([bracket()], turned);
   assert.deepEqual([drawnAt(built, 2), drawnAt(built, 22), pick([2.75, 0.25, 5])?.pick.world, pick([4.75, 0.25, 5])], [[true], [false], { x: 2_750_000, y: 250_000, z: 0 }, undefined]);
 });
@@ -579,7 +581,7 @@ test("two parts that name the same lists of a file are drawn from one buffer of 
   assert.ok(one.getAttribute("position") === other.getAttribute("position") && one.getAttribute("normal") === other.getAttribute("normal") && one.index === other.index);
 });
 
-test("a strip or a fan is made with its triangles written out, and is charged for them: more than its home counts of the order its file has", async () => {
+test("a strip or a fan is made with its triangles written out, and is charged for them, which its home counts beside the order its file has", async () => {
   const strip = new GlbFile();
   strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
   const fan = new GlbFile();
@@ -589,12 +591,11 @@ test("a strip or a fan is made with its triangles written out, and is charged fo
   for (const [what, file, own, order] of [["a strip", strip, 4 * 2, [0, 1, 3, 3, 1, 2]], ["a fan", fan, 0, [0, 1, 2, 0, 2, 3]]] as const) {
     const bytes = file.done();
     const { given, charged, counted, geometries } = await ready(bytes);
-    // Its home counts its points and the order its file has. A screen holds the points and two triangles of three places each.
-    assert.deepEqual([counted, charged, given], [4 * 12 + own, 4 * 12 + 2 * 3 * 2, 4 * 12 + 2 * 3 * 2], what);
+    // A screen holds the points and two triangles of three places each. Its home counts the order its file has as well.
+    assert.deepEqual([counted, charged, given], [4 * 12 + own + 2 * 3 * 2, 4 * 12 + 2 * 3 * 2, 4 * 12 + 2 * 3 * 2], what);
     assert.deepEqual([...(geometries[0]?.index?.array ?? [])], order, what);
-    // A screen that has room for what its home counts and not for what is made of it draws none of it.
     const fits = (most: number) => "ok" in inspectGlb(bytes, { ...DESK, asset_geometry_bytes: most }, 16, EDGE);
-    assert.deepEqual([fits(charged), fits(charged - 1), counted < charged], [true, false, true], what);
+    assert.deepEqual([fits(counted), fits(counted - 1)], [true, false], what);
   }
 });
 

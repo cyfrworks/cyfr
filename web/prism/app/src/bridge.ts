@@ -40,7 +40,7 @@ export type ToHost =
 export type ToApp = { t: "ret"; id: number; ok: unknown } | { t: "ret"; id: number; refusal: Refusal } | { t: "ev"; id: number; seq: string; data: unknown } | { t: "end"; id: number; reason: string };
 
 export type FromApp = { epoch: number; msg: ToHost };
-export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; draft?: string; page?: Page } | { t: "sys_state"; open: boolean; waiting: number };
+export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; draft?: string; page?: Page; refused?: { op: string; args: Record<string, unknown> } } | { t: "sys_state"; open: boolean; waiting: number };
 
 /** The pages a host is told of, each by its name: which one its person is on, and nothing of what it shows. */
 export const PAGES = ["thread", "entries", "automation", "files", "settings"] as const;

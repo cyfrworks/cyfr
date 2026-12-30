@@ -93,11 +93,11 @@ func (c timedOutStdinConn) Write(data []byte) (int, error) {
 
 func TestStdinTimeoutFaultKeepsTheRelayOpenUntilTheLeaderEnds(t *testing.T) {
 	for _, tc := range []struct {
-		name                    string
-		exitBeforeCut, complete bool
+		name                             string
+		exitBeforeCut, complete, retired bool
 	}{
 		{name: "keeper report first", exitBeforeCut: true},
-		{name: "relay cut first", complete: true},
+		{name: "relay cut first", complete: true, retired: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			host, peer := net.Pipe()
@@ -108,6 +108,7 @@ func TestStdinTimeoutFaultKeepsTheRelayOpenUntilTheLeaderEnds(t *testing.T) {
 			}
 			code := 1
 			report := protocol.NewExited(peerSpawnID, &code, nil, nil)
+			report.Retired = tc.retired
 			if tc.exitBeforeCut {
 				s.exited(report)
 			}
@@ -121,8 +122,8 @@ func TestStdinTimeoutFaultKeepsTheRelayOpenUntilTheLeaderEnds(t *testing.T) {
 			if !tc.exitBeforeCut {
 				s.exited(report)
 			}
-			if e := next(t, s); e.Kind != EventRelayFault || e.Code != RelayStdinTimeout || e.ExitAlreadyReported != tc.exitBeforeCut {
-				t.Fatalf("the first event after the timeout was %v, exit already reported %v", e, e.ExitAlreadyReported)
+			if e := next(t, s); e.Kind != EventRelayFault || e.Code != RelayStdinTimeout {
+				t.Fatalf("the first event after the timeout was %v", e)
 			}
 			_ = peer.SetWriteDeadline(time.Now().Add(time.Second))
 			if err := frame.Write(peer, frame.StreamStdout, []byte("last")); err != nil {
@@ -133,8 +134,8 @@ func TestStdinTimeoutFaultKeepsTheRelayOpenUntilTheLeaderEnds(t *testing.T) {
 			}
 			s.Taken()
 			_ = peer.Close()
-			if e := next(t, s); e.Kind != EventExited || e.Exit.Code == nil || *e.Exit.Code != code {
-				t.Fatalf("the event after the relay fault was %v", e)
+			if e := next(t, s); e.Kind != EventExited || e.Exit.Code == nil || *e.Exit.Code != code || e.Exit.Retired != tc.retired {
+				t.Fatalf("the event after the relay fault was %v, retired %t", e, e.Exit.Retired)
 			}
 			if err := s.Write(ctx, frame.StreamStdin, []byte("more")); !errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, ErrStdinMayHaveBeenDelivered) {
 				t.Fatalf("a later write answered %v", err)

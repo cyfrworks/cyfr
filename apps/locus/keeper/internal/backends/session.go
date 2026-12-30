@@ -223,11 +223,9 @@ func (s *session) handle(e keeperclient.Event) {
 	case keeperclient.EventHostRefused:
 		t.bufs.refused(s.out, e.Refused)
 	case keeperclient.EventExited:
-		t.exited(s, e)
+		t.exited(s, e.Exit)
 	case keeperclient.EventRelayFault:
-		if !e.ExitAlreadyReported {
-			t.relayFault(s, e.Code == keeperclient.RelayStdinTimeout)
-		}
+		t.relayFault(s, e.Code == keeperclient.RelayStdinTimeout)
 	case keeperclient.EventGiveWay:
 		t.giveWay(s)
 	case keeperclient.EventReleased, keeperclient.EventChannelLost:

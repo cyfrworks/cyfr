@@ -59,7 +59,7 @@ async function meets(engine) {
     const answer = await page.goto(`https://${host}/`);
     assert.equal(answer.status(), 200);
     assert.match(answer.headers()["content-security-policy"] ?? "", /script-src/);
-    await page.getByRole("button", { name: "Sign in", exact: true }).waitFor();
+    await page.getByRole("main").getByRole("button", { name: "Sign in", exact: true }).waitFor();
     await heard;
     assert.equal(await page.getAttribute("html", "data-account-directory"), directory);
     assert.equal(await page.locator("iframe").count(), 0);

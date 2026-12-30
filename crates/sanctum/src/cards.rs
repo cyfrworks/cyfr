@@ -581,7 +581,17 @@ impl fmt::Debug for ProgramKey {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct EntryField {
     pub entry: EntryId,
-    pub field: String,
+    /// The field as it was named. Of a credential that has one value it need
+    /// not be.
+    pub named: Option<String>,
+}
+
+impl EntryField {
+    /// The field that is shown: where none was named, the one that whatever is
+    /// no bundle is disclosed by.
+    pub fn field(&self) -> &str {
+        self.named.as_deref().unwrap_or("value")
+    }
 }
 
 /// Which one, and never where it is or what it holds.
@@ -1342,6 +1352,15 @@ pub(crate) trait Asking: Send + Sync {
         definition: &Definition,
     ) -> Result<(), Refusal>;
 
+    /// Fails unless a tool server or a program may be given every credential
+    /// that it names (`Cards::define`).
+    fn fits(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        definition: &Definition,
+    ) -> Result<(), Refusal>;
+
     /// The credentials a tool server or a program was signed for with and is
     /// not given any more.
     fn lost(
@@ -1504,6 +1523,15 @@ impl Asking for Live {
         definition: &Definition,
     ) -> Result<(), Refusal> {
         deck::define(core, tx, athanor, admission, &signed, definition)
+    }
+
+    fn fits(
+        &self,
+        rows: &Rows<'_, '_>,
+        athanor: AthanorId,
+        definition: &Definition,
+    ) -> Result<(), Refusal> {
+        deck::given_to(rows, athanor, definition).map(drop)
     }
 
     fn lost(

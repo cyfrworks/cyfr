@@ -19,6 +19,8 @@ mod crash;
 mod opening;
 #[path = "arca/outbox.rs"]
 mod outbox;
+#[path = "arca/parked.rs"]
+mod parked;
 #[path = "arca/parts.rs"]
 mod parts;
 #[path = "arca/properties.rs"]
@@ -81,6 +83,14 @@ arca::domain! {
         note_parked: Home,
     }
     blobs { note_items.body_blob held_by holder, note_asks.picture held_by holder }
+    sourceless {
+        note_items: "A test's own rows.",
+        note_books: "A test's own rows.",
+        note_tags: "A test's own rows.",
+        note_marks: "A test's own rows.",
+        note_offers: "A test's own rows.",
+        note_asks: "A test's own rows.",
+    }
     search { note_fts = fts5 over note_items (body) }
 }
 
@@ -546,6 +556,7 @@ impl Consumer for Copier {
         subscribes: &[CHANGED],
         cursors: "note_cursors",
         parked: "note_parked",
+        undone: "The note is not kept.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

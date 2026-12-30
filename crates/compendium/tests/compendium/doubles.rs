@@ -29,9 +29,8 @@ async fn a_shelf_holds_every_version_of_the_seed_folder_as_its_own_manifest_has_
         let (rows, entries) = (tx.athanor(&grant), of.entries());
         let mut artifacts = Vec::new();
         for entry in &named {
-            let version = entries.version(&rows, &entry.unversioned())?;
-            assert_eq!(version.entry(), entry);
             let view = entries.inspect(&rows, entry)?;
+            assert_eq!(view.entry, *entry);
             assert_eq!(view, entries.inspect(&rows, &entry.unversioned())?);
             if entry.kind == EntryKind::Reagent {
                 let runnable = entries.runnable(&rows, entry)?;

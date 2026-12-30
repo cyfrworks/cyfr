@@ -142,6 +142,18 @@ fn drawn(kind: &str) -> Result<String, Refusal> {
     Ok(format!("{kind}_{drawn}"))
 }
 
+/// Refuses one more program where there is one called `name`, or as many as
+/// there may be.
+fn is_one_more(rows: &impl ScopedRead, name: &str) -> Result<(), Refusal> {
+    if rows::program(rows, name)?.is_some() {
+        return Err(NAME_TAKEN);
+    }
+    if rows::programs(rows)?.len() >= MAX_PROGRAMS {
+        return Err(TOO_MANY);
+    }
+    Ok(())
+}
+
 fn made(program: &Program) -> Made {
     let warnings = program.definition.warnings();
     Made {
@@ -176,12 +188,7 @@ impl Programs<'_> {
             let owner = op.enter(tx)?;
             let signed = op.consume_confirmation(tx)?;
             let rows = tx.athanor(&owner);
-            if rows::program(&rows, &program.name)?.is_some() {
-                return Err(NAME_TAKEN);
-            }
-            if rows::programs(&rows)?.len() >= MAX_PROGRAMS {
-                return Err(TOO_MANY);
-            }
+            is_one_more(&rows, &program.name)?;
             program.revision = revisions::next(&rows)?;
             rows::add_program(&rows, &program, &op.key().map(|key| key.key().to_owned()))?;
             opus.programs().gives(tx, &op, signed, &program)?;
@@ -382,21 +389,25 @@ impl Programs<'_> {
     /// then what stays, and that it is every public host where none is named.
     /// How each part that changes was stands behind that. `lost` says which
     /// credentials the program is not given any more: one that its person took
-    /// back is given again by a change that names it. What cannot be run as it
-    /// is written, or was changed since they looked, is refused before they
-    /// sign.
+    /// back is given again by a change that names it. What would be refused
+    /// once they had signed is refused here, by the same rules: one that cannot
+    /// be run as it is written, that there is no place for or that was changed
+    /// since they looked, and a credential that it cannot be given, as `fits`
+    /// says.
     pub(crate) fn shows(
         rows: &impl ScopedRead,
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
+        fits: &dyn Fn(&cards::Definition) -> Result<(), Refusal>,
     ) -> Result<Option<Defining>, Refusal> {
-        let (now, was) = if *operation == ProgramCreate::NAME {
+        let (name, way, now, was) = if *operation == ProgramCreate::NAME {
             let args: ProgramCreateArgs = said(args)?;
             check_name(&args.program)?;
             let definition = Definition::from(&args);
             definition.check(args.way)?;
-            (definition, None)
+            is_one_more(rows, &args.program)?;
+            (args.program, args.way, definition, None)
         } else if *operation == ProgramUpdate::NAME {
             let args: ProgramUpdateArgs = said(args)?;
             let was = rows::program(rows, &args.program)?.ok_or(NO_PROGRAM)?;
@@ -406,10 +417,15 @@ impl Programs<'_> {
             }
             let definition = Definition::from(&args);
             definition.check(way)?;
-            (definition, Some(was))
+            (args.program, way, definition, Some(was))
         } else {
             return Ok(None);
         };
+        // One that is added is known by nothing yet.
+        let server = was.as_ref().map_or("", |was| &was.server);
+        if let Some(program) = rows::as_signed((&name, server), Some(way), &now)? {
+            fits(&cards::Definition::Program(program))?;
+        }
         let lost = match was.as_ref().map(Program::as_signed).transpose()?.flatten() {
             Some(signed) => lost(&cards::Definition::Program(signed))?,
             None => Vec::new(),

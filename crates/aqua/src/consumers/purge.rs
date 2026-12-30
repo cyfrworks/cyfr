@@ -25,6 +25,7 @@ impl Consumer for Purge {
         subscribes: &[ATHANOR_PURGING, SHARED_THREAD_PURGING],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What Aqua keeps of something that is being erased is still stored.",
     };
     /// It deletes what is being erased, which gives back what the disk has
     /// too little of.

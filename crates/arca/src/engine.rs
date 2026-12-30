@@ -26,6 +26,7 @@ use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord, RECORDS_KEPT};
 use crate::guard::{Mode, Reach};
 use crate::lease::{Claim, Here, Lease};
+use crate::parked::LOG_KEPT;
 use crate::plan::{Plan, Plans, Purge};
 use crate::points::Point;
 use crate::replica::{Read, Shared, Tail};
@@ -811,9 +812,20 @@ impl Engine {
     }
 
     /// Deletes up to `PRUNED` records that every consumer of their kind has
-    /// passed, that nobody ever parked and that are older than `RECORDS_KEPT`,
+    /// passed, that nobody has parked and that are older than `RECORDS_KEPT`,
     /// and says how many. One of a kind that nobody hears is owed to nobody.
+    /// What was written down of records that were given up on goes with
+    /// them, once it is older than `LOG_KEPT`.
     pub(crate) fn prune_some(&self, now: WallTime) -> Result<usize, StoreError> {
+        let kept = u64::try_from(LOG_KEPT.as_millis()).unwrap_or(u64::MAX);
+        if let Some(before) = now.0.checked_sub(kept) {
+            self.own("outbox_log", |db| {
+                db.run(
+                    &self.plans.prune.log,
+                    params![number(before)?, PRUNED as i64],
+                )
+            })?;
+        }
         let kept = u64::try_from(RECORDS_KEPT.as_millis()).unwrap_or(u64::MAX);
         let Some(before) = now.0.checked_sub(kept) else {
             return Ok(0);

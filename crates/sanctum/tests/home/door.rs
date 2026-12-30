@@ -1615,3 +1615,161 @@ async fn a_home_follows_its_peoples_accounts_from_its_start_to_its_close() {
     canceller.cancel();
     assert_eq!(ready(follows.as_mut()), Some(Exit::Done));
 }
+
+/// A domain that is not rid of what it keeps of anybody until it is mended.
+enum Keeps {}
+
+impl arca::Domain for Keeps {
+    const PREFIX: &'static str = "keeps_";
+    const AFTER: &'static [&'static str] = &["sanctum_"];
+    const MIGRATIONS: &'static [arca::Migration] = &[arca::Migration {
+        name: "0001_places",
+        sql: "CREATE TABLE keeps_cursors (consumer TEXT NOT NULL PRIMARY KEY, \
+              seq INTEGER NOT NULL) STRICT; \
+              CREATE TABLE keeps_parked (consumer TEXT NOT NULL, seq INTEGER NOT NULL, \
+              at INTEGER NOT NULL, PRIMARY KEY (consumer, seq)) STRICT",
+    }];
+    const TABLES: &'static [arca::Table] = &[
+        arca::Table {
+            name: "keeps_cursors",
+            scope: arca::TableScope::Home,
+        },
+        arca::Table {
+            name: "keeps_parked",
+            scope: arca::TableScope::Home,
+        },
+    ];
+    const SEARCH: &'static [arca::SearchIndex] = &[];
+}
+
+impl arca::Statements for Keeps {
+    const ALL: &'static [arca::Statement] = &[];
+}
+
+#[derive(Default)]
+struct Stuck(std::sync::atomic::AtomicBool);
+
+impl arca::Consumer for Stuck {
+    type Domain = Keeps;
+    const SPEC: arca::ConsumerSpec = arca::ConsumerSpec {
+        name: "keeps.purge",
+        subscribes: &[sanctum::ATHANOR_PURGING],
+        cursors: "keeps_cursors",
+        parked: "keeps_parked",
+        undone: "What is kept there is still stored.",
+    };
+
+    fn react<'x>(
+        &self,
+        _: &arca::WriteTx<'x>,
+        _: &arca::Delivered<'x>,
+    ) -> Result<arca::Reaction, Refusal> {
+        if self.0.load(std::sync::atomic::Ordering::SeqCst) {
+            return Ok(arca::Reaction::Done);
+        }
+        Err(Refusal::new(
+            Class::Internal,
+            prima::Reason::new("keeps_stuck"),
+            "No.",
+        ))
+    }
+}
+
+const KEEPS: arca::DomainSpec =
+    arca::DomainSpec::of::<Keeps>().consuming(&[<Stuck as arca::Consumer>::SPEC]);
+
+/// An erasure that a domain gave up on is nobody's to let go of: its person could
+/// neither come back nor be erased from then on. It is tried again, and is done
+/// once that domain is through. Its person may come back then.
+#[tokio::test]
+async fn an_erasure_that_was_given_up_on_is_tried_again_and_never_let_go_of() {
+    let home = home_with(None, Directory::holding(&[&alice(), &bob()]), &[KEEPS]);
+    let admin = home.alice().await;
+    bob_joins(&home, &admin).await;
+    let named = || json!({ "account": bob().identifier });
+    answer(call!(
+        home,
+        &admin,
+        DoorDeny,
+        DoorHandlers::deny,
+        raw(named())
+    ));
+    home.clock.advance_ms(KEPT_MS);
+    let people = home.sanctum.people();
+    let opened = people.sign_in(signed(&home, &alice()).await).await.unwrap();
+    let admin = caller_of(&home, opened).await;
+    let card = asked(erases(&home, &admin, raw(named())).await);
+    answer(home.signs(&admin, &alice(), card).await);
+    answer(erases(&home, &admin, with(card, named())).await);
+
+    let (store, stuck) = (
+        home.sanctum.store().clone(),
+        std::sync::Arc::new(Stuck::default()),
+    );
+    let seq = loop {
+        match store.deliver(&stuck).await.unwrap() {
+            Delivery::Parked(seq) => break seq,
+            Delivery::Failed(..) => {}
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        testing::erase(&home.sanctum).await,
+        Ok(Delivery::Parked(seq))
+    );
+    assert_eq!(store.dismiss(seq).await, Err(arca::Unseen::Erases));
+    let allows = async || {
+        let allowed = call!(home, &admin, DoorAllow, DoorHandlers::allow, raw(named()));
+        allowed.map(drop)
+    };
+    assert!(allows().await.is_err());
+
+    stuck.0.store(true, std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(store.retry(seq).await.map(|both| both.len()), Ok(2));
+    assert_eq!(store.deliver(&stuck).await, Ok(Delivery::Passed(seq)));
+    let erased = async {
+        loop {
+            match testing::erase(&home.sanctum).await.unwrap() {
+                Delivery::More(_) => {}
+                other => break other,
+            }
+        }
+    };
+    assert_eq!(erased.await, Delivery::Passed(seq));
+    assert_eq!(store.parked().await, Ok(Vec::new()));
+    assert_eq!(
+        allows().await.map_err(|why| why.refusal().reason.clone()),
+        Ok(())
+    );
+}
+
+/// An erasure that `sanctum.purge` alone gave up on is shown as erased once it is
+/// tried again, and its person may be let in after that.
+#[tokio::test]
+async fn an_erasure_that_was_given_up_on_is_no_dead_end() {
+    let home = home();
+    let admin = home.alice().await;
+    let member = bob_joins(&home, &admin).await;
+    let named = || json!({ "account": bob().identifier });
+    let denied = call!(home, &admin, DoorDeny, DoorHandlers::deny, raw(named()));
+    answer(denied);
+    testing::purging(&home.sanctum, person_of(&member)).await;
+    let given_up = testing::gives_up_erasing(&home.sanctum).await;
+    let store = home.sanctum.store();
+    let refused = store.dismiss(given_up).await;
+    assert_eq!(refused, Err(arca::Unseen::Erases));
+    assert_eq!(store.parked().await.unwrap().len(), 1);
+    store.retry(given_up).await.unwrap();
+    while testing::erase(&home.sanctum).await.unwrap() != Delivery::Idle {}
+    let shown = door(&home, &admin, "people").await;
+    let mut his = shown.as_array().unwrap().iter();
+    let his = his.find(|it| it["person"] == json!(person_of(&member)));
+    assert_eq!(his.unwrap()["state"], json!("erased"));
+    answer(call!(
+        home,
+        &admin,
+        DoorAllow,
+        DoorHandlers::allow,
+        raw(named())
+    ));
+}

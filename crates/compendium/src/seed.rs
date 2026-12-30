@@ -18,7 +18,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::task::{BoxFuture, Canceller, Exit, Token};
-use prima::{AthanorId, Class, EntryRef, Reason, Refusal};
+use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeSet};
 use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Bringing, Entered, Followed, Following, Unfollowed};
 
 use crate::activation::Active;
@@ -244,7 +244,7 @@ impl Seed {
     }
 
     /// Puts the bytes of `shipped` where the rows of `athanor` can take
-    /// them. Nothing is stored until `fill` or `follow` is.
+    /// them. Nothing is stored until `follow` is.
     pub async fn stage(&self, athanor: AthanorId, shipped: &[Shipped]) -> Result<Filling, Refusal> {
         let mut staged = Vec::new();
         for one in shipped {
@@ -253,29 +253,6 @@ impl Seed {
             staged.push((one.clone(), put));
         }
         Ok(Filling { shipped: staged })
-    }
-
-    /// Stores each version of `filling` in the athanor of `grant`, and has it
-    /// run where the athanor runs none of that entry: the version a person
-    /// runs is never changed under them. A version stored before with other
-    /// bytes, or given twice with other bytes, refuses the whole fill. Every
-    /// row of it is written in the transaction `tx` is of: one that does not
-    /// commit leaves none.
-    pub fn fill<'x>(
-        &self,
-        tx: &WriteTx<'x>,
-        grant: &AthanorGrant<'x>,
-        filling: Filling,
-    ) -> Result<Vec<VersionId>, Refusal> {
-        let rows = tx.athanor(grant);
-        let mut stored = Vec::new();
-        for (one, put) in filling.shipped {
-            stored.extend(gives(tx, &rows, &one, put)?);
-            if rows::activated(&rows, one.entry())?.is_none() {
-                runs(&rows, &one)?;
-            }
-        }
-        Ok(stored)
     }
 
     /// Those of `shipped` whose bytes `follow` takes from what is staged. What
@@ -377,9 +354,27 @@ fn gives(
     Shipped(version): &Shipped,
     put: (Put, Keep),
 ) -> Result<Option<VersionId>, Refusal> {
-    rows::store(rows, version, put)?;
+    rows::store(rows, version, put, &ScopeSet::new())?;
     rows::seeds(rows, &tx.home(), version)?;
     Ok(VersionId::of(&version.manifest.entry))
+}
+
+/// Stores each version of `filling` in the athanor of `rows`, and has it run where
+/// the athanor runs none of that entry, for a test that wants several of one.
+#[cfg(feature = "testkit")]
+pub(crate) fn stores(
+    tx: &WriteTx<'_>,
+    rows: &AthanorTx<'_, '_>,
+    filling: Filling,
+) -> Result<Vec<VersionId>, Refusal> {
+    let mut stored = Vec::new();
+    for (one, put) in filling.shipped {
+        stored.extend(gives(tx, rows, &one, put)?);
+        if rows::activated(rows, one.entry())?.is_none() {
+            runs(rows, &one)?;
+        }
+    }
+    Ok(stored)
 }
 
 /// Has `one` run where nothing of its entry did. A scroll their others leave
@@ -396,9 +391,9 @@ fn runs(rows: &AthanorTx<'_, '_>, one: &Shipped) -> Result<(), Refusal> {
     rows::activate(rows, &one.0.manifest, None, &next)
 }
 
-/// Gives each athanor what the release ships: all of it as the athanor is
-/// made, and what is new of it at each opening. The rows and this consumer's
-/// place are one commit.
+/// Gives each athanor what the release ships and it has not met: all of it as
+/// the athanor is made, and what is new of it at each opening. The rows and this
+/// consumer's place are one commit.
 ///
 /// A reaction writes rows and waits for nothing, and bytes are staged before
 /// a row can take them. So one that finds none staged asks for them and
@@ -499,6 +494,7 @@ impl Consumer for Fill {
         subscribes: &[ATHANOR_MADE, ATHANOR_FOLLOW],
         cursors: "compendium_outbox_cursors",
         parked: "compendium_parked",
+        undone: "An athanor may lack entries that this release brings until the home is next opened.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
@@ -541,11 +537,7 @@ impl Fill {
             }
             Some(staged) => staged?,
             None => {
-                let wanted = if follows {
-                    seed.lacks(&tx.athanor(&grant), shipped)?
-                } else {
-                    shipped.clone()
-                };
+                let wanted = seed.lacks(&tx.athanor(&grant), shipped)?;
                 if !wanted.is_empty() {
                     *lock(&self.wanted) = Some((grant.athanor(), wanted));
                     if let Some(stop) = lock(&self.stop).take() {
@@ -556,11 +548,11 @@ impl Fill {
                 Filling::default()
             }
         };
+        // One that was just made has met no release, and is given all of it. Where
+        // that is heard of late its person may have removed some of it since.
+        seed.follow(tx, &grant, shipped, filling)?;
         if follows {
-            seed.follow(tx, &grant, shipped, filling)?;
             self.came.brings(tx, athanor);
-        } else {
-            seed.fill(tx, &grant, filling)?;
         }
         Ok(Some(Reaction::Done))
     }

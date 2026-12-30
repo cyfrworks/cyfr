@@ -9,7 +9,7 @@ import { test } from "node:test";
 
 import { AGAIN_MS, People, SOON_MS } from "../src/people.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { type Page, page } from "./page.ts";
+import { type Page, page, settle } from "./page.ts";
 
 const [ME, ANA, BEN, NEW] = ["8701", "8702", "8703", "8704"].map((end) => `usr_01a09fee-045b-770b-b745-a62792bb${end}`) as [string, string, string, string];
 const me = { athanor: { administrator: false, athanor: ME.replace("usr_", "ath_"), bytes: 0, person: ME, state: "live" } };
@@ -85,6 +85,30 @@ test("names that cannot be read leave the ones there were, and are read again", 
   down = false;
   await later();
   assert.equal(here.name(ANA), "@ana");
+});
+
+test("whoever waits for a reading that somebody coming or going overtook is answered by the newer one, whichever ends first", async () => {
+  for (const order of [[0, 1], [1, 0]]) {
+    const { kernel, people: here } = await people({ "shared_thread.everyone": everyone([mira]) });
+    const reads: ((read: unknown) => void)[] = [];
+    kernel.answers["shared_thread.everyone"] = () => new Promise((resolve) => void reads.push(resolve));
+    const others = here.others();
+    void here.refresh(true);
+    for (const nth of order) {
+      reads[nth]?.(everyone(nth === 0 ? [mira] : [mira, { person: ANA, name: "ana" }]));
+      await settle();
+    }
+    assert.deepEqual((await others)(), [[ANA, "@ana"]]);
+
+    // Where the newer one is not read, they are told so.
+    const unread = assert.rejects(here.others(), /Busy\./);
+    void here.refresh(true);
+    for (const nth of order) {
+      reads[nth + 2]?.(nth === 0 ? everyone([mira]) : refusal("busy", "Busy.", "unavailable"));
+      await settle();
+    }
+    await unread;
+  }
 });
 
 test("what a page says of someone follows the home: a name that comes late, one that is taken back, and whoever is gone, each said anew once", async () => {

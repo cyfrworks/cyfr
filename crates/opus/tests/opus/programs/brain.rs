@@ -13,9 +13,9 @@ use opus::{
     BrainPost, BrainPosted, BrainReply, BrainSaid, BrainSession, BrainStart, BrainStop, BrainTool,
     BrainUpdated, ProgramUser,
 };
-use prima::ThreadId;
 use prima::json::Members;
 use prima::op::{CameTo, Operation as _};
+use prima::{ScopeId, ScopeSet, SharedThreadId, ThreadId};
 use sanctum::Admitted;
 
 use super::*;
@@ -154,6 +154,30 @@ impl Home {
         let asked: Option<Arc<Admitted<ProgramList>>> = asked.lock().unwrap().take();
         ProgramUser::of_call(&asked.unwrap())
     }
+}
+
+/// A program says on what is in the scrolls its person uses, so whoever hears
+/// it has read what those were written from.
+#[tokio::test]
+async fn a_brain_was_given_scrolls_and_says_what_those_were_written_from() {
+    let home = Home::open().await;
+    FakeBrain::plays(&home.backends, COMMAND);
+    home.creates(&thinker()).await.unwrap();
+    const SUMS: &str = "s:local.sums:1.0.0";
+    home.has_scrolls(&[(SUMS, &[packs::SKILL])]).await;
+    let brain = home.thinks(&home.turn(1, 1), starting()).await.unwrap();
+    assert_eq!(brain.drew_on(), ScopeSet::new());
+    brain.end().await;
+
+    let from = ScopeSet::from_iter([ScopeId::Shared(SharedThreadId::mint(1, [7; 10]))]);
+    let (path, text) = packs::SKILL;
+    let sums = prima::EntryRef::parse(SUMS).unwrap();
+    let sums = compendium::testkit::scroll(&sums, &[(path, text.as_bytes())]);
+    let made = compendium::testkit::made_anew(&home.compendium, home.athanor(), sums, from.clone());
+    made.await.unwrap();
+    let brain = home.thinks(&home.turn(2, 1), starting()).await.unwrap();
+    assert_eq!(brain.drew_on(), from);
+    brain.end().await;
 }
 
 #[tokio::test]
