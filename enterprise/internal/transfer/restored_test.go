@@ -616,7 +616,9 @@ func TestLines4To7AHomeThatNothingSaysWhoseItIs(t *testing.T) {
 				if is := a.is(host); is.Home != home {
 					t.Errorf("it answers %+v", is)
 				}
-				b.comes(id, store.TransferAbandoned)
+				if !strings.HasPrefix(name, "4") { // It was asked alone then, and had nothing to end.
+					b.comes(id, store.TransferAbandoned)
+				}
 				b.gone(home)
 				return
 			}
