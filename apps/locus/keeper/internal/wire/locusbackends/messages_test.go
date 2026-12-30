@@ -63,9 +63,9 @@ type codecVectors struct {
 	RefusedHosts struct {
 		Comment string `json:"comment"`
 		Valid   []struct {
-			Type  string   `json:"type"`
-			Body  string   `json:"body"`
-			Hosts []string `json:"hosts"`
+			Type  string                 `json:"type"`
+			Body  string                 `json:"body"`
+			Hosts []protocol.RefusedHost `json:"hosts"`
 		} `json:"valid"`
 		Invalid []struct {
 			Name  string `json:"name"`

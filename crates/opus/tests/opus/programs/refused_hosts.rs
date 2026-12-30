@@ -60,7 +60,7 @@ async fn a_person_sees_the_hosts_their_program_was_refused() {
     assert!(said["at"].as_u64().unwrap() > 0);
 
     // What it asked for at its end is said of a session that is over.
-    home.types("shell", session, "exit").await.unwrap();
+    home.types("shell", session, "exit").await.unwrap_err();
     assert!(shows(&mut shown).await.starts_with("ended: "));
     let last = ["last.example.com", "other.example.com", REFUSED];
     assert_eq!(home.refused_hosts().await, last);

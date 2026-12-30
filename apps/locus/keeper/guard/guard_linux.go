@@ -40,7 +40,7 @@ import (
 // snapshot a later change took.
 type place struct {
 	// dir is the guard's own folder, proc the kernel's /proc and resolv the
-	// resolv.conf Docker wrote.
+	// resolv.conf Docker wrote for its container and the service's.
 	dir    string
 	proc   string
 	resolv string

@@ -30,8 +30,8 @@ type places struct {
 // held is one connection's place.
 type held struct {
 	home, person string
-	// passed is when the connection last passed anything, in nanoseconds of
-	// the clock's.
+	// passed is when a byte last went through the connection, either way and
+	// its handshake among them, or when it came: in nanoseconds since began.
 	passed atomic.Int64
 	// end resets the connection, whose place is another's by then.
 	end func()
@@ -39,8 +39,11 @@ type held struct {
 
 func newPlaces(most int) *places { return &places{most: most, held: map[*held]bool{}} }
 
-// moves is the word that the connection passed something.
-func (h *held) moves() { h.passed.Store(time.Now().UnixNano()) }
+// began is what passed is counted from, which the clock being set moves not.
+var began = time.Now()
+
+// moves is the word that something went through the connection.
+func (h *held) moves() { h.passed.Store(int64(time.Since(began))) }
 
 // whoseOf is the home and the person that whose names, `<home>/<person>` as the
 // keeper calls an athanor. In a person's VM, whose keeper knows no home, it is

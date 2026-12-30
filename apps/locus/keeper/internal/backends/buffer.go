@@ -5,7 +5,6 @@ package backends
 
 import (
 	"slices"
-	"strings"
 	"sync"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -44,9 +43,9 @@ type output struct {
 	lines   *lb.Lines
 	masker  *lb.Masker
 
-	// refusedHosts are the hosts its process asked for and was not let
+	// refusedHosts are the hosts its process asked for by name and did not
 	// reach, as the keeper said them.
-	refusedHosts []string
+	refusedHosts []protocol.RefusedHost
 
 	ended    bool
 	exitCode *int
@@ -119,14 +118,11 @@ func (b *buffers) stderr(o *output, data []byte) {
 	b.changedLocked(o)
 }
 
-// refused is a host the process asked for and was not let reach. One that
-// spells a masked value is not kept: a name is lowercase, so the value is
-// looked for in that too.
-func (b *buffers) refused(o *output, host string) {
-	for _, value := range lb.Masked(o.secrets) {
-		if strings.Contains(host, strings.ToLower(value)) {
-			return
-		}
+// refused is a host the process asked for by name and did not reach. One that
+// spells a value it was shown is not kept.
+func (b *buffers) refused(o *output, host protocol.RefusedHost) {
+	if lb.Spells(host.Host, o.secrets) {
+		return
 	}
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -253,7 +249,7 @@ type reading struct {
 	entries  []lb.Entry
 	cost     uint64
 	dropped  uint64
-	refused  []string
+	refused  []protocol.RefusedHost
 	running  bool
 	exitCode *int
 	endedBy  string

@@ -10,7 +10,7 @@ use prima::locus::envelope::AUTH_HEADER;
 use prima::locus::recipient::Disclosed;
 use prima::mac::{Envelope, WINDOW_MS, key_from_hex};
 use prima::testkit::{self, hex, integer, text, vectors};
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 use super::answer::{
     Answer, Closed, DiskAnswer, EndedBy, Greeting, HomeAnswer, KeptHomes, Opened, PacksHeld,
@@ -524,8 +524,11 @@ fn an_answer_says_the_hosts_its_process_was_refused() {
         }
     };
     for case in testkit::cases(&section["valid"]) {
-        let hosts: Vec<String> = serde_json::from_value(case["hosts"].clone()).unwrap();
-        assert_eq!(read(case).unwrap(), hosts);
+        let hosts = read(case).unwrap();
+        let hosts = hosts
+            .iter()
+            .map(|it| json!({ "host": it.host, "reason": it.reason.name() }));
+        assert_eq!(hosts.collect::<Json>(), case["hosts"]);
         let written = match text(&case["type"]) {
             "recv" => answers::<Reading<String>>(&case["body"]).body(),
             _ => answers::<Reading<Vec<u8>>>(&case["body"]).body(),

@@ -64,9 +64,12 @@ type hosting struct {
 	guarded *places
 	// whose is who the next splice to it is of.
 	whose string
-	made  atomic.Int32
-	mu    sync.Mutex
-	came  bytes.Buffer
+	// silent has it send nothing once its client has ended.
+	silent bool
+	ended  atomic.Int32
+	made   atomic.Int32
+	mu     sync.Mutex
+	came   bytes.Buffer
 }
 
 func hostNames(t *testing.T, change func(*tls.Config)) *hosting {
@@ -95,6 +98,11 @@ func hostNames(t *testing.T, change func(*tls.Config)) *hosting {
 				defer c.Close()
 				conn := tls.Server(&keeping{Conn: c, s: s}, s.config)
 				_, _ = io.Copy(conn, conn)
+				if s.silent {
+					s.ended.Add(1)
+					<-t.Context().Done()
+					return
+				}
 				_, _ = conn.Write([]byte("goodbye"))
 				_ = conn.CloseWrite()
 			}()
@@ -130,10 +138,10 @@ var firstAddress, secondAddress = netip.MustParseAddr("203.0.113.50"), netip.Mus
 // and which, once dialling is set, closes it and never reaches a server.
 type splicing struct {
 	*splice
-	// unnamed are the names it refused as none of its hosts.
-	unnamed  chan string
-	to       atomic.Pointer[netip.AddrPort]
-	dialling atomic.Pointer[chan struct{}]
+	// unreached are the names it refused as none of its hosts.
+	unreached chan string
+	to        atomic.Pointer[netip.AddrPort]
+	dialling  atomic.Pointer[chan struct{}]
 }
 
 func named(hosts map[string]netip.Addr) hostSet {
@@ -155,10 +163,10 @@ func spliceFrom(t *testing.T, s *hosting, inner netip.Addr, hosts hostSet) *spli
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := &splicing{unnamed: make(chan string, 64)}
+	out := &splicing{unreached: make(chan string, 64)}
 	at := netip.AddrPortFrom(firstAddress, tlsPort)
 	out.to.Store(&at)
-	out.splice = startSplice(l.(*net.TCPListener), inner, hosts, s.guarded, s.whose, func(name string) { out.unnamed <- name },
+	out.splice = startSplice(l.(*net.TCPListener), inner, hosts, s.guarded, s.whose, func(name, _ string) { out.unreached <- name },
 		func(*net.TCPConn) (netip.AddrPort, error) { return *out.to.Load(), nil },
 		func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) {
 			if dialling := out.dialling.Load(); dialling != nil {
@@ -254,7 +262,7 @@ func TestAConnectionIsPassedByTheNameItAsksFor(t *testing.T) {
 		}
 	}
 	for range 2 {
-		if name := <-s.unnamed; name == "" || name == "allowed.test" {
+		if name := <-s.unreached; name == "" || name == "allowed.test" {
 			t.Errorf("the name refused is told as %q", name)
 		}
 	}
@@ -631,6 +639,57 @@ func TestAFullGuardServesWhoeverHoldsLess(t *testing.T) {
 	}
 	mustEcho(t, open[0], "still at work")
 	mustEcho(t, open[2], "and this one")
+}
+
+// What a connection passed is what went through it. One that its client only
+// ended says nothing by that and is still the idlest, and one that a server
+// alone sends on, or that is as far as its handshake, is at work.
+func TestTheIdlestIsWhatNothingWentThroughLongest(t *testing.T) {
+	server := hostNames(t, nil)
+	server.guarded, server.silent = newPlaces(3), true
+	server.whose = "a/one"
+	hosts := named(map[string]netip.Addr{"allowed.test": firstAddress})
+	one := spliceTo(t, server, hosts)
+	server.whose = "b/one"
+	other := spliceTo(t, server, hosts)
+	var open []*tls.Conn
+	for range 3 {
+		c, err := one.ask(t, server, "allowed.test", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		open = append(open, c)
+	}
+	for _, c := range open {
+		mustEcho(t, c, "in turn")
+	}
+	// The first is the idlest, and ends its side with nothing more to say.
+	if err := open[0].NetConn().(*net.TCPConn).CloseWrite(); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(10 * time.Second); server.ended.Load() == 0; time.Sleep(time.Millisecond) { // sleep-ok: a bounded poll for the end to come through
+		if time.Now().After(deadline) {
+			t.Fatal("its end did not come to the server")
+		}
+	}
+	if _, err := other.ask(t, server, "allowed.test", nil); err != nil {
+		t.Fatalf("another home's connection: %v", err)
+	}
+	mustEcho(t, open[1], "still at work")
+	mustEcho(t, open[2], "still at work")
+	_ = open[0].SetReadDeadline(time.Now().Add(10 * time.Second))
+	if _, err := open[0].NetConn().Read(make([]byte, 1)); !errors.Is(err, unix.ECONNRESET) {
+		t.Errorf("the one that only ended its side goes on: %v", err)
+	}
+	// What goes out counts either way, the handshake's bytes among it.
+	moves, near, far := 0, moved{io.Discard, nil}, []int{0, 1, 5}
+	near.moves = func() { moves++ }
+	for _, n := range far {
+		_, _ = near.Write(make([]byte, n))
+	}
+	if moves != 2 {
+		t.Errorf("%d writes of %v bytes count", moves, far)
+	}
 }
 
 // A connection either side breaks off is broken off on the other.

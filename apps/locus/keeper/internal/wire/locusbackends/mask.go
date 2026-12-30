@@ -5,10 +5,13 @@ package locusbackends
 
 import (
 	"bytes"
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Masked are the values masking replaces, of an owner's credential values
@@ -31,6 +34,39 @@ func Masked(secrets []string) []string {
 	}
 	sort.SliceStable(values, func(i, j int) bool { return len(values[i]) > len(values[j]) })
 	return values
+}
+
+// minEncodedChars is how long a value is that is looked for encoded too
+// (Prima's MIN_ENCODED_CHARS).
+const minEncodedChars = 4
+
+// Spells is whether name, a hostname, holds any of secrets, each value or its
+// last word after a space, whatever case either is in: as it is or, where it has
+// minEncodedChars characters or more, in base64 of either alphabet with its
+// padding or without, or in hexadecimal (Prima's Forms::is_in_name; what a
+// hostname cannot spell, a value's JSON and percent encodings, is not looked
+// for). A name cannot be masked: one that holds a value is told nobody.
+func Spells(name string, secrets []string) bool {
+	name = strings.ToLower(name)
+	for _, secret := range secrets {
+		words := strings.Split(secret, " ")
+		for _, value := range []string{secret, words[len(words)-1]} {
+			if value == "" {
+				continue
+			}
+			forms := []string{value}
+			if utf8.RuneCountInString(value) >= minEncodedChars {
+				b := []byte(value)
+				forms = append(forms, base64.RawStdEncoding.EncodeToString(b), base64.RawURLEncoding.EncodeToString(b), hex.EncodeToString(b))
+			}
+			for _, form := range forms {
+				if strings.Contains(name, strings.ToLower(form)) {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // Mask is text with every masked value replaced with [REDACTED], value by

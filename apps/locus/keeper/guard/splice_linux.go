@@ -18,6 +18,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // A route of reach `hosts` is held to its hosts by name, since one address
@@ -119,9 +121,9 @@ type splice struct {
 	closed bool
 	// halfClosed is halfClosedBound, which tests shorten.
 	halfClosed time.Duration
-	// unnamed takes each name a connection asks for and no host of the
+	// unreached takes each name a connection asks for and no host of the
 	// route's has.
-	unnamed func(name string)
+	unreached func(name, reason string)
 	// passed and refused count its connections, which the route's
 	// withdrawal logs: how many, never where to.
 	passed, refused atomic.Uint64
@@ -142,7 +144,7 @@ type spliced struct {
 
 // spliceRoute listens for r's connections on its guard's end, on a port the
 // kernel picks, which r's rules then name.
-func spliceRoute(r *route, hosts hostSet, guarded *places, unnamed func(name string)) (*splice, error) {
+func spliceRoute(r *route, hosts hostSet, guarded *places, unreached func(name, reason string)) (*splice, error) {
 	config := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
 		return onDescriptor(raw, func(fd int) error {
 			if err := unix.BindToDevice(fd, outerName(r.slot)); err != nil {
@@ -155,14 +157,14 @@ func spliceRoute(r *route, hosts hostSet, guarded *places, unnamed func(name str
 	if err != nil {
 		return nil, err
 	}
-	return startSplice(l.(*net.TCPListener), r.inner, hosts, guarded, r.whose, unnamed, dialledAddress, dialServer), nil
+	return startSplice(l.(*net.TCPListener), r.inner, hosts, guarded, r.whose, unreached, dialledAddress, dialServer), nil
 }
 
 // startSplice passes the connections l takes until stopped; l is the
 // splice's to close.
-func startSplice(l *net.TCPListener, inner netip.Addr, hosts hostSet, guarded *places, whose string, unnamed func(name string),
+func startSplice(l *net.TCPListener, inner netip.Addr, hosts hostSet, guarded *places, whose string, unreached func(name, reason string),
 	dialled func(*net.TCPConn) (netip.AddrPort, error), dial func(context.Context, netip.AddrPort) (*net.TCPConn, error)) *splice {
-	s := &splice{listener: l, inner: inner, hosts: hosts, guarded: guarded, whose: whose, unnamed: unnamed, dialled: dialled, dial: dial, open: map[*spliced]bool{}, halfClosed: halfClosedBound}
+	s := &splice{listener: l, inner: inner, hosts: hosts, guarded: guarded, whose: whose, unreached: unreached, dialled: dialled, dial: dial, open: map[*spliced]bool{}, halfClosed: halfClosedBound}
 	s.ctx, s.quit = context.WithCancel(context.Background())
 	s.wg.Add(1)
 	go s.accept()
@@ -353,7 +355,7 @@ func (s *splice) serve(ctx context.Context, c *spliced) {
 	if err != nil || !s.holds(c, hello.name, to.Addr()) {
 		s.refused.Add(1)
 		if err == nil && !s.names(hello.name) {
-			s.unnamed(hello.name)
+			s.unreached(hello.name, protocol.ReasonNotNamed)
 		}
 		_, _ = client.Write(unrecognizedName)
 		_ = client.Close()
@@ -437,7 +439,7 @@ func (s *splice) joined(c *spliced, server *net.TCPConn) bool {
 // then the one it serves: it must be the first's. Nothing the client sends
 // after its first is passed before the server's answer says which it is.
 //
-// moves is told whatever passes.
+// moves is told of whatever goes out to either.
 //
 // Once one side has ended, the other has halfClosed for all it still sends,
 // whether it says nothing or is not read.
@@ -445,14 +447,15 @@ func relay(client, server *net.TCPConn, hello clientHello, halfClosed time.Durat
 	deadline := time.Now().Add(answerTimeout)
 	_ = client.SetDeadline(deadline)
 	_ = server.SetDeadline(deadline)
-	if _, err := server.Write(hello.records); err != nil {
+	toServer, toClient := moved{server, moves}, moved{client, moves}
+	if _, err := toServer.Write(hello.records); err != nil {
 		return err
 	}
 	answer, again, err := readServerHello(server)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	if _, werr := client.Write(answer); werr != nil || err != nil {
+	if _, werr := toClient.Write(answer); werr != nil || err != nil {
 		return werr
 	}
 	_ = client.SetWriteDeadline(time.Time{})
@@ -475,7 +478,7 @@ func relay(client, server *net.TCPConn, hello clientHello, halfClosed time.Durat
 	go func() {
 		sides <- func() error {
 			if again {
-				second, err := passToSecondHello(server, client)
+				second, err := passToSecondHello(toServer, client)
 				if errors.Is(err, io.EOF) {
 					return server.CloseWrite()
 				}
@@ -485,7 +488,7 @@ func relay(client, server *net.TCPConn, hello clientHello, halfClosed time.Durat
 				if second.name != hello.name {
 					return errors.New("a second ClientHello for another name")
 				}
-				if _, err := server.Write(second.records); err != nil {
+				if _, err := toServer.Write(second.records); err != nil {
 					return err
 				}
 			}
@@ -510,15 +513,18 @@ func relay(client, server *net.TCPConn, hello clientHello, halfClosed time.Durat
 	return <-sides
 }
 
-// moving reads a connection and tells moves of each read.
-type moving struct {
-	from  io.Reader
+// moved is a connection written to, which tells moves of each write that some
+// bytes of went out.
+type moved struct {
+	to    io.Writer
 	moves func()
 }
 
-func (m moving) Read(b []byte) (int, error) {
-	n, err := m.from.Read(b)
-	m.moves()
+func (m moved) Write(b []byte) (int, error) {
+	n, err := m.to.Write(b)
+	if n > 0 {
+		m.moves()
+	}
 	return n, err
 }
 
@@ -526,7 +532,7 @@ func (m moving) Read(b []byte) (int, error) {
 // copies through a buffer of its own: a TCP connection's own copy goes
 // through a kernel pipe that may hold 1 MiB of what is not read.
 func pass(to, from *net.TCPConn, moves func()) error {
-	if _, err := io.CopyBuffer(struct{ io.Writer }{to}, moving{from, moves}, make([]byte, copyBuffer)); err != nil {
+	if _, err := io.CopyBuffer(moved{to, moves}, struct{ io.Reader }{from}, make([]byte, copyBuffer)); err != nil {
 		return err
 	}
 	return to.CloseWrite()

@@ -243,7 +243,7 @@ pub mod program {
             None
         }
     }
-    /// The hosts a program of yours asked for and was not let reach.
+    /// The hosts a program of yours asked for by name and did not reach.
     pub struct ProgramRefusals;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -295,7 +295,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("program", "Program")],
-            summary: "The hosts a program of yours asked for and was not let reach.",
+            summary: "The hosts a program of yours asked for by name and did not reach.",
             args_schema: None,
             title: "What this program was refused",
             sentence: None,
@@ -870,6 +870,8 @@ pub mod program {
     pub enum RefusalReason {
         #[serde(rename = "not_named")]
         NotNamed,
+        #[serde(rename = "no_ipv4")]
+        NoIpv4,
     }
     ::prima::name_only!(RefusalReason);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -1130,7 +1132,7 @@ pub mod program {
             &self,
             call: ::sanctum::Admitted<ProgramList>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramListAnswer, ::prima::Refusal>>;
-        /// The hosts a program of yours asked for and was not let reach.
+        /// The hosts a program of yours asked for by name and did not reach.
         fn refusals(
             &self,
             call: ::sanctum::Admitted<ProgramRefusals>,

@@ -98,6 +98,8 @@ type routeGuard interface {
 	// Live reports whether r's connection is the live one at this instant,
 	// with no end waiting unread on it.
 	Live(r guard.Route) bool
+	// Heard returns once what the guard has said until now was handed on.
+	Heard()
 	// Machines is why the guard of the last hello routes no person's VM,
 	// "" where it routes them or before any hello (guard.Client.Machines).
 	// It takes the client's lock, so it is read outside the keeper's.
@@ -267,34 +269,36 @@ func (s *server) retryClears() {
 	}
 }
 
-// hostRefused is the guard client's word that the space of spawnID asked for
-// host and was refused it. A route of no spawn's, a role's or a VM's, is not
-// held to hosts of its own.
-func (s *server) hostRefused(spawnID, host string) {
+// hostRefused is the guard client's word that the space of spawnID asked for a
+// host by name and does not reach it. A route of no spawn's, a role's or a VM's,
+// is not held to hosts of its own.
+func (s *server) hostRefused(spawnID string, refused protocol.RefusedHost) {
 	s.mu.Lock()
 	sp := s.routing[spawnID]
 	s.mu.Unlock()
 	if sp != nil {
-		s.refusedHost(sp, host)
+		s.refusedHost(sp, refused)
 	}
 }
 
-// refusedHost records host as refused to sp, by the guard or by its guest's
-// keeper, which is trusted for no more than the guard says: a hostname, each
-// once, guard.MaxUnnamed at most.
-func (s *server) refusedHost(sp *spawn, host string) {
+// refusedHost records what the guard said that sp does not reach, or its
+// guest's keeper, which is trusted for no more than the guard says: each host
+// once, guard.MaxUnreached at most.
+func (s *server) refusedHost(sp *spawn, refused protocol.RefusedHost) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !protocol.ValidHost(host) || len(sp.refusedHosts) == guard.MaxUnnamed || slices.Contains(sp.refusedHosts, host) {
+	same := func(told protocol.RefusedHost) bool { return told.Host == refused.Host }
+	if !refused.Valid() || len(sp.refusedHosts) == guard.MaxUnreached || slices.ContainsFunc(sp.refusedHosts, same) {
 		return
 	}
-	sp.refusedHosts = append(sp.refusedHosts, host)
+	sp.refusedHosts = append(sp.refusedHosts, refused)
 	s.tellRefusedLocked(sp)
 }
 
-// tellRefused has sp's role told of every host refused to it from here on, and
-// of those met before its spawned was sent, which names it.
-func (s *server) tellRefused(sp *spawn) {
+// announce sends the spawned of sp, which names it to its role, and then each
+// host it was refused by then. From here on each is told as it is met.
+func (s *server) announce(sp *spawn, spawned protocol.Spawned) {
+	s.send(sp.client, spawned)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sp.hostsTold = true
@@ -305,8 +309,8 @@ func (s *server) tellRefusedLocked(sp *spawn) {
 	if !sp.hostsTold {
 		return
 	}
-	for _, host := range sp.refusedHosts[sp.toldHosts:] {
-		sp.client.queue(protocol.NewHostRefused(sp.id, host))
+	for _, refused := range sp.refusedHosts[sp.toldHosts:] {
+		sp.client.queue(protocol.NewHostRefused(sp.id, refused))
 	}
 	sp.toldHosts = len(sp.refusedHosts)
 }

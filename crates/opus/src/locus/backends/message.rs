@@ -512,15 +512,14 @@ fn env_names(items: &[Value]) -> Read<Vec<String>> {
 
 /// 1 to `MAX_HOSTS` exact hosts, none twice.
 fn hosts(value: &Value) -> Option<Vec<String>> {
-    exact_hosts(value.as_list()?).filter(|hosts| hosts.len() <= MAX_HOSTS)
+    let items = value.as_list()?;
+    let hosts: Vec<String> = items.iter().map(exact_host).collect::<Option<_>>()?;
+    let apart: BTreeSet<&String> = hosts.iter().collect();
+    ((1..=MAX_HOSTS).contains(&hosts.len()) && apart.len() == hosts.len()).then_some(hosts)
 }
 
-/// The exact hosts that `items` are, one or more and none twice.
-pub(super) fn exact_hosts(items: &[Value]) -> Option<Vec<String>> {
-    let host = |item: &Value| text(item).filter(|host| is_host(host));
-    let hosts: Vec<String> = items.iter().map(host).collect::<Option<_>>()?;
-    let apart: BTreeSet<&String> = hosts.iter().collect();
-    (!hosts.is_empty() && apart.len() == hosts.len()).then_some(hosts)
+pub(super) fn exact_host(value: &Value) -> Option<String> {
+    text(value).filter(|host| is_host(host))
 }
 
 /// Members to write, each under its name.

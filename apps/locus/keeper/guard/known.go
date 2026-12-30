@@ -6,19 +6,24 @@ package guard
 import (
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // known is what a route's names are answered from: every name, by the
 // island's resolver, or its hosts alone, by the guard itself, each with the
-// IPv4 addresses it was admitted with. A query for one of those goes no
+// addresses it was admitted with. A space reaches no IPv6 address, and is told
+// of a host's all the same: one that has no other is a host it may name, and
+// cannot reach. A query for one of those goes no
 // further than the guard: a name may hold whatever its asker puts in it, and
 // whoever runs its domain reads that.
 type known struct {
 	every bool
-	hosts map[string][][4]byte
+	hosts map[string][]netip.Addr
 }
 
 const (
@@ -35,61 +40,67 @@ const (
 	plainAnswerBytes = 512
 )
 
-// knownOf is what r's reach knows: a space reaches no IPv6 address, so its
-// hosts have none.
+// knownOf is what r's reach knows.
 func knownOf(r *route) known {
 	if r.reach == ReachIsland || r.reach == ReachRole {
 		return known{every: true}
 	}
-	hosts := map[string][][4]byte{}
+	hosts := map[string][]netip.Addr{}
 	for _, h := range r.hosts {
 		hosts[h.Name] = nil
 		for _, a := range h.Addresses {
-			if addr, err := netip.ParseAddr(a); err == nil && addr.Is4() {
-				hosts[h.Name] = append(hosts[h.Name], addr.As4())
+			if addr, err := netip.ParseAddr(a); err == nil {
+				hosts[h.Name] = append(hosts[h.Name], addr)
 			}
 		}
 	}
 	return known{hosts: hosts}
 }
 
-// answer is the answer to query, and the name it refuses, "" for none: a
-// host's addresses, nothing where it is asked for anything else, and NXDOMAIN
-// for every other name, which a program reads at once as a name there is
-// not (a refusal has some ask again until they give up). Over UDP it is no
-// longer than the query takes, and says that it was cut short; over a stream
-// it is whole. What is no query has no answer, nil.
-func (k known) answer(query []byte, stream bool) (answer []byte, unnamed string) {
+// refusal is a name a query asked for that its asker does not reach, and why;
+// the zero one is none.
+type refusal struct{ name, reason string }
+
+// answer is the answer to query, and the name it refuses: a host's addresses,
+// nothing where it is asked for anything else, and NXDOMAIN for every other
+// name, which a program reads at once as a name there is not (a refusal has
+// some ask again until they give up). Over UDP it is no longer than the query
+// takes, and says that it was cut short; over a stream it is whole. What is no
+// query has no answer, nil.
+func (k known) answer(query []byte, stream bool) (answer []byte, refused refusal) {
 	var p dnsmessage.Parser
 	asked, err := p.Start(query)
 	if err != nil || asked.Response {
-		return nil, ""
+		return nil, refusal{}
 	}
 	header := dnsmessage.Header{ID: asked.ID, Response: true, OpCode: asked.OpCode,
 		RecursionDesired: asked.RecursionDesired, RecursionAvailable: true}
 	if asked.OpCode != 0 {
 		header.RCode = dnsmessage.RCodeNotImplemented
-		return packed(header, nil, nil, false), ""
+		return packed(header, nil, nil, false), refusal{}
 	}
 	q, room, extended, err := questionOf(&p)
 	if err != nil {
 		header.RCode = dnsmessage.RCodeFormatError
-		return packed(header, nil, nil, false), ""
+		return packed(header, nil, nil, false), refusal{}
 	}
 	name := strings.ToLower(strings.TrimSuffix(q.Name.String(), "."))
 	addresses, held := k.hosts[name]
 	if !held {
-		header.RCode, unnamed = dnsmessage.RCodeNameError, name
+		header.RCode, refused = dnsmessage.RCodeNameError, refusal{name, protocol.ReasonNotNamed}
 	}
-	if q.Type != dnsmessage.TypeA || q.Class != dnsmessage.ClassINET {
-		addresses = nil
+	addresses = slices.DeleteFunc(slices.Clone(addresses), func(a netip.Addr) bool {
+		return q.Class != dnsmessage.ClassINET || q.Type != typeOf(a)
+	})
+	if held && q.Type == dnsmessage.TypeA && len(addresses) == 0 {
+		refused = refusal{name, protocol.ReasonNoIPv4}
 	}
 	answer = packed(header, &q, addresses, extended)
 	if !stream && len(answer) > room {
 		header.Truncated = true
 		answer = packed(header, &q, nil, extended)
 	}
-	return answer, unnamed
+	return answer, refused
 }
 
 // questionOf is the one question p is at, how long an answer over UDP may be
@@ -123,9 +134,17 @@ func questionOf(p *dnsmessage.Parser) (q dnsmessage.Question, room int, extended
 	}
 }
 
+// typeOf is the type of the record that has a.
+func typeOf(a netip.Addr) dnsmessage.Type {
+	if a.Is4() {
+		return dnsmessage.TypeA
+	}
+	return dnsmessage.TypeAAAA
+}
+
 // packed is the message of header, the question it answers and its addresses,
 // or nil for one that cannot be written.
-func packed(header dnsmessage.Header, q *dnsmessage.Question, addresses [][4]byte, extended bool) []byte {
+func packed(header dnsmessage.Header, q *dnsmessage.Question, addresses []netip.Addr, extended bool) []byte {
 	b := dnsmessage.NewBuilder(nil, header)
 	b.EnableCompression()
 	if q != nil {
@@ -133,7 +152,14 @@ func packed(header dnsmessage.Header, q *dnsmessage.Question, addresses [][4]byt
 			return nil
 		}
 		for _, a := range addresses {
-			if b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: answerSeconds}, dnsmessage.AResource{A: a}) != nil {
+			h := dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: answerSeconds}
+			var err error
+			if a.Is4() {
+				err = b.AResource(h, dnsmessage.AResource{A: a.As4()})
+			} else {
+				err = b.AAAAResource(h, dnsmessage.AAAAResource{AAAA: a.As16()})
+			}
+			if err != nil {
 				return nil
 			}
 		}

@@ -121,7 +121,7 @@ func TestAnAnswerSaysTheHostsItsProcessWasRefused(t *testing.T) {
 		t.Fatal("no answers")
 	}
 	for _, c := range v.RefusedHosts.Valid {
-		var hosts []string
+		var hosts []protocol.RefusedHost
 		if c.Type == "recv" {
 			hosts = typedAnswer[RecvAnswer](t, c.Body).RefusedHosts
 			writesAs(t, c.Body, WriteRecv)
@@ -130,12 +130,13 @@ func TestAnAnswerSaysTheHostsItsProcessWasRefused(t *testing.T) {
 			writesAs(t, c.Body, WriteOutput)
 		}
 		if !slices.Equal(hosts, c.Hosts) {
-			t.Errorf("%s says %q, not %q", c.Body, hosts, c.Hosts)
+			t.Errorf("%s says %v, not %v", c.Body, hosts, c.Hosts)
 		}
 	}
 	for _, c := range v.RefusedHosts.Invalid {
-		if c.Name == "none" || c.Name == "null" {
-			continue // the writer leaves an empty one out
+		switch c.Name {
+		case "none", "null", "text", "more": // which the writer cannot write
+			continue
 		}
 		_, err := WriteRecv(RecvAnswer{Running: true, RefusedHosts: typedAnswer[RecvAnswer](t, c.Body).RefusedHosts})
 		if read := new(ReadError); !errors.As(err, &read) || read.Kind != c.Error {

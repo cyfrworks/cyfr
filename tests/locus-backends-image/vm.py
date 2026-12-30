@@ -808,6 +808,8 @@ def boot_identity(image):
 
 NPM, ONE_ONE = "registry.npmjs.org", "one.one.one.one"
 NPM_ROW, ONE_ROW = "mcp_vm-npm", "mcp_vm-one"
+# A public host that has an IPv6 address alone, which no session reaches.
+SIX_ONLY = "ipv6.google.com"
 
 
 def routes_and_names(image):
@@ -818,7 +820,7 @@ def routes_and_names(image):
     person, other = owner_of("vm-routes"), owner_of("vm-neighbour")
     try:
         up_wall(stack)
-        c = synced(stack, [(person, [vm_probe("npm", hosts=[NPM]), vm_probe("one", hosts=[ONE_ONE])]),
+        c = synced(stack, [(person, [vm_probe("npm", hosts=[NPM, SIX_ONLY]), vm_probe("one", hosts=[ONE_ONE])]),
                            (other, [vm_probe()])])
         # Each session's own host and address, and a name of neither's that its own address serves too.
         sessions = [("npm", NPM_ROW, NPM, NPM, "www.cloudflare.com"), ("one", ONE_ROW, ONE_ONE, "1.1.1.1", "cloudflare-dns.com")]
@@ -836,6 +838,9 @@ def routes_and_names(image):
         npm_addrs = npm["stdout"].split()
         expect(npm["status"] == 0 and npm_addrs and "1.1.1.1" not in npm_addrs,
                f"{NPM} resolves in the VM to addresses of its own", npm)
+        six = sh(c, person, f"getent ahostsv4 {SIX_ONLY}; echo $?; getent -A ahostsv6 {SIX_ONLY} | grep -c :", "k", NPM_ROW, "npm")
+        expect(six["stdout"].split()[0] == "2" and int(six["stdout"].split()[1]) > 0,
+               f"and {SIX_ONLY}, which has an IPv6 address alone, keeps the session from nothing", six)
         # The VM's route is the host's one that names either host's address, whichever slot it took.
         def person_route():
             routes = guard_routes(stack)

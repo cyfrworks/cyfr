@@ -23,6 +23,7 @@ use super::resume::Resumes;
 use super::server::{Slot, Talks};
 use crate::Opus;
 use crate::core::session::Over;
+use crate::locus::backends::answer::RefusedHost;
 use crate::locus::backends::message::{Process, Size};
 use crate::ops::program::{Key, Way};
 
@@ -322,10 +323,10 @@ impl std::ops::Deref for Holds {
     }
 }
 
-/// A host a program asked for by name and was not let reach.
+/// A host a program asked for by name and did not reach.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct RefusedHost {
-    pub(super) host: String,
+pub(super) struct Unreached {
+    pub(super) of: RefusedHost,
     /// When the home first heard of it, in Unix milliseconds by the store's
     /// clock.
     pub(super) at: u64,
@@ -334,7 +335,7 @@ pub(super) struct RefusedHost {
 /// What a program at one version was refused, the last first.
 struct RefusedAt {
     epoch: u64,
-    hosts: Vec<RefusedHost>,
+    hosts: Vec<Unreached>,
 }
 
 /// The most hosts a program is said to have been refused.
@@ -549,7 +550,7 @@ impl Held {
     }
 
     /// The process of `live` was refused `hosts` so far, as was heard at `now`.
-    pub(super) fn refuses(&self, live: &Live, hosts: Vec<String>, now: u64) {
+    pub(super) fn refuses(&self, live: &Live, hosts: Vec<RefusedHost>, now: u64) {
         let mut known = self.known();
         let heard = live.refused.fetch_max(hosts.len(), Ordering::Relaxed);
         if hosts.len() <= heard {
@@ -568,9 +569,9 @@ impl Held {
             at.epoch = live.epoch;
             at.hosts.clear();
         }
-        for host in hosts.into_iter().skip(heard) {
-            if at.hosts.iter().all(|it| it.host != host) {
-                at.hosts.insert(0, RefusedHost { host, at: now });
+        for of in hosts.into_iter().skip(heard) {
+            if at.hosts.iter().all(|it| it.of.host != of.host) {
+                at.hosts.insert(0, Unreached { of, at: now });
             }
         }
         at.hosts.truncate(MAX_REFUSED);
@@ -578,7 +579,7 @@ impl Held {
 
     /// The hosts the program `server` was refused at its version `epoch`, the
     /// last first.
-    pub(super) fn refused(&self, server: &str, epoch: u64) -> Vec<RefusedHost> {
+    pub(super) fn refused(&self, server: &str, epoch: u64) -> Vec<Unreached> {
         let known = self.known();
         let at = known.refused.get(server).filter(|at| at.epoch == epoch);
         at.map(|at| at.hosts.clone()).unwrap_or_default()
@@ -693,6 +694,7 @@ pub(super) mod tests {
     use prima::PersonId;
 
     use super::*;
+    use crate::locus::backends::answer::HostReason;
 
     pub(in crate::programs) fn person(n: u8) -> PersonId {
         PersonId::mint(1, [n; 10])
@@ -731,8 +733,11 @@ pub(super) mod tests {
     #[test]
     fn a_refused_host_is_heard_of_once() {
         let held = Held::default();
-        let said = |live: &Live, n: usize| -> Vec<String> {
-            let named = |at| format!("h{at}.{}.example", live.id);
+        let said = |live: &Live, n: usize| -> Vec<RefusedHost> {
+            let named = |at| RefusedHost {
+                host: format!("h{at}.{}.example", live.id),
+                reason: HostReason::NotNamed,
+            };
             (0..n).map(named).collect()
         };
         let one = live(1, person(1), Way::Mcp, false);
@@ -746,9 +751,9 @@ pub(super) mod tests {
         }
         let kept = held.refused(&one.server, 1);
         assert_eq!(kept.len(), MAX_REFUSED);
-        assert_eq!((&kept[0].host, kept[0].at), (&said(&other, 10)[9], 3));
-        assert_eq!(kept[9].host, said(&other, 1)[0]);
-        assert_eq!(kept[10].host, said(&one, 10)[9]);
+        assert_eq!((&kept[0].of, kept[0].at), (&said(&other, 10)[9], 3));
+        assert_eq!(kept[9].of, said(&other, 1)[0]);
+        assert_eq!(kept[10].of, said(&one, 10)[9]);
     }
 
     /// The writer may be done with a session before or after whoever asked

@@ -16,7 +16,7 @@ use prima::locus::recipient::Vouched;
 
 use super::message::{
     CONTROL, Fields, Owner, OwnerEpoch, SESSION, STATUS_ANSWER, Unread, Why, digest, document,
-    drawn, each, exact_hosts, home_id, named, positive, program_name, session_name, signed, text,
+    drawn, each, exact_host, home_id, named, positive, program_name, session_name, signed, text,
 };
 use super::{
     Code, MAX_CHUNK_BYTES, MAX_CONTROL_BYTES, MAX_LINE_BYTES, MAX_PROGRAMS, MAX_REFUSED_HOSTS,
@@ -561,6 +561,23 @@ pub struct Ended {
     pub ended_by: Option<EndedBy>,
 }
 
+named! {
+    /// Why a process did not reach a host it asked for by name.
+    HostReason {
+        /// It is none of those its program names.
+        NotNamed = "not_named",
+        /// It is one of them, and has no IPv4 address.
+        NoIpv4 = "no_ipv4",
+    }
+}
+
+/// A host a process asked for by name and did not reach.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RefusedHost {
+    pub host: String,
+    pub reason: HostReason,
+}
+
 /// One line or chunk, by its number among all of its process's.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Entry<T> {
@@ -583,8 +600,8 @@ pub struct Reading<T> {
     /// How many between where its reader was and the first of these are
     /// gone.
     pub dropped: u64,
-    /// The hosts its process asked for by name so far and was not let reach.
-    pub refused_hosts: Vec<String>,
+    /// The hosts its process asked for by name so far and did not reach.
+    pub refused_hosts: Vec<RefusedHost>,
     /// How its process ended, where it did.
     pub ended: Option<Ended>,
 }
@@ -634,17 +651,33 @@ impl<T> Reading<T> {
     }
 }
 
-/// The hosts an answer says a process was refused, none where it says none.
-fn refused_hosts(fields: Fields<'_>) -> Read<Vec<String>> {
+/// The hosts an answer says a process did not reach, none where it says none.
+fn refused_hosts(fields: Fields<'_>) -> Read<Vec<RefusedHost>> {
     const NAME: &str = "refused_hosts";
-    let hosts = fields.may(NAME, Value::as_list)?.unwrap_or_default();
-    if hosts.len() > MAX_REFUSED_HOSTS {
-        return Err(Unread::new(Why::TooMany, NAME));
-    }
-    if hosts.is_empty() && !fields.has(NAME) {
+    if !fields.has(NAME) {
         return Ok(Vec::new());
     }
-    exact_hosts(hosts).ok_or(Unread::new(Why::InvalidField, NAME))
+    let items = fields.list(NAME)?;
+    if items.len() > MAX_REFUSED_HOSTS {
+        return Err(Unread::new(Why::TooMany, NAME));
+    }
+    let unread = Unread::new(Why::InvalidField, NAME);
+    let mut hosts: Vec<RefusedHost> = Vec::with_capacity(items.len());
+    for item in items {
+        let item = Fields::of(item, NAME)?.exactly(&["host", "reason"], &[]);
+        let item = item.map_err(|_| unread)?;
+        let host = item.field("host", exact_host).map_err(|_| unread)?;
+        let reason = item.field("reason", HostReason::read);
+        let reason = reason.map_err(|_| unread)?;
+        if hosts.iter().any(|it| it.host == host) {
+            return Err(unread);
+        }
+        hosts.push(RefusedHost { host, reason });
+    }
+    if hosts.is_empty() {
+        return Err(unread);
+    }
+    Ok(hosts)
 }
 
 impl Answer for Reading<String> {
