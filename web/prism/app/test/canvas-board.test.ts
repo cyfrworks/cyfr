@@ -597,6 +597,15 @@ test("hiding the app and losing the context each wait their own time, in whichev
   first.time.pass(RESTORE_MS);
   assert.deepEqual([first.made.viewports.stopped, first.root.tagged("button").some((button) => button.textContent === "Draw 3D again")], [true, true]);
 
+  // On a desk hiding lets go of nothing, and showing the app again used to end the wait for the context all the same.
+  const desk = await canvas(yard(), { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  desk.made.viewports.contextLost();
+  desk.made.viewports.hidden();
+  desk.made.viewports.shownAgain();
+  desk.time.pass(RESTORE_MS);
+  assert.equal(desk.made.viewports.stopped, true);
+
   // Hidden, then lost: in a hand what is on the graphics card is still let go of after its half minute, and the context is still waited for no longer than its own time.
   const second = await canvas(yard(), { posture: "hand", assets: [model()], files: { [BLOB]: plate() } });
   await settle(8);

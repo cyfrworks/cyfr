@@ -126,7 +126,7 @@ export class Stage {
       placed.set(
         region.scene,
         built.labels.map(({ at }) => {
-          const seen = at.clone().project(this.#camera);
+          const seen = at().clone().project(this.#camera);
           return seen.z < -1 || seen.z > 1 ? undefined : { x: ((seen.x + 1) / 2) * rect.w, y: ((1 - seen.y) / 2) * rect.h };
         }),
       );

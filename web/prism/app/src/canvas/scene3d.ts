@@ -82,7 +82,8 @@ export interface Bookmark {
 
 export interface Label {
   node: NodeId;
-  at: Vector3;
+  /** Where it stands now: a note held to a part of a model stands where the part is, as it moves. */
+  at(): Vector3;
   says: string;
 }
 
@@ -328,13 +329,27 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   }
   scene.updateMatrixWorld(true);
 
-  /** Where a hold is in the scene: its point in its node's own space, or the middle of the part of the model it names, or the node's middle. */
-  const held = (hold: Hold | undefined): Vector3 | undefined => {
+  /**
+   * Where a hold is in the scene: its point in its node's own space, or the
+   * middle of the part of the model it names, or the node's middle. A part
+   * is its own shapes, and none of the parts under it. It may move, so its
+   * middle is worked out anew each time it is asked for.
+   */
+  const held = (hold: Hold | undefined): (() => Vector3) | undefined => {
     const object = hold ? objects.get(hold.node) : undefined;
     if (!hold || !object || object === scene) return undefined;
-    if (hold.point) return object.localToWorld(metres(hold.point));
-    const part = hold.node_index === undefined ? undefined : parts.get(hold.node)?.[hold.node_index];
-    return new Box3().setFromObject(part ?? object).getCenter(new Vector3());
+    const part = hold.point || hold.node_index === undefined ? undefined : parts.get(hold.node)?.[hold.node_index];
+    if (part) {
+      const shapes = part.children.filter((shape) => shape.userData.part);
+      return () => {
+        part.updateWorldMatrix(true, true);
+        const around = new Box3();
+        for (const shape of shapes) around.expandByObject(shape);
+        return around.getCenter(new Vector3());
+      };
+    }
+    const at = hold.point ? object.localToWorld(metres(hold.point)) : new Box3().setFromObject(object).getCenter(new Vector3());
+    return () => at;
   };
   const labels: Label[] = [];
   const stroke = new LineBasicMaterial({ color: new Color(colour("accent", "accent")) });
@@ -344,7 +359,7 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
     const measure = propsOf(view, "measure");
     const annotation = propsOf(view, "annotation");
     if (measure) {
-      const [from, to] = [held(measure.from), held(measure.to)];
+      const [from, to] = [held(measure.from)?.(), held(measure.to)?.()];
       if (!from || !to) continue;
       // Along one axis of the scene, it runs as far as its other end reaches along that axis.
       const along = measure.along ?? "straight";
@@ -355,7 +370,8 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
       drawn.add(new Line(line, stroke));
       const unit = said.unit ?? "m";
       const length = (view.length ?? Math.round(from.distanceTo(end) * METRE)) / UNITS[unit];
-      labels.push({ node: view.node, at: from.clone().lerp(end, 0.5), says: `${Number(length.toFixed(3))} ${unit === "inch" ? "in" : unit}` });
+      const middle = from.clone().lerp(end, 0.5);
+      labels.push({ node: view.node, at: () => middle, says: `${Number(length.toFixed(3))} ${unit === "inch" ? "in" : unit}` });
     } else if (annotation) {
       const at = held(annotation.about);
       if (at) labels.push({ node: view.node, at, says: `${annotation.resolved ? "✓ " : ""}${annotation.text ?? ""}` });

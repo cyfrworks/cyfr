@@ -117,7 +117,7 @@ test("a scene is built from what the document says: copies, places to look from,
   assert.deepEqual([0, 1, 2].map((nth) => pick([nth, 0.5, 5])?.node), ["post", "post", "post"]);
   assert.equal(pick([0, 5, 5]), undefined);
   assert.deepEqual(built.bookmarks.map(({ node, name, field, eye }) => [node, name, field, eye.toArray()]), [["front", "Front", 40, [0, 1, 4]]]);
-  assert.deepEqual(built.labels.map(({ node, says, at }) => [node, says, at.toArray()]), [["span", "2 m", [1, 0, 0]]]);
+  assert.deepEqual(built.labels.map(({ node, says, at }) => [node, says, at().toArray()]), [["span", "2 m", [1, 0, 0]]]);
 });
 
 test("a choice made by keyboard or from the outline names the part and the face, and never a place that was hit", () => {
@@ -258,5 +258,28 @@ test("a note held to a part of a model stands at that part, and one held to the 
   });
   const note = (id: string, about: object) => within(id, { annotation: { text: id, about: { node: "bracket", ...about } } });
   const { built } = await scene([within("bracket", { model: { asset: "bracket_r4" } }), note("on the plate", { node_index: 0 }), note("on the arm", { node_index: 1 }), note("on it all", {}), note("at a point", { node_index: 1, point: { x: 1_000_000, y: 0, z: 0 } })], file);
-  assert.deepEqual(built.labels.map(({ says, at }) => [says, at.toArray()]), [["on the plate", [0.5, 0.5, 0]], ["on the arm", [4.5, 0.5, 0]], ["on it all", [2.5, 0.5, 0]], ["at a point", [1, 0, 0]]]);
+  assert.deepEqual(built.labels.map(({ says, at }) => [says, at().toArray()]), [["on the plate", [0.5, 0.5, 0]], ["on the arm", [4.5, 0.5, 0]], ["on it all", [2.5, 0.5, 0]], ["at a point", [1, 0, 0]]]);
+});
+
+test("a note on a part stands on that part's own shapes, not on the parts under it, and goes with the part as it moves", async () => {
+  // The arm hangs under the plate, four metres along: each is a part of its own.
+  const nested = plate((file) => {
+    file.mesh(SQUARE.positions, SQUARE.indices, { name: "arm", node: { translation: [4, 0, 0] } });
+    file.json.nodes[0].children = [1];
+  });
+  const note = (id: string, about: object) => within(id, { annotation: { text: id, about: { node: "bracket", ...about } } });
+  const still = await scene([within("bracket", { model: { asset: "bracket_r4" } }), note("on the plate", { node_index: 0 }), note("on the arm", { node_index: 1 }), note("on it all", {})], nested);
+  assert.deepEqual(still.built.labels.map(({ says, at }) => [says, at().toArray()]), [["on the plate", [0.5, 0.5, 0]], ["on the arm", [4.5, 0.5, 0]], ["on it all", [2.5, 0.5, 0]]]);
+
+  // The plate hangs from an arm that a movement carries four metres in a second: half a second in, the note is where the plate is.
+  const moving = plate((file) => {
+    file.json.nodes.push({ name: "arm", children: [0] });
+    file.json.scenes[0].nodes = [1];
+    file.json.animations = [{ name: "Wave", channels: [{ sampler: 0, target: { node: 1, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array([0, 0, 0, 4, 0, 0]), "VEC3") }] }];
+  });
+  const played = await scene([within("bracket", { model: { asset: "bracket_r4", plays: "Wave" } }), note("on the plate", { node_index: 0 })], moving);
+  const [label] = played.built.labels;
+  assert.deepEqual(label?.at().toArray(), [0.5, 0.5, 0]);
+  played.built.mixers[0]?.update(0.5);
+  assert.deepEqual(label?.at().toArray(), [2.5, 0.5, 0]);
 });
