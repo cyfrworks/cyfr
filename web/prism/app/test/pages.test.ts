@@ -579,9 +579,37 @@ test("the defaults that may be changed are named, and none are offered where the
   });
   const said = form(await shown(entry(on, "r:local.http")), "Change its defaults").classed("quiet")[0]?.textContent ?? "";
   assert.ok(said.startsWith('What it has: days (3), base_url ("https://a.example"), prompt ("xxx'), said);
-  assert.ok(said.includes("x…). Write only what you change, each by its name."), said);
-  assert.ok(said.length < 260, said);
+  assert.ok(said.endsWith("x…). Write each you want otherwise, by its name, and keep every change that is to stay: one you take out has the value it ships with again."), said);
+  assert.ok(said.length < 340, said);
   for (defaults of [{}, undefined]) assert.equal(form(await shown(entry(on, "r:local.http")), "Change its defaults"), undefined);
+});
+
+test("the defaults a form offers are those of the version it writes to, whichever version the page is of", async () => {
+  const of: Record<string, Json | undefined> = { "1.0.0": undefined, "2.0.0": { weeks: 3 } };
+  let isRead = true;
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry: asked }: Json) => {
+      const { entry: held } = reads("entry.inspect", {}) as Json;
+      const version = asked.split(":")[2] ?? "2.0.0";
+      if (version === "2.0.0" && !isRead) return refusal("store_unavailable", "Not just now.", "unavailable");
+      const defaults = of[version];
+      return { entry: { ...held, entry: "t:local.mine", active: "2.0.0", described: { ...held.described, version, manifest: { title: "Mine", ...(defaults ? { defaults } : {}) } } } };
+    },
+    "entry.activate": ({ entry }: Json) => ({ activated: { entry } }),
+  });
+  const page = async () => form(await shown(entry(on, "t:local.mine:1.0.0")), "Change its defaults");
+  assert.match((await page()).textContent, /What it has: weeks \(3\)\./);
+  await fill(await shown(entry(on, "t:local.mine:1.0.0")), "Change its defaults", { "Changed defaults": '{"weeks": 4}' });
+  await settle();
+  assert.deepEqual(kernel.asked("entry.activate"), [{ entry: "t:local.mine:2.0.0", changes: { weeks: 4 } }]);
+  // The other way round: one that this page's version alone has is offered to no other.
+  [of["1.0.0"], of["2.0.0"]] = [of["2.0.0"], undefined];
+  assert.equal(await page(), undefined);
+  of["2.0.0"] = { weeks: 3 };
+  isRead = false;
+  const made = await shown(entry(on, "t:local.mine:1.0.0"));
+  assert.equal(form(made, "Change its defaults"), undefined);
+  assert.match(made.textContent, /Not just now\.|could not be read/);
 });
 
 test("removing an entry names what is paused with it", async () => {
@@ -606,8 +634,8 @@ test("removing an entry names what is paused with it", async () => {
     return { said: removes.classed("quiet").map((line) => line.textContent), kernel };
   };
   const { said, kernel } = await removal("r:local.http");
-  assert.match(said[0] ?? "", /every approval you gave for it. What starts it by itself is paused/);
-  assert.equal(said[1], "Paused with it: the schedule “Morning”, the feed “Rain”, the webhook “Pushed”.");
+  assert.match(said[0] ?? "", /every stored version of this entry, its source, its builds and every approval you gave for it\. What starts it by itself is paused/);
+  assert.equal(said[1], "What starts it now: the schedule “Morning”, the feed “Rain”, the webhook “Pushed”.");
   assert.deepEqual(kernel.asked("schedule.list"), [{}, { after: std(1) }]);
 
   assert.equal((await removal("r:local.other")).said[1], "Nothing starts it by itself now.");
@@ -939,7 +967,7 @@ test("an entry that was begun and not built is listed as that, and its page says
   const made = await shown(entry(on, named));
   assert.equal(made.tagged("h2")[0]?.textContent, "Not built yet");
   assert.ok(form(made, "Build this") && !form(made, "Make your own"));
-  assert.match(made.textContent, /Removes its source\./);
+  assert.match(made.textContent, /Removes its source, its builds and every approval you gave for it\./);
 });
 
 test("an entry of one's own that has no source is given one, and none that came from elsewhere is", async () => {

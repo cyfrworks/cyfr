@@ -17,8 +17,9 @@ const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
 const SWITCHED_OFF = "It is not used until you choose a version again, and what starts it by itself is paused. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
-/** What goes with an entry that is removed. */
-const REMOVED = "Removes every stored version of this entry, its source and every approval you gave for it. What starts it by itself is paused.";
+/** What goes with an entry that is removed, and with one of which no version was ever stored. */
+const REMOVED = "Removes every stored version of this entry, its source, its builds and every approval you gave for it. What starts it by itself is paused.";
+const REMOVED_UNBUILT = "Removes its source, its builds and every approval you gave for it.";
 /** Said where a version is another than the one whose files were being read. */
 const REMADE = "This version was removed and made again meanwhile. This is what it holds now.";
 /** What a copy of an entry is, by the kind of entry. */
@@ -33,7 +34,7 @@ function changeable(defaults: Record<string, unknown>): string {
     return text.length > 60 ? `${text.slice(0, 60)}…` : text;
   };
   const each = Object.entries(defaults).map(([name, value]) => `${name} (${short(value)})`);
-  return `What it has: ${each.join(", ")}. Write only what you change, each by its name. The rest stays as it ships.`;
+  return `What it has: ${each.join(", ")}. Write each you want otherwise, by its name, and keep every change that is to stay: one you take out has the value it ships with again.`;
 }
 
 export function entries(ground: Ground): View {
@@ -129,10 +130,20 @@ export function entry(ground: Ground, named: string): View {
   page.add(about);
 
   let shown = false;
+  /** The defaults of the version in use, which may be another than the one this page describes. A scroll has none. */
+  const defaults = async ({ entry, active, described }: Inspected): Promise<Record<string, unknown>> => {
+    if (active === undefined || isScroll(entry)) return {};
+    let used = described;
+    if (used?.version !== active) {
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry: at(entry, active) }), "Which defaults it has could not be read. Open the page again to change them.");
+      used = answer && "entry" in answer ? answer.entry.described : undefined;
+    }
+    return (used?.manifest as { defaults?: Record<string, unknown> } | undefined)?.defaults ?? {};
+  };
   const read = async () => {
     const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "This entry could not be read.");
     if (answer && "entry" in answer) {
-      about.replaceChildren(...drawn(answer.entry));
+      about.replaceChildren(...drawn(answer.entry, await defaults(answer.entry)));
       shown = true;
     } else if (!shown) {
       about.replaceChildren(button("Try again", read));
@@ -141,7 +152,7 @@ export function entry(ground: Ground, named: string): View {
   const written = source(ground, page, named, () => read());
   const input = (fields: object) => fields as Record<string, unknown>;
 
-  function drawn(inspected: Inspected): HTMLElement[] {
+  function drawn(inspected: Inspected, defaults: Record<string, unknown>): HTMLElement[] {
     const { entry, active, offered, follows, origin, described, versions, changes } = inspected;
     const using = active ? at(entry, active) : undefined;
     const stored = versions.map(({ version, digest, origin, stored_at }) => row(
@@ -173,7 +184,6 @@ export function entry(ground: Ground, named: string): View {
     }
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) parts.push(part("Changed defaults", facts(changes)));
-    const { defaults = {} } = (described?.manifest ?? {}) as { defaults?: Record<string, unknown> };
     if (using && Object.keys(defaults).length > 0) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", changeable(defaults)));
     if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF));
     if (using && !isTincture(entry) && !isScroll(entry)) {
@@ -188,16 +198,16 @@ export function entry(ground: Ground, named: string): View {
     const copied = using ?? (versions[0] && at(entry, versions[0].version));
     if (copied) parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: copied, into }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, isTincture(entry) || isScroll(entry) ? COPIED : COPIED_REAGENT));
     parts.push(...written.draw(inspected));
-    parts.push(part("Remove entry", el("p", { class: "quiet" }, isUnbuilt ? "Removes its source." : REMOVED), !isUnbuilt && !isScroll(entry) && started(entry), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
+    parts.push(part("Remove entry", el("p", { class: "quiet" }, isUnbuilt ? REMOVED_UNBUILT : REMOVED), !isUnbuilt && !isScroll(entry) && started(entry), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
     return parts;
   }
 
   /** Names what is paused as `entry` is removed, once that is read. */
   function started(entry: string): HTMLElement {
-    const said = el("p", { class: "quiet", role: "status" });
+    const said = el("p", { class: "quiet", role: "status" }, "Reading what starts it…");
     const says = (sentence: string) => void (said.textContent = sentence);
     starting(kernel, entry).then(
-      (names) => says(names.length === 0 ? "Nothing starts it by itself now." : `Paused with it: ${names.join(", ")}.`),
+      (names) => says(names.length === 0 ? "Nothing starts it by itself now." : `What starts it now: ${names.join(", ")}.`),
       () => says("What starts it could not be read. Automation lists it."),
     );
     return said;
