@@ -520,7 +520,7 @@ func TestLine3AHomeThatWasOfferedToANodeThatIsTrustedNoMore(t *testing.T) {
 			a.unbars()
 			a.again()
 			free()
-			a.says(id, "trusted no more", "transfer abandon "+id, "node trust")
+			a.says(id, "is not trusted here", "transfer abandon "+id, "node trust")
 			if len(lettersIn(bucket)) == 0 || bucket.Get("group/transfers/"+id+"/"+handedOff) != nil {
 				t.Errorf("the other is told: %v", lettersIn(bucket))
 			}
@@ -559,7 +559,7 @@ func TestLines4To7AHomeThatNothingSaysWhoseItIs(t *testing.T) {
 			if err != nil || len(rows) != 1 {
 				t.Fatalf("%+v, %v", rows, err)
 			}
-			if _, err := b.Abandon(t.Context(), rows[0].ID); err != nil {
+			if _, err := b.Abandon(t.Context(), rows[0].ID, true); err != nil {
 				t.Fatal(err)
 			}
 			a.comes(rows[0].ID, store.TransferAbandoned)
@@ -618,7 +618,7 @@ func TestLines4To7AHomeThatNothingSaysWhoseItIs(t *testing.T) {
 			// It says so again after a restart.
 			a.again()
 			a.says(id, one.says, "transfer abandon "+id)
-			told, err := a.Abandon(t.Context(), id)
+			told, err := a.Abandon(t.Context(), id, true)
 			if err != nil || one.stays == (told == NotOurs) {
 				t.Errorf("it is told %q, %v", told, err)
 			}
@@ -728,7 +728,7 @@ func TestLine8AHomeWhoseKeyIsLostIsGivenBack(t *testing.T) {
 	back()
 	bucket.Breaks(nil)
 	b.says(id, "made after the backup", "transfer abandon "+id)
-	if told, err := b.Abandon(t.Context(), id); err != nil || told != NotHere {
+	if told, err := b.Abandon(t.Context(), id, true); err != nil || told != NotHere {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	b.gone(home)
@@ -823,7 +823,7 @@ func TestLine9AHomeThatWasToComeIsGivenUp(t *testing.T) {
 					if is := b.state(home); is != store.Moving {
 						t.Errorf("it is %q before anybody says so", is)
 					}
-					if told, err := b.Abandon(t.Context(), id); err != nil || told != NotHere {
+					if told, err := b.Abandon(t.Context(), id, true); err != nil || told != NotHere {
 						t.Errorf("it is told %q, %v", told, err)
 					}
 				}
@@ -869,7 +869,7 @@ func TestAHomeDoesNotComeByEitherOperatorsWord(t *testing.T) {
 				defer b.Transfers.mu.Unlock()
 				return b.under[id] != nil
 			}, b)
-			told, err := b.Abandon(t.Context(), id)
+			told, err := b.Abandon(t.Context(), id, true)
 			if point.there {
 				if !errors.Is(err, replica.ErrHere) {
 					t.Errorf("it is told %q, %v", told, err)
@@ -951,7 +951,7 @@ func TestAHomeIsHadBackFromANodeThatHasNothingOfIt(t *testing.T) {
 			} else {
 				a.says(id, "does not have the home", "transfer abandon "+id)
 				a.refuses("before its operator says so")
-				if told, err := a.Abandon(t.Context(), id); err != nil || told != Stays {
+				if told, err := a.Abandon(t.Context(), id, false); err != nil || told != Stays {
 					t.Fatalf("it is told %q, %v", told, err)
 				}
 			}
@@ -987,7 +987,7 @@ func TestAHomeThatWasRemovedThereIsBarredHere(t *testing.T) {
 	back()
 	bucket.Breaks(nil)
 	a.says(id, "does not have the home", "transfer abandon "+id)
-	if told, err := a.Abandon(t.Context(), id); err != nil || told != NotOurs {
+	if told, err := a.Abandon(t.Context(), id, true); err != nil || told != NotOurs {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	if is := a.state(home); is != store.Barred {
@@ -1161,7 +1161,7 @@ func TestLine5AHomeThatCameSinceAndIsOfferedOn(t *testing.T) {
 	restores(t, bucket, claim)
 	back()
 	b.says(id, "offers the home to the node", "transfer abandon "+id)
-	if told, err := b.Abandon(t.Context(), id); err != nil || told != IsBarred {
+	if told, err := b.Abandon(t.Context(), id, true); err != nil || told != IsBarred {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	if is := b.state(home); is != store.Barred || b.transfer(id).State != store.TransferAbandoned {
@@ -1230,7 +1230,7 @@ func TestLine16AHomeThatIsInTheStorageSinceTheBackup(t *testing.T) {
 			}
 			next := a.asked(home)
 			a.says(next.ID, "says that it does not have the home", "transfer abandon "+next.ID)
-			if told, err := a.Abandon(t.Context(), next.ID); err != nil || told != Stays {
+			if told, err := a.Abandon(t.Context(), next.ID, false); err != nil || told != Stays {
 				t.Errorf("it is told %q, %v", told, err)
 			}
 			if is := a.is(name); is.Teller.Keyring != was.Teller.Keyring {
@@ -1254,7 +1254,7 @@ func TestWhatWasRefusedBeforeIsNoAnswer(t *testing.T) {
 	a.comes(id, store.TransferDraining)
 	b.comes(id, store.TransferPreparing)
 	back := a.backup()
-	if told, err := b.Abandon(t.Context(), id); err != nil || told != NotHere {
+	if told, err := b.Abandon(t.Context(), id, true); err != nil || told != NotHere {
 		t.Fatalf("it is told %q, %v", told, err)
 	}
 	no := bucket.Get("group/transfers/" + id + "/" + refused)
@@ -1322,7 +1322,7 @@ func TestARestoreThatWasDeclaredIsNotInTheWay(t *testing.T) {
 	free()
 	before()
 	a.says(id, "says that it does not have the home", "transfer abandon "+id)
-	if told, err := a.Abandon(t.Context(), id); err != nil || told != Stays {
+	if told, err := a.Abandon(t.Context(), id, false); err != nil || told != Stays {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring || is.Generation <= was.Generation {
@@ -1341,7 +1341,7 @@ func TestAHomeThatWasDeclinedIsSignedOverToTheNext(t *testing.T) {
 	id := begins(t, a, b, home, false)
 	a.comes(id, store.TransferHandedOff)
 	eventually(t, "it is signed over", func() bool { return a.signed(home).To == b.key.ID() }, a)
-	if told, err := b.Abandon(t.Context(), id); err != nil || told != NotHere {
+	if told, err := b.Abandon(t.Context(), id, true); err != nil || told != NotHere {
 		t.Fatalf("it is told %q, %v", told, err)
 	}
 	free()

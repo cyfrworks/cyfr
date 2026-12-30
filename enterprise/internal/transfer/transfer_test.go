@@ -213,7 +213,7 @@ func TestATransferIsAbandonedUntilTheHomeWasHandedOver(t *testing.T) {
 				if restarted {
 					a.again()
 				}
-				told, err := a.Abandon(t.Context(), id)
+				told, err := a.Abandon(t.Context(), id, true)
 				if !point.there {
 					// It is this node's by its claim still, also where it was handed over.
 					if err != nil || told != Stays {

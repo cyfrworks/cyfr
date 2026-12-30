@@ -848,7 +848,8 @@ func TestAHomeIsHadBackFromAMachineThatIsGoneForGood(t *testing.T) {
 	if _, why := state(t, first, id); !strings.Contains(why, "it waits for the node "+to) || !strings.Contains(why, "gone for good") || !strings.Contains(why, "must not come back with this home") {
 		t.Errorf("it says %q", why)
 	}
-	out := does(t, first, "transfer", "abandon", id)
+	refuses(t, first, "from the node "+to+", which has it by its claim and has not said whether it is there", "transfer", "abandon", id)
+	out := does(t, first, "transfer", "abandon", id, "--yes")
 	if took := time.Since(began); took < 18*time.Second || !strings.Contains(out, "is open here again") || !strings.Contains(out, "must not come back with this home") {
 		t.Errorf("after %s it printed %q", took, out)
 	}
@@ -899,6 +900,19 @@ func TestWhatAMachineHasOfAHomeThatWentIsRemovedThereAlone(t *testing.T) {
 	eventually(t, "it says what may be so", func() bool {
 		_, why := state(t, first, id)
 		return strings.Contains(why, "may not trust this one") && strings.Contains(why, "`cyfr-hostd home remove "+home+"`")
+	})
+	does(t, second, "home", "close", home)
+	// To end the transfer would take the home, which is said once its claim has stood still.
+	refuses(t, first, "Nothing is taken: --yes says that it is meant", "transfer", "abandon", id)
+	t.Run("at a terminal", func(t *testing.T) {
+		const asks = "Type the home's hostname to take it from that node: "
+		_, said, exit := typesAt(t, first, asks, "other.example\n", "transfer", "abandon", id)
+		if exit != operator.NotDone || !strings.Contains(said, "from the node "+to) || !strings.Contains(said, "`cyfr-hostd home remove "+home+"`") || !strings.HasSuffix(said, "is not the hostname of the home "+home+", and nothing is taken\n") {
+			t.Errorf("it ended with %d: %s", exit, said)
+		}
+		if claim := claimOf(t, bucket, home); claim == nil || claim.Owner != to || claim.OfferedTo != "" {
+			t.Errorf("its claim is %+v", claim)
+		}
 	})
 	if out, said, exit := types(t, first, "home", "remove", home, "--yes"); exit != operator.Done || out != "removed "+home+" home.example\n" || !strings.Contains(said, "is on the node "+to+" by its claim: only what was here of it is deleted") {
 		t.Errorf("it printed %q, said %q, and ended with %d", out, said, exit)
