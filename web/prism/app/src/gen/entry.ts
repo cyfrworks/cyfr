@@ -32,19 +32,20 @@ export interface EntryInspectArgs {
   from?: number;
   functions?: boolean;
   log?: BuildId;
+  release?: { registry?: Address };
   webhook?: string;
 }
-export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; unused?: Array<Unused>; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { digest: Digest; document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { webhook: { digest?: Digest; fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; next?: Next; others: Array<string> } };
+export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; unused?: Array<Unused>; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { digest: Digest; document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { release: { digest: Digest; entry: Entry; registry: Address; to_sign: boolean } } | { webhook: { digest?: Digest; fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; next?: Next; others: Array<string> } };
 
 /** Make a version you built public in a registry. */
 export interface EntryPublishArgs {
-  digest?: Digest;
+  digest: Digest;
   entry: Entry;
-  public?: boolean;
-  registry?: Address;
+  registry: Address;
   signature?: string;
 }
-export type EntryPublishAnswer = { asked: { card: CardId } } | { published: { digest: Digest; entry: Entry; registry: Address } } | { unpublished: { digest: Digest; entry: Entry; notice: string; registry: Address; to_sign: boolean } };
+export type EntryPublishAnswer = { asked: { card: CardId } } | { published: { digest: Digest; entry: Entry; registry: Address; signed: boolean } };
+export type EntryPublishRefusal = "credentials_unavailable" | "local_stays_home" | "not_yours_to_publish" | "publishing_refused" | "pulls_open" | "registry_address_refused" | "registry_answer_unknown" | "registry_changed" | "registry_credential_gone" | "registry_credential_missing" | "registry_keeps_no_signatures" | "registry_missing" | "registry_not_chosen" | "registry_unavailable" | "registry_unreachable" | "release_changed" | "release_not_taken" | "release_not_there" | "release_unknown" | "signature_missing" | "signature_not_published" | "signature_refused" | "signature_unasked" | "signature_unknown" | "signature_version_refused" | "signatures_full" | "version_not_published" | "version_published";
 
 /** Get a version of a reagent, a tincture or a scroll from a registry. */
 export interface EntryPullArgs {
@@ -204,18 +205,18 @@ export const operations = {
         "from": "From",
         "functions": "Functions",
         "log": "Build",
+        "release": "Release",
         "webhook": "Webhook"
       },
       "title": "Entry"
     }
   },
   "entry.publish": {
-    "replay": "safe",
+    "replay": "keyed",
     "words": {
       "labels": {
         "digest": "Digest",
         "entry": "Entry",
-        "public": "Public",
         "registry": "Registry"
       },
       "sentence": "Anyone can get it from the registry, and what they got cannot be taken back.",

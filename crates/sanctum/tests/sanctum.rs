@@ -221,6 +221,7 @@ impl Operation for Titled {
         planes: &[Plane::External, Plane::Turn],
         labels: &[("title", "Called"), ("tags", "Tags")],
         as_written: &[],
+        whether: &[],
         ..*Posing::DECL
     };
     type Args = Title;

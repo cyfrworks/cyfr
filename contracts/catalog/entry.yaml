@@ -45,8 +45,9 @@ operations:
   # Without a version, the active one is described. With `file`, one file: of
   # the source its person writes, or, of a scroll at its version, one that
   # version holds. With `log`, what a build said; with `functions`, what a
-  # reagent does; and with `webhook`, whether a webhook may start that function
-  # of it, by the rule `webhook.create` holds it to. An answer is within one
+  # reagent does; with `webhook`, whether a webhook may start that function
+  # of it, by the rule `webhook.create` holds it to; and with `release`, what
+  # `entry.publish` would make public of that version, and where. An answer is within one
   # frame of the kernel's socket, so what may be longer comes in pieces.
   entry.inspect:
     summary: One reagent, tincture or scroll, its versions, its source and its last build.
@@ -80,6 +81,13 @@ operations:
         digest: { $ref: "#/$defs/Digest" }
         functions: { type: boolean }
         webhook: { type: string, minLength: 1, maxLength: 200 }
+        # With a version: what publishing it would make public, and where.
+        # Nothing is sent. Without a registry, where its namespace goes.
+        release:
+          type: object
+          additionalProperties: false
+          properties:
+            registry: { $ref: "#/$defs/Address" }
     answers:
       entry:
         type: object
@@ -161,6 +169,18 @@ operations:
             maxItems: 64
             items: { type: string, maxLength: 200 }
           next: { $ref: "#/$defs/Next" }
+      release:
+        type: object
+        additionalProperties: false
+        required: [entry, registry, digest, to_sign]
+        properties:
+          entry: { $ref: "#/$defs/Entry" }
+          registry: { $ref: "#/$defs/Address" }
+          # Of the image manifest it would have: what its person agrees to, and
+          # what its namespace signs.
+          digest: { $ref: "#/$defs/Digest" }
+          # Whether its namespace is held to a key, and it is signed first.
+          to_sign: { type: boolean }
       log:
         type: object
         additionalProperties: false
@@ -180,6 +200,7 @@ operations:
         after: After
         functions: Functions
         webhook: Webhook
+        release: Release
 
   # Asks a registry, with the credential its person keeps for it. Nothing is
   # stored unless everything that came is what it says it is. A turn has its
@@ -252,9 +273,13 @@ operations:
       sentence: It is stored and does not run until you choose it.
       labels: { entry: Entry, registry: Registry }
 
-  # The first asking pushes nothing: it says what would be public, where, and
-  # whether the namespace has to sign it. The same with `public` publishes it,
-  # which a turn has its person asked for each time.
+  # What would be public and where is asked of `entry.inspect` (`release`),
+  # which sends nothing. This publishes the release of that digest and no
+  # other. Its person signs for it, on a card that says the registry, the
+  # version, the digest and whether it goes signed; a turn has its person
+  # asked for each time.
+  # A call that is made again under its key is answered what the first came
+  # to, and is not made twice.
   entry.publish:
     summary: Make a version you built public in a registry.
     effect: external
@@ -262,44 +287,70 @@ operations:
     turn_approval: once_only
     caller: person
     scope: athanor
+    fresh: publication
     kernel_only: false
-    replay: safe
+    replay: keyed
     reduces_authority: false
     recorded: true
     resource: { arg: entry, kind: entry }
+    refuses:
+      - credentials_unavailable
+      - local_stays_home
+      - not_yours_to_publish
+      - publishing_refused
+      - pulls_open
+      - registry_address_refused
+      - registry_answer_unknown
+      - registry_changed
+      - registry_credential_gone
+      - registry_credential_missing
+      - registry_keeps_no_signatures
+      - registry_missing
+      - registry_not_chosen
+      - registry_unavailable
+      - registry_unreachable
+      - release_changed
+      - release_not_taken
+      - release_not_there
+      - release_unknown
+      - signature_missing
+      - signature_not_published
+      - signature_refused
+      - signature_unasked
+      - signature_unknown
+      - signature_version_refused
+      - signatures_full
+      - version_not_published
+      - version_published
     args:
       type: object
       additionalProperties: false
-      required: [entry]
+      required: [entry, registry, digest]
       properties:
         # At its version.
         entry: { $ref: "#/$defs/Entry" }
         registry: { $ref: "#/$defs/Address" }
-        public: { type: boolean }
-        # With `public`: what the first asking answered, and what is to be
-        # published. A release that is another by now is not.
+        # Of the release, as `entry.inspect` answered it. A release that is
+        # another by now is not published.
         digest: { $ref: "#/$defs/Digest" }
-        # A Sigstore bundle over the digest the first asking named.
+        # A Sigstore bundle of version 0.3 over that digest, made outside the
+        # home with a key of its person's own. One goes beside the release
+        # exactly where the namespace is held to a key, which it is checked
+        # by; the card says whether one came.
         signature: { type: string, minLength: 2, maxLength: 65536 }
     answers:
-      unpublished:
-        type: object
-        additionalProperties: false
-        required: [entry, registry, digest, notice, to_sign]
-        properties:
-          entry: { $ref: "#/$defs/Entry" }
-          registry: { $ref: "#/$defs/Address" }
-          digest: { $ref: "#/$defs/Digest" }
-          notice: { type: string, minLength: 1, maxLength: 300 }
-          to_sign: { type: boolean }
       published:
         type: object
         additionalProperties: false
-        required: [entry, registry, digest]
+        required: [entry, registry, digest, signed]
         properties:
           entry: { $ref: "#/$defs/Entry" }
           registry: { $ref: "#/$defs/Address" }
           digest: { $ref: "#/$defs/Digest" }
+          # Whether this call put a signature beside it, the first time as when
+          # it is asked again. Of one that is there from a call before it says
+          # nothing.
+          signed: { type: boolean }
       # For a turn: nothing was done, and its person is asked, each time. It
       # asks for the same once more after they said yes.
       asked:
@@ -308,11 +359,12 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
-    comes_to: { unpublished: nothing, published: done, asked: asked }
+    comes_to: { published: done, asked: asked }
     words:
       title: Publish this
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
-      labels: { entry: Entry, registry: Registry, public: Public, digest: Digest }
+      labels: { entry: Entry, registry: Registry, digest: Digest }
+      whether: { signed: { of: signature, label: Signed } }
 
   # A turn's person may allow it for good of a reagent and of a tincture. Of a
   # scroll they are asked about each version, and shown what of it would run

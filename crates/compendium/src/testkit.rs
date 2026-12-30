@@ -256,6 +256,25 @@ pub async fn chooses(compendium: &Arc<Compendium>, athanor: AthanorId, registrie
     used.await.expect("the settings are written");
 }
 
+/// Has the person of `athanor` place `namespaces`, each at its registry and
+/// held to its key, beside the registries they use.
+pub async fn places(
+    compendium: &Arc<Compendium>,
+    athanor: AthanorId,
+    namespaces: Vec<crate::ops::registry::Namespace>,
+) {
+    let placed = compendium.core.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+        let (before, at) = registry::own(&rows)?;
+        let next = registry::Settings {
+            namespaces,
+            ..before
+        };
+        registry::keeps(&rows, &next, at).map(drop)
+    });
+    placed.await.expect("the settings are written");
+}
+
 /// A scroll of `files` at the version `entry` names, as a release ships one.
 pub fn scroll(entry: &EntryRef, files: &[(&str, &[u8])]) -> Shipped {
     let manifest = format!(

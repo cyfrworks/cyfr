@@ -31,7 +31,7 @@ const SIGNER_INVALID: Refusal = Refusal::new(
     Reason::new("signer_invalid"),
     "A signer is an ECDSA P-256 public key, as PEM.",
 );
-const NOT_SIGNED: Refusal = Refusal::new(
+pub(super) const NOT_SIGNED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("signature_refused"),
     "This is not signed by the key its namespace is held to.",
@@ -102,6 +102,14 @@ impl Signer {
         let named = text(subject.get("digest")?, "sha256")?;
         (named == digest.hex()).then_some(())
     }
+}
+
+/// Whether `bundle` says it is one of the version that is published beside a
+/// release: a registry is told that version of every signature.
+pub(super) fn is_published_as(bundle: &[u8], kind: &str) -> bool {
+    let read = (bundle.len() <= MAX_BUNDLE_BYTES).then(|| json::read(bundle).ok());
+    read.flatten()
+        .is_some_and(|bundle| text(&bundle, "mediaType") == Some(kind))
 }
 
 fn text<'a>(value: &'a Value, member: &str) -> Option<&'a str> {

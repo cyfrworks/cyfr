@@ -72,6 +72,7 @@
         "pairing_revocation",
         "platform_admin_marking",
         "program_definition",
+        "publication",
         "question_always_any",
         "registry_choice",
         "restore_reenable"
@@ -200,6 +201,20 @@
               "type": "object",
               "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}(\\.[a-z][a-z0-9_]{0,31})*$" },
               "additionalProperties": { "$ref": "#/$defs/Text" }
+            },
+            "whether": {
+              "description": "What a card says only by whether an argument came, yes or no: under a name that is no argument's, the argument, which may be left out and has no label, and what the card calls it.",
+              "type": "object",
+              "propertyNames": { "pattern": "^[a-z][a-z0-9_]{0,31}$" },
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["of", "label"],
+                "properties": {
+                  "of": { "$ref": "#/$defs/Word" },
+                  "label": { "$ref": "#/$defs/Text" }
+                }
+              }
             }
           }
         }

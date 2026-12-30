@@ -147,6 +147,7 @@ pub(super) async fn search(
         let place = Place {
             address,
             credential: chosen,
+            namespace: None,
             signer: None,
         };
         Ok::<_, Refusal>((place, sent))

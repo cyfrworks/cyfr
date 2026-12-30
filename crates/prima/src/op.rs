@@ -212,6 +212,8 @@ pub enum Fresh {
     PlatformAdminMarking,
     /// Adding or changing a program or an outside tool server.
     ProgramDefinition,
+    /// Making a version public in a registry, for good.
+    Publication,
     /// Letting a standing answer cover any caller.
     QuestionAlwaysAny,
     /// Choosing a registry that was not there before.
@@ -222,7 +224,7 @@ pub enum Fresh {
 
 impl Fresh {
     /// Every row, in the order of their words.
-    pub const ALL: [Self; 12] = [
+    pub const ALL: [Self; 13] = [
         Self::ChannelPairing,
         Self::CredentialEntry,
         Self::CredentialIssuance,
@@ -232,6 +234,7 @@ impl Fresh {
         Self::PairingRevocation,
         Self::PlatformAdminMarking,
         Self::ProgramDefinition,
+        Self::Publication,
         Self::QuestionAlwaysAny,
         Self::RegistryChoice,
         Self::RestoreReenable,
@@ -249,6 +252,7 @@ impl Fresh {
             Self::PairingRevocation => "pairing_revocation",
             Self::PlatformAdminMarking => "platform_admin_marking",
             Self::ProgramDefinition => "program_definition",
+            Self::Publication => "publication",
             Self::QuestionAlwaysAny => "question_always_any",
             Self::RegistryChoice => "registry_choice",
             Self::RestoreReenable => "restore_reenable",
@@ -341,6 +345,10 @@ pub struct OpDecl {
     /// writes it: a document, which is whatever its caller made of it, and a
     /// text that may be empty, where that means something.
     pub as_written: &'static [&'static str],
+    /// What a person is shown only by whether an argument came: the name it is
+    /// said under, the argument, and what it is called to them. Of one too
+    /// long to read, where that it is there is what they agree to.
+    pub whether: &'static [(&'static str, &'static str, &'static str)],
     /// What it does, in the words of its catalog file: what a turn's brain is
     /// told of it.
     pub summary: &'static str,
@@ -953,6 +961,7 @@ mod tests {
             resource: None,
             labels: &[],
             as_written: &[],
+            whether: &[],
             summary: "",
             args_schema: None,
             title: "Act",

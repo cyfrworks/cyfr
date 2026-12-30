@@ -38,7 +38,8 @@ pub fn test_calls(families: &[Family]) -> Fragments {
 /// The schema of `op`'s arguments.
 pub fn arguments(family: &Family, op: &Operation) -> Value {
     let mut schema = object(family, &op.args, false);
-    for (argument, label) in &op.words.labels {
+    let whether = op.words.whether.values().map(|(of, label)| (of, label));
+    for (argument, label) in op.words.labels.iter().chain(whether) {
         if let Some(Value::Object(said)) = schema["properties"].get_mut(argument) {
             said.insert("description".to_owned(), json!(label));
         }
