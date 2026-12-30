@@ -102,6 +102,12 @@ scripts/heavy-check.sh -- cargo test --locked -p sanctum
 
 The two stages queue their own checks, so do not put them behind it. Wait for one in the background with `scripts/await-task.sh <its output file>`.
 
+A check that need not run here can run on a machine of GitHub's, where none waits for another. `scripts/github-check.sh` runs one command on a commit of yours, as you have it, and brings back what it said and how it ended. The commit needs no pull request and gets no mark from it. The command and its output are public:
+
+```bash
+scripts/github-check.sh -- cargo test --locked -p sanctum
+```
+
 Do not run the whole suite on your machine: GitHub does. Logs and scratch files live in `/var/tmp/cyfr`, on disk.
 
 ### The checks on GitHub
@@ -117,7 +123,7 @@ Two checks are required. Both must be green on the commit that is merged:
 
 On a pull request the fortress runs `codex-ci.yml` for a change of the command line and `keeper-ci.yml` for one of Locus's keeper, and its verdict waits for them. A push to `main` starts each by itself when it changes one of the paths that workflow lists. Beside the two checks run `locus-arm64.yml` for Locus's image on arm64, `license-lint.yml`, `codeql.yml` for code scanning of the languages a change touches, `security.yml` for advisories, and `release-rehearsal.yml`, which makes a release and runs it.
 
-After a merge, `full.yml` runs all 25 suites of `suites.yml` on amd64, and the 13 that have an arm64 half on arm64 too. A red merge is taken back by a person, on a pull request like any other. A green one is what the try-out home runs next, where one is set up (`tryout.yml`). `fuzz.yml` runs once a week, and `layer-cache.yml` keeps the image builds' cache.
+After a merge, `full.yml` runs all 25 suites of `suites.yml` on amd64, and the 13 that have an arm64 half on arm64 too. A red merge is taken back by a person, on a pull request like any other. A green one is what the try-out home runs next, where one is set up (`tryout.yml`). `fuzz.yml` runs once a week, and `layer-cache.yml` keeps the image builds' cache. `one-check.yml` runs what `scripts/github-check.sh` asks for, and nothing waits for it.
 
 ## Generated files
 
