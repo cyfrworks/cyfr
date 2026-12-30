@@ -47,6 +47,7 @@ export interface Member {
   administrator: boolean;
   admitted: boolean;
   bytes: number;
+  erasable_at?: number;
   name?: string;
   person: PersonId;
   state: "live" | "archived" | "purging" | "erased";
@@ -97,7 +98,7 @@ export const operations = {
       "labels": {
         "account": "Account"
       },
-      "sentence": "They are signed out everywhere, and what they shared and scheduled stops. What they said in shared threads stays.",
+      "sentence": "They are signed out everywhere. What they share and schedule stops. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.",
       "title": "Remove from this CYFR"
     }
   },

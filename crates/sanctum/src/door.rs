@@ -20,7 +20,7 @@ use crate::events::{StandingChange, StandingChanged, standing_changed};
 use crate::gate::NOWHERE;
 use crate::people::{self, Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
-use crate::rows::{AthanorState, CardState, Door, DoorRow, PersonRow};
+use crate::rows::{AthanorRow, AthanorState, CardState, Door, DoorRow, PersonRow};
 use crate::tables::RowsMut;
 use crate::{Admitted, Core, Repeat, deck, entropy, shared_threads, standings};
 
@@ -314,6 +314,12 @@ pub(crate) fn uninvite(core: &Core, tx: &WriteTx<'_>, id: &str) -> Result<(), Re
     Ok(())
 }
 
+/// From when on `athanor`, which its person left behind, can be erased.
+pub(crate) fn erasable_at(athanor: &AthanorRow) -> Option<u64> {
+    let left = (athanor.state == AthanorState::Archived).then_some(athanor.archived_at)?;
+    left.map(|at| at.saturating_add(RETENTION_MS))
+}
+
 /// Begins erasing what the person of `named` left behind: they were
 /// removed, and their athanor has been archived for as long as the home
 /// keeps one. Every domain deletes what it keeps there, unread, and Sanctum
@@ -326,10 +332,7 @@ pub(crate) fn erase(core: &Core, tx: &WriteTx<'_>, named: &str) -> Result<String
     if !archived {
         return Err(NOT_REMOVED);
     }
-    let kept_until = athanor
-        .archived_at
-        .map(|at| at.saturating_add(RETENTION_MS));
-    if kept_until.is_none_or(|until| tx.now().0 < until) {
+    if erasable_at(&athanor).is_none_or(|from| tx.now().0 < from) {
         return Err(KEPT);
     }
     purge::begin(&rows, athanor)?;

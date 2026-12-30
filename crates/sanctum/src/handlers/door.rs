@@ -7,7 +7,7 @@ use arca::Lane;
 use prima::Refusal;
 use prima::task::BoxFuture;
 
-use crate::door::{administers, administrator, administrator_again, allow, deny};
+use crate::door::{administers, administrator, administrator_again, allow, deny, erasable_at};
 use crate::names::Name;
 use crate::ops::door::{DoorListArgsShow, Invitation, Member, MemberState, Rule, RuleRule};
 use crate::ops::{
@@ -54,6 +54,7 @@ fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
             administrator: person.administrator,
             admitted: person.admitted,
             bytes,
+            erasable_at: athanor.as_ref().and_then(erasable_at),
             name: rows.name(person.id)?.map(Name::into_text),
             person: person.id,
             state,

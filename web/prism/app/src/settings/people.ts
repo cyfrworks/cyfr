@@ -6,6 +6,7 @@
 // and one who was removed is let back in where they stand in the list.
 
 import { el } from "../dom.ts";
+import { words } from "../catalog.ts";
 import type { Member } from "../gen/door.ts";
 import { type Ground, type Page, bytes, part, pill, row, when } from "../parts.ts";
 import { called } from "../../../shared/src/names.ts";
@@ -17,10 +18,17 @@ function stands({ admitted, state }: Member): HTMLElement[] {
   return [pill("Removed", "warn"), ...(left ? [pill(left)] : [])];
 }
 
+/** What comes of removing somebody, and of letting them back in: said before it is done. */
+const REMOVES_YOU = "You are signed out everywhere. What you share and schedule stops. You leave every shared thread, and your one-to-one threads close. What you kept stays sealed until an administrator lets you back in.";
+const COMES_BACK = "They find what they kept. What others shared with them by name works again. Shared threads, shares and administration do not come back by themselves.";
+const BEGINS_ANEW = "What they kept was erased, and they begin anew. What others shared with them by name works again.";
+const KEEPS_OUT = "They cannot come in, by an invitation either.";
+
 export function people(ground: Ground, page: Page): void {
   const { kernel, people: who } = ground;
   /** Whoever comes or goes changes more than the row they stand in: all of the page is read again, and what everyone is called. */
   const again = async () => {
+    says.clear();
     await Promise.all([list.again(), others.again(), invitations.again(), who.refresh()]);
   };
   /** Whoever administers this CYFR no more reads none of it: they are shown how they stand. */
@@ -28,6 +36,29 @@ export function people(ground: Ground, page: Page): void {
     if (person !== who.me?.person) return again();
     await page.does(() => who.know());
     ground.go({ page: "settings", section: "home" });
+  };
+  let last: HTMLElement | undefined;
+  /** What each row says something by, of the account it is for. */
+  const says = new Map<string, (sentence: string) => void>();
+  /** A row, with room to say what would come of what is asked in it, and what came of that. It stays until another row says something: what stands beneath is not to move as its person turns there. */
+  const asked = (account: string, make: (asks: (sentence: string | undefined) => () => void) => HTMLElement): HTMLElement => {
+    const said = el("p", { class: "quiet row-says", role: "status" });
+    said.hidden = true;
+    const say = (sentence: string) => {
+      if (last) last.hidden = true;
+      last = said;
+      said.textContent = sentence;
+      said.hidden = false;
+    };
+    says.set(account, say);
+    const made = make((sentence = "") => () => say(sentence));
+    made.append(said);
+    return made;
+  };
+  /** Reads the page again, and says what came of it in the row it was done in: said above the list, it would push another row's button under the pointer. */
+  const done = (account: string, sentence: string) => async () => {
+    await again();
+    says.get(account)?.(sentence);
   };
   const list = page.list(
     async (after) => {
@@ -38,15 +69,17 @@ export function people(ground: Ground, page: Page): void {
       return { items: people, next: more ? people.at(-1)?.account : undefined };
     },
     (member) => {
-      const { person, account, admitted, administrator, state, bytes: kept } = member;
-      return row(
+      const { person, account, admitted, administrator, state, bytes: kept, erasable_at } = member;
+      const isErasable = erasable_at !== undefined && erasable_at <= Date.now();
+      const name = who.name(person);
+      return asked(account, (asks) => row(
         who.shows(person),
-        el("span", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept`),
+        el("span", { class: "setting-meta" }, administrator && pill("Administrator"), ...stands(member), state !== "erased" && `${bytes(kept)} kept${erasable_at === undefined || isErasable ? "" : ` · Can be erased from ${when(erasable_at)}`}`),
         admitted && (administrator ? page.act("door.demote", { account }, () => steps(person)) : page.act("door.promote", { account }, again)),
-        admitted && page.act("door.deny", { account }, again),
-        !admitted && state !== "purging" && page.act("door.allow", { account }, again, "Let back in", true),
-        state === "archived" && page.act("athanor.erase", { account }, again),
-      );
+        admitted && page.act("door.deny", { account }, done(account, `${name} was removed. What they kept stays sealed until you let them back in.`), undefined, asks(person === who.me?.person ? REMOVES_YOU : words("door.deny").sentence)),
+        !admitted && state !== "purging" && page.act("door.allow", { account }, done(account, `${name} can sign in again.`), "Let back in", asks(state === "erased" ? BEGINS_ANEW : COMES_BACK)),
+        isErasable && page.act("athanor.erase", { account }, again, undefined, asks(words("athanor.erase").sentence)),
+      ));
     },
     "No people here yet.",
   );
@@ -68,11 +101,11 @@ export function people(ground: Ground, page: Page): void {
       }
     },
     ({ account, rule }) =>
-      row(
+      asked(account, (asks) => row(
         called(account, new Map()),
         pill(rule === "allow" ? "May come in" : "Kept out", rule === "allow" ? undefined : "warn"),
-        rule === "allow" ? page.act("door.deny", { account }, again, "Keep out") : page.act("door.allow", { account }, again, "Let in", true),
-      ),
+        rule === "allow" ? page.act("door.deny", { account }, again, "Keep out", asks(KEEPS_OUT)) : page.act("door.allow", { account }, again, "Let in", asks(words("door.allow").sentence)),
+      )),
     "No other accounts.",
   );
   const outside = part("Not here yet", others.element);

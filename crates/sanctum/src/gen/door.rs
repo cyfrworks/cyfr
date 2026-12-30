@@ -210,7 +210,7 @@ pub mod door {
             args_schema: None,
             title: "Remove from this CYFR",
             sentence: Some(
-                "They are signed out everywhere, and what they shared and scheduled stops. What they said in shared threads stays.",
+                "They are signed out everywhere. What they share and schedule stops. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.",
             ),
         };
         type Args = DoorDenyArgs;
@@ -447,6 +447,12 @@ pub mod door {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub erasable_at: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub name: Option<String>,
         pub person: ::prima::PersonId,
         pub state: MemberState,
@@ -466,6 +472,14 @@ pub mod door {
                 0,
                 9007199254740991,
             )?;
+            if let Some(value) = &self.erasable_at {
+                ::prima::op::check_integer(
+                    "erasable_at",
+                    i128::from(*value),
+                    0,
+                    9007199254740991,
+                )?;
+            }
             if let Some(value) = &self.name {
                 ::prima::op::check_text("name", value, 1, 39)?;
             }

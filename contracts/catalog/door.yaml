@@ -93,7 +93,7 @@ operations:
     comes_to: { denied: done }
     words:
       title: Remove from this CYFR
-      sentence: They are signed out everywhere, and what they shared and scheduled stops. What they said in shared threads stays.
+      sentence: They are signed out everywhere. What they share and schedule stops. They leave every shared thread. Your one-to-one threads with them close, for you too. What they kept stays sealed.
       labels: { account: Account }
 
   # A rule of the door for an account: it comes in when it next signs in. One
@@ -222,6 +222,9 @@ $defs:
       # nothing of what they kept. The disk of their programs goes as soon as
       # Locus answers, which may be later.
       state: { type: string, enum: [live, archived, purging, erased] }
+      # From when on what they kept can be erased (`athanor.erase`), of
+      # someone who was removed and left something.
+      erasable_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       bytes: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Rule:
     type: object

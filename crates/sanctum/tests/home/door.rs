@@ -976,6 +976,12 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     let people = home.sanctum.people();
     let opened = people.sign_in(signed(&home, &alice()).await).await.unwrap();
     let admin = caller_of(&home, opened).await;
+    // She is told from when on it can be, and of nobody who is here.
+    let from = home.clock.now().0 + MINUTE_MS;
+    let shown = door(&home, &admin, "people").await;
+    let shown = shown.as_array().unwrap().iter();
+    let shown: Vec<_> = shown.filter_map(|it| it.get("erasable_at")).collect();
+    assert_eq!(shown, [&json!(from)]);
     let erase = |args: RawCall| erases(&home, &admin, args);
     let card = asked(erase(raw(named())).await);
     answer(home.signs(&admin, &alice(), card).await);
@@ -989,6 +995,7 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
         let shown = door(&home, &admin, "people").await;
         let mut people = shown.as_array().unwrap().iter();
         let his = people.find(|it| it["person"] == json!(person)).unwrap();
+        assert_eq!(his.get("erasable_at"), None);
         ["state", "admitted", "bytes"].map(|name| his[name].clone())
     };
     assert_eq!(shown().await[..2], [json!("purging"), json!(false)]);
