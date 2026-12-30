@@ -28,5 +28,39 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const wanted = inventory(JSON.parse(readFileSync(dir + "/canaries")));
   // A home that closed well may have removed its write-ahead log.
   files(dir + "/cell/home", wanted, { "home.db": "./home.db\0", "planted row": readFileSync(dir + "/planted") });
-  for (const file of ["boot.log", "locus.log"]) clean(readFileSync(dir + "/cell/" + file), wanted, file);
+  let firstActivation;
+  for (const pass of ["first", "second"]) {
+    for (const role of ["boot", "teller", "locus"]) {
+      const file = role + "-" + pass + ".log";
+      const data = readFileSync(dir + "/cell/" + file);
+      const lines = data.toString().split("\n");
+      const start = lines.findLastIndex((line) => role === "boot"
+        ? line.startsWith('{"t":"ready",')
+        : line === "custody " + pass + " " + role + " start");
+      const stop = lines.findLastIndex((line) => role === "boot"
+        ? line.startsWith('{"t":"exit",')
+        : line === "custody " + pass + " " + role + " stop");
+      assert.ok(start >= 0, file + " lacks its start line");
+      assert.ok(stop > start, file + " lacks its stop line");
+      if (role === "boot") {
+        let ready;
+        try {
+          ready = JSON.parse(lines[start]);
+        } catch {
+          assert.fail(file + " has a malformed ready line");
+        }
+        assert.ok(typeof ready.activation === "string" && ready.activation.length > 0,
+          file + " lacks its activation");
+        if (pass === "first") {
+          firstActivation = ready.activation;
+        } else {
+          assert.ok(ready.activation !== firstActivation, file + " repeats the first activation");
+        }
+      } else if (role === "locus") {
+        assert.ok(lines.slice(start + 1, stop).some((line) => line.startsWith("[Locus] runtime ready on ")),
+          file + " lacks its readiness line");
+      }
+      clean(data, wanted, file);
+    }
+  }
 }

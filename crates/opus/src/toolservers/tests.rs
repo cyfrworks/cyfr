@@ -35,7 +35,7 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
                 patterns: None,
                 call_key: None,
             };
-            rows::add(&rows, &definition, id)?;
+            rows::add(&rows, &definition, 1, id)?;
             let server = rows::server(&rows, "github")?.unwrap();
             let listed: Vec<_> = (0..7)
                 .map(|n| json::object([("name", format!("t{n}").as_str().into())]))

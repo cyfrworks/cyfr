@@ -33,12 +33,15 @@ pub const APART: [&str; 1] = [graph::RUNNER];
 /// generator reads them each time it reads the catalog, which it holds to
 /// them. What a change of any contract affects is this crate's to say, and its
 /// tests hold what it says to the contracts that are there.
-const READ_BY: [(&str, &[&str]); 5] = [
+const READ_BY: [(&str, &[&str]); 8] = [
     ("contracts/", &["contracts-gen", "workspace-check"]),
     ("contracts/authority.json", &["sanctum"]),
     ("contracts/generated/conformance/", &["cyfrd", "emissary"]),
     ("seed/", &["aqua", "compendium", "opus"]),
     ("tests/fixtures/canvas_assets/", &["canvas"]),
+    ("tests/teller-proof/probe.json", &["compendium"]),
+    ("tests/teller-proof/question_probe.json", &["compendium"]),
+    ("tests/wasm/", &["compendium"]),
 ];
 
 /// What every reader of a vector is tested against again, in each language,
@@ -142,20 +145,18 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             ".env.example",
             "docker-compose.yml",
             "scripts/release/scaffold.sh",
-            // The site it writes for a person's own proxy, and its logo.
+            // The site it writes for a person's own proxy.
             "README.md",
-            ".github/logo.png",
             // The document it finds a home's account service in.
             "web/prism/kernel/static/index.html",
         ],
     ),
     // The account pages: their source and its build, the vectors their tests
-    // read, and what they say of a device and of a home.
+    // read, and what they say of a home.
     (
         "account",
         true,
         &[
-            "apps/codex/internal/shell/pages.go",
             "crates/sanctum/src/people.rs",
             "scripts/account.sh",
             "web/account/",
@@ -422,6 +423,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/lib/home.mjs",
             "tests/multi-home-smoke/hosted.sh",
             "tests/registry-stand-in/",
+            "tests/release-boot/enterprise-compose.sh",
             "tests/release-boot/enterprise-image.sh",
             "tests/release-boot/enterprise.sh",
             "tests/release-boot/fixture.mjs",
@@ -562,7 +564,6 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "contracts/vectors/brain_wire.json",
-            "contracts/vectors/browser_frames.json",
             "contracts/vectors/locus_backends.json",
             "contracts/vectors/locus_pool.json",
             "contracts/vectors/locus_roles.json",
@@ -1056,6 +1057,10 @@ mod tests {
                 "consent harness hosting",
             ),
             (
+                "tests/release-boot/enterprise-compose.sh",
+                "consent harness hosting",
+            ),
+            (
                 "tests/release-boot/enterprise-image.sh",
                 "consent harness hosting",
             ),
@@ -1195,7 +1200,7 @@ mod tests {
                 "consent hosting runner seed stack",
             ),
             ("README.md", "codex"),
-            (".github/logo.png", "codex tooling"),
+            (".github/logo.png", "tooling"),
             ("FAIR_SOURCE.md", "hosting"),
             ("LICENSE", "hosting"),
             ("LICENSES/FSL-1.1-Apache-2.0.txt", "hosting"),
@@ -1262,10 +1267,6 @@ mod tests {
             ("web/account/src/pages/new.js", "account consent"),
             ("web/account/test/pages.test.mjs", "account consent"),
             ("web/accounts/src/pages/new.js", ""),
-            (
-                "apps/codex/internal/shell/pages.go",
-                "account codex compose link update",
-            ),
             ("web/account/build.mjs", "account consent"),
             ("tests/tailnet-real/run.sh", "stack"),
             ("tests/link-proof/run.sh", "link"),

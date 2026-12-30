@@ -18,19 +18,15 @@ import (
 
 // What fails around a release, not in it, never refuses the release's
 // authenticity: the trust root that cannot be fetched, a host that refuses
-// the connection, answers 503 or does not answer in time, and an
-// installer's download cut off each answer an error that does not wrap
-// ErrUnverified, which the app's update service answers as a release it
-// cannot reach (its caller then takes the sudo road). A release fetched
+// the connection, answers 503 or does not answer in time, and a download cut
+// off each answer an error that does not wrap ErrUnverified, which cyfr
+// update says as a release it could not download. A release fetched
 // whole whose digest is not the signed one is ErrUnverified.
 func TestTheSurroundingsOfAReleaseAreNotItsRefusal(t *testing.T) {
 	const version = "0.9.0"
-	asset := PackageName(version, "linux", "amd64")
+	asset := ArchiveName(version, "linux", "amd64")
 	fetch := func(ctx context.Context) error {
-		sum, err := PackageChecksum(ctx, version, "linux", "amd64")
-		if err == nil {
-			_, err = FetchPackage(ctx, version, "linux", "amd64", sum)
-		}
+		_, err := FetchBinary(ctx, version, "linux", "amd64")
 		return err
 	}
 	for _, c := range []struct {

@@ -146,18 +146,18 @@ pub fn prism() -> Folder {
     let nth = MADE.fetch_add(1, Ordering::Relaxed);
     let name = format!("cyfr-prism-{}-{nth}", std::process::id());
     let folder = Folder(std::env::temp_dir().join(name));
-    let app = "_app/a1b2c3d4e5f60718";
+    let app = "_app/cbda3d0c2aa0939b";
     let files = [
         (
             "manifest.json".to_owned(),
             r#"{
               "kernel": {
                 "document": "index.html", "account_directory": "{{account_directory}}",
-                "script": "_k/0123456789abcdef.js", "gzip_bytes": 1
+                "script": "_k/404fabe7b6d099cf.js", "gzip_bytes": 1
               },
               "app": {
-                "hash": "a1b2c3d4e5f60718", "root": "_app/a1b2c3d4e5f60718/",
-                "files": ["app.css", "app.js", "index.html", "inventory.json"]
+                "hash": "cbda3d0c2aa0939b", "root": "_app/cbda3d0c2aa0939b/",
+                "files": ["app.css", "app.js", "index.html", "inventory.json", "nunito.woff2"]
               }
             }"#,
         ),
@@ -167,11 +167,12 @@ pub fn prism() -> Folder {
 <html lang="en" data-account-directory="{{account_directory}}"><head></head><body></body></html>
 "#,
         ),
-        ("_k/0123456789abcdef.js".to_owned(), "\"the kernel\";"),
+        ("_k/404fabe7b6d099cf.js".to_owned(), "\"the kernel\";"),
         (format!("{app}/app.css"), "p{}"),
         (format!("{app}/app.js"), "\"the application\";"),
         (format!("{app}/index.html"), "<!doctype html><p>"),
         (format!("{app}/inventory.json"), "{}"),
+        (format!("{app}/nunito.woff2"), "wOF2 fixture"),
     ];
     for (name, text) in files {
         let path = folder.0.join(name);

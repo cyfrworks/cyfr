@@ -119,7 +119,7 @@ func sayUnusedSetup(out io.Writer, words access.Words, failed error) {
 		return
 	}
 	if local := (startedLocally{}); errors.As(failed, &local) {
-		fmt.Fprintln(out, "\n"+setupHere(out, words))
+		fmt.Fprintln(out, "\n"+setupHereAlone(out, words))
 		return
 	}
 	fmt.Fprintln(out, "\nNo one is set up on this CYFR yet. Once it runs and you can reach it, `cyfr setup-link` makes its setup link.")

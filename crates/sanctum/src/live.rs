@@ -161,8 +161,7 @@ pub(crate) fn whose(
 
 /// Whether `person` administers the home, as the rows have them now.
 fn administrator(rows: &Rows<'_, '_>, person: PersonId) -> Result<bool, Refusal> {
-    let row = rows.person(person)?;
-    Ok(row.is_some_and(|row| row.admitted && row.administrator))
+    Ok(rows.person(person)?.is_some_and(|row| row.administers()))
 }
 
 /// Whether what `person` calls by goes on, as the rows have it: the session
@@ -452,14 +451,14 @@ impl Judge for Live {
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
-        found: &'a Found,
+        basis: &'a Basis,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         let (held, members) = (core.clone(), asked.0.clone());
         let change = deck::Drawn::new().map(|drawn| deck::Change {
             decl,
             digest: met.digest,
-            found: *found,
+            basis: basis.clone(),
             session: met.caller.session().map(|session| session.id()),
             device: met.caller.device().map(|device| device.home().clone()),
             confirmation: met.confirmation,

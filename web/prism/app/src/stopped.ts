@@ -1,0 +1,25 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+// Why what a page reads stopped before it was over, in words, and what its
+// person can do. The reasons are those a home ends a stream or a session with,
+// and the kernel's own, and each has one entry here.
+
+/** What a person is told of each, of `what` they were reading. */
+export const STOPPED = {
+  ended: (what) => `Your CYFR stopped sending ${what}. Read it again.`,
+  refused: (what) => `Your CYFR has nothing to show of ${what}: it is gone, or not yours to read. Go back and open it again.`,
+  revoked: (what) => `You may read ${what} no more. Ask someone who can to let you in again.`,
+  too_many: (what) => `Too much is open at once to read ${what}. Close a tab or a page, then read it again.`,
+  busy: (what) => `Too much is open at once to read ${what}. Close a tab or a page, then read it again.`,
+  session: (what) => `You are signed out, or signed in anew. Sign in if you are asked to, then open ${what} again.`,
+  session_changed: (what) => `You are signed out, or signed in anew. Sign in if you are asked to, then open ${what} again.`,
+  expired: (what) => `Your session is over. Sign in, then open ${what} again.`,
+  no_session: (what) => `Your session is over. Sign in, then open ${what} again.`,
+  activation_changed: (what) => `Your CYFR started anew. Read ${what} again.`,
+  mismatch: () => "This page is of another release than your CYFR. Load it again.",
+} satisfies Record<string, (what: string) => string>;
+
+/** Why `what` stopped, for `reason`. One that came with a sentence of the home's own is told by that. */
+export const stopped = (reason: string, what: string, message?: string): string =>
+  message ?? (Object.hasOwn(STOPPED, reason) ? STOPPED[reason as keyof typeof STOPPED] : STOPPED.ended)(what);

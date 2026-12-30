@@ -1,5 +1,5 @@
 {
-  "about": "The access head, its derivation, its canonical bytes and digest, the boot's resolution of a deployment's access settings, the compose selections, the name grammars and the words a person reads, on a server whose private address is the row's `private` (the first name of the private name's vectors). apps/codex/internal/access is held to every row.",
+  "about": "The access head, its derivation, its canonical bytes and digest, the compose selections, the name grammars and the words a person reads, on a server whose private address is the row's `private` (the first name of the private name's vectors). apps/codex/internal/access is held to every row.",
   "derive": [
     {
       "name": "none, default port",
@@ -371,81 +371,24 @@
       ]
     },
     {
-      "name": "proxy, the trust stated as CIDRs, over hops as the boot reads them",
+      "name": "proxy, a trust in more than the person's own",
       "target": {
         "browser": "proxy",
         "domain": "cyfr.example.com",
-        "cidrs": " 172.16.230.1, 10.0.0.0/8 ",
         "hops": "2"
       },
       "current": {
-        "port": 4300
-      },
-      "head": {
-        "browser": "proxy",
-        "host": "cyfr.example.com",
-        "port": 4300,
-        "public_url": "https://cyfr.example.com",
-        "publish": "127.0.0.1:4001",
-        "profiles": []
-      },
-      "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4300,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.1:4001\"}",
-      "digest": "sha256:4b0cccf4192fe9cd500752910ef6e1d38999e56efc052c767f1e248df59053f3",
-      "assignments": {
-        "CYFR_HOST": "cyfr.example.com",
-        "CYFR_PORT": "4300",
-        "CYFR_BROWSER": "proxy",
-        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.230.1,10.0.0.0/8"
-      },
-      "removals": [
-        "CADDY_ACME_EMAIL",
-        "CYFR_LINK",
-        "CYFR_TAILNET_NODE_ID",
-        "CYFR_TRUSTED_PROXY_HOPS"
-      ]
-    },
-    {
-      "name": "proxy, hops past 16",
-      "target": {
-        "browser": "proxy",
-        "domain": "cyfr.example.com",
-        "hops": "17"
-      },
-      "current": {
         "port": 4000
       },
       "refusal": {
         "code": "access_invalid",
         "class": "invalid_argument",
         "payload": {
-          "input": "17",
+          "input": "2",
           "kind": "proxy_hops",
-          "rule": "the number of proxies in front of CYFR, a whole number from 0 to 16 (1 for your proxy alone)"
+          "rule": "1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other"
         },
-        "sentence": "`17` is not a valid number of proxies: the number of proxies in front of CYFR, a whole number from 0 to 16 (1 for your proxy alone). Nothing was changed. Correct it and run the command again."
-      }
-    },
-    {
-      "name": "proxy, a CIDR that is not one",
-      "target": {
-        "browser": "proxy",
-        "domain": "cyfr.example.com",
-        "cidrs": "172.16.230.1, proxy.example.com"
-      },
-      "current": {
-        "port": 4000
-      },
-      "refusal": {
-        "code": "access_invalid",
-        "class": "invalid_argument",
-        "payload": {
-          "input": "172.16.230.1, proxy.example.com",
-          "kind": "proxy_cidrs",
-          "rule": "a comma-separated list of the IP addresses and CIDRs your proxy connects to CYFR from"
-        },
-        "sentence": "`172.16.230.1, proxy.example.com` is not a valid list of proxy addresses: a comma-separated list of the IP addresses and CIDRs your proxy connects to CYFR from. Nothing was changed. Correct it and run the command again."
+        "sentence": "`2` is not a valid number of proxies: 1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other. Nothing was changed. Correct it and run the command again."
       }
     },
     {
@@ -930,7 +873,7 @@
         "code": "access_proxy_trust_missing",
         "class": "setup_required",
         "payload": {},
-        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
+        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: CYFR_TRUSTED_PROXY_HOPS is not set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`: CYFR believes your own proxy about who is calling, and no other."
       }
     },
     {
@@ -1121,3151 +1064,6 @@
           "value": "yes"
         },
         "sentence": "`CYFR_LINK` is `yes`, which is not on or off. Nothing started. Correct it, or remove it to take the default."
-      }
-    }
-  ],
-  "boot": [
-    {
-      "name": "none, as cyfr up writes it",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
-        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "none, defaults",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none"
-        },
-        "process": {
-          "CYFR_BROWSER": "none"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
-        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "dev with the kind unset is none",
-      "input": {
-        "file": {},
-        "process": {},
-        "release?": false
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
-        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "a release with the kind unset",
-      "input": {
-        "file": {},
-        "process": {},
-        "release?": true
-      },
-      "refusal": {
-        "class": "setup_required",
-        "code": "access_missing",
-        "payload": {},
-        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
-      }
-    },
-    {
-      "name": "a release with the kind blank",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "  "
-        },
-        "process": {
-          "CYFR_BROWSER": "  "
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "setup_required",
-        "code": "access_missing",
-        "payload": {},
-        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
-      }
-    },
-    {
-      "name": "an unknown kind",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "lan"
-        },
-        "process": {
-          "CYFR_BROWSER": "lan"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_unknown_browser",
-        "payload": {
-          "value": "lan"
-        },
-        "sentence": "CYFR_BROWSER is `lan`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
-      }
-    },
-    {
-      "name": "the kind is read as written",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "Local"
-        },
-        "process": {
-          "CYFR_BROWSER": "Local"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_unknown_browser",
-        "payload": {
-          "value": "Local"
-        },
-        "sentence": "CYFR_BROWSER is `Local`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
-      }
-    },
-    {
-      "name": "none with a host",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "cyfr.example.com"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "cyfr.example.com"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_none_mismatch",
-        "payload": {
-          "key": "CYFR_HOST",
-          "value": "cyfr.example.com"
-        },
-        "sentence": "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but CYFR_HOST is `cyfr.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
-      }
-    },
-    {
-      "name": "none with a public URL",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_none_mismatch",
-        "payload": {
-          "key": "CYFR_PUBLIC_URL",
-          "value": "https://cyfr.example.com"
-        },
-        "sentence": "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but CYFR_PUBLIC_URL is `https://cyfr.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
-      }
-    },
-    {
-      "name": "none with an email",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CADDY_ACME_EMAIL": "ops@example.com"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CADDY_ACME_EMAIL": "ops@example.com"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "none",
-          "key": "CADDY_ACME_EMAIL",
-          "needs": "domain"
-        },
-        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser domain`."
-      }
-    },
-    {
-      "name": "none with a node id",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "none",
-          "key": "CYFR_TAILNET_NODE_ID",
-          "needs": "tailnet"
-        },
-        "sentence": "`CYFR_TAILNET_NODE_ID` is set, but only `tailnet` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser tailnet`."
-      }
-    },
-    {
-      "name": "tailnet",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "tailnet",
-        "browser_address": "https://cyfr.tail1a2b3c.ts.net",
-        "canonical": "{\"browser\":\"tailnet\",\"host\":\"cyfr.tail1a2b3c.ts.net\",\"node_id\":\"nAbc123XYZ1CNTRL\",\"port\":4000,\"profiles\":[\"tailnet\"],\"public_url\":\"https://cyfr.tail1a2b3c.ts.net\"}",
-        "digest": "sha256:0b490d5a14d5ce4be25439d69b37119c499adf1f9825caaed2a87ef11509c6ea",
-        "exposure": "private",
-        "head": {
-          "browser": "tailnet",
-          "host": "cyfr.tail1a2b3c.ts.net",
-          "node_id": "nAbc123XYZ1CNTRL",
-          "port": 4000,
-          "profiles": [
-            "tailnet"
-          ],
-          "public_url": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "hsts": "endpoint_on_proxy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "tailnet, a custom proxy listener and CIDRs",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_PROXY_BIND_ADDRESS": "172.16.234.2",
-          "CYFR_PROXY_PORT": "4001",
-          "CYFR_TRUSTED_PROXY_CIDRS": "172.16.234.3, 172.16.234.4"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_PROXY_BIND_ADDRESS": "172.16.234.2",
-          "CYFR_PROXY_PORT": "4001",
-          "CYFR_TRUSTED_PROXY_CIDRS": "172.16.234.3, 172.16.234.4"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "tailnet",
-        "browser_address": "https://cyfr.tail1a2b3c.ts.net",
-        "canonical": "{\"browser\":\"tailnet\",\"host\":\"cyfr.tail1a2b3c.ts.net\",\"node_id\":\"nAbc123XYZ1CNTRL\",\"port\":4000,\"profiles\":[\"tailnet\"],\"public_url\":\"https://cyfr.tail1a2b3c.ts.net\"}",
-        "digest": "sha256:0b490d5a14d5ce4be25439d69b37119c499adf1f9825caaed2a87ef11509c6ea",
-        "exposure": "private",
-        "head": {
-          "browser": "tailnet",
-          "host": "cyfr.tail1a2b3c.ts.net",
-          "node_id": "nAbc123XYZ1CNTRL",
-          "port": 4000,
-          "profiles": [
-            "tailnet"
-          ],
-          "public_url": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "hsts": "endpoint_on_proxy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "172.16.234.2",
-            4001
-          ],
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": {
-          "cidrs": [
-            "172.16.234.3",
-            "172.16.234.4"
-          ]
-        }
-      }
-    },
-    {
-      "name": "tailnet, hops",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_TRUSTED_PROXY_HOPS": "2"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_TRUSTED_PROXY_HOPS": "2"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "tailnet",
-        "browser_address": "https://cyfr.tail1a2b3c.ts.net",
-        "canonical": "{\"browser\":\"tailnet\",\"host\":\"cyfr.tail1a2b3c.ts.net\",\"node_id\":\"nAbc123XYZ1CNTRL\",\"port\":4000,\"profiles\":[\"tailnet\"],\"public_url\":\"https://cyfr.tail1a2b3c.ts.net\"}",
-        "digest": "sha256:0b490d5a14d5ce4be25439d69b37119c499adf1f9825caaed2a87ef11509c6ea",
-        "exposure": "private",
-        "head": {
-          "browser": "tailnet",
-          "host": "cyfr.tail1a2b3c.ts.net",
-          "node_id": "nAbc123XYZ1CNTRL",
-          "port": 4000,
-          "profiles": [
-            "tailnet"
-          ],
-          "public_url": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "hsts": "endpoint_on_proxy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 2
-        }
-      }
-    },
-    {
-      "name": "tailnet without a host",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_tailnet_host_invalid",
-        "payload": {},
-        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_HOST is not set to a tailnet machine name (<machine>.<tailnet>.ts.net). Run `cyfr access browser tailnet`, which reads both from Tailscale."
-      }
-    },
-    {
-      "name": "tailnet with a domain for a host",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_tailnet_host_invalid",
-        "payload": {
-          "host": "cyfr.example.com"
-        },
-        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_HOST `cyfr.example.com` is not a tailnet machine name (<machine>.<tailnet>.ts.net). Run `cyfr access browser tailnet`, which reads both from Tailscale."
-      }
-    },
-    {
-      "name": "tailnet without a node id",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_tailnet_node_invalid",
-        "payload": {},
-        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_TAILNET_NODE_ID is missing. Run `cyfr access browser tailnet`, which reads both from Tailscale."
-      }
-    },
-    {
-      "name": "tailnet with a malformed node id",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "n/bad",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "n/bad",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_tailnet_node_invalid",
-        "payload": {
-          "value": "n/bad"
-        },
-        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_TAILNET_NODE_ID `n/bad` is malformed. Run `cyfr access browser tailnet`, which reads both from Tailscale."
-      }
-    },
-    {
-      "name": "tailnet without a public URL",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_public_url_mismatch",
-        "payload": {
-          "browser": "tailnet",
-          "expected": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.tail1a2b3c.ts.net when CYFR_BROWSER is `tailnet`; it is not set. Run `cyfr access browser tailnet` to rewrite both."
-      }
-    },
-    {
-      "name": "tailnet with an http URL",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "http://cyfr.tail1a2b3c.ts.net"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "http://cyfr.tail1a2b3c.ts.net"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_public_url_mismatch",
-        "payload": {
-          "browser": "tailnet",
-          "expected": "https://cyfr.tail1a2b3c.ts.net",
-          "value": "http://cyfr.tail1a2b3c.ts.net"
-        },
-        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.tail1a2b3c.ts.net when CYFR_BROWSER is `tailnet`; it is `http://cyfr.tail1a2b3c.ts.net`. Run `cyfr access browser tailnet` to rewrite both."
-      }
-    },
-    {
-      "name": "tailnet with a trailing slash on the URL",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net/"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net/"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_public_url_mismatch",
-        "payload": {
-          "browser": "tailnet",
-          "expected": "https://cyfr.tail1a2b3c.ts.net",
-          "value": "https://cyfr.tail1a2b3c.ts.net/"
-        },
-        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.tail1a2b3c.ts.net when CYFR_BROWSER is `tailnet`; it is `https://cyfr.tail1a2b3c.ts.net/`. Run `cyfr access browser tailnet` to rewrite both."
-      }
-    },
-    {
-      "name": "tailnet with an email",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CADDY_ACME_EMAIL": "ops@example.com"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CADDY_ACME_EMAIL": "ops@example.com"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "tailnet",
-          "key": "CADDY_ACME_EMAIL",
-          "needs": "domain"
-        },
-        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `tailnet`). Remove it, or run `cyfr access browser domain`."
-      }
-    },
-    {
-      "name": "domain with an email",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CADDY_ACME_EMAIL": "ops@example.com"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CADDY_ACME_EMAIL": "ops@example.com"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "domain",
-        "browser_address": "https://cyfr.example.com",
-        "canonical": "{\"acme_email\":\"ops@example.com\",\"browser\":\"domain\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[\"domain\"],\"public_url\":\"https://cyfr.example.com\"}",
-        "digest": "sha256:544c50c4db306d6e127a57d135a21d8f695cde7f24dacd32cab16fd1da6f4ddd",
-        "exposure": "public",
-        "head": {
-          "acme_email": "ops@example.com",
-          "browser": "domain",
-          "host": "cyfr.example.com",
-          "port": 4000,
-          "profiles": [
-            "domain"
-          ],
-          "public_url": "https://cyfr.example.com"
-        },
-        "hsts": "caddy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "domain without a host",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_domain_host_invalid",
-        "payload": {
-          "browser": "domain"
-        },
-        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST is not set to a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
-      }
-    },
-    {
-      "name": "domain with localhost",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "localhost",
-          "CYFR_PUBLIC_URL": "https://localhost"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "localhost",
-          "CYFR_PUBLIC_URL": "https://localhost"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_domain_host_invalid",
-        "payload": {
-          "browser": "domain",
-          "host": "localhost"
-        },
-        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `localhost` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
-      }
-    },
-    {
-      "name": "domain with an IP address",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "192.0.2.10",
-          "CYFR_PUBLIC_URL": "https://192.0.2.10"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "192.0.2.10",
-          "CYFR_PUBLIC_URL": "https://192.0.2.10"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_domain_host_invalid",
-        "payload": {
-          "browser": "domain",
-          "host": "192.0.2.10"
-        },
-        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `192.0.2.10` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
-      }
-    },
-    {
-      "name": "domain with a ts.net name",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_domain_host_invalid",
-        "payload": {
-          "browser": "domain",
-          "host": "cyfr.tail1a2b3c.ts.net"
-        },
-        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `cyfr.tail1a2b3c.ts.net` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
-      }
-    },
-    {
-      "name": "domain with another host's URL",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://other.example.com"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://other.example.com"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_public_url_mismatch",
-        "payload": {
-          "browser": "domain",
-          "expected": "https://cyfr.example.com",
-          "value": "https://other.example.com"
-        },
-        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.example.com when CYFR_BROWSER is `domain`; it is `https://other.example.com`. Run `cyfr access browser domain` to rewrite both."
-      }
-    },
-    {
-      "name": "domain with a node id",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "domain",
-          "key": "CYFR_TAILNET_NODE_ID",
-          "needs": "tailnet"
-        },
-        "sentence": "`CYFR_TAILNET_NODE_ID` is set, but only `tailnet` uses it (CYFR_BROWSER is `domain`). Remove it, or run `cyfr access browser tailnet`."
-      }
-    },
-    {
-      "name": "a source conflict",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "4000"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "4100"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "conflict",
-        "code": "access_source_conflict",
-        "payload": {
-          "file_value": "4000",
-          "key": "CYFR_PORT",
-          "process_value": "4100"
-        },
-        "sentence": "`CYFR_PORT` is `4000` in .env and `4100` in this process's environment; CYFR is reached one way. Remove one of them."
-      }
-    },
-    {
-      "name": "a source conflict, the first name in byte order",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "4000",
-          "CYFR_HOST": "localhost"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "4100",
-          "CYFR_HOST": "cyfr.example.com"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "conflict",
-        "code": "access_source_conflict",
-        "payload": {
-          "file_value": "localhost",
-          "key": "CYFR_HOST",
-          "process_value": "cyfr.example.com"
-        },
-        "sentence": "`CYFR_HOST` is `localhost` in .env and `cyfr.example.com` in this process's environment; CYFR is reached one way. Remove one of them."
-      }
-    },
-    {
-      "name": "a blank process value overrides .env",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "4000"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": ""
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "conflict",
-        "code": "access_source_conflict",
-        "payload": {
-          "file_value": "4000",
-          "key": "CYFR_PORT",
-          "process_value": ""
-        },
-        "sentence": "`CYFR_PORT` is `4000` in .env and blank in this process's environment; CYFR is reached one way. Remove one of them."
-      }
-    },
-    {
-      "name": "the process agrees with .env",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "4000"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": " 4000 "
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
-        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "no .env was read: no source rule applies",
-      "input": {
-        "file": null,
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "172.16.230.2",
-          "CYFR_LOCAL_INGRESS_ASSERTED": "true"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "process",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
-        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "172.16.230.2",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "the assertion from the file",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_LOCAL_INGRESS_ASSERTED": "false"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_LOCAL_INGRESS_ASSERTED": "false"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "forbidden",
-        "code": "access_assertion_from_file",
-        "payload": {},
-        "sentence": "CYFR_LOCAL_INGRESS_ASSERTED is the compose file's assertion and cannot come from .env. Remove it from .env."
-      }
-    },
-    {
-      "name": "the assertion from the file, blank",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_LOCAL_INGRESS_ASSERTED": ""
-        },
-        "process": {
-          "CYFR_BROWSER": "none"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "forbidden",
-        "code": "access_assertion_from_file",
-        "payload": {},
-        "sentence": "CYFR_LOCAL_INGRESS_ASSERTED is the compose file's assertion and cannot come from .env. Remove it from .env."
-      }
-    },
-    {
-      "name": "the assertion from the process accepts a non-loopback bind",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "172.16.230.2"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "172.16.230.2",
-          "CYFR_LOCAL_INGRESS_ASSERTED": "true"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "process",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
-        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "172.16.230.2",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "an assertion other than true",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_LOCAL_INGRESS_ASSERTED": "yes"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_LOCAL_INGRESS_ASSERTED",
-          "value": "yes"
-        },
-        "sentence": "`CYFR_LOCAL_INGRESS_ASSERTED` is `yes`, which is not true, the one value the compose file asserts. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "a non-loopback bind without the assertion",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "172.16.230.2"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "172.16.230.2"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "forbidden",
-        "code": "access_bind_not_loopback",
-        "payload": {
-          "address": "172.16.230.2"
-        },
-        "sentence": "CYFR_BIND_ADDRESS `172.16.230.2` is not a loopback address, so other machines could reach CYFR's loopback listener. Bind 127.0.0.1 or ::1; to reach CYFR from other devices, give it a browser address with `cyfr access browser`."
-      }
-    },
-    {
-      "name": "the unspecified address",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "0.0.0.0"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "0.0.0.0"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "forbidden",
-        "code": "access_bind_not_loopback",
-        "payload": {
-          "address": "0.0.0.0"
-        },
-        "sentence": "CYFR_BIND_ADDRESS `0.0.0.0` is not a loopback address, so other machines could reach CYFR's loopback listener. Bind 127.0.0.1 or ::1; to reach CYFR from other devices, give it a browser address with `cyfr access browser`."
-      }
-    },
-    {
-      "name": "IPv6 loopback",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "::1"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "::1"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
-        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "::1",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "IPv4 loopback, another address",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "127.0.0.2"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "127.0.0.2"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
-        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "127.0.0.2",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "IPv4-mapped loopback is not loopback",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "::ffff:127.0.0.1"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "::ffff:127.0.0.1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "forbidden",
-        "code": "access_bind_not_loopback",
-        "payload": {
-          "address": "::ffff:127.0.0.1"
-        },
-        "sentence": "CYFR_BIND_ADDRESS `::ffff:127.0.0.1` is not a loopback address, so other machines could reach CYFR's loopback listener. Bind 127.0.0.1 or ::1; to reach CYFR from other devices, give it a browser address with `cyfr access browser`."
-      }
-    },
-    {
-      "name": "a short IPv4 form",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "127.1"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "127.1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_BIND_ADDRESS",
-          "value": "127.1"
-        },
-        "sentence": "`CYFR_BIND_ADDRESS` is `127.1`, which is not an IPv4 or IPv6 address. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "a zoned address",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "fe80::1%eth0"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_BIND_ADDRESS": "fe80::1%eth0"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_BIND_ADDRESS",
-          "value": "fe80::1%eth0"
-        },
-        "sentence": "`CYFR_BIND_ADDRESS` is `fe80::1%eth0`, which is not an IPv4 or IPv6 address. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "a port with a sign",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "+4000"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "+4000"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PORT",
-          "value": "+4000"
-        },
-        "sentence": "`CYFR_PORT` is `+4000`, which is not a port from 1 to 65535. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "port 0",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "0"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "0"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PORT",
-          "value": "0"
-        },
-        "sentence": "`CYFR_PORT` is `0`, which is not a port from 1 to 65535. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "a malformed proxy port",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_PROXY_PORT": "http"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_PROXY_PORT": "http"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PROXY_PORT",
-          "value": "http"
-        },
-        "sentence": "`CYFR_PROXY_PORT` is `http`, which is not a port from 1 to 65535. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "a malformed CIDR",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_TRUSTED_PROXY_CIDRS": "172.16.234.3/33"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_TRUSTED_PROXY_CIDRS": "172.16.234.3/33"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_TRUSTED_PROXY_CIDRS",
-          "value": "172.16.234.3/33"
-        },
-        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.234.3/33`, which is not a comma-separated list of IP addresses and CIDRs. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "hops past 16",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_TRUSTED_PROXY_HOPS": "17"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_TRUSTED_PROXY_HOPS": "17"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_TRUSTED_PROXY_HOPS",
-          "value": "17"
-        },
-        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `17`, which is not a whole number of proxy hops from 0 to 16. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "precedence: a source conflict before the assertion from the file",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "a.example.com",
-          "CYFR_LOCAL_INGRESS_ASSERTED": "true"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "b.example.com",
-          "CYFR_LOCAL_INGRESS_ASSERTED": "true"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "conflict",
-        "code": "access_source_conflict",
-        "payload": {
-          "file_value": "a.example.com",
-          "key": "CYFR_HOST",
-          "process_value": "b.example.com"
-        },
-        "sentence": "`CYFR_HOST` is `a.example.com` in .env and `b.example.com` in this process's environment; CYFR is reached one way. Remove one of them."
-      }
-    },
-    {
-      "name": "precedence: the assertion from the file before the kind",
-      "input": {
-        "file": {
-          "CYFR_LOCAL_INGRESS_ASSERTED": "true"
-        },
-        "process": {
-          "CYFR_LOCAL_INGRESS_ASSERTED": "true"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "forbidden",
-        "code": "access_assertion_from_file",
-        "payload": {},
-        "sentence": "CYFR_LOCAL_INGRESS_ASSERTED is the compose file's assertion and cannot come from .env. Remove it from .env."
-      }
-    },
-    {
-      "name": "precedence: the host before the node id and the URL",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "bad"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "bad"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_tailnet_host_invalid",
-        "payload": {
-          "host": "bad"
-        },
-        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_HOST `bad` is not a tailnet machine name (<machine>.<tailnet>.ts.net). Run `cyfr access browser tailnet`, which reads both from Tailscale."
-      }
-    },
-    {
-      "name": "precedence: the node id before the URL",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "n/bad",
-          "CYFR_PUBLIC_URL": "http://x"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "n/bad",
-          "CYFR_PUBLIC_URL": "http://x"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_tailnet_node_invalid",
-        "payload": {
-          "value": "n/bad"
-        },
-        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_TAILNET_NODE_ID `n/bad` is malformed. Run `cyfr access browser tailnet`, which reads both from Tailscale."
-      }
-    },
-    {
-      "name": "precedence: the URL before a key outside the kind",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "http://x",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "http://x",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_public_url_mismatch",
-        "payload": {
-          "browser": "domain",
-          "expected": "https://cyfr.example.com",
-          "value": "http://x"
-        },
-        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.example.com when CYFR_BROWSER is `domain`; it is `http://x`. Run `cyfr access browser domain` to rewrite both."
-      }
-    },
-    {
-      "name": "precedence: the host before the public URL with none",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "x.example.com",
-          "CYFR_PUBLIC_URL": "https://x.example.com"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "x.example.com",
-          "CYFR_PUBLIC_URL": "https://x.example.com"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_none_mismatch",
-        "payload": {
-          "key": "CYFR_HOST",
-          "value": "x.example.com"
-        },
-        "sentence": "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but CYFR_HOST is `x.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
-      }
-    },
-    {
-      "name": "precedence: the email before the node id",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "none",
-          "key": "CADDY_ACME_EMAIL",
-          "needs": "domain"
-        },
-        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser domain`."
-      }
-    },
-    {
-      "name": "precedence: a key outside the kind before the bind",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_BIND_ADDRESS": "0.0.0.0"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_BIND_ADDRESS": "0.0.0.0"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "none",
-          "key": "CADDY_ACME_EMAIL",
-          "needs": "domain"
-        },
-        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser domain`."
-      }
-    },
-    {
-      "name": "precedence: a malformed port before the bind",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "x",
-          "CYFR_BIND_ADDRESS": "0.0.0.0"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PORT": "x",
-          "CYFR_BIND_ADDRESS": "0.0.0.0"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PORT",
-          "value": "x"
-        },
-        "sentence": "`CYFR_PORT` is `x`, which is not a port from 1 to 65535. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "the proxy listener on the loopback listener's port and address",
-      "input": {
-        "file": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "process": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "address": "127.0.0.1",
-          "bind": "127.0.0.1",
-          "key": "CYFR_PROXY_PORT",
-          "port": "4100",
-          "value": "4100"
-        },
-        "sentence": "`CYFR_PROXY_PORT` is `4100` on `127.0.0.1`, and the loopback listener takes CYFR_PORT `4100` on `127.0.0.1`: the proxy listener's port must differ from the loopback listener's on the same address. Nothing started. Set CYFR_PROXY_PORT to another port."
-      }
-    },
-    {
-      "name": "the proxy listener on the loopback listener's port, at another address",
-      "input": {
-        "file": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_BIND_ADDRESS": "127.0.0.2",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "process": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_BIND_ADDRESS": "127.0.0.2",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "domain",
-        "browser_address": "https://cyfr.example.com",
-        "canonical": "{\"browser\":\"domain\",\"host\":\"cyfr.example.com\",\"port\":4100,\"profiles\":[\"domain\"],\"public_url\":\"https://cyfr.example.com\"}",
-        "digest": "sha256:c395bfbb8a91810c711be17d9b286232b4beb5e0fc0bcf9bc2b6855e22ca9e80",
-        "exposure": "public",
-        "head": {
-          "browser": "domain",
-          "host": "cyfr.example.com",
-          "port": 4100,
-          "profiles": [
-            "domain"
-          ],
-          "public_url": "https://cyfr.example.com"
-        },
-        "hsts": "caddy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4100
-          ],
-          "proxy": [
-            "127.0.0.2",
-            4100
-          ],
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "a server with no browser address on the port a proxy listener would take",
-      "input": {
-        "file": {
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_BROWSER": "none"
-        },
-        "process": {
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_BROWSER": "none"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4100,\"profiles\":[]}",
-        "digest": "sha256:5d47b923523ccad88b9b744f96a17d8907566b6b4bc004b279b9eeb17bc5ff5e",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4100,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4100
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "the proxy listener on every IPv4 address, on the loopback listener's port",
-      "input": {
-        "file": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_BIND_ADDRESS": "0.0.0.0",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "process": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_BIND_ADDRESS": "0.0.0.0",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "address": "0.0.0.0",
-          "bind": "127.0.0.1",
-          "key": "CYFR_PROXY_PORT",
-          "port": "4100",
-          "value": "4100"
-        },
-        "sentence": "`CYFR_PROXY_PORT` is `4100` on `0.0.0.0`, and the loopback listener takes CYFR_PORT `4100` on `127.0.0.1`: the proxy listener's port must differ from the loopback listener's on the same address. Nothing started. Set CYFR_PROXY_PORT to another port."
-      }
-    },
-    {
-      "name": "the proxy listener on every address, on the loopback listener's port",
-      "input": {
-        "file": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_BIND_ADDRESS": "::",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "process": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_BIND_ADDRESS": "::",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "address": "::",
-          "bind": "127.0.0.1",
-          "key": "CYFR_PROXY_PORT",
-          "port": "4100",
-          "value": "4100"
-        },
-        "sentence": "`CYFR_PROXY_PORT` is `4100` on `::`, and the loopback listener takes CYFR_PORT `4100` on `127.0.0.1`: the proxy listener's port must differ from the loopback listener's on the same address. Nothing started. Set CYFR_PROXY_PORT to another port."
-      }
-    },
-    {
-      "name": "the proxy listener at an IPv4-mapped address, on the loopback listener's port",
-      "input": {
-        "file": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_BIND_ADDRESS": "::ffff:127.0.0.1",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "process": {
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4100",
-          "CYFR_PROXY_BIND_ADDRESS": "::ffff:127.0.0.1",
-          "CYFR_PROXY_PORT": "4100",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_BROWSER": "domain"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "address": "::ffff:127.0.0.1",
-          "bind": "127.0.0.1",
-          "key": "CYFR_PROXY_PORT",
-          "port": "4100",
-          "value": "4100"
-        },
-        "sentence": "`CYFR_PROXY_PORT` is `4100` on `::ffff:127.0.0.1`, and the loopback listener takes CYFR_PORT `4100` on `127.0.0.1`: the proxy listener's port must differ from the loopback listener's on the same address. Nothing started. Set CYFR_PROXY_PORT to another port."
-      }
-    },
-    {
-      "name": "proxy, as cyfr access browser proxy writes it, hops",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_PORT": "4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_PORT": "4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "proxy",
-        "browser_address": "https://cyfr.example.com",
-        "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.1:4001\"}",
-        "digest": "sha256:2ee58b884f408da6a402558a95e535eba5855d310058619cba88c71a5bbb30a6",
-        "exposure": "public",
-        "head": {
-          "browser": "proxy",
-          "host": "cyfr.example.com",
-          "port": 4000,
-          "profiles": [],
-          "public_url": "https://cyfr.example.com",
-          "publish": "127.0.0.1:4001"
-        },
-        "hsts": "endpoint_on_proxy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": [
-            "127.0.0.1",
-            4001
-          ],
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "proxy, a proxy on another port than 443",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com:8443",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_PORT": "4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com:8443",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_PORT": "4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "proxy",
-        "browser_address": "https://cyfr.example.com:8443",
-        "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com:8443\",\"port\":4000,\"profiles\":[],\"public_url\":\"https://cyfr.example.com:8443\",\"publish\":\"127.0.0.1:4001\"}",
-        "digest": "sha256:35836de08807c603502a5b248398ea9229569a021f30a9a15cbdfb5c0d47b5eb",
-        "exposure": "public",
-        "head": {
-          "browser": "proxy",
-          "host": "cyfr.example.com:8443",
-          "port": 4000,
-          "profiles": [],
-          "public_url": "https://cyfr.example.com:8443",
-          "publish": "127.0.0.1:4001"
-        },
-        "hsts": "endpoint_on_proxy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": [
-            "127.0.0.1",
-            4001
-          ],
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "proxy, port 443 written out, which no browser sends",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com:443",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com:443",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com:443",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com:443",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_domain_host_invalid",
-        "payload": {
-          "browser": "proxy",
-          "host": "cyfr.example.com:443",
-          "port": "443"
-        },
-        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `cyfr.example.com:443` writes out port 443, which a browser leaves out of the address, so no page's origin would match it. Run `cyfr access browser proxy --domain cyfr.example.com`, which writes CYFR_HOST without the port."
-      }
-    },
-    {
-      "name": "domain, a port, which only a proxy takes",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com:8443",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com:8443",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_domain_host_invalid",
-        "payload": {
-          "browser": "domain",
-          "host": "cyfr.example.com:8443"
-        },
-        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `cyfr.example.com:8443` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
-      }
-    },
-    {
-      "name": "proxy, as the stack starts it",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_PORT": "4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_PORT": "4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1",
-          "CYFR_BIND_ADDRESS": "172.16.230.2",
-          "CYFR_LOCAL_INGRESS_ASSERTED": "true",
-          "CYFR_PROXY_BIND_ADDRESS": "172.16.230.2",
-          "CYFR_TRUSTED_PROXY_CIDRS": ""
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "process",
-        "browser": "proxy",
-        "browser_address": "https://cyfr.example.com",
-        "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.1:4001\"}",
-        "digest": "sha256:2ee58b884f408da6a402558a95e535eba5855d310058619cba88c71a5bbb30a6",
-        "exposure": "public",
-        "head": {
-          "browser": "proxy",
-          "host": "cyfr.example.com",
-          "port": 4000,
-          "profiles": [],
-          "public_url": "https://cyfr.example.com",
-          "publish": "127.0.0.1:4001"
-        },
-        "hsts": "endpoint_on_proxy",
-        "listeners": {
-          "loopback": [
-            "172.16.230.2",
-            4000
-          ],
-          "proxy": [
-            "172.16.230.2",
-            4001
-          ],
-          "published": [
-            "127.0.0.1",
-            4001
-          ],
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "proxy, CIDRs",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_TRUSTED_PROXY_CIDRS": "172.16.230.1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_TRUSTED_PROXY_CIDRS": "172.16.230.1"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "proxy",
-        "browser_address": "https://cyfr.example.com",
-        "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.1:4001\"}",
-        "digest": "sha256:2ee58b884f408da6a402558a95e535eba5855d310058619cba88c71a5bbb30a6",
-        "exposure": "public",
-        "head": {
-          "browser": "proxy",
-          "host": "cyfr.example.com",
-          "port": 4000,
-          "profiles": [],
-          "public_url": "https://cyfr.example.com",
-          "publish": "127.0.0.1:4001"
-        },
-        "hsts": "endpoint_on_proxy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": [
-            "127.0.0.1",
-            4001
-          ],
-          "tunnel": "none"
-        },
-        "trust": {
-          "cidrs": [
-            "172.16.230.1"
-          ]
-        }
-      }
-    },
-    {
-      "name": "proxy, an IPv6 publication is refused",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "[::1]:4002",
-          "CYFR_TRUSTED_PROXY_HOPS": "2"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "[::1]:4002",
-          "CYFR_TRUSTED_PROXY_HOPS": "2"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PROXY_PUBLISH",
-          "value": "[::1]:4002"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `[::1]:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "proxy, the publication unset takes the default",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "proxy",
-        "browser_address": "https://cyfr.example.com",
-        "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.1:4001\"}",
-        "digest": "sha256:2ee58b884f408da6a402558a95e535eba5855d310058619cba88c71a5bbb30a6",
-        "exposure": "public",
-        "head": {
-          "browser": "proxy",
-          "host": "cyfr.example.com",
-          "port": 4000,
-          "profiles": [],
-          "public_url": "https://cyfr.example.com",
-          "publish": "127.0.0.1:4001"
-        },
-        "hsts": "endpoint_on_proxy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": [
-            "127.0.0.1",
-            4001
-          ],
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "proxy, published at another loopback address on the loopback listener's port",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.2:4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.2:4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "proxy",
-        "browser_address": "https://cyfr.example.com",
-        "canonical": "{\"browser\":\"proxy\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[],\"public_url\":\"https://cyfr.example.com\",\"publish\":\"127.0.0.2:4000\"}",
-        "digest": "sha256:61e96e40590fb6350b5432c0e1666a93fede6d14618a70a19a0d716bcb8e94d4",
-        "exposure": "public",
-        "head": {
-          "browser": "proxy",
-          "host": "cyfr.example.com",
-          "port": 4000,
-          "profiles": [],
-          "public_url": "https://cyfr.example.com",
-          "publish": "127.0.0.2:4000"
-        },
-        "hsts": "endpoint_on_proxy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": [
-            "127.0.0.2",
-            4000
-          ],
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "proxy without a stated trust",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "setup_required",
-        "code": "access_proxy_trust_missing",
-        "payload": {},
-        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
-      }
-    },
-    {
-      "name": "proxy without a stated trust, as the stack's overlay leaves it",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_BIND_ADDRESS": "172.16.230.2",
-          "CYFR_LOCAL_INGRESS_ASSERTED": "true",
-          "CYFR_PROXY_BIND_ADDRESS": "172.16.230.2",
-          "CYFR_TRUSTED_PROXY_CIDRS": ""
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "setup_required",
-        "code": "access_proxy_trust_missing",
-        "payload": {},
-        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: neither CYFR_TRUSTED_PROXY_HOPS nor CYFR_TRUSTED_PROXY_CIDRS is set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`, with the number of proxies in front of CYFR (1 for your proxy alone), or give `--proxy-cidrs` the addresses your proxy connects from."
-      }
-    },
-    {
-      "name": "proxy, a publication off the loopback",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "0.0.0.0:4002",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "0.0.0.0:4002",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PROXY_PUBLISH",
-          "value": "0.0.0.0:4002"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `0.0.0.0:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "proxy, a publication without a port",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PROXY_PUBLISH",
-          "value": "127.0.0.1"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "proxy, a host name for a publication",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "localhost:4002",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "localhost:4002",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PROXY_PUBLISH",
-          "value": "localhost:4002"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `localhost:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "proxy, an IPv4 address in brackets",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "[127.0.0.1]:4002",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "[127.0.0.1]:4002",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PROXY_PUBLISH",
-          "value": "[127.0.0.1]:4002"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `[127.0.0.1]:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "proxy, published at the loopback listener's own",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PROXY_PUBLISH",
-          "port": "4000",
-          "value": "127.0.0.1:4000"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1:4000`, where the loopback listener is published already (127.0.0.1 on CYFR_PORT `4000`). Nothing started. Publish the proxy listener at another port."
-      }
-    },
-    {
-      "name": "proxy at localhost with a public URL, which only a domain gives",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "localhost",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_PORT": "4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1",
-          "CYFR_PUBLIC_URL": "https://localhost"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "localhost",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_PORT": "4000",
-          "CYFR_TRUSTED_PROXY_HOPS": "1",
-          "CYFR_PUBLIC_URL": "https://localhost"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "code": "access_domain_host_invalid",
-        "class": "invalid_argument",
-        "payload": {
-          "browser": "proxy",
-          "host": "localhost"
-        },
-        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `localhost` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
-      }
-    },
-    {
-      "name": "proxy without a host",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_domain_host_invalid",
-        "payload": {
-          "browser": "proxy"
-        },
-        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST is not set to a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
-      }
-    },
-    {
-      "name": "proxy with a ts.net name",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_domain_host_invalid",
-        "payload": {
-          "browser": "proxy",
-          "host": "cyfr.tail1a2b3c.ts.net"
-        },
-        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `cyfr.tail1a2b3c.ts.net` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
-      }
-    },
-    {
-      "name": "proxy with an email",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_TRUSTED_PROXY_HOPS": "1"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "proxy",
-          "key": "CADDY_ACME_EMAIL",
-          "needs": "domain"
-        },
-        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `proxy`). Remove it, or run `cyfr access browser domain`."
-      }
-    },
-    {
-      "name": "domain with a publication",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "domain",
-          "key": "CYFR_PROXY_PUBLISH",
-          "needs": "proxy"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is set, but only `proxy` uses it (CYFR_BROWSER is `domain`). Remove it, or run `cyfr access browser proxy`."
-      }
-    },
-    {
-      "name": "none with a publication",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "none",
-          "key": "CYFR_PROXY_PUBLISH",
-          "needs": "proxy"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is set, but only `proxy` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser proxy`."
-      }
-    },
-    {
-      "name": "tailnet with a publication",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "process": {
-          "CYFR_BROWSER": "tailnet",
-          "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
-          "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
-          "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "tailnet",
-          "key": "CYFR_PROXY_PUBLISH",
-          "needs": "proxy"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is set, but only `proxy` uses it (CYFR_BROWSER is `tailnet`). Remove it, or run `cyfr access browser proxy`."
-      }
-    },
-    {
-      "name": "precedence: a malformed trust before a trust left unstated",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_TRUSTED_PROXY_HOPS": "17"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
-          "CYFR_TRUSTED_PROXY_HOPS": "17"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_TRUSTED_PROXY_HOPS",
-          "value": "17"
-        },
-        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `17`, which is not a whole number of proxy hops from 0 to 16. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "precedence: the publication before a trust left unstated",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "0.0.0.0:4002"
-        },
-        "process": {
-          "CYFR_BROWSER": "proxy",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CYFR_PROXY_PUBLISH": "0.0.0.0:4002"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_PROXY_PUBLISH",
-          "value": "0.0.0.0:4002"
-        },
-        "sentence": "`CYFR_PROXY_PUBLISH` is `0.0.0.0:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "precedence: the email before the publication",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_PROXY_PUBLISH": "127.0.0.1:4001"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_key_outside_browser",
-        "payload": {
-          "browser": "none",
-          "key": "CADDY_ACME_EMAIL",
-          "needs": "domain"
-        },
-        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser domain`."
-      }
-    },
-    {
-      "name": "domain, as cyfr access browser domain writes it",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4000",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PORT": "4000",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "domain",
-        "browser_address": "https://cyfr.example.com",
-        "canonical": "{\"browser\":\"domain\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[\"domain\"],\"public_url\":\"https://cyfr.example.com\"}",
-        "digest": "sha256:88fafbe50d6341e3ea08395f93a556a78282313682ebaa99e089f003702a5e61",
-        "exposure": "public",
-        "head": {
-          "browser": "domain",
-          "host": "cyfr.example.com",
-          "port": 4000,
-          "profiles": [
-            "domain"
-          ],
-          "public_url": "https://cyfr.example.com"
-        },
-        "hsts": "caddy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "none with the link on, as the compose file starts it",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on",
-          "CYFR_LINK_SOCKET": "/run/cyfr-link/endpoint.sock"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[\"link\"]}",
-        "digest": "sha256:cf6b95559eae374c0e3b652e5601362ae406a6284ebd7f996ca6db89633a00cd",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": [
-            "link"
-          ]
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "/run/cyfr-link/endpoint.sock"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "domain with the link on, at the socket's default",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_LINK": "on"
-        },
-        "process": {
-          "CYFR_BROWSER": "domain",
-          "CYFR_HOST": "cyfr.example.com",
-          "CYFR_PUBLIC_URL": "https://cyfr.example.com",
-          "CADDY_ACME_EMAIL": "ops@example.com",
-          "CYFR_LINK": "on"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "domain",
-        "browser_address": "https://cyfr.example.com",
-        "canonical": "{\"acme_email\":\"ops@example.com\",\"browser\":\"domain\",\"host\":\"cyfr.example.com\",\"port\":4000,\"profiles\":[\"domain\",\"link\"],\"public_url\":\"https://cyfr.example.com\"}",
-        "digest": "sha256:88230a9052c315c560d2e97e040bfcde23df2d747888ee17f52cc7c799cf4e53",
-        "exposure": "public",
-        "head": {
-          "acme_email": "ops@example.com",
-          "browser": "domain",
-          "host": "cyfr.example.com",
-          "port": 4000,
-          "profiles": [
-            "domain",
-            "link"
-          ],
-          "public_url": "https://cyfr.example.com"
-        },
-        "hsts": "caddy",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": [
-            "127.0.0.1",
-            4001
-          ],
-          "published": "none",
-          "tunnel": "/run/cyfr-link/endpoint.sock"
-        },
-        "trust": {
-          "hops": 1
-        }
-      }
-    },
-    {
-      "name": "the link off, with the compose file's socket",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "off"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "off",
-          "CYFR_LINK_SOCKET": "/run/cyfr-link/endpoint.sock"
-        },
-        "release?": true
-      },
-      "access": {
-        "assertion": "absent",
-        "browser": "none",
-        "browser_address": "none",
-        "canonical": "{\"browser\":\"none\",\"host\":\"localhost\",\"port\":4000,\"profiles\":[]}",
-        "digest": "sha256:fdf0bb2b75b7f70aba7d6c85c1651c847c8b6717f0721f6b05d58c62bbd4b51d",
-        "exposure": "private",
-        "head": {
-          "browser": "none",
-          "host": "localhost",
-          "port": 4000,
-          "profiles": []
-        },
-        "hsts": "none",
-        "listeners": {
-          "loopback": [
-            "127.0.0.1",
-            4000
-          ],
-          "proxy": "none",
-          "published": "none",
-          "tunnel": "none"
-        },
-        "trust": "none"
-      }
-    },
-    {
-      "name": "a link neither on nor off",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "yes"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "yes"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_LINK",
-          "value": "yes"
-        },
-        "sentence": "`CYFR_LINK` is `yes`, which is not on or off. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "the link on, its socket's path over 107 bytes",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on",
-          "CYFR_LINK_SOCKET": "/run/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.sock"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_LINK_SOCKET",
-          "value": "/run/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.sock"
-        },
-        "sentence": "`CYFR_LINK_SOCKET` is `/run/ssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssssss.sock`, which is not a clean absolute path of at most 107 bytes. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "the link on, its socket's path relative",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on",
-          "CYFR_LINK_SOCKET": "run/cyfr-link/endpoint.sock"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_LINK_SOCKET",
-          "value": "run/cyfr-link/endpoint.sock"
-        },
-        "sentence": "`CYFR_LINK_SOCKET` is `run/cyfr-link/endpoint.sock`, which is not a clean absolute path of at most 107 bytes. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "the link on, its socket's path not clean",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on",
-          "CYFR_LINK_SOCKET": "/run/cyfr-link/../endpoint.sock"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "invalid_argument",
-        "code": "access_setting_invalid",
-        "payload": {
-          "key": "CYFR_LINK_SOCKET",
-          "value": "/run/cyfr-link/../endpoint.sock"
-        },
-        "sentence": "`CYFR_LINK_SOCKET` is `/run/cyfr-link/../endpoint.sock`, which is not a clean absolute path of at most 107 bytes. Nothing started. Correct it, or remove it to take the default."
-      }
-    },
-    {
-      "name": "the link on in .env and off in the process",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "off"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "conflict",
-        "code": "access_source_conflict",
-        "payload": {
-          "key": "CYFR_LINK",
-          "file_value": "on",
-          "process_value": "off"
-        },
-        "sentence": "`CYFR_LINK` is `on` in .env and `off` in this process's environment; CYFR is reached one way. Remove one of them."
-      }
-    },
-    {
-      "name": "the socket in .env, another in the process",
-      "input": {
-        "file": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on",
-          "CYFR_LINK_SOCKET": "/run/x.sock"
-        },
-        "process": {
-          "CYFR_BROWSER": "none",
-          "CYFR_HOST": "localhost",
-          "CYFR_PORT": "4000",
-          "CYFR_LINK": "on",
-          "CYFR_LINK_SOCKET": "/run/cyfr-link/endpoint.sock"
-        },
-        "release?": true
-      },
-      "refusal": {
-        "class": "conflict",
-        "code": "access_source_conflict",
-        "payload": {
-          "key": "CYFR_LINK_SOCKET",
-          "file_value": "/run/x.sock",
-          "process_value": "/run/cyfr-link/endpoint.sock"
-        },
-        "sentence": "`CYFR_LINK_SOCKET` is `/run/x.sock` in .env and `/run/cyfr-link/endpoint.sock` in this process's environment; CYFR is reached one way. Remove one of them."
       }
     }
   ],
@@ -4667,7 +1465,7 @@
       "sentences": [
         "Who can reach CYFR: only this computer",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
     },
@@ -4682,7 +1480,7 @@
       "sentences": [
         "Who can reach CYFR: only this computer",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:8080",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
     },
@@ -4702,7 +1500,7 @@
         "Who can reach CYFR: your devices on Tailscale, and people you share this machine with",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.tail1a2b3c.ts.net",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: none"
       ]
     },
@@ -4722,7 +1520,7 @@
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Certificate email: ops@example.com",
         "Ports opened on this machine: 80 and 443"
       ]
@@ -4742,7 +1540,7 @@
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: 80 and 443"
       ]
     },
@@ -4760,7 +1558,7 @@
         "Who can reach CYFR: whoever your own proxy lets through, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
-        "Link for the CYFR app: off",
+        "CYFR's link: off",
         "Ports opened on this machine: none",
         "Your proxy sends CYFR's requests to: http://127.0.0.1:4001"
       ]
@@ -4776,9 +1574,9 @@
       },
       "private": "http://h-xeypbemm44chehc5.localhost:4000",
       "sentences": [
-        "Who can reach CYFR: this computer, and the CYFR app on the devices you approve",
+        "Who can reach CYFR: this computer, and the devices you approve through CYFR's link",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
-        "Link for the CYFR app: on",
+        "CYFR's link: on",
         "Ports opened on this machine: none"
       ]
     },
@@ -4798,12 +1596,1192 @@
         "Who can reach CYFR: anyone on the internet, who still has to sign in",
         "Address on this computer: http://h-xeypbemm44chehc5.localhost:4000",
         "Browser address: https://cyfr.example.com",
-        "Link for the CYFR app: on",
+        "CYFR's link: on",
         "Ports opened on this machine: 80 and 443"
       ]
     }
   ],
   "heads": [
+    {
+      "name": "none, as cyfr up writes it",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "none",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": []
+      }
+    },
+    {
+      "name": "none, defaults",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "none",
+        "host": "localhost",
+        "port": 4000,
+        "profiles": []
+      }
+    },
+    {
+      "name": "the kind unset",
+      "env": {
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "setup_required",
+        "code": "access_missing",
+        "payload": {},
+        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
+      }
+    },
+    {
+      "name": "the kind blank",
+      "env": {
+        "CYFR_BROWSER": "  ",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "setup_required",
+        "code": "access_missing",
+        "payload": {},
+        "sentence": "CYFR_BROWSER is not set in .env, so CYFR's first run is not finished. Nothing started. Run `cyfr up` to finish it."
+      }
+    },
+    {
+      "name": "an unknown kind",
+      "env": {
+        "CYFR_BROWSER": "lan",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_unknown_browser",
+        "payload": {
+          "value": "lan"
+        },
+        "sentence": "CYFR_BROWSER is `lan`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
+      }
+    },
+    {
+      "name": "the kind is read as written",
+      "env": {
+        "CYFR_BROWSER": "Local",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_unknown_browser",
+        "payload": {
+          "value": "Local"
+        },
+        "sentence": "CYFR_BROWSER is `Local`; it must be `none`, `tailnet`, `domain` or `proxy`. Run `cyfr access browser <kind>` to set it with the address it implies."
+      }
+    },
+    {
+      "name": "none with a host",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_none_mismatch",
+        "payload": {
+          "key": "CYFR_HOST",
+          "value": "cyfr.example.com"
+        },
+        "sentence": "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but CYFR_HOST is `cyfr.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
+      }
+    },
+    {
+      "name": "none with a public URL",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_none_mismatch",
+        "payload": {
+          "key": "CYFR_PUBLIC_URL",
+          "value": "https://cyfr.example.com"
+        },
+        "sentence": "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but CYFR_PUBLIC_URL is `https://cyfr.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
+      }
+    },
+    {
+      "name": "none with an email",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CADDY_ACME_EMAIL": "ops@example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "none",
+          "key": "CADDY_ACME_EMAIL",
+          "needs": "domain"
+        },
+        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser domain`."
+      }
+    },
+    {
+      "name": "none with a node id",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "none",
+          "key": "CYFR_TAILNET_NODE_ID",
+          "needs": "tailnet"
+        },
+        "sentence": "`CYFR_TAILNET_NODE_ID` is set, but only `tailnet` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser tailnet`."
+      }
+    },
+    {
+      "name": "tailnet",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "tailnet",
+        "host": "cyfr.tail1a2b3c.ts.net",
+        "node_id": "nAbc123XYZ1CNTRL",
+        "port": 4000,
+        "profiles": [
+          "tailnet"
+        ],
+        "public_url": "https://cyfr.tail1a2b3c.ts.net"
+      }
+    },
+    {
+      "name": "tailnet, a proxy trusted",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "tailnet",
+        "host": "cyfr.tail1a2b3c.ts.net",
+        "node_id": "nAbc123XYZ1CNTRL",
+        "port": 4000,
+        "profiles": [
+          "tailnet"
+        ],
+        "public_url": "https://cyfr.tail1a2b3c.ts.net"
+      }
+    },
+    {
+      "name": "tailnet without a host",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_tailnet_host_invalid",
+        "payload": {},
+        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_HOST is not set to a tailnet machine name (<machine>.<tailnet>.ts.net). Run `cyfr access browser tailnet`, which reads both from Tailscale."
+      }
+    },
+    {
+      "name": "tailnet with a domain for a host",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_tailnet_host_invalid",
+        "payload": {
+          "host": "cyfr.example.com"
+        },
+        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_HOST `cyfr.example.com` is not a tailnet machine name (<machine>.<tailnet>.ts.net). Run `cyfr access browser tailnet`, which reads both from Tailscale."
+      }
+    },
+    {
+      "name": "tailnet without a node id",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_tailnet_node_invalid",
+        "payload": {},
+        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_TAILNET_NODE_ID is missing. Run `cyfr access browser tailnet`, which reads both from Tailscale."
+      }
+    },
+    {
+      "name": "tailnet with a malformed node id",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "n/bad",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_tailnet_node_invalid",
+        "payload": {
+          "value": "n/bad"
+        },
+        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_TAILNET_NODE_ID `n/bad` is malformed. Run `cyfr access browser tailnet`, which reads both from Tailscale."
+      }
+    },
+    {
+      "name": "tailnet without a public URL",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_public_url_mismatch",
+        "payload": {
+          "browser": "tailnet",
+          "expected": "https://cyfr.tail1a2b3c.ts.net"
+        },
+        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.tail1a2b3c.ts.net when CYFR_BROWSER is `tailnet`; it is not set. Run `cyfr access browser tailnet` to rewrite both."
+      }
+    },
+    {
+      "name": "tailnet with an http URL",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "http://cyfr.tail1a2b3c.ts.net",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_public_url_mismatch",
+        "payload": {
+          "browser": "tailnet",
+          "expected": "https://cyfr.tail1a2b3c.ts.net",
+          "value": "http://cyfr.tail1a2b3c.ts.net"
+        },
+        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.tail1a2b3c.ts.net when CYFR_BROWSER is `tailnet`; it is `http://cyfr.tail1a2b3c.ts.net`. Run `cyfr access browser tailnet` to rewrite both."
+      }
+    },
+    {
+      "name": "tailnet with a trailing slash on the URL",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net/",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_public_url_mismatch",
+        "payload": {
+          "browser": "tailnet",
+          "expected": "https://cyfr.tail1a2b3c.ts.net",
+          "value": "https://cyfr.tail1a2b3c.ts.net/"
+        },
+        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.tail1a2b3c.ts.net when CYFR_BROWSER is `tailnet`; it is `https://cyfr.tail1a2b3c.ts.net/`. Run `cyfr access browser tailnet` to rewrite both."
+      }
+    },
+    {
+      "name": "tailnet with an email",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CADDY_ACME_EMAIL": "ops@example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "tailnet",
+          "key": "CADDY_ACME_EMAIL",
+          "needs": "domain"
+        },
+        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `tailnet`). Remove it, or run `cyfr access browser domain`."
+      }
+    },
+    {
+      "name": "domain with an email",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CADDY_ACME_EMAIL": "ops@example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "acme_email": "ops@example.com",
+        "browser": "domain",
+        "host": "cyfr.example.com",
+        "port": 4000,
+        "profiles": [
+          "domain"
+        ],
+        "public_url": "https://cyfr.example.com"
+      }
+    },
+    {
+      "name": "domain without a host",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "domain"
+        },
+        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST is not set to a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
+      }
+    },
+    {
+      "name": "domain with localhost",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "localhost",
+        "CYFR_PUBLIC_URL": "https://localhost",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "domain",
+          "host": "localhost"
+        },
+        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `localhost` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
+      }
+    },
+    {
+      "name": "domain with an IP address",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "192.0.2.10",
+        "CYFR_PUBLIC_URL": "https://192.0.2.10",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "domain",
+          "host": "192.0.2.10"
+        },
+        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `192.0.2.10` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
+      }
+    },
+    {
+      "name": "domain with a ts.net name",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "domain",
+          "host": "cyfr.tail1a2b3c.ts.net"
+        },
+        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `cyfr.tail1a2b3c.ts.net` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
+      }
+    },
+    {
+      "name": "domain with another host's URL",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://other.example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_public_url_mismatch",
+        "payload": {
+          "browser": "domain",
+          "expected": "https://cyfr.example.com",
+          "value": "https://other.example.com"
+        },
+        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.example.com when CYFR_BROWSER is `domain`; it is `https://other.example.com`. Run `cyfr access browser domain` to rewrite both."
+      }
+    },
+    {
+      "name": "domain with a node id",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "domain",
+          "key": "CYFR_TAILNET_NODE_ID",
+          "needs": "tailnet"
+        },
+        "sentence": "`CYFR_TAILNET_NODE_ID` is set, but only `tailnet` uses it (CYFR_BROWSER is `domain`). Remove it, or run `cyfr access browser tailnet`."
+      }
+    },
+    {
+      "name": "a port with a sign",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_PORT": "+4000",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_PORT",
+          "value": "+4000"
+        },
+        "sentence": "`CYFR_PORT` is `+4000`, which is not a port from 1 to 65535. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "port 0",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_PORT": "0",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_PORT",
+          "value": "0"
+        },
+        "sentence": "`CYFR_PORT` is `0`, which is not a port from 1 to 65535. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "addresses trusted",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.234.3/33",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_TRUSTED_PROXY_CIDRS",
+          "value": "172.16.234.3/33"
+        },
+        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.234.3/33`, which is not a trust CYFR holds to: it takes no addresses, and CYFR_TRUSTED_PROXY_HOPS=1 states the one it does, your own proxy alone. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "two hops trusted",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_TRUSTED_PROXY_HOPS": "2",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_TRUSTED_PROXY_HOPS",
+          "value": "2"
+        },
+        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `2`, which is not 1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "precedence: the host before the node id and the URL",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "bad",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_tailnet_host_invalid",
+        "payload": {
+          "host": "bad"
+        },
+        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_HOST `bad` is not a tailnet machine name (<machine>.<tailnet>.ts.net). Run `cyfr access browser tailnet`, which reads both from Tailscale."
+      }
+    },
+    {
+      "name": "precedence: the node id before the URL",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "n/bad",
+        "CYFR_PUBLIC_URL": "http://x",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_tailnet_node_invalid",
+        "payload": {
+          "value": "n/bad"
+        },
+        "sentence": "CYFR_BROWSER is `tailnet`, but CYFR_TAILNET_NODE_ID `n/bad` is malformed. Run `cyfr access browser tailnet`, which reads both from Tailscale."
+      }
+    },
+    {
+      "name": "precedence: the URL before a key outside the kind",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "http://x",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_public_url_mismatch",
+        "payload": {
+          "browser": "domain",
+          "expected": "https://cyfr.example.com",
+          "value": "http://x"
+        },
+        "sentence": "CYFR_PUBLIC_URL must be exactly https://cyfr.example.com when CYFR_BROWSER is `domain`; it is `http://x`. Run `cyfr access browser domain` to rewrite both."
+      }
+    },
+    {
+      "name": "precedence: the host before the public URL with none",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_HOST": "x.example.com",
+        "CYFR_PUBLIC_URL": "https://x.example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_none_mismatch",
+        "payload": {
+          "key": "CYFR_HOST",
+          "value": "x.example.com"
+        },
+        "sentence": "CYFR_BROWSER is `none`, which serves this computer alone at its private address, but CYFR_HOST is `x.example.com`. Run `cyfr access browser none` to write the matching settings, or `cyfr access browser tailnet|domain|proxy` to reach it from other devices."
+      }
+    },
+    {
+      "name": "precedence: the email before the node id",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CADDY_ACME_EMAIL": "ops@example.com",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "none",
+          "key": "CADDY_ACME_EMAIL",
+          "needs": "domain"
+        },
+        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser domain`."
+      }
+    },
+    {
+      "name": "proxy, as cyfr access browser proxy writes it, hops",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_PORT": "4000",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "cyfr.example.com",
+        "port": 4000,
+        "profiles": [],
+        "public_url": "https://cyfr.example.com",
+        "publish": "127.0.0.1:4001"
+      }
+    },
+    {
+      "name": "proxy, a proxy on another port than 443",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com:8443",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_PORT": "4000",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "cyfr.example.com:8443",
+        "port": 4000,
+        "profiles": [],
+        "public_url": "https://cyfr.example.com:8443",
+        "publish": "127.0.0.1:4001"
+      }
+    },
+    {
+      "name": "proxy, port 443 written out, which no browser sends",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com:443",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com:443",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "proxy",
+          "host": "cyfr.example.com:443",
+          "port": "443"
+        },
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `cyfr.example.com:443` writes out port 443, which a browser leaves out of the address, so no page's origin would match it. Run `cyfr access browser proxy --domain cyfr.example.com`, which writes CYFR_HOST without the port."
+      }
+    },
+    {
+      "name": "domain, a port, which only a proxy takes",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.example.com:8443",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com:8443",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "domain",
+          "host": "cyfr.example.com:8443"
+        },
+        "sentence": "CYFR_BROWSER is `domain`, but CYFR_HOST `cyfr.example.com:8443` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser domain --domain <your domain>`."
+      }
+    },
+    {
+      "name": "proxy, addresses trusted",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_TRUSTED_PROXY_CIDRS": "172.16.230.1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_TRUSTED_PROXY_CIDRS",
+          "value": "172.16.230.1"
+        },
+        "sentence": "`CYFR_TRUSTED_PROXY_CIDRS` is `172.16.230.1`, which is not a trust CYFR holds to: it takes no addresses, and CYFR_TRUSTED_PROXY_HOPS=1 states the one it does, your own proxy alone. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "proxy, an IPv6 publication is refused",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "[::1]:4002",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_PROXY_PUBLISH",
+          "value": "[::1]:4002"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is `[::1]:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "proxy, the publication unset takes the default",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "cyfr.example.com",
+        "port": 4000,
+        "profiles": [],
+        "public_url": "https://cyfr.example.com",
+        "publish": "127.0.0.1:4001"
+      }
+    },
+    {
+      "name": "proxy, published at another loopback address on the loopback listener's port",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.2:4000",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "proxy",
+        "host": "cyfr.example.com",
+        "port": 4000,
+        "profiles": [],
+        "public_url": "https://cyfr.example.com",
+        "publish": "127.0.0.2:4000"
+      }
+    },
+    {
+      "name": "proxy without a stated trust",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "setup_required",
+        "code": "access_proxy_trust_missing",
+        "payload": {},
+        "sentence": "Your own proxy's forwarded headers are trusted only as you state, and .env states no trust: CYFR_TRUSTED_PROXY_HOPS is not set. Nothing was started or changed. Run `cyfr access browser proxy --domain <your domain> --proxy-hops 1`: CYFR believes your own proxy about who is calling, and no other."
+      }
+    },
+    {
+      "name": "proxy, a publication off the loopback",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "0.0.0.0:4002",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_PROXY_PUBLISH",
+          "value": "0.0.0.0:4002"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is `0.0.0.0:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "proxy, a publication without a port",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_PROXY_PUBLISH",
+          "value": "127.0.0.1"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "proxy, a host name for a publication",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "localhost:4002",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_PROXY_PUBLISH",
+          "value": "localhost:4002"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is `localhost:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "proxy, an IPv4 address in brackets",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "[127.0.0.1]:4002",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_PROXY_PUBLISH",
+          "value": "[127.0.0.1]:4002"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is `[127.0.0.1]:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "proxy, published at the loopback listener's own",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4000",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_PROXY_PUBLISH",
+          "port": "4000",
+          "value": "127.0.0.1:4000"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is `127.0.0.1:4000`, where the loopback listener is published already (127.0.0.1 on CYFR_PORT `4000`). Nothing started. Publish the proxy listener at another port."
+      }
+    },
+    {
+      "name": "proxy at localhost with a public URL, which only a domain gives",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "localhost",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_PORT": "4000",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_PUBLIC_URL": "https://localhost",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "code": "access_domain_host_invalid",
+        "class": "invalid_argument",
+        "payload": {
+          "browser": "proxy",
+          "host": "localhost"
+        },
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `localhost` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
+      }
+    },
+    {
+      "name": "proxy without a host",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "proxy"
+        },
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST is not set to a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
+      }
+    },
+    {
+      "name": "proxy with a ts.net name",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_domain_host_invalid",
+        "payload": {
+          "browser": "proxy",
+          "host": "cyfr.tail1a2b3c.ts.net"
+        },
+        "sentence": "CYFR_BROWSER is `proxy`, but CYFR_HOST `cyfr.tail1a2b3c.ts.net` is not a public domain name (not localhost, an IP address or a ts.net name). Run `cyfr access browser proxy --domain <your domain>`."
+      }
+    },
+    {
+      "name": "proxy with an email",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CADDY_ACME_EMAIL": "ops@example.com",
+        "CYFR_TRUSTED_PROXY_HOPS": "1",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "proxy",
+          "key": "CADDY_ACME_EMAIL",
+          "needs": "domain"
+        },
+        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `proxy`). Remove it, or run `cyfr access browser domain`."
+      }
+    },
+    {
+      "name": "domain with a publication",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "domain",
+          "key": "CYFR_PROXY_PUBLISH",
+          "needs": "proxy"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is set, but only `proxy` uses it (CYFR_BROWSER is `domain`). Remove it, or run `cyfr access browser proxy`."
+      }
+    },
+    {
+      "name": "none with a publication",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "none",
+          "key": "CYFR_PROXY_PUBLISH",
+          "needs": "proxy"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is set, but only `proxy` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser proxy`."
+      }
+    },
+    {
+      "name": "tailnet with a publication",
+      "env": {
+        "CYFR_BROWSER": "tailnet",
+        "CYFR_HOST": "cyfr.tail1a2b3c.ts.net",
+        "CYFR_TAILNET_NODE_ID": "nAbc123XYZ1CNTRL",
+        "CYFR_PUBLIC_URL": "https://cyfr.tail1a2b3c.ts.net",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "tailnet",
+          "key": "CYFR_PROXY_PUBLISH",
+          "needs": "proxy"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is set, but only `proxy` uses it (CYFR_BROWSER is `tailnet`). Remove it, or run `cyfr access browser proxy`."
+      }
+    },
+    {
+      "name": "precedence: a malformed trust before a trust left unstated",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_TRUSTED_PROXY_HOPS": "17",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_TRUSTED_PROXY_HOPS",
+          "value": "17"
+        },
+        "sentence": "`CYFR_TRUSTED_PROXY_HOPS` is `17`, which is not 1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "precedence: the publication before a trust left unstated",
+      "env": {
+        "CYFR_BROWSER": "proxy",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_PROXY_PUBLISH": "0.0.0.0:4002",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_PROXY_PUBLISH",
+          "value": "0.0.0.0:4002"
+        },
+        "sentence": "`CYFR_PROXY_PUBLISH` is `0.0.0.0:4002`, which is not an IPv4 loopback address and a port, as 127.0.0.1:4001. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
+    {
+      "name": "precedence: the email before the publication",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CADDY_ACME_EMAIL": "ops@example.com",
+        "CYFR_PROXY_PUBLISH": "127.0.0.1:4001",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_key_outside_browser",
+        "payload": {
+          "browser": "none",
+          "key": "CADDY_ACME_EMAIL",
+          "needs": "domain"
+        },
+        "sentence": "`CADDY_ACME_EMAIL` is set, but only `domain` uses it (CYFR_BROWSER is `none`). Remove it, or run `cyfr access browser domain`."
+      }
+    },
+    {
+      "name": "domain, as cyfr access browser domain writes it",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PORT": "4000",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "domain",
+        "host": "cyfr.example.com",
+        "port": 4000,
+        "profiles": [
+          "domain"
+        ],
+        "public_url": "https://cyfr.example.com"
+      }
+    },
+    {
+      "name": "domain, the home at port 4001, which nothing of the stack takes",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PORT": "4001",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "browser": "domain",
+        "host": "cyfr.example.com",
+        "port": 4001,
+        "profiles": [
+          "domain"
+        ],
+        "public_url": "https://cyfr.example.com"
+      }
+    },
+    {
+      "name": "domain with the link on",
+      "env": {
+        "CYFR_BROWSER": "domain",
+        "CYFR_HOST": "cyfr.example.com",
+        "CYFR_PUBLIC_URL": "https://cyfr.example.com",
+        "CADDY_ACME_EMAIL": "ops@example.com",
+        "CYFR_LINK": "on",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "head": {
+        "acme_email": "ops@example.com",
+        "browser": "domain",
+        "host": "cyfr.example.com",
+        "port": 4000,
+        "profiles": [
+          "domain",
+          "link"
+        ],
+        "public_url": "https://cyfr.example.com"
+      }
+    },
+    {
+      "name": "a link neither on nor off",
+      "env": {
+        "CYFR_BROWSER": "none",
+        "CYFR_HOST": "localhost",
+        "CYFR_PORT": "4000",
+        "CYFR_LINK": "yes",
+        "CYFR_LINK_PUBLIC": "6b6b937aca103230d149eb148efbcfb59e6d1f05bb04dc648ac3e92339eae74a"
+      },
+      "refusal": {
+        "class": "invalid_argument",
+        "code": "access_setting_invalid",
+        "payload": {
+          "key": "CYFR_LINK",
+          "value": "yes"
+        },
+        "sentence": "`CYFR_LINK` is `yes`, which is not on or off. Nothing started. Correct it, or remove it to take the default."
+      }
+    },
     {
       "name": "an ordinary machine's .env, as cyfr up writes it",
       "env": {
@@ -5087,24 +3065,6 @@
             },
             "sentence": "`x-input` is not a valid number of proxies: x-rule. Nothing was changed. Correct it and run the command again."
           }
-        },
-        {
-          "fixed": {
-            "kind": "proxy_cidrs"
-          },
-          "slots": [
-            "input",
-            "rule"
-          ],
-          "template": "`{input}` is not a valid list of proxy addresses: {rule}. Nothing was changed. Correct it and run the command again.",
-          "example": {
-            "payload": {
-              "input": "x-input",
-              "kind": "proxy_cidrs",
-              "rule": "x-rule"
-            },
-            "sentence": "`x-input` is not a valid list of proxy addresses: x-rule. Nothing was changed. Correct it and run the command again."
-          }
         }
       ]
     },
@@ -5275,51 +3235,6 @@
               "option": "--proxy-hops"
             },
             "sentence": "`--proxy-hops` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-hops`, or run `cyfr access browser proxy` with it."
-          }
-        },
-        {
-          "fixed": {
-            "browser": "none",
-            "option": "--proxy-cidrs"
-          },
-          "slots": [],
-          "template": "`--proxy-cidrs` is for your own proxy, and this command chooses `none`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it.",
-          "example": {
-            "payload": {
-              "browser": "none",
-              "option": "--proxy-cidrs"
-            },
-            "sentence": "`--proxy-cidrs` is for your own proxy, and this command chooses `none`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it."
-          }
-        },
-        {
-          "fixed": {
-            "browser": "tailnet",
-            "option": "--proxy-cidrs"
-          },
-          "slots": [],
-          "template": "`--proxy-cidrs` is for your own proxy, and this command chooses `tailnet`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it.",
-          "example": {
-            "payload": {
-              "browser": "tailnet",
-              "option": "--proxy-cidrs"
-            },
-            "sentence": "`--proxy-cidrs` is for your own proxy, and this command chooses `tailnet`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it."
-          }
-        },
-        {
-          "fixed": {
-            "browser": "domain",
-            "option": "--proxy-cidrs"
-          },
-          "slots": [],
-          "template": "`--proxy-cidrs` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it.",
-          "example": {
-            "payload": {
-              "browser": "domain",
-              "option": "--proxy-cidrs"
-            },
-            "sentence": "`--proxy-cidrs` is for your own proxy, and this command chooses `domain`. Nothing was changed. Run it again without `--proxy-cidrs`, or run `cyfr access browser proxy` with it."
           }
         }
       ]

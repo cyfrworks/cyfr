@@ -6,7 +6,6 @@ package access
 import (
 	"cmp"
 	"net"
-	"path"
 	"regexp"
 	"slices"
 	"strconv"
@@ -17,21 +16,20 @@ import (
 )
 
 // Target is the browser address a person asks for, with proxy the trust
-// in its forwarded headers they state with it (Hops or CIDRs, as
-// CYFR_TRUSTED_PROXY_HOPS and CYFR_TRUSTED_PROXY_CIDRS read them, CIDRs
-// over hops as the boot reads both), and the link: "on" or "off", or ""
+// in its forwarded headers they state with it (Hops, as
+// CYFR_TRUSTED_PROXY_HOPS holds it), and the link: "on" or "off", or ""
 // to keep the one the current settings hold.
 type Target struct {
 	Browser, Domain, ACMEEmail, Publish string
-	Hops, CIDRs                         string
+	Hops                                string
 	Link                                string
 }
 
 // Current is what the head keeps from .env whatever the kind: the
 // loopback listener's port, where the proxy listener is published when
 // .env has proxy, whether .env states whose forwarded headers the proxy
-// listener trusts, read by the boot's rule (TrustErr is the boot's
-// refusal of a stated trust no rule reads), and whether the link is on.
+// listener trusts (proxyTrust; TrustErr is its refusal of any other trust
+// .env states), and whether the link is on.
 type Current struct {
 	Port     int
 	Publish  string
@@ -99,24 +97,6 @@ var optionKinds = []struct {
 	{"--acme-email", []string{BrowserDomain}, func(t Target) string { return strings.TrimSpace(t.ACMEEmail) }},
 	{"--publish", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Publish) }},
 	{"--proxy-hops", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.Hops) }},
-	{"--proxy-cidrs", []string{BrowserProxy}, func(t Target) string { return strings.TrimSpace(t.CIDRs) }},
-}
-
-// commandOnly are the options the command takes and a page does not ask
-// for: the app's Ways in states no trust.
-var commandOnly = []string{"--proxy-hops", "--proxy-cidrs"}
-
-// Options are the options of a target kind takes, by their names without
-// the dashes ("domain", "acme-email", "publish"), in optionKinds' order:
-// what a page asks for beside the kind.
-func Options(kind string) []string {
-	var takes []string
-	for _, o := range optionKinds {
-		if slices.Contains(o.kinds, kind) && !slices.Contains(commandOnly, o.option) {
-			takes = append(takes, strings.TrimPrefix(o.option, "--"))
-		}
-	}
-	return takes
 }
 
 // Kept is the target that derives h's browser address again with the
@@ -158,7 +138,8 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 	// A trust every start would refuse is refused before .env is written,
 	// whether or not the stack runs, unless the target states the one
 	// that replaces it.
-	stated := strings.TrimSpace(t.Hops) != "" || strings.TrimSpace(t.CIDRs) != ""
+	hops := strings.TrimSpace(t.Hops)
+	stated := hops != ""
 	if cur.TrustErr != nil && !stated {
 		return Derivation{}, cur.TrustErr
 	}
@@ -226,48 +207,17 @@ func Derive(t Target, cur Current, join *Join) (Derivation, error) {
 		}
 	}
 	if stated {
-		trust, err := statedTrust(t)
-		if err == nil {
-			err = checkTrust(trust)
+		if hops != "1" {
+			return Derivation{}, invalid(t.Hops, "proxy_hops", hopsRule)
 		}
-		if err != nil {
-			return Derivation{}, err
-		}
-		d.Trust = trust
-		for _, key := range trustKeys {
-			if v := trust[key]; v != "" {
-				d.Assignments[key] = v
-			} else {
-				d.Removals = append(d.Removals, key)
-			}
-		}
+		d.Trust = map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": "", "CYFR_TRUSTED_PROXY_HOPS": hops}
+		d.Assignments["CYFR_TRUSTED_PROXY_HOPS"] = hops
+		d.Removals = append(d.Removals, "CYFR_TRUSTED_PROXY_CIDRS")
 	}
 	return d, nil
 }
 
-const (
-	hopsRule  = "the number of proxies in front of CYFR, a whole number from 0 to 16 (1 for your proxy alone)"
-	cidrsRule = "a comma-separated list of the IP addresses and CIDRs your proxy connects to CYFR from"
-)
-
-// statedTrust is the trust a target states, as .env would hold it: its
-// CIDRs when it gives them, else its hops, read by the boot's rules
-// (proxyTrust); the other key removed.
-func statedTrust(t Target) (map[string]string, error) {
-	get := func(key string) string {
-		return map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": strings.TrimSpace(t.CIDRs), "CYFR_TRUSTED_PROXY_HOPS": strings.TrimSpace(t.Hops)}[key]
-	}
-	trust, err := proxyTrust(get)
-	switch {
-	case err != nil && get("CYFR_TRUSTED_PROXY_CIDRS") != "":
-		return nil, invalid(t.CIDRs, "proxy_cidrs", cidrsRule)
-	case err != nil:
-		return nil, invalid(t.Hops, "proxy_hops", hopsRule)
-	case trust.Kind == "cidrs":
-		return map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": strings.Join(trust.CIDRs, ","), "CYFR_TRUSTED_PROXY_HOPS": ""}, nil
-	}
-	return map[string]string{"CYFR_TRUSTED_PROXY_CIDRS": "", "CYFR_TRUSTED_PROXY_HOPS": strconv.Itoa(trust.Hops)}, nil
-}
+const hopsRule = "1, your own proxy alone: CYFR believes the one proxy that calls it about who is calling, and no other"
 
 func invalid(input, kind, rule string) *Refusal {
 	return refuse("access_invalid", map[string]string{"input": input, "kind": kind, "rule": rule})
@@ -300,183 +250,54 @@ func validEmail(email string) bool {
 	return at > 0 && emailLocal.MatchString(email[:at]) && PublicDomain(strings.ToLower(email[at+1:]))
 }
 
-// BootInput is what a boot read: the names and values .env assigns, nil
-// when no .env was read itself; the environment merged over it; and
-// whether this is a release, where an unset kind is refused, or a dev or
-// test run, where it is none.
-type BootInput struct {
-	File    map[string]string
-	Process map[string]string
-	Release bool
-}
-
 // Listener is an address and a port a listener binds.
 type Listener struct {
 	Address string
 	Port    int
 }
 
-// Trust is whose forwarded headers the proxy listener trusts: none, the
-// listed addresses and CIDRs, or a count of hops.
-type Trust struct {
-	Kind  string // "none", "cidrs" or "hops"
-	CIDRs []string
-	Hops  int
-}
-
-// The link's two settings (CYFR_LINK), and the tunnel listener's socket
-// when the compose file names none (CYFR_LINK_SOCKET). A socket's address
-// holds at most socketMax bytes of path before its terminating NUL.
+// The link's two settings (CYFR_LINK).
 const (
-	LinkOn        = "on"
-	LinkOff       = "off"
-	DefaultSocket = "/run/cyfr-link/endpoint.sock"
-	socketMax     = 107
+	LinkOn  = "on"
+	LinkOff = "off"
 )
 
-// Boot is a coherent deployment's browser address and link, as the
-// release resolves them.
-type Boot struct {
-	Head     Head
-	Exposure string // "public" for domain and proxy, "private" otherwise
-	// BrowserAddress is the browser address, CYFR_PUBLIC_URL, "" with
-	// none. The private address every server has is privateAddress's.
-	BrowserAddress string
-	Loopback       Listener
-	Proxy          *Listener // nil with none, which has no proxy listener
-	// Published is where the proxy listener is published on this
-	// machine's loopback: with proxy alone, nil otherwise.
-	Published *Listener
-	Trust     Trust
-	HSTS      string // "none", "endpoint_on_proxy" or "caddy"
-	Assertion string // "absent" or "process"
-	// Tunnel is the tunnel listener's socket while the link is on, ""
-	// while it is off.
-	Tunnel string
-}
-
-// accessKeys are every name the boot reads but the compose file's
-// assertion, in byte order: the order a source conflict is looked for.
-var accessKeys = []string{
-	"CADDY_ACME_EMAIL", "CYFR_BIND_ADDRESS", "CYFR_BROWSER", "CYFR_HOST",
-	"CYFR_LINK", "CYFR_LINK_SOCKET", "CYFR_PORT", "CYFR_PROXY_BIND_ADDRESS", "CYFR_PROXY_PORT", "CYFR_PROXY_PUBLISH", "CYFR_PUBLIC_URL",
-	"CYFR_TAILNET_NODE_ID", "CYFR_TRUSTED_PROXY_CIDRS", "CYFR_TRUSTED_PROXY_HOPS",
-}
-
-const assertionKey = "CYFR_LOCAL_INGRESS_ASSERTED"
-
-// readKeys are every name the boot reads, in byte order.
-var readKeys = func() []string {
-	keys := append([]string{assertionKey}, accessKeys...)
-	slices.Sort(keys)
-	return keys
-}()
-
-// ResolveBoot is the browser address and link in's settings hold together, or
-// the first refusal of them (contracts/vectors/access.json, boot).
-func ResolveBoot(in BootInput) (Boot, error) {
-	get := func(key string) string { return strings.TrimSpace(in.Process[key]) }
+// ReadHead is the head that .env's access settings, values, hold together, or
+// the first refusal of them (contracts/vectors/access.json, heads).
+func ReadHead(values map[string]string) (Head, error) {
+	get := func(key string) string { return strings.TrimSpace(values[key]) }
 
 	// A value no rule can read is refused before any rule reads it, by
 	// its name alone.
-	for _, key := range readKeys {
-		if !utf8.ValidString(in.File[key]) || !utf8.ValidString(in.Process[key]) {
-			return Boot{}, refuse("access_setting_invalid", map[string]string{"key": key})
+	for _, key := range slices.Concat(headKeys(), trustKeys) {
+		if !utf8.ValidString(values[key]) {
+			return Head{}, refuse("access_setting_invalid", map[string]string{"key": key})
 		}
 	}
-	for _, key := range accessKeys {
-		if file := strings.TrimSpace(in.File[key]); file != "" && file != get(key) {
-			return Boot{}, refuse("access_source_conflict", map[string]string{"key": key, "file_value": file, "process_value": get(key)})
-		}
-	}
-	if _, ok := in.File[assertionKey]; ok {
-		return Boot{}, refuse("access_assertion_from_file", nil)
-	}
-
 	browser := get("CYFR_BROWSER")
 	switch {
-	case browser == "" && in.Release:
-		return Boot{}, refuse("access_missing", nil)
 	case browser == "":
-		browser = BrowserNone
+		return Head{}, refuse("access_missing", nil)
 	case !slices.Contains(Browsers, browser):
-		return Boot{}, refuse("access_unknown_browser", map[string]string{"value": browser})
+		return Head{}, refuse("access_unknown_browser", map[string]string{"value": browser})
 	}
-
-	h, err := bootHead(browser, get)
+	h, err := kindHead(browser, get)
 	if err != nil {
-		return Boot{}, err
+		return Head{}, err
 	}
-
-	bind, err := address(get, "CYFR_BIND_ADDRESS")
+	trusted, err := proxyTrust(get)
 	if err != nil {
-		return Boot{}, err
+		return Head{}, err
 	}
-	assertion := "absent"
-	switch v := get(assertionKey); v {
-	case "":
-	case "true":
-		assertion = "process"
-	default:
-		return Boot{}, settingInvalid(assertionKey, v)
-	}
-	proxyBind, err := address(get, "CYFR_PROXY_BIND_ADDRESS")
-	if err != nil {
-		return Boot{}, err
-	}
-	proxyPort, err := port(get, "CYFR_PROXY_PORT", 4001)
-	if err != nil {
-		return Boot{}, err
-	}
-	trust, err := proxyTrust(get)
-	if err != nil {
-		return Boot{}, err
-	}
-	var published *Listener
 	if browser == BrowserProxy {
-		if published, err = publishOf(h.Publish, h.Port); err != nil {
-			return Boot{}, err
+		if _, err := publishOf(h.Publish, h.Port); err != nil {
+			return Head{}, err
 		}
-		if trust.Kind == "" {
-			return Boot{}, refuse("access_proxy_trust_missing", nil)
-		}
-	}
-	if trust.Kind == "" {
-		trust = Trust{Kind: "hops", Hops: defaultHops}
-	}
-	if browser != BrowserNone && proxyPort == h.Port && overlapping(bind, proxyBind) {
-		return Boot{}, refuse("access_setting_invalid", map[string]string{
-			"key": "CYFR_PROXY_PORT", "value": strconv.Itoa(proxyPort), "address": proxyBind,
-			"bind": bind, "port": strconv.Itoa(h.Port),
-		})
-	}
-	tunnel := ""
-	if h.Link() {
-		tunnel = cmp.Or(get("CYFR_LINK_SOCKET"), DefaultSocket)
-		if !strings.HasPrefix(tunnel, "/") || path.Clean(tunnel) != tunnel || len(tunnel) > socketMax {
-			return Boot{}, settingInvalid("CYFR_LINK_SOCKET", tunnel)
+		if !trusted {
+			return Head{}, refuse("access_proxy_trust_missing", nil)
 		}
 	}
-	if assertion == "absent" && !loopback(bind) {
-		return Boot{}, refuse("access_bind_not_loopback", map[string]string{"address": bind})
-	}
-
-	b := Boot{
-		Head:           h,
-		Exposure:       exposure(browser),
-		BrowserAddress: h.PublicURL,
-		Loopback:       Listener{bind, h.Port},
-		Published:      published,
-		Trust:          Trust{Kind: "none"},
-		HSTS:           map[string]string{BrowserNone: "none", BrowserTailnet: "endpoint_on_proxy", BrowserDomain: "caddy", BrowserProxy: "endpoint_on_proxy"}[browser],
-		Assertion:      assertion,
-		Tunnel:         tunnel,
-	}
-	if browser != BrowserNone {
-		b.Proxy = &Listener{proxyBind, proxyPort}
-		b.Trust = trust
-	}
-	return b, nil
+	return h, nil
 }
 
 // linkOf is the tunnel key CYFR_LINK_PUBLIC's text is, or the refusal of a
@@ -494,10 +315,10 @@ func linkOf(text string) (link.Public, *Refusal) {
 	return public, nil
 }
 
-// bootHead is the head the kind's settings make, once each is the one
+// kindHead is the head the kind's settings make, once each is the one
 // the kind allows, checked in order: the host, the node id, the URL, the
 // keys outside the kind, the port, the link (unset is off).
-func bootHead(browser string, get func(string) string) (Head, error) {
+func kindHead(browser string, get func(string) string) (Head, error) {
 	host, nodeID, publicURL := get("CYFR_HOST"), get("CYFR_TAILNET_NODE_ID"), get("CYFR_PUBLIC_URL")
 	email, publish := get("CADDY_ACME_EMAIL"), get("CYFR_PROXY_PUBLISH")
 
@@ -563,15 +384,6 @@ func bootHead(browser string, get func(string) string) (Head, error) {
 	}, nil
 }
 
-// exposure is how far a kind reaches: public for a domain, whether
-// through Caddy or the person's own proxy, private otherwise.
-func exposure(browser string) string {
-	if browser == BrowserDomain || browser == BrowserProxy {
-		return "public"
-	}
-	return "private"
-}
-
 // publishOf reads where the proxy listener is published, text: an IPv4
 // loopback address and a port, apart from the loopback listener's own
 // publication at 127.0.0.1 on port. IPv4 alone: the listener binds the
@@ -616,63 +428,22 @@ func port(get func(string) string, key string, def int) (int, error) {
 	return 0, settingInvalid(key, text)
 }
 
-func address(get func(string) string, key string) (string, error) {
-	text := get(key)
-	if text == "" {
-		text = "127.0.0.1"
-	}
-	if ipLiteral(text) == nil {
-		return "", settingInvalid(key, text)
-	}
-	return text, nil
-}
-
-// defaultHops is the proxy hops trusted when no trust is stated, by every
-// kind but proxy.
-const defaultHops = 1
-
-// proxyTrust is the trust .env and the environment state, its Kind ""
-// when they state none.
-func proxyTrust(get func(string) string) (Trust, error) {
+// proxyTrust is whether .env states the one trust in a proxy that CYFR holds
+// to, whatever address it has: it believes the one that calls it about who is
+// calling, CYFR_TRUSTED_PROXY_HOPS=1, and none before that one. Any other is
+// refused, by a start and before a change is written alike.
+func proxyTrust(get func(string) string) (stated bool, err error) {
 	if text := get("CYFR_TRUSTED_PROXY_CIDRS"); text != "" {
-		var entries []string
-		for _, e := range strings.Split(text, ",") {
-			if e = strings.TrimSpace(e); e != "" {
-				entries = append(entries, e)
-			}
-		}
-		if len(entries) == 0 || slices.ContainsFunc(entries, func(e string) bool { return !cidr(e) }) {
-			return Trust{}, settingInvalid("CYFR_TRUSTED_PROXY_CIDRS", text)
-		}
-		return Trust{Kind: "cidrs", CIDRs: entries}, nil
+		return false, settingInvalid("CYFR_TRUSTED_PROXY_CIDRS", text)
 	}
-	text := get("CYFR_TRUSTED_PROXY_HOPS")
-	if text == "" {
-		// Unstated: proxy refuses it, every other kind takes the default.
-		return Trust{}, nil
+	switch text := get("CYFR_TRUSTED_PROXY_HOPS"); text {
+	case "":
+		return false, nil
+	case "1":
+		return true, nil
+	default:
+		return false, settingInvalid("CYFR_TRUSTED_PROXY_HOPS", text)
 	}
-	if n, err := strconv.Atoi(text); err == nil && digits.MatchString(text) && n <= 16 {
-		return Trust{Kind: "hops", Hops: n}, nil
-	}
-	return Trust{}, settingInvalid("CYFR_TRUSTED_PROXY_HOPS", text)
-}
-
-var prefixDigits = regexp.MustCompile(`^[0-9]{1,3}$`)
-
-func cidr(entry string) bool {
-	addr, prefix, ranged := strings.Cut(entry, "/")
-	if ipLiteral(addr) == nil || strings.Contains(prefix, "/") {
-		return false
-	}
-	if !ranged {
-		return true
-	}
-	limit := 32
-	if strings.Contains(addr, ":") {
-		limit = 128
-	}
-	n, err := strconv.Atoi(prefix)
-	return err == nil && prefixDigits.MatchString(prefix) && n <= limit
 }
 
 // ipLiteral parses an IP literal strictly: dotted quads in full, no zone.
@@ -681,35 +452,4 @@ func ipLiteral(text string) net.IP {
 		return nil
 	}
 	return net.ParseIP(text)
-}
-
-// overlapping reports whether two listeners' addresses take a port the
-// other takes too: the same address (an IPv4-mapped IPv6 address is the
-// IPv4 address it maps), or an unspecified one that takes it as well
-// (0.0.0.0 every IPv4 address, :: every address).
-func overlapping(a, b string) bool {
-	ia, ib := ipLiteral(a), ipLiteral(b)
-	v4 := func(ip net.IP) bool { return ip.To4() != nil }
-	switch {
-	case ia.Equal(ib):
-		return true
-	case !v4(ia) && ia.IsUnspecified(), !v4(ib) && ib.IsUnspecified():
-		return true
-	case v4(ia) && v4(ib):
-		return ia.IsUnspecified() || ib.IsUnspecified()
-	}
-	return false
-}
-
-// loopback reports whether text is an IPv4 loopback address or ::1, the
-// addresses only this machine reaches.
-func loopback(text string) bool {
-	ip := ipLiteral(text)
-	if ip == nil {
-		return false
-	}
-	if strings.Contains(text, ":") {
-		return ip.Equal(net.IPv6loopback)
-	}
-	return ip.To4()[0] == 127
 }
