@@ -1049,21 +1049,39 @@ async fn a_call_is_not_made_again_once_nobody_knows_whether_it_was() {
     }
 }
 
-/// Her Aqua offered a file to somebody in a shared thread, and the home was
-/// closed before it heard so. The one that opens asks again. She may have left
-/// that thread by then, and the Gate says no more than that there is none:
-/// what became of her own offer is not known, and that is what she and her brain
-/// are told. The first time a call is refused, nothing was done.
-#[tokio::test]
-async fn a_call_from_before_is_not_said_to_be_refused_where_its_person_left_since() {
+/// What keeps her Aqua from hearing what came of an offer that it made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Unheard {
+    /// The home closes, and opens so much later.
+    Closed(u64),
+    /// The home closes, and its clock is put back before it opens.
+    PutBack,
+    /// The answer cannot be written down just then, and the same turn asks
+    /// again.
+    NotWritten,
+    /// Nothing does.
+    Nothing,
+}
+
+/// Her Aqua offers a file to somebody in a shared thread, does not hear what came
+/// of it, and asks again. She may have left that thread by then, and the Gate
+/// says no more than that there is none: what became of her own offer is not
+/// known, and that is what she and her brain are told, whatever the clock says.
+/// The first time a call is refused, nothing was done.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_may_have_been_made_is_not_said_to_be_refused() {
     const KEPT: u64 = sanctum::IDEMPOTENCY_RETENTION_MS;
-    for (away, leaves, is_first) in [
-        (KEPT, true, false),
-        (KEPT, false, false),
-        (1, true, false),
-        (0, true, true),
+    const BACK: u64 = 120_000;
+    for (unheard, leaves) in [
+        (Unheard::Closed(KEPT), true),
+        (Unheard::Closed(KEPT), false),
+        (Unheard::Closed(1), true),
+        (Unheard::Closed(0), true),
+        (Unheard::PutBack, true),
+        (Unheard::NotWritten, true),
+        (Unheard::Nothing, true),
     ] {
-        let on = format!("{away} {leaves} {is_first}");
+        let on = format!("{unheard:?}, leaves: {leaves}");
         let there = people().thread;
         let offer = json!({
             "thread": there, "to": people().seated[1], "files": ["data/page.txt"],
@@ -1079,20 +1097,57 @@ async fn a_call_from_before_is_not_said_to_be_refused_where_its_person_left_sinc
         let home = home_with(script, parts, None);
         testing::resident(&home.sanctum, me()).await;
         let thread = home.say("k1", "Offer the page").await;
+        let (store, full) = (home.sanctum.store().clone(), clock.clone());
+        match unheard {
+            Unheard::Closed(_) | Unheard::PutBack => {
+                home.before_the_answer(Box::new(|| Box::pin(std::future::pending())));
+            }
+            Unheard::NotWritten => home.before_the_answer(Box::new(move || {
+                Box::pin(async move {
+                    full.leave_free(0);
+                    arca::testkit::look_at_disk(&store);
+                })
+            })),
+            Unheard::Nothing => {}
+        }
+        let is_first = unheard == Unheard::Nothing;
+        let mut carried = home.carried().unwrap();
         if !is_first {
-            home.before_the_answer(Box::new(|| Box::pin(std::future::pending())));
-            let mut carried = home.carried().unwrap();
-            assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
-            assert_eq!(home.calls_made().len(), 1);
-            drop(carried);
-            clock.advance_ms(away);
-            aqua::testkit::recovers(&home.aqua).await;
+            assert_eq!(
+                super::turns::until_it_waits(&mut carried).await,
+                None,
+                "{on}"
+            );
+            assert_eq!(home.calls_made().len(), 1, "{on}");
         }
         if leaves {
             home.rights.unseat(me(), there);
         }
-        home.carry().await;
-        clock.set_back_ms(away);
+        match unheard {
+            Unheard::Closed(_) | Unheard::PutBack => {
+                drop(carried);
+                match unheard {
+                    Unheard::Closed(away) => clock.advance_ms(away),
+                    _ => clock.set_back_ms(BACK),
+                }
+                aqua::testkit::recovers(&home.aqua).await;
+                home.carry().await;
+            }
+            Unheard::NotWritten => {
+                clock.leave_free(1 << 40);
+                arca::testkit::look_at_disk(home.sanctum.store());
+                assert_eq!(carried.await, prima::task::Exit::Done);
+            }
+            Unheard::Nothing => assert_eq!(carried.await, prima::task::Exit::Done),
+        }
+        match unheard {
+            Unheard::Closed(away) => clock.set_back_ms(away),
+            Unheard::PutBack => clock.advance_ms(BACK),
+            Unheard::NotWritten | Unheard::Nothing => {}
+        }
+        let made = home.calls_made();
+        assert_eq!(made.len(), if is_first { 1 } else { 2 }, "{on}");
+        assert!(made.iter().all(|it| *it == made[0]), "{on}: {made:?}");
         let told = prima::json::write(&home.runs.started().last().unwrap().input);
         let is_unsure = told.contains("not known whether this happened");
         assert_eq!(is_unsure, !is_first, "{on}: {told}");

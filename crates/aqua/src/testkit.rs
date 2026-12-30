@@ -206,8 +206,9 @@ arca::statements! { Older;
 pub fn older() -> arca::DomainSpec {
     let now = crate::DOMAIN;
     // Its threads do not say where they were stopped, nor its messages that
-    // they wait, nor either what recorded what asked for it.
-    const LATER: [&str; 11] = [
+    // they wait, nor either what recorded what asked for it, nor its steps
+    // that they were handed out.
+    const LATER: [&str; 12] = [
         "STOP_THREAD",
         "WAITING_THREADS",
         "UNANSWERED",
@@ -219,6 +220,7 @@ pub fn older() -> arca::DomainSpec {
         "ADD_TURN",
         "SAVE_TURN",
         "OPEN_FENCE",
+        "HAND_OUT",
     ];
     let is_later = |it: &&arca::Statement| LATER.contains(&it.name);
     let fits = now.statements.iter().filter(|it| !is_later(it));
