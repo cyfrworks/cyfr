@@ -2161,6 +2161,7 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		return protocol.CodeInternal, err
 	}
 	sp.relay = relayProc
+	go s.watchRelay(sp)
 	// The relay waits for its spec, doing nothing, until it is in its
 	// role's leaf, whose bounds hold it as they hold the role.
 	if err := r.leaf.Add(relayProc.pid); err != nil {
@@ -2387,6 +2388,23 @@ func (s *server) retire(sp *spawn, grace time.Duration, notify bool) {
 			}
 		}()
 	})
+}
+
+// watchRelay gives back what the pool is charged for sp's relay once that is reaped,
+// whatever of sp runs on or stays.
+func (s *server) watchRelay(sp *spawn) {
+	<-sp.relay.done
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.relayEnded(sp)
+}
+
+// relayEnded gives back, with s.mu held, what the pool is charged for sp's relay,
+// which has ended or was never started.
+func (s *server) relayEnded(sp *spawn) {
+	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
+		s.admit(s.ledger.RelayEnded(p.entry, now()))
+	}
 }
 
 // removeSpawnGroup removes a retired spawn's group, where it has one, and

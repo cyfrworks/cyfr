@@ -487,9 +487,9 @@ def room_keeper(sock, requests):
         elif kind == "place":
             mine = request["athanor"] == holder["athanor"]
             send({"v": 17, "type": "error", "id": request["id"], "code": "no_memory", "held": {
-                "need": memory.BUILD_ALLOWANCE, "free": memory.ROOM_WORK - HOLDER_BYTES,
+                "need": memory.BUILD_ALLOWANCE + memory.RELAY, "free": memory.ROOM_WORK - HOLDER_BYTES - memory.RELAY,
                 "mine": [{"kind": "build", "subject": holder["subject"], "bytes": HOLDER_BYTES}] if mine else [],
-                "others_bytes": 0 if mine else HOLDER_BYTES}})
+                "others_bytes": 0 if mine else HOLDER_BYTES + memory.RELAY}})
         elif kind == "release":
             send({"v": 17, "type": "exited", "spawn_id": SPAWN_ID, "code": None, "signal": "SIGKILL", "memory": None})
             relay.close()
@@ -585,11 +585,11 @@ class Room(unittest.TestCase):
         def edit(report):
             for asker in report["askers"]:
                 held = asker["replies"][0]["held"]
-                held["free"] = memory.ROOM_WORK - memory.BUILD_ALLOWANCE
+                held["free"] = memory.ROOM_WORK - memory.BUILD_ALLOWANCE - memory.RELAY
                 for holding in held["mine"]:
                     holding["bytes"] = memory.BUILD_ALLOWANCE
                 if held["others_bytes"]:
-                    held["others_bytes"] = memory.BUILD_ALLOWANCE
+                    held["others_bytes"] = memory.BUILD_ALLOWANCE + memory.RELAY
         self.fails(self.report(edit), "charges the holder its reading")
 
     def test_a_held_missing_the_holder_among_its_athanors_places_fails(self):
