@@ -19,6 +19,7 @@ arca::domain! {
         opus_runs: Athanor,
         opus_attempts: Athanor,
         opus_live: Home,
+        opus_kept: Home,
         opus_uncertain: Athanor,
         opus_lines: Athanor,
         opus_pins: Athanor,
@@ -230,15 +231,27 @@ arca::statements! { OpusTables;
     DROP_RATES = delete opus_rates where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
     DROP_HOLDS = delete opus_holds where "root_id = :root_id";
 
-    // The trees that ended by a time, the first of them first, and all that
-    // is kept of one. Its runs go last: the others are found by them.
-    TREES_OVER = query "SELECT r.run_id FROM own_opus_runs r
-        WHERE r.parent_id IS NULL AND r.ended_at <= :until ORDER BY r.ended_at LIMIT :most";
+    // The trees that are over, the first to have ended first, and all that is
+    // kept of one. Its runs go last: the others are found by them.
+    TREES_OVER = query "SELECT r.run_id, r.ended_at FROM own_opus_runs r
+        WHERE r.parent_id IS NULL AND r.ended_at > 0 ORDER BY r.ended_at LIMIT :most";
     DROP_EVENTS = delete opus_run_events where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
     DROP_POSTS = delete opus_uncertain where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
     DROP_ATTEMPTS = delete opus_attempts where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
     DROP_ITS_OCCURRENCES = delete opus_schedule_occurrences where "run_id IN (SELECT r.run_id FROM own_opus_runs r WHERE r.root_id = :root_id)";
     DROP_TREE = delete opus_runs where "root_id = :root_id";
+    // The first tree of each athanor to go, and when.
+    DUE_TREES = query "SELECT t.athanor_id, t.person_id, t.run_id FROM opus_kept t
+        WHERE t.due_at <= :now ORDER BY t.due_at LIMIT :most";
+    HAS_TREE = query "SELECT count(*) AS n FROM opus_kept t WHERE t.athanor_id = :athanor_id";
+    ADD_TREE = insert opus_kept (athanor_id, person_id, run_id, due_at, going);
+    TREE_GOES = update opus_kept set "going = 1" where "athanor_id = :athanor_id";
+    GOES = query "SELECT count(*) AS n FROM opus_kept t
+        WHERE t.athanor_id = :athanor_id AND t.run_id = :run_id AND t.going = 1";
+    NEXT_TREE = update opus_kept set "run_id = :run_id, due_at = :due_at, going = 0"
+        where "athanor_id = :athanor_id";
+    NO_TREE = delete opus_kept where "athanor_id = :athanor_id";
+    TREE_WAITS = update opus_kept set "due_at = :due_at" where "athanor_id = :athanor_id";
 
     // --- Triggers ---
 
@@ -679,6 +692,7 @@ arca::statements! { OpusTables;
     // --- What the home's own lists have of a scope that is erased ---
 
     DROP_LIVE_OF = delete opus_live where "athanor_id = :scope";
+    DROP_KEPT_OF = delete opus_kept where "athanor_id = :scope";
     DROP_DUE_OF = delete opus_due where "athanor_id = :scope";
     DROP_SLUGS_OF = delete opus_slugs where "athanor_id = :scope";
     DROP_ATTACHED_OF = delete opus_attached where "athanor_id = :scope";

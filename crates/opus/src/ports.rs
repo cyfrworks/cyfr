@@ -145,7 +145,8 @@ pub trait LocusPlaces: Send + Sync {
 }
 
 /// Which attempt of each run is open, and what else goes on for a person by
-/// itself, as the rows it is asked in say: a transfer of theirs, and asking a
+/// itself, as the rows it is asked in say: forgetting their runs once they
+/// were kept long enough, a transfer of theirs, and asking a
 /// tool server of theirs what it offers while that server is as it was.
 pub struct Fences;
 
@@ -153,7 +154,8 @@ impl Fences {
     /// Whether `run` is one of `rows` and `attempt` is the one it has open
     /// at the time of the transaction `rows` are read in: not one that
     /// ended, was taken over, or never was, and not one nobody holds any
-    /// more, whether or not anything has ended it yet. What a person's
+    /// more, whether or not anything has ended it yet. What forgets a
+    /// tree of theirs is open in the transaction that does. What a person's
     /// transfers go on as is open while there is one of theirs to see to, and
     /// a session of a program until it ended or another holds it.
     pub fn holds(
@@ -163,6 +165,7 @@ impl Fences {
         attempt: Generation,
     ) -> Result<bool, Refusal> {
         Ok(crate::rows::holds(rows, run, attempt)?
+            || crate::kept::holds(rows, run, attempt)?
             || crate::files::holds(rows, run, attempt)?
             || crate::programs::holds(rows, run, attempt)?
             || crate::toolservers::holds(rows, run, attempt)?)

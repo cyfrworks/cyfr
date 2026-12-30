@@ -103,6 +103,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 |---|---|
 | `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, the first 4 KiB of its input, outcome |
 | `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
+| `opus_kept` (`Home`) | The first run tree of each athanor to be deleted, whose it is, and when |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
 | `opus_lines`, `opus_pins`, `opus_rates`, `opus_holds` | What a run tree works with: guarded calls by number, address pins, rate windows, and budget holds. All of it is deleted as the tree's root ends |
 | `opus_schedules`, `opus_fires` | A schedule and its `standing_id`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
@@ -170,7 +171,7 @@ attempt  assigned ─► attached ─► open ─► closed(complete | fail | ex
 - **Uncertain outcomes.** Every host call carries a retry class (`host_api.json`: `idempotent`, `keyed`, `outcome`, or `never`). After a crash, a `never` call's effect is recorded as unknown and is never retried silently.
 - **A returned error.** A run is `completed` when its function returned, whatever it returned. Where a function returns one of two cases, `answered` says which, `ok` or `err`, as it is written down with the end; `run.get`, `run.list`, `run.events`, and `runs.changes` all carry it, so a reagent's own refusal is told apart from work that was done.
 - **What it was called with.** The beginning of a run's input is kept with it and told to its person alone: `run.get` and `run.list` leave it out for a turn.
-- **Retention.** A run tree is kept for 30 days after its root ended (`RUNS_KEPT_MS`), as long as a call's key is known. Each new run deletes up to four trees past that, with their events, inputs, outputs, uncertain posts, and schedule occurrences; an athanor that starts nothing keeps what it has. A schedule, feed, or webhook names the run it last started only while that run is kept.
+- **Retention.** A run tree is kept for 30 days after its root ended (`RUNS_KEPT_MS`), as long as a call's key is known. Opus's own sweep, which looks every 30 seconds, then deletes it with its events, inputs, outputs, uncertain posts, and schedule occurrences, whether or not its person starts anything more. The home's list (`opus_kept`) names the first tree of each athanor to go; the deletion enters that person's rows as an execution open in that transaction alone. A person the home lets in no more is tried again each hour, until they are let in or their athanor is erased. A schedule, feed, or webhook names the run it last started only while that run is kept.
 - **Settling.** `core::close` terminates a run's descendants and releases all holds inside the same transaction that commits the terminal outcome.
 
 ### 4.3 Budgets

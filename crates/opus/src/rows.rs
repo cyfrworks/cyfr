@@ -190,13 +190,13 @@ pub(crate) fn optional(row: &Row<'_>, name: &str) -> Result<Option<String>, Stor
     }
 }
 
-fn natural(row: &Row<'_>, name: &str) -> Result<u64, StoreError> {
+pub(crate) fn natural(row: &Row<'_>, name: &str) -> Result<u64, StoreError> {
     u64::try_from(row.integer(name)?).map_err(|_| CORRUPT)
 }
 
 /// What is stored of a number: every one here is far below the most a row
 /// holds.
-fn stored(number: u64) -> Value<'static> {
+pub(crate) fn stored(number: u64) -> Value<'static> {
     Value::Integer(i64::try_from(number).unwrap_or(i64::MAX))
 }
 
@@ -306,7 +306,7 @@ impl Record for Live {
     }
 }
 
-struct Count(u64);
+pub(crate) struct Count(pub(crate) u64);
 
 impl Record for Count {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
@@ -1286,22 +1286,38 @@ pub(crate) fn rests(rows: &impl ScopedTx, root: RunId) -> Result<(), StoreError>
     Ok(())
 }
 
-/// Forgets the first `most` trees of this athanor whose root ended by
-/// `until`: their runs, and all that is kept of each.
-pub(crate) fn forget_trees(rows: &impl ScopedTx, until: u64, most: u64) -> Result<(), StoreError> {
-    let which = [("until", stored(until)), ("most", stored(most))];
-    let over: Vec<Named> = rows.many(TREES_OVER, which)?;
-    for root in named(over) {
-        let root = root.to_string();
-        for change in [
-            DROP_EVENTS,
-            DROP_POSTS,
-            DROP_ATTEMPTS,
-            DROP_ITS_OCCURRENCES,
-            DROP_TREE,
-        ] {
-            rows.run(change, [("root_id", Value::Text(&root))])?;
-        }
+/// A tree whose root has ended, and when that was.
+pub(crate) struct Over {
+    pub(crate) root: RunId,
+    pub(crate) at: u64,
+}
+
+impl Record for Over {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self {
+            root: Named::read(row)?.0,
+            at: natural(row, "ended_at")?,
+        })
+    }
+}
+
+/// The first `most` trees of this athanor that are over, the first to have
+/// ended first.
+pub(crate) fn over(rows: &impl ScopedRead, most: u64) -> Result<Vec<Over>, StoreError> {
+    rows.many(TREES_OVER, [("most", stored(most))])
+}
+
+/// Forgets the tree under `root`: its runs, and all that is kept of each.
+pub(crate) fn forget_tree(rows: &impl ScopedTx, root: RunId) -> Result<(), StoreError> {
+    let root = root.to_string();
+    for change in [
+        DROP_EVENTS,
+        DROP_POSTS,
+        DROP_ATTEMPTS,
+        DROP_ITS_OCCURRENCES,
+        DROP_TREE,
+    ] {
+        rows.run(change, [("root_id", Value::Text(&root))])?;
     }
     Ok(())
 }

@@ -187,18 +187,20 @@ pub(super) fn offers_before(
 }
 
 impl Opus {
-    /// Sees to every transfer whose time has come, now and every so often,
-    /// until its token is cancelled.
+    /// Sees to every transfer whose time has come, and to every tree of runs
+    /// that was kept long enough, now and every so often, until its token is
+    /// cancelled.
     pub(crate) fn sweeps(&self) -> Work {
         let opus = self.clone();
         Box::new(move |token| {
             let opus = opus.clone();
             Box::pin(async move {
                 loop {
-                    let swept = opus.files().sweep().await;
-                    // Another process has the home, and sees to it.
-                    if swept.is_err_and(|why| why.class == Class::NotOwner) {
-                        return Exit::Done;
+                    for swept in [opus.files().sweep().await, opus.forgets_runs().await] {
+                        // Another process has the home, and sees to it.
+                        if swept.is_err_and(|why| why.class == Class::NotOwner) {
+                            return Exit::Done;
+                        }
                     }
                     let waits = tokio::time::timeout(SWEEP_EVERY, token.cancelled());
                     if waits.await.is_ok() {

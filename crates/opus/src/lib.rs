@@ -22,6 +22,7 @@ mod feeds;
 mod files;
 mod handlers;
 mod host;
+mod kept;
 mod loci;
 mod locus;
 mod mcp;
@@ -216,7 +217,8 @@ impl Opus {
     /// after its places on nodes, ending each attempt nobody holds any more, telling the worker service to end each run that was ended
     /// here, once that end has committed, telling the runs that wait at a card
     /// what its person answered, starting each schedule and each feed at its
-    /// time for as long as its standing acts, ending the offers whose time
+    /// time for as long as its standing acts, forgetting the runs that were kept
+    /// long enough, ending the offers whose time
     /// came or whose people parted, asking the tool servers in use what they
     /// offer, speaking for its people's programs to the service that runs
     /// them, and reading what the home's Locus counted.

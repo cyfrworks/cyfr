@@ -9,8 +9,8 @@ use sanctum::{ATHANOR_PURGING, SHARED_THREAD_PURGING};
 
 use crate::tables::{
     CURSORS, DROP_ATTACHED_OF, DROP_COUNTED_OF, DROP_DISK_OF, DROP_DUE_OF, DROP_FOLDERS_OF,
-    DROP_LIVE_OF, DROP_SLUGS_OF, DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF, GIVEN_UP,
-    OpusTables,
+    DROP_KEPT_OF, DROP_LIVE_OF, DROP_SLUGS_OF, DROP_SWEEPS_OF, DROP_TOOL_ASKS_OF, DROP_USE_OF,
+    GIVEN_UP, OpusTables,
 };
 use crate::{Opus, loci};
 
@@ -61,6 +61,7 @@ pub(crate) fn batch<'x>(
     let home = tx.home::<OpusTables>();
     for lists in [
         DROP_LIVE_OF,
+        DROP_KEPT_OF,
         DROP_DUE_OF,
         DROP_SLUGS_OF,
         DROP_ATTACHED_OF,
