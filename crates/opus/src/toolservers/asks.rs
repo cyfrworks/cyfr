@@ -21,7 +21,7 @@ use tokio::time::Instant;
 
 use super::reach::Whose;
 use super::rows::{self, Server};
-use super::{NO_SERVER, NOT_ASKED, ToolServers, is_a_program, unanswered};
+use super::{ASK_WITHIN, NO_SERVER, NOT_ASKED, ToolServers, is_a_program, unanswered};
 use crate::Opus;
 use crate::core::tools::{self, Declared, Taking};
 use crate::mcp::client::{Client, Greeted, schema_of};
@@ -33,8 +33,6 @@ use crate::tables::OpusTables;
 /// Rises when a server is due to be asked.
 pub(super) const ASKS: Head = Head::new("opus.toolserver.asks");
 
-/// How long a server has to say what it offers.
-const ASK_WITHIN: Duration = Duration::from_secs(15);
 /// How long an asking is its own that has begun: one that was cut off with
 /// the home is due again after it.
 const HELD_MS: u64 = 60_000;
@@ -100,7 +98,7 @@ impl ToolServers<'_> {
     /// Asks the server of `ask` what it offers, for `person`, and keeps it.
     /// Why it does not answer as it should is kept too, and what it offered
     /// before stays. Asked again meanwhile, it is that which is kept. It answers
-    /// the number of this look (`Links::has_kept`), and fails where nothing was
+    /// the number of this look (`Links::is_known`), and fails where nothing was
     /// asked, or where nothing of it was kept.
     pub(super) async fn asks(
         &self,
@@ -193,11 +191,13 @@ impl ToolServers<'_> {
             Ok::<_, Refusal>(server)
         });
         let before = found.await?;
-        let asked = self.asks(before.ask, op.person(), before.revision).await;
-        self.opus.links.is_looked_at(before.ask).await;
-        // Whoever asked it since may have come to nothing.
-        let has_kept = |look| self.opus.links.has_kept(before.ask, look);
-        let is_known = asked.and_then(|look| has_kept(look).then_some(()).ok_or(NOT_ASKED));
+        let (ask, revision, links) = (before.ask, before.revision, &self.opus.links);
+        let is_known = match self.asks(ask, op.person(), revision).await {
+            Ok(look) if links.is_known(ask, revision, look).await => Ok(()),
+            // Whoever asked it since came to nothing, or did not in time.
+            Ok(_) => Err(NOT_ASKED),
+            Err(why) => Err(why),
+        };
         let stands = store.read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;

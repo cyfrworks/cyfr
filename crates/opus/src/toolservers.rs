@@ -38,7 +38,7 @@ use prima::task::{Canceller, Token};
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
-use tokio::time::Instant;
+use tokio::time::{Instant, timeout};
 
 use crate::card::{Listed, Stands, said, text};
 use crate::core::Url;
@@ -158,6 +158,8 @@ const MAX_SERVERS: usize = 64;
 /// How many tools one answer lists, and how much each says of itself there.
 const AT_ONCE: u64 = 64;
 const MAX_LINE_CHARS: usize = 512;
+/// How long a server has to say what it offers.
+const ASK_WITHIN: Duration = Duration::from_secs(15);
 /// How long a tool may take.
 const USE_WITHIN: Duration = Duration::from_secs(110);
 /// How often one use greets a program that was started again since.
@@ -243,21 +245,30 @@ impl Links {
         })
     }
 
-    /// Whether what came of the look `number`, or of a later one, was kept.
-    fn has_kept(&self, ask: RunId, number: u64) -> bool {
-        let looks = lock(&self.looks);
-        looks.get(&ask).is_some_and(|looks| looks.kept >= number)
-    }
-
-    /// Waits until nobody asks it what it offers.
-    async fn is_looked_at(&self, ask: RunId) {
-        loop {
-            let last = lock(&self.looks).get(&ask).map(|looks| looks.over.clone());
-            match last.filter(|over| !over.is_cancelled()) {
-                Some(over) => over.cancelled().await,
-                None => return,
+    /// Whether what came of the look `number` of the server that is asked by
+    /// `ask`, as it is at `revision`, or of a later one of the same, is kept.
+    /// Where neither is yet, and another took its place, that one is waited for
+    /// as long as a server has to answer. What is asked of the server at another
+    /// revision is waited for by nobody here.
+    async fn is_known(&self, ask: RunId, revision: u64, number: u64) -> bool {
+        let known = async {
+            loop {
+                let over = {
+                    let looks = lock(&self.looks);
+                    let looks = looks.get(&ask).filter(|looks| looks.revision == revision);
+                    match looks {
+                        None => return false,
+                        Some(looks) if looks.kept >= number => return true,
+                        Some(looks) => looks.over.clone(),
+                    }
+                };
+                if over.is_cancelled() {
+                    return false;
+                }
+                over.cancelled().await;
             }
-        }
+        };
+        timeout(ASK_WITHIN, known).await.unwrap_or(false)
     }
 
     fn begins(self: &Arc<Self>, ask: RunId) -> Result<AtWork, Refusal> {
