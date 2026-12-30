@@ -133,12 +133,14 @@ export class Threads {
       const current = (place.thread ?? "today") === this.#here;
       const made = button(label, () => go(place), {
         class: pair ? "thread-link pair" : "thread-link",
-        title: seat && seat !== label ? `${label} · With ${seat}` : label,
+        title: seat !== undefined && (!pair || seat !== label) ? `${label} · With ${seat}` : label,
         "aria-description": seat ? (pair ? `With ${seat} alone` : `With ${seat}`) : undefined,
         "aria-current": current ? "page" : undefined,
       });
       // Of what it says, the title alone is cut short: whom a pair is with always stands.
-      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), seat && seat !== label && el("small", {}, `With ${seat}`)));
+      // A group says who sits there whatever it is titled, a name among it: only a pair nobody titled, which is called by the other one, says them once.
+      const beside = seat !== undefined && (!pair || seat !== label);
+      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, `With ${seat}`)));
       if (current || this.#focused === undefined) this.#focused = made;
       return made;
     };

@@ -45,6 +45,8 @@ test("everyone is called by the name they hold, and nobody by an id", async () =
   assert.deepEqual([here.by(undefined), here.by({ person: ANA }), here.by({ aqua: ME }), here.by({ aqua: ANA }), here.by({ home: ME })], ["You", "@ana", "Your Aqua", "@ana’s Aqua", "Your CYFR"]);
   // Who else sits somewhere is one line, which says how many it leaves out.
   assert.deepEqual([here.among([], 0), here.among([ANA], 1), here.among([ANA, BEN], 5)], [undefined, "@ana", `@ana, ${someone(BEN)} and 3 more`]);
+  // It names three at the most, however many it is given.
+  assert.equal(here.among([ANA, BEN, ANA, BEN], 9), `@ana, ${someone(BEN)}, @ana and 6 more`);
   for (const said of [here.name(ANA), here.name(BEN)]) assert.doesNotMatch(said, /usr_|per_/);
 });
 

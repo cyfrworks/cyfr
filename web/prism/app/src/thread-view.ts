@@ -42,7 +42,7 @@ export interface Kept {
   kind?: "group" | "pair";
   /** Something was said in a thread nobody had named: this is it. */
   known(thread: string): void;
-  /** It was renamed, put away or left. */
+  /** It was renamed, put away or left, or who sits in it is another: the list says it as it is now. */
   changed(change: { title?: string; gone?: true }): void;
 }
 
@@ -542,7 +542,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
       seats.replaceChildren(
         ...seated.map((person) => {
           const isMe = person === people.me?.person;
-          const leaves = () => does(() => kernel.call("shared_thread.remove", { thread, person }), () => (isMe ? kept.changed({ gone: true }) : void read()));
+          const leaves = () => does(() => kernel.call("shared_thread.remove", { thread, person }), () => (isMe ? kept.changed({ gone: true }) : (void read(), kept.changed({}))));
           const who = el("span", {});
           people.says(who, () => void (who.textContent = people.name(person)));
           return row(who, "", sure(isMe ? "Leave" : "Remove", leaves));
@@ -555,7 +555,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
     }
   }
   const person = el("input", { "aria-label": "Who to seat, by their id here", placeholder: "usr_…" });
-  const add = button("Add someone", () => person.value.trim() !== "" && does(() => kernel.call("shared_thread.add", { thread, person: person.value.trim() }), () => (void read(), void (person.value = ""))));
+  const add = button("Add someone", () => person.value.trim() !== "" && does(() => kernel.call("shared_thread.add", { thread, person: person.value.trim() }), () => (void read(), kept.changed({}), void (person.value = ""))));
   const listens = (on: boolean) => button(on ? "Have your Aqua listen" : "Stop your Aqua listening", () => does(() => update({ aqua_listens: on }), () => void (feedback.textContent = on ? "Your Aqua listens here." : "Your Aqua listens here no more.")));
   const called = shared ? "People and settings" : "Thread settings";
   const folded = floating(el(
