@@ -158,18 +158,23 @@ UPDATE nodes SET held = 1`
 // Found is what is held of a hostd.db that was found to be put back.
 type Found struct{ Homes, Nodes int }
 
-func (f Found) String() string {
+// What is what is held, in words.
+func (f Found) What() string {
 	many := func(n int, one, more string) string {
 		if n == 1 {
 			return "1 " + one
 		}
 		return fmt.Sprintf("%d %s", n, more)
 	}
-	const says = "hostd.db was put back, or hostd.run beside it is lost"
+	return many(f.Homes, "home", "homes") + " and the trust in " + many(f.Nodes, "other node", "other nodes")
+}
+
+func (f Found) String() string {
+	const says = "hostd.db was put back, or hostd.run beside it is lost: "
 	if f == (Found{}) {
-		return says + ": it has no home and no other node, and nothing is held"
+		return says + "it has no home and no other node, and nothing is held"
 	}
-	return fmt.Sprintf("%s: %s and the trust in %s are held before `cyfr-hostd node unbar`", says, many(f.Homes, "home", "homes"), many(f.Nodes, "other node", "other nodes"))
+	return says + f.What() + " are held until `cyfr-hostd node unbar` ends that"
 }
 
 // Found is what is held where this hostd.db was found to be put back as it was opened, or nil.

@@ -810,7 +810,7 @@ func TestARestoreEndsWithWhomTheNodeTrusts(t *testing.T) {
 	if answer, _ := Run(t.Context(), n, database, Command{Do: "node unbar"}); answer.Exit != Done || !strings.Contains(answer.Err, "trusted again, as when the backup was made: "+otherNode+".") || !strings.HasSuffix(answer.Out, "CYFR_RESTORE_DECLARED=1\n") {
 		t.Errorf("%+v", answer)
 	}
-	if answer, _ := Run(t.Context(), n, database, Command{Do: "node status"}); !strings.Contains(answer.Out, "HELD FOR A RESTORE     0 homes, and the trust in 1 other nodes") {
+	if answer, _ := Run(t.Context(), n, database, Command{Do: "node status"}); !strings.Contains(answer.Out, "HELD FOR A RESTORE     0 homes and the trust in 1 other node: ") {
 		t.Errorf("it printed\n%s", answer.Out)
 	}
 	is.Held.Homes = 1
