@@ -13,6 +13,7 @@ import (
 	goruntime "runtime"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/homekeys"
@@ -24,8 +25,7 @@ import (
 
 const (
 	// maxStrangers is how many connections may be open at once whose hello
-	// was not taken yet: one more takes the place of one that has said nothing
-	// (enters).
+	// was not taken yet: one more takes the place of a silent one (enters).
 	maxStrangers = 64
 	// maxOfOneHost is how many of them may be of one address, so that no
 	// neighbour keeps every home out.
@@ -73,11 +73,19 @@ type Homes struct {
 }
 
 // stranger is a connection from an address whose hello was not taken yet, silent
-// until it has said one.
+// until anything of its handshake has come.
 type stranger struct {
-	conn   net.Conn
-	from   string
-	silent bool
+	net.Conn
+	from  string
+	heard atomic.Bool
+}
+
+func (it *stranger) Read(b []byte) (int, error) {
+	n, err := it.Conn.Read(b)
+	if n > 0 {
+		it.heard.Store(true)
+	}
+	return n, err
 }
 
 // refusal is why hellos of home, as they say, are not taken.
@@ -166,42 +174,41 @@ func hostOf(c net.Conn) string {
 }
 
 // enters is conn as a stranger, or nil where there is no place for it. Homes may
-// share one address, so where all of its places are taken, or all there are, the
-// one that has said nothing for longest gives its own up: of the same address, or
-// of the one that has most. Whoever holds places and says nothing so keeps no home
-// out that says who it is.
+// share one address, so where all of its places are taken, or all there are, a
+// silent one gives its own up: of the same address, or of the one that has most
+// silent ones, and there the one that came first. Whoever holds places and says
+// nothing so keeps no home out, however slowly that one says who it is.
 func (h *Homes) enters(conn net.Conn) *stranger {
-	it := &stranger{conn: conn, from: hostOf(conn), silent: true}
+	it := &stranger{Conn: conn, from: hostOf(conn)}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	of := map[string]int{}
-	most := it.from
+	here, silent := 0, map[string]int{}
 	for _, other := range h.strangers {
-		if of[other.from]++; of[other.from] > of[most] {
-			most = other.from
+		if other.from == it.from {
+			here++
+		}
+		if !other.heard.Load() {
+			silent[other.from]++
 		}
 	}
-	full := len(h.strangers) >= maxStrangers
-	if of[it.from] >= maxOfOneHost {
-		full, most = true, it.from
-	}
-	if full {
-		longest := slices.IndexFunc(h.strangers, func(other *stranger) bool { return other.silent && other.from == most })
-		if longest < 0 {
+	if here >= maxOfOneHost || len(h.strangers) >= maxStrangers {
+		gives := -1
+		for i, other := range h.strangers {
+			if other.heard.Load() || here >= maxOfOneHost && other.from != it.from {
+				continue
+			}
+			if gives < 0 || silent[other.from] > silent[h.strangers[gives].from] {
+				gives = i
+			}
+		}
+		if gives < 0 {
 			return nil
 		}
-		_ = h.strangers[longest].conn.Close()
-		h.strangers = slices.Delete(h.strangers, longest, longest+1)
+		_ = h.strangers[gives].Close()
+		h.strangers = slices.Delete(h.strangers, gives, gives+1)
 	}
 	h.strangers = append(h.strangers, it)
 	return it
-}
-
-// said is that it has said a hello, which is being judged.
-func (h *Homes) said(it *stranger) {
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	it.silent = false
 }
 
 // entered is that it is a stranger no more.
@@ -255,13 +262,12 @@ func (h *Homes) taken(home string) {
 // make one, so what is wrong with a stranger's is not logged but where it
 // names a home and does not prove it (news).
 func (h *Homes) take(it *stranger) {
-	raw := it.conn
-	defer raw.Close()
+	defer it.Close()
 	defer h.entered(it)
 	ctx, cancel := context.WithTimeout(h.ctx, stream.GreetedWithin)
 	defer cancel()
-	_ = raw.SetDeadline(time.Now().Add(stream.GreetedWithin))
-	conn := tls.Server(raw, h.tls)
+	_ = it.SetDeadline(time.Now().Add(stream.GreetedWithin))
+	conn := tls.Server(it, h.tls)
 	if conn.HandshakeContext(ctx) != nil || conn.ConnectionState().NegotiatedProtocol != locusstream.ALPN {
 		return
 	}
@@ -273,7 +279,6 @@ func (h *Homes) take(it *stranger) {
 	if err != nil || f.Says == nil || f.Says.Hello == nil {
 		return
 	}
-	h.said(it)
 	hello := *f.Says.Hello
 	refuse := func(why locusstream.Unwelcome) {
 		if h.news(hello.Home, string(why)) {

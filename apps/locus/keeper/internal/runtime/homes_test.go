@@ -953,32 +953,53 @@ func TestAStrangerIsHungUpOn(t *testing.T) {
 	}
 }
 
+// strangers are how many connections have a place whose hello was not taken yet,
+// and how many of them something was heard of.
+func (r *serviceRig) strangers() (all, heard int) {
+	r.homes.mu.Lock()
+	defer r.homes.mu.Unlock()
+	for _, it := range r.homes.strangers {
+		if it.heard.Load() {
+			heard++
+		}
+	}
+	return len(r.homes.strangers), heard
+}
+
+// connects is n connections from an address, one after another, each of which
+// says says and nothing more.
+func (r *serviceRig) connects(n int, from, says string) (made []net.Conn) {
+	r.t.Helper()
+	d := net.Dialer{LocalAddr: &net.TCPAddr{IP: net.ParseIP(from)}}
+	for range n {
+		c, err := d.Dial("tcp4", r.address)
+		if err != nil {
+			r.t.Fatal(err)
+		}
+		r.t.Cleanup(func() { _ = c.Close() })
+		if _, err := io.WriteString(c, says); err != nil {
+			r.t.Fatal(err)
+		}
+		made = append(made, c)
+	}
+	return made
+}
+
 // Strangers are few at once, and each has a moment. Those that say nothing keep no
 // home out that shares their address: one more takes the place of the one that has
 // been silent longest.
 func TestStrangersThatSayNothingKeepNoHomeOut(t *testing.T) {
 	r := startServiceAlone(t, runtimetest.Start(t))
-	strangers := func() int { r.homes.mu.Lock(); defer r.homes.mu.Unlock(); return len(r.homes.strangers) }
-	var raw []net.Conn
-	silent := func() {
-		c, err := net.Dial("tcp4", r.address)
-		if err != nil {
-			t.Fatal(err)
-		}
-		t.Cleanup(func() { _ = c.Close() })
-		raw = append(raw, c)
-	}
-	for n := range maxOfOneHost {
-		silent()
-		r.waitUntil("it taken", func() bool { return strangers() == n+1 })
-	}
+	strangers := func() int { all, _ := r.strangers(); return all }
+	raw := r.connects(1, "127.0.0.1", "")
+	r.waitUntil("the first taken", func() bool { return strangers() == 1 })
+	raw = append(raw, r.connects(maxOfOneHost-1, "127.0.0.1", "")...)
+	r.waitUntil("all taken", func() bool { return strangers() == maxOfOneHost })
 	r.welcome, r.stream = r.dials(r.host)
 	if !closedWithin(raw[0], 2*time.Second) {
 		t.Fatal("the one silent longest kept its place")
 	}
-	for range 3 * maxOfOneHost {
-		silent()
-	}
+	raw = append(raw, r.connects(3*maxOfOneHost, "127.0.0.1", "")...)
 	r.waitUntil("the last of them taken", func() bool { return closedWithin(raw[3*maxOfOneHost-1], 2*time.Second) })
 	if n := strangers(); n > maxOfOneHost {
 		t.Fatalf("%d strangers of one address are here", n)
@@ -994,6 +1015,97 @@ func TestStrangersThatSayNothingKeepNoHomeOut(t *testing.T) {
 		}
 	}
 	r.waitUntil("nobody left", func() bool { return strangers() == 0 })
+}
+
+// slowly dials for host over a line that passes the first byte of what it says and
+// holds the rest until goes is closed, and answers what came of it.
+func (r *serviceRig) slowly(host *runtimetest.Host, goes <-chan struct{}) <-chan error {
+	r.t.Helper()
+	line, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	r.t.Cleanup(func() { _ = line.Close() })
+	go func() {
+		near, err := line.Accept()
+		if err != nil {
+			return
+		}
+		defer near.Close()
+		far, err := net.Dial("tcp4", r.address)
+		if err != nil {
+			return
+		}
+		defer far.Close()
+		if _, err := io.CopyN(far, near, 1); err != nil {
+			return
+		}
+		<-goes
+		go func() { _, _ = io.Copy(far, near); _ = far.Close() }()
+		_, _ = io.Copy(near, far)
+	}()
+	welcomed := make(chan error, 1)
+	go func() {
+		_, _, err := host.Dial(line.Addr().String(), r.loci, host.Key(testService))
+		welcomed <- err
+	}()
+	return welcomed
+}
+
+// A home that is slow to say who it is keeps its place beside any number of
+// connections of its address that say nothing, whichever came first.
+func TestASlowHomeKeepsItsPlaceBesideSilentOnes(t *testing.T) {
+	for _, first := range []int{0, maxOfOneHost - 1} {
+		t.Run(fmt.Sprintf("%d before it", first), func(t *testing.T) {
+			r := startServiceAlone(t, runtimetest.Start(t))
+			r.connects(first, "127.0.0.1", "")
+			r.waitUntil("those before it taken", func() bool { all, _ := r.strangers(); return all == first })
+			goes := make(chan struct{})
+			welcomed := r.slowly(r.host, goes)
+			r.waitUntil("the home heard", func() bool { all, heard := r.strangers(); return all == first+1 && heard == 1 })
+			later := r.connects(2*maxOfOneHost, "127.0.0.1", "")
+			if !closedWithin(later[0], 2*time.Second) {
+				t.Fatal("a silent one kept its place as the last came")
+			}
+			close(goes)
+			if err := <-welcomed; err != nil {
+				t.Fatalf("the home was put out: %v", err)
+			}
+		})
+	}
+}
+
+// Where every place there is is taken, a silent connection of any address makes
+// room for a home of another, though the address with the most has no silent one;
+// only where nobody is silent is one more closed as it comes.
+func TestAHomeComesInWhileAnyStrangerIsSilent(t *testing.T) {
+	r := startServiceAlone(t, runtimetest.Start(t))
+	const said = "\x16"
+	r.connects(maxOfOneHost, "127.0.0.2", said)
+	silent := r.connects(2, "127.0.0.3", "")
+	for n := range 4 {
+		r.connects([]int{12, 12, 12, 10}[n], fmt.Sprintf("127.0.0.%d", 4+n), said)
+	}
+	r.waitUntil("every place taken", func() bool {
+		all, heard := r.strangers()
+		return all == maxStrangers && heard == maxStrangers-len(silent)
+	})
+	if _, _, err := r.host.Dial(r.address, r.loci, r.key); err != nil {
+		t.Fatalf("the home did not come in: %v", err)
+	}
+	if !closedWithin(silent[0], 2*time.Second) {
+		t.Fatal("the one silent longest kept its place")
+	}
+	r.connects(1, "127.0.0.8", said)
+	r.waitUntil("every place taken again", func() bool { all, _ := r.strangers(); return all == maxStrangers })
+	r.connects(1, "127.0.0.9", said)
+	if !closedWithin(silent[1], 2*time.Second) {
+		t.Fatal("the last silent one kept its place")
+	}
+	r.waitUntil("nobody silent", func() bool { all, heard := r.strangers(); return all == maxStrangers && heard == all })
+	if !closedWithin(r.connects(1, "127.0.0.10", "")[0], 2*time.Second) {
+		t.Fatal("one more has a place though nobody is silent")
+	}
 }
 
 // A Locus whose keeper cannot say who it is serves no homes.
