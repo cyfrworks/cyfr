@@ -445,7 +445,10 @@ impl Home {
         let wrote = self.rows(who, move |rows| {
             tree::write(rows, &path, None, staged, &drew_on)
         });
-        assert!(matches!(wrote.await, Ok(tree::Wrote::Written(_))));
+        assert!(matches!(
+            wrote.await,
+            Ok(tree::Wrote::Written(_) | tree::Wrote::Had(_))
+        ));
     }
 
     pub(super) async fn deletes(&self, who: PersonId, path: &str) {
