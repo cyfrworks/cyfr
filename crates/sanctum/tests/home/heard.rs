@@ -148,7 +148,7 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
 
     // Whether a card's asker may go on is what its person said.
     let run = RunId::mint(1, [1; 10]);
-    for (number, verdict, asks_again) in [
+    for (number, verdict, allowed) in [
         (1, "allow_once", true),
         (2, "deny", false),
         (3, "allow_always", true),
@@ -158,7 +158,11 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
         let card = asked_card(home.checks(line).await);
         assert_eq!(hears(&home, &ear).await, []);
         answer(home.says(&me, card, verdict).await);
-        let settled = Word::Settled(CardSettled { card, asks_again });
+        let settled = Word::Settled(CardSettled {
+            card,
+            allowed,
+            gone: false,
+        });
         assert_eq!(hears(&home, &ear).await, [(athanor, settled)], "{verdict}");
     }
     let withdrawn = asked_card(home.checks(http(run, person, 4, "gone")).await);
@@ -176,8 +180,15 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
     // Whoever looks at the cards ends the one whose time is up.
     assert!(home.waiting(&me).await.is_empty());
     let ended = [withdrawn, expired].map(|card| {
-        let asks_again = false;
-        (athanor, Word::Settled(CardSettled { card, asks_again }))
+        let (allowed, gone) = (false, false);
+        (
+            athanor,
+            Word::Settled(CardSettled {
+                card,
+                allowed,
+                gone,
+            }),
+        )
     });
     assert_eq!(hears(&home, &ear).await, ended);
 
@@ -204,7 +215,8 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
     answer(home.revoke(&me, BOT).await);
     let settled = Word::Settled(CardSettled {
         card,
-        asks_again: true,
+        allowed: false,
+        gone: true,
     });
     assert_eq!(hears(&home, &ear).await, [(athanor, settled)]);
 }

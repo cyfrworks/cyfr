@@ -59,12 +59,21 @@ pub const CARD_SETTLED: RecordKind = RecordKind::new("sanctum.card.settled");
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardSettled {
     pub card: CardId,
-    /// Whether whoever asked asks again, and is decided then: its person said
-    /// yes, or the credential it asked about is no more, and the home says so.
-    /// One that was denied, was cancelled, expired or was withdrawn otherwise
-    /// is answered no.
-    #[serde(rename = "allowed")]
-    pub asks_again: bool,
+    /// Whether its person said yes.
+    pub allowed: bool,
+    /// Whether it was withdrawn because the credential it asked about is no
+    /// more, which is said only where it is so: nobody said no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+impl CardSettled {
+    /// Whether whoever asked asks again, and is decided then: allowed, or told
+    /// that there is no such credential. One that was denied, was cancelled,
+    /// expired or was withdrawn otherwise is answered no.
+    pub fn asks_again(&self) -> bool {
+        self.allowed || self.gone
+    }
 }
 
 /// How long a confirmation waits for its signature.
@@ -489,17 +498,17 @@ pub(crate) fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
         row.verdict,
         Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
     );
-    ends(rows, row, answered && is_yes)
-}
-
-/// The same, where whoever asked `asks_again` or is answered no
-/// (`CardSettled`).
-fn ends(rows: &RowsMut<'_, '_>, row: &mut CardRow, asks_again: bool) -> Kept<()> {
-    keep(rows, row)?;
     let settled = CardSettled {
         card: row.id,
-        asks_again,
+        allowed: answered && is_yes,
+        gone: false,
     };
+    ends(rows, row, settled)
+}
+
+/// The same, with what whoever asked is told of it.
+fn ends(rows: &RowsMut<'_, '_>, row: &mut CardRow, settled: CardSettled) -> Kept<()> {
+    keep(rows, row)?;
     let record = OutboxRecord {
         kind: CARD_SETTLED,
         source_id: row.id.to_string(),
@@ -3150,7 +3159,12 @@ pub(crate) fn withdraw(
 pub(crate) fn withdraw_of(rows: &RowsMut<'_, '_>, entry: EntryId) -> Result<(), Refusal> {
     for mut row in rows.cards_waiting_for(entry)? {
         row.state = CardState::Withdrawn;
-        ends(rows, &mut row, true)?;
+        let settled = CardSettled {
+            card: row.id,
+            allowed: false,
+            gone: true,
+        };
+        ends(rows, &mut row, settled)?;
     }
     Ok(())
 }

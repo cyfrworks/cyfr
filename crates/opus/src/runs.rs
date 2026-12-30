@@ -477,10 +477,10 @@ impl Consumer for Settled {
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         let Self(opus) = self;
-        let CardSettled { card, asks_again } = record.read()?;
+        let settled: CardSettled = record.read()?;
         if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
             opus.runs()
-                .card_settled(&tx.athanor(&grant), card, asks_again)?;
+                .card_settled(&tx.athanor(&grant), settled.card, settled.asks_again())?;
         }
         Ok(Reaction::Done)
     }

@@ -23,7 +23,7 @@ use crate::shares::Sharing;
 use crate::tables::{Rows, RowsMut};
 
 /// Rises when a credential is stored, is changed or ends.
-pub(crate) const VAULT: Head = Head::new("sanctum.vault.changed");
+pub const VAULT: Head = Head::new("sanctum.vault.changed");
 
 /// A credential of someone else's and one that never was, said alike.
 pub(crate) const NO_ENTRY: Refusal = Refusal::new(

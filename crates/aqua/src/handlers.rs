@@ -354,14 +354,10 @@ impl ThreadHandlers for Aqua {
                 let _stopping = stopping;
                 let rows = tx.athanor(&call.enter(tx)?);
                 Threads::get(&rows, thread)?;
-                let Some((turn, next)) = engine.turns(tx, &rows).stop(thread, call.standing())?
-                else {
-                    return Ok(ThreadStopAnswer::Idle {});
-                };
-                // A turn its person had said yes to, and that waited for the
-                // thread to be free, goes on.
-                engine.starts_after(tx, next.into_iter().collect());
-                Ok(ThreadStopAnswer::Stopped { turn })
+                let stopped = engine.turns(tx, &rows).stop(thread, call.standing())?;
+                Ok(stopped.map_or(ThreadStopAnswer::Idle {}, |turn| {
+                    ThreadStopAnswer::Stopped { turn }
+                }))
             });
             stopped.await
         })
@@ -665,6 +661,7 @@ impl CardHandlers for Aqua {
                             surface: "card",
                             key: &key,
                             read: &done.read,
+                            asked: None,
                         };
                         messages::note(&rows, at, &by, said)?;
                         let next = engine.turns(tx, &rows).begin(thread)?;
@@ -992,7 +989,9 @@ mod tests {
             let of = engine.clone();
             let started = store.write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
-                let next = of.turns(tx, &rows).card_settled(card, true)?;
+                let next = of
+                    .turns(tx, &rows)
+                    .card_settled(card, true, Some(prima::Seq(1)))?;
                 Ok::<_, Refusal>(next.is_some())
             });
             assert!(!started.await.unwrap());

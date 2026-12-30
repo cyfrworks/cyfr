@@ -383,6 +383,50 @@ async fn an_athanor_whose_crew_does_not_read_is_given_up_on_for_that() {
     assert_eq!(stands_at(&home, RULES).await.content, "The rules, v2.");
 }
 
+/// What `me` changes of their crew, as they are answered.
+async fn changes(home: &Home, args: serde_json::Value) -> aqua::ops::crew::Member {
+    let gate = home.sanctum.gate();
+    let caller = person(me());
+    let call = gate.admit::<CrewSet>(&caller, raw(&args, "s")).await;
+    let set = CrewHandlers::set(&*home.aqua, call.unwrap()).await;
+    let Ok(CrewSetAnswer::Set { member }) = set else {
+        panic!("{args}: {set:?}")
+    };
+    member
+}
+
+/// Whoever changes a sentence of their Aqua has chosen no model by it: with
+/// the sentence put back it is as it shipped, and follows the next release.
+/// To say what is so already changes nothing, before a release and after.
+#[tokio::test]
+async fn what_a_person_did_not_choose_stays_with_the_release_whatever_else_they_change() {
+    let home = home(Scripted::default());
+    let told = json!({ "name": SOUL });
+    let member = changes(&home, told.clone()).await;
+    assert_eq!((member.revision, member.shipped), (0, true));
+
+    brings(&home, &Release::of("v1")).await;
+    let member = changes(&home, told.clone()).await;
+    assert_eq!((member.revision, member.shipped), (1, true));
+    let text = |text: &str| json!({ "name": SOUL, "text": text });
+    let member = changes(&home, text("Mine.")).await;
+    assert_eq!((member.revision, member.shipped), (2, false));
+    let member = changes(&home, text("The soul, v1.")).await;
+    assert_eq!((member.revision, member.shipped), (3, true));
+    brings(&home, &Release::of("v2")).await;
+    let soul = stands_at(&home, SOUL).await;
+    assert_eq!(soul, as_shipped(4, "The soul, v2."));
+
+    // What they did choose is theirs, and no release takes it back.
+    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
+    let chosen = changes(&home, json!({ "name": SOUL, "brain": model })).await;
+    assert_eq!((chosen.revision, chosen.shipped), (5, false));
+    let member = changes(&home, text("Mine.")).await;
+    assert_eq!((member.revision, &member.brain), (6, &chosen.brain));
+    let member = changes(&home, told).await;
+    assert_eq!((member.revision, &member.brain), (6, &chosen.brain));
+}
+
 /// A home whose crew had files opens with none of them, and with every word
 /// of the soul, the rules and each member as it was, at every revision. What
 /// the files held is nobody's then, and is collected.
@@ -501,7 +545,10 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
     let place = Place::new();
     let (home, lease) = place.opens(&Release::of("v1"));
     testing::resident(&home.sanctum, me()).await;
-    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
+    let model = |model: &str| {
+        let model = json!({ "reagent": "r:local.openrouter:2.0.4", "model": model });
+        json!({ "brain": { "model": model } })
+    };
     let of_aqua = writes(&home, |rows| Crew::who(rows, None)).await.tools;
     assert!(of_aqua.len() > CORE.len());
     for (name, first, unsaid) in [
@@ -524,8 +571,10 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
         for args in [
             first,
             json!({ "text": "Another." }),
-            json!({ "brain": model }),
+            model("m-1"),
+            // Neither is retired, so this changes nothing and is no revision.
             json!({ "retired": false }),
+            model("m-2"),
         ] {
             assert_eq!(sets(args).await, unsaid, "{name}");
         }
@@ -533,7 +582,7 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
         for args in [
             json!({ "tools": [] }),
             json!({ "text": "A third." }),
-            json!({ "brain": model }),
+            model("m-1"),
         ] {
             assert_eq!(sets(args).await, [""; 0], "{name}");
         }

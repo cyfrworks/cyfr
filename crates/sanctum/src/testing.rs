@@ -32,7 +32,7 @@ use prima::teller::{
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
-    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet,
+    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, Seq,
     SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
@@ -47,9 +47,9 @@ use crate::custody::{
 use crate::deck;
 use crate::events::StandingChange;
 use crate::gate::{
-    Admission, Basis, Caller, Ended, Execution, Footing, Found, Going, IDEMPOTENCY_RETENTION_MS,
-    Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded,
-    STILL_AT_WORK, Session, StandingCaller,
+    Admission, Basis, Caller, Ended, Execution, Footing, Found, GoOn, Going,
+    IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall,
+    Reach, RecordId, Recorded, STILL_AT_WORK, Session, StandingCaller,
 };
 use crate::live::Live;
 use crate::people::Freshness;
@@ -104,7 +104,9 @@ pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use outside::Outside;
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
-pub use shares::{lend, let_in, pauses, read_before, resident, seat, unseat};
+pub use shares::{
+    lend, let_in, pauses, pauses_from_outside, read_before, resident, resumes, seat, unseat,
+};
 pub use vault::store;
 
 const REV: StandingRev = StandingRev(Revision(1));
@@ -785,6 +787,28 @@ impl Judge for Allow {
         })
     }
 
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+        record: Seq,
+    ) -> Result<GoOn, Refusal> {
+        let is_over = via.is_some_and(|via| {
+            let taken = lock(&self.rights.0);
+            taken
+                .standings
+                .get(&via)
+                .is_some_and(standings::Stood::is_over)
+        });
+        let found = if is_over {
+            Err(NOBODY.at(Stage::Whose))
+        } else {
+            self.whose(rows, person, via)
+        };
+        crate::live::go_on(found, rows, person, via, record)
+    }
+
     /// The one of `people()` who does, and nothing that stands for them.
     fn administers(&self, _rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {
         Ok(found.person == self.people.administrator && found.via.is_none())
@@ -963,6 +987,16 @@ impl Judge for Refuse {
         Err(self.why.clone())
     }
 
+    fn may_go_on(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+        _via: Option<StandingId>,
+        _record: Seq,
+    ) -> Result<GoOn, Refusal> {
+        Err(self.why.clone())
+    }
+
     fn administers(&self, _rows: &Rows<'_, '_>, _found: &Found) -> Result<bool, Refusal> {
         Err(self.why.clone())
     }
@@ -1013,15 +1047,34 @@ pub fn lines(script: impl IntoIterator<Item = LineAnswer>) -> AllowGate {
 /// Settles the card a scripted line raised for `person`: whoever asked is
 /// owed the record of it, as they are when a home's own card is answered.
 pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: bool) {
+    let gone = false;
+    let said = crate::CardSettled {
+        card,
+        allowed,
+        gone,
+    };
+    owes(sanctum, person, said).await;
+}
+
+/// Tells whoever asked `person` on `card` that the credential it was for is no
+/// more.
+pub async fn credential_gone(sanctum: &Sanctum, person: PersonId, card: CardId) {
+    let (allowed, gone) = (false, true);
+    let said = crate::CardSettled {
+        card,
+        allowed,
+        gone,
+    };
+    owes(sanctum, person, said).await;
+}
+
+/// Owes whoever asked `person` the record that says `said` of a card.
+async fn owes(sanctum: &Sanctum, person: PersonId, said: crate::CardSettled) {
     let core = sanctum.core.clone();
     let settled = sanctum.core.store.write(Lane::Normal, move |tx| {
-        let said = crate::CardSettled {
-            card,
-            asks_again: allowed,
-        };
         let record = arca::OutboxRecord {
             kind: crate::CARD_SETTLED,
-            source_id: card.to_string(),
+            source_id: said.card.to_string(),
             source_revision: Revision(1),
             payload: serde_json::to_value(said).map_err(|_| arca::StoreError::Internal)?,
         };
@@ -1130,7 +1183,7 @@ pub async fn deny(sanctum: &Sanctum, person: PersonId) {
 }
 
 /// The home lets `person` in again, as an administrator's change does to
-/// their row. What was denied them meanwhile stays so.
+/// their row, with the record of it. What was denied them meanwhile stays so.
 pub async fn readmit(sanctum: &Sanctum, person: PersonId) {
     let core = sanctum.core.clone();
     let let_in = sanctum.core.store.write(Lane::Control, move |tx| {
@@ -1139,6 +1192,9 @@ pub async fn readmit(sanctum: &Sanctum, person: PersonId) {
             row.admitted = true;
             row.rev += 1;
             rows.set_person(&row)?;
+            if let Some(athanor) = rows.athanor_of(person)? {
+                crate::door::place_changed(&rows, &row, athanor.id, StandingChange::Reenabled)?;
+            }
         }
         Ok::<_, Refusal>(())
     });

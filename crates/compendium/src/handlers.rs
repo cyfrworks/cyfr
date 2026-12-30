@@ -31,7 +31,7 @@ use crate::ops::{
 use crate::registry::{Changed, Published, Stands};
 use crate::rows::{self, CORRUPT, Held, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
-use crate::sources::{self, SourceWritten, Sources};
+use crate::sources::{self, SourceWritten, TREE_BOUNDS};
 use crate::version::Origin;
 use crate::{Compendium, Core};
 
@@ -336,9 +336,12 @@ async fn inspect(
             version,
         }),
         Read::File(path, tree) => {
-            let mut files = Sources::files(&core, &tree.files).await?;
-            let bytes = files.remove(&path).ok_or(sources::NO_FILE)?;
-            let (content, next) = content(&bytes, from)?;
+            let wanted = path.clone();
+            let read = core.opens(&tree.files, move |archive| {
+                let bytes = bundle::file(&archive, TREE_BOUNDS, &wanted)?;
+                content(&bytes.ok_or(sources::NO_FILE)?, from)
+            });
+            let (content, next) = read.await?;
             Ok(EntryInspectAnswer::File {
                 content,
                 next,
@@ -350,7 +353,7 @@ async fn inspect(
             let digest = archive.digest.to_string();
             let wanted = path.clone();
             let read = core.opens(&archive, move |archive| {
-                let bytes = bundle::file(archive, SCROLL_BOUNDS, &wanted)?;
+                let bytes = bundle::file(&archive, SCROLL_BOUNDS, &wanted)?;
                 content(&bytes.ok_or(CORRUPT)?, from)
             });
             let (content, next) = read.await?;
@@ -364,11 +367,14 @@ async fn inspect(
         }
         Read::Entry(mut answer, tree) => {
             if let (Some(tree), EntryInspectAnswer::Entry { source, .. }) = (tree, &mut *answer) {
-                let files = Sources::files(&core, &tree.files).await?;
-                let files = files
-                    .iter()
-                    .map(|(path, bytes)| (path.as_str(), bytes.len() as u64));
-                let (files, more) = page(files, after.as_deref());
+                let listed = core.opens(&tree.files, move |archive| {
+                    let files = bundle::read(&archive, TREE_BOUNDS)?;
+                    let files = files
+                        .iter()
+                        .map(|(path, bytes)| (path.as_str(), bytes.len() as u64));
+                    Ok(page(files, after.as_deref()))
+                });
+                let (files, more) = listed.await?;
                 *source = Some(entry::Source {
                     files,
                     more,

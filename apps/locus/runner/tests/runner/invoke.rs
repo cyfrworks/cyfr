@@ -2464,13 +2464,16 @@ fn nothing_of_a_childs_token_or_keys_is_left_in_the_runners_memory_after_its_sub
     let token = token.lock().expect("the token").clone();
     let call_hex = prima::digest::encode_hex(&child.call_key);
     let seal_hex = prima::digest::encode_hex(&child.seal_key);
-    let needles: [&[u8]; 6] = [
+    let [inner, outer] = support::padded(&child.call_key);
+    let needles: [&[u8]; 8] = [
         support::RUNNER.as_bytes(),
         &token.as_bytes()[..64],
         call_hex.as_bytes(),
         seal_hex.as_bytes(),
         &child.call_key,
         &child.seal_key,
+        &inner,
+        &outer,
     ];
     // Each AES-GCM call expands a seal key into its schedule on the stack:
     // each round key of the child's and the parent's is looked for, two
@@ -2487,12 +2490,12 @@ fn nothing_of_a_childs_token_or_keys_is_left_in_the_runners_memory_after_its_sub
     // The scan finds what is there: the runner's own id.
     assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
     assert_eq!(
-        &found[1..6],
-        &[0, 0, 0, 0, 0],
-        "token, keys' hex, keys' bytes"
+        &found[1..8],
+        &[0; 7],
+        "token, keys' hex, keys' bytes, the call key padded"
     );
     assert_eq!(
-        (&found[6..34], &found[34..]),
+        (&found[8..36], &found[36..]),
         (&[0; 28][..], &[0; 28][..]),
         "the child's and the parent's seal keys' round keys"
     );

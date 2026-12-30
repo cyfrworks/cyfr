@@ -23,7 +23,9 @@ use serde::Deserialize;
 use crate::Home;
 use crate::asking::Asking;
 use crate::io::Arriving;
-use crate::serve::{Answer, Arrived, NOT_JSON, Nothing, body, body_of, object, said, surface};
+use crate::serve::{
+    Answer, Arrived, BODY_WITHIN, NOT_JSON, Nothing, body, body_of, object, said, surface,
+};
 use crate::site::{self, ANOTHER_ORIGIN};
 
 /// The most a door's body spans.
@@ -148,7 +150,7 @@ pub(crate) async fn unlock(
     origin: String,
     request: Request<Arriving>,
 ) -> Result<Answer, GateRejection> {
-    let form = body_of(request, FORM, MAX_DOOR_BYTES).await?;
+    let form = body_of(request, FORM, (MAX_DOOR_BYTES, BODY_WITHIN)).await?;
     let ticket = ticket_of(&form).ok_or(NOT_A_FORM)?;
     let devices = home.sanctum.devices().at(arrived.client);
     let session = devices.redeem(&ticket, &origin, arrived.ingress).await?;
