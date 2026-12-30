@@ -194,7 +194,7 @@ impl Home {
         }
         let call = self.admits::<ScheduleSet>(args).await;
         match self.opus.schedules().set(call).await? {
-            ScheduleSetAnswer::Set { schedule, next } => Ok((schedule, next)),
+            ScheduleSetAnswer::Set { schedule, next, .. } => Ok((schedule, next)),
             ScheduleSetAnswer::Asked { card } => panic!("{card} is asked"),
         }
     }

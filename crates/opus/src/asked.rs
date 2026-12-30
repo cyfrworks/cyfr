@@ -381,7 +381,7 @@ async fn a_turn_sets_a_schedule_as_its_person_allows() {
         let theirs = args(json!({ "title": "Theirs" })).await;
         home.does(&me, "schedule.set", theirs).await.unwrap();
         let stale = home.does(&turn, "schedule.set", asked).await.unwrap_err();
-        assert_eq!(stale.reason.as_str(), "schedule_changed");
+        assert_eq!(stale.refusal().reason.as_str(), "schedule_changed");
         let since = args(change).await;
         let since = home.is_asked(&turn, "schedule.set", since).await;
         assert_ne!(since, again);
@@ -514,7 +514,7 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
     let theirs = changed(10).await;
     home.does(&me, "feed.set", theirs).await.unwrap();
     let stale = home.does(&turn, "feed.set", asked).await.unwrap_err();
-    assert_eq!(stale.reason.as_str(), "feed_changed");
+    assert_eq!(stale.refusal().reason.as_str(), "feed_changed");
     let since = changed(1).await;
     let since = home.is_asked(&turn, "feed.set", since).await;
     assert_ne!(since, card);
