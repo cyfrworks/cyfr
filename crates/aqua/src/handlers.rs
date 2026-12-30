@@ -989,7 +989,9 @@ mod tests {
             let of = engine.clone();
             let started = store.write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
-                let next = of.turns(tx, &rows).card_settled(card, true)?;
+                let next = of
+                    .turns(tx, &rows)
+                    .card_settled(card, true, prima::Seq(1))?;
                 Ok::<_, Refusal>(next.is_some())
             });
             assert!(!started.await.unwrap());

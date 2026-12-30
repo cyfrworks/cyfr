@@ -32,6 +32,8 @@ pub struct Decision {
     pub admitted: bool,
     pub refusal: Option<Refusal>,
     pub ended: bool,
+    /// How many more calls it stands for.
+    pub more: u64,
 }
 
 /// The number of the last decision `sanctum` has written.
@@ -69,6 +71,7 @@ pub async fn decisions(sanctum: &Sanctum, after: u64) -> Vec<Decision> {
                 admitted: row.admitted,
                 refusal: refusal.map(|refusal| refusal.expect("a refusal reads")),
                 ended: row.ended_at.is_some(),
+                more: row.more,
             });
         }
         Ok::<_, Refusal>(written)

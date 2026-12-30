@@ -224,7 +224,7 @@ mod tests {
                     false,
                 ),
                 ("paused", |it| it.paused = Paused::Reached, true, false),
-                ("closed", |it| it.close(Seq(9)), true, false),
+                ("closed", |it| it.close(prima::Seq(9)), true, false),
                 (
                     "read again",
                     |it| (it.read_at, it.rev) = (9, 2),
