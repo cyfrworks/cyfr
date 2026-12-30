@@ -1037,11 +1037,10 @@ async fn a_closed_administrators_client_serves_nobody() {
         let (vault, pins) = (home.sanctum.vault(), Pins::default());
         let refused = vault.renewed(one, &pins).await.map(drop).unwrap_err();
         assert_eq!(refused.reason.as_str(), "oauth_client_required");
-        let asks = || an_account(ACCOUNT, 2);
-        let card = asked(home.authorize(&him, raw(asks())).await);
-        answer(home.signs(&him, &bob(), card).await);
-        let asks = home.authorize(&him, with(card, asks())).await;
-        assert_eq!(why(asks).1, "oauth_client_required");
+        // Nor is anyone asked to sign for an account through it.
+        let asks = home.authorize(&him, raw(an_account(ACCOUNT, 2))).await;
+        let nowhere = at(Class::SetupRequired, "oauth_client_required", Stage::Fresh);
+        assert_eq!(why(asks), nowhere);
         assert_eq!(home.grants().len(), 2);
 
         home.directory
