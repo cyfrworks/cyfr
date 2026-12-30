@@ -902,7 +902,7 @@ impl Devices {
         };
         let tries = [Some(Kind::Device), brought].into_iter().flatten();
         let tries = tries.map(|kind| Tried::from(self.client, kind));
-        core.count(tries.collect()).await?;
+        core.count(&Vec::from_iter(tries))?;
         let reading = reading(core, &asking.account, &asking.home).await?;
         let now = core.store.now().0;
         let (request, home) = (&asking.request, &asking.home);
@@ -1074,7 +1074,7 @@ impl Devices {
         if !certificate.as_deref().is_none_or(is_its) {
             return Err(NOT_LET_IN);
         }
-        self.core.count(vec![tried]).await?;
+        self.core.count(&[tried])?;
         let core = self.core.clone();
         let (account, bound) = {
             let home = home.clone();
@@ -1178,7 +1178,7 @@ impl Devices {
         let home = Home::parse(origin).ok_or(NOT_UNLOCKED)?;
         let posted = ticket_known_by(ticket).ok_or(NOT_UNLOCKED)?;
         let tried = Tried::from(self.client, Kind::Ticket);
-        self.core.count(vec![tried]).await?;
+        self.core.count(&[tried])?;
         let Drawn { said, hash } = draw()?;
         let core = self.core.clone();
         let opened = self.core.store.write(Lane::Normal, move |tx| {

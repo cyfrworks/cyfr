@@ -5,6 +5,9 @@
 //! deletes what it keeps there, unread, and Sanctum deletes its own rows
 //! and the athanor or the thread itself last. An athanor's go so many in one
 //! commit, and so do the decisions the home has kept long enough.
+//!
+//! What was only counted of an hour's calls is written down as often as those
+//! are looked for (`tally`).
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -19,6 +22,7 @@ use crate::events::{ATHANOR_PURGING, SHARED_THREAD_PURGING};
 use crate::gate::{IDEMPOTENCY_RETENTION_MS, RecordId};
 use crate::rows::{AthanorRow, AthanorState, Kept, SharedThreadRow, ThreadState};
 use crate::tables::{Rows, RowsMut, SanctumTables};
+use crate::tally;
 
 /// How long the home keeps what nobody reads any more before it may be
 /// erased: an athanor whose person was removed, and a shared thread nobody
@@ -29,7 +33,7 @@ pub(crate) const RETENTION_MS: u64 = 30 * 24 * 60 * 60 * 1_000;
 const BATCH: u64 = 500;
 
 /// How often the shared threads and the decisions that were kept long enough
-/// are looked for.
+/// are looked for, and what was only counted is written down.
 const SWEEP_EVERY: Duration = Duration::from_secs(60 * 60);
 
 /// Begins erasing `athanor`: nobody enters it again, and every domain is owed
@@ -126,17 +130,25 @@ fn over(core: &Core, rows: &Rows<'_, '_>, now: u64) -> Kept<Vec<u64>> {
     Ok(over)
 }
 
-/// Looks for threads to erase and decisions to drop when the home starts and
-/// every now and then after, for as long as it is open.
+/// Looks for threads to erase and decisions to drop, and writes down what was
+/// only counted, when the home starts and every now and then after, for as
+/// long as it is open: the last of it as the home closes.
 pub(crate) async fn sweeps(core: Arc<Core>, token: Token) -> Exit {
     loop {
         // A home that is no longer this process's has another that looks.
-        for swept in [sweep(&core).await, forget(&core, &token).await] {
+        let done = [
+            sweep(&core).await,
+            forget(&core, &token).await,
+            tally::write(&core).await,
+        ];
+        for swept in done {
             if swept.is_err_and(|why| why == Refusal::from(StoreError::NotOwner)) {
                 return Exit::Done;
             }
         }
         if timeout(SWEEP_EVERY, token.cancelled()).await.is_ok() {
+            // What cannot be written now is lost with this opening.
+            let _: Result<usize, Refusal> = tally::write(&core).await;
             return Exit::Done;
         }
     }

@@ -269,7 +269,7 @@ Lease acquisition, renewal, clean release, and terminal loss follow a one-way fa
 
 One dedicated OS thread owns the sole SQLite write connection and executes closures queued by callers:
 
-1. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the audited operation is refused rather than dropping its audit record.
+1. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the audited operation is refused rather than dropping its audit record. Sanctum records what only takes authority away in `Control`, so a full `Audit` lane holds none of it up ([sanctum.md](sanctum.md) §4.1).
 2. **Synchronous closures.** Every write closure is `FnOnce` and synchronous. Because it cannot `.await`, it cannot be canceled mid-transaction, hold a lock across an async point, or perform network I/O.
 3. **Bounded deadlines.** Each closure runs with a deadline (250 ms by default, or an explicit higher budget declared per call). SQLite's progress handler interrupts overrun queries, and the writer also checks total elapsed time covering the closure's own Rust execution before committing—rolling back, suppressing post-commit signals, and returning `Timeout` regardless of whether the closure returned `Ok` or `Err`. Lease renewals therefore wait at most one closure deadline, safely inside the 5 s renewal period.
 4. **Drop-safe callers.** Awaiting a write only awaits its result; dropping the caller's future never cancels the queued closure.

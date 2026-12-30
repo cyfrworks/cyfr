@@ -1287,7 +1287,7 @@ async fn a_listing_holds_the_last_sessions_and_the_one_that_asks() {
     home.clock.advance_ms(1);
     for _ in 0..63 {
         // However many it opens, none of them is the minute's too many.
-        testing::unhurried(&home.sanctum).await;
+        testing::unhurried(&home.sanctum);
         drop(home.unlocks(&device, &alice).await);
     }
     let sessions = async |caller: &Caller| {

@@ -201,8 +201,7 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, audience revision for an `aloud` line, revision, state, verdict, deadline |
 | `sanctum_answers` | *athanor*. Standing answers only: caller, line digest, allow or deny verdict, entry or share, expiry (`until`) |
 | `sanctum_disclosures` | *athanor*. Attempt, entry, revision, field—written before the disclosed value leaves |
-| `sanctum_decisions` | Actor, operation, scope, class, payload sizes, digests, idempotency key, persisted `read_scopes` for keyed replay, start and end timestamps (kept 30 days, by the one retention constant of §4.12; anonymous refusals are counted in memory with zero database writes) |
-| `sanctum_rates` | Caller, bucket, count, window |
+| `sanctum_decisions` | Actor, operation, scope, class, payload sizes, digests, idempotency key, persisted `read_scopes` for keyed replay, start and end timestamps, and how many more decisions of its caller the row counts (§4.1). Kept 30 days, by the one retention constant of §4.12 |
 | `sanctum_settings` | Home settings, capacity caps, and their revision |
 | `sanctum_cursors`, `sanctum_parked` | State for Sanctum's outbox consumers |
 
@@ -235,7 +234,9 @@ All other Sanctum mutations emit signals rather than durable outbox records—in
 The ten admission steps are specified in [Security](../SECURITY.md) §4. Sanctum enforces them with the following implementation rules:
 
 - The catalog table is a compile-time `match` over a generated enum; no operation can be registered at runtime. An external server's tool is not a catalog operation—calling one is, and `ToolProxy` supplies its schema.
-- Steps 1 through 7 read from a single database snapshot. Steps 9 and 10 execute as a single write in the audit lane. An unrecorded read performs no database write.
+- Steps 1 through 7 read from a single database snapshot. Steps 9 and 10 execute as a single write: in the control lane for a call that only takes authority away, and in the audit lane for any other. An unrecorded read performs no database write.
+- How often anyone tries is counted in memory (`rates`), in windows of one minute, and no count is a row. Of those the home does not know, at most 4,096 are counted at once for each kind of try, and past that whoever tried least is forgotten.
+- What no rate holds back has a budget of rows (`tally`): refusals, subscriptions, and calls that only take authority away, 100 an hour of each for each caller. The next is kept in memory with how many came after it, and the hourly sweep writes it as one row, whose `more` says how many. A home whose storage is depleted writes no row for a refusal or a subscription, and begins no new hour until it has room ([Security](../SECURITY.md) §4).
 - Decoding uses `serde` with unknown fields denied, followed by schema bounds generated as code from the same contract file.
 - A caller without a seat in a shared thread receives `not_found`, built from the same refusal value and read sequence as a nonexistent thread.
 
@@ -552,7 +553,7 @@ Every change to Sanctum must maintain seven security invariants:
 3. Tokens and pairing codes are stored exclusively as SHA-256 hashes and compared in constant time. Every token has at least 128 bits of entropy, except short-lived single-use pairing codes, which are tried at most five times.
 4. No function discloses why a shared thread, person, or entry is missing to a caller who is not authorized to see it.
 5. Administrator status never yields an `AthanorGrant` or a `SeatCheck`; no such code path exists.
-6. A decision record is written before the handler runs, for every operation the catalog marks `recorded`. If it cannot be written, the operation is refused—except for operations that reduce authority. A pure read the catalog marks unrecorded is admitted without one. `canvas.tell` is such a read: what it tells reaches the other seated screens only as an ephemeral `canvas.presence` item, and neither the admission nor the delivery leaves a record ([Security](../SECURITY.md) §1.3 item 16). Being unrecorded covers an admission alone: a refusal to an authenticated caller is recorded whatever the operation.
+6. A decision record is written before the handler runs, for every operation the catalog marks `recorded`. If it cannot be written, the operation is refused—except for operations that reduce authority: one of those goes ahead, and is counted until it can be written (§4.1). Past its caller's budget of rows such an operation is counted and not written, and holds no idempotency key. A pure read the catalog marks unrecorded is admitted without one. `canvas.tell` is such a read: what it tells reaches the other seated screens only as an ephemeral `canvas.presence` item, and neither the admission nor the delivery leaves a record ([Security](../SECURITY.md) §1.3 item 16). Being unrecorded covers an admission alone: a refusal to an authenticated caller is recorded whatever the operation, by a row of its own or in the count of one.
 7. Adding a capability, line kind, permission ceiling, or `fresh` confirmation row requires updating [Security](../SECURITY.md) first.
 
 ## 6. Testing and speed budget

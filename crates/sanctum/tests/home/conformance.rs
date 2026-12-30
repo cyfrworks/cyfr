@@ -702,7 +702,7 @@ impl Home {
         let bound = all.iter().find(|it| it.name.as_str() == name);
         let bound = bound.unwrap_or_else(|| panic!("{name} has no line in `answered`"));
         // No walk here is about how often: each call is the minute's first.
-        testing::unhurried(&self.sanctum).await;
+        testing::unhurried(&self.sanctum);
         (bound.call)(self.sanctum.clone(), caller.clone(), raw, between).await
     }
 
@@ -818,7 +818,7 @@ impl Home {
         };
         let person = person_of(caller);
         let device = if person == person_of(me) {
-            testing::unhurried(&self.sanctum).await;
+            testing::unhurried(&self.sanctum);
             let device = self.adds_device(alice(), "alice-recovery");
             match stands {
                 "admitted" => drop(self.lets_device_in(caller, &device).await),
@@ -852,7 +852,7 @@ impl Home {
         match name {
             "session.end" => (self.signs_in(&alice()).await.unwrap().0, args),
             "session.lock" | "session.unlock" => {
-                testing::unhurried(&self.sanctum).await;
+                testing::unhurried(&self.sanctum);
                 let hers = self.adds_device(alice(), "alice-recovery");
                 let device = device_of(&self.lets_device_in(me, &hers).await);
                 if name == "session.unlock" {
@@ -1293,6 +1293,8 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 let text = serde_json::value::to_raw_value(&asked_of).unwrap();
                 let (bytes, read) = (text.get().len(), prima::json::read(text.get().as_bytes()));
                 let caller = who.caller.clone();
+                // No cell is about how often: each call is the hour's first.
+                testing::unhurried(sanctum);
                 let outcome = match &asks {
                     Asks::Call(bound) => (bound.admit)(sanctum.clone(), caller, raw(asked_of)),
                     Asks::Open(open) => open(sanctum.clone(), caller, RawSubject(text.into())),
@@ -1339,6 +1341,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                         // nobody answered it here.
                         ended: refusal.is_some() || decl.stream,
                         refusal,
+                        more: 0,
                     });
                 }
             }
@@ -1965,7 +1968,7 @@ impl Bobs {
     /// session they are in where they are in one.
     async fn asks_by(&self, caller: &Caller) -> Vec<LetOn> {
         let home = &self.home;
-        testing::unhurried(&home.sanctum).await;
+        testing::unhurried(&home.sanctum);
         let signed = |(args, card): &(Value, CardId)| with(*card, args.clone());
         let (removed, admitted) = (signed(&self.removed), signed(&self.admitted));
         let [admit, refuse] = self.waiting.clone().map(raw);
@@ -2003,7 +2006,7 @@ impl Bobs {
     /// an unlock, begins another and locks the session this answers too.
     async fn unlocks_by(&self, (account, device): &(Account, Caller)) -> (Vec<LetOn>, Caller) {
         let home = &self.home;
-        testing::unhurried(&home.sanctum).await;
+        testing::unhurried(&home.sanctum);
         let unlocked = home.unlocks(device, account).await;
         let challenge = home.begins(device).await;
         let proves = raw(proof_args(&account.device_proves(&challenge)));

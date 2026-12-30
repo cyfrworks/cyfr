@@ -1297,7 +1297,7 @@ impl People {
     /// until it is answered or its time is up.
     pub async fn challenge(&self, origin: &str) -> Result<Challenge, Refusal> {
         let asks = Tried::from(self.client, Kind::Challenge);
-        self.core.count(vec![asks]).await?;
+        self.core.count(&[asks])?;
         let request = sign_in_at(&self.core, origin)?;
         let challenge = Challenge {
             request: fragment(&request.to_json()),
@@ -1348,7 +1348,7 @@ impl People {
         };
         let tries = [Some(Kind::SignIn), kind].into_iter().flatten();
         let tries = tries.map(|kind| Tried::from(self.client, kind));
-        core.count(tries.collect()).await?;
+        core.count(&Vec::from_iter(tries))?;
         let home = Home::parse(&answer.origin).ok_or(REFUSED)?;
         let signed = parse_fragment(&answer.signed).map_err(|_| REFUSED)?;
         let given = match PageAnswer::read(&signed).map_err(|_| REFUSED)? {
@@ -1366,7 +1366,7 @@ impl People {
             .map_err(|_| REFUSED)?
             .kid();
         // Whether the home lets it in is looked at after.
-        core.count(vec![Tried::account(&identifier)]).await?;
+        core.count(&[Tried::account(&identifier)])?;
         let Drawn { said, hash } = draw()?;
         let admission = Admission {
             arrival: Arrival {

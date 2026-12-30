@@ -94,6 +94,8 @@ mod setup;
 mod shares;
 #[path = "home/standings.rs"]
 mod standings;
+#[path = "home/tally.rs"]
+mod tally;
 #[path = "home/threads.rs"]
 mod threads;
 #[path = "home/vault.rs"]
@@ -416,6 +418,7 @@ fn home_of_parts(
             .with::<Probe>()
             .with::<Start>()
             .with::<Remove>()
+            .with::<tally::LetGo>()
             .with::<places::Draw>()
             .with::<approvals::Fetch>()
             .with::<approvals::Discard>()
@@ -1189,7 +1192,7 @@ async fn a_calls_key_is_bounded_and_none_is_kept_of_a_call_that_was_refused() {
 
 /// Whoever is nobody here writes nothing into the home, however often they
 /// are refused, at whichever step, and whether or not it has room. Each time
-/// is counted. Whoever is somebody is written down.
+/// is counted. Whoever is somebody is written down while it has.
 #[tokio::test]
 async fn what_nobody_asks_is_counted_and_takes_no_storage() {
     let home = home_in_a_file();
@@ -1242,7 +1245,8 @@ async fn what_nobody_asks_is_counted_and_takes_no_storage() {
         let written = written
             .into_iter()
             .filter_map(|it| Some((it.person, it.actor, it.refusal?.class)));
-        let mine = refused.into_iter().flatten();
+        // What is refused somebody of a home with no room is counted too.
+        let mine = refused.into_iter().flatten().filter(|_| !depleted);
         let mine = mine.map(|class| (person_of(&me), me.actor(), class));
         assert_eq!(Vec::from_iter(written), Vec::from_iter(mine));
         assert_eq!(sanctum.refused_of_nobody(), counted + 5 * 50);

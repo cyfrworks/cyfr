@@ -4,7 +4,7 @@
 //! Room: whether the home takes on what a call asks for, once its caller may
 //! ask for it.
 
-use arca::{ReadTx, ReserveState, StoreError};
+use arca::{ReserveState, StoreError};
 use prima::op::{Effect, Reduces};
 use prima::{OpDecl, Refusal, Stage};
 use serde_json::value::RawValue;
@@ -84,16 +84,10 @@ fn stores(decl: &OpDecl, reduces: bool, reserve: ReserveState) -> Result<(), Ref
 /// Whether the home has room for the call `met`, of `decl`: in its storage,
 /// and in how often its caller asks. One that only takes authority away is
 /// asked for as often as anyone likes.
-pub(crate) fn room(
-    core: &Core,
-    tx: &ReadTx<'_>,
-    decl: &OpDecl,
-    met: &Met,
-    reduces: bool,
-) -> Result<(), Refusal> {
+pub(crate) fn room(core: &Core, decl: &OpDecl, met: &Met, reduces: bool) -> Result<(), Refusal> {
     stores(decl, reduces, core.store.reserve())?;
     match &met.tried {
-        Some(tried) if !reduces => core.judge.may(&core.rows(tx), tried, tx.now()),
+        Some(tried) if !reduces => core.may(tried),
         Some(_) | None => Ok(()),
     }
 }

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use arca::{Lane, ReadTx, StandingRev, WriteTx};
+use arca::{Lane, ReadTx, ReserveState, StandingRev, WriteTx};
 use prima::op::{CallerClass, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
@@ -22,15 +22,16 @@ use crate::channels::CHANNELS;
 use crate::deck;
 use crate::devices::{self, Connection};
 use crate::gate::{
-    Basis, Caller, Decided, ENDED, Ended, Found, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met,
-    NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    Basis, Caller, ENDED, Ended, Found, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met, NOBODY,
+    NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
 use crate::people;
-use crate::rates::{Counting, Tried};
+use crate::rates::Counted;
 use crate::rows::{AthanorRow, DecisionRow, StandingState};
 use crate::shared_threads::Seats;
 use crate::standings::{self, Acting};
 use crate::tables::{Rows, RowsMut, SanctumTables};
+use crate::tally::Sort;
 
 pub(crate) struct Live;
 
@@ -294,7 +295,7 @@ impl Asked {
 }
 
 /// A decision's row, before it has a place. Nobody's call has none.
-fn row(met: &Met) -> Result<DecisionRow, Refusal> {
+fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
     let (named, stream) = match &met.named {
         Named::Operation(name) => (name.to_string(), false),
         Named::Stream(name) => (name.to_string(), true),
@@ -317,15 +318,23 @@ fn row(met: &Met) -> Result<DecisionRow, Refusal> {
         keyed: false,
         admitted: false,
         refusal: None,
-        at: 0,
+        at: core.store.now().0,
         ended_at: None,
         answer_bytes: 0,
         read_scopes: None,
+        more: 0,
     })
 }
 
 fn written(why: &Refusal) -> Option<String> {
     serde_json::to_string(why).ok()
+}
+
+/// Where a decision is written: that of what only takes authority away in
+/// the lane of such changes, which no flood of other calls fills and a home
+/// whose storage is depleted still takes.
+const fn lane(reduces: bool) -> Lane {
+    if reduces { Lane::Control } else { Lane::Audit }
 }
 
 /// What an earlier call under the same key says of this one.
@@ -372,68 +381,37 @@ fn holder(
     Ok(None)
 }
 
-/// Whether a call that is `refused` or not came as far as to be counted:
-/// one that raised its card did.
-fn is_counted(refused: Option<&Refusal>) -> bool {
-    refused.is_none_or(|why| why.stage == Stage::Fresh)
-}
-
-/// Once and recorded, in the one write, which counts the call as `tried`.
-fn record(
+/// Once, and written down as let in if it is `kept`, in the one write. What
+/// it answers within is decided, and what it fails with is that nothing was.
+fn once(
     core: &Core,
     tx: &WriteTx<'_>,
     mut row: DecisionRow,
-    refused: Option<Refusal>,
-    tried: Option<Tried>,
-    (once, recorded): (bool, bool),
+    (once, kept): (bool, bool),
 ) -> Result<Result<Recorded, Refusal>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     row.at = now;
-    let counted = match tried.filter(|_| is_counted(refused.as_ref())) {
-        Some(tried) => Live.counts(&rows, &tried, tx.now()),
-        None => Ok(()),
-    };
-    let refused = refused.or(counted.err());
-    let held = match (&refused, &row.idem) {
-        (None, Some(idem)) if once => holder(core, &rows, row.person, idem, now)?,
+    let held = match &row.idem {
+        Some(idem) if once => holder(core, &rows, row.person, idem, now)?,
         _ => None,
     };
-    let decided = match (refused, held) {
-        (Some(why), _) => Err(why),
-        (None, Some(earlier)) => match again(core, &earlier, &row) {
-            Ok(repeat) => return Ok(Ok(repeat)),
-            Err(why) => Err(why),
-        },
-        (None, None) => Ok(()),
-    };
-    match decided {
-        Err(why) => {
-            // A call that was refused holds no key, and none is kept of it:
-            // whoever is refused writes no text of their own choosing into
-            // the home.
-            row.idem = None;
-            row.refusal = written(&why);
-            row.ended_at = Some(now);
-            rows.add_decision(&mut row)?;
-            Ok(Err(why))
-        }
-        Ok(()) if !recorded => Ok(Ok(Recorded::First(None))),
-        // A subscription is decided and has no answer to wait for.
-        Ok(()) if row.stream => {
-            row.admitted = true;
-            row.ended_at = Some(now);
-            rows.add_decision(&mut row)?;
-            Ok(Ok(Recorded::First(None)))
-        }
-        Ok(()) => {
-            row.admitted = true;
-            row.keyed = once;
-            rows.add_decision(&mut row)?;
-            // At work before anyone else can read the row.
-            let working = core.at_work.begin(RecordId(row.id));
-            Ok(Ok(Recorded::First(Some(working))))
-        }
+    if let Some(earlier) = held {
+        return Ok(again(core, &earlier, &row));
     }
+    if !kept {
+        return Ok(Ok(Recorded::First(None)));
+    }
+    // A subscription is decided and has no answer to wait for.
+    if row.stream {
+        row.ended_at = Some(now);
+        rows.add_decision(&mut row)?;
+        return Ok(Ok(Recorded::First(None)));
+    }
+    row.keyed = once;
+    rows.add_decision(&mut row)?;
+    // At work before anyone else can read the row.
+    let working = core.at_work.begin(RecordId(row.id));
+    Ok(Ok(Recorded::First(Some(working))))
 }
 
 impl Judge for Live {
@@ -506,34 +484,86 @@ impl Judge for Live {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        decided: Decided<'a>,
-    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
-        let refused = match decided {
-            Decided::Admitted => None,
-            Decided::Refused(why) => Some(why.refusal().clone()),
-        };
-        let (held, row, tried) = (core.clone(), row(met), met.tried);
-        let flags = (met.once, met.recorded);
-        // A read that is not recorded and holds no key writes nothing, and
-        // waits for no writer.
-        let unwritten = refused.is_none() && !met.recorded && !met.once;
+    ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
         Box::pin(async move {
-            if unwritten {
+            // A read that is not recorded and holds no key writes nothing,
+            // and waits for no writer.
+            if !met.recorded && !met.once {
                 return Ok(Recorded::First(None));
             }
-            let row = row?;
-            let asked_again = refused.clone();
-            let written = core
-                .store
-                .write(Lane::Audit, move |tx| {
-                    record(&held, tx, row, refused, tried, flags)
-                })
-                .await?;
-            match (written, asked_again) {
-                // Whoever refused it says so. This wrote it down.
-                (Err(_), Some(_)) => Ok(Recorded::First(None)),
-                (written, _) => Ok(written?),
+            if let Some(tried) = met.tried {
+                core.count(&[tried])?;
             }
+            let row = DecisionRow {
+                admitted: true,
+                ..row(core, met)?
+            };
+            let reserve = core.store.reserve();
+            let sort = if row.stream {
+                Sort::Opened
+            } else {
+                Sort::LetIn
+            };
+            let whose = (Counted::of(&met.caller).ok_or(NOBODY)?, sort);
+            // What a rate holds back while the home has room, or a run's or a
+            // turn's own budget does, is held to no number of rows.
+            let is_held_back = !row.stream && !met.reduces && reserve == ReserveState::Ok;
+            let kept = met.recorded && (is_held_back || core.tallies.takes(whose, reserve));
+            let decided = if kept || met.once {
+                let (held, mine, flags) = (core.clone(), row.clone(), (met.once, kept));
+                let decided = core
+                    .store
+                    .write(lane(met.reduces), move |tx| once(&held, tx, mine, flags));
+                decided.await
+            } else {
+                Ok(Ok(Recorded::First(None)))
+            };
+            let (recorded, is_written) = match decided {
+                Ok(decided) => (decided?, kept),
+                // Nothing keeps anyone from taking authority away.
+                Err(_) if met.reduces => (Recorded::First(None), false),
+                Err(why) => return Err(why),
+            };
+            if met.recorded && !is_written && matches!(recorded, Recorded::First(_)) {
+                core.tallies.counts(whose, row);
+            }
+            Ok(recorded)
+        })
+    }
+
+    fn refused<'a>(
+        &'a self,
+        core: &'a Arc<Core>,
+        met: &'a Met,
+        why: &'a Refusal,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(tried) = met.tried.filter(|_| why.stage == Stage::Fresh) {
+                // It is refused already, whether or not that was too often.
+                let _: Result<(), Refusal> = core.count(&[tried]);
+            }
+            let (Ok(row), Some(by)) = (row(core, met), Counted::of(&met.caller)) else {
+                return;
+            };
+            // It holds no key, and none is kept of it: whoever is refused
+            // writes no text of their own choosing into the home.
+            let row = DecisionRow {
+                idem: None,
+                refusal: written(why),
+                ended_at: Some(row.at),
+                ..row
+            };
+            let whose = (by, Sort::Refused);
+            if core.tallies.takes(whose, core.store.reserve()) {
+                let (held, mut mine) = (core.clone(), row.clone());
+                let written = core.store.write(Lane::Audit, move |tx| {
+                    held.rows_mut(tx).add_decision(&mut mine)
+                });
+                if written.await.is_ok() {
+                    return;
+                }
+            }
+            core.tallies.counts(whose, row);
         })
     }
 
@@ -541,11 +571,12 @@ impl Judge for Live {
         &'a self,
         core: &'a Arc<Core>,
         record: RecordId,
+        reduces: bool,
         ended: Ended,
     ) -> BoxFuture<'a, ()> {
         let held = core.clone();
         Box::pin(async move {
-            let write = core.store.write(Lane::Audit, move |tx| {
+            let write = core.store.write(lane(reduces), move |tx| {
                 let rows = held.rows_mut(tx);
                 let Some(mut row) = rows.decision(record.0)? else {
                     return Ok(());

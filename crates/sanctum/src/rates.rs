@@ -4,17 +4,18 @@
 //! How often one caller does one kind of thing.
 //!
 //! Each kind is counted by itself, in windows of the home's clock that
-//! begin on the minute. What is counted is kept in the home's rows, so a
-//! home that opens again goes on counting where it was. Whoever did a thing
-//! as often as its kind lets them is refused before anything else of what
-//! they ask is looked at, in the same words whoever they are and whatever
-//! they tried, and is told when to come again. A refused try is not counted.
+//! begin on the minute. What is counted is kept in memory alone: whoever
+//! tries, and from however many places, writes nothing into the home by it
+//! and waits for nobody who does. Whoever did a thing as often as its kind
+//! lets them is refused before anything else of what they ask is looked at,
+//! in the same words whoever they are and whatever they tried, and is told
+//! when to come again. A refused try is not counted.
 
-use std::fmt;
+use std::collections::HashMap;
 use std::net::IpAddr;
-use std::sync::Arc;
+use std::sync::{Mutex, PoisonError};
 
-use arca::{Lane, WallTime};
+use arca::WallTime;
 use prima::digest::Digest;
 use prima::link::PeerKey;
 use prima::op::{Effect, Reduces};
@@ -24,11 +25,14 @@ use crate::Core;
 use crate::channels::Written;
 use crate::gate::Caller;
 use crate::live::Live;
-use crate::rows::RateRow;
-use crate::tables::{Rows, RowsMut};
 
 /// How long every window is.
 const WINDOW_MS: u64 = 60_000;
+/// How many of those the home does not know are counted at once, of each kind
+/// by itself. Past that, whoever tried least is forgotten for the next: the
+/// home keeps so much of them and no more, and nobody is kept out for how
+/// many others there are.
+const STRANGERS: usize = 4_096;
 
 /// Where someone the home does not know yet reaches it from. Their tries are
 /// counted by it, and nothing else is decided by it.
@@ -73,7 +77,7 @@ impl Client {
 }
 
 /// What is counted, each kind by itself.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Kind {
     /// Asking for what to sign in with.
     Challenge,
@@ -103,26 +107,6 @@ pub(crate) enum Kind {
 }
 
 impl Kind {
-    const fn bucket(self) -> &'static str {
-        match self {
-            Self::Challenge => "challenge",
-            Self::SignIn => "sign_in",
-            Self::Account => "account",
-            Self::Invitation => "invitation",
-            Self::Setup => "setup",
-            Self::Token => "token",
-            Self::Pairing => "pairing",
-            Self::Device => "device",
-            Self::Ticket => "ticket",
-            Self::Delivery => "delivery",
-            Self::Call(Effect::Read) => "call_read",
-            Self::Call(Effect::Write) => "call_write",
-            Self::Call(Effect::Execute) => "call_execute",
-            Self::Call(Effect::Destructive) => "call_destructive",
-            Self::Call(Effect::External) => "call_external",
-        }
-    }
-
     /// The most of it in one window.
     const fn most(self) -> u64 {
         match self {
@@ -138,9 +122,9 @@ impl Kind {
     }
 }
 
-/// Who is counted. One the home does not know is kept as a digest: the
-/// rows say how often, and never where from or whose account.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Who is counted. One the home does not know is kept as a digest: it says
+/// how often, and never where from or whose account.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum Counted {
     Client(Digest),
     Account(Digest),
@@ -152,17 +136,31 @@ pub(crate) enum Counted {
     /// may does not keep them from signing it away.
     Device(Digest),
     Standing(StandingId),
+    /// The attempts and the steps that act for a person, as one. No rate
+    /// holds their calls: their own budgets do.
+    Work(PersonId),
 }
 
-impl fmt::Display for Counted {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl Counted {
+    /// Who `caller` is counted as. None for nobody.
+    pub(crate) fn of(caller: &Caller) -> Option<Self> {
+        Some(match caller {
+            Caller::Person(caller) => match &caller.device {
+                Some(device) if caller.session.is_none() => Self::Device(device.kid),
+                _ => Self::Person(caller.person),
+            },
+            Caller::Standing(caller) => Self::Standing(caller.standing),
+            Caller::Run(_) | Caller::Turn(_) => Self::Work(caller.person()?),
+            Caller::Anonymous(_) => return None,
+        })
+    }
+
+    /// Whether the home knows them by none of its rows: anyone at all can be
+    /// as many of these as they like.
+    const fn is_a_stranger(self) -> bool {
         match self {
-            Self::Client(of) => write!(f, "client {of}"),
-            Self::Account(of) => write!(f, "account {of}"),
-            Self::Writer(of) => write!(f, "writer {of}"),
-            Self::Person(id) => write!(f, "{id}"),
-            Self::Device(kid) => write!(f, "device {kid}"),
-            Self::Standing(id) => write!(f, "{id}"),
+            Self::Client(_) | Self::Account(_) | Self::Writer(_) => true,
+            Self::Person(_) | Self::Device(_) | Self::Standing(_) | Self::Work(_) => false,
         }
     }
 }
@@ -207,15 +205,7 @@ impl Tried {
         if decl.reduces_authority == Reduces::Yes || caller.plane() != Plane::External {
             return None;
         }
-        let by = match caller {
-            Caller::Person(caller) => match &caller.device {
-                Some(device) if caller.session.is_none() => Counted::Device(device.kid),
-                _ => Counted::Person(caller.person),
-            },
-            Caller::Standing(caller) => Counted::Standing(caller.standing),
-            Caller::Anonymous(_) | Caller::Run(_) | Caller::Turn(_) => return None,
-        };
-        let kind = Kind::Call(decl.effect);
+        let (by, kind) = (Counted::of(caller)?, Kind::Call(decl.effect));
         Some(Self { by, kind })
     }
 }
@@ -248,66 +238,116 @@ pub(crate) fn too_often(now: WallTime) -> Refusal {
 /// How often each caller does each kind of thing.
 pub(crate) trait Counting: Send + Sync {
     /// Whether `tried` may be done once more at `now`. It counts nothing.
-    fn may(&self, rows: &Rows<'_, '_>, tried: &Tried, now: WallTime) -> Result<(), Refusal>;
+    fn may(&self, core: &Core, tried: &Tried, now: WallTime) -> Result<(), Refusal>;
 
-    /// Counts `tried`, or refuses it and counts nothing.
-    fn counts(&self, rows: &RowsMut<'_, '_>, tried: &Tried, now: WallTime) -> Result<(), Refusal>;
+    /// Counts all of `tried`, or refuses them and counts none.
+    fn counts(&self, core: &Core, tried: &[Tried], now: WallTime) -> Result<(), Refusal>;
 }
 
-/// How often `tried` was done in the window that began at `began_at`.
-fn counted(rows: &Rows<'_, '_>, tried: &Tried, began_at: u64) -> Result<u64, Refusal> {
-    let row = rows.rate(&tried.by.to_string(), tried.kind.bucket())?;
-    let row = row.filter(|row| row.began_at == began_at);
-    Ok(row.map_or(0, |row| row.count))
+/// What was done in one window: what was counted in any other is forgotten
+/// by whoever is first in it.
+#[derive(Default)]
+struct Window {
+    began_at: u64,
+    of: HashMap<Kind, Done>,
 }
 
-impl Counting for Live {
-    fn may(&self, rows: &Rows<'_, '_>, tried: &Tried, now: WallTime) -> Result<(), Refusal> {
-        if counted(rows, tried, window(now))? < tried.kind.most() {
+/// How often each did one kind of thing.
+#[derive(Default)]
+struct Done {
+    /// As many at most as the home has people, devices and standings.
+    known: HashMap<Counted, u64>,
+    /// `STRANGERS` at most.
+    strangers: HashMap<Counted, u64>,
+}
+
+impl Done {
+    fn by(&self, who: Counted) -> u64 {
+        let of = if who.is_a_stranger() {
+            &self.strangers
+        } else {
+            &self.known
+        };
+        of.get(&who).copied().unwrap_or(0)
+    }
+
+    fn count(&mut self, who: Counted) {
+        let of = if who.is_a_stranger() {
+            if self.strangers.len() >= STRANGERS && !self.strangers.contains_key(&who) {
+                let least = self.strangers.iter().min_by_key(|(_, count)| **count);
+                if let Some(least) = least.map(|(who, _)| *who) {
+                    self.strangers.remove(&least);
+                }
+            }
+            &mut self.strangers
+        } else {
+            &mut self.known
+        };
+        *of.entry(who).or_insert(0) += 1;
+    }
+}
+
+/// How often anyone did anything in the window that is now.
+#[derive(Default)]
+pub(crate) struct Counts(Mutex<Window>);
+
+impl Counts {
+    /// The window `now` is in, with nothing counted in it yet if it is
+    /// another than the last.
+    fn at(&self, now: WallTime) -> std::sync::MutexGuard<'_, Window> {
+        let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let began_at = window(now);
+        if held.began_at != began_at {
+            *held = Window {
+                began_at,
+                of: HashMap::new(),
+            };
+        }
+        held
+    }
+
+    /// Forgets how often anyone did anything, as the turn of a minute does.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn forget(&self) {
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Window::default();
+    }
+}
+
+impl Window {
+    fn may(&self, tried: &Tried, now: WallTime) -> Result<(), Refusal> {
+        let done = self.of.get(&tried.kind).map_or(0, |of| of.by(tried.by));
+        if done < tried.kind.most() {
             Ok(())
         } else {
             Err(too_often(now))
         }
     }
+}
 
-    fn counts(&self, rows: &RowsMut<'_, '_>, tried: &Tried, now: WallTime) -> Result<(), Refusal> {
-        self.may(rows, tried, now)?;
-        let began_at = window(now);
-        let count = counted(rows, tried, began_at)? + 1;
-        if count == 1 {
-            // Nobody comes back to most of these: whoever is first in a
-            // window clears away what was counted in any other.
-            rows.drop_rates_but(began_at)?;
+impl Counting for Live {
+    fn may(&self, core: &Core, tried: &Tried, now: WallTime) -> Result<(), Refusal> {
+        core.counts.at(now).may(tried, now)
+    }
+
+    fn counts(&self, core: &Core, tried: &[Tried], now: WallTime) -> Result<(), Refusal> {
+        let mut window = core.counts.at(now);
+        tried.iter().try_for_each(|tried| window.may(tried, now))?;
+        for tried in tried {
+            window.of.entry(tried.kind).or_default().count(tried.by);
         }
-        Ok(rows.put_rate(&RateRow {
-            caller: tried.by.to_string(),
-            bucket: tried.kind.bucket().to_owned(),
-            began_at,
-            count,
-        })?)
+        Ok(())
     }
 }
 
 impl Core {
-    /// Counts all of `tried`, or refuses them and counts none, for whoever
-    /// has no transaction of their own yet. A home whose storage is depleted
-    /// counts too. Whoever is past what they may is refused by a look alone:
-    /// only a try that counts takes its turn among the home's writes.
-    pub(crate) async fn count(self: &Arc<Self>, tried: Vec<Tried>) -> Result<(), Refusal> {
-        let (core, looked) = (self.clone(), tried.clone());
-        let may = self.store.read(move |tx| {
-            let rows = core.rows(tx);
-            let mut each = looked.iter();
-            each.try_for_each(|tried| core.judge.may(&rows, tried, tx.now()))
-        });
-        may.await?;
-        let core = self.clone();
-        let counted = self.store.write(Lane::Control, move |tx| {
-            let rows = core.rows_mut(tx);
-            let mut each = tried.iter();
-            each.try_for_each(|tried| core.judge.counts(&rows, tried, tx.now()))
-        });
-        counted.await
+    /// Whether `tried` may be done once more now.
+    pub(crate) fn may(&self, tried: &Tried) -> Result<(), Refusal> {
+        self.judge.may(self, tried, self.store.now())
+    }
+
+    /// Counts all of `tried` now, or refuses them and counts none.
+    pub(crate) fn count(&self, tried: &[Tried]) -> Result<(), Refusal> {
+        self.judge.counts(self, tried, self.store.now())
     }
 }
 
@@ -335,6 +375,49 @@ mod tests {
         let port = "192.0.2.1:4711".parse().unwrap();
         assert_eq!(Client::from(Peer::Address(port)), at("192.0.2.1"));
         assert_eq!(Client::from(Peer::Process { uid: 7 }), Client::Here);
+    }
+
+    /// However many come, so many are kept, each kind by itself. Whoever
+    /// tried as often as they may is refused still, and nobody is for how
+    /// many others there are.
+    #[test]
+    fn so_many_strangers_are_counted_and_whoever_tried_least_is_forgotten() {
+        let (counts, now) = (Counts::default(), WallTime(7 * WINDOW_MS));
+        let from = |nth: usize| {
+            let nth = u32::try_from(nth).unwrap();
+            Tried::from(
+                Client::Address(IpAddr::from(nth.to_be_bytes())),
+                Kind::Ticket,
+            )
+        };
+        let count = |tried: Tried| {
+            let mut window = counts.at(now);
+            window.may(&tried, now)?;
+            window.of.entry(tried.kind).or_default().count(tried.by);
+            Ok::<_, Refusal>(())
+        };
+        let guesses = from(0);
+        for _ in 0..Kind::Ticket.most() {
+            count(guesses).unwrap();
+        }
+        let known = Tried {
+            by: Counted::Device(Digest::of(b"known")),
+            kind: Kind::Ticket,
+        };
+        count(known).unwrap();
+        for nth in 1..STRANGERS + 100 {
+            count(from(nth)).unwrap();
+        }
+        let kept = |kind| {
+            let window = counts.at(now);
+            window.of.get(&kind).map_or(0, |of| of.strangers.len())
+        };
+        assert_eq!((kept(Kind::Ticket), kept(Kind::SignIn)), (STRANGERS, 0));
+        assert_eq!(count(guesses), Err(too_often(now)));
+        assert_eq!(counts.at(now).of[&Kind::Ticket].by(known.by), 1);
+        // The next window begins with nobody in it.
+        let next = WallTime(now.0 + WINDOW_MS);
+        assert!(counts.at(next).of.is_empty());
     }
 
     #[test]

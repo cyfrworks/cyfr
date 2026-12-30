@@ -55,6 +55,7 @@ mod shares;
 mod source;
 mod standings;
 mod tables;
+mod tally;
 #[cfg(feature = "testkit")]
 pub mod testing;
 mod vault;
@@ -152,6 +153,10 @@ struct Core {
     /// The accounts whose tokens are being changed now.
     renewals: grants::Renewals,
     at_work: gate::AtWork,
+    /// How often anyone did anything this minute.
+    counts: rates::Counts,
+    /// What of this hour's calls is counted and not written down.
+    tallies: tally::Tallies,
     /// How many calls and subscriptions of nobody were refused.
     nobodys: AtomicU64,
     /// The sign-ins that wait for their answer.
@@ -271,6 +276,8 @@ impl Sanctum {
             chats: ports.chats,
             renewals: grants::Renewals::default(),
             at_work: gate::AtWork::default(),
+            counts: rates::Counts::default(),
+            tallies: tally::Tallies::default(),
             nobodys: AtomicU64::new(0),
             waiting: people::Waiting::default(),
             rights: Arc::default(),
@@ -331,9 +338,9 @@ impl Sanctum {
     /// platform posts what is written, or refuses it past what one posts in
     /// a minute: before anything of it is read or kept, whichever it names
     /// and whether there is one.
-    pub async fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
+    pub fn delivered_from(&self, client: Client) -> Result<(), Refusal> {
         let tried = rates::Tried::from(client, rates::Kind::Delivery);
-        self.core.count(vec![tried]).await
+        self.core.count(&[tried])
     }
 
     pub fn flow(&self) -> Flow {
