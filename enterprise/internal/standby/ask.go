@@ -143,6 +143,10 @@ func (e *Standbys) begins(id string, there []string) error {
 		e.box.Doubt(id, appoint)
 		return nil
 	}
+	// Another one may be over where the home is, and not here yet. It is asked again.
+	if err := e.Rows.Alone(row.Home); err != nil {
+		return err
+	}
 	// What is kept here of the home may be by the word of one that had it before.
 	shown, err := e.Book.Handovers(e.ctx, row.Home)
 	if err != nil && !errors.Is(err, places.ErrNoPage) {
@@ -307,10 +311,8 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 		return e.waits(ctx, t, func(row store.Stand) bool { return row.State.Finished() })
 	}
 	defer done()
-	if row.State != store.StandbyLeaving {
-		if err := e.leavable(ctx, row); err != nil {
-			return err
-		}
+	if err := e.leavable(ctx, row); err != nil {
+		return err
 	}
 	if err := e.leaves(ctx, t, row, "that node's operator has it stand by no more"); err != nil {
 		if e.row(t).State == store.StandbyLeaving {
@@ -335,6 +337,8 @@ func (e *Standbys) leavable(ctx context.Context, row store.Stand) error {
 		return errors.New("the home is this node's by its claim, which took it over, and opens here")
 	case claim != nil && claim.Owner == e.self:
 		return errForged
+	case claim != nil && claim.OfferedTo == e.self:
+		return errors.New("the home is handed to this node by its claim, and what is here of it is not taken away")
 	case row.State == store.StandbyTaking && version == row.Pinned:
 		return errors.New("this node began to take the home over, and may have it at any time while the home's claim stands as it did then: `cyfr-hostd standby takeover` goes on with that")
 	}

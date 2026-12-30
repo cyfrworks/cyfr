@@ -194,3 +194,28 @@ func TestAStandbyBeginsWithItsHomeOrNotAtAll(t *testing.T) {
 		}
 	}
 }
+
+// A home comes to a node that stood by for it only once that is over there: what is left of the
+// one would take the other away.
+func TestAHomeComesOnlyOnceItsStandbyIsOver(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	trusts(t, s, "one", "two")
+	one := home(1)
+	one.Replicated, one.State = true, Moving
+	by := stand("s1", one.ID)
+	must(t, s.AddStand(by))
+	comes := transfer("t1", one.ID)
+	for _, state := range standing {
+		by.State, by.Pinned = state, map[StandbyState]string{StandbyTaking: "v1"}[state]
+		must(t, s.MoveStand(by))
+		if err := s.Alone(one.ID); !errors.Is(err, ErrStandby) {
+			t.Errorf("%s: it is alone: %v", state, err)
+		}
+		if err := s.Expect(one, false, nil, comes, public("one")); !errors.Is(err, ErrStandby) || len(rows(t, s)) != 0 || len(transfers(t, s)) != 0 {
+			t.Errorf("%s: it comes: %v, and there are %+v", state, err, rows(t, s))
+		}
+	}
+	by.State, by.Pinned = StandbyCleared, ""
+	must(t, s.MoveStand(by))
+	must(t, errors.Join(s.Alone(one.ID), s.Expect(one, false, nil, comes, public("one"))))
+}

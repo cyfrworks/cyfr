@@ -75,6 +75,8 @@ type Rows interface {
 	// Appoint and StandBy are of a node that is trusted by the key as they are
 	// written.
 	Appoint(b store.Stand, key ed25519.PublicKey) error
+	// Alone fails while another standby of the home is not over here.
+	Alone(home string) error
 	StandBy(home store.Home, kept bool, shown [][]byte, b store.Stand, key ed25519.PublicKey) error
 	// AddStand is of one that is over before anything was made by it.
 	AddStand(store.Stand) error
@@ -763,8 +765,12 @@ func heeds(row store.Stand, now *said) (store.Stand, bool) {
 // stands is what there is to do on the node that stands by.
 func (e *Standbys) stands(ctx context.Context, t *under, row store.Stand) error {
 	if row.State == store.StandbyLeaving {
-		// It was begun, and this node ended, or not all of it went. The other node is told
-		// once it is over (clears), if it does not know.
+		// It was begun, and this node ended, or not all of it went. Where hostd.db was put back
+		// that may have been long ago, and the home be this node's since. The other node is
+		// told once it is over (clears), if it does not know.
+		if err := e.leavable(ctx, row); err != nil {
+			return err
+		}
 		return e.leaves(ctx, t, row, "")
 	}
 	claim, version, err := e.looksAt(ctx, t, row.Home)

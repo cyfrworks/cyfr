@@ -954,6 +954,59 @@ func TestAStandbyThatIsClearedInTheMiddleGoesOn(t *testing.T) {
 	}
 }
 
+// hostd.db is put back to when this node was leaving a home, which it stood by for again since and
+// has taken over. What it was to take away then is the home itself by now, and stays, whoever has
+// it go on: this node as it starts, or its operator. The home's claim says whose it is.
+func TestAHomeThatIsThisNodesSinceIsNotTakenAwayByAnOldStandby(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	fails := new(atomic.Bool)
+	fails.Store(true)
+	b.wraps = func(is Homes) Homes { return ends{Homes: is, fails: fails} }
+	b.again()
+	if err := b.Clear(t.Context(), home); err == nil {
+		t.Fatal("it is cleared")
+	}
+	b.stops()
+	database := filepath.Join(b.root, "hostd.db")
+	backup, err := os.ReadFile(database)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fails.Store(false)
+	b.starts()
+	clears(t, &sides{bucket, a, b, home})
+	trusts(t, a, b)
+	if err := a.Appoint(t.Context(), home, b.key.ID()); err != nil {
+		t.Fatal(err)
+	}
+	keeps(t, a, b, home)
+	a.stops()
+	b.stands(bucket, home, SilentFor)
+	if err := b.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	has := b.keyring(home)
+	b.stops()
+	if err := os.WriteFile(database, backup, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b.starts()
+	if is := b.stand(home); is.State != store.StandbyLeaving {
+		t.Fatalf("it is %s", is.State)
+	}
+	eventually(t, "it is known why it waits", func() bool { return strings.Contains(b.listed(home).Why, "names this node") }, b)
+	if err := b.Clear(t.Context(), home); err == nil || !strings.Contains(err.Error(), "names this node") {
+		t.Errorf("it is cleared: %v", err)
+	}
+	if is := b.keyring(home); is == "" || is != has {
+		t.Errorf("its teller has %q, and had %q", is, has)
+	}
+	if claim := claimOf(t, bucket, home); claim.Owner != b.key.ID() {
+		t.Errorf("its claim is %+v", claim)
+	}
+}
+
 // held is stuck for as long as it is to be.
 type held struct {
 	homes.Rows

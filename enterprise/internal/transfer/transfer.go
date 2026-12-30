@@ -77,6 +77,8 @@ type Rows interface {
 	// Send and Expect are of a node that is trusted by the key as they are written.
 	Send(t store.Transfer, to ed25519.PublicKey) error
 	Expect(home store.Home, kept bool, shown [][]byte, t store.Transfer, from ed25519.PublicKey) error
+	// Alone fails while this node stands by for the home, or is not done with that yet.
+	Alone(home string) error
 	// AddTransfer is of one that is over before anything was made by it.
 	AddTransfer(store.Transfer) error
 	MoveTransfer(store.Transfer) error
@@ -789,6 +791,11 @@ func (e *Transfers) begins(id string, there []string) error {
 	}
 	if claim == nil || claim.Owner != from || claim.Retired || claim.OfferedTo != "" {
 		return e.declines(row, errors.New("the home's claim does not name the node that sends it"))
+	}
+	// The home's own node may be done with a standby before this one is. That ends, and it is
+	// asked again then.
+	if err := e.Rows.Alone(row.Home); err != nil {
+		return err
 	}
 	// What is kept here of the home may be by the word of one that had it before.
 	shown, err := e.Book.Handovers(e.ctx, row.Home)

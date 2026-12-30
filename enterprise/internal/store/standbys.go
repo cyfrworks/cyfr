@@ -167,6 +167,12 @@ func (s *Store) StandBy(h Home, kept bool, shown [][]byte, b Stand, key ed25519.
 	})
 }
 
+// Alone is ErrStandby while a node stands by for the home, or this one does: also while this
+// one is leaving it.
+func (s *Store) Alone(home string) error {
+	return s.write(func(tx *sql.Tx) error { return isAlone(tx, home) })
+}
+
 // isAlone fails while a node stands by for the home, or this one does.
 func isAlone(tx *sql.Tx, home string) error {
 	return isNone(tx, ErrStandby, "SELECT 1 FROM standbys WHERE home_id = ? AND state NOT IN ('taken', 'cleared')", home)

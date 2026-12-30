@@ -184,7 +184,7 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 // What a node made for a home that it stands by for no more is gone but for a certificate, which
 // cannot be deleted. The command goes on with that as it is typed again, by the home's name; and
 // it goes on by itself, also once cyfr-hostd is started again, but not while a restore is under
-// way. The other node is trusted for as long.
+// way. The other node is trusted for as long, unless it is held for one.
 func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 	t.Parallel()
 	for _, how := range []string{"by itself", "started again", "as it is typed again during a restore"} {
@@ -228,7 +228,9 @@ func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 					t.Errorf("the home is there: %v", err)
 				}
 			}
-			refuses(t, second, "stands by for a home", "node", "untrust", from)
+			if !restores { // During one that node is held, and may be taken out at any time.
+				refuses(t, second, "stands by for a home", "node", "untrust", from)
+			}
 			if again {
 				b.ends(b.terminate)
 			}
@@ -248,6 +250,51 @@ func TestAStandbyThatCannotBeClearedWholeIsClearedLater(t *testing.T) {
 			b.ends(b.terminate)
 		})
 	}
+}
+
+// The home's own node has nobody stand by any more, and sends the home to the very node that
+// did, which is not done with that yet: a certificate cannot be deleted there. The home comes
+// once it is, and nothing that is done for the standby takes it away.
+func TestAHomeComesToTheNodeThatStoodByOnceThatIsOver(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	to := knows(t, first, second)
+	knows(t, second, first)
+	does(t, first, "home", "replicate", home)
+	does(t, first, "standby", "set", home, "--to", to)
+	a.ask("home.example")
+	current(t, first, second)
+	stays := filepath.Join(second, "certs", "other.example")
+	if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	refuses(t, second, "goes by itself", "standby", "clear", "home.example")
+	does(t, first, "standby", "clear", home)
+	id := transfers(t, first, home, to)
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		if is := stateOf(t, second, home); is != "" {
+			t.Fatalf("it is %s there, and the standby is %s", is, standsBy(t, second).State)
+		}
+	}
+	if is, why := state(t, first, id); is != "preparing" {
+		t.Errorf("it is %s: %s", is, why)
+	}
+	if err := os.RemoveAll(stays); err != nil {
+		t.Fatal(err)
+	}
+	comes(t, first, id, "done")
+	if is := standsBy(t, second).State; is != "cleared" {
+		t.Errorf("the standby is %s", is)
+	}
+	if is, status := b.ask("home.example"); status != http.StatusOK || is.Home != home {
+		t.Errorf("it answers %d as %+v", status, is)
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
 }
 
 // frozen stops the process and all that it started, and is what has them go on: a
