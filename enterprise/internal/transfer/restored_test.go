@@ -739,6 +739,66 @@ func TestLine8AHomeThatWasCutOffAsItFirstOpened(t *testing.T) {
 	quiet(t, bucket, a, b)
 }
 
+// A home came to this node and was open here, and the backup is from before that transfer was over in its
+// row. It has gone back since, and is offered to this node again, by another transfer. This node has
+// what was put back of it, which was open here: it does not come by the old row, whose transfer ends.
+// The other node had it stay, or has it back by itself, since this one takes no home of which something
+// is here; or it is gone for good, and the home is this node's to open.
+func TestAHomeThatWasOpenHereDoesNotComeByAnOldRow(t *testing.T) {
+	t.Parallel()
+	const stayed, returns, gone = "it stayed", "it goes back by itself", "the other is gone for good"
+	for _, how := range []string{stayed, returns, gone} {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was := a.is(host)
+			free := holds(bucket, puts(claimed))
+			id := begins(t, a, b, home, false)
+			b.comes(id, store.TransferClaimed)
+			b.is(host)
+			back := b.backup()
+			b.is(host)
+			free()
+			a.comes(id, store.TransferDone)
+			b.comes(id, store.TransferDone)
+			quiet(t, bucket, a, b)
+			sends(t, bucket, b, a, home)
+			quiet(t, bucket, a, b)
+			free = holds(bucket, points["handed over"].refuses)
+			next := begins(t, a, b, home, false)
+			a.comes(next, store.TransferHandedOff)
+			b.stops()
+			free()
+			switch how {
+			case stayed:
+				if told, err := a.Abandon(t.Context(), next, true); err != nil || told != Stays {
+					t.Errorf("it is told %q, %v", told, err)
+				}
+			case gone:
+				a.stops()
+				back()
+				under := b.asked(home)
+				b.says(under.ID, "this node's to open by its claim", "transfer abandon "+under.ID)
+				if told, err := b.Abandon(t.Context(), under.ID, false); err != nil || told != Taken {
+					t.Errorf("it is told %q, %v", told, err)
+				}
+				if is := b.is(host); is.Teller.Keyring != was.Teller.Keyring {
+					t.Errorf("it answers %+v", is)
+				}
+				a.starts()
+				a.refuses("it is the other's")
+				return
+			}
+			back()
+			b.lets(home)
+			eventually(t, "nothing is under way with it", func() bool { return b.rows.Untrust(a.key.ID()) == nil }, b)
+			if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it answers %+v", is)
+			}
+		})
+	}
+}
+
 // The key that what the other node sent is sealed to was made after the backup. It is lost, and
 // the home does not open here. Its operator gives it back, and it is where it was.
 func TestLine8AHomeWhoseKeyIsLostIsGivenBack(t *testing.T) {
@@ -1223,10 +1283,14 @@ func (s *side) asked(home string) (is store.Transfer) {
 		i := slices.IndexFunc(all, func(row store.Transfer) bool {
 			return row.Home == home && row.State == store.TransferClaimed && row.Claimed == 0
 		})
-		if i >= 0 {
-			is = all[i]
+		if i < 0 {
+			return false
 		}
-		return i >= 0
+		// It is in hostd.db a moment before this node goes on with it.
+		is = all[i]
+		s.Transfers.mu.Lock()
+		defer s.Transfers.mu.Unlock()
+		return s.under[is.ID] != nil
 	}, s)
 	return is
 }

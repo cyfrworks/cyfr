@@ -899,11 +899,11 @@ func TestWhatAMachineHasOfAHomeThatWentStaysUntilTheOtherSaysSo(t *testing.T) {
 	})
 	does(t, second, "home", "close", home)
 	// To end the transfer would take the home, which is said once its claim has stood still.
-	refuses(t, first, "Nothing is taken: --yes says that it is meant", "transfer", "abandon", id)
+	refuses(t, first, "Nothing is done: --yes says that it is meant", "transfer", "abandon", id)
 	t.Run("at a terminal", func(t *testing.T) {
-		const asks = "Type the home's hostname to take it from that node: "
+		const asks = "Type the home's hostname if this is meant: "
 		_, said, exit := typesAt(t, first, asks, "other.example\n", "transfer", "abandon", id)
-		if exit != operator.NotDone || !strings.Contains(said, "from the node "+to) || !strings.Contains(said, "`cyfr-hostd node trust` there") || !strings.HasSuffix(said, "is not the hostname of the home "+home+", and nothing is taken\n") {
+		if exit != operator.NotDone || !strings.Contains(said, "from the node "+to) || !strings.Contains(said, "`cyfr-hostd node trust` there") || !strings.HasSuffix(said, "is not the hostname of the home "+home+", and nothing is done\n") {
 			t.Errorf("it ended with %d: %s", exit, said)
 		}
 		if claim := claimOf(t, bucket, home); claim == nil || claim.Owner != to || claim.OfferedTo != "" {

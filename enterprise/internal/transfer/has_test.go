@@ -219,7 +219,7 @@ func TestAQuestionThatNobodyAnswersCanBeEnded(t *testing.T) {
 			}
 			if !works {
 				_, err := a.Abandon(t.Context(), row.ID, false)
-				if takes := new(Takes); !errors.As(err, &takes) || a.state(home) != store.Moving {
+				if unmeant := new(Unmeant); !errors.As(err, &unmeant) || a.state(home) != store.Moving {
 					t.Errorf("it is told %v, and the home is %s", err, a.state(home))
 				}
 			}
@@ -478,7 +478,7 @@ func TestWhatIsHereOfAHomeThatWentStaysUntilTheOtherSaysThatItHasIt(t *testing.T
 			if asleep {
 				// To end the transfer would take the home from the node that has it.
 				_, err := a.Abandon(t.Context(), id, false)
-				if takes := new(Takes); !errors.As(err, &takes) || takes.Node != b.key.ID() || !strings.Contains(err.Error(), "node trust") {
+				if unmeant := new(Unmeant); !errors.As(err, &unmeant) || unmeant.Node != b.key.ID() || !strings.Contains(err.Error(), "node trust") {
 					t.Errorf("it is told %v", err)
 				}
 				if is := claimOf(t, bucket, home); is.Owner != b.key.ID() || is.OfferedTo != "" {
@@ -679,4 +679,67 @@ func TestAQuestionFromBeforeIsTakenAwayInTheEnd(t *testing.T) {
 	eventually(t, "what it asked before is taken away", func() bool {
 		return len(was) == 1 && !slices.Contains(questions(), was[0])
 	}, a)
+}
+
+// This node was put back to while the home was coming, with a key and nothing that opens the home, and
+// has handed it on since to the other node, which is off. It cannot open the home, and the other can, by
+// what was sent. So it does not say that the home may stay here, and takes the offer back by its
+// operator's word alone: the home goes on once the other node is there. Where that machine is gone for
+// good, the operator says so, and the home is barred here, and may be removed.
+func TestAHomeIsNotKeptByANodeThatCannotOpenIt(t *testing.T) {
+	t.Parallel()
+	for name, gone := range map[string]bool{"the other is there again": false, "the other is gone for good": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was := a.is(host)
+			free := holds(bucket, points["draining"].refuses)
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferDraining)
+			eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+			back := b.backup()
+			free()
+			a.comes(id, store.TransferDone)
+			b.comes(id, store.TransferDone)
+			quiet(t, bucket, a, b)
+			free = holds(bucket, points["draining"].refuses)
+			next := begins(t, b, a, home, false)
+			b.comes(next, store.TransferDraining)
+			eventually(t, "it has made its key", func() bool { return a.transfer(next).KID != "" }, a)
+			a.stops()
+			free()
+			eventually(t, "it is said", func() bool { return bucket.Get("group/transfers/"+next+"/"+handedOff) != nil }, b)
+			back()
+			b.says(next, "offered to the node "+a.key.ID(), "Nothing is here that opens it, and it goes on to that node", "If that machine is gone for good", "transfer abandon "+next, "home remove")
+			if why := b.why(next); strings.Contains(why, "stay here") {
+				t.Errorf("it says %q", why)
+			}
+			_, err := b.Abandon(t.Context(), next, false)
+			if unmeant := new(Unmeant); !errors.As(err, &unmeant) || !unmeant.Keyless || unmeant.Node != a.key.ID() {
+				t.Errorf("it is told %v", err)
+			}
+			if is := claimOf(t, bucket, home); is.OfferedTo != a.key.ID() || b.state(home) != store.Moving {
+				t.Errorf("its claim is %+v, and it is %s here", is, b.state(home))
+			}
+			if gone {
+				if told, err := b.Abandon(t.Context(), next, true); err != nil || told != Keyless {
+					t.Errorf("it is told %q, %v", told, err)
+				}
+				if is := b.state(home); is != store.Barred {
+					t.Errorf("it is %s", is)
+				}
+				if err := b.Node.Remove(t.Context(), home); err != nil {
+					t.Error(err)
+				}
+				return
+			}
+			a.starts()
+			a.comes(next, store.TransferDone)
+			if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it is another home: %+v", is.Teller)
+			}
+			b.comes(next, store.TransferDone)
+			quiet(t, bucket, a, b)
+		})
+	}
 }

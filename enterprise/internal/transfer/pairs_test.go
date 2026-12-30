@@ -127,7 +127,7 @@ func (p *trip) types() {
 				p.Errorf("%s says nothing of a transfer that is %s", p.names[i], one.State)
 			}
 			told, err := s.Abandon(p.Context(), one.ID, false)
-			if takes := new(Takes); errors.As(err, &takes) {
+			if unmeant := new(Unmeant); errors.As(err, &unmeant) {
 				p.notes("%s is asked whether it is meant: %v", p.names[i], err)
 				told, err = s.Abandon(p.Context(), one.ID, true)
 			}

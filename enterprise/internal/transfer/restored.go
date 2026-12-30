@@ -36,7 +36,8 @@ func (e *Transfers) whose(ctx context.Context, row store.Transfer) (is restored.
 	}
 	// Nothing is known of a home that is not here.
 	var kept store.Mark
-	if here, err := e.here(row.Home); err != nil {
+	here, err := e.here(row.Home)
+	if err != nil {
 		return is, err
 	} else if here != "" {
 		if kept, err = e.Witness.Kept(row.Home); err != nil {
@@ -46,6 +47,11 @@ func (e *Transfers) whose(ctx context.Context, row store.Transfer) (is restored.
 	was, other := restored.Had, row.To
 	if row.To == e.self {
 		was, other = restored.Came, row.From
+		if claim != nil && claim.Owner != e.self && here != "" && here != store.Moving {
+			// It came by that transfer, and was open here. It has gone since, and is asked for as any that
+			// was here: that it may be offered to this node again is by another transfer.
+			was = restored.Had
+		}
 	}
 	return restored.Of(e.self, was, other, max(kept.Generation, row.Predecessor), claim, signed), nil
 }

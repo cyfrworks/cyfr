@@ -487,8 +487,13 @@ barred, and ` + "`home remove`" + ` takes it away.
 
 A node that says nothing may be well, with the home closed, and trust this one no more.
 So before the home is taken from it a terminal asks for the home's hostname. --yes is
-that answer where a program asks, and without either nothing is taken. Where the home is
+that answer where a program asks, and without either nothing is done. Where the home is
 there, ` + "`node trust`" + ` there has that node say so, and what is here is deleted then.
+
+The same is asked where this node was put back to before it had what opens the home, and
+has handed it on since: the other node opens it by what was sent, and this one cannot. It
+is for where that machine is gone for good. The home is barred here then: a later backup
+may have what opens it, and ` + "`home remove`" + ` takes it away.
 
 ` + "`transfer list`" + ` says what a transfer waits for. A home that the other node took over, or
 that went there long ago, has a transfer by itself where that node says that it has
@@ -721,8 +726,8 @@ func (m *misuse) Error() string { return m.why }
 // its hostname did not type one to the end of its line.
 var ErrNotMeant = errors.New("nothing is removed")
 
-// errNotTaken is the same of a home that is not taken from another node.
-var errNotTaken = errors.New("nothing is taken")
+// errNotDone is the same of a transfer that is not ended.
+var errNotDone = errors.New("nothing is done")
 
 // Changes is whether the command does anything to a home, which is written
 // down where it is done.
@@ -987,11 +992,11 @@ func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, sa
 	return c.typed(ctx, in, says, ErrNotMeant)
 }
 
-// Meant has whoever takes a home from another node say that it is meant, as the node that was asked
-// to do it says what that comes to: at a terminal by the home's hostname, as Confirmed.
+// Meant has whoever takes a home from another node, or keeps it from there, say that it is meant, as the
+// node that was asked to do it says what that comes to: at a terminal by the home's hostname, as Confirmed.
 func (c *Command) Meant(ctx context.Context, answer Answer, in io.Reader, says io.Writer) error {
-	fmt.Fprintf(says, "cyfr-hostd: %s.\nType the home's hostname to take it from that node: ", answer.Asks)
-	return c.typed(ctx, in, says, errNotTaken)
+	fmt.Fprintf(says, "cyfr-hostd: %s.\nType the home's hostname if this is meant: ", answer.Asks)
+	return c.typed(ctx, in, says, errNotDone)
 }
 
 // typed reads the hostname that was asked for. nothing is what becomes of it without one.
