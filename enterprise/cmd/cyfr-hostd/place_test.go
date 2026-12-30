@@ -13,11 +13,14 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
 const whom = `{"loci":{"loc_c56becd6b425f543725007c8c3d3440c":{"tls_key":"c9ESyzLpV0TyUnPEBMv_HP4gHOGtD2edoJwFZSjguy4"}},"v":1}`
@@ -164,6 +167,68 @@ func TestAHomeIsPlacedOnAnotherNodeUntilThatIsDrained(t *testing.T) {
 	if strings.Contains(said, placed["credential"]) || strings.Contains(said, "h_1") {
 		t.Errorf("what is a home's alone is written down\n%s", said)
 	}
+}
+
+// While a restore is under way a node places nobody, and has the homes of others be
+// known to its Locus as they were. One that is trusted no more has none there from that
+// moment, and nothing else goes: neither what is another's nor what is being written for
+// a home that opens.
+func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
+	machine(t)
+	root := daemons(t)
+	with := []string{"--locus", "10.0.0.2", "--kvm-listen", "127.0.0.1:0", "--kvm-host", "kvm-1.example"}
+	d := must(t, root, with...)
+	own, _ := creates(t, root, "own.example")
+	self, _ := identityOf(t, root)
+	const first, second, others = "abcdefghijklmnop", "bcdefghijklmnopq", "qrstuvwxyz234567"
+	var nodes []*identity.Key
+	for range 2 {
+		node, err := identity.Load(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		does(t, root, "node", "trust", node.ID(), identity.WritePublic(node.Public()))
+		nodes = append(nodes, node)
+	}
+	d.ends(d.terminate)
+	at := func(name string) string { return filepath.Join(root, "locus", "homes", name) }
+	rows, err := store.New(filepath.Join(root, "hostd.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for home, by := range map[string]*identity.Key{first: nodes[0], second: nodes[0], others: nodes[1]} {
+		if err := errors.Join(rows.Heed(store.Credential{Home: home, Node: self, By: by.ID(), Epoch: 1, Live: true}, by.Public()), os.WriteFile(at(home+".json"), []byte("{}"), 0o400)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := rows.Close(); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CYFR_RESTORE_INCOMPLETE", "a snapshot")
+	d = must(t, root, with...)
+	does(t, root, "node", "unbar", own)
+	if _, status := d.ask("own.example"); status != http.StatusOK {
+		t.Fatalf("its own home answered %d", status)
+	}
+	half := "cdefghijklmnopqr.json.new"
+	if err := os.WriteFile(at(half), []byte("{"), 0o400); err != nil {
+		t.Fatal(err)
+	}
+	knows := func(when string, names ...string) {
+		t.Helper()
+		all, err := os.ReadDir(filepath.Join(root, "locus", "homes"))
+		var is []string
+		for _, one := range all {
+			is = append(is, one.Name())
+		}
+		if slices.Sort(names); err != nil || !slices.Equal(is, names) {
+			t.Errorf("%s its Locus knows %q, %v", when, is, err)
+		}
+	}
+	knows("before that", first+".json", second+".json", others+".json", own+".json", half)
+	does(t, root, "node", "untrust", nodes[0].ID())
+	knows("after that", others+".json", own+".json", half)
+	d.ends(d.terminate)
 }
 
 // A node that is started without --place says nothing of it to its homes.

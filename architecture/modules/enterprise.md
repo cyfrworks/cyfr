@@ -447,7 +447,7 @@ The row then becomes `taking`, with that version pinned, and is on the disk befo
 3. A message that is said again, or comes late, is behind and changes nothing, also after a restart and after the credential has ended. Where the KVM node heard a later epoch than the placing one knows, as after a restore, that one goes on from there with a new message. Nothing is done for a question whose asker has stopped waiting.
 4. A home that leaves a node for another is known at the new one before it is let go of at the old one. If no other takes it, it stays.
 5. Once the home has closed, or says that nothing of it is at a node, the credential is withdrawn there, and the Locus ends what it had within 5 seconds. A withdrawal is tried until it is acknowledged, also by the next `cyfr-hostd`, and one that fails holds up no other home's.
-6. A home that a node has itself is known to its Locus by that node alone. `node untrust` withdraws at once what that node's homes were known by here.
+6. A home that a node has itself is known to its Locus by that node alone. `node untrust` withdraws at once what that node's homes were known by here, also while a restore is under way.
 
 **Whose word a home is known by changes** when the home goes to another node:
 

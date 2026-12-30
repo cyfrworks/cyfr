@@ -370,10 +370,11 @@ func (h *hosting) Untrust(ctx context.Context, id string) error {
 	if h.pool != nil {
 		return h.pool.Untrust(ctx, id)
 	}
-	if err := h.rows.Untrust(id); err != nil || !h.Alone {
+	own, err := h.Identity()
+	if err != nil {
 		return err
 	}
-	return h.sweeps(true)
+	return place.Untrust(h.rows, own.ID, id, h.locus.Take)
 }
 
 func (h *hosting) Rebind(ctx context.Context, home, node string) error {

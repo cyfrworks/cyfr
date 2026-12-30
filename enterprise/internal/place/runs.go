@@ -481,7 +481,7 @@ func (r *runs) letsGo() error {
 	if err != nil {
 		return err
 	}
-	mine, err := r.owned()
+	mine, err := owned(r.Rows)
 	if err != nil {
 		return err
 	}
@@ -494,7 +494,7 @@ func (r *runs) letsGo() error {
 	if open > 0 {
 		return locusdir.Known(open)
 	}
-	live, err := r.theirs(func(store.Credential) bool { return true })
+	live, err := theirs(r.Rows, r.self, func(store.Credential) bool { return true })
 	if err != nil {
 		return err
 	}
@@ -523,34 +523,34 @@ func (r *runs) bare() (is report, err error) {
 }
 
 // owned are the homes that this node has itself.
-func (r *runs) owned() (map[string]bool, error) {
-	rows, err := r.Rows.Homes()
+func owned(rows interface{ Homes() ([]store.Home, error) }) (map[string]bool, error) {
+	all, err := rows.Homes()
 	mine := map[string]bool{}
-	for _, row := range rows {
+	for _, row := range all {
 		mine[row.ID] = row.State != store.Removed
 	}
 	return mine, err
 }
 
 func (r *runs) isOwn(home string) (bool, error) {
-	mine, err := r.owned()
+	mine, err := owned(r.Rows)
 	return mine[home], err
 }
 
-// theirs are the homes of other nodes that may be known here, of those whose credential
-// is such a one. A home that this node has itself by now is none: what it is known by
-// here is of its own opening.
-func (r *runs) theirs(such func(store.Credential) bool) (homes []string, err error) {
-	all, err := r.Rows.Credentials()
+// theirs are the homes of other nodes that may be known at this one, self, of those whose
+// credential is such a one. A home that this node has itself by now is none: what it is
+// known by here is of its own opening.
+func theirs(rows Trusting, self string, such func(store.Credential) bool) (homes []string, err error) {
+	all, err := rows.Credentials()
 	if err != nil {
 		return nil, err
 	}
-	mine, err := r.owned()
+	mine, err := owned(rows)
 	if err != nil {
 		return nil, err
 	}
 	for _, c := range all {
-		if c.Node == r.self && c.Live && !mine[c.Home] && such(c) {
+		if c.Node == self && c.Live && !mine[c.Home] && such(c) {
 			homes = append(homes, c.Home)
 		}
 	}

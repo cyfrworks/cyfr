@@ -871,23 +871,38 @@ func (p *Pool) Untrust(ctx context.Context, node string) error {
 
 func (p *Pool) untrusts(ctx context.Context, node string) error {
 	if p.runs == nil {
-		return p.Rows.Untrust(node)
+		return Untrust(p.Rows, p.self, node, p.Locus.Take)
 	}
 	gives, err := p.runs.takes(ctx)
 	if err != nil {
 		return err
 	}
 	defer gives()
-	known, err := p.runs.theirs(func(c store.Credential) bool { return c.By == node })
+	return Untrust(p.Rows, p.self, node, p.runs.forgets)
+}
+
+// Trusting is what is written down of who is trusted, and of what is known here by whose
+// word.
+type Trusting interface {
+	Credentials() ([]store.Credential, error)
+	Homes() ([]store.Home, error)
+	Untrust(node string) error
+}
+
+// Untrust has nothing be heeded any more that the node says, and takes from the Locus of
+// this one, self, each home that is known there by its word. It is done home by home:
+// others may be opening meanwhile, and are left as they are.
+func Untrust(rows Trusting, self, node string, take func(home string) error) error {
+	known, err := theirs(rows, self, func(c store.Credential) bool { return c.By == node })
 	if err != nil {
 		return err
 	}
 	// With the node's row each of these is live no more.
-	if err := p.Rows.Untrust(node); err != nil {
+	if err := rows.Untrust(node); err != nil {
 		return err
 	}
 	for _, home := range known {
-		err = errors.Join(err, p.runs.forgets(home))
+		err = errors.Join(err, take(home))
 	}
 	return err
 }
