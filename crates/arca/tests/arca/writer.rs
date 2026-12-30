@@ -6,8 +6,6 @@
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::{Duration, Instant};
 
-use arca::Delivery;
-
 use super::*;
 
 /// Runs `f` on one athanor's rows, as one transaction.
@@ -26,58 +24,6 @@ async fn seen(store: &Store) -> Result<Vec<i64>, StoreError> {
     let athanor = ids().0;
     let read = store.read(move |tx| notes(&tx.athanor(&testkit::athanor(tx, athanor))));
     read.await
-}
-
-/// A part of a transaction that fails leaves nothing: no row, no record, and
-/// nothing to tell or to do last. All that was done before it, and after,
-/// commits. One inside another falls with that, and stands by itself where that
-/// goes on.
-#[tokio::test]
-async fn a_part_that_fails_is_undone_alone() {
-    let store = home(&testkit::clock()).await.store;
-    let told = Arc::new(Mutex::new(Vec::new()));
-    let tells = told.clone();
-    let athanor = ids().0;
-    let done = store.write(Lane::Normal, move |tx| {
-        let grant = testkit::athanor(tx, athanor);
-        let mine = tx.athanor(&grant);
-        let does = |number: i64, name: &'static str| {
-            add(&mine, number, "a")?;
-            mine.emit(changed(name, serde_json::json!({})))?;
-            let tells = tells.clone();
-            tx.after_commit(move || tells.lock().unwrap().push(number));
-            tx.before_commit(name, move |tx| {
-                let mine = tx.athanor(&testkit::athanor(tx, athanor));
-                add(&mine, number + 10, "last")
-            });
-            Ok::<_, StoreError>(())
-        };
-        does(1, "one")?;
-        let failed = tx.apart(|| {
-            does(2, "two")?;
-            tx.apart(|| does(3, "three"))?;
-            Err::<(), _>(StoreError::Internal)
-        });
-        assert_eq!(failed, Err(StoreError::Internal));
-        assert_eq!(notes(&mine)?, [1]);
-        tx.apart(|| {
-            let inner = tx.apart(|| does(4, "four").and(Err::<(), _>(StoreError::Internal)));
-            assert_eq!(inner, Err(StoreError::Internal));
-            does(5, "five")
-        })?;
-        // A key that was given back is free.
-        does(2, "two")
-    });
-    done.await.unwrap();
-    let mut left = seen(&store).await.unwrap();
-    left.sort_unstable();
-    assert_eq!(left, [1, 2, 5, 11, 12, 15]);
-    assert_eq!(*told.lock().unwrap(), [1, 5, 2]);
-    let mut owed = Vec::new();
-    while let Delivery::Passed(seq) = store.deliver(&Arc::new(Copier)).await.unwrap() {
-        owed.push(seq.0);
-    }
-    assert_eq!(owed.len(), 3);
 }
 
 #[tokio::test]

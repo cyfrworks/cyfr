@@ -26,7 +26,7 @@ impl Quota for Ceiling {
     }
 }
 
-fn blobs(store: &Store, ceiling: CapacityCeiling) -> Blobs {
+pub(super) fn blobs(store: &Store, ceiling: CapacityCeiling) -> Blobs {
     store.blobs(Arc::new(Ceiling(ceiling)))
 }
 
@@ -44,7 +44,7 @@ fn reason<T>(refused: Result<T, Refusal>) -> (Class, Reason) {
 }
 
 /// Stages `bytes` in `scope`, charged to `payer`.
-async fn stage(
+pub(super) async fn stage(
     blobs: &Blobs,
     scope: ScopeId,
     payer: AthanorId,
@@ -58,7 +58,7 @@ async fn stage(
 const MISSING: (Class, Reason) = (Class::NotFound, Reason::new("blob_not_found"));
 const FULL: (Class, Reason) = (Class::Forbidden, Reason::new("storage_quota_reached"));
 
-enum PaidRows {}
+pub(super) enum PaidRows {}
 
 impl Domain for PaidRows {
     const PREFIX: &'static str = "paid_";
@@ -114,7 +114,7 @@ arca::statements! { PaidRows;
     DROP_BOOK = delete paid_books where "book = :book";
 }
 
-async fn home_with_row_bytes() -> Opening {
+pub(super) async fn home_with_row_bytes() -> Opening {
     const DOMAINS: &[DomainSpec] = &[PEOPLE, NOTES, DomainSpec::of::<PaidRows>()];
     let opening = admitted(testkit::opening_with_domains(&testkit::clock(), DOMAINS)).await;
     mine(&opening.store, |rows| {
@@ -128,7 +128,7 @@ async fn home_with_row_bytes() -> Opening {
     opening
 }
 
-fn paid_note(note: i64, book: i64, bytes: i64) -> [(&'static str, Value<'static>); 3] {
+pub(super) fn paid_note(note: i64, book: i64, bytes: i64) -> [(&'static str, Value<'static>); 3] {
     [
         ("note", Value::Integer(note)),
         ("book", Value::Integer(book)),
@@ -136,7 +136,7 @@ fn paid_note(note: i64, book: i64, bytes: i64) -> [(&'static str, Value<'static>
     ]
 }
 
-async fn stored(store: &Store, cap: &Arc<SecurityCap>, payer: AthanorId) -> u64 {
+pub(super) async fn stored(store: &Store, cap: &Arc<SecurityCap>, payer: AthanorId) -> u64 {
     let cap = cap.clone();
     store
         .read(move |tx| tx.security(&cap).stored(payer))
@@ -598,7 +598,7 @@ fn file(scope: ScopeId, bytes: &[u8]) -> String {
 }
 
 /// Writes a note that refers to what was staged, held by `note-<seq>`.
-fn attach(
+pub(super) fn attach(
     rows: &impl ScopedTx,
     seq: i64,
     staged: StagedBlob,
@@ -631,7 +631,7 @@ fn unrefer(rows: &impl ScopedTx, seq: i64) -> Result<(), StoreError> {
 }
 
 /// Deletes that note, and lets go of what it held.
-fn detach(rows: &impl ScopedTx, number: i64) -> Result<(), StoreError> {
+pub(super) fn detach(rows: &impl ScopedTx, number: i64) -> Result<(), StoreError> {
     rows.run(DROP, seq(number))?;
     rows.release_blob(holder(&format!("note-{number}")))
 }

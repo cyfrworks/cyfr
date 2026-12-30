@@ -823,8 +823,10 @@ impl Turns<'_, '_, '_> {
             Landed::On
         } else {
             let answered = turn.state.phase == Phase::Ended(EndReason::Answered);
-            // Its answer stands, whatever becomes of the next. What cannot
-            // begin just now does as `aqua.next` hears of this end.
+            // Its answer stands, whatever goes wrong with the next, but for
+            // the time this transaction has: past that nothing is written, and
+            // the step lands again. What cannot begin just now does as
+            // `aqua.next` hears of this end.
             Landed::Ended(answered, self.begins_next(turn.thread).unwrap_or(None))
         };
         // The last thing before it commits: a stop that waits by now is

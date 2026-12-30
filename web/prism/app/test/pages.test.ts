@@ -1165,7 +1165,7 @@ test("who answers next in the thread of one of the crew is said by how they stan
   assert.equal(told(), `${INSTEAD} Your Aqua is working…`);
   kernel.says(THREAD, { turn: { id: "u", state: "answered" } }, 3);
   // They are brought back: that an Aqua gave the last answer says nothing of the next.
-  view.relist(listed);
+  view.relist(listed, "known");
   assert.equal(told(), "");
   kernel.says(THREAD, { turn: { id: "v", state: "working", member: "scout" } }, 4);
   assert.equal(told(), "scout is working…");

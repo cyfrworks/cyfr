@@ -47,6 +47,7 @@ export function workspace(transport: Transport): void {
   let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
     home(home, { draft, restarted }) {
+      const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
       brand.setAttribute("title", home.name);
@@ -55,6 +56,8 @@ export function workspace(transport: Transport): void {
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       appearance.reach(live, restarted);
       threadShown?.reach(live, restarted);
+      // While it was out of reach whoever answers may have become another.
+      if (live && !wasLive) void threads.look();
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);
         else keptDraft = draft;
@@ -148,7 +151,7 @@ export function workspace(transport: Transport): void {
         ...(fresh && { fresh }),
         ...(title === undefined ? {} : { title }),
         known: () => void threads.read(),
-        stale: () => named !== undefined && void threads.look(named).catch(() => {}),
+        stale: () => void threads.look(),
         changed(change) {
           if (!named) return;
           threads.change(named, change);
@@ -179,7 +182,7 @@ export function workspace(transport: Transport): void {
   function known(): void {
     const { today: thread } = threads;
     if (thread) today?.adopt(thread);
-    if (threadHere !== undefined) threadShown?.relist(threads.listed(threadHere));
+    if (threadHere !== undefined) threadShown?.relist(threads.listed(threadHere), threads.answers);
   }
 
   /** In a hand, the thread list overlays the work until it is dismissed. */

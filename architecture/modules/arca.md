@@ -282,7 +282,7 @@ One dedicated OS thread owns the sole SQLite write connection and executes closu
 
 **The last step.** `WriteTx::before_commit` runs a closure once everything else of the transaction is done and before it commits. What it writes commits with the rest or not at all, and where it fails nothing does. It runs once under a name, however often it is asked for, and `WriteTx::has_changed` tells it whether any row was changed by then.
 
-**A part by itself.** `WriteTx::apart` does its closure within a savepoint. Where that fails, its rows, records, signals and hooks are undone and everything before them stays to be committed; one may be done inside another. It saves nothing of a transaction that SQLite has ended or whose time is up.
+**A part by itself.** `WriteTx::apart` does its closure within a savepoint. Where that fails, its rows, records, signals, hooks, claims on blobs and its place in the authority mark are undone, `has_changed` says nothing of it, and everything before it stays to be committed; one may be done inside another. That goes for a part that is refused for the storage quota too. It saves nothing of a transaction that SQLite has ended or whose time is up, and answers with that.
 
 **Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) at a single point (`Engine::fold`), which for a home kept in object storage waits until everything in the journal is acknowledged there (§4.10).
 
