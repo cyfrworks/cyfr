@@ -571,24 +571,71 @@ test("the Settings sections toggle controls its panel and returns focus after Es
   assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
 });
 
-test("publishing an entry and offering files are acknowledged in the quiet status area", async () => {
-  const { ground: on, kernel } = await ground({
-    "entry.publish": {},
-    "file.offer": {},
-  });
-  const published = await shown(entry(on, "t:local.weather-lookup"));
-  published.button("Publish this").click();
-  await settle();
+test("no entry offers to be published", async () => {
+  const { ground: on } = await ground();
+  for (const named of ["t:local.weather-lookup", "r:alice.weather"]) {
+    const made = await shown(entry(on, named));
+    assert.ok(made.textContent.includes("Versions"), named);
+    assert.equal(/publish/i.test(made.textContent), false, named);
+  }
+});
 
+const REGISTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+/** What a home answers of registries, and what each change of them asked for. */
+const chosen = (registries: Json[], namespaces: Json[], defaults: string[]) => ({
+  "registry.set": { registries: { registries, namespaces, defaults: { registries: defaults, namespaces: [] } } },
+  "registry.defaults": { defaults: { registries: defaults, namespaces: [] } },
+  "vault.list": ({ after }: Json) => ({
+    entries: after
+      ? { entries: [{ entry: REGISTRY, name: "Work registry", kind: "registry", state: "live", hosts: [] }], more: false }
+      : { entries: [{ entry: "ent_1", name: "OpenAI", kind: "api_key", state: "live", hosts: [] }, { entry: "ent_2", name: "Old", kind: "registry", state: "suspended", hosts: [] }], more: true },
+  }),
+});
+
+test("whoever chose no registry is told which are used, and never that there are and are not any", async () => {
+  for (const [defaults, own, everyones] of [
+    [["https://registry.cyfr.run"], "You have chosen none, so the default ones below are used.", "https://registry.cyfr.run"],
+    [[], "You have chosen none.", "There are none. Whoever gets an entry chooses a registry first."],
+  ] as const) {
+    const { ground: on } = await ground(chosen([], [], [...defaults]));
+    const made = await shown(settings(on, "registries"));
+    const [yours, theirs] = made.classed("part") as [Page, Page];
+    assert.ok(yours.textContent.includes(own), own);
+    assert.ok(theirs.textContent.includes(everyones), everyones);
+  }
+});
+
+test("a registry is used with a credential chosen by its name, and nobody types an id", async () => {
+  const AT = "https://registry.example";
+  const PLACED = { namespace: "alice", registry: AT, signer: "a key" };
+  const { ground: on, kernel } = await ground(chosen([{ address: AT, credential: REGISTRY }, { address: "https://gone.example", credential: "ent_2" }], [PLACED], ["https://registry.cyfr.run"]));
+  const made = await shown(settings(on, "registries"));
+  assert.ok(made.textContent.includes("Uses Work registry") && made.textContent.includes("Its credential can no longer be used"));
+  assert.equal(made.textContent.includes("ent_"), false);
+  const choice = form(made, "Use a registry").tagged("select")[0] as Page;
+  assert.deepEqual(choice.tagged("option").map(({ textContent }) => textContent), ["None: what is public needs none", "Work registry"]);
+
+  const last = () => kernel.asked("registry.set").filter((asked) => Object.keys(asked).length > 0).at(-1);
+  await fill(made, "Use a registry", { Address: "https://more.example", Credential: REGISTRY });
+  assert.deepEqual(last()?.registries.at(-1), { address: "https://more.example", credential: REGISTRY });
+  // One that is there is changed where it stands: the first is the one that is asked first.
+  await fill(made, "Use a registry", { Address: AT, Credential: "" });
+  assert.deepEqual(last(), { registries: [{ address: AT }, { address: "https://gone.example", credential: "ent_2" }] });
+  await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: "https://registry.cyfr.run" });
+  assert.deepEqual(last(), { namespaces: [PLACED, { namespace: "bob", registry: "https://registry.cyfr.run" }] });
+  made.button("Remove").click();
+  await settle();
+  assert.deepEqual(last(), { registries: [{ address: "https://gone.example", credential: "ent_2" }] });
+});
+
+test("offering files is acknowledged in the quiet status area", async () => {
+  const { ground: on, kernel } = await ground({ "file.offer": {} });
   const offered = await shown(files(on));
   await fill(offered, "Offer files to someone", { In: SHARED, To: OTHER_PERSON, Files: "data/notes.md" });
-  assert.deepEqual(kernel.asked("entry.publish"), [{ entry: "t:local.weather-lookup:0.5.0" }]);
   assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/notes.md"] }]);
-  for (const [made, words] of [[published, "Published."], [offered, "Offered."]] as const) {
-    const feedback = made.classed("feedback")[0];
-    assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", words]);
-    assert.ok(made.classed("trouble").every((alert) => alert.textContent === ""));
-  }
+  const feedback = offered.classed("feedback")[0];
+  assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", "Offered."]);
+  assert.ok(offered.classed("trouble").every((alert) => alert.textContent === ""));
 });
 
 test("the appearance is chosen from a card for each theme, drawn in that theme, and from one for each way to walk a thread", async () => {

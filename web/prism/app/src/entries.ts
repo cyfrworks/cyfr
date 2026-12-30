@@ -97,7 +97,6 @@ export function entry(ground: Ground, named: string): View {
         el("code", { title: digest }, `${digest.slice(0, 19)}…`),
       ),
       version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
-      page.act("entry.publish", { entry: at(entry, version) }, () => page.feedback("Published.")),
     ));
     const parts = [
       part(
