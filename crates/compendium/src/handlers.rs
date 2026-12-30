@@ -15,18 +15,22 @@ use sanctum::{Admitted, Repeat};
 use crate::activation::Follows;
 use crate::asking::Acted;
 use crate::builds::{self, BuildState, BuildView, Builds};
+use crate::bundle;
 use crate::entries;
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
     BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryDeactivate,
     EntryDeactivateAnswer, EntryFork, EntryForkAnswer, EntryHandlers, EntryInspect,
     EntryInspectAnswer, EntryPublish, EntryPublishAnswer, EntryPull, EntryPullAnswer, EntryRemove,
-    EntryRemoveAnswer, EntrySearch, EntrySearchAnswer, RegistryDefaults, RegistryDefaultsAnswer,
-    RegistryHandlers, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
-    SourceWriteAnswer, build, entry,
+    EntryRemoveAnswer, EntrySearch, EntrySearchAnswer, RegistryAdd, RegistryAddAnswer,
+    RegistryDefaults, RegistryDefaultsAnswer, RegistryHandlers, RegistryInspect,
+    RegistryInspectAnswer, RegistryOffer, RegistryOfferAnswer, RegistrySearch,
+    RegistrySearchAnswer, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
+    SourceWriteAnswer, build, entry, registry,
 };
-use crate::registry::Published;
-use crate::rows::{self, CORRUPT, NOT_FOUND};
+use crate::registry::{Changed, Published, Stands};
+use crate::rows::{self, CORRUPT, Held, NOT_FOUND};
+use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, Sources};
 use crate::version::Origin;
 use crate::{Compendium, Core};
@@ -35,6 +39,26 @@ const NO_FUNCTIONS: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_functions"),
     "Only a reagent has functions.",
+);
+const NO_FILES: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("no_files"),
+    "Only a scroll's version has files to read. Name the entry without a version for its source.",
+);
+const NOT_IN_IT: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("file_not_found"),
+    "This version has no such file.",
+);
+const NO_DIGEST: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("digest_missing"),
+    "Name the files that what came before was of, by the digest it answered.",
+);
+const ANOTHER: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("version_replaced"),
+    "This version was removed and made again. Read it from its start.",
 );
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -53,7 +77,7 @@ const PUBLIC: &str = "Anyone can get this from the registry once it is published
 /// The most bytes of a file or a log one answer has: written as JSON, no
 /// text of so many is longer than a frame of the kernel's socket.
 const PIECE_BYTES: usize = 32 * 1024;
-/// The most files of a source and versions of an entry one answer lists.
+/// The most files of a tree and versions of an entry one answer lists.
 const FILES: usize = 64;
 const VERSIONS: usize = 100;
 
@@ -78,6 +102,32 @@ fn piece(bytes: &[u8], from: Option<u64>) -> Result<(Piece<'_>, Option<u64>), Re
 enum Piece<'b> {
     Text(&'b str),
     Bytes(&'b [u8]),
+}
+
+/// The piece of the file `bytes` that begins at `from`, as an answer has it, and
+/// where the next one begins.
+fn content(bytes: &[u8], from: Option<u64>) -> Result<(entry::Content, Option<u64>), Refusal> {
+    let (piece, next) = piece(bytes, from)?;
+    let content = match piece {
+        Piece::Text(text) => entry::Content::Text(text.to_owned()),
+        Piece::Bytes(bytes) => entry::Content::Base64(b64::encode(bytes)),
+    };
+    Ok((content, next))
+}
+
+/// The page of `files`, each a path and its size and in the order of their
+/// paths, that follows the one at `after`, and whether there are more.
+fn page<'f>(
+    files: impl Iterator<Item = (&'f str, u64)>,
+    after: Option<&str>,
+) -> (Vec<entry::File>, bool) {
+    let mut later = files.filter(|(path, _)| after.is_none_or(|after| *path > after));
+    let file = |(path, bytes): (&str, u64)| entry::File {
+        bytes,
+        path: path.to_owned(),
+    };
+    let listed = later.by_ref().take(FILES).map(file).collect();
+    (listed, later.next().is_some())
 }
 
 /// A stored text as the document it was read as.
@@ -139,12 +189,28 @@ impl From<BuildView> for build::Build {
     }
 }
 
+/// The files of the version `held`, if it is a scroll's and they are those that
+/// whoever `goes_on` reading had.
+fn files_of<'h>(
+    held: &'h Held,
+    digest: Option<&str>,
+    goes_on: bool,
+) -> Result<&'h [ScrollFile], Refusal> {
+    let files = held.scroll.as_deref().ok_or(NO_FILES)?;
+    if goes_on && digest.is_none() {
+        return Err(NO_DIGEST);
+    }
+    let same = digest.is_none_or(|digest| digest == held.artifact.to_string());
+    same.then_some(files).ok_or(ANOTHER)
+}
+
 /// What `entry.inspect` describes, as far as rows say, and the source whose
 /// files are still to be listed.
 fn described(
     core: &Core,
     rows: &impl ScopedRead,
     asked: &prima::EntryRef,
+    (after, digest): (Option<&str>, Option<&str>),
 ) -> Result<(EntryInspectAnswer, Option<sources::Tree>), Refusal> {
     let name = asked.unversioned();
     let source = sources::find(rows, &name)?;
@@ -160,9 +226,24 @@ fn described(
     }
     let activated = rows::activated(rows, &name)?;
     let active = activated.as_ref().map(|it| &it.active);
-    let describe = |held: rows::Held| {
+    // Without a version, the page is of the source.
+    let after = after.filter(|_| asked.version().is_some());
+    let describe = |held: Held| {
+        let files = match held.scroll {
+            Some(_) => {
+                let files = files_of(&held, digest, after.is_some())?.iter();
+                let (files, more) = page(files.map(|it| (it.path.as_str(), it.size)), after);
+                Some(entry::Files {
+                    digest: held.artifact.to_string(),
+                    files,
+                    more,
+                })
+            }
+            None => None,
+        };
         Ok::<_, Refusal>(entry::Described {
             digest: held.manifest.digest.to_string(),
+            files,
             manifest: document(&held.manifest.canonical)?,
             version: held.manifest.entry.version().unwrap_or_default().to_owned(),
         })
@@ -199,9 +280,14 @@ async fn inspect(
     call: Admitted<EntryInspect>,
 ) -> Result<EntryInspectAnswer, Refusal> {
     let of = core.clone();
-    let (from, after) = (call.args().from, call.args().after.clone());
+    let from = call.args().from;
+    // With a version, the page is of its own files.
+    let unversioned = call.args().entry.version().is_none();
+    let after = call.args().after.clone().filter(|_| unversioned);
     let read = core.store().read(move |tx| {
         let rows = tx.athanor(&call.enter(tx)?);
+        let digest = call.args().digest.as_deref();
+        let page = (call.args().after.as_deref(), digest);
         let asked = &call.args().entry;
         if let Some(build) = call.args().log {
             let row = builds::build(&rows, build)?;
@@ -209,6 +295,16 @@ async fn inspect(
             return Ok(Read::Log(build, row.ok_or(NO_BUILD)?.log));
         }
         if let Some(path) = &call.args().file {
+            if let Some(version) = asked.version() {
+                let held = of.held(&rows, asked)?;
+                let goes_on = from.is_some_and(|from| from > 0);
+                let files = files_of(&held, digest, goes_on)?;
+                if !files.iter().any(|it| it.path == *path) {
+                    return Err(NOT_IN_IT);
+                }
+                let archive = held.blob(&rows);
+                return Ok(Read::Held(version.to_owned(), path.clone(), archive));
+            }
             let tree = sources::needed(&rows, asked)?;
             return Ok(Read::File(path.clone(), tree));
         }
@@ -218,7 +314,7 @@ async fn inspect(
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
         }
-        let (answer, source) = described(&of, &rows, asked)?;
+        let (answer, source) = described(&of, &rows, asked, page)?;
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))
     });
     match read.await? {
@@ -242,11 +338,7 @@ async fn inspect(
         Read::File(path, tree) => {
             let mut files = Sources::files(&core, &tree.files).await?;
             let bytes = files.remove(&path).ok_or(sources::NO_FILE)?;
-            let (piece, next) = piece(&bytes, from)?;
-            let content = match piece {
-                Piece::Text(text) => entry::Content::Text(text.to_owned()),
-                Piece::Bytes(bytes) => entry::Content::Base64(b64::encode(bytes)),
-            };
+            let (content, next) = content(&bytes, from)?;
             Ok(EntryInspectAnswer::File {
                 content,
                 next,
@@ -254,18 +346,32 @@ async fn inspect(
                 revision: tree.revision.0,
             })
         }
+        Read::Held(version, path, archive) => {
+            let digest = archive.digest.to_string();
+            let wanted = path.clone();
+            let read = core.opens(&archive, move |archive| {
+                let bytes = bundle::file(archive, SCROLL_BOUNDS, &wanted)?;
+                content(&bytes.ok_or(CORRUPT)?, from)
+            });
+            let (content, next) = read.await?;
+            Ok(EntryInspectAnswer::Held {
+                content,
+                digest,
+                next,
+                path,
+                version,
+            })
+        }
         Read::Entry(mut answer, tree) => {
             if let (Some(tree), EntryInspectAnswer::Entry { source, .. }) = (tree, &mut *answer) {
                 let files = Sources::files(&core, &tree.files).await?;
-                let file = |(path, bytes): (String, Vec<u8>)| entry::File {
-                    bytes: bytes.len() as u64,
-                    path,
-                };
-                let is_later = |path: &String| after.as_ref().is_none_or(|after| path > after);
-                let mut later = files.into_iter().filter(|(path, _)| is_later(path));
+                let files = files
+                    .iter()
+                    .map(|(path, bytes)| (path.as_str(), bytes.len() as u64));
+                let (files, more) = page(files, after.as_deref());
                 *source = Some(entry::Source {
-                    files: later.by_ref().take(FILES).map(file).collect(),
-                    more: later.next().is_some(),
+                    files,
+                    more,
                     revision: tree.revision.0,
                 });
             }
@@ -278,6 +384,8 @@ async fn inspect(
 enum Read {
     Entry(Box<EntryInspectAnswer>, Option<sources::Tree>),
     File(String, sources::Tree),
+    /// Of which version of a scroll, the file's path, and that version's files.
+    Held(String, String, arca::BlobRef),
     /// Of which version, and its functions as they are stored.
     Functions(String, String),
     Log(prima::RunId, Option<arca::BlobRef>),
@@ -510,17 +618,78 @@ impl SourceHandlers for Compendium {
     }
 }
 
+impl From<Stands> for registry::Standing {
+    fn from(stands: Stands) -> Self {
+        Self {
+            defaults: stands.defaults,
+            namespaces: stands.own.namespaces,
+            registries: stands.own.registries,
+            revision: stands.at.0,
+        }
+    }
+}
+
 impl RegistryHandlers for Compendium {
+    fn inspect(
+        &self,
+        call: Admitted<RegistryInspect>,
+    ) -> BoxFuture<'_, Result<RegistryInspectAnswer, Refusal>> {
+        Box::pin(async move {
+            let stands = self.registries().inspect(call).await?;
+            Ok(RegistryInspectAnswer::Registries(stands.into()))
+        })
+    }
+
+    fn add(
+        &self,
+        call: Admitted<RegistryAdd>,
+    ) -> BoxFuture<'_, Result<RegistryAddAnswer, Refusal>> {
+        Box::pin(async move {
+            let added = self.registries().add(call).await?;
+            Ok(RegistryAddAnswer::Registries(added.into()))
+        })
+    }
+
+    fn add_repeat(
+        &self,
+        call: Repeat<RegistryAdd>,
+    ) -> BoxFuture<'_, Result<RegistryAddAnswer, Refusal>> {
+        Box::pin(async move {
+            let added = self.registries().added(call).await?;
+            Ok(RegistryAddAnswer::Registries(added.into()))
+        })
+    }
+
+    fn offer(
+        &self,
+        call: Admitted<RegistryOffer>,
+    ) -> BoxFuture<'_, Result<RegistryOfferAnswer, Refusal>> {
+        Box::pin(async move {
+            let offered = self.registries().offer(call).await?;
+            Ok(RegistryOfferAnswer::Defaults(offered))
+        })
+    }
+
+    fn offer_repeat(
+        &self,
+        call: Repeat<RegistryOffer>,
+    ) -> BoxFuture<'_, Result<RegistryOfferAnswer, Refusal>> {
+        Box::pin(async move {
+            let offered = self.registries().offered(call).await?;
+            Ok(RegistryOfferAnswer::Defaults(offered))
+        })
+    }
+
     fn set(
         &self,
         call: Admitted<RegistrySet>,
     ) -> BoxFuture<'_, Result<RegistrySetAnswer, Refusal>> {
         Box::pin(async move {
-            let (own, defaults) = self.registries().set(call).await?;
-            Ok(RegistrySetAnswer::Registries {
-                defaults,
-                namespaces: own.namespaces,
-                registries: own.registries,
+            Ok(match self.registries().set(call).await? {
+                Changed::Done(stands) => RegistrySetAnswer::Registries(stands.into()),
+                Changed::Meanwhile(at) => {
+                    RegistrySetAnswer::Changed(registry::Changed { revision: at.0 })
+                }
             })
         })
     }
@@ -530,8 +699,26 @@ impl RegistryHandlers for Compendium {
         call: Admitted<RegistryDefaults>,
     ) -> BoxFuture<'_, Result<RegistryDefaultsAnswer, Refusal>> {
         Box::pin(async move {
-            let defaults = self.registries().set_defaults(call).await?;
-            Ok(RegistryDefaultsAnswer::Defaults(defaults))
+            Ok(match self.registries().set_defaults(call).await? {
+                Changed::Done(defaults) => RegistryDefaultsAnswer::Defaults(defaults),
+                Changed::Meanwhile(at) => {
+                    RegistryDefaultsAnswer::Changed(registry::Changed { revision: at.0 })
+                }
+            })
+        })
+    }
+
+    fn search(
+        &self,
+        call: Admitted<RegistrySearch>,
+    ) -> BoxFuture<'_, Result<RegistrySearchAnswer, Refusal>> {
+        Box::pin(async move {
+            let found = self.registries().search(call).await?;
+            Ok(RegistrySearchAnswer::Published {
+                entries: found.entries,
+                next: found.next,
+                registry: found.registry,
+            })
         })
     }
 }

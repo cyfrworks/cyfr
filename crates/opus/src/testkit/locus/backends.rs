@@ -114,6 +114,8 @@ pub enum Does {
     Writes(Vec<u8>),
     /// It writes to its standard error.
     Complains(Vec<u8>),
+    /// It asks for a host it is not let reach.
+    IsRefused(&'static str),
     Exits(u8),
     /// It is ended by a signal, and nobody of the service's sent it.
     Dies,
@@ -134,6 +136,7 @@ impl std::fmt::Debug for Does {
         match self {
             Self::Writes(bytes) => write!(f, "writes {} bytes", bytes.len()),
             Self::Complains(bytes) => write!(f, "complains in {} bytes", bytes.len()),
+            Self::IsRefused(host) => write!(f, "is refused {host}"),
             Self::Exits(code) => write!(f, "exits with {code}"),
             Self::Dies => f.write_str("dies"),
             Self::Starves(by) => write!(f, "is ended for memory: {}", by.name()),
@@ -475,6 +478,11 @@ impl FakeBackends {
     /// Lets one `operation` that is held, or the next one, go on.
     pub fn lets_go(&self, operation: Operation) {
         self.service().lets_go(operation, Ok(()));
+    }
+
+    /// Answers a held operation with the named refusal.
+    pub fn refuses_held(&self, operation: Operation, code: Code) {
+        self.service().lets_go(operation, Err(code.into()));
     }
 
     /// The next `operation` is done, and its answer never comes.

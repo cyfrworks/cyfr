@@ -1228,13 +1228,10 @@ def check_host_api(path, primitives):
     reproduce(second, "host_api retry second", "admit_child")
     assert first["body"] == second["body"] and first["fields"]["nonce"] != second["fields"]["nonce"], "host_api retry: one body, fresh nonces"
 
-    # A child's connection crosses as an optional member of its args: absent
-    # for the edge's default, else the name of one of the person's vault
-    # entries; a name that is none of theirs is refused. A key names one
-    # child and the connection it was admitted with, so a repeat naming
-    # another is refused invalid_request.
+    # A child's connection crosses as an optional member of its args. One
+    # that names any is refused, and every name in the same words.
     cases = {case["name"]: case for case in v["connection_cases"]}
-    assert [case["name"] for case in v["connection_cases"]] == ["omitted", "named", "entry", "reused"], \
+    assert [case["name"] for case in v["connection_cases"]] == ["omitted", "named", "entry"], \
         "host_api connection: the cases, in order"
     args = {}
     for name, case in cases.items():
@@ -1246,16 +1243,13 @@ def check_host_api(path, primitives):
         assert re.fullmatch(r"[A-Za-z0-9_-]{1,128}", args[name]["child_key"]), f"{what}: a child key"
     assert "connection" not in args["omitted"], "host_api connection omitted: names none"
     assert read_answer(cases["omitted"]["answer"])[0] == "ok", "host_api connection omitted: admitted"
-    assert args["named"]["connection"] == args["reused"]["connection"] == "Work", "host_api connection: the account"
     assert args["named"]["child_key"] != args["omitted"]["child_key"], "host_api connection named: a key of its own"
     assert args["entry"]["child_key"] not in (args["omitted"]["child_key"], args["named"]["child_key"]), \
         "host_api connection entry: a key of its own"
-    assert read_answer(cases["entry"]["answer"])[0] == "ok", "host_api connection entry: admitted"
-    assert {k: x for k, x in args["reused"].items() if k != "connection"} == args["omitted"], "host_api connection reused: omitted's call naming an account"
+    assert args["entry"]["connection"] != args["named"]["connection"], "host_api connection entry: another name"
+    assert cases["entry"]["answer"] == cases["named"]["answer"], "host_api connection entry: refused in named's words"
     named = read_answer(cases["named"]["answer"])
     assert named[:2] == ("error", "guest_error") and named[2]["type"] == "connection_not_granted", "host_api connection named: refused connection_not_granted"
-    reused = read_answer(cases["reused"]["answer"])
-    assert reused[:2] == ("error", "guest_error") and reused[2]["type"] == "invalid_request", "host_api connection reused: invalid_request"
     assert v["retries"]["admit_child"] == "keyed", "host_api connection: admit_child is keyed"
 
     check_question_cases(v, reproduce)

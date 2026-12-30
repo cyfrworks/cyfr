@@ -112,18 +112,16 @@ fn a_reagent_runs_from_assign_to_complete() {
 }
 
 #[test]
-fn a_call_document_the_reagent_cannot_take_fails_its_attempt_clean_in_the_boundarys_sentence() {
-    // A function the reagent does not export, and an argument not of its
-    // parameter's type: each fetched, refused before any call, and closed
-    // failed in a sentence naming the place, never the value.
-    for (input, error) in [
+fn an_unusable_reagent_call_closes_with_its_boundary_reason() {
+    for (input, reason) in [
         (
             call("summarize", json!({"input": "x"})),
-            "function: the reagent exports no function by that name",
+            "call_unknown_function",
         ),
+        (call("compute", json!({})), "call_missing_argument"),
         (
             call("compute", json!({"input": 7})),
-            "args/input: a string is text in double quotes",
+            "call_invalid_arguments",
         ),
     ] {
         let job = Job::new(&test_wasm("echo"), &input);
@@ -135,8 +133,9 @@ fn a_call_document_the_reagent_cannot_take_fails_its_attempt_clean_in_the_bounda
             "{input}"
         );
         let fail = fail.expect("a fail");
-        assert_eq!(fail["error"], error, "{input}");
         assert_eq!(fail["status"], "refused", "{input}");
+        assert_eq!(fail["reason"], reason, "{input}");
+        assert!(fail.get("error").is_none(), "{input}");
     }
 }
 
@@ -983,7 +982,8 @@ fn a_reagent_importing_cyfr_host_interfaces_its_grant_lacks_runs_and_cyfr_refuse
 // A document nested past the depth it is read to
 // ============================================================================
 
-use cyfr_runner::wire::MAX_DEPTH;
+use prima::json::MAX_DEPTH;
+use prima::locus::envelope::MAX_ARGUMENT_VALUES;
 
 #[test]
 fn a_reagents_text_output_is_recorded_as_its_string_whatever_json_it_spells() {
@@ -1065,6 +1065,19 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
                "abandoned": false, "status": "failed", "uncertain": [],
                "error": "Reagent returned output too large to record: its close is past the \
                          1048576 bytes a host call carries, about 768 KiB of JSON"})
+    );
+}
+
+#[test]
+fn an_output_of_more_values_than_cyfr_reads_fails_its_attempt_in_its_sentence() {
+    let most = MAX_ARGUMENT_VALUES;
+    let output = |values: usize| format!("[{}]", vec!["0"; values - 1].join(","));
+    let fits = cyfr_runner::attempt::recorded(&output(most)).expect("an output");
+    let fits = serde_json::to_value(fits).expect("JSON");
+    assert_eq!(fits.as_array().map(Vec::len), Some(most - 1));
+    assert_eq!(
+        cyfr_runner::attempt::recorded(&output(most + 1)).unwrap_err(),
+        format!("Reagent returned more to record than {most} values")
     );
 }
 

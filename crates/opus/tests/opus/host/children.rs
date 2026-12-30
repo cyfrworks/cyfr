@@ -13,7 +13,7 @@ use prima::{RunId, ScopeId, ScopeSet, SharedThreadId};
 use super::*;
 
 pub(super) const PARENT: &str = "r:local.parent";
-const CHILD: &str = "r:local.child:1.0.0";
+pub(super) const CHILD: &str = "r:local.child:1.0.0";
 
 /// A home whose first person holds a reagent that may start another, and
 /// itself, and what reads and writes their files.
@@ -262,6 +262,17 @@ async fn a_child_the_manifest_does_not_name_is_refused_and_the_refusal_is_told()
     assert_eq!(
         home.events(run).await,
         vec![value(r#"{"denied":"child_undeclared"}"#); 3]
+    );
+    // One that names a credential is refused for that before anything else,
+    // whether or not the manifest names it, and that is told without the name.
+    for reference in ["r:local.http:2.0.4", CHILD] {
+        let named = asks_for("ck_1", reference)
+            .replace(r#""function""#, r#""connection":"Personal","function""#);
+        assert_eq!(refused(named).await, "connection_not_granted");
+    }
+    assert_eq!(
+        home.events(run).await[3..],
+        vec![value(r#"{"denied":"child_connection"}"#); 2]
     );
     // One it names that its person does not hold.
     assert_eq!(

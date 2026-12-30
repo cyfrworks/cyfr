@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -42,8 +43,9 @@ type Rows interface {
 	// Replicate is of a home that is kept in object storage as well, or not.
 	Replicate(id string, is bool) error
 	Release(id string) error
-	// Delete is of a home that is removed, which none is that is in a transfer,
-	// and Remove takes the row of one away of which nothing else is left.
+	// Delete is of a home that is removed, which none is that is in a transfer or
+	// that a node stands by for, and may be asked again. Remove takes the row of one
+	// away of which nothing else is left.
 	Delete(id string) error
 	Remove(id string) error
 }
@@ -51,9 +53,10 @@ type Rows interface {
 // Machine is where the homes' folders and processes are.
 type Machine interface {
 	// Make makes all there is of a new home but its row, and Unmake takes it
-	// away with what is in it.
+	// away with what is in it. What the home's programs keep on this machine is a part
+	// of that where disks says so, and stays else.
 	Make(context.Context, store.Home) error
-	Unmake(context.Context, store.Home) error
+	Unmake(ctx context.Context, home store.Home, disks bool) error
 	// Clear ends what an earlier node left running of the home, which has as
 	// long as any home that drains to end by itself.
 	Clear(context.Context, store.Home) error
@@ -349,7 +352,7 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 	if err != nil {
 		within, done := context.WithTimeout(context.WithoutCancel(ctx), cleanWithin)
 		defer done()
-		if left := n.discard(within, home, home.told()); left != nil {
+		if left := n.discard(within, home, home.told(), false); left != nil {
 			err = fmt.Errorf("%w; not all that was made of it is gone, and `cyfr-hostd home remove %s` takes it away: %w", err, home.row.ID, left)
 		}
 		return "", err
@@ -410,10 +413,13 @@ func (n *Node) gives(id, host string) (row store.Home, err error) {
 	return row, err
 }
 
-// discard takes away all there is of a home that is removed, as row has it, and
-// its row last. What it had may be another's then.
-func (n *Node) discard(ctx context.Context, home *Home, row store.Home) error {
-	if err := n.Machine.Unmake(ctx, row); err != nil {
+// discard takes away all there is of a home that is removed, as row has it, and with it
+// what its programs keep on this machine where disks says so. Its row is last: nobody's
+// word but this node's counts here for the home before, so whatever is kept under its id
+// until then is what was to go, however often that is begun. What it had may be another's
+// afterwards.
+func (n *Node) discard(ctx context.Context, home *Home, row store.Home, disks bool) error {
+	if err := n.Machine.Unmake(ctx, row, disks); err != nil {
 		return err
 	}
 	if err := n.Rows.Remove(home.row.ID); err != nil {
@@ -427,18 +433,18 @@ func (n *Node) discard(ctx context.Context, home *Home, row store.Home) error {
 	return nil
 }
 
-// Enter is a connection to the home at host. A home that is closed is woken
-// for it, and one that drains is waited for and woken again.
+// Enter is a connection of the client's to the home at host. A home that is
+// closed is woken for it, and one that drains is waited for and woken again.
 // It is ErrUnknown where there is none, and a *Refused where it is not to be
 // reached now, which has the home's id beside it.
-func (n *Node) Enter(ctx context.Context, host string) (Visit, error) {
+func (n *Node) Enter(ctx context.Context, host string, client netip.Addr) (Visit, error) {
 	n.mu.RLock()
 	home := n.byHost[host]
 	n.mu.RUnlock()
 	if home == nil {
 		return Visit{}, ErrUnknown
 	}
-	visit, err := home.enter(ctx)
+	visit, err := home.enter(ctx, client)
 	if err != nil {
 		return Visit{Home: home.row.ID}, err
 	}

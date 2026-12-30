@@ -7,6 +7,7 @@ package main
 
 import (
 	"bytes"
+	"os/exec"
 	"reflect"
 	"strconv"
 	"strings"
@@ -66,6 +67,16 @@ func TestTheBridgeIsStartedByTheImagesOwnPaths(t *testing.T) {
 		"/work/.local/share/cyfr/claude-code/compiled"}
 	if got := bridgeArgv("/work"); !reflect.DeepEqual(got, want) || stubBinary != "/opt/cyfr/bin/cyfr-stub" {
 		t.Fatalf("the bridge is started as %q, its stub %q", got, stubBinary)
+	}
+}
+
+func TestTheBridgeUsesTheDriversDeadlineWhileStopping(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil || exec.Command(node, "-e", "require('node:module').enableCompileCache()").Run() != nil {
+		t.Skip("the bridge's Node runtime is unavailable")
+	}
+	if out, err := exec.Command(node, "--test", "bridge.test.mjs").CombinedOutput(); err != nil {
+		t.Fatalf("the bridge's shutdown tests: %v\n%s", err, out)
 	}
 }
 

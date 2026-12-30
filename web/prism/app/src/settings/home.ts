@@ -4,7 +4,27 @@
 // How a person stands in this CYFR, its limits, and what was decided.
 
 import { el } from "../dom.ts";
+import type { Decision } from "../gen/decision.ts";
 import { type Ground, type Page, bytes, facts, part, pill, row, when } from "../parts.ts";
+
+/** What came of a call, as its person is told it. */
+const CAME_TO = {
+  done: ["Done"],
+  begun: ["Started"],
+  asked: ["Asked you first"],
+  nothing: ["Nothing changed"],
+  failed: ["Failed", "bad"],
+  refused: ["Refused", "bad"],
+  unsigned: ["Asked you to sign"],
+  unknown: ["Not known", "warn"],
+} as const satisfies Record<Decision["came_to"], readonly [string, ("warn" | "bad")?]>;
+const BY = { person: "You", standing: "A chat", run: "A run", turn: "Your Aqua" } as const satisfies Record<Decision["actor"], string>;
+
+function decision({ title, actor, came_to, why, at, more, ended_at }: Decision): HTMLElement {
+  const [came, tone] = CAME_TO[came_to];
+  const said = [BY[actor], when(at), more && `and ${more.toLocaleString()} more until ${when(ended_at ?? at)}`, came_to !== "unsigned" && why];
+  return row(title ?? "Something this CYFR does not know", el("span", { class: "setting-meta" }, pill(came, tone), said.filter(Boolean).join(" · ")));
+}
 
 export function home(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
@@ -31,7 +51,7 @@ export function home(ground: Ground, page: Page): void {
       const { decisions } = (await kernel.call("decision.list", { limit: 50, ...(before ? { before: Number(before) } : {}) })).decisions;
       return { items: decisions, next: decisions.length === 50 ? String(decisions.at(-1)?.decision) : undefined };
     },
-    ({ operation, actor, admitted, class: why, at }) => row(operation, el("span", { class: "setting-meta" }, pill(admitted ? "Admitted" : "Refused", admitted ? undefined : "bad"), [actor, !admitted && why, when(at)].filter(Boolean).join(" · "))),
+    decision,
     "No decisions have been recorded.",
   );
   page.add(part("Limits", caps), part("Decisions", decisions.element));

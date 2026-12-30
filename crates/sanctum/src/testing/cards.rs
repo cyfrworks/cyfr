@@ -69,8 +69,29 @@ impl Asking for Allow {
         Ok(Allowed {
             line: Digest::of(entry.to_string().as_bytes()),
             credential: Some(Box::new(credential)),
+            lent: None,
             disclosure: None,
         })
+    }
+
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _api: &str,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
+        Ok(true)
     }
 
     fn define<'x>(
@@ -83,6 +104,17 @@ impl Asking for Allow {
         _definition: &Definition,
     ) -> Result<(), Refusal> {
         Ok(())
+    }
+
+    /// Nobody takes anything back here.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
     }
 
     /// One bound to where the server is.
@@ -106,6 +138,7 @@ impl Asking for Allow {
         Ok(Allowed {
             line,
             credential: Some(Box::new(credential)),
+            lent: None,
             disclosure: None,
         })
     }
@@ -151,6 +184,7 @@ impl Asking for Allow {
                 Allowed {
                     line: Digest::of(entry.to_string().as_bytes()),
                     credential: None,
+                    lent: None,
                     disclosure: Some(Box::new(Disclosure::unrecorded(held, field.clone(), to))),
                 }
             });
@@ -215,6 +249,26 @@ impl Asking for Refuse {
         Err(self.why.clone())
     }
 
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _api: &str,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn registry_reads(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _url: &str,
+    ) -> Result<bool, Refusal> {
+        Err(self.why.clone())
+    }
+
     fn define<'x>(
         &self,
         _core: &Core,
@@ -225,6 +279,17 @@ impl Asking for Refuse {
         _definition: &Definition,
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
+    }
+
+    /// Nothing was given.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
     }
 
     fn tool_server(

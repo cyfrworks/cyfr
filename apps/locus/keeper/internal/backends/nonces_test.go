@@ -23,6 +23,54 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 )
 
+func TestWithdrawingANonceReleasesItsExpiryRecord(t *testing.T) {
+	cache := newNonces()
+	const now = int64(1_789_305_250_000)
+	owner := lb.Owner{Athanor: "ath_a", Server: "mcp_a", Generation: 1, Epoch: 1}
+	admit := func(at int64, name string, ts int64) (*nonceRec, string) {
+		t.Helper()
+		_, record, code := cache.admit(at, func(int64) (lb.Invoke, string) {
+			return lb.Invoke{Owner: owner, Nonce: name, Ts: uint64(ts)}, ""
+		})
+		return record, code
+	}
+	claim := func(at int64, name string, ts int64) *nonceRec {
+		t.Helper()
+		record, code := admit(at, name, ts)
+		if code != "" {
+			t.Fatalf("claim %q answered %q", name, code)
+		}
+		return record
+	}
+
+	first := claim(now, "first", now)
+	withdrawn := claim(now, "withdrawn", now+1)
+	claim(now, "last", now+2)
+	cache.withdraw(withdrawn)
+	if got := cache.ends.Len(); got != 2 {
+		t.Fatalf("expiry queue holds %d records for two live claims", got)
+	}
+
+	claim(now, "withdrawn", now+3)
+	cache.withdraw(withdrawn)
+	if _, code := admit(now, "withdrawn", now); code != "replay" {
+		t.Fatalf("a stale withdrawal allowed a second claim, answered %q", code)
+	}
+
+	later := now + lb.NonceWindowMs + 1
+	claim(later, "first", later)
+	cache.withdraw(first)
+	if _, code := admit(later, "first", later); code != "replay" {
+		t.Fatalf("withdrawal after expiry affected a newer claim, answered %q", code)
+	}
+	if _, code := admit(later, "last", later); code != "replay" {
+		t.Fatalf("another live claim answered %q", code)
+	}
+	if got := cache.ends.Len(); got != 3 {
+		t.Fatalf("expiry queue holds %d records for three live claims", got)
+	}
+}
+
 // edgeClock is a clock at a fixed instant that, once stepping, moves one
 // millisecond on at each reading: a request whose readings straddle a
 // millisecond's end, as readings of the machine's clock may.

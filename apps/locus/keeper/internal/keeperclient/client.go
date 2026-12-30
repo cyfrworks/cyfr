@@ -55,11 +55,12 @@
 // reports it: its owner learns from the exit that the runner is dead and
 // must give it no more work, and a release the keeper may hold would leave
 // it counted alive; a late relay's lines, which only a log reads, then
-// follow its exit. And at a connection's end its streams' ends come first,
-// then a held exit, then a fault, then the release, last. A spawn refused
-// before the keeper made
-// anything of it has nothing after its refusal; one refused once made is
-// released by the keeper, whose `released` follows.
+// follow its exit. A stdin timeout is reported while the relay is open.
+// At a connection's end its streams' ends come first, then any held exit
+// and any protocol fault.
+// The release comes last. A spawn refused before the keeper made anything
+// of it has nothing after its refusal. One refused once made is released
+// by the keeper, whose `released` follows.
 //
 // A relay's connection is read one read at a time, of at most one frame's
 // bytes beside a frame left partial by the last, and what it carried
@@ -153,8 +154,7 @@ const (
 	// AttachSocket is the attach socket's name in the attach directory.
 	AttachSocket = "attach.sock"
 	// WriteBound bounds one frame's write to a relay's connection, from when it
-	// begins: a relay that does not take it within the bound has its connection
-	// closed.
+	// begins.
 	WriteBound = 5 * time.Second
 	// DrainBound is how long an owner that owes its word may take nothing
 	// once its spawn's end began before its connection is closed, how long
@@ -442,6 +442,10 @@ func (c *Client) route(reply any) {
 			}
 		default:
 			c.log.Warn("the keeper asked a place this role does not follow to give way")
+		}
+	case protocol.HostRefused:
+		if sp := c.spawnOf(r.SpawnID); sp != nil {
+			sp.push(Event{Kind: EventHostRefused, SpawnID: r.SpawnID, Refused: r.RefusedHost})
 		}
 	case protocol.Exited:
 		if sp := c.spawnOf(r.SpawnID); sp != nil {

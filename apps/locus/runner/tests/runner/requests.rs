@@ -2824,7 +2824,13 @@ async fn a_host_call_is_signed_only_once_it_has_its_place() {
     };
     let started = support::now_ms();
     let op = Callback::ReleaseChild;
-    let _ = host::call(&mut post, &caller, op, &serde_json::Map::new()).await;
+    let _ = host::call(
+        &mut post,
+        &caller,
+        op,
+        &cyfr_runner::wire::request_body(op.name(), &serde_json::Map::new()),
+    )
+    .await;
     let signed = post.signed_at.expect("posted");
     assert!(
         signed >= post.placed_at && signed >= started + 300,

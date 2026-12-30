@@ -84,18 +84,6 @@ func (l Link) String() string {
 	return b.String()
 }
 
-// Public is the server's tunnel public key, read from the link's own
-// tailcat address: the key the private name is derived from. It is
-// meaningful for a link ParseLink answered or one made from a running
-// server's address.
-func (l Link) Public() Public {
-	ci, err := tailcat.ParseAddr(l.Tailcat)
-	if err != nil {
-		return Public{}
-	}
-	return Public(ci.ServerPublic.Raw32())
-}
-
 // ParseLink reads a link's text. A link of a higher version is refused
 // with ErrNewer whatever follows its version; every other refusal is
 // not a link.
@@ -184,30 +172,6 @@ func inviteCode(text string) bool {
 	return err == nil && len(b) == 32
 }
 
-// InvitePath is what follows a CYFR's address in an invitation at that
-// address, as a CYFR makes its browser's: the code comes after
-// it, in the fragment.
-const InvitePath = "/invite#"
-
-// InvitationAt reads text as an invitation at a CYFR's address, an http or
-// https origin followed by InvitePath and the code (inviteCode): the origin
-// as written, its code, and whether text is one. Shaped is whether text
-// names an invitation at an address at all, whole or not; the origin is
-// for the caller to read as a CYFR's address.
-func InvitationAt(text string) (origin, code string, shaped, ok bool) {
-	t := strings.TrimSpace(text)
-	i := strings.Index(t, InvitePath)
-	lower := strings.ToLower(t)
-	if i <= 0 || !strings.HasPrefix(lower, "https://") && !strings.HasPrefix(lower, "http://") {
-		return "", "", false, false
-	}
-	origin, code = t[:i], t[i+len(InvitePath):]
-	if !inviteCode(code) {
-		return "", "", true, false
-	}
-	return origin, code, true, true
-}
-
 func refuse(why string) error { return fmt.Errorf("%w: %s", errNotALink, why) }
 
 // The control channel, cyfr-link-control/v1: one WebSocket from the link
@@ -221,6 +185,9 @@ const (
 	ControlProtocol = "cyfr-link-control/v1"
 	SecretHeader    = "X-Cyfr-Link-Secret"
 	PeerHeader      = "X-Cyfr-Link-Peer"
+	// ConnectionsHeader comes with the answer that opens the channel: how
+	// many connections the endpoint takes of the service at once.
+	ConnectionsHeader = "X-Cyfr-Link-Connections"
 )
 
 // The paths a peer reaches the server by, as peers reports them.

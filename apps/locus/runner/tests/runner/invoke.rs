@@ -22,6 +22,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use prima::digest::Digest;
+use prima::locus::envelope::{self, MAX_ARGUMENT_DEPTH, MAX_ARGUMENT_VALUES};
 use prima::locus::host_api::Callback;
 use prima::locus::worker::{Assignment, Attempt, AttemptKeys, Token};
 use serde_json::{Value, json};
@@ -317,9 +318,7 @@ fn a_child_runs_whose_input_doubles_as_its_admission_carries_it() {
     let admission = serde_json::to_string(&job.admitted(&child)).expect("JSON");
     let sealed = admission.len().div_ceil(3) * 4;
     assert!(sealed > prima::locus::envelope::MAX_BODY_BYTES, "{sealed}");
-    let room = budget::child_room(cyfr_runner::wire::embedded_len(&json!({
-        "args": text, "function": function("echo"),
-    })) as u64);
+    let room = budget::child_room(cyfr_runner::wire::embedded_len(&text.to_string()) as u64);
     assert!(room >= sealed as u64, "{room} of {sealed}");
     let mut service = Service::start();
     service.assign(&job, admitting(vec![child]));
@@ -751,7 +750,7 @@ fn a_release_answered_past_the_depth_bound_ends_its_parents_run_and_leaves_the_r
         Reply::Plain(
             format!(
                 r#"{{"v":5,"ok":{}}}"#,
-                support::nested(cyfr_runner::wire::MAX_DEPTH)
+                support::nested(prima::json::MAX_DEPTH)
             )
             .into_bytes(),
         )
@@ -771,7 +770,7 @@ fn a_tool_answer_past_the_depth_bound_ends_the_run_asked_once_and_leaves_the_run
     // words, and what CYFR did for the call is not known.
     let deep = format!(
         r#"{{"v":5,"ok":{}}}"#,
-        support::nested(cyfr_runner::wire::MAX_DEPTH)
+        support::nested(prima::json::MAX_DEPTH)
     );
     let mut service = Service::start();
     let job = probe(
@@ -1074,9 +1073,61 @@ fn each_child_and_tool_call_is_an_event_under_the_run_that_made_it_whatever_it_a
 // ============================================================================
 
 #[test]
+fn whatever_args_the_runner_sends_cyfr_reads() {
+    // At each bound the call reaches CYFR, whose own reader takes its body.
+    // One past it, which that reader would take for no call at all, the guest
+    // is told so and nobody is asked.
+    let deep = |levels: usize| format!(r#"{{"a":{}}}"#, support::nested(levels - 1));
+    let many = |values: usize| format!(r#"{{"a":[{}]}}"#, vec!["0"; values - 2].join(","));
+    let job = probe(
+        "in-turn",
+        json!({"ops": [
+            tool_text("entry", "search", &deep(MAX_ARGUMENT_DEPTH)),
+            tool_text("entry", "search", &deep(MAX_ARGUMENT_DEPTH + 1)),
+            run_text(REFERENCE, &deep(MAX_ARGUMENT_DEPTH + 1)),
+            tool_text("entry", "search", &many(MAX_ARGUMENT_VALUES)),
+            tool_text("entry", "search", &many(MAX_ARGUMENT_VALUES + 1)),
+            run_text(REFERENCE, &many(MAX_ARGUMENT_VALUES + 1)),
+        ]}),
+    );
+    let mut service = Service::start();
+    service.assign(
+        &job,
+        Box::new(|call, job| match call.op.as_str() {
+            "tool_call" => Reply::Ok(json!(true)),
+            _ => standard(call, job),
+        }),
+    );
+    let last = service.frame(SOON);
+    assert_eq!(last["clean"], json!(true), "{last}");
+    let too_deep = refused(words::INVALID_KIND, &words::request_too_deep());
+    let too_many = refused(words::INVALID_KIND, &words::request_too_many());
+    let done = json!({"ok": {"text": "true"}});
+    assert_eq!(
+        results(&service, &job),
+        [
+            done.clone(),
+            too_deep.clone(),
+            too_deep,
+            done,
+            too_many.clone(),
+            too_many
+        ]
+    );
+    let sent = calls(&service, "tool_call", &job);
+    assert_eq!(sent.len(), 2);
+    for call in sent {
+        let args = call.args.as_object().expect("the args");
+        let body = cyfr_runner::wire::request_body("tool_call", args);
+        let read = envelope::read_request(body.as_bytes());
+        assert_eq!(read.map(|(op, _)| op).as_deref(), Ok("tool_call"));
+    }
+}
+
+#[test]
 fn args_that_do_not_read_or_a_child_naming_no_reagent_are_refused_and_reach_nobody() {
     let bound = 10_000;
-    let deep = support::nested(cyfr_runner::wire::MAX_DEPTH + 1);
+    let deep = support::nested(MAX_ARGUMENT_DEPTH + 1);
     assert!(
         deep.len() <= bound,
         "the deep args are within the size bound"
@@ -1921,11 +1972,12 @@ fn a_child_past_the_attempts_one_exit_names_is_not_started_and_is_given_back() {
 }
 
 /// A runner served in this process on `parent`'s relay, as the loop hands
-/// it a launch, its relay's calls answered by `standard` and recorded in
+/// it a launch, its relay's calls answered by `script` and recorded in
 /// `calls`, the probe's compile kept: the runner, its relay and the reading
 /// end of its control channel, which ends once every runner is dropped.
-async fn here(
+pub async fn here(
     parent: &Job,
+    script: support::Script,
     calls: Arc<Mutex<Vec<support::Call>>>,
 ) -> (
     cyfr_runner::attempt::Runner,
@@ -1946,7 +1998,7 @@ async fn here(
     let served = parent.clone();
     std::thread::Builder::new()
         .stack_size(64 * 1024 * 1024)
-        .spawn(move || support::relay(up, served, Box::new(standard), calls))
+        .spawn(move || support::relay(up, served, script, calls))
         .expect("the service end");
     relay
         .bind(&parent.attempt)
@@ -1978,7 +2030,7 @@ async fn a_child_whose_stop_is_given_before_it_starts_runs_nothing_and_closes_ca
         json!({"ops": [tool("entry", "search", &json!({}))]}),
     );
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (runner, relay, mut read) = here(&parent, calls.clone()).await;
+    let (runner, relay, mut read) = here(&parent, Box::new(standard), calls.clone()).await;
     let token = Token::from_wire(kid.token());
     let mut assignment = Assignment::read(&token).expect("an assignment");
     assignment.parent_execution_id = Some(parent.execution_id.clone());
@@ -2025,7 +2077,7 @@ async fn a_call_its_guest_posts_once_its_attempts_stop_is_given_is_not_sent() {
     // own calls, its close among them, still go.
     let parent = Job::new(PROBE, "{}");
     let calls = Arc::new(Mutex::new(Vec::new()));
-    let (runner, _relay, _read) = here(&parent, calls.clone()).await;
+    let (runner, _relay, _read) = here(&parent, Box::new(standard), calls.clone()).await;
     let stop = cyfr_runner::subtree::Stop::new();
     let host = cyfr_runner::attempt::Host::new(
         cyfr_runner::host::Caller {

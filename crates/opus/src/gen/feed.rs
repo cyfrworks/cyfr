@@ -67,6 +67,15 @@ pub mod feed {
         };
         type Args = FeedDeleteArgs;
         type Answer = FeedDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FeedDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FeedDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -238,6 +247,15 @@ pub mod feed {
         };
         type Args = FeedSetArgs;
         type Answer = FeedSetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FeedSetAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    FeedSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -346,7 +364,7 @@ pub mod feed {
             ::prima::op::check_text("function", &self.function, 1, 200)?;
             ::prima::op::check_text("label", &self.label, 1, 120)?;
             if let Some(value) = &self.last {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("last", value)?;
             }
             ::prima::op::check_text("name", &self.name, 1, 64)?;
             if let Some(value) = &self.next {

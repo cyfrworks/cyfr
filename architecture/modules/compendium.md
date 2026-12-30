@@ -22,7 +22,7 @@ Compendium owns entries: what a reagent, a tincture, or a scroll is, which versi
 - **Execution.** Reagents run in [Opus](opus.md).
 - **Authorization.** Admission, seats, and lines belong to [Sanctum](sanctum.md). Compendium supplies facts through a port and accepts `Admitted<Op>`.
 - **System cards.** Compendium raises none, holds no card row, and formats no card text.
-- **Credentials.** Registry tokens are attached by [Teller](teller.md), reached through `sanctum::Custody`.
+- **Credentials.** Registry tokens are attached by [Teller](teller.md), reached through `sanctum::Custody`. A registry asked without one is asked by `cyfrd`, behind `sanctum::OutwardHttp`.
 - **Locus wire protocols.** The builds wire belongs to Opus, behind the `BuildRunner` port.
 - **What a thread shows.** That is a document of [Canvas](canvas.md), drawn by [Prism](prism.md). A tincture is an entry that is a page, and CYFR runs none.
 - **What a program loads.** A scroll is a pack of files a program reads. Compendium says which ones a person uses; [Opus](opus.md) hands files to a program.
@@ -67,16 +67,17 @@ pub struct Sources;  // editable trees a build order reads
 pub struct Seed;     // seed loading and release follow
 ```
 
-Compendium defines four operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `entry.yaml` (search, inspect, pull, publish, activate, deactivate, remove, fork), `build.yaml` (compile, validate, toolchains), `source.yaml`, and `registry.yaml`. All four set `cli: true`.
+Compendium defines four operation families, one file each in `contracts/catalog/` ([contracts.md](contracts.md) §2): `entry.yaml` (search, inspect, pull, publish, activate, deactivate, remove, fork), `build.yaml` (compile, validate, toolchains), `source.yaml`, and `registry.yaml` (inspect, add, set, offer, defaults, search). All four set `cli: true`.
 
 ### 3.2 Ports
 
-Compendium integrates with Sanctum, Opus, and Arca through three ports and one reader:
+Compendium integrates with Sanctum, Opus, Arca, and `cyfrd` through four ports and one reader:
 
 | Port | Direction | Purpose |
 |---|---|---|
 | `sanctum::EntryFacts` | Compendium implements | Supplies facts the Gate and `sanctum::cards` need: a caller's manifest digest, and whether a reference resolves in an athanor |
 | `compendium::BuildRunner` | Compendium declares, Opus implements | Runs a single build order on Locus's builds role and returns its artifact or refusal |
+| `sanctum::OutwardHttp` | Compendium calls, `cyfrd` implements | Sends one request that carries no credential to a registry, at the pinned address and only where the home's address policy lets its host be |
 | `compendium::ports::Scrolls` | Compendium offers, stateless | `active(&ReadTx<'x>, &AthanorGrant<'x>)` lists the scrolls a person uses: each entry at its version, the folder it mounts at, its archive's `BlobRef`, and each file's path, size, digest, and whether it is executable. It reads rows and no blob, and names no type of Opus |
 | `arca::ConsumerSpec` | Compendium implements | Declares Compendium's two outbox consumers (`compendium.fill` and `compendium.purge`) and their cursors |
 
@@ -102,6 +103,7 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob |
 | `compendium_sources` | An editable source tree: files as blobs, revision, and the version it was forked from |
+| `compendium_source_revisions` | The last revision the athanor gave a source. It gives none twice, so a source that was removed and made again is at none the one before it was |
 | `compendium_registries` | The registry hosts one athanor uses and its namespace choices; stores no tokens |
 | `compendium_registry_defaults` (`Home`) | The home's default registry hosts and namespace policy, set by the home administrator; stores no tokens |
 | `compendium_outbox_cursors`, `compendium_parked` (`Home`) | Cursors and parked records for Compendium's two consumers ([arca.md](arca.md) §4.4) |
@@ -181,6 +183,8 @@ Every incoming reagent passes through a strict validation pipeline before storag
 - it has no `.cyfr-pack.json` at its top, a name the keeper keeps;
 - it is a pack: a `SKILL.md`, a `skills/<scroll>/SKILL.md`, or a plugin manifest (`.claude-plugin/`, `.codex-plugin/`, or `.cursor-plugin/plugin.json`).
 
+Every file of a stored scroll version can be read before the version is used: `entry.inspect` at a version lists that version's files, and with `file` answers one of them, a piece at a time. Each page and piece says by the digest of the version's files which they are of, and each one after the first has to be asked for by it: a version that was removed and made again meanwhile is refused (`version_replaced`), so nobody reads a mix of the two. Without a version, `file` reads the entry's source.
+
 A scroll mounts at `<name>` in the `local` namespace and at `<namespace>.<name>` in any other. A name holds no `.`, so no two scrolls share a folder, and nothing in a pack chooses one.
 
 ### 4.5 Activation
@@ -208,9 +212,15 @@ Every version records its origin: `seed`, `built` (build order, source revision,
 ### 4.7 The registry
 
 - **Pull.** Compendium resolves the tag to a digest, fetches by digest, verifies the signature bundle against the identity required by the namespace policy, and validates the artifact per §4.4. Nothing is stored before every check passes.
+- **What there is to get.** `registry.search` asks a registry for the list CYFR's own keeps beside its repositories (`GET /v1/entries`, the `entries` section of `registry_wire.json`): 50 versions at a time, by words and by kind, the latest first. Whoever asks names the registry, one the person or the home has, before anything is sent. The credential chosen for it goes along only where its seal covers the list. Otherwise the list is asked for without one, and a registry that then wants one is told as such (`registry_list_credential_unfit`). A registry without that list is refused by name (`registry_has_no_list`), and an entry is still got from it by its reference. What a list says is an outsider's text: it is bounded, nothing of it is stored, and an entry whose reference does not read is left out. A person searches, and a turn does not.
 - **A kind has its own content layer.** `registry_wire.json` pins one media type for each: a scroll is one `application/vnd.cyfr.scroll.v1.tar+gzip` layer, and an image that carries a functions or WIT layer beside it is refused.
-- **Push.** Only a version built or forked by this athanor may be pushed, signed as required by policy. Publishing makes the version public, and the operation states this explicitly before proceeding.
-- **Credentials.** A registry token is a stored credential bound to the registry's address and attached by Teller through `sanctum::Custody::send`. `compendium_registries` stores no tokens.
+- **Push.** Only a version built or forked by this athanor may be pushed, signed as required by policy. Publishing makes the version public, and the operation states this explicitly before proceeding. CYFR's own registry takes no signature beside a release, so a push there is refused before anything is sent (`registry_takes_none`), and Prism offers no publishing. Publishing there is *(Not built yet)*.
+- **Which registry.** The one a call names, if it is one the person or the home has, else the person's own choice for the namespace, else the home's, else the first registry of the person's, else the first of the home's. A home whose administrator chose none uses CYFR's own, `https://registry.cyfr.run`; one whose administrator chose an empty list uses none. No other is asked, whoever names it, a person's page or a turn (`registry_not_chosen`): what is asked of a registry goes out of the home.
+- **Choosing one is signed for.** `registry.add` gives a person a registry, and `registry.offer` gives everyone one, each under a fresh confirmation (`registry_choice`). Its card says what else comes of it: a person's first registry goes before the home's for every namespace that neither they nor the home placed, and for one that is there already the credential is replaced, or taken off.
+- **Everything else is a change of what was seen.** `registry.inspect` answers what stands and its revision. `registry.set` and `registry.defaults` take the whole of it with that revision as `seen`, and answer `changed` and do nothing where it is another by now. They order what is there, take it away, place namespaces and change a credential. They refuse an address that is not there (`registry_not_chosen`), and to take away a registry that a namespace still comes from (`registry_in_use`). A namespace makes no registry one that is asked: where its registry went from the home's list, a pull of it is refused. Each list holds 16.
+- **How much at once.** One person has at most 4 pulls, publications and searches open (`MAX_OPEN` in `registry/open.rs`), and one more is refused (`pulls_open`). Every part of an answer is read as far as that part may span: 256 KiB for an image's manifest, 1 MiB for a list.
+- **Credentials.** A person may choose a credential for a registry: a stored one of the kind `registry`, in use, and bound to the registry's address for `GET` and `HEAD`, on a path that something is asked under (`/v2/`). `registry.set` refuses any other as it is chosen (`registry_credential_unfit`). Teller attaches it to every request to that registry through `sanctum::Custody::send`. `compendium_registries` stores no tokens.
+- **What is public needs none.** A registry without a chosen credential is asked without one, by `sanctum::OutwardHttp`. Each request is allowed by itself, by the call that makes it, as one with a credential is (`Cards::registry_bare`), in the one read that also finds the registry and its credential chosen as they were before its name was looked up (`registry_changed`), and a turn's person is asked first all the same. A registry that answers `401` or `403` wants a credential, and the refusal says so (`registry_credential_missing`). A push needs one, and is refused without it before anything is sent. Whatever keeps an answer from coming whole has the registry's own reasons by either way (`sanctum::Unheard`), except where the home's Teller cannot be used.
 - **Namespace policy.** `local` never leaves a home and is never pulled. Dotted namespaces (`stripe.com`) are verified by the registry.
 
 ### 4.8 Build orders
