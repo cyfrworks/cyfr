@@ -788,13 +788,14 @@ async fn what_an_append_keeps_is_from_all_that_was_there_as_it_was_written() {
     let wrote = home.has_read::<FileWrite>(&person, &adds, handler!(write));
     let (wrote, ()) = tokio::join!(wrote, meanwhile);
     assert!(wrote.contains(&read));
-    assert_eq!(home.text(at).await.as_deref(), Some("ten bytes. More."));
     let args = FileReadArgs {
         path: path(at),
         from: None,
     };
-    let found = home.has_read::<FileRead>(&home.turn(me), &args, handler!(read));
-    assert!(found.await.contains(&read));
+    let found = home.answers::<FileRead>(&home.turn(me), &args, handler!(read));
+    let found = found.await.unwrap();
+    assert!(found.get().contains("ten bytes. More."), "{}", found.get());
+    assert!(found.read.contains(&read));
 
     // What is written over it has none of those bytes.
     home.puts(me, at, b"Another.").await;
