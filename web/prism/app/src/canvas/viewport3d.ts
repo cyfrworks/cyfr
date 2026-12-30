@@ -8,11 +8,11 @@
 // and each file from its own header before anything is made of it; what
 // does not fit is a placeholder that says why. One ledger counts what each
 // scene has on the graphics card, by what was made for it, and its last
-// picture. A lost context leaves each scene that picture, and is made again
-// from the document.
+// picture. A lost context leaves each scene that picture, or words that say
+// there is none, and is made again from the document.
 
 import { button, el } from "../dom.ts";
-import { common, onScreen } from "./camera.ts";
+import { common, leftOf, onScreen } from "./camera.ts";
 import { type Clock, CLOCK } from "./presence.ts";
 import { checked, plus, times } from "./checked.ts";
 import type { Palette } from "./colours.ts";
@@ -111,6 +111,8 @@ export const HIDDEN_MS = 30_000;
 export const POSTER_MS = 1000;
 /** The longest side of a scene's last picture, in its own pixels. */
 export const POSTER_EDGE = 2048;
+/** How large a scene's last picture is of what it would be, the first of these there is room for. */
+const POSTER_PARTS = [1, 1 / 2, 1 / 4, 1 / 8];
 /** A frame longer than this, in a hand, is drawn with fewer pixels. */
 const SLOW_MS = 24;
 
@@ -137,6 +139,10 @@ interface Shown {
   views: HTMLElement;
   words: HTMLElement;
   poster: HTMLCanvasElement;
+  /** Why it is not drawn, where that is for something of its own. */
+  why?: string;
+  /** What is said of it as it is drawn. */
+  notes: string;
   /** When its last picture was taken. */
   posterAt: number;
   look?: Look;
@@ -241,6 +247,7 @@ export class Viewports {
       views: el("div", { class: "cv-views" }),
       words: el("div", { class: "cv-words" }),
       poster: el("canvas", { class: "cv-poster", hidden: "" }),
+      notes: "",
       posterAt: Number.NEGATIVE_INFINITY,
       members: new Set(),
       making: 0,
@@ -298,13 +305,14 @@ export class Viewports {
   /**
    * The screen is held another way: the ledger holds what that way holds.
    * What was made for the other way is let go of, with its charge, and every
-   * scene is made anew at the size this way holds it.
+   * scene is made anew at the size this way holds it. Its last picture stands
+   * in until then.
    */
   postured(): void {
     const posture = this.#to.posture();
     if (posture === this.#posture) return;
     this.#posture = posture;
-    for (const [scene, shown] of this.#shown) if (!shown.evicted) this.#release(scene, shown);
+    for (const [scene, shown] of this.#shown) if (!shown.evicted) this.#rests(scene, shown);
     this.ledger.shrink(budgetOf(posture).ledger_bytes);
     for (const [scene, shown] of this.#shown) if (!shown.evicted) void this.#make(scene);
   }
@@ -360,7 +368,7 @@ export class Viewports {
     this.#life++;
     for (const shown of this.#shown.values()) {
       shown.calls.abort();
-      shown.poster.hidden = false;
+      this.#stands(shown);
     }
     this.#waits?.();
     if (this.#losses.length >= LOSSES) return this.#giveUp();
@@ -401,10 +409,7 @@ export class Viewports {
 
   /** Lets go of everything on the graphics card, and of what drew it. Each scene keeps its last picture. */
   #letGo(): void {
-    for (const [scene, shown] of this.#shown) {
-      shown.poster.hidden = false;
-      this.#release(scene, shown);
-    }
+    for (const [scene, shown] of this.#shown) this.#rests(scene, shown);
     this.#life++;
     this.#stage?.dispose();
     this.#stage = undefined;
@@ -440,14 +445,39 @@ export class Viewports {
     this.ledger.release(scene);
   }
 
+  /** A scene is let go of, and its last picture stands in its place. */
+  #rests(scene: NodeId, shown: Shown): void {
+    this.#release(scene, shown);
+    this.#stands(shown);
+  }
+
+  /** A scene's last picture stands in its place. */
+  #stands(shown: Shown): void {
+    shown.poster.hidden = false;
+    this.#says(shown);
+  }
+
+  /** Says beside a scene why it is not drawn, or what there is to say of it as it is. Where its last picture is to stand in its place and it has none, that is said. */
+  #says(shown: Shown): void {
+    const isBlank = !shown.poster.hidden && this.ledger.of(shown.poster) === 0;
+    const says = shown.why ?? (isBlank ? "Not drawn just now, and there is no last picture of it." : shown.notes);
+    // What is said already is not said again to whoever listens.
+    if (shown.note.textContent !== says) shown.note.textContent = says;
+  }
+
+  /** A scene keeps no last picture. */
+  #unposter(shown: Shown): void {
+    unsurfaced(this.ledger, shown.poster);
+    this.#says(shown);
+  }
+
   /** A scene is let go of to make room for another. Its last picture stays, with a way to draw it again. */
   #evict(scene: NodeId): void {
     const shown = this.#shown.get(scene);
     if (!shown) return;
-    this.#release(scene, shown);
     shown.evicted = true;
-    shown.poster.hidden = false;
-    shown.note.textContent = "Not drawn just now, to make room for another scene.";
+    shown.why = "Not drawn just now, to make room for another scene.";
+    this.#rests(scene, shown);
     shown.views.replaceChildren(button("Draw it again", () => this.#make(scene)));
   }
 
@@ -540,7 +570,8 @@ export class Viewports {
     const refuse = (why: string) => {
       this.#release(scene, shown);
       shown.making = making;
-      shown.note.textContent = `This scene is not drawn: ${why}`;
+      shown.why = `This scene is not drawn: ${why}`;
+      this.#unposter(shown);
     };
 
     const canvas = this.#canvasFit();
@@ -553,7 +584,10 @@ export class Viewports {
     if (fit.refused !== undefined) return refuse(fit.refused);
     const stage = await this.#load();
     if (stale()) return;
-    if (!stage) return void (shown.note.textContent = "3D cannot be drawn on this screen.");
+    if (!stage) {
+      shown.why = "3D cannot be drawn on this screen.";
+      return this.#says(shown);
+    }
     if (store.away) {
       shown.retry = true;
       return;
@@ -599,7 +633,7 @@ export class Viewports {
     const takes = (what: string, bytes: number): boolean => {
       if (bytes <= held(what)) return true;
       if (this.ledger.total + bytes - held(what) > this.ledger.limit && leaves()) {
-        shown.poster.hidden = false;
+        this.#stands(shown);
         delete shown.seen;
         delete shown.drawn;
         stage.drop(scene);
@@ -754,7 +788,9 @@ export class Viewports {
       if ((ready.file.json.extensionsUsed ?? []).some((name) => name === "VRM" || name.startsWith("VRMC_")) && !shown.seen.played.includes(node.node)) notes.push(`${called} stands at rest: its faces, its gaze and its springs are not drawn on this screen.`);
       if (node.stale) notes.push(`${called} is being made anew. This is its last result.`);
     }
-    shown.note.textContent = [...[...skipped].map(([node, why]) => `${store.view(node)?.name ?? node} is not drawn: ${why}`), ...new Set(notes)].join(" ");
+    delete shown.why;
+    shown.notes = [...[...skipped].map(([node, why]) => `${store.view(node)?.name ?? node} is not drawn: ${why}`), ...new Set(notes)].join(" ");
+    this.#says(shown);
     shown.views.replaceChildren(...[{ name: "Everything", look: shown.seen.around }, ...shown.seen.bookmarks].map(({ name, look }) => button(name, () => this.look(scene, look))));
     shown.words.replaceChildren(...shown.seen.labels.map(({ says }) => el("span", { class: "cv-word" }, says)));
     this.#ask();
@@ -770,11 +806,26 @@ export class Viewports {
     });
   }
 
+  /** Tells the ledger which scenes are looked at, and answers where those that are drawn stand over `over`, and what is seen of each. One that the cards around it cut away whole keeps no last picture. */
+  #looked(over: Placed): (Region & { seen: Placed })[] {
+    const regions: (Region & { seen: Placed })[] = [];
+    const within = (of: Placed): Placed => ({ ...of, x: of.x - over.x, y: of.y - over.y });
+    for (const [scene, shown] of this.#shown) {
+      const left = leftOf(shown.slot);
+      const seen = left && common(left, over);
+      if (!left) this.#unposter(shown);
+      for (const holder of [scene, shown.poster]) this.ledger[seen ? "viewed" : "unseen"](holder);
+      if (seen && shown.seen && shown.look) regions.push({ scene, rect: within(onScreen(shown.slot)), seen: within(seen), look: shown.look });
+    }
+    return regions;
+  }
+
   #draw(ms: number): void {
+    if (this.#ended) return;
+    const over = onScreen(this.#to.host);
+    const regions = this.#looked(over);
     const stage = this.#stage;
-    if (!stage || this.#lost || this.#hidden || this.#ended) return;
-    const { host } = this.#to;
-    const over = onScreen(host);
+    if (!stage || this.#lost || this.#hidden) return;
     const elapsed = this.#last === 0 ? 0 : ms - this.#last;
     const hand = this.#to.posture() === "hand";
     if (hand && elapsed > 0) this.#slow = elapsed > SLOW_MS;
@@ -782,21 +833,7 @@ export class Viewports {
     const sized = `${over.w}x${over.h}@${ratio}`;
     if (sized !== this.#sized) stage.resize(over.w, over.h, ratio);
     this.#sized = sized;
-    const regions: (Region & { seen: Placed })[] = [];
-    let moves = false;
-    for (const [scene, shown] of this.#shown) {
-      if (!shown.seen || !shown.look) continue;
-      const at = onScreen(shown.slot);
-      const rect = { ...at, x: at.x - over.x, y: at.y - over.y };
-      const seen = common(rect, { x: 0, y: 0, w: over.w, h: over.h });
-      if (!seen) {
-        for (const holder of [scene, shown.poster]) this.ledger.unseen(holder);
-        continue;
-      }
-      regions.push({ scene, rect, seen, look: shown.look });
-      this.ledger.viewed(scene);
-      moves ||= shown.seen.moves;
-    }
+    const moves = regions.some(({ scene }) => this.#shown.get(scene)?.seen?.moves);
     const placed = stage.frame(regions, Math.min(elapsed, 100) / 1000);
     for (const { scene, rect, seen } of regions) {
       const shown = this.#shown.get(scene) as Shown;
@@ -809,15 +846,19 @@ export class Viewports {
       // Its last picture, for when it cannot be drawn: of a scene at rest whenever it is drawn, and of one that plays every so often, whatever the others do.
       if (shown.seen?.moves && ms - shown.posterAt < POSTER_MS) continue;
       shown.posterAt = ms;
-      // Of what is on the screen of it, as it is drawn there and no larger than the longest side a poster has, at its own place in the scene.
+      // Of what is seen of it, as it is drawn there and no larger than the longest side a poster has, or than there is room for, at its own place in the scene.
       const dense = Math.min(ratio, POSTER_EDGE / seen.w, POSTER_EDGE / seen.h);
-      const [wide, high] = [Math.max(1, Math.round(seen.w * dense)), Math.max(1, Math.round(seen.h * dense))];
-      if (!surfaced(this.ledger, shown.poster, wide, high)) continue;
+      const sizes = POSTER_PARTS.map((part) => [Math.max(1, Math.round(seen.w * dense * part)), Math.max(1, Math.round(seen.h * dense * part))] as const);
+      if (!sizes.some(([wide, high]) => surfaced(this.ledger, shown.poster, wide, high, () => this.#says(shown)))) {
+        this.#unposter(shown);
+        continue;
+      }
       const share = (part: number, whole: number) => `${(part / whole) * 100}%`;
       Object.assign(shown.poster.style, { left: share(seen.x - rect.x, rect.w), top: share(seen.y - rect.y, rect.h), width: share(seen.w, rect.w), height: share(seen.h, rect.h) });
       const ink = (shown.poster as Partial<HTMLCanvasElement>).getContext?.("2d");
-      ink?.clearRect(0, 0, wide, high);
-      ink?.drawImage(this.#canvas, seen.x * ratio, seen.y * ratio, seen.w * ratio, seen.h * ratio, 0, 0, wide, high);
+      const { width, height } = shown.poster;
+      ink?.clearRect(0, 0, width, height);
+      ink?.drawImage(this.#canvas, seen.x * ratio, seen.y * ratio, seen.w * ratio, seen.h * ratio, 0, 0, width, height);
     }
     this.#last = moves ? ms : 0;
     if (moves) this.#ask();

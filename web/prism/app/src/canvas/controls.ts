@@ -10,7 +10,7 @@
 import { type Child, button, el } from "../dom.ts";
 import { type Asks, drawn } from "../markdown.ts";
 import { when } from "../parts.ts";
-import { common, onScreen } from "./camera.ts";
+import { common, leftOf, onScreen } from "./camera.ts";
 import type { Palette } from "./colours.ts";
 import { pointing } from "./pick.ts";
 import { type Ledger, surfaced, unsurfaced } from "./preflight.ts";
@@ -296,10 +296,8 @@ function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number
     unsurfaced(ledger, surface);
   };
   const draw = (screen: Placed, ratio: number) => {
-    const at = onScreen(ground);
-    let seen = common(at, screen);
-    // A card shows no more than itself, on the board and as it opens in a world.
-    for (let above = ground.parentElement; seen && above; above = above.parentElement) if (["cv-card", "cv-world-card"].some((name) => above?.classList.contains(name))) seen = common(seen, onScreen(above));
+    const [at, left] = [onScreen(ground), leftOf(ground)];
+    const seen = left && common(left, screen);
     if (!seen) return end();
     const dense = Math.min(ratio, CHART_EDGE / seen.w, CHART_EDGE / seen.h);
     const [width, height] = [Math.max(1, Math.round(seen.w * dense)), Math.max(1, Math.round(seen.h * dense))];
@@ -307,7 +305,7 @@ function drawChart(chart: Kinds["chart"], [wide, high]: readonly [number, number
     const hasRoom = surfaced(ledger, surface, width, height);
     ground.classList.toggle("cv-full", !hasRoom);
     full.hidden = hasRoom;
-    if (!hasRoom) return;
+    if (!hasRoom) return end();
     // It is drawn in the units its words are laid in, which the board's zoom makes larger or smaller on the screen.
     const [across, down] = [ground.offsetWidth, ground.offsetHeight];
     const part = { x: (seen.x - at.x) / at.w, y: (seen.y - at.y) / at.h, w: seen.w / at.w, h: seen.h / at.h };

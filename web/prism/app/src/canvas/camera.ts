@@ -79,6 +79,12 @@ export function onScreen(element: Element): Placed {
   const { x, y, width, height } = element.getBoundingClientRect();
   return { x, y, w: width, h: height };
 }
+/** What the cards around an element leave of it, on the screen or off it: a card shows no more than itself, on the board and as it opens in a world. */
+export function leftOf(element: Element): Placed | undefined {
+  let left: Placed | undefined = onScreen(element);
+  for (let above = element.parentElement; left && above; above = above.parentElement) if (["cv-card", "cv-world-card"].some((name) => above?.classList.contains(name))) left = common(left, onScreen(above));
+  return left;
+}
 /** The least rectangle around two points. */
 export const around = (one: Point, other: Point): Placed => ({ x: Math.min(one.x, other.x), y: Math.min(one.y, other.y), w: Math.abs(one.x - other.x), h: Math.abs(one.y - other.y) });
 

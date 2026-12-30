@@ -510,6 +510,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
     });
   }
 
+  /** What is drawn stands elsewhere on the screen, or there is other room for it: the scenes, the charts and the layers are drawn again. */
+  function redraw(): void {
+    viewports.moved();
+    repaint();
+  }
+
   /** Why an image node's file is not one this screen reads at all, from its asset's facts. */
   function unfit(of: NodeView): string | undefined {
     const asset = store.asset(propsOf(of, "image")?.asset);
@@ -548,7 +554,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       easing = false;
       if (ended) return;
       if ([...pictures.values()].some(({ waits }) => waits !== undefined)) sync();
-      else repaint();
+      else redraw();
       world.changed();
     });
   };
@@ -616,10 +622,13 @@ export function canvasView(options: CanvasOptions): CanvasView {
    * Reads a file and decodes it, once for all the nodes that show it: held
    * to its own first bytes, decoded at the size this screen holds it, and
    * counted in the ledger from before it is decoded until that has ended,
-   * and for as long as what came of it is held.
+   * and for as long as what came of it is held. Its size is the one for how
+   * the screen is held as it is asked for, which is what `of` names and what
+   * its room is taken for, however the screen is held once its file is here.
    */
   async function readsPicture(of: string, blob: string, held: Picture): Promise<void> {
     const { ledger } = viewports;
+    const budget = budgetOf(options.posture());
     /** Nothing is drawn of it, and every node that shows it says why in its place. */
     const refuse = (why: string) => {
       ledger.release(held);
@@ -631,7 +640,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const { bytes } = await port.asset(thread, blob, signal);
       if (signal.aborted) return;
       delete held.reading;
-      const read = checked(() => readPicture(new Uint8Array(bytes), budgetOf(options.posture()), 16));
+      const read = checked(() => readPicture(new Uint8Array(bytes), budget, 16));
       if ("refused" in read) return refuse(read.refused);
       const { media, width, height, shrink } = read.ok;
       const [wide, high] = [Math.ceil(width / shrink), Math.ceil(height / shrink)];
@@ -787,8 +796,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     if (lone && lone.element.parentElement !== alone) alone.replaceChildren(button("Back to the board", () => drawing.inspect(inspected as NodeId), { class: "cv-back" }), lone.element);
     if (lone) place(lone, undefined, true);
     marks();
-    viewports.moved();
-    repaint();
+    redraw();
   }
 
   function told(change: Told): void {
@@ -1101,8 +1109,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   document.addEventListener?.("visibilitychange", seen);
   const observer = typeof ResizeObserver === "undefined" ? undefined : new ResizeObserver(() => view.resize());
   observer?.observe(body);
-  // What scrolls in the list, or in a card of a world, brings other charts onto the screen.
-  body.addEventListener("scroll", repaint, { capture: true, passive: true });
+  // What scrolls in the list, or in a card of a world, brings other scenes and charts onto the screen.
+  body.addEventListener("scroll", redraw, { capture: true, passive: true });
 
   const unwatch = options.appearance?.subscribe(() => {
     recolour();

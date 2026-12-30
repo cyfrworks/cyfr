@@ -907,6 +907,53 @@ test("a picture there was no room for is drawn once it is on the screen and othe
   assert.deepEqual([wall.decodes.length, ledger.total, words(node("pic0"), "cv-placeholder")], [9, 8 * VAST, ["Picture 0 is not drawn: its picture was let go of to make room for what is looked at now."]]);
 });
 
+test("a picture is decoded at the size its room was taken for, however the screen is held by the time its file is here", async () => {
+  const bytes = png(4096, 4096).buffer as ArrayBuffer;
+  const [hand, desk] = [2048 * 2048 * 4, VAST];
+  for (const [from, to, first, then] of [["hand", "desk", hand, desk], ["desk", "hand", desk, hand]] as const) {
+    let comes = later<void>();
+    let reads = 0;
+    /** What each decoding makes, and what is counted for it as it starts. */
+    const decodes: number[][] = [];
+    const opened = await canvas([photo], {
+      posture: from,
+      assets: [picture(4096, 4096)],
+      async asset() {
+        reads++;
+        await comes.promise;
+        return { media: "png", size: bytes.byteLength, bytes };
+      },
+      bitmap: async (_, { resizeWidth, resizeHeight }) => {
+        decodes.push([(resizeWidth ?? 4096) * (resizeHeight ?? 4096) * 4, opened.made.viewports.ledger.total]);
+        return { close() {} } as ImageBitmap;
+      },
+    });
+    const { made, held, root } = opened;
+    const { ledger } = made.viewports;
+    const others = {};
+    assert.ok(ledger.reserve(others, ledger.limit, () => {}));
+    if (from === "hand") root.button("Board").click();
+    comes.resolve();
+    await settle(8);
+    assert.deepEqual([reads, decodes], [1, []]);
+    // There is room now, and it is asked for again. The screen is held another way before it is here, and nothing has told of that yet.
+    comes = later();
+    ledger.release(others);
+    await settle(8);
+    assert.deepEqual([reads, ledger.total], [2, first]);
+    held.as = to;
+    comes.resolve();
+    await settle(8);
+    assert.deepEqual([decodes, ledger.total], [[[first, first]], first]);
+    // Once that is told of, it is decoded anew at the size this way holds it.
+    made.resize();
+    if (to === "hand") root.button("Board").click();
+    await settle(8);
+    assert.deepEqual([decodes.at(-1), ledger.total], [[then, then], then]);
+    made.end?.();
+  }
+});
+
 test("a picture is not read while the board is too far off to show it, and one that was read is kept as its person looks from further off", async () => {
   const wall = vast(1);
   // The whole of the board is looked at as it opens: a picture at its middle, and a note far to either side of it.
@@ -1046,6 +1093,144 @@ test("a scene's last picture is of what is on the screen of it, at its own place
   made.camera.x = 70_000;
   made.resize();
   assert.equal(ledger.total, 0);
+});
+
+test("a scene that a card cuts away has no last picture, one it leaves a part of has a picture of that part, and a group around it cuts nothing", async () => {
+  for (const group of [undefined, "set"]) {
+    const holds = group === undefined ? {} : { inside: group };
+    const nodes = [...(group === undefined ? [] : [view("set", { group: { title: "Set" } }, at(0, 0, 50, 50))]), view("edge", { card: { title: "Edge" } }, { ...at(0, 0, 100, 600), ...holds }), view("yard", { scene: { ground: "grid" } }, { ...at(120, 0, 1000, 600), inside: "edge" })];
+    const { node, frame, made, copied, drawing } = await canvas(nodes);
+    await settle(8);
+    const { ledger } = made.viewports;
+    if (group !== undefined) node(group).rect = { x: 0, y: 0, width: 50, height: 50 };
+    node("edge").rect = { x: 0, y: 0, width: 100, height: 600 };
+    const slot = node("yard").classed("cv-content")[0] as Page;
+    const poster = slot.classed("cv-poster")[0] as Page;
+    const stands = (x: number) => {
+      slot.rect = { x, y: 0, width: 1000, height: 600 };
+      made.viewports.moved();
+      frame();
+      return [drawing.did.findLast(([what]) => what === "frame")?.[1], sized(poster), ledger.of(poster)];
+    };
+    assert.deepEqual(stands(120), [[], [0, 0], 0]);
+    assert.deepEqual(copied, []);
+    // A strip of ten is left of it. It is drawn as the whole scene it is, and its picture is of the strip.
+    assert.deepEqual(stands(90), [[["yard", 1000, 600]], [10, 600], 10 * 600 * 4]);
+    assert.deepEqual([copied.map(({ from }) => from), poster.style.left, poster.style.width], [[[90, 0, 10, 600, 0, 0, 10, 600]], "0%", "1%"]);
+    assert.deepEqual(stands(120), [[], [0, 0], 0]);
+    made.end?.();
+  }
+});
+
+test("a list that is scrolled draws the scenes that come onto the screen, and what left it gives way to them", async () => {
+  const { root, node, frame, drawing, made, copied } = await canvas([view("a", { scene: { ground: "grid" } }, at(0, 0, 400, 200)), view("b", { scene: { ground: "grid" } }, at(0, 600, 400, 200))], { posture: "hand" });
+  await settle(8);
+  const { ledger } = made.viewports;
+  const slot = (id: string) => node(id).classed("cv-content")[0] as Page;
+  const poster = (id: string) => slot(id).classed("cv-poster")[0] as Page;
+  const scrolled = (by: number) => {
+    for (const [id, y] of [["a", 0], ["b", 600]] as const) slot(id).rect = { x: 0, y: y - by, width: 400, height: 200 };
+    root.classed("cv-body")[0]?.dispatch("scroll");
+    copied.length = 0;
+    frame();
+    return [drawing.did.findLast(([what]) => what === "frame")?.[1], copied.filter(({ onto }) => [poster("a"), poster("b")].includes(onto)).map(({ onto }) => (onto === poster("a") ? "a" : "b"))];
+  };
+  const each = 400 * 200 * 4;
+  // There is room for one last picture of the two.
+  ledger.limit = ledger.total + each;
+  assert.deepEqual([scrolled(0), ledger.of(poster("a")), ledger.of(poster("b"))], [[[["a", 400, 200]], ["a"]], each, 0]);
+  assert.deepEqual([scrolled(600), ledger.of(poster("a")), ledger.of(poster("b"))], [[[["b", 400, 200]], ["b"]], 0, each]);
+  made.end?.();
+});
+
+test("a scene that cannot be drawn says so where there is no last picture of it, until it is drawn again", async () => {
+  const { node, frame, made } = await canvas([view("yard", { scene: { ground: "grid" } }, at(0, 0, 300, 200))]);
+  await settle(8);
+  const { ledger } = made.viewports;
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: 0, y: 0, width: 300, height: 200 };
+  const poster = slot.classed("cv-poster")[0] as Page;
+  const looks = () => {
+    made.viewports.moved();
+    frame();
+  };
+  const stands = () => [poster.hidden, sized(poster), ledger.of(poster), words(slot, "cv-scene-note")[0]];
+  const back = async () => {
+    made.viewports.contextRestored();
+    await settle(8);
+  };
+  const says = "Not drawn just now, and there is no last picture of it.";
+  // The rest of what is on the screen leaves room for a quarter of it, each way.
+  const others = {};
+  const [whole, quarter, eighth] = [300 * 200 * 4, 75 * 50 * 4, 38 * 25 * 4];
+  assert.ok(ledger.reserve(others, ledger.limit - ledger.total - quarter, () => {}, "unseen"));
+  looks();
+  assert.deepEqual(stands(), [true, [75, 50], quarter, ""]);
+  made.viewports.contextLost();
+  assert.deepEqual(stands(), [false, [75, 50], quarter, ""]);
+  // It is let go of while it stands there: what stands in its place then is why there is nothing.
+  ledger.viewed(others);
+  assert.ok(ledger.reserve({}, quarter, () => {}, "all"));
+  assert.deepEqual(stands(), [false, [0, 0], 0, says]);
+  await back();
+  assert.deepEqual(stands(), [true, [0, 0], 0, ""]);
+
+  // There is room for none, not even the smallest, when the context is lost.
+  ledger.limit = ledger.total + eighth - 1;
+  looks();
+  assert.deepEqual(stands(), [true, [0, 0], 0, ""]);
+  made.viewports.contextLost();
+  assert.deepEqual(stands(), [false, [0, 0], 0, says]);
+  await back();
+  assert.deepEqual(stands(), [true, [0, 0], 0, ""]);
+  // Room that comes is taken for its picture, with nothing else asking for a frame.
+  frame();
+  ledger.limit += whole;
+  ledger.free(others, 1);
+  await settle(8);
+  frame();
+  assert.deepEqual(stands(), [true, [300, 200], whole, ""]);
+  made.end?.();
+  assert.equal(ledger.of(poster), 0);
+});
+
+test("a scene whose screen comes to be held another way while the home is out of reach leaves its last picture until it is drawn anew", async () => {
+  const { node, frame, made, held } = await canvas([view("yard", { scene: { ground: "grid" } }, at(0, 0, 300, 200))]);
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: 0, y: 0, width: 300, height: 200 };
+  made.viewports.moved();
+  frame();
+  const poster = slot.classed("cv-poster")[0] as Page;
+  made.reach(false);
+  held.as = "hand";
+  made.resize();
+  await settle(8);
+  assert.deepEqual([poster.hidden, sized(poster)], [false, [300, 200]]);
+  made.reach(true);
+  await settle(8);
+  assert.equal(poster.hidden, true);
+  made.end?.();
+});
+
+test("a scene that does not fit says why, and keeps no last picture and no room for one", async () => {
+  const { home, node, frame, made } = await canvas([view("yard", { scene: { ground: "grid" } }, at(0, 0, 300, 200))]);
+  await settle(8);
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: 0, y: 0, width: 300, height: 200 };
+  made.viewports.moved();
+  frame();
+  const { ledger } = made.viewports;
+  assert.equal(ledger.total, 300 * 200 * 4);
+  home.says("canvas.changes", batch(6, Array.from({ length: 17 }, (_, nth) => view(`lamp${nth}`, { light: {} }, { inside: "yard", changed: 6 }))));
+  await settle(8);
+  const refused = /^This scene is not drawn: It has more than \d+ lights\.$/;
+  assert.match(words(node("yard"), "cv-scene-note")[0] ?? "", refused);
+  assert.equal(ledger.total, 0);
+  // Losing the context says nothing over it.
+  made.viewports.contextLost();
+  assert.match(words(node("yard"), "cv-scene-note")[0] ?? "", refused);
+  made.end?.();
 });
 
 test("naming another file on an image, rereading the canvas and closing it each abort the prior asset read", async () => {

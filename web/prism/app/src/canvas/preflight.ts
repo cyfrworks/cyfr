@@ -427,13 +427,21 @@ export class Ledger {
   }
 }
 
-/** Gives a drawing surface its size, counted in the ledger at four bytes a pixel for as long as it has one. Where there is no room for it, it has none. Answers whether it has. */
-export function surfaced(ledger: Ledger, surface: HTMLCanvasElement, width: number, height: number): boolean {
+/**
+ * Gives a drawing surface its size, counted in the ledger at four bytes a
+ * pixel for as long as it has one. Where there is no room for it, it is left
+ * as it is. `gone` runs once its size was taken from it to make room for
+ * another. Answers whether it has the size.
+ */
+export function surfaced(ledger: Ledger, surface: HTMLCanvasElement, width: number, height: number, gone: () => void = () => {}): boolean {
   const [bytes, held] = [times(width, height, 4), ledger.of(surface)];
   if (bytes <= held) ledger.free(surface, held - bytes);
-  else if (!ledger.reserve(surface, bytes - held, () => void (surface.width = surface.height = 0), "unseen")) {
-    unsurfaced(ledger, surface);
-    return false;
+  else {
+    const release = () => {
+      surface.width = surface.height = 0;
+      gone();
+    };
+    if (!ledger.reserve(surface, bytes - held, release, "unseen")) return false;
   }
   ledger.viewed(surface);
   if (surface.width !== width || surface.height !== height) [surface.width, surface.height] = [width, height];
