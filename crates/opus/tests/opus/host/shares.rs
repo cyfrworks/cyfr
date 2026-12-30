@@ -4,6 +4,7 @@
 //! A run whose request goes out with a credential that somebody else shares
 //! with its person, at a home whose Gate decides by its own rows.
 
+use arca::Lane;
 use prima::teller::CredentialKind;
 use prima::{EntryId, PersonId, SharedThreadId};
 use sanctum::ops::{ShareCreateArgs, ShareHandlers, ShareList};
@@ -56,14 +57,49 @@ async fn used(home: &Home, owner: PersonId) -> Vec<serde_json::Value> {
     yours.map(|share| share["used_today"].clone()).collect()
 }
 
+/// What comes between a request's being allowed and its being sent.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Meanwhile {
+    OwnerLeaves,
+    /// The account of whoever shares is closed.
+    OwnerCloses,
+    /// It cannot be read, and all of theirs waits.
+    OwnerWaits,
+    SomebodyElseLeaves,
+}
+
+impl Meanwhile {
+    async fn comes(self, home: &Home, owner: PersonId, other: PersonId) {
+        let sanctum = home.sanctum.clone();
+        match self {
+            Self::OwnerLeaves => testing::unseated(&sanctum, owner).await,
+            Self::SomebodyElseLeaves => testing::unseated(&sanctum, other).await,
+            Self::OwnerWaits => testing::pauses(&sanctum, owner).await,
+            Self::OwnerCloses => {
+                let account = testing::account(&sanctum, owner).await;
+                let store = home.sanctum.store();
+                let closed = store.write(Lane::Control, move |tx| {
+                    testing::closes_account(&sanctum, tx, &account)
+                });
+                closed.await.unwrap();
+            }
+        }
+    }
+}
+
 /// A request that was allowed waits while its host is looked up. It is sent by
 /// the very share it was allowed by, where its owner sits with whoever uses it
-/// still, and is not sent where they do not, though another shares a key that
-/// would do as well. Whoever else leaves the thread changes nothing of it.
-/// It was used once, as it was allowed.
+/// still and their account is believed, and is not sent where either is not so,
+/// though another shares a key that would do as well. Whoever else leaves the
+/// thread changes nothing of it. It was used once, as it was allowed.
 #[tokio::test]
 async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
-    for owner_goes in [true, false] {
+    for meanwhile in [
+        Meanwhile::OwnerLeaves,
+        Meanwhile::OwnerCloses,
+        Meanwhile::OwnerWaits,
+        Meanwhile::SomebodyElseLeaves,
+    ] {
         let head = Answer::Head {
             status: 200,
             headers: Vec::new(),
@@ -109,24 +145,23 @@ async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
                 tokio::task::yield_now().await;
             }
             assert_eq!(used(&home, owner).await, [json!(1)]);
-            let gone = if owner_goes { owner } else { other };
-            testing::unseated(&home.sanctum, gone).await;
+            meanwhile.comes(&home, owner, other).await;
             home.hosts.release("api.openai.com");
         };
         let sends = models(1, CALL_TWO, "");
         let (answered, ()) = tokio::join!(runner.call(Callback::AttachedFetch, &sends), leaves);
-        if owner_goes {
+        if meanwhile == Meanwhile::SomebodyElseLeaves {
+            assert!(matches!(answered, Reply::Frames(_)), "{answered:?}");
+            assert_eq!(home.custody.asked().len(), 1);
+            assert_eq!(used(&home, owner).await, [json!(1)]);
+        } else {
             let (error, fields) = answered.refused();
             assert_eq!(error, "guest_error");
             assert!(fields.contains(CALL_TWO), "{fields}");
             assert!(fields.contains("No credential here fits this request."));
             // The teller was asked nothing: the key went nowhere.
-            assert!(home.custody.asked().is_empty());
-        } else {
-            assert!(matches!(answered, Reply::Frames(_)), "{answered:?}");
-            assert_eq!(home.custody.asked().len(), 1);
+            assert!(home.custody.asked().is_empty(), "{meanwhile:?}");
         }
-        assert_eq!(used(&home, owner).await, [json!(1)]);
         assert_eq!(used(&home, other).await, [json!(0)]);
         assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
     }

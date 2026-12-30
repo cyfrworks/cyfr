@@ -5,7 +5,7 @@
 //! and is there again, an account that was recovered, and one that is closed.
 
 use sanctum::Greeted;
-use sanctum::ops::{DoorDemote, DoorDeny, DoorHandlers};
+use sanctum::ops::{DoorDemote, DoorDeny, DoorHandlers, VaultList};
 
 use super::door::{
     asks, bob_administers, brings, caller_of, comes_at, home_of_three, invites, lets_back, refused,
@@ -15,6 +15,7 @@ use super::sessions::{bob_and_device, device_of, home_of_both};
 use super::*;
 
 const LOCAL: &str = "http://127.0.0.1:4000";
+const DAY_MS: u64 = 24 * 60 * MINUTE_MS;
 
 /// Whether whoever has `caller` was told that it is over.
 fn is_over(caller: &Caller) -> bool {
@@ -220,6 +221,124 @@ async fn what_a_closed_account_invited_and_shared_ends_with_it() {
     let code = Secret::new(by_him);
     let carol = people.join(signed(&home, &testing::carol()).await, &code);
     assert!(carol.await.is_ok());
+}
+
+/// What someone shares goes by their account though they are signed in nowhere
+/// any more: it waits while the account cannot be read, ends as it closes, and
+/// is not back once it is open again.
+#[tokio::test]
+async fn a_share_of_one_who_is_signed_in_nowhere_goes_by_their_account() {
+    let home = home_of_three(None);
+    let me = home.alice().await;
+    let b = person_of(&bob_administers(&home, &me).await);
+    let hers = home.lends(person_of(&me), WEATHER, json!({ "everyone": {} }));
+    let hers = hers.await;
+    home.clock.advance_ms(14 * DAY_MS);
+    let nothing = home.nothing(b).await;
+    let reads = async |goes_on: bool| {
+        testing::follow_all(&home.sanctum).await;
+        let entered = home.enters(b, hers).await;
+        if goes_on {
+            assert!(entered.is_ok());
+        } else {
+            assert_eq!(entered, Err(nothing.clone()));
+        }
+    };
+    reads(true).await;
+    home.directory.reachable(false);
+    home.clock.advance_ms(DAY_MS);
+    reads(false).await;
+    home.directory.reachable(true);
+    reads(true).await;
+    home.directory.close(&alice().identifier);
+    reads(false).await;
+    home.directory
+        .serve(&alice().identifier, alice().log.clone());
+    reads(false).await;
+}
+
+/// The same of an invitation, but that whoever has its code comes in by it for
+/// as long as its giver's account is not said to be closed.
+#[tokio::test]
+async fn an_invitation_of_one_who_is_signed_in_nowhere_ends_with_their_account() {
+    let home = home_of_three(None);
+    let me = home.alice().await;
+    bob_administers(&home, &me).await;
+    home.clock.advance_ms(13 * DAY_MS);
+    let (hers, by_her) = invites(&home, &me).await;
+    home.clock.advance_ms(DAY_MS);
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let unknown = brings(&home, "no-such-code-was-ever-said").await;
+
+    home.directory.reachable(false);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(waiting_invitations(&home, &him).await, [hers]);
+    home.directory.reachable(true);
+    home.directory.close(&alice().identifier);
+    for is_open in [false, true] {
+        if is_open {
+            home.directory
+                .serve(&alice().identifier, alice().log.clone());
+        }
+        testing::follow_all(&home.sanctum).await;
+        assert_eq!(waiting_invitations(&home, &him).await, [""; 0]);
+        assert_eq!(brings(&home, &by_her).await, unknown);
+    }
+}
+
+/// `account`'s person goes and is back, signed in anew: their directory closes
+/// the account and serves it again, or the home lets them in no more and then
+/// does, as `admin` says.
+pub(super) async fn goes_and_is_back(
+    home: &Home,
+    admin: &Caller,
+    account: &Account,
+    closes: bool,
+) -> Caller {
+    if closes {
+        home.directory.close(&account.identifier);
+        testing::follow_all(&home.sanctum).await;
+        home.directory
+            .serve(&account.identifier, account.log.clone());
+        testing::follow_all(&home.sanctum).await;
+    } else {
+        let named = raw(json!({ "account": account.identifier }));
+        answer(super::door::call!(
+            home,
+            admin,
+            DoorDeny,
+            DoorHandlers::deny,
+            named
+        ));
+        lets_back(home, admin, account).await;
+    }
+    home.signs_in(account).await.unwrap().0
+}
+
+/// A call that was let on before its person went writes nothing once they are
+/// back: what they were let in to then is over.
+#[tokio::test]
+async fn a_call_from_before_an_account_closed_is_over_once_it_is_open_again() {
+    for closes in [true, false] {
+        let home = home_of_both();
+        let admin = home.alice().await;
+        let him = home.bob_comes(&admin).await;
+        // As a run of his calls, which no session of his is asked of.
+        let caller = testing::by_device(person_of(&him));
+        let lists = async || {
+            let gate = home.sanctum.gate();
+            let call = gate.admit::<VaultList>(&caller, raw(json!({}))).await;
+            call.unwrap()
+        };
+        let store = home.sanctum.store();
+        let before = lists().await;
+        goes_and_is_back(&home, &admin, &bob(), closes).await;
+        let after = lists().await;
+        let enters = |call: Admitted<VaultList>| store.read(move |tx| call.enter(tx).map(drop));
+        let over = enters(before).await.unwrap_err();
+        assert_eq!(over.reason.as_str(), "right_ended", "closes: {closes}");
+        assert_eq!(enters(after).await, Ok(()));
+    }
 }
 
 /// A home on its own machine alone goes by the keys it has while a directory

@@ -195,6 +195,21 @@ pub async fn resident(sanctum: &Sanctum, person: PersonId) {
     admitted(sanctum, person, format!("of {person}"), String::new()).await;
 }
 
+/// All of `person`'s waits from here on, as once their account could not be
+/// read for too long.
+pub async fn pauses(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let paused = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.person(person)? {
+            row.paused = crate::rows::Paused::All;
+            rows.set_person(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    paused.await.expect("the person's row is written");
+}
+
 async fn admitted(sanctum: &Sanctum, person: PersonId, account: String, log: String) {
     let core = sanctum.core.clone();
     let made = sanctum.core.store.write(Lane::Normal, move |tx| {

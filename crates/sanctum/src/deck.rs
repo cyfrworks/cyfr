@@ -398,6 +398,17 @@ pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
     keep(rows, row)
 }
 
+/// The same of every call that `athanor`'s person signed for or allowed once
+/// and that nobody made yet. A card they allowed for good says so by the
+/// answer it left, which is not ended by this.
+pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> {
+    let given = rows.cards_allowed(athanor)?.into_iter();
+    for mut row in given.filter(|row| row.deadline != Some(0)) {
+        lapse(rows, &mut row)?;
+    }
+    Ok(())
+}
+
 /// How the card of a line names who asked it: one attempt of a run, which is
 /// its fence, or a turn. A turn's fence rises with each of its steps, and it
 /// takes a step to be told the answer: what it was allowed is the turn's.

@@ -76,7 +76,7 @@ arca::statements! { SanctumTables;
     PEOPLE = query "SELECT count(*) AS count FROM sanctum_people";
     ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted' AND NOT (paused = 2 AND read_at = 0)";
     PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
-    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active')) ORDER BY person_id";
+    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh JOIN sanctum_athanors a ON a.athanor_id = sh.athanor_id WHERE a.person_id = p.person_id AND sh.state = 'live') OR person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR administrator = 1 AND person_id IN (SELECT a.person_id FROM sanctum_vault_entries c JOIN sanctum_athanors a ON a.athanor_id = c.athanor_id WHERE c.kind = 'oauth_client' AND c.state = 'live')) ORDER BY person_id";
     ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused);
     SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at, paused = :paused" where "person_id = :person_id";
 
@@ -178,6 +178,8 @@ arca::statements! { SanctumTables;
     SET_ENTRY = update sanctum_vault_entries set "name = :name, kind = :kind, provider = :provider, destination = :destination, disclosable = :disclosable, preferred = :preferred, state = :state, revision = :revision, entered = :entered, oauth = :oauth, sign_in_url = :sign_in_url, scopes = :scopes, expires_at = :expires_at, grant_hash = :grant_hash, grant_attempt = :grant_attempt, grant_asked = :grant_asked, grant_expires_at = :grant_expires_at" where "entry_id = :entry_id";
 
     DROP_ENTRY = delete sanctum_vault_entries where "entry_id = :entry_id";
+    DROP_ENTRIES_BEGUN = delete sanctum_vault_entries where "athanor_id = :athanor_id AND state = 'authorizing'";
+    DROP_GRANTS_BEGUN = update sanctum_vault_entries set "grant_hash = NULL, grant_attempt = NULL, grant_asked = NULL, grant_expires_at = NULL" where "athanor_id = :athanor_id AND grant_hash IS NOT NULL";
 
     ENVELOPE = query "SELECT binding, sealed FROM sanctum_vault_envelopes WHERE entry_id = :entry_id AND revision = :revision";
     ENVELOPES = query "SELECT entry_id, revision FROM sanctum_vault_envelopes WHERE athanor_id = :athanor_id ORDER BY entry_id, revision";
@@ -1455,8 +1457,9 @@ impl Rows<'_, '_> {
     }
 
     /// Everyone the home lets in for whom something goes on at `now` that
-    /// stands on a key of their account, a session, a device or a standing
-    /// that acts, and whoever is paused.
+    /// stands on their account: a session, a device or a standing that acts,
+    /// what others have of them, which is a share, an invitation or the
+    /// client an administrator keeps for the home, and whoever is paused.
     pub(crate) fn people_here(&self, now: u64) -> Kept<Vec<PersonRow>> {
         self.many(PEOPLE_HERE, Binds(vec![("now", number(now))]))
     }
@@ -2309,6 +2312,16 @@ impl RowsMut<'_, '_> {
     /// and nothing else is of it.
     pub(crate) fn drop_entry(&self, entry: EntryId) -> Kept<()> {
         self.run(DROP_ENTRY, Binds(vec![("entry_id", text(entry))]))
+    }
+
+    /// Drops every grant that waits for `athanor`'s person to be back from a
+    /// provider. An account that is not there yet goes with its grant, and one
+    /// that is stays as it is.
+    pub(crate) fn drop_grants_begun(&self, athanor: AthanorId) -> Kept<()> {
+        for change in [DROP_ENTRIES_BEGUN, DROP_GRANTS_BEGUN] {
+            self.run(change, Binds(vec![("athanor_id", text(athanor))]))?;
+        }
+        Ok(())
     }
 
     /// Keeps an envelope as the one of the revision it was sealed for.

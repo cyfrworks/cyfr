@@ -344,7 +344,7 @@ fn opened(
             return Ok(None);
         }
     }
-    let waits = |row: PersonRow| row.paused == Paused::All;
+    let waits = |row: PersonRow| row.paused != Paused::No;
     if rows.person(owner)?.is_none_or(waits) {
         return Ok(None);
     }

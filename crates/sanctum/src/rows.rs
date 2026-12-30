@@ -43,9 +43,11 @@ pub(crate) struct PersonRow {
 
 impl PersonRow {
     /// Has the account be a closed one, until its directory serves its log
-    /// again: all of it waits, and no reading of it is believed.
+    /// again: all of it waits, and no reading of it is believed. What they
+    /// were admitted to before stands on the row as it was.
     pub(crate) fn close(&mut self) {
         (self.paused, self.read_at) = (Paused::All, 0);
+        self.rev += 1;
     }
 
     pub(crate) fn is_closed(&self) -> bool {
@@ -63,8 +65,9 @@ impl PersonRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Paused {
     No,
-    /// What they are reached by from outside: a chat and a webhook.
-    /// Whoever is on the home's own machine goes on beside them.
+    /// What they are reached by: from outside by a chat and a webhook, and
+    /// by others here through what they share. Whoever is on the home's own
+    /// machine goes on beside them.
     Reached,
     /// All of it: a session or a device of theirs is at an address others
     /// reach.
