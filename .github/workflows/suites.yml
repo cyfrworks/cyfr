@@ -1538,7 +1538,7 @@ jobs:
       # Made on the home's image as a release makes it. The builder of
       # .github/actions/image-build has no image of Docker's to make it on.
       - &hosting-image-here
-        name: Make the hosting machine's image
+        name: Compile the hosting machine's image
         if: ${{ !inputs.candidate }}
         run: scripts/release/hosting-image.sh cyfr:ci cyfr-enterprise:ci
 
