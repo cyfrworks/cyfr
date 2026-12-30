@@ -91,6 +91,7 @@ Opus integrates with Compendium, Sanctum, Arca, and `cyfrd` through explicit por
 |---|---|---|
 | `compendium::BuildRunner` | Opus implements | Executes a build order on Locus's builds role |
 | `sanctum::ToolProxy` | Opus implements | Resolves tools from an external tool server during admission |
+| `sanctum::Definitions` | Opus implements | Says what a change to a tool server adds and how it stood, for its confirmation |
 | `arca::ConsumerSpec` | Opus implements | Declares Opus's outbox consumers and their cursors |
 | `opus::OutwardHttp` | Opus declares, `cyfrd` implements | Sends unattached outbound HTTP requests for external tool servers without credentials |
 
@@ -109,6 +110,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 | `opus_schedules`, `opus_fires` | A schedule and its `standing_id`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
 | `opus_webhooks`, `opus_deliveries` | A webhook and its `standing_id`; one unique row per `(webhook, delivery id)`, serving as the sole record of a delivery |
 | `opus_feeds` | A feed binding (grammar pinned by `feed.json`) and its `standing_id` |
+| `opus_definitions` | The last revision given to a program or a tool server of the athanor |
 | `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
 | `opus_programs`, `opus_sessions` | Program definitions; sessions with their generation, way, and kept folder ID |
 | `opus_disks` | Where the athanor's disk is, a node of the hosting group or the home's own Locus, and the disk's identity and last checkpoint as its Locus last signed for them (§4.16) |
@@ -242,6 +244,11 @@ Each trigger stores its own `standing_id` owned by its person (and no permission
 ### 4.9 Outside tool servers
 
 A single MCP client serves every external tool server, whether connected over a URL or via a program speaking MCP. Tools are exposed only after `ToolProxy` resolves them at admission. Authentication tokens live in the vault and are attached by Teller; URL tool servers without a credential are dialed by `cyfrd` through `opus::OutwardHttp` under Prima's address policy.
+
+`toolserver.update` replaces the whole of a server. What a person changes begins from `toolserver.inspect`, which answers its address or program, the credential attached to it by its entry with its header and template, the tools it may offer, and its revision.
+
+- **Revisions.** An athanor gives each revision once, to one program or server (`opus_definitions`). One that is removed and made anew under its name is at another, so nothing that was opened or signed for the first changes the second.
+- **What the card shows** (`sanctum::Definitions`): each tool the change lets in, whole, between quotes and as a fact of its own, before those that were let in already; "Every tool it offers" where none is named; that a credential is sent alone where nothing stands around it; and the tools, the address or program, and the credential with its header and template as they were until now, each where the change makes it another. A credential that is given again after its person took it back says so.
 
 ### 4.10 Programs
 

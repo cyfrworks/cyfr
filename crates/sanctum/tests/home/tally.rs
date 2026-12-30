@@ -119,6 +119,39 @@ impl Home {
         arca::testkit::by_hand(&folder.0, sql);
     }
 
+    /// Fills the disk up while the writer is at something. Whoever looks at it
+    /// goes on once the writer is done with that, and is the thread this
+    /// answers.
+    async fn fills_up(&self) -> std::thread::JoinHandle<()> {
+        self.clock.leave_free(0);
+        let store = self.sanctum.store().clone();
+        let looks = std::thread::spawn(move || {
+            arca::testkit::look_at_disk(&store);
+        });
+        let store = self.sanctum.store();
+        let is_full = async {
+            while store.reserve() == arca::ReserveState::Ok {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let is_full = tokio::time::timeout(Duration::from_secs(60), is_full);
+        is_full.await.expect("the disk is found full");
+        looks
+    }
+
+    /// Has `caller` be refused and go while that waits to be written down.
+    async fn is_refused_and_goes(&self, caller: &Caller) {
+        let mut call = Box::pin(self.probe(caller, raw(json!(7))));
+        let comes_to_wait = async {
+            while self.waits_in("audit") == 0 {
+                assert!(ready(call.as_mut()).is_none());
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        };
+        let waits = tokio::time::timeout(Duration::from_secs(60), comes_to_wait);
+        waits.await.expect("it comes to wait");
+    }
+
     fn waits_in(&self, lane: &str) -> usize {
         let waits = self.sanctum.store().waits();
         let lane = waits.iter().find(|(name, _)| *name == lane);
@@ -364,19 +397,7 @@ async fn what_waited_while_the_disk_filled_up_is_written_once_there_is_room() {
     };
     let both_wait = tokio::time::timeout(Duration::from_secs(60), both_wait);
     both_wait.await.expect("both come to wait");
-    // The latch turns though the writer is busy, and whoever looks goes on
-    // once it is not.
-    home.clock.leave_free(0);
-    let store = home.sanctum.store().clone();
-    let looks = std::thread::spawn(move || arca::testkit::look_at_disk(&store));
-    let store = home.sanctum.store();
-    let fills_up = async {
-        while store.reserve() == arca::ReserveState::Ok {
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    };
-    let fills_up = tokio::time::timeout(Duration::from_secs(60), fills_up);
-    fills_up.await.expect("the disk is found full");
+    let looks = home.fills_up().await;
     release.send(()).unwrap();
     busy.await.unwrap();
     assert!(refused.await.is_err());
@@ -660,6 +681,44 @@ async fn a_home_that_closes_tries_again_to_say_what_it_counted() {
     assert_eq!(sweeps_and_closes(&home.sanctum).await, lost);
 }
 
+/// A home that closes while a refusal waits to be written down waits for that:
+/// it is said once in the next opening, by its own row, or as what was counted
+/// where the disk filled up meanwhile.
+#[tokio::test]
+async fn a_home_that_closes_waits_for_what_is_to_be_written_down() {
+    for room in [true, false] {
+        let home = home_in_a_file();
+        let (me, token) = home.signs_in(&alice()).await.unwrap();
+        let before = home.last().await;
+        let (release, busy) = home.has_the_writer().await;
+        home.is_refused_and_goes(&me).await;
+        let looks = match room {
+            true => None,
+            false => Some(home.fills_up().await),
+        };
+        let sanctum = home.sanctum.clone();
+        let mut closing = Box::pin(sweeps_and_closes(&sanctum));
+        let waits = tokio::time::timeout(Duration::from_millis(250), &mut closing).await;
+        assert_eq!(waits.ok(), None, "room: {room}");
+        release.send(()).unwrap();
+        busy.await.unwrap();
+        assert_eq!(closing.await, Exit::Done, "room: {room}");
+        looks
+            .map(std::thread::JoinHandle::join)
+            .transpose()
+            .unwrap();
+        let once = [("test.probe", false, MALFORMED, 0)];
+        assert_eq!(said(&home.since(before).await), once, "room: {room}");
+        drop(sanctum);
+
+        let home = home_of(Some(closed(home).await));
+        let people = home.sanctum.people();
+        let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
+        let told = home.told(&me.unwrap().into(), Some("test.probe")).await;
+        assert_eq!(told.len(), 1, "room: {room}");
+    }
+}
+
 /// A subscription is let in as often as it is asked for, and has so many rows
 /// of its own: whoever subscribes again and again is written down for what
 /// they are refused as before.
@@ -752,16 +811,7 @@ async fn a_refusal_whose_caller_goes_while_it_waits_is_counted() {
     let before = home.last().await;
     home.writes_decisions(false);
     let (release, busy) = home.has_the_writer().await;
-    let mut call = Box::pin(home.probe(&me, raw(json!(7))));
-    let comes_to_wait = async {
-        while home.waits_in("audit") == 0 {
-            assert!(ready(call.as_mut()).is_none());
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
-    };
-    let waits = tokio::time::timeout(Duration::from_secs(60), comes_to_wait);
-    waits.await.expect("it comes to wait");
-    drop(call);
+    home.is_refused_and_goes(&me).await;
     release.send(()).unwrap();
     busy.await.unwrap();
     let store = home.sanctum.store();
