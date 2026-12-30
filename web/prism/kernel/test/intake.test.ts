@@ -117,7 +117,7 @@ test("where in a request a secret goes is held in the home's one form of it, and
   for (const { placement, in: where, socket } of cases) assert.equal(isPlacement(placement, "api_key"), where !== "path" && !socket, placement);
   // Which headers the home sets itself, it says itself.
   const itsOwn = others.filter(({ placement }) => isPlacement(placement, "chat")).map(({ placement }) => placement.split(":")[0]);
-  assert.deepEqual(itsOwn.sort(), ["accept-encoding", "content-length", "host", "x-forwarded-host", "x-http-method-override"]);
+  assert.deepEqual(itsOwn.sort(), ["accept-encoding", "content-length", "host", "x-forwarded-host", "x-host", "x-http-method-override"]);
 });
 
 test("the form seals what was typed, sends only what is sealed, and waits for the signature", async () => {

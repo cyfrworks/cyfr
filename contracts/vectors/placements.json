@@ -33,6 +33,7 @@
     {"placement": "x{}: a", "why": "the credential is in the name"},
     {"placement": "content-length: {}", "why": "a header that frames the request"},
     {"placement": "host: {}", "why": "a header that routes the request"},
+    {"placement": "x-host: {}", "why": "a header that claims where the request goes"},
     {"placement": "x-forwarded-host: {}", "why": "a header that claims where the request came from"},
     {"placement": "x-http-method-override: {}", "why": "a header that overrides the request's method"},
     {"placement": "x: {}\r\nhost: a", "why": "a line of its own"},

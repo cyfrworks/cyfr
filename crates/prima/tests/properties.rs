@@ -436,13 +436,15 @@ fn binding() -> BoxedStrategy<Binding> {
         .boxed()
 }
 
+/// Places of every form. No header that a request says itself begins with
+/// `own-`, whatever comes after it.
 fn placement() -> impl Strategy<Value = Placement> {
     ("[a-z]{1,8}", "[A-Za-z]{0,8}", "[a-z]{0,8}", 0..4u8).prop_map(
         |(name, before, after, place)| {
             let text = match place {
-                0 => format!("x-{name}: {before}{{}}{after}"),
+                0 => format!("own-{name}: {before}{{}}{after}"),
                 1 => format!("?{name}={before}{{}}{after}"),
-                2 => format!("socket /{name} + x-{name}: {before}{{}}{after}"),
+                2 => format!("socket /{name} + own-{name}: {before}{{}}{after}"),
                 _ => format!("/{before}{{}}{after}"),
             };
             Placement::parse(&text).unwrap()
