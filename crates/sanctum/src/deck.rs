@@ -1042,7 +1042,7 @@ pub(crate) fn lost(
         Definition::Program(it) => {
             let caller = Defined::Program(&it.server).caller(&it.definition);
             for EntryField { entry, field } in &it.environment {
-                let asked = (&caller, &*secret_line(*entry, field));
+                let asked = (&caller, &*secret_line(*entry, field, &[]));
                 found(*entry, given(core, rows, athanor, asked, *entry, read))?;
             }
             for key in &it.keys {
