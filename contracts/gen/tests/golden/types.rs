@@ -50,6 +50,7 @@ pub mod note {
             recorded: false,
             resource: None,
             labels: &[],
+            documents: &[],
             summary: "How many notes there are, /* counted */ every */5 minutes.",
             args_schema: None,
             title: "Count",
@@ -113,6 +114,7 @@ pub mod note {
                 kind: "note",
             }),
             labels: &[("note", "Note")],
+            documents: &[],
             summary: "Erase a note.",
             args_schema: None,
             title: "Erase",
@@ -179,6 +181,7 @@ pub mod note {
             recorded: true,
             resource: None,
             labels: &[],
+            documents: &[],
             summary: "Gather what was written.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"thread\"],\"type\":\"object\"}",
@@ -254,6 +257,7 @@ pub mod note {
                 kind: "note",
             }),
             labels: &[("note", "Note")],
+            documents: &[],
             summary: "Show a note to everyone here.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"note\":{\"description\":\"Note\",\"maxLength\":40,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"note\"],\"type\":\"object\"}",
@@ -336,6 +340,7 @@ pub mod note {
             recorded: true,
             resource: None,
             labels: &[],
+            documents: &[],
             summary: "What was pointed at, a piece at a time.",
             args_schema: None,
             title: "Show it",
@@ -575,6 +580,7 @@ pub mod note {
                 ("thread", "Thread"),
                 ("weight", "Weight"),
             ],
+            documents: &[],
             summary: "Write a note — “anything”, in any language.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"body\":{\"description\":\"Note\",\"maxLength\":1000,\"minLength\":1,\"type\":\"string\"},\"entries\":{\"items\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"maxItems\":4,\"minItems\":1,\"type\":\"array\"},\"extra\":{\"type\":\"object\"},\"final\":{\"type\":\"boolean\"},\"from\":{\"additionalProperties\":false,\"properties\":{\"hosts\":{\"items\":{\"maxLength\":255,\"minLength\":1,\"type\":\"string\"},\"maxItems\":16,\"minItems\":1,\"type\":\"array\"},\"methods\":{\"items\":{\"enum\":[\"GET\",\"HEAD\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\",\"OPTIONS\"],\"type\":\"string\"},\"maxItems\":16,\"minItems\":1,\"type\":\"array\"},\"paths\":{\"items\":{\"maxLength\":2048,\"minLength\":1,\"type\":\"string\"},\"maxItems\":16,\"minItems\":0,\"type\":\"array\"},\"port\":{\"maximum\":65535,\"minimum\":1,\"type\":\"integer\"},\"scheme\":{\"enum\":[\"https\",\"http\"],\"type\":\"string\"}},\"required\":[\"hosts\",\"methods\",\"paths\",\"port\",\"scheme\"],\"type\":\"object\"},\"grid\":{\"items\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"note\":{\"maxLength\":10,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"at\"],\"type\":\"object\"},\"maxItems\":3,\"minItems\":2,\"type\":\"array\"},\"maxItems\":3,\"minItems\":0,\"type\":\"array\"},\"kind\":{\"description\":\"Kind\",\"enum\":[\"plain\",\"LIST\",\"to_do\"],\"type\":\"string\"},\"pinned\":{\"description\":\"Pinned\",\"type\":\"boolean\"},\"tags\":{\"items\":{\"additionalProperties\":false,\"properties\":{\"name\":{\"maxLength\":20,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"name\"],\"type\":\"object\"},\"maxItems\":5,\"minItems\":0,\"type\":\"array\"},\"thread\":{\"description\":\"Thread\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"to\":{\"additionalProperties\":false,\"properties\":{\"hosts\":{\"items\":{\"maxLength\":255,\"minLength\":1,\"type\":\"string\"},\"maxItems\":16,\"minItems\":1,\"type\":\"array\"},\"methods\":{\"items\":{\"enum\":[\"GET\",\"HEAD\",\"POST\",\"PUT\",\"PATCH\",\"DELETE\",\"OPTIONS\"],\"type\":\"string\"},\"maxItems\":16,\"minItems\":1,\"type\":\"array\"},\"paths\":{\"items\":{\"maxLength\":2048,\"minLength\":1,\"type\":\"string\"},\"maxItems\":16,\"minItems\":0,\"type\":\"array\"},\"port\":{\"maximum\":65535,\"minimum\":1,\"type\":\"integer\"},\"scheme\":{\"enum\":[\"https\",\"http\"],\"type\":\"string\"}},\"required\":[\"hosts\",\"methods\",\"paths\",\"port\",\"scheme\"],\"type\":\"object\"},\"type\":{\"maxLength\":20,\"minLength\":0,\"type\":\"string\"},\"weight\":{\"description\":\"Weight\",\"maximum\":5,\"minimum\":-5,\"type\":\"integer\"},\"where\":{\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"nowhere\":{\"additionalProperties\":false,\"properties\":{},\"required\":[],\"type\":\"object\"}},\"required\":[\"nowhere\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"page\":{\"maximum\":9,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"page\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"named\":{\"maxLength\":300,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"named\"],\"type\":\"object\"}]}},\"required\":[\"body\",\"extra\",\"kind\",\"pinned\",\"tags\",\"thread\",\"to\",\"weight\",\"where\"],\"type\":\"object\"}",
