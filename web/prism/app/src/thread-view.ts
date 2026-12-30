@@ -18,7 +18,7 @@ import { type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Unanswered } from "./gen/thread.ts";
 import { drawn } from "./markdown.ts";
-import { Choices, type Ground, bytes, facts, offersPeople, picker, row, when } from "./parts.ts";
+import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
 import type { Change, Stands } from "./threads.ts";
@@ -41,6 +41,8 @@ export interface Kept extends Stands {
   known(thread: string): void;
   /** Has it changed. How it stands then is told by `stands`, to whichever page of it is open by then. */
   update(change: Change): Promise<void>;
+  /** What was said of it is of before, or could not be read: it is to be asked again. */
+  stale?(): void;
   /** Its person left it, or who sits in it is another. */
   changed(change: { gone?: true }): void;
 }
@@ -65,12 +67,20 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const history = el("p", { class: "message-empty quiet", role: "status", hidden: "" });
   // The journal has no end-of-replay notice. Only a fresh create confirms an empty thread.
   let empty = kept.fresh === true;
+  /** How it stands, as the home last said. */
+  let is: Stands = kept;
+  /** Who answers here. Nothing is sent before it is known. */
+  const isKnown = () => (is.answers ?? "known") === "known";
   const flask = brew();
   const turnWords = el("span");
+  /** The turn for which its row was read again. */
+  let relisted: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("span");
   const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
+  /** Why nothing can be sent just now, though it can be written. */
+  const waits = el("p", { class: "waits quiet", role: "status", hidden: "" });
   const body = el("textarea", { rows: "2", placeholder: "Say something to your Aqua", "aria-label": "Message" });
   const files = icon("Attach files", "attach", chooseFiles);
   const chosen = el("div", { class: "chosen", hidden: "" });
@@ -223,14 +233,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     unsent.hidden = !waits && desk.unsent.length === 0;
     unsent.replaceChildren(...(waits ? [el("p", { class: "quiet", role: "status" }, `On its way: ${brief(before)}`)] : []), ...desk.unsent.map(drawUnsent));
     trouble.textContent = thread.state.trouble ?? (last && "why" in last ? last.why : "");
-    send.disabled = sending !== undefined || isOver || !hasMessage(text, carried);
+    send.disabled = sending !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
   }
 
   /** One that did not go, with whom it is for, as it was written: it is sent again as that, or dropped. */
   function drawUnsent(one: Unsent): HTMLElement {
     const whom = isShared(named) && (one.draft.aside ? "For your Aqua alone: " : "For everyone here: ");
     const again = button("Send again", () => say(one));
-    again.disabled = desk.sending !== undefined;
+    again.disabled = desk.sending !== undefined || !isKnown();
     return el("div", { role: "group", "aria-label": "Not sent" },
       el("p", { role: "alert" }, el("strong", {}, "Not sent."), ` ${one.why}`),
       el("p", { class: "quiet" }, whom && el("strong", {}, whom), brief(one.draft)),
@@ -330,10 +340,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
     showHistory(state);
     const failed = state.turn?.why && UNANSWERED[state.turn.why];
-    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? ["Your Aqua could not answer.", failed?.says].filter(Boolean).join(" ") : "";
+    // Who answers this one. Who answers next is as the one it is with stands now.
+    const who = state.turn?.member ?? "Your Aqua";
+    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";
     const waiting = state.turn?.state === "waiting";
     const elsewhere = desk.last && "message" in desk.last && desk.last.elsewhere && "Said to your Aqua alone, in today's thread. It answers there.";
-    const notice = [elsewhere, does].filter(Boolean).join(" ");
+    // The list was read before the one it is with was retired, or brought back.
+    const { turn: last } = state;
+    if (is.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.member === undefined) !== (is.listed.retired === true)) {
+      relisted = last.id;
+      kept.stale?.();
+    }
+    const instead = isKnown() && is.listed?.retired === true && `${is.listed.member} is retired: your Aqua answers what you say here.`;
+    const notice = [elsewhere, instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
       turnWords.textContent = notice;
@@ -421,7 +440,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   async function say(again?: Unsent): Promise<void> {
     if (!again) desk.write({ ...desk.draft, text: body.value });
     const { text, files } = again?.draft ?? desk.draft;
-    if (!hasMessage(text, files)) return;
+    // What is written stays, and is sent when its person sends it again, knowing to whom.
+    if (!isKnown() || !hasMessage(text, files)) return;
     const outcome = await desk.send((draft) => thread.send(draft), again);
     if (outcome && "message" in outcome && files.length > 0) sentHere.set(outcome.message, files);
   }
@@ -430,7 +450,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      void say();
+      // A key that is held says nothing more: it was pressed before what is shown by now.
+      if (!event.repeat) void say();
     }
   });
 
@@ -451,19 +472,21 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   const shared = isShared(named);
   const isToday = () => named === undefined || is.listed?.kind === "daily";
-  /** How it stands, as the home last said. */
-  let is: Stands = kept;
-  // What someone titled it, which is never what the other of a pair is called.
-  const titled = () => (isToday() ? undefined : is.title);
   const heading = el("h1", {});
   // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
   const kind = el("p", {});
+  const crew = el("p", { class: "quiet" });
   function head(): void {
     const other = is.with === undefined ? undefined : people.name(is.with);
-    const called = isToday() ? "Today" : (titled() ?? other ?? "Shared thread");
+    const called = isToday() ? "Today" : (is.title ?? other ?? (is.listed ? "No title" : shared ? "Shared thread" : "Thread"));
     heading.textContent = called;
-    if (!isToday()) heading.setAttribute("title", called);
+    if (isToday()) heading.removeAttribute("title");
+    else heading.setAttribute("title", called);
+    // With whom of the crew it is, whether or not that one is there still.
+    crew.textContent = is.listed?.member ?? "";
+    crew.hidden = crew.textContent === "";
     kind.hidden = is.kind === undefined && is.with === undefined;
+    if (kind.hidden) return;
     kind.setAttribute("class", isPair(is) ? "quiet with pair" : "quiet with");
     kind.textContent = isPair(is) ? (other === undefined ? "Two people" : `With ${other}`) : "Group";
     kind.setAttribute("title", kind.textContent);
@@ -471,23 +494,34 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   people.says(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
   const tools = isToday() || named === undefined ? undefined : manage(ground, kept, named, presence, live);
-  const crew = kept.listed?.kind === "crew" ? kept.listed.member : undefined;
   const element = el(
     "section",
     { class: "thread" },
     el("header", { class: "thread-head" },
-      shared ? el("div", { class: "thread-called" }, heading, kind) : heading, crew && el("p", { class: "quiet" }, crew), presence,
+      shared ? el("div", { class: "thread-called" }, heading, kind) : heading, crew, presence,
       tools?.element, panel,
     ),
     tabs,
     panes,
   );
+  /** Says that nothing is sent until it is known who answers, and lets its person have that asked again where it could not be found out. */
+  function wait(): void {
+    const now = is.answers ?? "known";
+    waits.hidden = now === "known";
+    if (now === "known") waits.replaceChildren();
+    else if (now === "asked") waits.replaceChildren("Finding out who answers here…");
+    else waits.replaceChildren(el("span", {}, `It could not be found out who answers here, so nothing can be sent. ${now.unknown}`), button("Try again", () => {
+      body.focus();
+      kept.stale?.();
+    }));
+  }
+
   talk.append(
     el("div", { class: "message-log" }, said, blank, history),
     turn,
     trouble,
     el("div", { class: "composer" },
-      unsent, points, chosen, body,
+      unsent, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
         files,
         shared && el("label", { class: "aside" }, aside, " Ask my Aqua alone"),
@@ -514,6 +548,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       is = now;
       head();
       tools?.stands(now);
+      wait();
+      draw(thread.state);
     },
     reach(reached, restarted) {
       if (restarted) empty = false;
@@ -565,25 +601,33 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   const seats = el("div", { class: "rows" });
   let seated: string[] = [];
   /** Says who sits here, by what each is called now. */
-  const whoSits = () => presence.setAttribute("title", seated.map((person) => people.name(person)).join(", "));
+  function whoSits(): void {
+    presence.replaceChildren(symbol(pair ? "person" : "shared"), el("span", {}, `${seated.length} here`));
+    presence.setAttribute("title", seated.map((person) => people.name(person)).join(", "));
+  }
   people.says(presence, whoSits);
   let reading = 0;
+  /** The last reading of who sits here, and whether it came to its end. */
+  let last: Promise<boolean> = Promise.resolve(false);
   const seatStatus = el("p", { class: "quiet", role: "status" });
-  async function read(): Promise<void> {
-    if (!live) return;
+  const again = button("Try again", () => void offers(), { hidden: "" });
+  const read = () => (last = reads());
+  async function reads(): Promise<boolean> {
+    if (!live) return false;
     const mine = ++reading;
+    again.hidden = true;
     const here: string[] = [];
     seatStatus.textContent = "Reading seats…";
     try {
       for (let more = true; more; ) {
         const after = here.at(-1);
         const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
-        if (mine !== reading) return;
+        // Another began since: what that one comes to is what is known.
+        if (mine !== reading) return last;
         here.push(...page.people);
         more = page.more && page.people.length > 0;
       }
       seated = here;
-      presence.replaceChildren(symbol(pair ? "person" : "shared"), el("span", {}, `${seated.length} here`));
       presence.hidden = false;
       seats.replaceChildren(
         ...seated.map((person) => {
@@ -597,18 +641,33 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
       whoSits();
       others.anew();
       seatStatus.textContent = "";
+      return true;
     } catch (error) {
-      if (mine === reading) seatStatus.textContent = why(error, "Seats could not be read.");
+      if (mine !== reading) return last;
+      seatStatus.textContent = why(error, "Seats could not be read.");
+      again.hidden = false;
+      // Whoever sits here already is not told from who does not.
+      others.unread();
+      return false;
     }
   }
-  const others = new Choices("Nobody is left to add.");
+  /** Reads who sits here and who else is here, and offers those who are only once both are read whole. */
+  function offers(): void {
+    const whole = read();
+    if (pair) return;
+    if (others.known) void people.refresh();
+    else void others.offer(Promise.all([people.others(() => seated), whole]).then(([left, isWhole]) => (isWhole ? left : Promise.reject(new Error("Not read.")))));
+  }
+  const others = new Choices("Nobody is left to add.", { ofPeople: true });
   const seat = picker("Who to add", others);
   const add = button("Add someone", () => {
     const person = seat.read();
-    if (person === undefined) return void (trouble.textContent = "Choose who to add first.");
+    if (person === undefined) return void (trouble.textContent = seat.wants() ?? "Choose who to add first.");
     return does(() => kernel.call("shared_thread.add", { thread, person }), () => (void read(), kept.changed({}), seat.clear()));
   });
   const listens = (on: boolean) => button(on ? "Have your Aqua listen" : "Stop your Aqua listening", () => does(() => kept.update({ aqua_listens: on }), () => void (feedback.textContent = on ? "Your Aqua listens here." : "Your Aqua listens here no more.")));
+  others.watch(() => void (add.disabled = !others.known));
+  add.disabled = true;
   const about = el("p", { class: "quiet" });
   const whom = el("label", {}, el("span", {}, "Who to add"), seat.element);
   const adds = el("div", { class: "acts" }, add);
@@ -622,7 +681,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
       el("div", { class: "acts" }, rename, putAway),
       ...(shared ? [
         about,
-        seatStatus,
+        seatStatus, again,
         seats,
         whom, adds,
         el("div", { class: "acts" }, listens(true), listens(false)),
@@ -631,12 +690,14 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     ),
   ));
   if (shared) {
-    offersPeople(ground, others, folded, () => seated);
     void read();
-    folded.addEventListener("toggle", () => folded.open && void read());
+    people.says(folded, () => others.anew());
+    folded.addEventListener("toggle", () => folded.open && offers());
   }
   function stands(is: Stands): void {
     const now = is.title ?? "";
+    // A day's has none, and nothing else of it is kept either.
+    folded.hidden = is.listed?.kind === "daily";
     // What somebody has begun to type there stays.
     if (name.value === title) name.value = now;
     title = now;
@@ -651,6 +712,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     about.textContent = pair ? "This thread is between the two of you, and stays so. Either of you can rename it." : "Anyone seated here can rename the thread, add someone, or remove a seat.";
     whom.hidden = adds.hidden = pair;
     if (shared && pair !== was) void read();
+    whoSits();
   }
   stands(kept);
   return {

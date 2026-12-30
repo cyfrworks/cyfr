@@ -811,6 +811,12 @@ pub mod vault {
         )]
         pub provider: Option<String>,
         pub revision: u64,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub shareable: Option<Shareable>,
         pub state: EntryState,
     }
     ::prima::object_only!(Listed);
@@ -902,6 +908,23 @@ pub mod vault {
             Ok(())
         }
     }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Shareable {
+        #[serde(rename = "now")]
+        Now,
+        #[serde(rename = "narrowed")]
+        Narrowed,
+    }
+    ::prima::name_only!(Shareable);
     /// What answers for `vault`. `cyfrd` binds each method to its name.
     pub trait VaultHandlers: Send + Sync + 'static {
         /// Connect an account that you sign in to at its provider.

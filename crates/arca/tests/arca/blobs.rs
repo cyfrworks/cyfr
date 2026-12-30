@@ -26,7 +26,7 @@ impl Quota for Ceiling {
     }
 }
 
-fn blobs(store: &Store, ceiling: CapacityCeiling) -> Blobs {
+pub(super) fn blobs(store: &Store, ceiling: CapacityCeiling) -> Blobs {
     store.blobs(Arc::new(Ceiling(ceiling)))
 }
 
@@ -44,7 +44,7 @@ fn reason<T>(refused: Result<T, Refusal>) -> (Class, Reason) {
 }
 
 /// Stages `bytes` in `scope`, charged to `payer`.
-async fn stage(
+pub(super) async fn stage(
     blobs: &Blobs,
     scope: ScopeId,
     payer: AthanorId,
@@ -58,7 +58,7 @@ async fn stage(
 const MISSING: (Class, Reason) = (Class::NotFound, Reason::new("blob_not_found"));
 const FULL: (Class, Reason) = (Class::Forbidden, Reason::new("storage_quota_reached"));
 
-enum PaidRows {}
+pub(super) enum PaidRows {}
 
 impl Domain for PaidRows {
     const PREFIX: &'static str = "paid_";
@@ -77,6 +77,7 @@ impl Domain for PaidRows {
                 note INTEGER NOT NULL,
                 book INTEGER NOT NULL,
                 stored_bytes INTEGER NOT NULL CHECK (stored_bytes >= 0),
+                yields_bytes INTEGER NOT NULL DEFAULT 0 CHECK (yields_bytes >= 0),
                 PRIMARY KEY (athanor_id, note),
                 FOREIGN KEY (athanor_id, book) REFERENCES paid_books (athanor_id, book)
                     ON DELETE CASCADE
@@ -99,6 +100,7 @@ impl Domain for PaidRows {
     const ROW_BYTES: &'static [RowBytes] = &[RowBytes {
         table: "paid_notes",
         column: "stored_bytes",
+        yields: Some("yields_bytes"),
     }];
     const SEARCH: &'static [arca::SearchIndex] = &[];
 }
@@ -110,11 +112,12 @@ arca::statements! { PaidRows;
     PAID_BOOK = insert paid_books (book);
     PAID_NOTE = insert paid_notes (note, book, stored_bytes);
     RESIZE_NOTE = update paid_notes set "stored_bytes = :stored_bytes" where "note = :note";
+    NOTE_YIELDS = update paid_notes set "yields_bytes = stored_bytes" where "note = :note";
     DROP_NOTE = delete paid_notes where "note = :note";
     DROP_BOOK = delete paid_books where "book = :book";
 }
 
-async fn home_with_row_bytes() -> Opening {
+pub(super) async fn home_with_row_bytes() -> Opening {
     const DOMAINS: &[DomainSpec] = &[PEOPLE, NOTES, DomainSpec::of::<PaidRows>()];
     let opening = admitted(testkit::opening_with_domains(&testkit::clock(), DOMAINS)).await;
     mine(&opening.store, |rows| {
@@ -128,7 +131,7 @@ async fn home_with_row_bytes() -> Opening {
     opening
 }
 
-fn paid_note(note: i64, book: i64, bytes: i64) -> [(&'static str, Value<'static>); 3] {
+pub(super) fn paid_note(note: i64, book: i64, bytes: i64) -> [(&'static str, Value<'static>); 3] {
     [
         ("note", Value::Integer(note)),
         ("book", Value::Integer(book)),
@@ -136,7 +139,7 @@ fn paid_note(note: i64, book: i64, bytes: i64) -> [(&'static str, Value<'static>
     ]
 }
 
-async fn stored(store: &Store, cap: &Arc<SecurityCap>, payer: AthanorId) -> u64 {
+pub(super) async fn stored(store: &Store, cap: &Arc<SecurityCap>, payer: AthanorId) -> u64 {
     let cap = cap.clone();
     store
         .read(move |tx| tx.security(&cap).stored(payer))
@@ -202,6 +205,67 @@ async fn row_bytes_use_the_limit_in_the_writing_transaction() {
     assert_eq!(stored(&store, &cap, payer).await, 3);
 }
 
+/// What gives way is counted as any other, and takes no room from what is
+/// charged for: with it there the payer is past their ceiling by so much as has
+/// to go. What does not give way still does.
+#[tokio::test]
+async fn row_bytes_that_give_way_leave_their_room_to_what_comes() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let (cap, payer) = (Arc::new(cap), ids().0);
+    let limited = blobs(&store, CapacityCeiling::At(10));
+    let allowance = Arc::new(limited.allowance(payer).await.unwrap());
+    let ends = |note, bytes| {
+        store.write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&testkit::athanor(tx, payer));
+            rows.run_charged(PAID_NOTE, paid_note(note, 1, bytes), RowQuota::Ending)
+        })
+    };
+    let past = async || {
+        let (of, too) = (allowance.clone(), allowance.clone());
+        let read = store.read(move |tx| of.past(tx)).await.unwrap();
+        let written = store.write(Lane::Control, move |tx| too.past(tx));
+        assert_eq!(written.await.unwrap(), read);
+        read
+    };
+    ends(1, 3).await.unwrap();
+    ends(2, 6).await.unwrap();
+    assert_eq!(reason(limited.charge(payer, 2).await), FULL);
+    let gives_way = store.write(Lane::Control, move |tx| {
+        let rows = tx.athanor(&testkit::athanor(tx, payer));
+        let note = [("note", Value::Integer(2))];
+        rows.run_charged(NOTE_YIELDS, note, RowQuota::Ending)
+    });
+    gives_way.await.unwrap();
+    assert_eq!(reason(limited.charge(payer, 8).await), FULL);
+    // What is charged for and not stored puts nobody past it.
+    let charge = limited.charge(payer, 7).await.unwrap();
+    assert_eq!((stored(&store, &cap, payer).await, past().await), (9, 0));
+    // Nor what is staged, though it counts until it is let go of.
+    let staged = limited.stage(athanor_scope(), &charge, b"a video".to_vec());
+    let staged = staged.await.unwrap();
+    assert_eq!((stored(&store, &cap, payer).await, past().await), (16, 0));
+    drop((staged, charge));
+    let within = allowance.clone();
+    let adds = |bytes| {
+        let within = within.clone();
+        mine(&store, move |rows| {
+            rows.run_charged(PAID_NOTE, paid_note(3, 1, bytes), RowQuota::Within(&within))
+        })
+    };
+    assert_eq!(adds(8).await, Err(StoreError::StorageQuota));
+    adds(7).await.unwrap();
+    assert_eq!((stored(&store, &cap, payer).await, past().await), (16, 6));
+    // Without a ceiling nobody is past it, and with none of it all is.
+    for (ceiling, past) in [
+        (CapacityCeiling::Unlimited, 0),
+        (CapacityCeiling::At(0), 16),
+    ] {
+        let allowance = blobs(&store, ceiling).allowance(payer).await.unwrap();
+        let read = store.read(move |tx| allowance.past(tx)).await;
+        assert_eq!(read, Ok(past));
+    }
+}
+
 #[test]
 fn row_bytes_need_a_nonnegative_column_constraint() {
     const TABLES: &[Table] = &[Table {
@@ -211,6 +275,7 @@ fn row_bytes_need_a_nonnegative_column_constraint() {
     const BYTES: &[RowBytes] = &[RowBytes {
         table: "paid_items",
         column: "stored_bytes",
+        yields: None,
     }];
     const UNCHECKED: &[Migration] = &[Migration {
         name: "0001_paid",
@@ -598,7 +663,7 @@ fn file(scope: ScopeId, bytes: &[u8]) -> String {
 }
 
 /// Writes a note that refers to what was staged, held by `note-<seq>`.
-fn attach(
+pub(super) fn attach(
     rows: &impl ScopedTx,
     seq: i64,
     staged: StagedBlob,
@@ -631,7 +696,7 @@ fn unrefer(rows: &impl ScopedTx, seq: i64) -> Result<(), StoreError> {
 }
 
 /// Deletes that note, and lets go of what it held.
-fn detach(rows: &impl ScopedTx, number: i64) -> Result<(), StoreError> {
+pub(super) fn detach(rows: &impl ScopedTx, number: i64) -> Result<(), StoreError> {
     rows.run(DROP, seq(number))?;
     rows.release_blob(holder(&format!("note-{number}")))
 }

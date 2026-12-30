@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 
+import { OTHER_PERSON } from "./stub-roster.ts";
 import { VAULT_PUT } from "../../test/fixture-calls.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { toBase64Url } from "../src/bytes.ts";
@@ -959,8 +960,10 @@ test("a call whose card nobody waits for here is not made again when the card is
   await until(() => kernel.home.sent.some(({ op }) => op === "shared_thread.list"));
   await opensShare(kernel.home);
   const [what, , who] = kernel.form.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement];
-  [what.value, who.value] = [fixtureId("ent", 1), fixtureId("usr", 1)];
+  [what.value, who.value] = [fixtureId("ent", 1), OTHER_PERSON];
   kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
+  await settle();
+  await opensShare(kernel.home);
   const calls = () => kernel.home.sent.filter(({ op }) => op === "share.create");
   await until(() => calls().length === 1);
   kernel.home.say({ t: "ret", id: calls()[0]?.id, refusal: signs });

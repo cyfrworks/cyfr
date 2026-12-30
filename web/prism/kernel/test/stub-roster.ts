@@ -96,6 +96,8 @@ export function reads(op: string, args: Json): Json | undefined {
       return { answers: { answers: [], more: false } };
     case "crew.list":
       return { crew: { members: [{ name: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
+    case "crew.inspect":
+      return { crew: { crew: { name: args.name, revision: 1, retired: false, offered: false, release: args.name === "rules" ? { text: "Be kind." } : { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, tools: [] }, ...(args.name === "Ada" ? { text: "You write." } : {}) } } };
     case "memory.list":
     case "memory.recall": {
       const memories = [{ memory: "m1", at: AT, kind: "aqua", text: args.about ? `About ${args.about}` : HOSTILE }];

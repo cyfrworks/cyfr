@@ -136,6 +136,12 @@ impl Pulls {
     /// Asks the service once for what there is past `after`. None is where
     /// it did not say, and may if it is asked again.
     async fn ask(&self, after: u64) -> Result<(), Option<Over>> {
+        let named = self.opus.process(&self.live).await;
+        let Ok(named) = named else {
+            return Err(self.live.over().cloned());
+        };
+        let locus = self.opus.loci.programs_now(self.live.athanor);
+        let locus = locus.map_err(|_| None)?;
         let undone = |undone| match undone {
             Undone::Lost => None,
             // One it has no room to hear now is asked again as well.
@@ -143,17 +149,11 @@ impl Pulls {
                 if refused.code == Code::StaleBoot
                     && let Some(asked) = self.live.asked()
                 {
-                    self.opus.restarted(&asked.owner.of.boot);
+                    self.opus.restarted(&locus, &asked.owner.of.boot);
                 }
                 over_by(refused.code)
             }
         };
-        let named = self.opus.process(&self.live).await;
-        let Ok(named) = named else {
-            return Err(self.live.over().cloned());
-        };
-        let locus = self.opus.loci.programs_now(self.live.athanor);
-        let locus = locus.map_err(|_| None)?;
         let backends = locus.backends().map_err(|_| None)?;
         let asked = self.live.asked().ok_or(None)?;
         let of = &asked.owner.of;

@@ -122,6 +122,7 @@ impl<'x> WriteTx<'x> {
     pub fn before_commit(&self, name: &'static str, f: impl for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError> + 'static);
                                                                     // the last step of the transaction, once under a name (§4.2)
     pub fn after_commit(&self, f: impl FnOnce() + Send + 'static);   // writer-thread post-commit hook (discarded on rollback/timeout/panic)
+    pub fn apart<T, E: From<StoreError>>(&self, work: impl FnOnce() -> Result<T, E>) -> Result<T, E>;   // a part that is undone alone where it fails
 }
 impl<'x> ReadTx<'x> {                            // the same doors, for reading
     pub fn athanor(&self, grant: &AthanorGrant<'x>) -> AthanorRead<'_, 'x>;
@@ -300,6 +301,8 @@ One dedicated OS thread owns the sole SQLite write connection and executes closu
 
 **The last step.** `WriteTx::before_commit` runs a closure once everything else of the transaction is done and before it commits. What it writes commits with the rest or not at all, and where it fails nothing does. It runs once under a name, however often it is asked for, and `WriteTx::has_changed` tells it whether any row was changed by then.
 
+**A part by itself.** `WriteTx::apart` does its closure within a savepoint. Where that fails, its rows, records, signals, hooks, claims on blobs and its place in the authority mark are undone, `has_changed` says nothing of it, and everything before it stays to be committed; one may be done inside another. That goes for a part that is refused for the storage quota too. It saves nothing of a transaction that SQLite has ended or whose time is up, and answers with that.
+
 **Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) at a single point (`Engine::fold`), which for a home kept in object storage waits until everything in the journal is acknowledged there (§4.10).
 
 **Readers.** A small pool of read-only connections serves `ReadTx` snapshots. Any read observing a lost lease returns `NotOwner`: a home that no longer owns its database file refuses to serve from it.
@@ -421,6 +424,7 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 
 - For an insert or update, obtain `blobs.allowance(payer).await` before the write transaction, then call `rows.run_charged(change, params, RowQuota::Within(&allowance))`. The writer checks any increase against the same ceiling as blobs, using the settings as this transaction sees them. It sums the payer's bytes once for the batch and adjusts that temporary total as rows and blobs change. A write over the quota rolls back the transaction with `storage_quota_reached`.
 - For a write that ends work or takes authority away, call `rows.run_charged(change, params, RowQuota::Ending)` on the Control lane. The bytes count even when the payer exceeds the allowance.
+- A second column, `row_bytes { table.stored_bytes yields yields_bytes }`, says how many of a row's bytes give way as their payer needs the room. They count in the displayed total, and take no room from what is charged for. The domain that declared them deletes as many as `StorageAllowance::past` says its payer stores over the ceiling.
 
 ### 4.6 The storage reserve
 

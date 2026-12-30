@@ -150,7 +150,7 @@ func joinHostname(name string) string {
 }
 
 func (e *Engine) doJoin(ctx context.Context, r JoinRequest) (Receipt, error) {
-	if err := e.requireLock(); err != nil {
+	if err := e.take(ctx, true); err != nil {
 		return Receipt{}, err
 	}
 	if _, err := e.readEnv(); err != nil {

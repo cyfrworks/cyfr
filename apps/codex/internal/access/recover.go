@@ -31,6 +31,9 @@ func (e *Engine) resume(ctx context.Context, owing bool) ([]Receipt, error) {
 	}
 	var out []Receipt
 	if j != nil && !(owing && j.Op == holdOp) {
+		if err := e.take(ctx, true); err != nil {
+			return nil, err
+		}
 		rc, done, err := e.recoverOp(ctx, j)
 		if done || rc.Code != "" {
 			out = append(out, rc)

@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -28,7 +29,7 @@ func fakeDockerMain(statePath string) int {
 		blockForever()
 	}
 	release := lockState(statePath)
-	f := &fakeDocker{}
+	f := &fakeDocker{mu: &sync.Mutex{}, st: &fakeState{Marks: map[string]string{}}}
 	if err := loadState(statePath, f); err != nil {
 		release()
 		fmt.Fprintln(os.Stderr, err)
@@ -80,7 +81,7 @@ func loadState(path string, f *fakeDocker) error {
 	if err != nil {
 		return err
 	}
-	return json.Unmarshal(data, &f.st)
+	return json.Unmarshal(data, f.st)
 }
 
 func saveState(path string, f *fakeDocker) {
@@ -132,8 +133,8 @@ func childEnv(extra ...string) []string {
 var childEngine *Engine
 
 // holderMain is a cyfr command in a process of its own, its docker the
-// fake model in ACCESS_HOLDER_STATE, else the real one: `DIR READY lock`
-// takes the lock and waits; `DIR READY docker ARGS…` then runs one docker
+// fake model in ACCESS_HOLDER_STATE, else the real one: `DIR READY lock`,
+// whose docker is a fake of its own, takes the lock and waits; `DIR READY docker ARGS…` then runs one docker
 // call through the system implementation; `DIR READY switch MODE ID`
 // recovers and switches to MODE, after its preview. It writes READY once
 // it holds the lock, and READY.done when its work has answered. With
@@ -150,6 +151,8 @@ func holderMain(args []string) int {
 	childEngine = e
 	if state := os.Getenv("ACCESS_HOLDER_STATE"); state != "" {
 		binaryDocker(e, state)
+	} else if mode == "lock" {
+		e.docker = newFakeDocker(dir, nil)
 	} else {
 		exe, _ := os.Executable()
 		e.docker.(*systemDocker).watchdog = []string{exe, "-access.watchdog"}
