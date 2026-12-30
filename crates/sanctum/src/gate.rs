@@ -38,6 +38,7 @@ use crate::rows::DecisionRow;
 use crate::source::{Event, Source, as_json};
 use crate::tables::Rows;
 use crate::taken::{self, Taking};
+use crate::tally::Unsaid;
 
 /// Who is calling. Every caller but an anonymous one is exactly one person's.
 /// Sanctum itself found the person or the standing, and only it makes those.
@@ -916,9 +917,9 @@ pub(crate) trait Judge:
         ended: Result<(), &'a Refusal>,
     ) -> BoxFuture<'a, ()>;
 
-    /// Counts `met`, which was let in, has no row and was dropped by whoever
-    /// was to answer it.
-    fn dropped(&self, core: &Core, met: &Met);
+    /// What counts `met`, which was let in and has no row, unless something
+    /// says what became of it before that goes.
+    fn unsaid(&self, core: &Arc<Core>, met: &Met) -> Option<Unsaid>;
 
     /// Writes how the call of `record` ended, which only takes authority
     /// away if it `reduces`. One that is never written is what `uncertain`
@@ -1356,8 +1357,9 @@ impl Gate {
         met.reach = Some(reach);
         // One that has a row says itself that it was let in, and of a read
         // that is not recorded nothing does.
+        let judge = &self.core.judge;
         let unwritten = call.admission.unwritten;
-        let unsaid = unwritten.then(|| Unsaid::of(&self.core, &met));
+        let unsaid = unwritten.then(|| judge.unsaid(&self.core, &met)).flatten();
         let unsaid = taking.as_ref().map(|it| &it.unsaid).or(unsaid.as_ref());
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));
@@ -1365,7 +1367,6 @@ impl Gate {
         if let Some(unsaid) = unsaid {
             unsaid.said();
         }
-        let judge = &self.core.judge;
         let taken = taking.as_ref().and_then(|taking| taking.written());
         let record = working.as_ref().map(|working| working.record).or(taken);
         match (record, &outcome) {
@@ -1493,40 +1494,6 @@ impl Gate {
                 after,
             })
             .await
-    }
-}
-
-/// A call that was let in and of which nothing says so yet. If nothing did by
-/// the time nobody works at it any more, it is counted: whoever calls and goes
-/// is written down too. A transaction that waits for the writer is still at
-/// work though its caller has gone, and has this with it where it may say so
-/// itself (`Taking`).
-pub(crate) struct Unsaid {
-    core: Arc<Core>,
-    met: Met,
-    is_said: AtomicBool,
-}
-
-impl Unsaid {
-    pub(crate) fn of(core: &Arc<Core>, met: &Met) -> Self {
-        Self {
-            core: core.clone(),
-            met: met.clone(),
-            is_said: AtomicBool::new(false),
-        }
-    }
-
-    /// It was answered, or has a row.
-    pub(crate) fn said(&self) {
-        self.is_said.store(true, Ordering::Relaxed);
-    }
-}
-
-impl Drop for Unsaid {
-    fn drop(&mut self) {
-        if !*self.is_said.get_mut() {
-            self.core.judge.dropped(&self.core, &self.met);
-        }
     }
 }
 

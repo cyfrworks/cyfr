@@ -9,11 +9,11 @@ use arca::{Table, TableScope};
 
 use super::*;
 
-/// Sanctum's domain as its first `many` migrations leave a home, with
-/// the tables `gone` that it has no more.
+/// Sanctum's domain as its first `many` migrations leave a home, with the
+/// tables that are `gone` since.
 fn before(many: usize, gone: &[&'static str]) -> DomainSpec {
     let now = sanctum::DOMAIN;
-    let gone = gone.iter().map(|name| Table {
+    let gone = gone.iter().map(|&name| Table {
         name,
         scope: TableScope::Security,
     });

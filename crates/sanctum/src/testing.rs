@@ -58,6 +58,7 @@ use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
 use crate::standings::{PAUSED, Turn};
 use crate::tables::Rows;
+use crate::tally::Unsaid;
 use crate::witness::{Next, Reductions, Witness};
 
 use crate::{Admitted, Core, Custody, Foundation, Outcome, Sanctum, Subscription, VaultEntry};
@@ -727,7 +728,9 @@ impl Judge for Allow {
     }
 
     /// Every call that is let in has its row here.
-    fn dropped(&self, _core: &Core, _met: &Met) {}
+    fn unsaid(&self, _core: &Arc<Core>, _met: &Met) -> Option<Unsaid> {
+        None
+    }
 
     fn finish<'a>(
         &'a self,
@@ -911,7 +914,9 @@ impl Judge for Refuse {
     }
 
     /// Every call that is let in has its row here.
-    fn dropped(&self, _core: &Core, _met: &Met) {}
+    fn unsaid(&self, _core: &Arc<Core>, _met: &Met) -> Option<Unsaid> {
+        None
+    }
 
     fn finish<'a>(
         &'a self,

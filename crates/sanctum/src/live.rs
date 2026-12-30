@@ -23,7 +23,7 @@ use crate::deck;
 use crate::devices::{self, Connection};
 use crate::gate::{
     Basis, Caller, ENDED, Ended, Footing, Found, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met,
-    NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session, Unsaid,
+    NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
 use crate::people;
 use crate::rates::Counted;
@@ -32,7 +32,7 @@ use crate::shared_threads::Seats;
 use crate::standings::{self, Acting};
 use crate::tables::{Rows, SanctumTables};
 use crate::taken::Taking;
-use crate::tally;
+use crate::tally::{self, Unsaid};
 
 pub(crate) struct Live;
 
@@ -536,7 +536,7 @@ impl Judge for Live {
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
-            let unsaid = Unsaid::of(core, met);
+            let unsaid = self.unsaid(core, met).ok_or(NOBODY)?;
             let taking = Taking::new(row, met.once, whose, footing.clone(), unsaid);
             Ok(Recorded::Takes(Arc::new(taking)))
         })
@@ -571,15 +571,13 @@ impl Judge for Live {
         })
     }
 
-    fn dropped(&self, core: &Core, met: &Met) {
-        if let (Ok(row), Some(by)) = (row(core, met), Counted::of(&met.caller)) {
-            let row = DecisionRow {
-                idem: None,
-                admitted: true,
-                ..row
-            };
-            core.tallies.counts(by, None, row);
-        }
+    fn unsaid(&self, core: &Arc<Core>, met: &Met) -> Option<Unsaid> {
+        let row = DecisionRow {
+            idem: None,
+            admitted: true,
+            ..row(core, met).ok()?
+        };
+        Some(Unsaid::of(core, Counted::of(&met.caller)?, None, row))
     }
 
     fn finish<'a>(

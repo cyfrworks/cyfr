@@ -743,6 +743,36 @@ async fn a_removal_whose_caller_goes_while_it_waits_is_said_once() {
     assert!(!rest[0].ended);
 }
 
+/// Whoever is refused and goes while that waits to be written down is counted
+/// where it cannot be.
+#[tokio::test]
+async fn a_refusal_whose_caller_goes_while_it_waits_is_counted() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let before = home.last().await;
+    home.writes_decisions(false);
+    let (release, busy) = home.has_the_writer().await;
+    let mut call = Box::pin(home.probe(&me, raw(json!(7))));
+    let comes_to_wait = async {
+        while home.waits_in("audit") == 0 {
+            assert!(ready(call.as_mut()).is_none());
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let waits = tokio::time::timeout(Duration::from_secs(60), comes_to_wait);
+    waits.await.expect("it comes to wait");
+    drop(call);
+    release.send(()).unwrap();
+    busy.await.unwrap();
+    let store = home.sanctum.store();
+    let after = store.write(Lane::Audit, |_| Ok::<_, Refusal>(()));
+    after.await.unwrap();
+    home.writes_decisions(true);
+    assert_eq!(tallied(&home.sanctum).await, 1);
+    let written = home.since(before).await;
+    assert_eq!(said(&written), [("test.probe", false, MALFORMED, 0)]);
+}
+
 /// A read that the catalog leaves unrecorded leaves a row where its owner
 /// refuses it, and none where it is answered: whoever tries what is not
 /// theirs is written down.
