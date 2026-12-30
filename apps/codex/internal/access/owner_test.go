@@ -725,7 +725,7 @@ func TestAnUnnamedFolderIsNotTheOneThatIsGone(t *testing.T) {
 	}
 	dir, docker := copied(t, h)
 	os.RemoveAll(h.dir)
-	if _, err := locks(t, dir, docker); err == nil || !strings.Contains(err.Error(), "which is there no more") || len(docker.st.Marks) != 0 {
+	if _, err := locks(t, dir, docker); err == nil || !strings.Contains(err.Error(), "which is gone or has given it up") || len(docker.st.Marks) != 0 {
 		t.Fatalf("it answered %v, and the marks are %v", err, docker.st.Marks)
 	}
 	if err := EditEnvFile(filepath.Join(dir, ".env"), map[string]string{ProjectVar: "home"}, nil); err != nil {
