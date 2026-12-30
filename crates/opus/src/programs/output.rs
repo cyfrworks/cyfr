@@ -28,6 +28,10 @@ use crate::locus::backends::message::Mode;
 use crate::locus::backends::{Code, MAX_BUFFER_BYTES, MAX_LINE_BYTES, MAX_RECV_WAIT_MS};
 use crate::places::{SESSION_WAITS, Use};
 
+/// The longest line of a process that is read. Masked, one may be longer than
+/// it was.
+pub(super) const LONGEST_LINE_BYTES: usize = 2 * MAX_LINE_BYTES;
+
 /// How long the service is asked again that says nothing, and how often.
 const RETRIES: u32 = 60;
 const RETRY_EVERY: Duration = Duration::from_secs(1);
@@ -264,8 +268,7 @@ impl Written {
     pub(super) async fn line(&mut self) -> Line {
         loop {
             let ends = self.begun[self.looked..].iter().position(|b| *b == b'\n');
-            // Masked, a line may be longer than it was.
-            if ends.map_or(self.begun.len(), |at| self.looked + at) > 2 * MAX_LINE_BYTES {
+            if ends.map_or(self.begun.len(), |at| self.looked + at) > LONGEST_LINE_BYTES {
                 return self.breaks(Over::TOO_LARGE);
             }
             if let Some(at) = ends {
