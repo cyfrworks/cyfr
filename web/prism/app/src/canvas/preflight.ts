@@ -115,7 +115,7 @@ export function preflightAsset(asset: Asset, budget: PreflightBudget, block: Blo
     if (texture_bytes > budget.asset_texture_bytes) unfit(`Its pictures take more memory than this screen gives one ${model ? "model" : "picture"}.`);
     if (!model) return { shrink, texture_bytes, geometry_bytes: 0, triangles: 0 };
     const over = (is: number, most: number, what: string) => is > most && unfit(`It has ${many(is)} ${what}, and this screen draws ${many(most)}.`);
-    over(model.triangles, budget.asset_triangles, "triangles");
+    over(model.triangles, budget.asset_triangles, "drawing units");
     over(model.vertices, budget.asset_vertices, "points");
     over(model.nodes, budget.gltf_nodes, "parts");
     over(model.plays, budget.movements, "movements");
@@ -238,7 +238,7 @@ export interface SceneFit {
 
 /**
  * Holds one scene to this screen's budget, from the document and its assets'
- * facts: its triangles, and what its shapes, its models and its materials'
+ * facts: its drawing units, and what its shapes, its models and its materials'
  * pictures take together. A node that does not fit is a placeholder; a scene
  * whose sum does not fit is one as a whole. `assetOf` answers an asset of
  * the canvas by its name, or why the canvas does not hold it here.
@@ -289,7 +289,7 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
       else fit.textures.set(id, { ...fitted.ok, texture_bytes: times(fitted.ok.texture_bytes, uploads), uploads });
     }
     if (copies > budget.scene_copies) unfit(`It makes ${many(copies)} copies, and this screen draws ${many(budget.scene_copies)}.`);
-    if (triangles > budget.scene_triangles) unfit(`It has ${many(triangles)} triangles, and this screen draws ${many(budget.scene_triangles)}.`);
+    if (triangles > budget.scene_triangles) unfit(`It has ${many(triangles)} drawing units, and this screen draws ${many(budget.scene_triangles)}.`);
     const taken = [...fit.blobs.values(), ...fit.textures.values()];
     if (plus(fit.declared_bytes, ...taken.map(({ geometry_bytes }) => geometry_bytes)) > budget.scene_geometry_bytes) unfit("Its shapes take more memory than this screen gives one scene.");
     if (plus(...taken.map(({ texture_bytes }) => texture_bytes)) > budget.scene_texture_bytes) unfit("Its pictures take more memory than this screen gives one scene.");

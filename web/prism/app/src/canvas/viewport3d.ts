@@ -657,7 +657,7 @@ export class Viewports {
       triangles: plus(fit.triangles, ...drawn.map((node) => Math.max(0, (fileOf(blobOf(node.node) as Blob)?.triangles ?? 0) - (fit.blobs.get(blobOf(node.node) as Blob)?.triangles ?? 0)))),
     }));
     if ("refused" in sum) return refuse(sum.refused);
-    if (sum.ok.triangles > budget.scene_triangles) return refuse(`It has ${sum.ok.triangles.toLocaleString("en")} triangles, and this screen draws ${budget.scene_triangles.toLocaleString("en")}.`);
+    if (sum.ok.triangles > budget.scene_triangles) return refuse(`It has ${sum.ok.triangles.toLocaleString("en")} drawing units, and this screen draws ${budget.scene_triangles.toLocaleString("en")}.`);
     if (sum.ok.geometry > budget.scene_geometry_bytes) return refuse("Its shapes take more memory than this screen gives one scene.");
     if (sum.ok.texture > budget.scene_texture_bytes) return refuse("Its pictures take more memory than this screen gives one scene.");
 

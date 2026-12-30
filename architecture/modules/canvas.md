@@ -285,7 +285,7 @@ These are the catalog's own members; `?` marks one that may be left out. Every o
 | `NodeView` | `node`, `inside?`, `order`, `name?`, `rect?`, `align_to?`, `locked?`, `hidden?`, `is`, `made`, `changed`, `by`, `face?`, `source?`, `stale?`, `geometry?`, `length?`, `acted?` | `made`, `changed`, and `by` are this node's. `rect` is absent in a scene. `face` is a control's (§4.8); `source` and `stale` are a recipe model's (§4.12); `geometry` is a `solid`'s or `voxels`' (§4.10); `length` is a measure's |
 | `Outlined` | `node`, `kind`, `inside?`, `name?`, `rect?`, `changed` | A node without what it holds |
 | `Asset` | `asset`, `blob`, `media`, `size`, `texture_bytes`, `width?`, `height?`, `model?` | Of fixed size: names are read with `Look.parts` |
-| `ModelFacts` | `triangles`, `vertices`, `geometry_bytes`, `max_texture_edge`, `nodes`, `parts`, `plays`, `joints`, `morphs`, `surfaces`, `low`, `high` | Counts, and the corners in micrometres. `max_texture_edge` is the longest edge of any picture inside, in pixels, or 0. `surfaces` says whether its face tags are whole (§4.13) |
+| `ModelFacts` | `triangles`, `vertices`, `geometry_bytes`, `max_texture_edge`, `nodes`, `parts`, `plays`, `joints`, `morphs`, `surfaces`, `low`, `high` | Counts, and the corners in micrometres. `triangles` holds drawing units (§4.4). `max_texture_edge` is the longest edge of any picture inside, in pixels, or 0. `surfaces` says whether its face tags are whole (§4.13) |
 | `Batch` | `revision`, `by`, `at`, `nodes`, `gone`, `assets` | `by` made the revision. Who wrote a node last is that node's `by` |
 | `Newer` | `node`, `what`, `revision`, `by` | `what` is a property, or `gone`, `there`, `kind`, `place`, `locked`. At most 64 are told, and `more` counts the rest |
 | `By` | `person`, `through` | `through` is `hand` or `aqua` |
@@ -454,12 +454,12 @@ Every bound is checked against the whole canvas as the batch would leave it. A b
 | Copies made by one `again`; by one scene | 10,000; 50,000 |
 | Assets of a canvas; their bytes together | 64; 200 MB |
 | One asset; one picture's edge | 20 MB; 4,096 pixels |
-| Triangles and vertices of one asset; triangles in one scene | 500,000 and 1,000,000; 1,500,000 |
+| Drawing units and vertices of one asset; drawing units in one scene | 500,000 and 1,000,000; 1,500,000 |
 | Texture memory once decoded, of one asset; of one scene | 192 MiB; 256 MiB |
 | Geometry memory, of one asset; of one scene | 96 MiB; 256 MiB (morph shapes counted per primitive; other attributes once per accessor) |
 | glTF nodes; joints of a skin; movements; morph targets of a mesh; part names total | 4,096; 256; 64; 128; 256 KiB |
 
-A scene's triangles count every copy, every standing block's visible faces, and every use of an asset. Its memory counts each blob once. The 3D figures are Prism's desk budgets, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
+A triangle uses one drawing unit. Each drawn index of a point or line primitive uses one unit, as does each vertex of an unindexed point or line primitive. The count includes each node that draws a mesh, each solid copy, each standing block's visible faces, and every use of an asset. Scene memory counts each blob once. The 3D figures are Prism's desk budgets, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
 
 ### 4.5 One batch
 
@@ -682,6 +682,7 @@ A model or picture enters a canvas one way, whoever made it: it is a file of the
 
 - **Container.** One `glTF` 2.0 container whose lengths agree with the file, one JSON chunk of at most 4 MiB and 64 levels, and at most one binary chunk. Any `uri` on a buffer or picture is refused, `data:` included.
 - **Accessors.** At most 16,384 of at most 3,000,000 elements each, sparse ones included, every one inside its view and the binary chunk. Every index names a vertex there is, every position and factor is finite, and what all of them take in memory is within §4.4.
+- **Starting shapes.** Bounds for an unskinned mesh are computed once for each set of starting weights. Every node places the eight corners of that box. For a skinned mesh the bounds come from the positions held by its joints and are shared by nodes with the same mesh, weights and skin. One file takes at most 8,000,000 position adjustments, one per point per active position target each time bounds are computed.
 - **Structure.** The node graph is a tree. At most 1,024 meshes, 2,048 primitives, 256 materials, 128 textures, 64 pictures, 32 skins, 4,096 animation channels, and 1,000,000 keyframes in all. A VRM has at most 256 springs, 1,024 spring joints, and 256 colliders.
 - **Pictures.** PNG, JPEG, and WebP sizes are read from their headers and counted as 4 bytes a pixel and a third more for smaller copies.
 - **KTX2.** A 2D picture (`pixelDepth` 0, `layerCount` 0, `faceCount` 1) of 1 to 13 levels, no more than its longer edge can have, with both edges a multiple of 4. `vkFormat` is undefined, `KTXorientation` is `rd` or absent, and `KTXswizzle` is `rgba` or absent. A level is `max(1, w >> level)` by `max(1, h >> level)` pixels and `⌈w ÷ 4⌉ × ⌈h ÷ 4⌉` blocks, and its bytes lie inside the file. The rest goes by the encoding, and any other is refused:

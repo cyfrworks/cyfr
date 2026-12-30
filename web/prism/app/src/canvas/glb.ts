@@ -34,6 +34,7 @@ const PACKED = ["KHR_draco_mesh_compression", "KHR_mesh_quantization", "EXT_mesh
 
 const JSON_BYTES = 4 * 1024 * 1024;
 const JSON_DEPTH = 64;
+const MAX_MORPH_WORK = 8_000_000;
 const MOST = { accessors: 16_384, elements: 3_000_000, meshes: 1024, primitives: 2048, materials: 256, textures: 128, pictures: 64, skins: 32, channels: 4096, keyframes: 1_000_000, springs: 256, spring_joints: 1024, colliders: 256 };
 
 type Held = Record<string, unknown>;
@@ -488,6 +489,7 @@ function bounded(glb: Glb, index: number): void {
   if (accessor.bufferView !== undefined && elements > 0) {
     const data = viewed(glb, accessor.bufferView);
     const stride = count(list(glb.json.bufferViews)[accessor.bufferView]?.byteStride ?? 0) || each;
+    if (stride < each) unfit(BAD);
     if (plus(count(accessor.byteOffset ?? 0), times(elements - 1, stride), each) > data.length) unfit("Its data reaches past its end.");
   }
   if (accessor.sparse) {
@@ -499,40 +501,52 @@ function bounded(glb: Glb, index: number): void {
   }
 }
 
+/** The places a sparse list replaces. Its span has already been checked. */
+function sparseIndex(glb: Glb, indices: NonNullable<GltfAccessor["sparse"]>["indices"]): (nth: number) => number {
+  const data = viewed(glb, indices.bufferView);
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  const from = indices.byteOffset ?? 0;
+  if (indices.componentType === 5121) return (nth) => view.getUint8(from + nth);
+  if (indices.componentType === 5123) return (nth) => view.getUint16(from + 2 * nth, true);
+  return (nth) => view.getUint32(from + 4 * nth, true);
+}
+
 /** An accessor's elements, packed one after the other. Only what `inspectGlb` has bounded is read. */
 export function elements(glb: Glb, index: number): { array: Elements; size: number; normalized: boolean } {
   const { accessor, width, size } = layout(glb, index);
   const Made = ARRAYS[accessor.componentType] as new (length: number) => Elements;
   const array = new Made(accessor.count * size);
-  const read = (data: Uint8Array, from: number, stride: number, into: Elements, at: (nth: number) => number, some: number, component = accessor.componentType, each = size) => {
+  const component = accessor.componentType;
+  const read = (data: Uint8Array, from: number, stride: number, at: (nth: number) => number, some: number) => {
     const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-    const one = COMPONENT[component] as number;
     for (let nth = 0; nth < some; nth++) {
-      for (let part = 0; part < each; part++) {
-        const where = from + nth * stride + part * one;
-        into[at(nth) * each + part] = component === 5126 ? view.getFloat32(where, true) : component === 5125 ? view.getUint32(where, true) : component === 5123 ? view.getUint16(where, true) : component === 5122 ? view.getInt16(where, true) : component === 5121 ? view.getUint8(where) : view.getInt8(where);
+      const target = at(nth) * size;
+      for (let part = 0; part < size; part++) {
+        const where = from + nth * stride + part * width;
+        array[target + part] = component === 5126 ? view.getFloat32(where, true) : component === 5125 ? view.getUint32(where, true) : component === 5123 ? view.getUint16(where, true) : component === 5122 ? view.getInt16(where, true) : component === 5121 ? view.getUint8(where) : view.getInt8(where);
       }
     }
   };
   if (accessor.bufferView !== undefined) {
     const stride = glb.json.bufferViews?.[accessor.bufferView]?.byteStride || width * size;
-    read(viewed(glb, accessor.bufferView), accessor.byteOffset ?? 0, stride, array, (nth) => nth, accessor.count);
+    read(viewed(glb, accessor.bufferView), accessor.byteOffset ?? 0, stride, (nth) => nth, accessor.count);
   }
   if (accessor.sparse) {
     const { count: some, indices, values } = accessor.sparse;
-    const which = new Uint32Array(some);
-    read(viewed(glb, indices.bufferView), indices.byteOffset ?? 0, COMPONENT[indices.componentType] as number, which, (nth) => nth, some, indices.componentType, 1);
-    if (which.some((nth) => nth >= accessor.count)) unfit("It names a vertex it does not hold.");
-    read(viewed(glb, values.bufferView), values.byteOffset ?? 0, width * size, array, (nth) => which[nth] as number, some);
+    read(viewed(glb, values.bufferView), values.byteOffset ?? 0, width * size, sparseIndex(glb, indices), some);
   }
   return { array, size, normalized: accessor.normalized === true };
 }
 
 /** How many triangles a primitive draws. */
 export function trianglesOf(glb: Glb, primitive: GltfPrimitive): number {
-  const drawn = count(list(glb.json.accessors)[primitive.indices ?? primitive.attributes?.POSITION ?? -1]?.count ?? 0);
+  const drawn = drawnPoints(glb, primitive);
   const mode = primitive.mode ?? 4;
   return mode === 4 ? Math.floor(drawn / 3) : mode === 5 || mode === 6 ? Math.max(0, drawn - 2) : 0;
+}
+
+function drawnPoints(glb: Glb, primitive: GltfPrimitive): number {
+  return count(list(glb.json.accessors)[primitive.indices ?? primitive.attributes.POSITION ?? -1]?.count ?? 0);
 }
 
 /** Every texture a material names, and whether it is a colour's. */
@@ -728,44 +742,70 @@ function tree(nodes: readonly GltfNode[]): { placed: Placing[]; below: number[] 
   return { placed, below };
 }
 
-/**
- * The corners of all that is drawn before anything moves: every point of
- * every part, morphed as far as the file says it begins, and then placed by
- * its node or held by its joints.
- */
+/** The boxes of all that is drawn at rest, placed by each node or held by its joints. */
 function corners(glb: Glb, placed: readonly Placing[]): Corners {
   const { json } = glb;
   const [meshes, skins] = [list(json.meshes), list(json.skins)];
   const found = new Corners();
-  const triple = (array: ArrayLike<number>, nth: number): Triple => [array[nth * 3] as number, array[nth * 3 + 1] as number, array[nth * 3 + 2] as number];
+  const boxes = new Map<string, Corners>();
+  const jointPlaces = new Map<number, readonly Placing[]>();
+  const jointsOf = (index: number) => {
+    let joints = jointPlaces.get(index);
+    if (!joints) {
+      const skin = skins[index] as NonNullable<Gltf["skins"]>[number];
+      const inverses = skin.inverseBindMatrices === undefined ? undefined : elements(glb, skin.inverseBindMatrices).array;
+      joints = skin.joints.map((joint, nth) => after(placed[joint] as Placing, inverses ? ofMatrix(inverses, nth * 16) : NOWHERE));
+      jointPlaces.set(index, joints);
+    }
+    return joints;
+  };
+  let morphWork = 0;
+  const charge = (points: number, shapes: number) => {
+    morphWork = plus(morphWork, times(points, shapes));
+    if (morphWork > MAX_MORPH_WORK) unfit(`Its starting shapes take more than ${MAX_MORPH_WORK.toLocaleString("en")} point adjustments.`);
+  };
   for (const [index, node] of list(json.nodes).entries()) {
-    const mesh = node.mesh === undefined ? undefined : meshes[node.mesh];
-    if (!mesh) continue;
+    if (node.mesh === undefined) continue;
+    const mesh = meshes[node.mesh] as NonNullable<Gltf["meshes"]>[number];
     const weights = node.weights ?? mesh.weights ?? [];
-    const skin = node.skin === undefined ? undefined : skins[node.skin];
-    // What each joint does to a point of a mesh that hangs on it: the node that draws the mesh has no say in where its points are.
-    const inverses = skin?.inverseBindMatrices === undefined ? undefined : elements(glb, skin.inverseBindMatrices).array;
-    const joints = skin?.joints.map((joint, nth) => after(placed[joint] as Placing, inverses && (nth + 1) * 16 <= inverses.length ? ofMatrix(inverses, nth * 16) : NOWHERE));
-    for (const primitive of mesh.primitives) {
-      const points = elements(glb, primitive.attributes.POSITION as number).array;
-      // Each point is moved by as much of every shape as the weights say.
-      const shapes = list(primitive.targets).flatMap((target, nth) => (target.POSITION !== undefined && nth < weights.length && weights[nth] !== 0 ? [[elements(glb, target.POSITION).array, weights[nth] as number] as const] : []));
-      const [by, much] = joints ? [elements(glb, primitive.attributes.JOINTS_0 as number).array, elements(glb, primitive.attributes.WEIGHTS_0 as number)] : [];
-      const share = much?.normalized ? 2 ** (8 * much.array.BYTES_PER_ELEMENT) - 1 : 1;
-      for (let nth = 0; nth * 3 < points.length; nth++) {
-        let at = triple(points, nth);
-        for (const [shape, weight] of shapes) at = moved(at, scaled(triple(shape, nth), weight));
-        if (!joints || !by || !much) {
-          found.take(place(placed[index] as Placing, at));
-          continue;
-        }
-        let held: Triple = [0, 0, 0];
-        for (let which = 0; which < 4; which++) {
-          const joint = joints[by[nth * 4 + which] as number] ?? unfit("One of its meshes hangs on a joint its skeleton does not have.");
-          held = moved(held, scaled(place(joint, at), (much.array[nth * 4 + which] as number) / share));
-        }
-        found.take(held);
+    const last = weights.findLastIndex((weight) => weight !== 0);
+    const key = `${node.mesh}:${node.skin ?? ""}:${weights.slice(0, last + 1).join(",")}`;
+    let box = boxes.get(key);
+    if (!box) {
+      const joints = node.skin === undefined ? undefined : jointsOf(node.skin);
+      box = meshCorners(glb, mesh.primitives, weights, joints, charge);
+      boxes.set(key, box);
+    }
+    found.takeBox(box, node.skin === undefined ? (placed[index] as Placing) : NOWHERE);
+  }
+  return found;
+}
+
+function meshCorners(glb: Glb, primitives: readonly GltfPrimitive[], weights: readonly number[], joints: readonly Placing[] | undefined, charge: (points: number, shapes: number) => void): Corners {
+  const found = new Corners();
+  const triple = (array: ArrayLike<number>, nth: number): Triple => [array[nth * 3] as number, array[nth * 3 + 1] as number, array[nth * 3 + 2] as number];
+  for (const primitive of primitives) {
+    const position = primitive.attributes.POSITION as number;
+    const count = (glb.json.accessors?.[position] as GltfAccessor).count;
+    const active = list(primitive.targets).flatMap((target, nth) => (target.POSITION !== undefined && nth < weights.length && weights[nth] !== 0 ? [[target.POSITION, weights[nth] as number] as const] : []));
+    charge(count, active.length);
+    const points = elements(glb, position).array;
+    const shapes = active.map(([index, weight]) => [elements(glb, index).array, weight] as const);
+    const [by, much] = joints ? [elements(glb, primitive.attributes.JOINTS_0 as number).array, elements(glb, primitive.attributes.WEIGHTS_0 as number)] : [];
+    const share = much?.normalized ? 2 ** (8 * much.array.BYTES_PER_ELEMENT) - 1 : 1;
+    for (let nth = 0; nth < count; nth++) {
+      let at = triple(points, nth);
+      for (const [shape, weight] of shapes) at = moved(at, scaled(triple(shape, nth), weight));
+      if (!joints || !by || !much) {
+        found.take(at);
+        continue;
       }
+      let held: Triple = [0, 0, 0];
+      for (let which = 0; which < 4; which++) {
+        const joint = joints[by[nth * 4 + which] as number] ?? unfit("One of its meshes hangs on a joint its skeleton does not have.");
+        held = moved(held, scaled(place(joint, at), (much.array[nth * 4 + which] as number) / share));
+      }
+      found.take(held);
     }
   }
   return found;
@@ -817,32 +857,43 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
 
     for (const index of accessors.keys()) bounded(glb, index);
 
-    const points = (mesh: number | undefined) => plus(...list(meshes[mesh ?? -1]?.primitives).map((primitive) => (accessors[primitive.attributes.POSITION as number] as GltfAccessor).count));
+    const points = meshes.map((mesh) => plus(...mesh.primitives.map((primitive) => (accessors[primitive.attributes.POSITION as number] as GltfAccessor).count)));
+    const drawCost = meshes.map((mesh) => plus(...mesh.primitives.map((primitive) => (primitive.mode ?? 4) < 4 ? drawnPoints(glb, primitive) : trianglesOf(glb, primitive))));
     const drawn = nodes.flatMap((node) => (node.mesh === undefined ? [] : [node.mesh]));
     // What a screen holds, or what it draws where that is more: a mesh is held once whether or not a part draws it, and drawn by each that does.
-    const vertices = Math.max(plus(...drawn.map(points)), plus(...[...meshes.keys()].map(points)));
-    const triangles = plus(...drawn.flatMap((mesh) => list(meshes[mesh]?.primitives).map((primitive) => trianglesOf(glb, primitive))));
+    const vertices = Math.max(plus(...drawn.map((mesh) => points[mesh] as number)), plus(...points));
+    const triangles = plus(...drawn.map((mesh) => drawCost[mesh] as number));
     const [geometry_bytes, upload_bytes] = [geometryBytes(glb), uploadBytes(glb)];
-    over(triangles, budget.asset_triangles, "triangles");
+    over(triangles, budget.asset_triangles, "drawing units");
     over(vertices, budget.asset_vertices, "points");
     if (Math.max(geometry_bytes, upload_bytes) > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
 
-    // Only now is any of it read: every index names a point there is, every point is somewhere, and every bone a skin names is one of its skeleton's.
-    const whole = new Set<number>();
-    for (const primitive of primitives) {
-      const position = primitive.attributes.POSITION as number;
-      if (!whole.has(position)) {
-        whole.add(position);
-        if (!elements(glb, position).array.every(Number.isFinite)) unfit("One of its points is nowhere.");
+    // Only after the memory check are the lists read. Each index list's maximum is shared by every primitive that uses it.
+    const positions = new Set(primitives.map((primitive) => primitive.attributes.POSITION));
+    for (const [index, accessor] of accessors.entries()) {
+      if (accessor.sparse) {
+        const at = sparseIndex(glb, accessor.sparse.indices);
+        let last = -1;
+        for (let nth = 0; nth < accessor.sparse.count; nth++) {
+          const index = at(nth);
+          if (index >= accessor.count) unfit("It names a vertex it does not hold.");
+          if (index <= last) unfit("Its sparse indices are out of order.");
+          last = index;
+        }
       }
-      if (primitive.indices === undefined) continue;
-      const points = (accessors[position] as GltfAccessor).count;
-      if (elements(glb, primitive.indices).array.some((index) => index >= points)) unfit("It names a point it does not hold.");
+      if (accessor.componentType === FLOAT && !elements(glb, index).array.every(Number.isFinite)) unfit(positions.has(index) ? "One of its points is nowhere." : "It holds a number that is not finite.");
     }
-    for (const node of nodes) {
-      const joints = node.skin === undefined ? undefined : skins[node.skin]?.joints.length;
-      if (joints === undefined || node.mesh === undefined) continue;
-      for (const primitive of list(meshes[node.mesh]?.primitives)) if (primitive.attributes.JOINTS_0 !== undefined && elements(glb, primitive.attributes.JOINTS_0).array.some((joint) => joint >= joints)) unfit("One of its meshes hangs on a joint its skeleton does not have.");
+    const greatest = new Map<number, number>();
+    for (const primitive of primitives) {
+      if (primitive.indices === undefined) continue;
+      let last = greatest.get(primitive.indices);
+      if (last === undefined) {
+        last = elements(glb, primitive.indices).array.reduce((max, index) => Math.max(max, index), -1);
+        greatest.set(primitive.indices, last);
+      }
+      const points = (accessors[primitive.attributes.POSITION as number] as GltfAccessor).count;
+      const width = COMPONENT[(accessors[primitive.indices] as GltfAccessor).componentType] as number;
+      if (last >= Math.min(points, 2 ** (8 * width) - 1)) unfit("It names a point it does not hold.");
     }
 
     const { low, high } = corners(glb, placed).micrometres();

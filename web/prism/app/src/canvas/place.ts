@@ -61,6 +61,13 @@ export class Corners {
     this.#high = [Math.max(d, x), Math.max(e, y), Math.max(f, z)];
   }
 
+  /** Includes another box after placing each of its eight corners. */
+  takeBox(box: Corners, by: Placing): void {
+    const [low, high] = [box.#low, box.#high];
+    if (low[0] > high[0]) return;
+    for (const x of [low[0], high[0]]) for (const y of [low[1], high[1]]) for (const z of [low[2], high[2]]) this.take(place(by, [x, y, z]));
+  }
+
   /** Both, in micrometres, each to the nearest whole one. Where nothing was taken, both are the middle. */
   micrometres(): { low: Vector; high: Vector } {
     if (this.#low[0] > this.#high[0]) return { low: { x: 0, y: 0, z: 0 }, high: { x: 0, y: 0, z: 0 } };

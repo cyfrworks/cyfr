@@ -1074,6 +1074,8 @@ $defs:
     additionalProperties: false
     required: [triangles, vertices, geometry_bytes, max_texture_edge, nodes, parts, plays, joints, morphs, surfaces, low, high]
     properties:
+      # Drawing units total across nodes: one per triangle, or per drawn index
+      # (vertex when unindexed) of a point or line primitive.
       triangles: { $ref: "#/$defs/Count" }
       vertices: { $ref: "#/$defs/Count" }
       # Each accessor of the file once, `count` times the size of its element,

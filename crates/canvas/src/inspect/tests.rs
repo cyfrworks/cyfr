@@ -303,6 +303,34 @@ fn a_shape_begins_as_far_as_the_file_says() {
 }
 
 #[test]
+fn a_mesh_places_its_morphed_box_at_each_instance() {
+    let mut file = Glb::plate();
+    let positions = file.floats("VEC3", &[0., 0., 0., 1., 0., 0., 0., 1., 0.]);
+    let shape = file.floats("VEC3", &[0., 0., 1.].repeat(3));
+    file.json["meshes"][0] = json!({
+        "primitives": [{ "attributes": { "POSITION": positions }, "targets": [{ "POSITION": shape }] }],
+        "weights": [0.5],
+    });
+    let (sine, cosine) = std::f64::consts::FRAC_PI_8.sin_cos();
+    file.json["nodes"][0]["rotation"] = json!([0, 0, -sine, cosine]);
+    file.add(
+        "nodes",
+        json!({ "mesh": 0, "weights": [0.5], "translation": [-3, 0, 0] }),
+    );
+    file.add(
+        "nodes",
+        json!({ "mesh": 0, "weights": [-1], "translation": [0, 4, 0] }),
+    );
+    assert_eq!(
+        axes(&facts(&file)),
+        [
+            [-3_000_000, -707_107, -1_000_000],
+            [1_414_214, 5_000_000, 500_000]
+        ]
+    );
+}
+
+#[test]
 fn a_name_is_told_where_it_is_one() {
     let named = |name: Value| {
         let file = with(&moving(), "/nodes/0/name", name.clone());
@@ -351,11 +379,19 @@ fn what_is_drawn_twice_counts_twice_and_is_held_once() {
     let undrawn = facts(&with(&Glb::plate(), "/nodes/0", json!({})));
     assert_eq!((undrawn.triangles, undrawn.vertices), (0, 4));
     // By the way its six points are joined.
-    let ways = [0, 0, 0, 0, 2, 4, 4];
+    let ways = [6, 6, 6, 6, 2, 4, 4];
     for (mode, triangles) in ways.into_iter().enumerate() {
         let file = with(&Glb::plate(), "/meshes/0/primitives/0/mode", json!(mode));
         assert_eq!(facts(&file).triangles, triangles, "{mode}");
     }
+    let mut points = Glb::plate();
+    points.json["meshes"][0]["primitives"][0]
+        .as_object_mut()
+        .unwrap()
+        .remove("indices");
+    points.json["meshes"][0]["primitives"][0]["mode"] = json!(0);
+    points.add("nodes", json!({ "mesh": 0 }));
+    assert_eq!(facts(&points).triangles, 8);
     let mut few = Glb::plate();
     let one = few.shorts("SCALAR", &[0]);
     let few = with(&few, "/meshes/0/primitives/0/indices", json!(one));

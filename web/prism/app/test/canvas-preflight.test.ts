@@ -87,6 +87,22 @@ test("every list lies inside its view and the file, every index names a point th
   assert.match(refusedBy(square((file) => (file.json.accessors[0].sparse = { count: 9, indices: { bufferView: 1, componentType: 5123 }, values: { bufferView: 0 } }))), /glTF has none of|reaches past/);
 });
 
+test("even unused accessors have finite floats and keep their sparse indices in order", () => {
+  const unused = (value: number) => square((file) => { file.list(new Float32Array([value]), "SCALAR"); });
+  assert.equal(refusedBy(unused(1.5)), "");
+  assert.match(refusedBy(unused(Infinity)), /number that is not finite/);
+  const sparse = (indices: number[]) => square((file) => {
+    const indexView = file.bytes(Uint8Array.from(indices));
+    const valueView = file.bytes(Uint8Array.of(2, 3));
+    file.json.accessors.push({
+      componentType: 5121, count: 4, type: "SCALAR",
+      sparse: { count: 2, indices: { bufferView: indexView, componentType: 5121 }, values: { bufferView: valueView } },
+    });
+  });
+  assert.equal(refusedBy(sparse([0, 2])), "");
+  assert.match(refusedBy(sparse([2, 0])), /sparse indices are out of order/);
+});
+
 test("the parts of a file are a tree, and its counts are the home's own", () => {
   assert.match(refusedBy(square((file) => (file.json.nodes[0].children = [0]))), /not a tree/);
   assert.match(refusedBy(square((file) => file.json.nodes.push({ children: [0] }, { children: [0] }))), /not a tree/);
@@ -119,13 +135,58 @@ test("a model over this screen's budget is refused from its header, before anyth
   // A file of 38 KiB: 920 triangles, each with points of its own.
   assert.equal(Math.round(bytes.length / 1024), 38);
   assert.deepEqual([inspected(bytes).triangles, inspected(bytes).geometry_bytes], [920, 2760 * 12 + 2760 * 2]);
-  assert.match(refusedBy(bytes, { ...DESK, asset_triangles: 919 }), /920 triangles, and 919 is the most/);
+  assert.match(refusedBy(bytes, { ...DESK, asset_triangles: 919 }), /920 drawing units, and 919 is the most/);
   assert.match(refusedBy(bytes, { ...DESK, asset_vertices: 2759 }), /2,760 points/);
   assert.match(refusedBy(bytes, { ...DESK, asset_geometry_bytes: 38_639 }), /more memory than this screen gives one model/);
   assert.match(refusedBy(bytes, { ...DESK, asset_bytes: bytes.length - 1 }), /larger than a canvas takes/);
   // The same mesh drawn by two parts counts twice.
   big.json.nodes.push({ mesh: 0 });
   assert.equal(inspected(big.done()).triangles, 1840);
+});
+
+test("points and lines spend the draw budget on every use of their indices or vertices", () => {
+  for (const mode of [0, 1, 2, 3]) {
+    for (const indexed of [true, false]) {
+      const bytes = square((file) => {
+        const primitive = file.json.meshes[0].primitives[0];
+        primitive.mode = mode;
+        if (!indexed) delete primitive.indices;
+        file.json.nodes.push({ mesh: 0 });
+      });
+      const cost = 2 * (indexed ? 6 : 4);
+      assert.equal(inspected(bytes, { ...DESK, asset_triangles: cost }).triangles, cost);
+      assert.match(refusedBy(bytes, { ...DESK, asset_triangles: cost - 1 }), /drawing units/);
+    }
+  }
+});
+
+test("a shared index list is read once and must fit each primitive's positions", (t) => {
+  const shared = (points: number) => square((file) => {
+    const position = file.list(new Float32Array(points * 3), "VEC3");
+    const primitives = file.json.meshes[0].primitives;
+    primitives.push({ attributes: { POSITION: position }, indices: primitives[0].indices });
+  });
+  const getUint16 = DataView.prototype.getUint16;
+  const reads = t.mock.method(DataView.prototype, "getUint16", function (this: DataView, at: number, littleEndian?: boolean) {
+    return getUint16.call(this, at, littleEndian);
+  });
+  assert.equal(inspected(shared(4)).triangles, 4);
+  assert.equal(reads.mock.callCount(), SQUARE.indices.length);
+  assert.match(refusedBy(shared(3)), /names a point it does not hold/);
+});
+
+test("a mesh places its morphed box at each instance", () => {
+  const file = new GlbFile();
+  file.mesh([0, 0, 0, 1, 0, 0, 0, 1, 0], [0, 1, 2]);
+  const shape = file.list(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1]), "VEC3");
+  const mesh = file.json.meshes[0];
+  mesh.primitives[0].targets = [{ POSITION: shape }];
+  mesh.weights = [0.5];
+  file.json.nodes[0].rotation = [0, 0, -Math.sin(Math.PI / 8), Math.cos(Math.PI / 8)];
+  file.json.nodes.push({ mesh: 0, weights: [0.5], translation: [-3, 0, 0] });
+  file.json.nodes.push({ mesh: 0, weights: [-1], translation: [0, 4, 0] });
+  const { low, high } = inspected(file.done());
+  assert.deepEqual([low, high], [{ x: -3_000_000, y: -707_107, z: -1_000_000 }, { x: 1_414_214, y: 5_000_000, z: 500_000 }]);
 });
 
 test("a picture inside a file is sized from its own first bytes, charged, and scaled down by a hand", () => {
@@ -233,13 +294,13 @@ test("an asset's facts decide whether it fits, before a byte of it is asked for"
   };
   assert.deepEqual(fits(model({ texture_bytes: 4096 })), { ok: { shrink: 1, texture_bytes: 4096, geometry_bytes: 1024, triangles: 12 } });
   assert.match(refused(model({ size: 20_000_001 })), /20,000,001 bytes, and 20,000,000 is the most/);
-  assert.match(refused(model({}, { triangles: 500_001 })), /500,001 triangles, and this screen draws 500,000/);
+  assert.match(refused(model({}, { triangles: 500_001 })), /500,001 drawing units, and this screen draws 500,000/);
   assert.match(refused(model({}, { vertices: 1_000_001 })), /points/);
   assert.match(refused(model({}, { geometry_bytes: 96 * 1024 * 1024 + 1 })), /shape takes more memory/);
   assert.match(refused(model({}, { nodes: 4097 })), /parts/);
   assert.match(refused(model({}, { morphs: 129 })), /shapes of one mesh/);
   // A hand draws less, of the very same facts.
-  for (const [of, says] of [[{ triangles: 200_001 }, /triangles/], [{ vertices: 400_001 }, /points/], [{ plays: 33 }, /movements/], [{ joints: 129 }, /joints/], [{ geometry_bytes: 32 * 1024 * 1024 + 1 }, /shape takes more memory/]] as const) {
+  for (const [of, says] of [[{ triangles: 200_001 }, /drawing units/], [{ vertices: 400_001 }, /points/], [{ plays: 33 }, /movements/], [{ joints: 129 }, /joints/], [{ geometry_bytes: 32 * 1024 * 1024 + 1 }, /shape takes more memory/]] as const) {
     assert.deepEqual([refused(model({}, of)), says.test(refused(model({}, of), HAND))], ["", true]);
   }
 });
@@ -324,11 +385,11 @@ test("a scene is held to its sum, and what does not fit of it is a placeholder t
   const assetOf = (id: string | undefined) => (id === "bracket_r4" ? asset : undefined);
   const desk = preflightScene(nodes, assetOf, DESK, 16);
   assert.deepEqual([desk.refused, [...desk.placeholders], desk.triangles, [...desk.blobs.keys()]], [undefined, [["gone", "Its model is not on this canvas."], ["grid", "It is copied 20,000 times, and this screen draws 10,000."]], 600_012, [BLOB]]);
-  // Two uses of an asset count twice against a scene's triangles: a hand has no room for both.
+  // Two uses of an asset count twice against a scene's drawing budget.
   const hand = preflightScene(nodes, assetOf, HAND, 16);
   assert.deepEqual([...hand.placeholders.keys()], ["a", "b", "gone", "grid"]);
   const sum = preflightScene([of("a", { model: { asset: "bracket_r4" } }), of("b", { model: { asset: "bracket_r4" } })], () => model({}, { triangles: 150_000 }), { ...HAND, scene_triangles: 299_999 }, 16);
-  assert.match(sum.refused ?? "", /300,000 triangles, and this screen draws 299,999/);
+  assert.match(sum.refused ?? "", /300,000 drawing units, and this screen draws 299,999/);
   assert.match(preflightScene(Array.from({ length: 9 }, (_, nth) => of(`l${nth}`, { light: { form: "point" } })), () => undefined, DESK, 16).refused ?? "", /more than 8 lights/);
   assert.match(preflightScene(Array.from({ length: 1001 }, (_, nth) => of(`n${nth}`, { camera: {} })), () => undefined, DESK, 16).refused ?? "", /1,001 things, and 1,000 is the most/);
   assert.match(preflightScene([of("m", { model: { recipe: { made_with: "sculta", source: "box(1)" } } })], () => undefined, DESK, 16).placeholders.get("m") ?? "", /not been made yet/);
