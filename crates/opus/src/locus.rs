@@ -16,7 +16,6 @@ pub(crate) mod backends;
     expect(dead_code, reason = "a test's driver speaks the other side of it")
 )]
 pub(crate) mod brain;
-pub(crate) mod browser;
 pub(crate) mod builds;
 pub(crate) mod calls;
 pub(crate) mod host;

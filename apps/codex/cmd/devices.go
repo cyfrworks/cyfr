@@ -84,36 +84,32 @@ func deviceEdits(values, want map[string]string) map[string]string {
 // name, which an earlier CYFR in this folder left and a person's data
 // outlives (cyfr uninstall keeps them), or cannot say whether it does:
 // their kept folders are a person's, and only the update that first gives
-// the devices removes them, saying so first. project is the compose
-// project's name where the caller chose it, the working directory's
-// otherwise.
-func newDevices(ctx context.Context, project string) map[string]string {
+// the devices removes them, saying so first.
+func newDevices(ctx context.Context) map[string]string {
 	want := machineDevices()
 	if !passes(want) {
 		return want
 	}
-	if held, err := projectVolumes(ctx, project); err != nil || held {
+	if held, err := projectVolumes(ctx); err != nil || held {
 		return noDevices()
 	}
 	return want
 }
 
-// projectVolumes is whether Docker holds volumes of the compose project, as
-// compose labels them, asked through the engine's runner. A Docker not
-// installed, as the first run may not have installed it yet, holds none.
-func projectVolumes(ctx context.Context, project string) (bool, error) {
+// projectVolumes is whether Docker holds volumes of the working directory's
+// compose project, as compose labels them, asked through the engine's runner.
+// A Docker not installed, as the first run may not have installed it yet,
+// holds none.
+func projectVolumes(ctx context.Context) (bool, error) {
 	dir, err := filepath.Abs(".")
 	if err != nil {
 		return false, err
 	}
-	if project == "" {
-		project = access.ProjectName(dir)
-	}
-	e, err := openEngineAs(dir, project)
+	e, err := openEngine(".")
 	if err != nil {
 		return false, err
 	}
-	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project}, Deadline: composeRunTimeout})
+	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + access.ProjectName(dir)}, Deadline: composeRunTimeout})
 	switch {
 	case errors.Is(err, exec.ErrNotFound):
 		return false, nil
@@ -173,13 +169,12 @@ func strayDevices(values, have map[string]string) []string {
 // the devices away removes nothing, so an update says it and asks nothing,
 // and does it before its question and before any refusal, which would
 // otherwise leave every start of the stack refused (refuseDevices). Only at
-// a terminal or with --yes, as an update makes a change, and never for the
-// CYFR app's offer or its confirmed change, which hold to what it showed.
+// a terminal or with --yes, as an update makes a change.
 // have are this machine's devices as the update read them (machineDevices).
 // It answers whether it emptied any.
 // A failed write refuses ending on closing (unchanged).
 func emptyStrayDevices(out io.Writer, o updateOptions, have map[string]string, closing string) (bool, error) {
-	if o.offer || o.confirmed != "" || !(o.yes || personAtTerminal()) || !access.HasComposeFile(".") {
+	if !(o.yes || personAtTerminal()) || !access.HasComposeFile(".") {
 		return false, nil
 	}
 	values, err := access.ReadEnvValues(".env")

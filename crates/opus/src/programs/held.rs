@@ -158,7 +158,7 @@ impl Live {
     /// Whether its one process is used by whoever comes, and not by one who
     /// opened it for themselves.
     pub(super) fn is_shared(&self) -> bool {
-        matches!(self.way, Way::Mcp | Way::Browser)
+        self.way == Way::Mcp
     }
 
     /// It is over, as `over` says. The first end that is found stands.
