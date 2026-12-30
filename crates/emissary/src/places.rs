@@ -115,7 +115,9 @@ impl Shares {
 /// What somebody whom the home knows holds at once: their session's, their
 /// chat's or their device's sockets, and the calls it waits for over HTTP.
 /// Each has its own bound, and together they are at most half of what a
-/// listener takes of one peer, so that one of them leaves room for others.
+/// listener takes of one peer, so that one of them leaves room for others. The
+/// last place of that half is no socket's, so that a page finds one for what it
+/// asks for over HTTP however many are open.
 /// Beside that half there are a few places for calls that only take authority
 /// away.
 pub(crate) struct Holders {
@@ -133,9 +135,10 @@ const MAX_TAKING_AWAY: usize = 4;
 impl Holders {
     pub(crate) fn of(of_a_peer: usize) -> Self {
         let places = |of_one| Places::new(of_one, usize::MAX);
+        let half = (of_a_peer / 2).max(1);
         Self {
-            all: places((of_a_peer / 2).max(1)),
-            sockets: places(MAX_SOCKETS),
+            all: places(half),
+            sockets: places((half - 1).clamp(1, MAX_SOCKETS)),
             calls: places(MAX_CALLS),
             takes_away: places((of_a_peer / 4).clamp(1, MAX_TAKING_AWAY)),
         }
@@ -318,8 +321,13 @@ mod tests {
         assert_eq!(most(512, true), (8, 64));
         assert_eq!(most(512, false), (64, 8));
         assert_eq!(most(64, true), (8, 24));
-        assert_eq!(most(8, true), (4, 0));
+        // A listener that takes few has room for a call beside the sockets.
+        assert_eq!(most(16, true), (7, 1));
+        assert_eq!(most(8, true), (3, 1));
         assert_eq!(most(8, false), (4, 0));
+        assert_eq!(most(4, true), (1, 1));
+        // There is nothing to share out of less.
+        assert_eq!(most(3, true), (1, 0));
         assert_eq!(most(1, true), (1, 0));
     }
 

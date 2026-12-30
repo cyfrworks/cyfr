@@ -66,33 +66,50 @@ thread_local! {
     pub(crate) static WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
 
-pub(crate) fn standing(fills: &[VoxelsFillsItem]) -> Standing {
-    #[cfg(test)]
-    WORKED_OUT.with(|it| it.set(it.get() + 1));
+fn boxes(fills: &[VoxelsFillsItem]) -> Vec<Box> {
     // Each corner is held to 0 to 255 by the catalog.
     let range = |one: u64, other: u64| {
         let of = |at: u64| usize::try_from(at).map_or(EDGE - 1, |at| at.min(EDGE - 1));
         let (one, other) = (of(one), of(other));
         (one.min(other), one.max(other))
     };
-    let boxes: Vec<Box> = fills
-        .iter()
-        .map(|fill| {
-            let (from, to) = (&fill.from, &fill.to);
-            let across = range(from.x, to.x);
-            Box {
-                mask: span(across.0, across.1),
-                y: range(from.y, to.y),
-                z: range(from.z, to.z),
-                stands: fill.block.is_some(),
-            }
-        })
-        .collect();
+    let boxes = fills.iter().map(|fill| {
+        let (from, to) = (&fill.from, &fill.to);
+        let across = range(from.x, to.x);
+        Box {
+            mask: span(across.0, across.1),
+            y: range(from.y, to.y),
+            z: range(from.z, to.z),
+            stands: fill.block.is_some(),
+        }
+    });
+    boxes.collect()
+}
+
+/// How high and how deep all of `boxes` reach.
+fn reach(boxes: &[Box]) -> (usize, usize) {
     let most = |axis: fn(&Box) -> usize| {
         let most = boxes.iter().map(axis).max();
         most.map_or(0, |most| most + 1)
     };
-    let (high, deep) = (most(|it| it.y.1), most(|it| it.z.1));
+    (most(|it| it.y.1), most(|it| it.z.1))
+}
+
+/// How many rows `standing` goes over for `fills`: those of each fill, and at
+/// the end all there are. It is told without going over any.
+pub(crate) fn rows(fills: &[VoxelsFillsItem]) -> u64 {
+    let boxes = boxes(fills);
+    let (high, deep) = reach(&boxes);
+    let filled = boxes.iter();
+    let filled = filled.map(|it| (it.y.1 - it.y.0 + 1) * (it.z.1 - it.z.0 + 1));
+    (filled.sum::<usize>() + high * deep) as u64
+}
+
+pub(crate) fn standing(fills: &[VoxelsFillsItem]) -> Standing {
+    #[cfg(test)]
+    WORKED_OUT.with(|it| it.set(it.get() + 1));
+    let boxes = boxes(fills);
+    let (high, deep) = reach(&boxes);
     let mut rows = vec![Row::default(); high * deep];
     for one in &boxes {
         for z in one.z.0..=one.z.1 {
@@ -200,6 +217,17 @@ mod tests {
         assert_eq!((one.blocks, one.faces), (1, 6));
         let all = standing(&[fill([255, 0, 0], [0, 255, 255], true)]);
         assert_eq!((all.blocks, all.faces), (1 << 24, 6 << 16));
+    }
+
+    #[test]
+    fn what_it_takes_is_told_by_the_corners() {
+        let whole = |x: u64| fill([x, 0, 0], [0, 255, 255], true);
+        assert_eq!(rows(&[]), 0);
+        assert_eq!(rows(&[whole(0)]), 2 << 16);
+        assert_eq!(rows(&[whole(0), whole(255)]), 3 << 16);
+        // Corners in any order, and what is taken away as what is put there.
+        let away = fill([9, 4, 3], [0, 2, 1], false);
+        assert_eq!(rows(&[away]), 3 * 3 + 5 * 4);
     }
 
     proptest! {

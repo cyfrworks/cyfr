@@ -1,0 +1,99 @@
+// SPDX-License-Identifier: Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+import assert from "node:assert/strict";
+import { readFileSync, readdirSync } from "node:fs";
+import { test } from "node:test";
+
+const SRC = new URL("../src/", import.meta.url);
+const sources = readdirSync(SRC).filter((name) => name.endsWith(".ts")).sort().map((name) => [name, readFileSync(new URL(name, SRC), "utf8")] as const);
+
+/** The arguments of the call that opens at `from` in `text`, each as it is written. */
+function written(text: string, from: number): string[] {
+  const parts: string[] = [];
+  let [depth, start, quote] = [0, from + 1, ""];
+  for (let at = from; at < text.length; at++) {
+    const letter = text[at] as string;
+    if (quote) {
+      if (letter === "\\") at++;
+      else if (letter === quote) quote = "";
+    } else if (text.startsWith("//", at)) at = text.indexOf("\n", at);
+    else if (letter === '"' || letter === "`") quote = letter;
+    else if ("([{".includes(letter)) depth++;
+    else if (")]}".includes(letter) && --depth === 0) return [...parts, text.slice(start, at).trim()].filter(Boolean);
+    else if (letter === "," && depth === 1) [parts[parts.length], start] = [text.slice(start, at).trim(), at + 1];
+  }
+  throw new Error(`a call that does not end, at ${from}`);
+}
+
+/** Every control the kernel has its guard make or hear, with what it is said to wait for: `all` where nothing is said. */
+const guarded = sources.flatMap(([name, text]) =>
+  [...text.matchAll(/[gG]uard\.(button|on)\(/g)].map((made) => {
+    const said = written(text, made.index + made[0].length - 1);
+    const waits = said.slice(1).find((one) => /"(guard|nothing)"/.test(one) && !one.includes("=>")) ?? '"all"';
+    return [name, said[0], waits] as const;
+  }),
+);
+
+test("whatever of the kernel's says yes, sends or changes something waits for who is signed in: each control that does not is one that says no, closes, or looks", () => {
+  // What waits for less than everything, each with why. A control that is not here waits for the guard and for the kernel's line.
+  const less = [
+    // Calls off what the bar asks.
+    ["bar.ts", '"Cancel"', '"nothing"'],
+    // Sets a card aside: it answers nothing, and waits as a no does.
+    ["cards.ts", '"Later"', '"guard"'],
+    // An answer of a card's own: a safe one says no, and waits as a no does.
+    ["cards.ts", "words[verdict]", 'safe(verdict) ? "guard" : "all"'],
+    // Changes what is typed in a form, and sends nothing.
+    ["forms.ts", '"Take away"', '"nothing"'],
+    ["forms.ts", '"Add another"', '"nothing"'],
+    // Closes a form.
+    ["forms.ts", 'submit ? "Cancel" : "Close"', '"nothing"'],
+    // What there is to do after a form is over: it opens another form or leaves for a provider's page, and sends nothing itself.
+    ["forms.ts", "...next", '"nothing"'],
+    // What its person does about one thing on the Security page: what only takes something away waits as a no does.
+    ["own.ts", "label", 'takes ? "guard" : "all"'],
+    // Takes up again the cards that were set aside: it answers none of them.
+    ["shell.ts", '""', '"nothing"'],
+    // Asks again who is signed in.
+    ["shell.ts", '"Try again"', '"nothing"'],
+  ];
+  assert.deepEqual(guarded.filter(([, , waits]) => waits !== '"all"'), less);
+  // And there are controls that wait for everything: the bar's own key, a form's, and no fewer.
+  assert.deepEqual(guarded.filter(([, , waits]) => waits === '"all"').map(([name, what]) => [name, what]), [["bar.ts", "act"], ["forms.ts", "send"]]);
+});
+
+test("nothing of the kernel's is pressed past its guard, but what signs in, signs out and opens its own page", () => {
+  const clicked = sources.flatMap(([name, text]) => [...text.matchAll(/(\w+(?:\.\w+)*)\.addEventListener\("click"/g)].map((made) => [name, made[1]]));
+  assert.deepEqual(clicked, [
+    // The guard's own hearing of a press.
+    ["cards.ts", "control"],
+    // Leaves for the account's pages, from the bar and from the middle of a link's page: nobody is signed in.
+    ["shell.ts", "button"],
+    // Opens the kernel's own page, which changes nothing by being opened.
+    ["shell.ts", "security"],
+    // Ends the session.
+    ["shell.ts", "signOut"],
+  ]);
+});
+
+test("on the Security page only what takes something away is done before the line says who is signed in", () => {
+  const [, own] = sources.find(([name]) => name === "own.ts") as readonly [string, string];
+  const acts = [...own.matchAll(/\["([^"]+)", "([a-z_.]+)", \{[^}]*\}(, "takes")?\]/g)].map(([, label, op, takes]) => [label, op, Boolean(takes)]);
+  assert.deepEqual(acts, [
+    ["Pause", "channel.update", true],
+    ["Use again", "system.reenable", false],
+    ["Go on", "channel.update", false],
+    ["Refuse", "pairing.settle", true],
+    ["Let in", "pairing.settle", false],
+    ["Remove", "pairing.remove", true],
+    ["Let back in", "pairing.readmit", false],
+    ["Let back in", "pairing.readmit", false],
+    ["Allow for any reagent", "system.broaden", false],
+    ["Forget", "system.forget", true],
+    ["Forget", "system.forget", false],
+    ["Stop it allowing once", "channel.update", true],
+    ["Let it allow once", "channel.update", false],
+    ["Use again", "system.reenable", false],
+  ]);
+});

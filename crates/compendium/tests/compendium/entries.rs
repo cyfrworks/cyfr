@@ -251,8 +251,8 @@ async fn a_chosen_version_runs_from_then_on_and_the_others_are_told_once() {
     home.heard().await;
     let runs = async |home: &Home| {
         let read = home.read(athanor_of(me()), |compendium, rows| {
-            let version = compendium.entries().version(rows, &entry("r:local.kept"))?;
-            Ok(version.version().to_owned())
+            let view = compendium.entries().inspect(rows, &entry("r:local.kept"))?;
+            Ok(view.entry.version().unwrap().to_owned())
         });
         read.await.unwrap()
     };

@@ -6,7 +6,7 @@
 
 use arca::{Head, OutboxRecord, RecordKind, ScopedTx};
 use prima::digest::{Digest, encode_hex};
-use prima::{Actor, Class, EntryRef, Reason, Refusal, Revision, RunId};
+use prima::{Actor, Class, EntryRef, Reason, Refusal, Revision, RunId, ScopeSet};
 use serde::{Deserialize, Serialize};
 
 /// Owed when another version of an entry becomes the one that runs. What was
@@ -59,6 +59,11 @@ pub struct BuildEnded {
     pub by: Actor,
     /// Whether that version is stored now.
     pub built: bool,
+    /// What it builds was written from, and all that a turn which ordered it
+    /// had read: whoever is told of its end is told what its source calls it.
+    /// One that was owed before a build said so has none.
+    #[serde(default)]
+    pub drew_on: ScopeSet,
 }
 
 /// Bytes nobody else has.

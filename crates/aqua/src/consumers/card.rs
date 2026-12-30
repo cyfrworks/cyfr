@@ -20,6 +20,7 @@ impl Consumer for Settled {
         subscribes: &[CARD_SETTLED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "A turn was not told how the card it waited at was answered.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

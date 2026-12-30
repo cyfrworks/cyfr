@@ -12,7 +12,7 @@ mod next;
 mod pressed;
 mod purge;
 mod seat;
-mod standing;
+pub(crate) mod standing;
 mod wake;
 mod work;
 
@@ -76,6 +76,19 @@ pub(crate) async fn deliver(
         "aqua.next" => store.deliver(&Arc::new(next::Next(engine))).await,
         "aqua.purge" => store.deliver(&Arc::new(purge::Purge(engine.sanctum))).await,
         _ => Err(arca::StoreError::Internal),
+    }
+}
+
+/// Has the consumer `name` give up on the next record it is owed, for a test.
+#[cfg(feature = "testkit")]
+pub(crate) async fn gives_up(engine: &Engine, name: &str) -> prima::Seq {
+    use arca::testkit::gives_up;
+
+    let store = engine.store();
+    match name {
+        "aqua.standing" => gives_up::<standing::Changes>(store).await,
+        "aqua.seat" => gives_up::<seat::Seats>(store).await,
+        _ => panic!("no test has {name} give up"),
     }
 }
 

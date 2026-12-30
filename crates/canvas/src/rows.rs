@@ -120,7 +120,7 @@ fn put_node(
     node: &Node,
     is_new: bool,
 ) -> Result<(), StoreError> {
-    let (props, marks) = node.bag.written().map_err(|_| StoreError::Internal)?;
+    let (props, marks, folded) = node.bag.written().map_err(|_| StoreError::Internal)?;
     let (holds, assets) = (written(&node.holds)?, written(&node.assets)?);
     let (person, sources) = (node.by.person.to_string(), written(&node.sources)?);
     let used_by = node.used.map(|it| it.by.to_string());
@@ -141,6 +141,7 @@ fn put_node(
         ("place", Value::Integer(node.order)),
         ("props", Value::Text(&props)),
         ("marks", Value::Text(&marks)),
+        ("folded", integer(folded)),
         ("holds", Value::Text(&holds)),
         ("assets", Value::Text(&assets)),
         ("x", edge(|it| it.x)),
@@ -351,9 +352,8 @@ fn save_history(
     Ok(stays)
 }
 
-/// Keeps each file that was brought in, once however often the batch brought
-/// it, and lets go of every one that no node names and nothing that is `kept`
-/// could bring back.
+/// Keeps each file that was brought in, and lets go of every one that no node
+/// names and nothing that is `kept` could bring back.
 fn save_assets(
     rows: &impl ScopedTx,
     thread: &str,
@@ -370,10 +370,8 @@ fn save_assets(
         there.iter().map(|it| (it.asset.id.as_str(), it)).collect();
     let named: BTreeSet<&String> = done.doc.nodes().flat_map(|node| &node.assets).collect();
     let stays = |id: &String| named.contains(id) || kept.contains(id);
-    let mut once = BTreeSet::new();
     for file in brought {
-        let asset = done.doc.assets.get(&file.asset);
-        let Some(asset) = asset.filter(|it| once.insert(it.id.as_str())) else {
+        let Some(asset) = done.doc.assets.get(&file.asset) else {
             continue;
         };
         if there.contains_key(asset.id.as_str()) {

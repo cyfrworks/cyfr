@@ -3,7 +3,7 @@
 
 // Package protocol defines the messages between `cyfr-locus serve` and its
 // clients, one role process each, over each one's inherited socket (fd 3):
-// one JSON object per line, each carrying `"v": 20` and a `type`.
+// one JSON object per line, each carrying `"v": 21` and a `type`.
 //
 // Each role's channel is its own. A request names only what is its role's:
 // a pool another role draws from is unknown (CodeUnknownPool), a spawn
@@ -15,56 +15,56 @@
 //
 // Client to keeper:
 //
-//	{"v":20,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
-//	{"v":20,"type":"drop","place":…}
-//	{"v":20,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
-//	{"v":20,"type":"rest","place":…,"rests":…}
-//	{"v":20,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"apart":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
-//	{"v":20,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
-//	{"v":20,"type":"resize","spawn_id":…,"rows":…,"cols":…}
-//	{"v":20,"type":"release","spawn_id":…,"grace_ms":…}
-//	{"v":20,"type":"measure","id":…,"place":…,"rests":…}
-//	{"v":20,"type":"pool","id":…,"pool":…}
-//	{"v":20,"type":"home_make","id":…,"home":…,"athanor":…}
-//	{"v":20,"type":"home_measure","id":…,"home":…,"athanor":…}
-//	{"v":20,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":20,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
-//	{"v":20,"type":"home_list","id":…,"after":…,"home_id":…}
-//	{"v":20,"type":"disk_remove","id":…,"athanor":…}
-//	{"v":20,"type":"report","id":…,"after":…,"home_id":…}
-//	{"v":20,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
-//	{"v":20,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
-//	{"v":20,"type":"identity","id":…}
-//	{"v":20,"type":"home_key","id":…,"home_id":…,"service":…}
-//	{"v":20,"type":"vouch","id":…,"boot":…,"public_key":…}
-//	{"v":20,"type":"certify","id":…,"public_key":…}
-//	{"v":20,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
+//	{"v":21,"type":"place","id":…,"kind":…,"athanor":…,"subject":…,"athanor_max_bytes":…}
+//	{"v":21,"type":"drop","place":…}
+//	{"v":21,"type":"assign","id":…,"place":…,"kind":…,"athanor":…,"subject":…}
+//	{"v":21,"type":"rest","place":…,"rests":…}
+//	{"v":21,"type":"spawn","id":…,"place":…,"pool":…,"argv":[…],"env":{…},"rlimits":{…},"control":true,"attach":{"path":…,"token":…},"home_mode":"kept","home":…,"home_max_bytes":…,"shared":true,"apart":true,"pty":{"rows":…,"cols":…},"hosts":[…],"packs":{"athanor":…,"digest":…}}
+//	{"v":21,"type":"signal","spawn_id":…,"sig":"SIGTERM"}
+//	{"v":21,"type":"resize","spawn_id":…,"rows":…,"cols":…}
+//	{"v":21,"type":"release","spawn_id":…,"grace_ms":…}
+//	{"v":21,"type":"measure","id":…,"place":…,"rests":…}
+//	{"v":21,"type":"pool","id":…,"pool":…}
+//	{"v":21,"type":"home_make","id":…,"home":…,"athanor":…}
+//	{"v":21,"type":"home_measure","id":…,"home":…,"athanor":…}
+//	{"v":21,"type":"home_reset","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":21,"type":"home_retire","id":…,"home":…,"athanor":…,"athanor_max_bytes":…}
+//	{"v":21,"type":"home_list","id":…,"after":…,"home_id":…}
+//	{"v":21,"type":"disk_remove","id":…,"athanor":…}
+//	{"v":21,"type":"report","id":…,"after":…,"home_id":…}
+//	{"v":21,"type":"packs_hold","id":…,"athanor":…,"lifetime":…,"digest":…}
+//	{"v":21,"type":"packs_put","id":…,"athanor":…,"lifetime":…,"digest":…,"seq":…,"last":…,"data":…}
+//	{"v":21,"type":"identity","id":…}
+//	{"v":21,"type":"home_key","id":…,"home_id":…,"service":…}
+//	{"v":21,"type":"vouch","id":…,"boot":…,"public_key":…}
+//	{"v":21,"type":"certify","id":…,"public_key":…}
+//	{"v":21,"type":"attest","id":…,"place":…,"boot":…,"generation":…,"nonce":…,"wakes":…}
 //
 // Keeper to client:
 //
-//	{"v":20,"type":"placed","id":…,"memory_bytes":…}
-//	{"v":20,"type":"assigned","id":…}
-//	{"v":20,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
-//	{"v":20,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
-//	{"v":20,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
-//	{"v":20,"type":"give_way","place":…}
-//	{"v":20,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
-//	{"v":20,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either"}
-//	{"v":20,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
-//	{"v":20,"type":"released","spawn_id":…}
-//	{"v":20,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
-//	{"v":20,"type":"home_made","id":…,"uid":…}
-//	{"v":20,"type":"home_measured","id":…,"bytes":…}
-//	{"v":20,"type":"home_retired","id":…}
-//	{"v":20,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
-//	{"v":20,"type":"disk","id":…,"state":"removed" | "removing"}
-//	{"v":20,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
-//	{"v":20,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
-//	{"v":20,"type":"identified","id":…,"name":…,"tls_seed":…}
-//	{"v":20,"type":"home_keyed","id":…,"key":…}
-//	{"v":20,"type":"vouched","id":…,"name":…,"signature":…}
-//	{"v":20,"type":"certified","id":…,"certificate":…}
-//	{"v":20,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
+//	{"v":21,"type":"placed","id":…,"memory_bytes":…}
+//	{"v":21,"type":"assigned","id":…}
+//	{"v":21,"type":"spawned","id":…,"spawn_id":…,"uid":…,"pid":…}
+//	{"v":21,"type":"error","id":…,"spawn_id":…,"code":…}   (id or spawn_id names the request; a spawn refused once made carries both)
+//	{"v":21,"type":"error","id":…,"code":"no_memory","held":{"need":…,"free":…,"mine":[{"kind":…,"subject":…,"bytes":…}],"others_bytes":…}}
+//	{"v":21,"type":"give_way","place":…}
+//	{"v":21,"type":"host_refused","spawn_id":…,"host":…,"reason":"not_named" | "no_ipv4"}
+//	{"v":21,"type":"exited","spawn_id":…,"code":…,"signal":…,"memory":null | "cap" | "machine" | "either","retired":…}
+//	{"v":21,"type":"measured","id":…,"kind":…,"athanor":…,"subject":…,"bytes":…,"lesser":…,"cpu_us":…,"age_ms":…}
+//	{"v":21,"type":"released","spawn_id":…}
+//	{"v":21,"type":"pool","id":…,"pool":…,"size":…,"free":…,"quarantined":…}
+//	{"v":21,"type":"home_made","id":…,"uid":…}
+//	{"v":21,"type":"home_measured","id":…,"bytes":…}
+//	{"v":21,"type":"home_retired","id":…}
+//	{"v":21,"type":"homes","id":…,"homes":[{"home":…,"athanor":…}],"next":…}
+//	{"v":21,"type":"disk","id":…,"state":"removed" | "removing"}
+//	{"v":21,"type":"reported","id":…,"report":{"boot":…,"budget":…,"work":…,"floor":…,"used":…,"counters":[…],"next":…}}
+//	{"v":21,"type":"packs","id":…,"state":"held" | "missing" | "taken"}
+//	{"v":21,"type":"identified","id":…,"name":…,"tls_seed":…}
+//	{"v":21,"type":"home_keyed","id":…,"key":…}
+//	{"v":21,"type":"vouched","id":…,"name":…,"signature":…}
+//	{"v":21,"type":"certified","id":…,"certificate":…}
+//	{"v":21,"type":"attested","id":…,"vm":{"disk_incarnation":…,"checkpoint_seq":…,"vm_id":…,"signature":…}}
 //
 // A place follows one piece of work from before its preparation to its
 // release. The client names it with an `id` of its own minted before any
@@ -419,7 +419,7 @@ import (
 )
 
 // Version is the protocol version every message carries as `v`.
-const Version = 20
+const Version = 21
 
 // A place's kinds: a runner at rest and one given a run, a build, and a
 // program's and a terminal's session.
@@ -1664,9 +1664,15 @@ type Exited struct {
 	Signal  *string `json:"signal"`
 	// Memory is MemoryCap, MemoryMachine, MemoryEither or nil.
 	Memory *string `json:"memory"`
+	// Retired says that the end is the keeper's own, made as it retired the
+	// spawn: the leader had not ended as its retirement began, and, where that
+	// began with the kill, ended by it. An end of the leader's own, and a kill
+	// by anyone else, the kernel for memory among them, is not.
+	Retired bool `json:"retired"`
 }
 
-// NewExited builds an `exited` reply; exactly one of code and signal is set.
+// NewExited builds an `exited` reply of an end the keeper did not make;
+// exactly one of code and signal is set.
 func NewExited(spawnID string, code *int, signal, memory *string) Exited {
 	return Exited{V: Version, Type: TypeExited, SpawnID: spawnID, Code: code, Signal: signal, Memory: memory}
 }

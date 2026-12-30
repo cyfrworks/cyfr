@@ -39,6 +39,7 @@ type stackEngine interface {
 	Redactor() *access.Redactor
 	Project() string
 	CheckOwner(ctx context.Context) error
+	SayMoved(m *access.Moved)
 	Take(ctx context.Context) error
 	Reserve(ctx context.Context) error
 	Volumes(ctx context.Context) ([]string, error)

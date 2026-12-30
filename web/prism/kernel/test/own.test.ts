@@ -12,7 +12,7 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
-import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired } from "./fakes.ts";
+import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired, known } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
@@ -51,7 +51,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
-  const forms = new Forms(calls, () => false, new Guard(() => performance.now()), () => {});
+  const forms = new Forms(calls, () => false, known(new Guard(() => performance.now())), { alone() {}, shown() {}, async copy() {} });
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
   /** Answers what was asked since, and resolves to it. */
@@ -86,7 +86,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
     return answer();
   };
   const button = (label: string) => page.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => page.all.find((made) => made.getAttribute("role") === "status")?.textContent };
+  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {
@@ -210,6 +210,31 @@ test("a press that was on its way before the page was there, or as a card over i
   assert.deepEqual(await early.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
 });
 
+test("every button of the page is pressed while the line does not say who is signed in: only what takes something away is done, and the rest once it says so", async () => {
+  /** Presses every button of every row and the page's own, and says what the home was asked for it. What takes its row away with it is pressed last. */
+  const all = async (isSure: boolean) => {
+    const { forms, page, pass, answer } = await shown();
+    forms.guard.sure(isSure);
+    const sent: string[] = [];
+    for (const made of page.querySelectorAll("button").sort((a, b) => Number(a.textContent === "Forget") - Number(b.textContent === "Forget"))) {
+      if (made.textContent === "Close") continue;
+      pass();
+      made.click();
+      await settle();
+      for (const _ of await answer()) sent.push(made.textContent);
+    }
+    return { sent: sent.sort(), page };
+  };
+  const before = await all(false);
+  // What refuses, removes, pauses, stops or forgets a yes is done whoever is signed in. Nothing that lets in, gives back, broadens, forgets a no, goes on or invites is.
+  assert.deepEqual(before.sent, ["Forget", "Forget", "Pause", "Refuse", "Remove", "Stop it allowing once", "Stop it allowing once"]);
+  assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
+  // Once the line says who is signed in, the rest is done too: the no that was answered for good is forgotten as well.
+  const after = await all(true);
+  assert.equal(after.sent.filter((did) => did === "Forget").length, 3);
+  for (const label of ["Let back in", "Allow for any reagent", "Go on", "Use again"]) assert.ok(after.sent.includes(label), label);
+});
+
 test("an invitation's link is said once, and only an administrator invites", async () => {
   assert.equal((await shown({ "athanor.get": { ok: { athanor: { administrator: false } } } })).button("Invite someone"), undefined);
   const code = Buffer.alloc(32, 7).toString("base64url");
@@ -222,5 +247,5 @@ test("an invitation's link is said once, and only an administrator invites", asy
   mock.method(performance, "now", () => stood);
   send(page);
   assert.deepEqual(await answer(), [["invitation.create", { label: "Sam" }]]);
-  assert.equal(page.querySelectorAll("p")[0]?.textContent, `https://home.example/invite#${code}`);
+  assert.equal(page.querySelectorAll("p").find((made) => made.getAttribute("class") === "link")?.textContent, `https://home.example/invite#${code}`);
 });

@@ -14,8 +14,8 @@ use serde_json::Value as Json;
 use crate::ops::canvas::OutlinedKind;
 use crate::scene::doc::{Held, Node, Used};
 use crate::scene::draft::{Draft, Since};
-use crate::scene::kinds;
 use crate::scene::voxels::Standing;
+use crate::scene::{bounds, kinds};
 
 /// One node, and which of those that have had its id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -71,7 +71,9 @@ pub(crate) struct Snapshot {
 }
 
 impl Snapshot {
-    /// The node `id` as it stands in `draft`.
+    /// The node `id` as it stands in `draft`, with no more of what was taken
+    /// out of it than a node keeps: what undoes a batch is kept as long as
+    /// there is room for all of it, and goes with whatever is before it.
     pub(crate) fn of(draft: &Draft, id: &NodeId) -> Option<Self> {
         let node = draft.doc.get(id)?;
         let inside = node.inside.as_ref().and_then(|it| draft.doc.get(it));
@@ -81,12 +83,14 @@ impl Snapshot {
             let grasp = draft.grasp(id, &what, value)?;
             Some((what, grasp))
         });
+        let mut held = node.bag.held().clone();
+        held.folds(bounds::MAX_REMEMBERED);
         Some(Self {
             node: Was::of(node),
             kind: node.kind,
             inside: inside.map(Was::of),
             order: node.order,
-            held: node.bag.held().clone(),
+            held,
             holds: holds.collect(),
             used: node.used,
             stands: draft.standing(node),

@@ -30,7 +30,7 @@ func TestHeldByReadsTheShippedComposeFile(t *testing.T) {
 		"case \"$1 $2\" in\n" +
 		"\"network ls\") printf 'n0\\nn1\\n' ;;\n" +
 		"\"network inspect\") printf '%s\\n%s\\n' '" + network(fixedNetworks[0][0], fixedNetworks[0][1]) + "' '" + network(fixedNetworks[1][0], fixedNetworks[1][1]) + "' ;;\n" +
-		"\"ps -a\") case \"$*\" in *service=cyfrd*) ;; *) echo '[\"/home/ada/cyfr\"]' ;; esac ;;\n" +
+		"\"ps -a\") case \"$*\" in *service=cyfrd*) ;; *.State*) printf '[\"%s\",\"running\"]' \"$OWN\" ;; *) echo '[\"/home/ada/cyfr\"]' ;; esac ;;\n" +
 		"esac\n"
 	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(docker), 0o755); err != nil {
 		t.Fatal(err)
@@ -41,6 +41,11 @@ func TestHeldByReadsTheShippedComposeFile(t *testing.T) {
 	if err := os.Mkdir("own", 0o755); err != nil {
 		t.Fatal(err)
 	}
+	own, err := filepath.Abs("own")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("OWN", own)
 	writeFile(t, "own/.env", []byte(ProjectVar+"=cyfr-old\n"))
 	if got, err := HeldBy(bg, "nobody", compose); err != nil || got != "this computer already has a CYFR, in /home/ada/cyfr, and one computer holds one CYFR. A cyfr command acts on that CYFR with CYFR_FOLDER set to /home/ada/cyfr" {
 		t.Errorf("HeldBy answered %q, %v", got, err)

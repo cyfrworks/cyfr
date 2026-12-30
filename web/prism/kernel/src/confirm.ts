@@ -29,9 +29,9 @@ export type Asked = { op: string; args: Record<string, unknown>; idem: string };
  * be answered and what the card is called. The deadline is the home's, and
  * the home alone says what is late: here it serves to throw away a call
  * that nobody will come back for. `again` says that another card was signed
- * for it before.
+ * for it before, and `from` which application asked for it, where one did.
  */
-type Kept = Asked & { session_id: string; deadline?: number; title?: string; again?: true };
+type Kept = Asked & { session_id: string; deadline?: number; title?: string; again?: true; from?: string };
 
 /** What was heard of the cards while a call was on its way: those that were over by then, and whether some may have gone by unheard. */
 type Heard = { over: Map<string, Card>; missed: boolean };
@@ -66,6 +66,8 @@ export function pagesOf(directory: string, kernel: string): string {
 }
 
 const WAITING = "cyfr.waiting";
+/** How far past its card's deadline, by this browser's clock, a kept call is thrown away unheard. */
+const LATE_MS = 60 * 60 * 1000;
 const HANDOFF = "cyfr.handoff";
 
 /** Why a card is not signed from a tab that did not ask for its change. */
@@ -94,8 +96,8 @@ export class Confirmations {
   readonly #waits = new Map<string, (signed: boolean) => void>();
   /** What each call on its way hears of the cards: one may be over before the call it was raised for is answered. */
   readonly #hears = new Set<Heard>();
-  /** The cards that wait for an answer, as far as the stream has said. */
-  readonly #open = new Set<string>();
+  /** The cards that wait for an answer, each as the stream last told it. */
+  readonly #open = new Map<string, Card>();
   /** Whether the cards are heard of now. */
   #hearing = false;
   /** The session there is, once the home named it. */
@@ -109,6 +111,8 @@ export class Confirmations {
   readonly #now: () => number;
   /** The cards whose call is on its way again, each named by it. */
   readonly #making = new Set<string>();
+  /** The cards a call was kept for as the cards were last read from their start. */
+  #began = new Set<string>();
 
   /** `pages` is the address of the account's pages, and `leave` goes there. `anew` hears of a card that is asked in the place of one that was signed. `now` is this browser's time, by which nothing is refused. */
   constructor(sync: Sync, store: Store, pages: string, leave: (url: string) => void, anew: (card: string) => void, now: () => number = Date.now) {
@@ -146,7 +150,7 @@ export class Confirmations {
    * letter, and under none before it. One that was let go of meanwhile, by its
    * person or with its session or its `realm`, is kept no more.
    */
-  async #make({ op, args, idem }: Asked, signed?: string, realm?: AbortSignal): Promise<Outcome> {
+  async #make({ op, args, idem }: Asked, signed?: string, realm?: AbortSignal, from?: string): Promise<Outcome> {
     if (signed !== undefined) this.#making.add(signed);
     const made = await this.#sync.call(op, args, idem, signed, ONCE.has(op), !realm || signed !== undefined);
     if (signed !== undefined) this.#making.delete(signed);
@@ -155,7 +159,7 @@ export class Confirmations {
     if (realm?.aborted || (signed !== undefined && !this.holds(signed))) return outcome;
     const card = cardOf(outcome);
     const { [signed ?? ""]: _, ...rest } = this.#waiting();
-    const waits: Kept = { op, args, idem, session_id: this.#session, ...(signed === undefined ? {} : { again: true }) };
+    const waits: Kept = { op, args, idem, session_id: this.#session, ...(signed === undefined ? {} : { again: true }), ...(from === undefined ? {} : { from }) };
     try {
       if (card !== undefined) this.#keep({ ...rest, [card]: waits });
       else if (signed !== undefined) this.#keep(rest);
@@ -163,7 +167,13 @@ export class Confirmations {
       // The home has it and asks for a signature, which would be for nothing: this tab could not make the call again.
       if (card !== undefined) return { refusal: refused("unavailable", NOT_KEPT, "Your CYFR asks you to sign for this, but this browser could not remember what for. Cancel what it asks, and try again.") };
     }
-    if (card !== undefined && signed !== undefined) this.#anew(card);
+    if (card !== undefined) {
+      // The card may have been told before the call was answered with it: what it says of itself is kept with the call all the same.
+      const told = this.#open.get(card);
+      if (told) this.#note(told);
+      // The card is this tab's own now, to sign or to cancel: where it is shown already it is drawn as that. One that is asked in the place of a signed one says so too.
+      this.#anew(card);
+    }
     return outcome;
   }
 
@@ -188,11 +198,11 @@ export class Confirmations {
    * nothing, or that nothing is heard of, the answer is the one that named it:
    * that it has to be signed for.
    */
-  async held(op: string, args: Record<string, unknown>, idem: string, realm: AbortSignal): Promise<Outcome> {
+  async held(op: string, args: Record<string, unknown>, idem: string, realm: AbortSignal, from: string): Promise<Outcome> {
     for (let signed: string | undefined; ; ) {
       const heard: Heard = { over: new Map(), missed: !this.#hearing };
       this.#hears.add(heard);
-      const outcome = await this.#make({ op, args, idem }, signed, realm);
+      const outcome = await this.#make({ op, args, idem }, signed, realm, from);
       this.#hears.delete(heard);
       if (realm.aborted && signed !== undefined) this.forget(signed);
       const card = cardOf(outcome);
@@ -272,15 +282,18 @@ export class Confirmations {
 
   /**
    * The cards are read from their start, and heard of from here on. A call
-   * whose card's deadline is past is thrown away: its card is over, though
-   * no page was there to hear it end. The browser's clock decides that for
-   * no call somebody came back to sign for.
+   * whose card's deadline is an hour past is thrown away: its card is over,
+   * though no page was there to hear it end. A browser's clock may be wrong
+   * by minutes, so one that is past by less is kept for the home to say.
+   * The browser's clock decides that for no call somebody came back to sign
+   * for.
    */
   hearing(): void {
     this.#hearing = true;
     this.#listed = false;
     const now = this.#now();
-    this.#prune((card, { deadline }) => card === this.#returning || deadline === undefined || now < deadline);
+    this.#prune((card, { deadline }) => card === this.#returning || deadline === undefined || now < deadline + LATE_MS);
+    this.#began = new Set(Object.keys(this.#waiting()));
   }
 
   /** The cards are heard of no more, or not all of them: whoever waits on one is told that nothing came of it. */
@@ -323,17 +336,18 @@ export class Confirmations {
   heard(item: Card): void {
     const { card, state, verdict } = item;
     if (state === "open" || state === "left") {
-      this.#open.add(card);
+      this.#open.set(card, item);
       return this.#note(item);
     }
     this.#open.delete(card);
-    // The cards that wait are told first, each as waiting. The first that is told as over says that all of them were: a call kept for a card that is not among them is kept for nothing.
+    // The cards that wait are told first, each as waiting. The first that is told as over says that all of them were: a call that was kept as the reading began, for a card that is not among them, is kept for nothing. One kept since is for a card raised since, which may be told only after this.
     if (!this.#listed) {
       this.#listed = true;
-      this.#prune((held) => held === card || held === this.#returning || this.#open.has(held) || this.#making.has(held));
+      this.#prune((held) => !this.#began.has(held) || held === card || held === this.#returning || this.#open.has(held) || this.#making.has(held));
     }
+    // A call that is on its way may be answered with this card after it is over: its end is kept for that call, whoever else waits for the card.
+    for (const { over } of this.#hears) over.set(card, item);
     if (!this.#waits.has(card)) {
-      for (const { over } of this.#hears) over.set(card, item);
       // Nobody waits to make its call again, and a card that is over is signed no more: what the tab kept for it is of no use. But for the card this page came back to sign for, and one whose call is on its way: that call ends what is kept.
       if (card !== this.#returning && !this.#making.has(card)) this.forget(card);
     } else if (state === "settled" && verdict === "sign" && this.holds(card)) this.#end(card, true);
@@ -356,18 +370,18 @@ export class Confirmations {
    * was over before this signature came is one of those: it ran out, was
    * taken back, or was answered in another window, which makes its call.
    */
-  async signed(card: string, revision: number, signed: string): Promise<{ asked?: Asked; title?: string; outcome: Outcome }> {
+  async signed(card: string, revision: number, signed: string): Promise<{ asked?: Asked; title?: string; from?: string; outcome: Outcome }> {
     if (this.#dropped.has(card)) return { outcome: { refusal: SESSION_CHANGED() } };
     const kept = this.#asked(card);
     if (!kept) return { outcome: { refusal: elsewhere() } };
-    const { session_id: _, deadline: __, title, ...asked } = kept;
+    const { session_id: _, deadline: __, title, from, ...asked } = kept;
     const settled = await this.#sync.call("system.settle", { card, revision, verdict: "sign", signed }, crypto.randomUUID());
     if ("refusal" in settled) {
       // A card there is none of, or that is over, is signed no more: its call is kept no longer, and is not made again, since the home would ask anew for one whose card ended unsigned. One that only changed, or that the home could not answer for now, may be signed yet.
       if (settled.refusal.class === "not_found" || settled.refusal.reason === OVER) this.forget(card);
       return { outcome: settled };
     }
-    return { asked, ...(title === undefined ? {} : { title }), outcome: await this.#make(asked, card) };
+    return { asked, ...(title === undefined ? {} : { title }), ...(from === undefined ? {} : { from }), outcome: await this.#make(asked, card, undefined, from) };
   }
 
   /** Settles a card that needs no signature. */
@@ -384,13 +398,13 @@ export class Confirmations {
     const waiting: Record<string, unknown> = this.#waiting();
     const kept = isCardId(card) && Object.hasOwn(waiting, card) ? waiting[card] : undefined;
     if (!isObject(kept) || !isObject(kept.args)) return undefined;
-    const { op, args, idem, session_id, deadline, title } = kept;
+    const { op, args, idem, session_id, deadline, title, from } = kept;
     const named = typeof op === "string" && op.length <= 64 && OPERATION.test(op) && typeof idem === "string" && KEY.test(idem);
-    const bound = typeof session_id === "string" && (deadline === undefined || Number.isSafeInteger(deadline)) && (title === undefined || typeof title === "string");
+    const bound = typeof session_id === "string" && (deadline === undefined || Number.isSafeInteger(deadline)) && (title === undefined || typeof title === "string") && (from === undefined || typeof from === "string");
     if (!named || !bound) return undefined;
     // It is made again naming its card, and has to be something the home takes then: a signature is spent by settling.
     if (!sendable({ t: "call", id: Number.MAX_SAFE_INTEGER, op, args, idem, confirmation: card })) return undefined;
-    return { op, args, idem, session_id, ...(deadline === undefined ? {} : { deadline: deadline as number }), ...(title === undefined ? {} : { title }) };
+    return { op, args, idem, session_id, ...(deadline === undefined ? {} : { deadline: deadline as number }), ...(title === undefined ? {} : { title }), ...(from === undefined ? {} : { from }) };
   }
 
   #waiting(): Record<string, Kept> {
