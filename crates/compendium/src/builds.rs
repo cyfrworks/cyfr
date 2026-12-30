@@ -16,6 +16,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use arca::{
     BlobRef, Charge, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError, Tx,
@@ -23,7 +24,7 @@ use arca::{
 };
 use prima::digest::Digest;
 use prima::entry::EntryKind;
-use prima::task::BoxFuture;
+use prima::task::{BoxFuture, Exit, Token};
 use prima::{
     Actor, AthanorId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId,
     ScopeId, StandingId,
@@ -31,6 +32,7 @@ use prima::{
 use sanctum::asking::{About, Leave};
 use sanctum::cards::Fact;
 use sanctum::{Admitted, Execution, Repeat};
+use tokio::time::sleep;
 
 use crate::asking::{Acted, about};
 use crate::bundle::{Bounds, Files, is_path};
@@ -60,6 +62,8 @@ const MAX_LIBRARIES: usize = 2;
 const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// The builds of one athanor that may be open at once.
 const MAX_OPEN: usize = 4;
+/// How long after a build was left unended it is gone on with.
+const AGAIN: Duration = Duration::from_secs(30);
 /// The builds of one entry whose logs are kept once they ended.
 const KEPT: usize = 5;
 
@@ -733,22 +737,47 @@ impl Builds {
         Ok(found.view)
     }
 
-    /// Runs again every order the last opening did not end.
-    pub(crate) fn recover(&self) {
+    /// Goes on with every order that nobody is at work on: those the last
+    /// opening did not end, and after a while those this one could not. A home
+    /// that cannot be read is a fault, and is looked at anew as this is begun
+    /// again.
+    pub(crate) fn start(&self) {
         let core = self.core.clone();
-        let recovers = async move {
-            let orders = core
-                .store()
-                .read(|tx| tx.home::<CompendiumTables>().many::<Order>(ORDERS, ()));
-            // A home that cannot be read runs nothing, and its next opening
-            // finds the same orders.
-            for order in orders.await.unwrap_or_default() {
-                carry(&core, order.build);
-            }
+        let work = move |token: Token| -> BoxFuture<'static, Exit> {
+            let core = core.clone();
+            Box::pin(async move {
+                loop {
+                    let looked = goes_on(&core).await;
+                    let waits = async {
+                        if looked.is_ok() {
+                            core.left.notified().await;
+                        }
+                        sleep(AGAIN).await;
+                    };
+                    tokio::select! {
+                        () = token.cancelled() => return Exit::Done,
+                        () = waits => {}
+                    }
+                    if let Err(why) = looked {
+                        return Exit::Fault(why.reason);
+                    }
+                }
+            })
         };
         let tasks = self.core.sanctum.tasks();
-        tasks.effect("compendium.recover", Box::pin(recovers));
+        tasks.run("compendium.builds", Box::new(work));
     }
+}
+
+/// Carries every order that is open.
+async fn goes_on(core: &Arc<Core>) -> Result<(), Refusal> {
+    let orders = core
+        .store()
+        .read(|tx| tx.home::<CompendiumTables>().many::<Order>(ORDERS, ()));
+    for order in orders.await? {
+        carry(core, order.build);
+    }
+    Ok(())
 }
 
 /// A build that is to be ordered, as its source and its libraries were read.
@@ -873,8 +902,12 @@ fn carry(core: &Arc<Core>, build: RunId) {
         let core = core.clone();
         async move {
             // What stops it here is the home's own trouble: its row stays
-            // open, and the next opening runs it again.
-            let _ = carried(&core, build).await;
+            // open. Where that may pass it is gone on with in a while, and
+            // else by the next opening.
+            let left = carried(&core, build).await;
+            if left.is_err_and(|why| why.class == Class::Unavailable) {
+                core.left.notify_one();
+            }
         }
     };
     let tasks = core.sanctum.tasks();
@@ -1112,6 +1145,11 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
         }
         None => None,
     };
+    // An end that keeps no version gives a place back and takes no room.
+    let lane = match staged {
+        Some(Ok(_)) => Lane::Normal,
+        _ => Lane::Control,
+    };
     let log = match tail(&log) {
         "" => None,
         // A log there is no room for is not why a build is lost.
@@ -1120,8 +1158,8 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
             .await
             .ok(),
     };
-    let of = core.clone();
-    let ended = core.store().write(Lane::Normal, move |tx| {
+    let (of, full) = (core.clone(), Refusal::from(StoreError::Depleted).reason);
+    let ended = core.store().write(lane, move |tx| {
         let grant = match order.enter(&of, tx) {
             Ok(grant) => grant,
             Err(why) if why.class == Class::Unavailable => return Err(why),
@@ -1150,7 +1188,10 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
         let (outcome, artifact) = match (stored, why) {
             (Ok(artifact), _) => (BUILT.to_owned(), Some(artifact)),
             (Err(_), Some(why)) => (why, None),
-            (Err(why), None) if why.class == Class::Unavailable => return Err(why),
+            // A disk with no room for what it made is why there is none.
+            (Err(why), None) if why.class == Class::Unavailable && why.reason != full => {
+                return Err(why);
+            }
             (Err(why), None) => (why.reason.as_str().to_owned(), None),
         };
         order.drop(tx)?;
