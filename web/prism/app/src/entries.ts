@@ -130,20 +130,28 @@ export function entry(ground: Ground, named: string): View {
   page.add(about);
 
   let shown = false;
+  /** Which reading of the entry is the last: one before it draws nothing and says nothing, however late it is answered. */
+  let readings = 0;
   /** The defaults of the version in use, which may be another than the one this page describes. A scroll has none. */
-  const defaults = async ({ entry, active, described }: Inspected): Promise<Record<string, unknown>> => {
+  const defaults = async ({ entry, active, described }: Inspected, say: (sentence: string) => void): Promise<Record<string, unknown>> => {
     if (active === undefined || isScroll(entry)) return {};
     let used = described;
     if (used?.version !== active) {
-      const answer = await page.does(() => kernel.call("entry.inspect", { entry: at(entry, active) }), "Which defaults it has could not be read. Open the page again to change them.");
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry: at(entry, active) }), "Which defaults it has could not be read. Open the page again to change them.", say);
       used = answer && "entry" in answer ? answer.entry.described : undefined;
     }
     return (used?.manifest as { defaults?: Record<string, unknown> } | undefined)?.defaults ?? {};
   };
   const read = async () => {
-    const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "This entry could not be read.");
+    const mine = ++readings;
+    const isLast = () => !over && mine === readings;
+    const say = (sentence: string) => void (isLast() && page.say(sentence));
+    const answer = await page.does(() => kernel.call("entry.inspect", { entry: named }), "This entry could not be read.", say);
+    if (!isLast()) return;
     if (answer && "entry" in answer) {
-      about.replaceChildren(...drawn(answer.entry, await defaults(answer.entry)));
+      const offered = await defaults(answer.entry, say);
+      if (!isLast()) return;
+      about.replaceChildren(...drawn(answer.entry, offered));
       shown = true;
     } else if (!shown) {
       about.replaceChildren(button("Try again", read));

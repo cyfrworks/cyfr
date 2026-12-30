@@ -612,6 +612,46 @@ test("the defaults a form offers are those of the version it writes to, whicheve
   assert.match(made.textContent, /Not just now\.|could not be read/);
 });
 
+test("only the last reading of an entry draws its page, however late one before it is answered", async () => {
+  const [first, second] = ["t:local.mine:1.0.0", "t:local.mine:2.0.0"];
+  // The entry itself, or the defaults of the version in use; and that it is answered, or refused.
+  for (const late of [first, second]) for (const isRefused of [false, true]) {
+    let active: string | undefined = "1.0.0";
+    let isHeld = false;
+    let answers: (() => void) | undefined;
+    const { ground: on } = await ground({
+      "entry.inspect": ({ entry: asked }: Json) => {
+        const { entry: held } = reads("entry.inspect", {}) as Json;
+        const version = asked.split(":")[2];
+        const versions = ["2.0.0", "1.0.0"].map((version) => ({ version, digest: `sha256:${"a".repeat(64)}`, origin: "forked", stored_at: 1 }));
+        const { active: _, ...rest } = held;
+        const said = { entry: { ...rest, entry: "t:local.mine", ...(active ? { active } : {}), versions, described: { ...held.described, version, manifest: { defaults: { days: 3 } } } } };
+        if (!isHeld || asked !== late) return said;
+        isHeld = false;
+        return new Promise((resolve) => (answers = () => resolve(isRefused ? refusal("store_unavailable", "Not just now.", "unavailable") : said)));
+      },
+      "entry.activate": ({ entry }: Json) => ((active = "2.0.0"), { activated: { entry } }),
+      "entry.deactivate": ({ entry }: Json) => ((active = undefined), { deactivated: { entry } }),
+    });
+    const made = await shown(entry(on, first));
+    isHeld = true;
+    rowOf(made, "2.0.0").button("Use this version").click();
+    await turns();
+    // What is on the screen can still be used.
+    const off = form(made, "Switch this off");
+    off.setAttribute("open", "");
+    off.button("Switch this off").click();
+    await turns();
+    assert.equal(form(made, "Switch this off"), undefined);
+    assert.ok(answers, late);
+    answers();
+    await turns();
+    assert.equal(active, undefined);
+    assert.deepEqual([form(made, "Switch this off"), form(made, "Change its defaults")], [undefined, undefined], late);
+    assert.doesNotMatch(made.textContent, /Not just now|could not be read/, late);
+  }
+});
+
 test("removing an entry names what is paused with it", async () => {
   const std = (n: number) => `std_01a09fee-07cc-791f-a598-e7f90608c9e${n}`;
   const at = { cron: { expression: "0 8 * * *", zone: 0 } };
