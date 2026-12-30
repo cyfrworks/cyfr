@@ -320,6 +320,8 @@ export function endsInTime(ending) {
 export class Stream {
   /** Every item heard, `{ seq, data }`. */
   items = [];
+  /** What the home said of it after it had ended it, which is nothing where the home keeps its word. */
+  late = [];
   /** Why it ended, once it has: the home's reason, or `closed` with its socket or by its reader. */
   ended;
   #ends;
@@ -364,6 +366,7 @@ export class Stream {
 
   /** An item of it, as its socket heard it. */
   hears({ seq, data }) {
+    if (this.#why) return void this.late.push({ seq, data });
     const at = this.items.push({ seq, data }) - 1;
     for (const wait of [...this.#waits]) wait(at);
     // By half at a time, as a kernel does, unless whoever waited for this one reads no more.
@@ -459,13 +462,17 @@ export class Sync {
   sub(stream, args = {}, { cursor, credit } = {}) {
     const id = this.#next++;
     const ahead = credit === undefined && !FIRST_LANE.includes(stream) ? CREDIT : undefined;
-    const read = new Stream(stream, { ahead, within: this.#home.within, says: (frame) => this.#socket.say({ ...frame, id }) });
+    const says = (frame) => {
+      // What crosses its reader's last word on the way is nobody's to hear. One the home ends is listened to still.
+      if (frame.t === "unsub") this.#streams.delete(id);
+      this.#socket.say({ ...frame, id });
+    };
+    const read = new Stream(stream, { ahead, within: this.#home.within, says });
     if (this.#ended) {
       read.over("closed", this.#ended);
       return read;
     }
     this.#streams.set(id, read);
-    void read.ended.then(() => this.#streams.delete(id));
     const asked = { cursor, credit: credit ?? ahead };
     this.#socket.say({ t: "sub", id, stream, args, ...Object.fromEntries(Object.entries(asked).filter(([, said]) => said !== undefined)) });
     return read;

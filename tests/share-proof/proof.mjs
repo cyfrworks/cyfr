@@ -171,7 +171,7 @@ try {
   assert.ok(waiting.card, "it asked nobody");
   const account = theirs.identifier;
   assert.equal((await admin.call("door.deny", { account })).denied.person, beaId);
-  assert.notEqual((await endsInTime(bea.sync.over)).revoked, undefined);
+  assert.deepEqual(await endsInTime(bea.sync.over), { revoked: "ended", code: 1000, why: undefined });
   await assert.rejects(bea.session.call("share.list", {}), /not_signed_in/);
   await assert.rejects(cell.signsIn("bea"), /not_admitted/);
   assert.deepEqual([called(), await uses(last)], [[], []]);

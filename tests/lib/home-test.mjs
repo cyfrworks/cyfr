@@ -193,7 +193,8 @@ async function opened(t) {
   const sync = await somebody(port).sync({ resume: "act_0" });
   t.after(() => sync.close());
   const item = (id, seq, data) => ({ t: "ev", id, seq, data });
-  return { sync, heard, says, hears, item, closes: (code) => to.end(framed(8, Buffer.from([code >> 8, code & 255]))) };
+  const breaks = () => to.write(framed(1, Buffer.from("{")));
+  return { sync, heard, says, hears, item, breaks, closes: (code) => to.end(framed(8, Buffer.from([code >> 8, code & 255]))) };
 }
 
 test("one socket carries every stream and call of a proof, and each hears its own", async (t) => {
@@ -227,6 +228,18 @@ test("one socket carries every stream and call of a proof, and each hears its ow
   await assert.rejects(events.until(() => undefined), /the stream thread\.events ended: revoked/);
   cards.unsub();
   assert.deepEqual([await hears("unsub"), await cards.ended], [{ t: "unsub", id: 1 }, "closed"]);
+});
+
+test("what is said of a stream after its end is kept as that, unless its reader ended it", async (t) => {
+  const { sync, says, hears, item } = await opened(t);
+  const [ended, left, beside] = [sync.sub("a.b"), sync.sub("c.d"), sync.sub("e.f")];
+  left.unsub();
+  await hears("unsub");
+  says(item(1, 1, "before"), { t: "end", id: 1, reason: "revoked" }, item(1, 2, "after"), item(2, 1, "crossed"), item(3, 1, "beside"));
+  await beside.until((data) => data);
+  const heard = ({ items, late }) => [items, late].map((all) => all.map(({ data }) => data));
+  assert.deepEqual([await ended.ended, await left.ended], ["revoked", "closed"]);
+  assert.deepEqual([ended, left, beside].map(heard), [[["before"], ["after"]], [[], []], [["beside"], []]]);
 });
 
 test("a stream is asked for more as it is read, and one that is given credit has that and no more", async (t) => {
@@ -281,13 +294,15 @@ test("whoever waits is told when the session or the socket is over, and nobody w
   for (const [ends, over, why] of [
     [({ says, closes }) => (says({ t: "revoke", reason: "ended" }), closes(1000)), { revoked: "ended", code: 1000 }, /the session is over: ended/],
     [({ closes }) => closes(1001), { revoked: undefined, code: 1001 }, /the home closed its socket/],
+    // What cannot be read is no close of the home's.
+    [({ says, breaks }) => (says({ t: "revoke", reason: "ended" }), breaks()), { revoked: "ended", code: undefined, why: "SyntaxError" }, /the session is over: ended/],
   ]) {
     const here = await opened(t);
     const cards = here.sync.sub("system.cards");
     const waits = [cards.until(() => undefined), here.sync.call("note.add", {})].map((it) => assert.rejects(it, why));
     ends(here);
-    const { revoked, code } = await here.sync.over;
-    assert.deepEqual([{ revoked, code }, await cards.ended], [over, "closed"]);
+    const { revoked, code, why: broke } = await here.sync.over;
+    assert.deepEqual([{ revoked, code, why: broke?.name }, await cards.ended], [{ why: undefined, ...over }, "closed"]);
     await Promise.all(waits);
     await assert.rejects(here.sync.sub("system.cards").until(() => undefined), why);
     await assert.rejects(here.sync.call("note.add", {}), why);
