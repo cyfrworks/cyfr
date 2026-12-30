@@ -47,7 +47,7 @@ const (
 	EventExited
 	// EventGiveWay: the keeper asked the spawn's place to give way.
 	EventGiveWay
-	// EventHostRefused: the spawn asked for a host it is not let reach (Host).
+	// EventHostRefused: the spawn asked for a host by name and did not reach it (Refused).
 	EventHostRefused
 	// EventReleased: the keeper retired the spawn; nothing of it is left.
 	EventReleased
@@ -70,7 +70,8 @@ type Event struct {
 	Stream byte
 	Data   []byte
 	Exit   protocol.Exited
-	Host   string
+	// Refused is an EventHostRefused's.
+	Refused protocol.RefusedHost
 }
 
 var kindNames = map[EventKind]string{

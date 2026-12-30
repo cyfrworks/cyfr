@@ -127,7 +127,7 @@ func (r *poolRole) sync(t *testing.T) {
 }
 
 func placeLine(id, kind, athanor, subject string) string {
-	m := map[string]any{"v": 17, "type": "place", "id": id, "kind": kind}
+	m := map[string]any{"v": protocol.Version, "type": "place", "id": id, "kind": kind}
 	if athanor != "" {
 		m["athanor"] = athanor
 	}

@@ -181,6 +181,8 @@ func (g *fakeRouteGuard) Machines() string {
 	return g.machines
 }
 
+func (g *fakeRouteGuard) Heard() {}
+
 func (g *fakeRouteGuard) Live(r guard.Route) bool {
 	g.mu.Lock()
 	live, after := !g.dead && r.Conn == g.conn, g.afterLive
@@ -692,6 +694,10 @@ func TestAGivenResolverIsAskedTheHosts(t *testing.T) {
 	}
 }
 
+func notNamed(host string) protocol.RefusedHost {
+	return protocol.RefusedHost{Host: host, Reason: protocol.ReasonNotNamed}
+}
+
 // A host the guard refuses a spawn reaches its role once, after the spawned
 // that names the spawn however early the guard said it, and none of a route
 // the keeper runs no spawn on.
@@ -700,7 +706,7 @@ func TestARefusedHostIsToldTheRoleAfterItsSpawn(t *testing.T) {
 	var early string
 	k.guard.before = func(spawnID string) {
 		early = spawnID
-		k.s.hostRefused(spawnID, "early.example.com")
+		k.s.hostRefused(spawnID, notNamed("early.example.com"))
 	}
 	req := spawnRequest(t, k.attach, "r1", "sleep 30", nil, false, 64<<20)
 	k.handleSpawn(t, req)
@@ -708,12 +714,12 @@ func TestARefusedHostIsToldTheRoleAfterItsSpawn(t *testing.T) {
 	if spawned["type"] != protocol.TypeSpawned || spawned["spawn_id"] != early {
 		t.Fatalf("answered %v before its spawned", spawned)
 	}
-	k.s.hostRefused("ffffffffffffffffffffffffffffffff", "nobody.example.com")
+	k.s.hostRefused("ffffffffffffffffffffffffffffffff", notNamed("nobody.example.com"))
 	for _, host := range []string{"early.example.com", "late.example.com", "late.example.com", "not a host", "last.example.com"} {
-		k.s.hostRefused(early, host)
+		k.s.hostRefused(early, notNamed(host))
 	}
 	for _, want := range []string{"early.example.com", "late.example.com", "last.example.com"} {
-		if got := k.reply(t); got["type"] != protocol.TypeHostRefused || got["spawn_id"] != early || got["host"] != want {
+		if got := k.reply(t); got["type"] != protocol.TypeHostRefused || got["spawn_id"] != early || got["host"] != want || got["reason"] != protocol.ReasonNotNamed {
 			t.Errorf("told %v, want %s refused", got, want)
 		}
 	}
@@ -726,16 +732,16 @@ func TestAGuestSaysOfItsSessionsNoMoreThanAGuard(t *testing.T) {
 	sp := &spawn{id: "aa", client: c, hostsTold: true}
 	l := &guestLink{s: &server{}, spawns: map[string]*spawn{"00112233445566778899aabbccddeeff": sp}}
 	say := func(host string) {
-		line, _ := json.Marshal(protocol.NewHostRefused("00112233445566778899aabbccddeeff", host))
+		line, _ := json.Marshal(protocol.NewHostRefused("00112233445566778899aabbccddeeff", notNamed(host)))
 		if l.dispatch(line) {
 			t.Fatal("a refused host answers a request")
 		}
 	}
 	say("Not a host")
-	for i := range 2 * guard.MaxUnnamed {
+	for i := range 2 * guard.MaxUnreached {
 		say(fmt.Sprintf("h%d.example.com", i))
 	}
-	if len(c.out) != guard.MaxUnnamed || c.out[0] != any(protocol.NewHostRefused("aa", "h0.example.com")) {
+	if len(c.out) != guard.MaxUnreached || c.out[0] != any(protocol.NewHostRefused("aa", notNamed("h0.example.com"))) {
 		t.Fatalf("the role is told %v", c.out)
 	}
 }

@@ -794,7 +794,7 @@ type spawn struct {
 	// refusedHosts are the hosts it asked for and was refused, of which its
 	// role was told the first toldHosts; hostsTold says that its spawned is
 	// sent, and each is told as it is met. s.mu guards the three.
-	refusedHosts []string
+	refusedHosts []protocol.RefusedHost
 	toldHosts    int
 	hostsTold    bool
 	// roomHeld is what holds the VM where its guest refused its place for
@@ -1787,8 +1787,7 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 		return sp, code
 	}
 	s.log.Info("spawn %s: uid %d, leader pid %d", sp.id, uid, sp.leader.pid)
-	s.send(c, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
-	s.tellRefused(sp)
+	s.announce(sp, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
 	go s.watchLeader(sp)
 	return sp, ""
 }
@@ -2273,6 +2272,11 @@ func (s *server) reportExit(sp *spawn) {
 		default:
 			c := sp.leader.status.ExitStatus()
 			code = &c
+		}
+		// Who hears of the exit may ask no more of the spawn: what it was
+		// refused comes before.
+		if s.guard != nil {
+			s.guard.Heard()
 		}
 		s.send(sp.client, protocol.NewExited(sp.id, code, sig, memory))
 	})

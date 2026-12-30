@@ -21,6 +21,8 @@ import (
 	"time"
 
 	"golang.org/x/net/dns/dnsmessage"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // islandNames stands in for the island's resolver: it answers every name
@@ -50,15 +52,23 @@ func (i *islandNames) answer(query []byte) []byte {
 
 func startIslandNames(t *testing.T) *islandNames {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
+	// One port of both kinds, which another process may hold one of.
+	var pc net.PacketConn
+	var ln net.Listener
+	for range 20 {
+		var err error
+		if ln, err = net.Listen("tcp", "127.0.0.1:0"); err != nil {
+			t.Fatal(err)
+		}
+		if pc, err = net.ListenPacket("udp", ln.Addr().String()); err == nil {
+			break
+		}
+		ln.Close()
 	}
-	i := &islandNames{addr: pc.LocalAddr().String()}
-	ln, err := net.Listen("tcp", i.addr)
-	if err != nil {
-		t.Fatal(err)
+	if pc == nil {
+		t.Fatal("no port is free for UDP and TCP")
 	}
+	i := &islandNames{addr: ln.Addr().String()}
 	t.Cleanup(func() { pc.Close(); ln.Close() })
 	go func() {
 		buf := make([]byte, 65535)
@@ -175,8 +185,8 @@ func (a asker) says(t *testing.T, network, name string, kind dnsmessage.Type) st
 }
 
 // A route held to its hosts names them alone: each has the addresses the
-// route was admitted with, any other is a name there is not, which its keeper
-// is told once, and no query, whatever its name holds, reaches the island's
+// route was admitted with, any other is a name there is not, its keeper is told
+// once of each that is not reached, and no query, whatever its name holds, reaches the island's
 // resolver.
 func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	island := startIslandNames(t)
@@ -216,9 +226,10 @@ func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	if asked := island.asked(); len(asked) != 0 {
 		t.Fatalf("the island's resolver was asked %q", asked)
 	}
-	for _, name := range []string{"c2vjcmv0.attacker.example", "c2vjcmv0.api.example.com", "example.com", "cyfrd"} {
-		if m := keeper.read(t); m.Type != TypeUnnamed || m.SpawnID != testSpawn || m.Name != name {
-			t.Errorf("the keeper is told %+v, want %s refused to the spawn", m, name)
+	for _, want := range []refusal{{"six.example.com", protocol.ReasonNoIPv4}, {"c2vjcmv0.attacker.example", protocol.ReasonNotNamed},
+		{"c2vjcmv0.api.example.com", protocol.ReasonNotNamed}, {"example.com", protocol.ReasonNotNamed}, {"cyfrd", protocol.ReasonNotNamed}} {
+		if m := keeper.read(t); m.Type != TypeUnreached || m.SpawnID != testSpawn || m.Name != want.name || m.Reason != want.reason {
+			t.Errorf("the keeper is told %+v, want %+v of the spawn", m, want)
 		}
 	}
 	if m := keeper.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); m.Type != TypeCleared {
@@ -226,22 +237,28 @@ func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	}
 }
 
-// What a resolver tries next, the same name below its search domains, is not
-// told, nor an address asked for backwards, and no more than MaxUnnamed are.
-func TestARefusedNameIsToldOnceAndNoMoreThanItsBound(t *testing.T) {
+// Each name is told once and two names are two, but for what a resolver tries
+// next: the name it was refused below one of its search domains, which no
+// connection asks for so. An address asked for backwards is no host, and no more
+// than MaxUnreached are told.
+func TestAnUnreachedNameIsToldOnceAndNoMoreThanItsBound(t *testing.T) {
 	var told []string
-	r := &refusedNames{tell: func(name string) { told = append(told, name) }}
-	for _, name := range []string{"a.example", "a.example", "a.example.corp.internal", "a.examples", "4.3.2.1.in-addr.arpa", "1.2.3.4", "_sip._tcp", "x y"} {
-		r.add(name)
+	u := &unreached{search: searchDomains("nameserver 127.0.0.11\nsearch old.internal\nsearch corp.internal Lab.internal.\n"),
+		tell: func(refused protocol.RefusedHost) { told = append(told, refused.Host) }}
+	for _, name := range []string{"download.example", "download.example", "download.example.corp.internal", "download.example.lab.internal",
+		"download.example.org", "download.examples", "download.example.old.internal", "4.3.2.1.in-addr.arpa", "1.2.3.4", "x y"} {
+		u.asked(name, protocol.ReasonNotNamed)
 	}
-	if want := []string{"a.example", "a.examples"}; !slices.Equal(told[:2], want) || slices.ContainsFunc(told, func(n string) bool { return strings.Contains(n, " ") || strings.HasSuffix(n, "arpa") || n == "1.2.3.4" }) {
-		t.Fatalf("told %q", told)
+	u.dialled("download.example.corp.internal", protocol.ReasonNotNamed)
+	want := []string{"download.example", "download.example.org", "download.examples", "download.example.old.internal", "download.example.corp.internal"}
+	if !slices.Equal(told, want) {
+		t.Fatalf("told %q, want %q", told, want)
 	}
-	for i := range 2 * MaxUnnamed {
-		r.add(fmt.Sprintf("h%d.example", i))
+	for i := range 2 * MaxUnreached {
+		u.asked(fmt.Sprintf("h%d.example", i), protocol.ReasonNotNamed)
 	}
-	if len(told) != MaxUnnamed {
-		t.Errorf("%d names are told, not %d", len(told), MaxUnnamed)
+	if len(told) != MaxUnreached {
+		t.Errorf("%d names are told, not %d", len(told), MaxUnreached)
 	}
 }
 
@@ -253,7 +270,7 @@ func TestEachAdmittedHostResolvesAgainInAVM(t *testing.T) {
 	files := four(t)
 	machine := askerOf(t, files[1], files[2])
 	r := dialRaw(t, ts.path)
-	if m := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","machine_uid":30201,"reach":"hosts","hosts":[
+	if m := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","machine_uid":30201,"reach":"hosts","hosts":[
 		{"name":"both.example.com","addresses":["1.2.3.4","2606:4700::1111"]},{"name":"six.example.com","addresses":["2606:4700::1111"]}]}`), files...); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
@@ -318,7 +335,7 @@ func TestAMachinesNamesFollowItsReach(t *testing.T) {
 		}
 	}
 	says("NameError")
-	if m := r.read(t); m.Type != TypeUnnamed {
+	if m := r.read(t); m.Type != TypeUnreached {
 		t.Fatalf("the refused name is told as %+v", m)
 	}
 	for _, c := range []struct{ reach, want string }{
@@ -385,11 +402,11 @@ func TestWhatIsNoQueryIsNotAnsweredAsOne(t *testing.T) {
 		"two questions":  {two, dnsmessage.RCodeFormatError, false},
 		"another opcode": {status, dnsmessage.RCodeNotImplemented, false},
 	} {
-		got, unnamed := k.answer(c.query, false)
+		got, refused := k.answer(c.query, false)
 		var m dnsmessage.Message
 		err := m.Unpack(got)
-		if unnamed != "" || c.none != (got == nil) || !c.none && (err != nil || m.RCode != c.want || len(m.Answers) != 0) {
-			t.Errorf("%s is answered %+v, refusing %q (%v)", name, m, unnamed, err)
+		if refused != (refusal{}) || c.none != (got == nil) || !c.none && (err != nil || m.RCode != c.want || len(m.Answers) != 0) {
+			t.Errorf("%s is answered %+v, refusing %q (%v)", name, m, refused, err)
 		}
 	}
 }

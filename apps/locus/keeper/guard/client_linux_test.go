@@ -16,10 +16,13 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // scriptedGuard is a guard the test drives by hand: it greets with netns
@@ -555,7 +558,9 @@ func TestTheKeeperIsToldEachNameTheGuardRefuses(t *testing.T) {
 	v := loadVectors(t)
 	g := startScripted(t, "net:[7]")
 	lost, told := newLost(), make(chan string, 4)
-	c := NewClient(g.path, "net:[7]", lost.report, func(spawnID, name string) { told <- spawnID + " " + name })
+	c := NewClient(g.path, "net:[7]", lost.report, func(spawnID string, refused protocol.RefusedHost) {
+		told <- spawnID + " " + refused.Host + " " + refused.Reason
+	})
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
 	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
@@ -567,23 +572,61 @@ func TestTheKeeperIsToldEachNameTheGuardRefuses(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write(v.Unnamed)
+	write(v.Unreached)
 	answer(t, conn, Message{Type: TypeAdmitted, SpawnID: testSpawn})
 	if err := <-done; err != nil {
-		t.Fatalf("the admit after an unnamed: %v", err)
+		t.Fatalf("the admit after an unreached: %v", err)
 	}
-	write(v.Unnamed)
+	write(v.Unreached)
 	for range 2 {
-		if got := <-told; got != testSpawn+" raw.githubusercontent.com" {
+		if got := <-told; got != testSpawn+" raw.githubusercontent.com not_named" {
 			t.Errorf("the keeper is told %q", got)
 		}
 	}
-	for _, n := range v.NotUnnamed {
+	for _, n := range v.NotUnreached {
 		m, err := Decode(n.Message)
-		if err != nil || checkUnnamed(m) == nil {
-			t.Errorf("%s is taken as an unnamed (%v)", n.Why, err)
+		if err != nil || checkUnreached(m) == nil {
+			t.Errorf("%s is taken as an unreached (%v)", n.Why, err)
 		}
 	}
-	write(v.NotUnnamed[0].Message)
+	write(v.NotUnreached[0].Message)
 	lost.wait(t)
+}
+
+// Whoever asks what the guard has said has all of it that was said before: none
+// is still on its way to them. A keeper that was given nobody to tell goes on.
+func TestWhatTheGuardSaidIsHeardBeforeWhatIsAskedNext(t *testing.T) {
+	v := loadVectors(t)
+	for _, unheard := range []bool{false, true} {
+		g := startScripted(t, "net:[7]")
+		var told atomic.Int32
+		tell := func(string, protocol.RefusedHost) {
+			time.Sleep(time.Millisecond) // sleep-ok: a hearer that takes its time
+			told.Add(1)
+		}
+		if unheard {
+			tell = nil
+		}
+		c := NewClient(g.path, "net:[7]", nil, tell)
+		c.Heard()
+		netns, udp, tcp := descriptors(t)
+		done := make(chan error, 1)
+		go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
+		conn := g.accept(t)
+		request(t, conn)
+		answer(t, conn, Message{Type: TypeAdmitted, SpawnID: testSpawn})
+		if err := <-done; err != nil {
+			t.Fatal(err)
+		}
+		for round := range 20 {
+			for range 3 {
+				if _, err := conn.Write(v.Unreached); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if c.Heard(); !unheard && int(told.Load()) != 3*(round+1) {
+				t.Fatalf("%d of %d were told", told.Load(), 3*(round+1))
+			}
+		}
+	}
 }

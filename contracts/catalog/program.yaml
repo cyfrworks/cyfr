@@ -113,7 +113,7 @@ operations:
   # What was refused is said here and not in program.list: a name is text the
   # program chose, and no turn is given it.
   program.refusals:
-    summary: The hosts a program of yours asked for and was not let reach.
+    summary: The hosts a program of yours asked for by name and did not reach.
     effect: read
     planes: [external]
     caller: person
@@ -378,7 +378,9 @@ $defs:
       reason: { $ref: "#/$defs/RefusalReason" }
       at: { type: integer, minimum: 0, maximum: 9007199254740991 }
   # not_named: it is none of the hosts the program may reach.
-  RefusalReason: { type: string, enum: [not_named] }
+  # no_ipv4: it is one of them, and has no IPv4 address, which is all that a
+  # program reaches.
+  RefusalReason: { type: string, enum: [not_named, no_ipv4] }
   Session:
     type: object
     additionalProperties: false

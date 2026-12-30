@@ -25,7 +25,7 @@ export type ProgramDeleteAnswer = { deleted: { program: Name } };
 export type ProgramListArgs = Record<string, never>;
 export type ProgramListAnswer = { programs: { programs: Array<Program> } };
 
-/** The hosts a program of yours asked for and was not let reach. */
+/** The hosts a program of yours asked for by name and did not reach. */
 export interface ProgramRefusalsArgs {
   program: Name;
 }
@@ -123,7 +123,7 @@ export interface Refusal {
   reason: RefusalReason;
 }
 
-export type RefusalReason = "not_named";
+export type RefusalReason = "not_named" | "no_ipv4";
 
 export interface Resize {
   columns: Columns;

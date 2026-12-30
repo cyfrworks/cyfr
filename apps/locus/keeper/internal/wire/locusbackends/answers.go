@@ -375,15 +375,15 @@ type Line struct {
 }
 
 // RecvAnswer answers a recv. RefusedHosts are the hosts its process asked for
-// so far and was not let reach, empty when absent. ExitCode is nil when absent, and present only
+// by name so far and did not reach, empty when absent. ExitCode is nil when absent, and present only
 // once Running is false; EndedBy is as SessionStatus's.
 type RecvAnswer struct {
-	Lines        []Line   `json:"lines"`
-	Dropped      uint64   `json:"dropped"`
-	RefusedHosts []string `json:"refused_hosts"`
-	Running      bool     `json:"running"`
-	ExitCode     *int     `json:"exit_code"`
-	EndedBy      string   `json:"ended_by"`
+	Lines        []Line                 `json:"lines"`
+	Dropped      uint64                 `json:"dropped"`
+	RefusedHosts []protocol.RefusedHost `json:"refused_hosts"`
+	Running      bool                   `json:"running"`
+	ExitCode     *int                   `json:"exit_code"`
+	EndedBy      string                 `json:"ended_by"`
 }
 
 // Chunk is one buffered chunk of a terminal's bytes, by its sequence
@@ -395,12 +395,12 @@ type Chunk struct {
 
 // OutputAnswer answers an output, as RecvAnswer a recv.
 type OutputAnswer struct {
-	Chunks       []Chunk  `json:"chunks"`
-	Dropped      uint64   `json:"dropped"`
-	RefusedHosts []string `json:"refused_hosts"`
-	Running      bool     `json:"running"`
-	ExitCode     *int     `json:"exit_code"`
-	EndedBy      string   `json:"ended_by"`
+	Chunks       []Chunk                `json:"chunks"`
+	Dropped      uint64                 `json:"dropped"`
+	RefusedHosts []protocol.RefusedHost `json:"refused_hosts"`
+	Running      bool                   `json:"running"`
+	ExitCode     *int                   `json:"exit_code"`
+	EndedBy      string                 `json:"ended_by"`
 }
 
 // PacksAnswer answers a packs_hold (State "held" or "missing") and a
@@ -507,21 +507,25 @@ func WriteOutput(a OutputAnswer) ([]byte, error) {
 	return c.write(m, "session", MaxSessionBytes)
 }
 
-// refusedHosts checks and sets the hosts a process was refused: exact
-// hostnames, each once, MaxRefusedHosts at most, and absent for none.
-func (c *checker) refusedHosts(m map[string]any, hosts []string) {
+// refusedHosts checks and sets the hosts a process did not reach: each an exact
+// hostname and a reason, no host twice, MaxRefusedHosts at most, and absent for
+// none.
+func (c *checker) refusedHosts(m map[string]any, hosts []protocol.RefusedHost) {
 	if len(hosts) == 0 {
 		return
 	}
 	if len(hosts) > MaxRefusedHosts {
 		c.fail("too_many", "refused_hosts")
 	}
-	for i, host := range hosts {
-		if !protocol.ValidHost(host) || slices.Contains(hosts[:i], host) {
+	said, seen := make([]any, len(hosts)), map[string]bool{}
+	for i, h := range hosts {
+		if !h.Valid() || seen[h.Host] {
 			c.fail("invalid_field", at("refused_hosts", i))
 		}
+		seen[h.Host] = true
+		said[i] = map[string]any{"host": h.Host, "reason": h.Reason}
 	}
-	m["refused_hosts"] = hosts
+	m["refused_hosts"] = said
 }
 
 // ended checks and sets what a recv's and an output's answers carry after

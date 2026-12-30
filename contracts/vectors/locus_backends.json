@@ -6635,28 +6635,40 @@
     "answer_memory": "{\"dropped\":0,\"ended_by\":\"machine\",\"lines\":[],\"running\":false,\"version\":13}"
   },
   "refused_hosts": {
-    "comment": "What answers a recv or an output may carry refused_hosts, the hosts its process asked for by name so far and was not let reach: exact lowercase hostnames, each once, 1 to bounds.max_refused_hosts of them, and absent where there is none. Each valid answer reads to its hosts and writes back to its bytes; each invalid one is refused with the error named, of refused_hosts.",
+    "comment": "What answers a recv or an output may carry refused_hosts, the hosts its process asked for by name so far and did not reach, each with why: not_named where it is none of the hosts its row names, no_ipv4 where it is one of them and has no IPv4 address. Each host is an exact lowercase hostname, no two are one, and there are 1 to bounds.max_refused_hosts of them; the member is absent where there is none. Each valid answer reads to its hosts and writes back to its bytes; each invalid one is refused with the error named, of refused_hosts.",
     "valid": [
       {
         "type": "recv",
-        "body": "{\"dropped\":0,\"lines\":[],\"refused_hosts\":[\"raw.githubusercontent.com\"],\"running\":true,\"version\":13}",
+        "body": "{\"dropped\":0,\"lines\":[],\"refused_hosts\":[{\"host\":\"raw.githubusercontent.com\",\"reason\":\"not_named\"}],\"running\":true,\"version\":13}",
         "hosts": [
-          "raw.githubusercontent.com"
+          {
+            "host": "raw.githubusercontent.com",
+            "reason": "not_named"
+          }
         ]
       },
       {
         "type": "output",
-        "body": "{\"chunks\":[],\"dropped\":0,\"refused_hosts\":[\"b.example.com\",\"a.example.com\"],\"running\":true,\"version\":13}",
+        "body": "{\"chunks\":[],\"dropped\":0,\"refused_hosts\":[{\"host\":\"b.example.com\",\"reason\":\"not_named\"},{\"host\":\"a.example.com\",\"reason\":\"no_ipv4\"}],\"running\":true,\"version\":13}",
         "hosts": [
-          "b.example.com",
-          "a.example.com"
+          {
+            "host": "b.example.com",
+            "reason": "not_named"
+          },
+          {
+            "host": "a.example.com",
+            "reason": "no_ipv4"
+          }
         ]
       },
       {
         "type": "output",
-        "body": "{\"chunks\":[],\"dropped\":0,\"exit_code\":6,\"refused_hosts\":[\"a.example.com\"],\"running\":false,\"version\":13}",
+        "body": "{\"chunks\":[],\"dropped\":0,\"exit_code\":6,\"refused_hosts\":[{\"host\":\"a.example.com\",\"reason\":\"not_named\"}],\"running\":false,\"version\":13}",
         "hosts": [
-          "a.example.com"
+          {
+            "host": "a.example.com",
+            "reason": "not_named"
+          }
         ]
       },
       {
@@ -6679,28 +6691,46 @@
         "body": "{\"dropped\":0,\"lines\":[],\"refused_hosts\":null,\"running\":true,\"version\":13}"
       },
       {
+        "name": "text",
+        "type": "recv",
+        "error": "invalid_field",
+        "body": "{\"dropped\":0,\"lines\":[],\"refused_hosts\":[\"a.example.com\"],\"running\":true,\"version\":13}"
+      },
+      {
+        "name": "more",
+        "type": "recv",
+        "error": "invalid_field",
+        "body": "{\"dropped\":0,\"lines\":[],\"refused_hosts\":[{\"at\":1,\"host\":\"a.example.com\",\"reason\":\"not_named\"}],\"running\":true,\"version\":13}"
+      },
+      {
         "name": "an_address",
         "type": "recv",
         "error": "invalid_field",
-        "body": "{\"dropped\":0,\"lines\":[],\"refused_hosts\":[\"1.2.3.4\"],\"running\":true,\"version\":13}"
+        "body": "{\"dropped\":0,\"lines\":[],\"refused_hosts\":[{\"host\":\"1.2.3.4\",\"reason\":\"not_named\"}],\"running\":true,\"version\":13}"
+      },
+      {
+        "name": "no_reason",
+        "type": "recv",
+        "error": "invalid_field",
+        "body": "{\"dropped\":0,\"lines\":[],\"refused_hosts\":[{\"host\":\"a.example.com\",\"reason\":\"slow\"}],\"running\":true,\"version\":13}"
       },
       {
         "name": "capitals",
         "type": "output",
         "error": "invalid_field",
-        "body": "{\"chunks\":[],\"dropped\":0,\"refused_hosts\":[\"A.example.com\"],\"running\":true,\"version\":13}"
+        "body": "{\"chunks\":[],\"dropped\":0,\"refused_hosts\":[{\"host\":\"A.example.com\",\"reason\":\"not_named\"}],\"running\":true,\"version\":13}"
       },
       {
         "name": "twice",
         "type": "output",
         "error": "invalid_field",
-        "body": "{\"chunks\":[],\"dropped\":0,\"refused_hosts\":[\"a.example.com\",\"a.example.com\"],\"running\":true,\"version\":13}"
+        "body": "{\"chunks\":[],\"dropped\":0,\"refused_hosts\":[{\"host\":\"a.example.com\",\"reason\":\"not_named\"},{\"host\":\"a.example.com\",\"reason\":\"no_ipv4\"}],\"running\":true,\"version\":13}"
       },
       {
         "name": "too_many",
         "type": "output",
         "error": "too_many",
-        "body": "{\"chunks\":[],\"dropped\":0,\"refused_hosts\":[\"h0.example.com\",\"h1.example.com\",\"h2.example.com\",\"h3.example.com\",\"h4.example.com\",\"h5.example.com\",\"h6.example.com\",\"h7.example.com\",\"h8.example.com\",\"h9.example.com\",\"h10.example.com\",\"h11.example.com\",\"h12.example.com\",\"h13.example.com\",\"h14.example.com\",\"h15.example.com\",\"h16.example.com\"],\"running\":true,\"version\":13}"
+        "body": "{\"chunks\":[],\"dropped\":0,\"refused_hosts\":[{\"host\":\"h0.example.com\",\"reason\":\"not_named\"},{\"host\":\"h1.example.com\",\"reason\":\"not_named\"},{\"host\":\"h2.example.com\",\"reason\":\"not_named\"},{\"host\":\"h3.example.com\",\"reason\":\"not_named\"},{\"host\":\"h4.example.com\",\"reason\":\"not_named\"},{\"host\":\"h5.example.com\",\"reason\":\"not_named\"},{\"host\":\"h6.example.com\",\"reason\":\"not_named\"},{\"host\":\"h7.example.com\",\"reason\":\"not_named\"},{\"host\":\"h8.example.com\",\"reason\":\"not_named\"},{\"host\":\"h9.example.com\",\"reason\":\"not_named\"},{\"host\":\"h10.example.com\",\"reason\":\"not_named\"},{\"host\":\"h11.example.com\",\"reason\":\"not_named\"},{\"host\":\"h12.example.com\",\"reason\":\"not_named\"},{\"host\":\"h13.example.com\",\"reason\":\"not_named\"},{\"host\":\"h14.example.com\",\"reason\":\"not_named\"},{\"host\":\"h15.example.com\",\"reason\":\"not_named\"},{\"host\":\"h16.example.com\",\"reason\":\"not_named\"}],\"running\":true,\"version\":13}"
       }
     ]
   },
