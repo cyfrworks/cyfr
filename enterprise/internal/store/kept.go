@@ -17,8 +17,10 @@ import (
 // asked before anybody is given it, before it is deleted, and before the home itself comes
 // to be the node's (word).
 //
-// A home that this node has a row of is nobody else's to place here, so whatever is kept
-// under its id is what was found to be the home's as it came, or was made by it since.
+// A home of this node's own is nobody else's to place here, so whatever is kept under its id
+// is what was found to be the home's as it came, or was made by it since. One that this node
+// stands by for, or that is yet to be handed to it, is placed here by the node that has it and
+// by no other: what comes to be kept meanwhile is the home's too.
 
 // Elses is of what is kept on a node under a home's id and is not there by the word of the
 // node that asks for it. By is the node by whose word it is, or empty where nothing says
@@ -121,7 +123,13 @@ func signedOver(tx *sql.Tx, home string, shown [][]byte) (map[string]identity.Ha
 // and by the handovers that it shows.
 func (s *Store) Whose(home, node, by string, kept bool, shown [][]byte) error {
 	return s.write(func(tx *sql.Tx) error {
-		_, err := word(tx, home, node, by, kept, shown)
+		_, has, err := whose(tx, home)
+		if err == nil && has != "" && has != by {
+			err = &Elses{home, has}
+		}
+		if err == nil {
+			_, err = word(tx, home, node, by, kept, shown)
+		}
 		return err
 	})
 }

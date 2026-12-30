@@ -421,13 +421,19 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			}
 			b.host.Locus = locus
 			b.starts()
-			if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public(), false, nil); err != nil {
+			// The home's own node has it run there.
+			secret := strings.Repeat("0a", 32)
+			if err := errors.Join(b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1, Live: true}, a.key.Public(), false, nil), locus.Give(home, secret, func() error { return nil })); err != nil {
 				t.Fatal(err)
 			}
 			has := func(when string) {
 				t.Helper()
 				if text, err := os.ReadFile(disk); err != nil || string(text) != "kept" {
 					t.Errorf("%s: the disk is %q, %v", when, text, err)
+				}
+				own := b.state(home) == store.Open
+				if text, err := os.ReadFile(filepath.Join(b.root, "locus", "homes", home+".json")); err != nil || strings.Contains(string(text), secret) == own {
+					t.Errorf("%s: its Locus knows it by %q, %v", when, text, err)
 				}
 			}
 			// Until something of its teller has come, all of it is made anew by each node.

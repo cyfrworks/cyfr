@@ -333,7 +333,7 @@ func TestWhatIsKeptGoesWhereverItWasEndedInTheMiddle(t *testing.T) {
 		"the word is written down there and the Locus knows it still": func(_, k *node) {
 			c := k.credential(home, k)
 			c.Epoch, c.Live = c.Epoch+7, false
-			must(t, errors.Join(k.locus.Give(home, strings.Repeat("0a", 32)), k.rows.Heed(c, public(t, k, c.By), true, nil)))
+			must(t, errors.Join(k.locus.Give(home, strings.Repeat("0a", 32), func() error { return nil }), k.rows.Heed(c, public(t, k, c.By), true, nil)))
 			k.ends()
 			k.opens()
 		},

@@ -299,7 +299,9 @@ func (r *runs) provisions(c store.Credential, public ed25519.PublicKey, q ask) r
 		return is
 	}
 	delete(r.ended, c.Home)
-	if err := r.Locus.Give(c.Home, string(q.Secret)); err != nil {
+	if err := r.Locus.Give(c.Home, string(q.Secret), r.still(c.Home)); errors.Is(err, store.ErrOwn) {
+		return reply{Is: own}
+	} else if err != nil {
 		return r.refuses(c.Home, c.By, err)
 	}
 	r.promises(c.Home, q.Memory)
@@ -371,7 +373,22 @@ func (r *runs) forgets(home string) error {
 	r.mu.Lock()
 	delete(r.promised, home)
 	r.mu.Unlock()
-	return r.Locus.Take(home)
+	// What it is known by once it is this node's own is of its own opening.
+	if err := r.Locus.Take(home, r.still(home)); !errors.Is(err, store.ErrOwn) {
+		return err
+	}
+	return nil
+}
+
+// still is whether the home is another node's yet, and store.ErrOwn where it is this one's.
+func (r *runs) still(home string) func() error {
+	return func() error {
+		own, err := r.isOwn(home)
+		if err == nil && own {
+			err = store.ErrOwn
+		}
+		return err
+	}
 }
 
 // drains has nothing new come to the node from now on.
@@ -524,14 +541,14 @@ func (r *runs) bare() (is report, err error) {
 	return is, nil
 }
 
-// owned are the homes that this node has a row of. Of none is anything given to another node
-// here, nor taken from it: also of one that is removed, until all of it is gone that is to
-// be deleted.
+// owned are the homes that are this node's own (store.Home). Of none is anything given to
+// another node here, nor taken from it: also of one that is removed, until all of it is gone
+// that is to be deleted.
 func (r *runs) owned() (map[string]bool, error) {
 	rows, err := r.Rows.Homes()
 	mine := map[string]bool{}
 	for _, row := range rows {
-		mine[row.ID] = true
+		mine[row.ID] = !row.Theirs
 	}
 	return mine, err
 }

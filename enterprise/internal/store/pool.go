@@ -119,17 +119,22 @@ func (s *Store) Ended(home, node string) error {
 // are as Whose has them. That two nodes are both trusted here does not have the one
 // trust the other.
 //
-// A home that this node has a row of is ErrOwn, and nobody's word changes whose it is: that
-// what By had there has ended is written down.
+// A home of this node's own is ErrOwn, and nobody's word changes whose it is: that what By
+// had there has ended is written down. Of one that is another node's yet (Home.Theirs) that
+// one's word alone counts, whatever others show.
 func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error {
 	own := false
 	err := s.write(func(tx *sql.Tx) error {
 		err := isTrusted(tx, c.By, key)
+		var has string
 		if err == nil {
-			own, err = isOwn(tx, c.Home)
+			own, has, err = whose(tx, c.Home)
 		}
 		if err != nil {
 			return err
+		}
+		if has != "" && has != c.By {
+			return &Elses{c.Home, has}
 		}
 		if own {
 			_, err := tx.Exec("UPDATE credentials SET live = 0, epoch = max(epoch, ?) WHERE home_id = ? AND node_id = ? AND by_node = ? AND NOT ?", c.Epoch, c.Home, c.Node, c.By, c.Live)
@@ -201,7 +206,7 @@ func (s *Store) Unbind(home, node, to string) (was Credential, err error) {
 // from now on, whoever's it was: this node's operator says so. It is of a later epoch than
 // any that was heeded, and is no more live than Unbind left it. It is ErrUntrusted for a
 // node that is not trusted, ErrUnknown for a home that was never known here, and ErrOwn
-// for one that this node has a row of.
+// for one of this node's own. One that is another node's yet is that one's alone.
 func (s *Store) Rebind(home, node, to string) error {
 	return s.write(func(tx *sql.Tx) error {
 		was, err := boundTo(tx, home, node, to)
@@ -234,9 +239,13 @@ func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
 	if err := isNode(tx, to); err != nil {
 		return was, err
 	}
-	own, err := isOwn(tx, home)
-	if err == nil && own {
+	own, has, err := whose(tx, home)
+	switch {
+	case err != nil:
+	case own:
 		err = ErrOwn
+	case has != "" && has != to:
+		err = &Elses{home, has}
 	}
 	if err != nil {
 		return was, err
@@ -249,10 +258,10 @@ func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
 }
 
 // Known is the credential that a home has, or had, at the node, and whether there ever
-// was one. A home that this node has a row of has none that is live by another's word.
+// was one. A home of this node's own (Home.Theirs) has none that is live by another's word.
 func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
 	c = Credential{Home: home, Node: node}
-	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = home_id), opening
+	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = credentials.home_id AND NOT `+theirs+`), opening
 		FROM credentials WHERE home_id = ? AND node_id = ?`, home, node).Scan(&c.By, &c.Epoch, &c.Live, &c.Opening)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
@@ -260,11 +269,21 @@ func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
 	return c, err == nil, err
 }
 
-// isOwn is whether this node has a row of the home. For as long as it does nobody else's word
-// counts here for the home, nor for what it keeps: also of one that is removed, whose row
-// goes once nothing is left that is to be deleted.
-func isOwn(tx *sql.Tx, home string) (own bool, err error) {
-	return own, tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ?)", home).Scan(&own)
+// whose is whether the home is this node's own, and where it is another's yet, though this one
+// has a row of it (Home.Theirs), which node has it. Of one that is this node's own nobody
+// else's word counts here, nor for what it keeps: also where it is removed, whose row goes once
+// nothing is left that is to be deleted.
+func whose(tx *sql.Tx, home string) (own bool, has string, err error) {
+	err = tx.QueryRow(`SELECT NOT `+theirs+`, coalesce(
+		(SELECT primary_node FROM standbys WHERE home_id = homes.id AND standbys.state = 'standing'),
+		(SELECT from_node FROM transfers WHERE home_id = homes.id AND transfers.state = 'preparing'), '') FROM homes WHERE id = ?`, home).Scan(&own, &has)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, "", nil
+	}
+	if own {
+		has = ""
+	}
+	return own, has, err
 }
 
 // isNode fails unless the node has a row: its operator trusts it.

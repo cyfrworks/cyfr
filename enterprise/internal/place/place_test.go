@@ -875,7 +875,7 @@ func TestANodeSaysThatItIsDrainedOnlyWhenItIs(t *testing.T) {
 		t.Errorf("it is %s, %v", is, err)
 	}
 	// What was left of a home where a disk failed in the middle is taken away as well.
-	must(t, n.locus.Give(other, strings.Repeat("0b", 32)))
+	must(t, n.locus.Give(other, strings.Repeat("0b", 32), func() error { return nil }))
 
 	must(t, n.Drained(t.Context(), n.self))
 	must(t, a.Drained(t.Context(), n.self))
@@ -1007,5 +1007,93 @@ func eventually(t *testing.T, what string, is func() bool) {
 		if time.Now().After(deadline) {
 			t.Fatalf("never: %s", what)
 		}
+	}
+}
+
+// A node that another's home is to come to, or that stands by for it, runs its virtual
+// machines as before, and ends them as that one says. Once the home is this node's, and for
+// as long as something of it is left where it goes from here, no other has it be here.
+func TestAHomeIsPlacedOnTheNodeThatStandsByForIt(t *testing.T) {
+	t.Parallel()
+	by := store.Stand{ID: strings.Repeat("0", 32), Home: home, Host: home + ".example", State: store.StandbyStanding, Started: 1}
+	moves := store.Transfer{ID: strings.Repeat("0", 32), Home: home, Host: home + ".example", State: store.TransferPreparing, Started: 1}
+	row := store.Home{ID: home, Host: home + ".example", UIDCyfrd: 50_000, UIDTeller: 50_001, Folder: "/srv/" + home, Replicated: true}
+	for what, one := range map[string]struct {
+		comes, then func(a, k *node) error
+	}{
+		"it stands by": {
+			func(a, k *node) error {
+				by, row := by, row
+				by.Primary, by.Node, row.State = a.self, k.self, store.Standby
+				return k.rows.StandBy(row, true, nil, by, a.key.Public())
+			}, func(a, k *node) error {
+				by := by
+				by.State, by.Pinned = store.StandbyTaking, "v1"
+				return k.rows.MoveStand(by)
+			},
+		},
+		"it is to have it": {
+			func(a, k *node) error {
+				moves, row := moves, row
+				moves.From, moves.To, row.State = a.self, k.self, store.Moving
+				return k.rows.Expect(row, true, nil, moves, a.key.Public())
+			}, func(a, k *node) error {
+				moves := moves
+				moves.State = store.TransferHandedOff
+				return k.rows.MoveTransfer(moves)
+			},
+		},
+		"it was to have it, and not all is gone": {
+			func(a, k *node) error {
+				moves, row := moves, row
+				moves.From, moves.To, row.State = a.self, k.self, store.Moving
+				return errors.Join(k.rows.Expect(row, true, nil, moves, a.key.Public()), k.rows.Move(home, store.Removed))
+			}, func(a, k *node) error {
+				// It had it since, and has yet to delete what it kept.
+				moves, row := moves, row
+				moves.State, row.State = store.TransferAbandoned, store.Removed
+				return errors.Join(k.rows.Remove(home), k.rows.MoveTransfer(moves), k.rows.Add(row))
+			},
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			a, runs := pair(t, 1)
+			k := runs[0]
+			a.sees()
+			asks := a.opened(home)
+			asks.is("before", asks.place(question{}), placed, k)
+			k.keeps(home, 1)
+			must(t, one.comes(a, k))
+			asks.is("more of it", asks.place(question{node: k.self}), placed, k)
+			// Nobody else's word counts for it meanwhile, whatever that one shows.
+			c := begins(t, "c", 0)
+			trust(t, c, k)
+			before := k.credential(home, k)
+			for _, kind := range []string{asksProvision, asksForget, asksRevoke} {
+				text, err := c.says(k.self, kind, home, ask{Once: "x", Epoch: 99, Handovers: [][]byte{signs(t, a, home, c.self, 9)}, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+				must(t, err)
+				if is, err := c.sent(k, text); err != nil || is.Is != others || k.credential(home, k) != before {
+					t.Errorf("a third node's %s is answered %+v, %v", kind, is, err)
+				}
+			}
+			k.ends()
+			k.opens()
+			a.sees()
+			asks.is("by the next cyfr-hostd", asks.place(question{node: k.self}), placed, k)
+			// What it is known by goes as its own node says, and comes again so.
+			a.over(asks.opening)
+			a.settle(t.Context())
+			if k.knows(home) != "" || a.credential(home, k).Live {
+				t.Error("it has closed, and is known there still")
+			}
+			asks = a.opened(home)
+			asks.is("opened again", asks.place(question{node: k.self}), placed, k)
+			must(t, one.then(a, k))
+			asks.is("once it is that node's", asks.place(question{node: k.self}), unavailable, nil)
+			if !k.isKept(home) {
+				t.Error("what it keeps there went")
+			}
+		})
 	}
 }

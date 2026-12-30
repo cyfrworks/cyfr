@@ -79,6 +79,10 @@ type Home struct {
 	Held bool
 	// Replicated is a home that is kept in the group's object storage as well.
 	Replicated bool
+	// Theirs is a home that is another node's, whatever is made of it here: this one
+	// stands by for it, or it is yet to be handed to this one. It is this node's from
+	// then on, and where it goes from here until all of it is gone.
+	Theirs bool
 	// Standby is the node that is to stand by for the home, by the home's next claim
 	// too, or empty where none is: what standbys has of that.
 	Standby string
@@ -190,6 +194,11 @@ CREATE TABLE run (
 ) STRICT;
 INSERT INTO run VALUES (1, '');
 PRAGMA user_version = 9;`
+
+// theirs is Home.Theirs of a row of homes. One of which something is left, as it was to
+// be taken away, is whose it was until then.
+const theirs = `(state IN ('standby', 'removed') AND EXISTS (SELECT 1 FROM standbys WHERE home_id = homes.id AND standbys.state = 'standing')
+	OR state IN ('moving', 'removed') AND EXISTS (SELECT 1 FROM transfers WHERE home_id = homes.id AND transfers.state = 'preparing'))`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
@@ -389,7 +398,7 @@ func (s *Store) writes(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, witness_authority_rev, reported, leased, declared, held, replicated,
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, witness_authority_rev, reported, leased, declared, held, replicated, ` + theirs + `,
 		coalesce((SELECT standby_node FROM standbys WHERE home_id = homes.id AND standbys.state IN ('naming', 'named')), '')
 		FROM homes ORDER BY rowid`)
 	if err != nil {
@@ -399,7 +408,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.AuthorityRev, &h.Reported, &h.Leased, &h.Declared, &h.Held, &h.Replicated, &h.Standby); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.AuthorityRev, &h.Reported, &h.Leased, &h.Declared, &h.Held, &h.Replicated, &h.Theirs, &h.Standby); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)

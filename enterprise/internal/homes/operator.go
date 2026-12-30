@@ -477,9 +477,7 @@ func (n *Node) Parts(ctx context.Context) ([]Part, error) {
 	}
 	var parts []Part
 	for _, home := range all {
-		row := home.told()
-		row.State = home.listed().State
-		part, err := n.Machine.Part(ctx, row)
+		part, err := n.Machine.Part(ctx, home.row)
 		if err != nil {
 			return nil, fmt.Errorf("%s: %w", home.row.ID, err)
 		}

@@ -146,6 +146,9 @@ type Host struct {
 	// own (LociFile), which names those of other nodes too.
 	Locus      Locus
 	Identities string
+	// Placed is whether the Locus knows the home of that id by the word of another node, which
+	// has it: that is not this one's to end. It is nil where no other node places any.
+	Placed func(id string) (bool, error)
 	// Witness is this node's, which no home opens without.
 	Witness Witness
 	// Pool is where homes may be placed, or nil where they have the node's Locus alone,
@@ -227,7 +230,8 @@ func (h *Host) Recall(ctx context.Context, row store.Home) (own bool, err error)
 }
 
 // Unmake takes the home's groups and folders away with what is in them, what object
-// storage has of it, and where disks says so what its programs keep in the node's Locus.
+// storage has of it, and where disks says so what its programs keep in the node's Locus. Else
+// that stays, and what the Locus has of the home where it is Placed.
 // Object storage is first: what is left of a home is found by its row, nobody opens one of
 // which something is gone, and one that is not known to be removed there keeps its disks.
 func (h *Host) Unmake(ctx context.Context, row store.Home, disks bool) error {
@@ -242,29 +246,42 @@ func (h *Host) Unmake(ctx context.Context, row store.Home, disks bool) error {
 			return err
 		}
 	}
-	switch {
-	case h.Locus == nil:
-	case !disks:
-		h.Locus.Dismiss(row)
-	default:
+	if disks && h.Locus != nil {
 		if err := h.Locus.Forget(ctx, row); err != nil {
 			return err
 		}
+	} else if err := h.dismisses(row); err != nil {
+		return err
 	}
 	return os.RemoveAll(row.Folder)
 }
 
 // Clear ends what an earlier node left of the home. Its cyfrd has nobody to
 // hear it any more, and ends by itself within the time any home has to drain;
-// its teller would once it is idle, and has nobody to serve by then.
+// its teller would once it is idle, and has nobody to serve by then. What the node's
+// Locus has of a home that is another node's was not left by this one.
 func (h *Host) Clear(ctx context.Context, row store.Home) error {
 	if err := h.clearGroups(ctx, row.ID, false); err != nil {
 		return err
 	}
-	if h.Locus != nil {
-		h.Locus.Dismiss(row)
+	if err := h.dismisses(row); err != nil {
+		return err
 	}
 	return place(row.Folder).forgets()
+}
+
+// dismisses has the Locus know the home no more, unless it is Placed.
+func (h *Host) dismisses(row store.Home) error {
+	if h.Locus == nil {
+		return nil
+	}
+	if h.Placed != nil {
+		if is, err := h.Placed(row.ID); err != nil || is {
+			return err
+		}
+	}
+	h.Locus.Dismiss(row)
+	return nil
 }
 
 func (h *Host) clearGroups(ctx context.Context, id string, removing bool) error {
@@ -371,12 +388,12 @@ func OnDisk(root string, kept func(id string) (string, error)) (parts []Part, er
 	return parts, err
 }
 
-// Part is where what is the home's is. What one that this node stands by for keeps in the
+// Part is where what is the home's is. What one that is another node's yet keeps in the
 // node's Locus is no part of it: it was placed here, and is for the other node to say.
 func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 	at := place(row.Folder)
 	part := Part{ID: row.ID, Host: row.Host, Home: at.home(), Teller: at.teller()}
-	if h.Locus != nil && row.State != store.Standby {
+	if h.Locus != nil && !row.Theirs {
 		kept, err := h.Locus.Kept(ctx, row)
 		if err != nil {
 			return Part{}, err

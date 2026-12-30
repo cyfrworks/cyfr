@@ -116,7 +116,7 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 		o.host.Identities = locus.Identities()
 	}
 	h.locus, h.says = locus, says
-	o.host.Elsewhere = h
+	o.host.Elsewhere, o.host.Placed = h, h.placed
 	// Before there is a home that wakes, which is given a credential then.
 	if err := h.sweeps(o.kvm != ""); err != nil {
 		return nil, err
@@ -167,7 +167,9 @@ func (h *hosting) sweeps(runs bool) error {
 	var ids []string
 	all, err := h.rows.Homes()
 	for _, home := range all {
-		ids = append(ids, home.ID)
+		if !home.Theirs {
+			ids = append(ids, home.ID)
+		}
 	}
 	if err == nil && runs {
 		var own operator.Identity
@@ -231,6 +233,16 @@ func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
 		o.host.Pool = h.pool
 	}
 	return nil
+}
+
+// placed is whether the node's Locus knows the home by the word of the node that has it.
+func (h *hosting) placed(home string) (bool, error) {
+	own, err := h.Identity()
+	if err != nil {
+		return false, err
+	}
+	is, _, err := h.rows.Known(home, own.ID)
+	return is.Live, err
 }
 
 // pages is where the homes keep something, as it stands beside their claims, or nothing on a

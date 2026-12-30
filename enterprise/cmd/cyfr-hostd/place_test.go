@@ -421,3 +421,57 @@ func TestANodeThatWasTakenAwayHoldsUpNoHome(t *testing.T) {
 	does(t, root, "home", "remove", id, "--yes")
 	a.ends(a.terminate)
 }
+
+// Two nodes of which the one runs the other's virtual machines and stands by for its home:
+// the home's people go on there, whichever node is started again, and find their disks.
+func TestAHomeGoesOnAtTheNodeThatStandsByForIt(t *testing.T) {
+	machine(t)
+	bucket, a, k := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, a, bucket)
+	with, _ := keeps(t, k, bucket)
+	with = append(with, "--locus", "10.0.0.2", "--kvm-host", "kvm-1.example", "--kvm-listen")
+	runs := must(t, k, append(with, "127.0.0.1:0")...)
+	if err := os.WriteFile(filepath.Join(k, "locus/public/locus.json"), []byte(whom), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	args = append(args, "--place")
+	has := must(t, a, args...)
+	idA, keyA := identityOf(t, a)
+	idK, keyK := identityOf(t, k)
+	does(t, k, "node", "trust", idA, keyA)
+	does(t, a, "node", "trust", idK, keyK, "--at", runs.kvm)
+	id, _ := creates(t, a, "home.example")
+	does(t, a, "home", "replicate", id)
+	place := `{"op":"place","handle":"h_1","memory_bytes":1073741824,"processors":1,"node_id":"` + idK + `"}`
+	goesOn := func(when string) {
+		t.Helper()
+		eventually(t, when+" it is placed", func() bool { return has.places("home.example", place)["is"] == "placed" })
+	}
+	goesOn("at first")
+	kept := programsKept(t, k, id)
+	does(t, a, "standby", "set", id, "--to", idK)
+	current(t, a, k)
+	goesOn("stood by for")
+	known := func() string {
+		text, err := os.ReadFile(filepath.Join(k, "locus/homes", id+".json"))
+		if err != nil {
+			t.Error(err)
+		}
+		return string(text)
+	}
+	before := known()
+	runs.ends(runs.terminate)
+	runs = must(t, k, append(with, runs.kvm)...)
+	if after := known(); after != before {
+		t.Errorf("a restart of the node that stands by has it be known by %q, and not by %q", after, before)
+	}
+	goesOn("started again")
+	does(t, a, "standby", "clear", id)
+	eventually(t, "it is cleared there", func() bool { return standsBy(t, k).State == "cleared" })
+	goesOn("cleared")
+	if _, err := os.Lstat(kept); err != nil {
+		t.Errorf("what its programs keep: %v", err)
+	}
+	has.ends(has.terminate)
+	runs.ends(runs.terminate)
+}

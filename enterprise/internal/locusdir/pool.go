@@ -53,23 +53,35 @@ var ErrShut = errors.New("the node is drained, and no home is known to its Locus
 
 // Give has the home of that id, which another node has, be known to the Locus by
 // the secret, and by no other. It is there after a power cut once this answers.
-func (l *Locus) Give(id, secret string) error {
+//
+// The home may become this node's own meanwhile, and open here by a credential of that
+// opening (Admit). So whether it is another's yet is asked while no home is let in: Give and
+// Take fail as still does, and change nothing then.
+func (l *Locus) Give(id, secret string, still func() error) error {
 	if !IsSecret(secret) || !homes.IsID(id) {
 		return errors.New("it is no credential of a home")
 	}
-	l.gate.RLock()
-	defer l.gate.RUnlock()
+	l.gate.Lock()
+	defer l.gate.Unlock()
 	if l.shut {
 		return ErrShut
+	}
+	if err := still(); err != nil {
+		return err
 	}
 	text, _ := json.Marshal(known{Secret: secret, Version: 1}) // Of what it is made of, none fails.
 	return l.admit(store.Home{ID: id}, text)
 }
 
-// Take has the home of that id be known here no more, whoever has it.
-func (l *Locus) Take(id string) error {
+// Take has the home of that id, which another node has, be known here no more.
+func (l *Locus) Take(id string, still func() error) error {
 	if !homes.IsID(id) {
 		return errors.New("it is no home's id")
+	}
+	l.gate.Lock()
+	defer l.gate.Unlock()
+	if err := still(); err != nil {
+		return err
 	}
 	return l.dismiss(store.Home{ID: id})
 }
