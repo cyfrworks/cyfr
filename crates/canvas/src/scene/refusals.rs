@@ -132,7 +132,7 @@ bounds! {
     SCENE_COPIES, "scene_too_many_copies", "The solids of one scene are copied at most 50,000 times.";
     ASSETS, "too_many_assets", "A canvas holds at most 64 assets.";
     ASSET_BYTES, "assets_too_large", "The assets of a canvas are at most 200 MB together.";
-    SCENE_TRIANGLES, "scene_too_many_triangles", "A scene uses at most 1,500,000 drawing units.";
+    SCENE_DRAWN, "scene_too_much_geometry", "This scene draws too much geometry. Reduce its triangles, points or line indices, or use fewer copies.";
     SCENE_TEXTURES, "scene_textures_too_large", "The pictures of a scene take at most 256 MiB once decoded.";
     SCENE_GEOMETRY, "scene_geometry_too_large", "The shapes of a scene take at most 256 MiB.";
 }

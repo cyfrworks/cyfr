@@ -133,22 +133,6 @@ impl Corners {
         Ok(())
     }
 
-    /// Includes another box after placing each of its eight corners.
-    pub(super) fn take_box(&mut self, other: &Self, placing: &Placing) -> Result<(), Refusal> {
-        if other.low > other.high {
-            return Ok(());
-        }
-        let ([a, b, c], [d, e, f]) = (other.low, other.high);
-        for x in [a, d] {
-            for y in [b, e] {
-                for z in [c, f] {
-                    self.take(placing.place([x, y, z]))?;
-                }
-            }
-        }
-        Ok(())
-    }
-
     /// Both, in micrometres, each to the nearest whole one. A file has its
     /// points as fractions of 24 bits, which put a corner made at 0.1 m a
     /// little past it: rounded outwards it would be told as 100,001, and

@@ -98,8 +98,8 @@ bounds! {
     EDGE, 4_096, "asset_picture_edge", "A picture is at most 4,096 pixels on each edge.";
     TEXTURE_BYTES, 192 * MIB, "asset_texture_memory", "A model's pictures take at most 192 MiB once they are decoded.";
     GEOMETRY_BYTES, 96 * MIB, "asset_geometry_memory", "A model's geometry takes at most 96 MiB.";
-    DRAW, 500_000, "asset_triangles", "A model uses at most 500,000 drawing units. Each triangle or point or line index uses one.";
-    VERTICES, 1_000_000, "asset_vertices", "A model has at most 1,000,000 vertices.";
+    DRAW, 1_000_000, "asset_drawn", "A model may draw at most 1,000,000 points or line indices, with a triangle counted as two.";
+    VERTICES, 1_000_000, "asset_vertices", "Reduce this model to at most 1,000,000 vertices.";
     NODES, 4_096, "asset_nodes", "A model has at most 4,096 nodes.";
     JOINTS, 256, "asset_joints", "A model's skin has at most 256 joints.";
     NAMES, 256 * 1024, "asset_names_long", "What a model calls its parts and its movements is at most 256 KiB together.";

@@ -136,7 +136,7 @@ export interface Drawn extends Picture {
 
 /** What a file's own header says of it. */
 export interface Inspected extends Glb {
-  triangles: number;
+  drawn: number;
   vertices: number;
   /** What its geometry takes as its home counts it (`ModelFacts.geometry_bytes`). */
   geometry_bytes: number;
@@ -742,12 +742,12 @@ function tree(nodes: readonly GltfNode[]): { placed: Placing[]; below: number[] 
   return { placed, below };
 }
 
-/** The boxes of all that is drawn at rest, placed by each node or held by its joints. */
+/** The exact corners of the morphed points placed by each node or held by its joints. */
 function corners(glb: Glb, placed: readonly Placing[]): Corners {
   const { json } = glb;
   const [meshes, skins] = [list(json.meshes), list(json.skins)];
   const found = new Corners();
-  const boxes = new Map<string, Corners>();
+  const shapes = new Map<string, Float64Array[]>();
   const jointPlaces = new Map<number, readonly Placing[]>();
   const jointsOf = (index: number) => {
     let joints = jointPlaces.get(index);
@@ -769,46 +769,54 @@ function corners(glb: Glb, placed: readonly Placing[]): Corners {
     const mesh = meshes[node.mesh] as NonNullable<Gltf["meshes"]>[number];
     const weights = node.weights ?? mesh.weights ?? [];
     const last = weights.findLastIndex((weight) => weight !== 0);
-    const key = `${node.mesh}:${node.skin ?? ""}:${weights.slice(0, last + 1).join(",")}`;
-    let box = boxes.get(key);
-    if (!box) {
-      const joints = node.skin === undefined ? undefined : jointsOf(node.skin);
-      box = meshCorners(glb, mesh.primitives, weights, joints, charge);
-      boxes.set(key, box);
+    const key = `${node.mesh}:${weights.slice(0, last + 1).join(",")}`;
+    let shape = shapes.get(key);
+    if (!shape) {
+      shape = mesh.primitives.map((primitive) => morphed(glb, primitive, weights, charge));
+      shapes.set(key, shape);
     }
-    found.takeBox(box, node.skin === undefined ? (placed[index] as Placing) : NOWHERE);
+    if (node.skin === undefined) {
+      const by = placed[index] as Placing;
+      for (const points of shape) {
+        for (let at = 0; at < points.length; at += 3) found.take(place(by, triple(points, at)));
+      }
+    } else {
+      const joints = jointsOf(node.skin);
+      for (const [nth, points] of shape.entries()) hang(glb, mesh.primitives[nth] as GltfPrimitive, points, joints, found);
+    }
   }
   return found;
 }
 
-function meshCorners(glb: Glb, primitives: readonly GltfPrimitive[], weights: readonly number[], joints: readonly Placing[] | undefined, charge: (points: number, shapes: number) => void): Corners {
-  const found = new Corners();
-  const triple = (array: ArrayLike<number>, nth: number): Triple => [array[nth * 3] as number, array[nth * 3 + 1] as number, array[nth * 3 + 2] as number];
-  for (const primitive of primitives) {
-    const position = primitive.attributes.POSITION as number;
-    const count = (glb.json.accessors?.[position] as GltfAccessor).count;
-    const active = list(primitive.targets).flatMap((target, nth) => (target.POSITION !== undefined && nth < weights.length && weights[nth] !== 0 ? [[target.POSITION, weights[nth] as number] as const] : []));
-    charge(count, active.length);
-    const points = elements(glb, position).array;
-    const shapes = active.map(([index, weight]) => [elements(glb, index).array, weight] as const);
-    const [by, much] = joints ? [elements(glb, primitive.attributes.JOINTS_0 as number).array, elements(glb, primitive.attributes.WEIGHTS_0 as number)] : [];
-    const share = much?.normalized ? 2 ** (8 * much.array.BYTES_PER_ELEMENT) - 1 : 1;
-    for (let nth = 0; nth < count; nth++) {
-      let at = triple(points, nth);
-      for (const [shape, weight] of shapes) at = moved(at, scaled(triple(shape, nth), weight));
-      if (!joints || !by || !much) {
-        found.take(at);
-        continue;
-      }
-      let held: Triple = [0, 0, 0];
-      for (let which = 0; which < 4; which++) {
-        const joint = joints[by[nth * 4 + which] as number] ?? unfit("One of its meshes hangs on a joint its skeleton does not have.");
-        held = moved(held, scaled(place(joint, at), (much.array[nth * 4 + which] as number) / share));
-      }
-      found.take(held);
-    }
+const triple = (array: ArrayLike<number>, at: number): Triple => [array[at] as number, array[at + 1] as number, array[at + 2] as number];
+
+function morphed(glb: Glb, primitive: GltfPrimitive, weights: readonly number[], charge: (points: number, shapes: number) => void): Float64Array {
+  const position = primitive.attributes.POSITION as number;
+  const count = (glb.json.accessors?.[position] as GltfAccessor).count;
+  const active = list(primitive.targets).flatMap((target, nth) => (target.POSITION !== undefined && nth < weights.length && weights[nth] !== 0 ? [[target.POSITION, weights[nth] as number] as const] : []));
+  charge(count, active.length);
+  const points = Float64Array.from(elements(glb, position).array);
+  for (const [index, weight] of active) {
+    const shape = elements(glb, index).array;
+    for (let at = 0; at < points.length; at++) points[at] = (points[at] as number) + (shape[at] as number) * weight;
   }
-  return found;
+  return points;
+}
+
+function hang(glb: Glb, primitive: GltfPrimitive, points: Float64Array, joints: readonly Placing[], found: Corners): void {
+  const by = elements(glb, primitive.attributes.JOINTS_0 as number).array;
+  const much = elements(glb, primitive.attributes.WEIGHTS_0 as number);
+  const share = much.normalized ? 2 ** (8 * much.array.BYTES_PER_ELEMENT) - 1 : 1;
+  for (let nth = 0; nth * 3 < points.length; nth++) {
+    const at = triple(points, nth * 3);
+    let held: Triple = [0, 0, 0];
+    for (let which = 0; which < 4; which++) {
+      const index = nth * 4 + which;
+      const joint = joints[by[index] as number] ?? unfit("One of its meshes hangs on a joint its skeleton does not have.");
+      held = moved(held, scaled(place(joint, at), (much.array[index] as number) / share));
+    }
+    found.take(held);
+  }
 }
 
 /**
@@ -858,14 +866,27 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
     for (const index of accessors.keys()) bounded(glb, index);
 
     const points = meshes.map((mesh) => plus(...mesh.primitives.map((primitive) => (accessors[primitive.attributes.POSITION as number] as GltfAccessor).count)));
-    const drawCost = meshes.map((mesh) => plus(...mesh.primitives.map((primitive) => (primitive.mode ?? 4) < 4 ? drawnPoints(glb, primitive) : trianglesOf(glb, primitive))));
-    const drawn = nodes.flatMap((node) => (node.mesh === undefined ? [] : [node.mesh]));
+    const drawCost = meshes.map((mesh) => mesh.primitives.reduce<[number, number, number]>(([triangles, points, lines], primitive) => {
+      const mode = primitive.mode ?? 4;
+      if (mode === 0) return [triangles, plus(points, drawnPoints(glb, primitive)), lines];
+      if (mode < 4) return [triangles, points, plus(lines, drawnPoints(glb, primitive))];
+      return [plus(triangles, times(2, trianglesOf(glb, primitive))), points, lines];
+    }, [0, 0, 0]));
+    const instances = nodes.flatMap((node) => (node.mesh === undefined ? [] : [node.mesh]));
     // What a screen holds, or what it draws where that is more: a mesh is held once whether or not a part draws it, and drawn by each that does.
-    const vertices = Math.max(plus(...drawn.map((mesh) => points[mesh] as number)), plus(...points));
-    const triangles = plus(...drawn.map((mesh) => drawCost[mesh] as number));
+    const vertices = Math.max(plus(...instances.map((mesh) => points[mesh] as number)), plus(...points));
+    const [triangles, dots, lines] = instances.reduce<[number, number, number]>(([triangles, dots, lines], mesh) => {
+      const [moreTriangles, moreDots, moreLines] = drawCost[mesh] as [number, number, number];
+      return [plus(triangles, moreTriangles), plus(dots, moreDots), plus(lines, moreLines)];
+    }, [0, 0, 0]);
+    const drawn = plus(triangles, dots, lines);
     const [geometry_bytes, upload_bytes] = [geometryBytes(glb), uploadBytes(glb)];
-    over(triangles, budget.asset_triangles, "drawing units");
-    over(vertices, budget.asset_vertices, "points");
+    if (vertices > budget.asset_vertices) unfit(`It has ${vertices.toLocaleString("en")} vertices. Reduce them to ${budget.asset_vertices.toLocaleString("en")} or fewer.`);
+    if (drawn > budget.asset_drawn) {
+      if (triangles >= Math.max(dots, lines)) unfit("This model draws too many triangles. Reduce the number of triangles.");
+      if (dots >= lines) unfit("This model draws too many points. Reduce the number of points or repeated point indices.");
+      unfit("This model draws too many lines. Reduce the number of line indices.");
+    }
     if (Math.max(geometry_bytes, upload_bytes) > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
 
     // Only after the memory check are the lists read. Each index list's maximum is shared by every primitive that uses it.
@@ -888,7 +909,8 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
       if (primitive.indices === undefined) continue;
       let last = greatest.get(primitive.indices);
       if (last === undefined) {
-        last = elements(glb, primitive.indices).array.reduce((max, index) => Math.max(max, index), -1);
+        last = -1;
+        for (const index of elements(glb, primitive.indices).array) last = Math.max(last, index);
         greatest.set(primitive.indices, last);
       }
       const points = (accessors[primitive.attributes.POSITION as number] as GltfAccessor).count;
@@ -903,6 +925,6 @@ export function inspectGlb(bytes: Uint8Array, budget: PreflightBudget, block: Bl
     const texture_upload_bytes = plus(...pictures.map(({ charge, uploads }) => times(charge, uploads)));
     if (texture_upload_bytes > budget.asset_texture_bytes) unfit("Its pictures take more memory than this screen gives one model.");
     const max_texture_edge = Math.max(0, ...pictures.map(({ width, height }) => Math.max(width, height)));
-    return { ...glb, triangles, vertices, geometry_bytes, upload_bytes, texture_bytes, texture_upload_bytes, max_texture_edge, low, high, pictures, tags: readTags(json, (primitive) => trianglesOf(glb, primitive)) };
+    return { ...glb, drawn, vertices, geometry_bytes, upload_bytes, texture_bytes, texture_upload_bytes, max_texture_edge, low, high, pictures, tags: readTags(json, (primitive) => trianglesOf(glb, primitive)) };
   });
 }

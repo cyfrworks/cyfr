@@ -22,8 +22,8 @@ export const DESK: PreflightBudget = {
   asset_bytes: 20_000_000,
   assets: 64,
   assets_bytes: 200_000_000,
-  asset_triangles: 500_000,
-  scene_triangles: 1_500_000,
+  asset_drawn: 1_000_000,
+  scene_drawn: 3_000_000,
   asset_vertices: 1_000_000,
   gltf_nodes: 4096,
   morph_targets: 128,
@@ -49,8 +49,8 @@ export const DESK: PreflightBudget = {
 export const HAND: PreflightBudget = {
   ...DESK,
   posture: "hand",
-  asset_triangles: 200_000,
-  scene_triangles: 400_000,
+  asset_drawn: 400_000,
+  scene_drawn: 800_000,
   asset_vertices: 400_000,
   movements: 32,
   joints: 128,
@@ -64,6 +64,8 @@ export const HAND: PreflightBudget = {
   scene_geometry_bytes: 96 * MiB,
   ledger_bytes: 192 * MiB,
 };
+
+export const SCENE_DRAW_REFUSAL = "This scene draws too much geometry for this screen. Reduce its triangles, points or line indices, or use fewer copies.";
 
 export const budgetOf = (posture: "desk" | "hand"): PreflightBudget => (posture === "hand" ? HAND : DESK);
 
@@ -79,7 +81,7 @@ export interface Fitted {
   /** The least its pictures take on this screen's graphics card. */
   texture_bytes: number;
   geometry_bytes: number;
-  triangles: number;
+  drawn: number;
 }
 
 /**
@@ -113,16 +115,16 @@ export function preflightAsset(asset: Asset, budget: PreflightBudget, block: Blo
     while (edge / shrink > budget.texture_edge) shrink *= 2;
     const texture_bytes = leastOf(asset, shrink, block);
     if (texture_bytes > budget.asset_texture_bytes) unfit(`Its pictures take more memory than this screen gives one ${model ? "model" : "picture"}.`);
-    if (!model) return { shrink, texture_bytes, geometry_bytes: 0, triangles: 0 };
+    if (!model) return { shrink, texture_bytes, geometry_bytes: 0, drawn: 0 };
     const over = (is: number, most: number, what: string) => is > most && unfit(`It has ${many(is)} ${what}, and this screen draws ${many(most)}.`);
-    over(model.triangles, budget.asset_triangles, "drawing units");
+    if (model.drawn > budget.asset_drawn) unfit("This model draws too much geometry for this screen. Reduce its triangles, points or line indices.");
     over(model.vertices, budget.asset_vertices, "points");
     over(model.nodes, budget.gltf_nodes, "parts");
     over(model.plays, budget.movements, "movements");
     over(model.joints, budget.joints, "joints in a skeleton");
     over(model.morphs, budget.morph_targets, "shapes of one mesh");
     if (model.geometry_bytes > budget.asset_geometry_bytes) unfit("Its shape takes more memory than this screen gives one model.");
-    return { shrink, texture_bytes, geometry_bytes: model.geometry_bytes, triangles: model.triangles };
+    return { shrink, texture_bytes, geometry_bytes: model.geometry_bytes, drawn: model.drawn };
   });
 }
 
@@ -231,24 +233,24 @@ export interface SceneFit {
   textures: Map<AssetId, Fitted & { uploads: number }>;
   /** What is said beside the scene of what it draws without. */
   notes: string[];
-  triangles: number;
+  drawn: number;
   /** What its solids and blocks take on the graphics card. */
   declared_bytes: number;
 }
 
 /**
  * Holds one scene to this screen's budget, from the document and its assets'
- * facts: its drawing units, and what its shapes, its models and its materials'
+ * facts: its drawing cost, and what its shapes, its models and its materials'
  * pictures take together. A node that does not fit is a placeholder; a scene
  * whose sum does not fit is one as a whole. `assetOf` answers an asset of
  * the canvas by its name, or why the canvas does not hold it here.
  */
 export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: AssetId | undefined) => Asset | string | undefined, budget: PreflightBudget, block: BlockBytes): SceneFit {
-  const fit: SceneFit = { placeholders: new Map(), blobs: new Map(), textures: new Map(), notes: [], triangles: 0, declared_bytes: 0 };
+  const fit: SceneFit = { placeholders: new Map(), blobs: new Map(), textures: new Map(), notes: [], drawn: 0, declared_bytes: 0 };
   const sum = checked(() => {
     if (nodes.length > budget.scene_nodes) unfit(`It holds ${many(nodes.length)} things, and ${many(budget.scene_nodes)} is the most.`);
     if (nodes.filter((view) => kindOf(view) === "light").length > budget.scene_lights) unfit(`It has more than ${budget.scene_lights} lights.`);
-    let [copies, triangles] = [0, 0];
+    let [copies, drawn] = [0, 0];
     for (const view of nodes) {
       const one = checked(() => {
         const solid = propsOf(view, "solid");
@@ -257,16 +259,16 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
           const made = copiesOf(solid.again);
           if (made > budget.again_copies) unfit(`It is copied ${many(made)} times, and this screen draws ${many(budget.again_copies)}.`);
           copies = plus(copies, solid.again ? made : 0);
-          const drawn = SOLID_TRIANGLES[solid.form ?? "cuboid"] ?? 12;
+          const triangles = SOLID_TRIANGLES[solid.form ?? "cuboid"] ?? 12;
           // One shape, and a place for each copy of it.
-          fit.declared_bytes = plus(fit.declared_bytes, times(drawn, 96), times(made, 64));
-          return times(made, drawn);
+          fit.declared_bytes = plus(fit.declared_bytes, times(triangles, 96), times(made, 64));
+          return times(made, triangles, 2);
         }
         if (voxels) {
           const grid = voxelGrid(voxels, budget);
           if ("refused" in grid) return unfit(grid.refused);
           fit.declared_bytes = plus(fit.declared_bytes, 1152, times(grid.ok.standing, 64));
-          return times(grid.ok.faces, 2);
+          return times(grid.ok.faces, 4);
         }
         const model = propsOf(view, "model");
         if (!model) return 0;
@@ -277,10 +279,10 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
         const fitted = preflightAsset(asset, budget, block);
         if ("refused" in fitted) return unfit(fitted.refused);
         fit.blobs.set(asset.blob, fitted.ok);
-        return fitted.ok.triangles;
+        return fitted.ok.drawn;
       });
       if ("refused" in one) fit.placeholders.set(view.node, one.refused);
-      else triangles = plus(triangles, one.ok);
+      else drawn = plus(drawn, one.ok);
     }
     for (const [id, uploads] of materialTextures(nodes.filter((view) => !fit.placeholders.has(view.node)))) {
       const asset = assetOf(id);
@@ -289,14 +291,14 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
       else fit.textures.set(id, { ...fitted.ok, texture_bytes: times(fitted.ok.texture_bytes, uploads), uploads });
     }
     if (copies > budget.scene_copies) unfit(`It makes ${many(copies)} copies, and this screen draws ${many(budget.scene_copies)}.`);
-    if (triangles > budget.scene_triangles) unfit(`It has ${many(triangles)} drawing units, and this screen draws ${many(budget.scene_triangles)}.`);
+    if (drawn > budget.scene_drawn) unfit(SCENE_DRAW_REFUSAL);
     const taken = [...fit.blobs.values(), ...fit.textures.values()];
     if (plus(fit.declared_bytes, ...taken.map(({ geometry_bytes }) => geometry_bytes)) > budget.scene_geometry_bytes) unfit("Its shapes take more memory than this screen gives one scene.");
     if (plus(...taken.map(({ texture_bytes }) => texture_bytes)) > budget.scene_texture_bytes) unfit("Its pictures take more memory than this screen gives one scene.");
-    return triangles;
+    return drawn;
   });
   if ("refused" in sum) fit.refused = sum.refused;
-  else fit.triangles = sum.ok;
+  else fit.drawn = sum.ok;
   return fit;
 }
 

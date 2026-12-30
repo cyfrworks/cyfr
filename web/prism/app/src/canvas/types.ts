@@ -62,8 +62,8 @@ export interface PreflightBudget {
   asset_bytes: number;
   assets: number;
   assets_bytes: number;
-  asset_triangles: number;
-  scene_triangles: number;
+  asset_drawn: number;
+  scene_drawn: number;
   asset_vertices: number;
   gltf_nodes: number;
   morph_targets: number;

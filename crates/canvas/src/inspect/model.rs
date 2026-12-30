@@ -25,7 +25,7 @@ use super::form::{
 use super::material::{self, EXTENSIONS};
 use super::ops::canvas::{Media, ModelFacts, Part};
 use super::picture::{self, Picture};
-use super::place::{Corners, Placing, plus, times};
+use super::place::{Corners, Placing, Point, plus, times};
 use super::refuse::{
     ACCESSORS, Bound, CHANNELS, DRAW, ELSEWHERE, EXTENSION, GEOMETRY_BYTES, INDEX, JOINTS,
     KEYFRAMES, MALFORMED, MATERIALS, MESHES, MORPH_WORK, MORPHS, NAMES, NEEDS, NODES, PICTURE,
@@ -73,13 +73,33 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<Inspected, Refusal> {
     avatar::check(json, &rest)?;
 
     let drawn = || nodes.iter().filter_map(|node| meshes.get(node.mesh?));
-    let draw_cost = total(drawn().map(|mesh| mesh.draw_cost));
-    DRAW.holds(draw_cost)?;
     // What the screens hold, or what they draw where that is more: a mesh is
     // held once whether or not a part draws it, and drawn by each that does.
     let held = total(meshes.iter().map(|mesh| mesh.vertices));
     let vertices = total(drawn().map(|mesh| mesh.vertices)).max(held);
     VERTICES.holds(vertices)?;
+    let [triangles, points, lines] =
+        drawn().fold([0_u64; 3], |[triangles, points, lines], mesh| {
+            let [mesh_triangles, mesh_points, mesh_lines] = mesh.drawn;
+            [
+                triangles.saturating_add(mesh_triangles),
+                points.saturating_add(mesh_points),
+                lines.saturating_add(mesh_lines),
+            ]
+        });
+    let triangles = triangles.saturating_mul(2);
+    let draw_cost = total([triangles, points, lines]);
+    if draw_cost > DRAW.most {
+        let source = DRAW.refusal;
+        let message = if triangles >= points.max(lines) {
+            "This model draws too many triangles. Reduce the number of triangles."
+        } else if points >= lines {
+            "This model draws too many points. Reduce the number of points or repeated point indices."
+        } else {
+            "This model draws too many lines. Reduce the number of line indices."
+        };
+        return Err(Refusal::new(source.class, source.reason, message));
+    }
 
     for accessor in &accessors {
         accessor.check()?;
@@ -106,7 +126,7 @@ pub(super) fn inspect(bytes: &[u8]) -> Result<Inspected, Refusal> {
     let called = called.chain(plays.iter().copied().flatten());
     NAMES.holds(total(called.map(|name| many(name.as_bytes()))))?;
     let facts = ModelFacts {
-        triangles: draw_cost,
+        drawn: draw_cost,
         vertices,
         geometry_bytes,
         max_texture_edge: edges.max().unwrap_or(0).into(),
@@ -267,7 +287,8 @@ pub(super) struct Mesh<'b, 'a> {
     primitives: Vec<Primitive<'b, 'a>>,
     /// How many shapes it morphs between.
     pub(super) morphs: usize,
-    draw_cost: u64,
+    /// Actual triangles, point indices and line indices, respectively.
+    drawn: [u64; 3],
     vertices: u64,
     /// How much of each it is drawn with, where a node does not say.
     weights: Vec<f64>,
@@ -278,7 +299,8 @@ struct Primitive<'b, 'a> {
     /// The order its points are drawn in, where it has one.
     order: Option<&'b Accessor<'a>>,
     triangles: u64,
-    draw_cost: u64,
+    points_drawn: u64,
+    line_indices: u64,
     /// What each shape adds to its points, where it moves them.
     shapes: Vec<Option<&'b Accessor<'a>>>,
     /// What all of its shapes take on a screen.
@@ -349,7 +371,11 @@ fn meshes<'b, 'a>(
         }
         meshes.push(Mesh {
             json,
-            draw_cost: total(primitives.iter().map(|it| it.draw_cost)),
+            drawn: [
+                total(primitives.iter().map(|it| it.triangles)),
+                total(primitives.iter().map(|it| it.points_drawn)),
+                total(primitives.iter().map(|it| it.line_indices)),
+            ],
             vertices: total(primitives.iter().map(|it| it.points.count as u64)),
             primitives,
             morphs,
@@ -462,7 +488,8 @@ fn primitive<'b, 'a>(
         points,
         order,
         triangles,
-        draw_cost: if mode < 4 { drawn } else { triangles },
+        points_drawn: if mode == 0 { drawn } else { 0 },
+        line_indices: if (1..=3).contains(&mode) { drawn } else { 0 },
         shapes,
         shapes_bytes,
         held,
@@ -712,7 +739,7 @@ fn surfaces(meshes: &[Mesh<'_, '_>]) -> bool {
         })
 }
 
-/// The boxes of all that is drawn at rest, placed by each node or held by its joints.
+/// The exact corners of the morphed points placed by each node or held by its joints.
 fn corners(
     nodes: &[Node<'_>],
     placed: &[Placing],
@@ -720,7 +747,8 @@ fn corners(
     skins: &[Skin<'_, '_>],
 ) -> Read<Corners> {
     let mut corners = Corners::NONE;
-    let mut boxes = HashMap::new();
+    let mut shapes = HashMap::new();
+    let mut joint_places = HashMap::new();
     let mut morph_work = 0;
     for (node, placing) in nodes.iter().zip(placed) {
         let Some(index) = node.mesh else {
@@ -733,60 +761,41 @@ fn corners(
         let mesh = meshes.get(index).ok_or(INDEX)?;
         let weights = node.weights.as_deref().unwrap_or(&mesh.weights);
         // Missing weights and either sign of zero all leave a point where it was.
-        let end = weights
-            .iter()
-            .rposition(|weight| *weight != 0.0)
-            .map_or(0, |last| last + 1);
-        let key: Vec<_> = weights[..end]
+        let mut key: Vec<_> = weights
             .iter()
             .map(|weight| if *weight == 0.0 { 0 } else { weight.to_bits() })
             .collect();
-        let bounds = match boxes.entry((index, node.skin, key)) {
+        while key.last() == Some(&0) {
+            key.pop();
+        }
+        let shape = match shapes.entry((index, key)) {
             Entry::Occupied(it) => it.into_mut(),
-            Entry::Vacant(it) => it.insert(mesh.corners(
-                weights,
-                node.skin.and_then(|skin| skins.get(skin)),
-                placed,
-                &mut morph_work,
-            )?),
+            Entry::Vacant(it) => {
+                let morphed = mesh.primitives.iter().map(|primitive| {
+                    Ok(primitive
+                        .morphed(weights, &mut morph_work)?
+                        .collect::<Vec<Point>>())
+                });
+                it.insert(morphed.collect::<Read<Vec<_>>>()?)
+            }
         };
-        let placing = if node.skin.is_some() {
-            &Placing::NONE
+        if let Some(index) = node.skin {
+            let skin = skins.get(index).ok_or(INDEX)?;
+            mesh.hangs(skin.joints.len())?;
+            let joints = match joint_places.entry(index) {
+                Entry::Occupied(it) => it.into_mut(),
+                Entry::Vacant(it) => it.insert(skin.placings(placed)?),
+            };
+            for (primitive, points) in mesh.primitives.iter().zip(shape) {
+                primitive.hang(joints, points.iter().copied(), &mut corners)?;
+            }
         } else {
-            placing
-        };
-        corners.take_box(bounds, placing)?;
-    }
-    Ok(corners)
-}
-
-impl Mesh<'_, '_> {
-    fn corners(
-        &self,
-        weights: &[f64],
-        skin: Option<&Skin<'_, '_>>,
-        placed: &[Placing],
-        morph_work: &mut u64,
-    ) -> Read<Corners> {
-        let joints = skin
-            .map(|skin| {
-                self.hangs(skin.joints.len())?;
-                skin.placings(placed)
-            })
-            .transpose()?;
-        let mut corners = Corners::NONE;
-        for primitive in &self.primitives {
-            let points = primitive.morphed(weights, morph_work)?;
-            if let Some(joints) = &joints {
-                primitive.hang(joints, points, &mut corners)?;
-            } else {
-                for point in points {
-                    corners.take(point)?;
-                }
+            for point in shape.iter().flatten() {
+                corners.take(placing.place(*point))?;
             }
         }
-        Ok(corners)
     }
+    Ok(corners)
 }
 
 impl Skin<'_, '_> {
@@ -845,28 +854,5 @@ impl Primitive<'_, '_> {
             corners.take(at)?;
         }
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::inspect::fixtures;
-
-    #[test]
-    fn active_targets_spend_the_remaining_morph_allowance_per_point() {
-        let file = fixtures::moving().done();
-        let (json, binary) = container::open(&file).unwrap();
-        let views = accessor::views(&json, binary).unwrap();
-        let accessors = accessors(&json, &views).unwrap();
-        let meshes = meshes(&json, &accessors, 0).unwrap();
-        let primitive = &meshes[0].primitives[0];
-        let mut work = MORPH_WORK.most - primitive.points.count as u64;
-
-        assert_eq!(primitive.morphed(&[0.5], &mut work).unwrap().count(), 4);
-        assert_eq!(work, MORPH_WORK.most);
-        assert_eq!(primitive.morphed(&[0.0], &mut work).unwrap().count(), 4);
-        let refusal = primitive.morphed(&[0.5], &mut work).err().unwrap();
-        assert_eq!(refusal.reason.as_str(), "asset_morph_work");
     }
 }

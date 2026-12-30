@@ -303,7 +303,7 @@ fn a_shape_begins_as_far_as_the_file_says() {
 }
 
 #[test]
-fn a_mesh_places_its_morphed_box_at_each_instance() {
+fn a_mesh_places_its_morphed_points_at_each_instance() {
     let mut file = Glb::plate();
     let positions = file.floats("VEC3", &[0., 0., 0., 1., 0., 0., 0., 1., 0.]);
     let shape = file.floats("VEC3", &[0., 0., 1.].repeat(3));
@@ -319,13 +319,13 @@ fn a_mesh_places_its_morphed_box_at_each_instance() {
     );
     file.add(
         "nodes",
-        json!({ "mesh": 0, "weights": [-1], "translation": [0, 4, 0] }),
+        json!({ "mesh": 0, "weights": [-1], "translation": [-2, 4, 0] }),
     );
     assert_eq!(
         axes(&facts(&file)),
         [
             [-3_000_000, -707_107, -1_000_000],
-            [1_414_214, 5_000_000, 500_000]
+            [707_107, 5_000_000, 500_000]
         ]
     );
 }
@@ -366,23 +366,23 @@ fn what_is_drawn_twice_counts_twice_and_is_held_once() {
     let once = facts(&Glb::plate());
     // Four points of 12 bytes and what each looks along, and six of 2.
     assert_eq!(
-        (once.triangles, once.vertices, once.geometry_bytes),
-        (2, 4, 108)
+        (once.drawn, once.vertices, once.geometry_bytes),
+        (4, 4, 108)
     );
     let mut twice = Glb::plate();
     twice.add("nodes", json!({ "mesh": 0 }));
     let twice = facts(&twice);
     assert_eq!(
-        (twice.triangles, twice.vertices, twice.geometry_bytes),
-        (4, 8, 108)
+        (twice.drawn, twice.vertices, twice.geometry_bytes),
+        (8, 8, 108)
     );
     let undrawn = facts(&with(&Glb::plate(), "/nodes/0", json!({})));
-    assert_eq!((undrawn.triangles, undrawn.vertices), (0, 4));
+    assert_eq!((undrawn.drawn, undrawn.vertices), (0, 4));
     // By the way its six points are joined.
-    let ways = [6, 6, 6, 6, 2, 4, 4];
-    for (mode, triangles) in ways.into_iter().enumerate() {
+    let ways = [6, 6, 6, 6, 4, 8, 8];
+    for (mode, drawn) in ways.into_iter().enumerate() {
         let file = with(&Glb::plate(), "/meshes/0/primitives/0/mode", json!(mode));
-        assert_eq!(facts(&file).triangles, triangles, "{mode}");
+        assert_eq!(facts(&file).drawn, drawn, "{mode}");
     }
     let mut points = Glb::plate();
     points.json["meshes"][0]["primitives"][0]
@@ -391,13 +391,13 @@ fn what_is_drawn_twice_counts_twice_and_is_held_once() {
         .remove("indices");
     points.json["meshes"][0]["primitives"][0]["mode"] = json!(0);
     points.add("nodes", json!({ "mesh": 0 }));
-    assert_eq!(facts(&points).triangles, 8);
+    assert_eq!(facts(&points).drawn, 8);
     let mut few = Glb::plate();
     let one = few.shorts("SCALAR", &[0]);
     let few = with(&few, "/meshes/0/primitives/0/indices", json!(one));
     for mode in [4, 5, 6] {
         let file = with(&few, "/meshes/0/primitives/0/mode", json!(mode));
-        assert_eq!(facts(&file).triangles, 0);
+        assert_eq!(facts(&file).drawn, 0);
     }
 }
 
@@ -1454,7 +1454,7 @@ fn holds(bytes: &[u8]) {
     };
     prima::op::Bounded::check(&facts).unwrap();
     for (is, reason) in [
-        (facts.triangles, "asset_triangles"),
+        (facts.drawn, "asset_drawn"),
         (facts.vertices, "asset_vertices"),
         (facts.geometry_bytes, "asset_geometry_memory"),
         (facts.max_texture_edge, "asset_picture_edge"),
@@ -1677,7 +1677,7 @@ fn a_full_file_is_inspected_in_time() {
         let took = (0..5).map(|_| {
             let began = Instant::now();
             let found = model(&bytes).facts;
-            assert_eq!((found.triangles, found.surfaces), (499_999, is_tagged));
+            assert_eq!((found.drawn, found.surfaces), (999_998, is_tagged));
             began.elapsed()
         });
         let took = took.min().unwrap();
