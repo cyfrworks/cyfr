@@ -252,7 +252,7 @@ fn has_met<O: Operation>(
 enum Comes {
     /// The file is to have all this, in the place of the revision that was
     /// seen or of whatever is there. The scopes are those that what stays of
-    /// the file drew on. What a turn that writes has read is added as it is
+    /// its bytes drew on. What a turn that writes has read is added as it is
     /// written.
     To(Vec<u8>, Option<u64>, ScopeSet),
     /// Nothing is to be written.
@@ -304,8 +304,10 @@ impl Files<'_> {
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let after = call.args().after.as_deref().unwrap_or_default();
-            let (entries, drew_on) = tree::list(&rows, &folder, after, most)?;
-            has_read(&call, &drew_on);
+            let entries = tree::list(&rows, &folder, after, most)?;
+            if call.execution().is_some() {
+                has_read(&call, &tree::listed_from(&rows, &folder, &entries)?);
+            }
             let whole = match call.args().whole {
                 Some(true) => tree::leaves(&rows, &Path::Folder(folder), None)?,
                 _ => None,
@@ -482,7 +484,7 @@ impl Files<'_> {
             Behind::Writes => {
                 if met(stands.revision, false, args.seen) == Met::Writes {
                     let whole = tree::with(&self.opus.blobs, there, given).await?;
-                    return Ok(Comes::To(whole, Some(stands.revision), stands.drew_on));
+                    return Ok(Comes::To(whole, Some(stands.revision), stands.content));
                 }
                 false
             }
@@ -518,7 +520,8 @@ impl Files<'_> {
             if let Some(card) = asked((&sanctum, tx), &call, about)? {
                 return Ok(Came::Asked(card));
             }
-            Ok(Came::Done(moving.moves(&rows)?.files))
+            let read = call.read_scopes(tx)?;
+            Ok(Came::Done(moving.moves(&rows, &read)?.files))
         });
         moved.await
     }

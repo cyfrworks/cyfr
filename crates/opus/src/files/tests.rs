@@ -258,15 +258,16 @@ async fn a_file_is_found_as_it_stands_for_whoever_copies_it() {
         assert_eq!(at(me, named).await, invalid, "{named}");
     }
 
-    // Written over, it is at another revision, by which whoever saw it knows.
+    // Written over, it is at another revision, by which whoever saw it knows,
+    // and is still called what whoever wrote it first called it.
     home.puts(me, "data/a.glb", b"another").await;
     let found = at(me, "data/a.glb").await.unwrap();
     assert_eq!((found.revision, found.size), (Revision(2), 7));
-    assert_eq!(found.drew_on, ScopeSet::new());
+    assert_eq!(found.drew_on, all(&[elsewhere(7)]));
 }
 
 /// A run names what it writes, so a name says something of what the run had
-/// read, and so does that there is one. A folder is there by a file in it.
+/// read, and so does that there is one. A folder is there by what is in it.
 #[tokio::test]
 async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
     let (home, [own, studio, pair]) = written_from_elsewhere().await;
@@ -275,7 +276,7 @@ async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
         ("data/in/", None, &[own, studio, pair][..]),
         ("data/in/", Some("a.txt"), &[own, pair]),
         ("data/in/", Some("deep/"), &[own]),
-        ("data/", None, &[own, studio]),
+        ("data/", None, &[own, studio, pair]),
         ("data/", Some("in/"), &[own]),
         ("data/none/", None, &[own]),
     ] {
@@ -317,12 +318,143 @@ async fn whoever_is_told_of_a_file_has_read_what_it_drew_on() {
     assert_eq!(deletes("data/c.txt").await, all(&[own]));
 }
 
+/// A turn chooses what a file is called and where it is from all it has read,
+/// so a name says something of that to whoever finds it there. What its person
+/// calls a file they chose themselves.
+#[tokio::test]
+async fn what_a_turn_moves_draws_on_what_the_turn_had_read() {
+    let (home, [own, studio, pair]) = written_from_elsewhere().await;
+    let (me, read) = (home.sender, elsewhere(9));
+    let moves = async |who: &Caller, from: &str, to: &str| {
+        let args = FileMoveArgs {
+            path: path(from),
+            to: path(to),
+        };
+        home.has_read::<FileMove>(who, &args, handler!(r#move))
+            .await;
+    };
+    let drew_on = async |named: &str| {
+        let named = FilePath::parse(named).unwrap();
+        let found = home.rows(me, move |rows| tree::find(rows, &named)).await;
+        found.unwrap().unwrap().drew_on
+    };
+    moves(&by_device(me), "data/in/", "data/kept/").await;
+    moves(&by_device(me), "data/mine.txt", "data/kept/mine.txt").await;
+    assert_eq!(drew_on("data/kept/a.txt").await, all(&[studio]));
+    assert_eq!(drew_on("data/kept/mine.txt").await, all(&[]));
+
+    let turn = home.turn(me);
+    home.turn_reads(me, &all(&[read]));
+    moves(&turn, "data/kept/mine.txt", "data/Tuesday.txt").await;
+    assert_eq!(drew_on("data/Tuesday.txt").await, all(&[own, read]));
+    // Each file of a folder goes on drawing on what it did, and on no more
+    // than the turn had read beside that.
+    home.puts(me, "data/kept/plain.txt", TEN).await;
+    moves(&turn, "data/kept/", "data/Tuesday/").await;
+    for (named, from) in [
+        ("data/Tuesday/a.txt", &[own, studio, read][..]),
+        ("data/Tuesday/deep/b.txt", &[own, pair, read]),
+        ("data/Tuesday/plain.txt", &[own, read]),
+    ] {
+        assert_eq!(drew_on(named).await, all(from), "{named}");
+    }
+
+    // Whoever finds one there later has read it too.
+    let later = home.turn(me);
+    let args = FileReadArgs {
+        path: path("data/Tuesday.txt"),
+        from: None,
+    };
+    let has = home.has_read::<FileRead>(&later, &args, handler!(read));
+    assert_eq!(has.await, all(&[own, read]));
+}
+
+/// What a file is called stays what a turn chose from what it had read, whatever
+/// is written into it and wherever it goes with its name. It is no more once
+/// its person calls it something else.
+#[tokio::test]
+async fn a_name_draws_on_what_it_was_chosen_from_for_as_long_as_the_file_has_it() {
+    let home = home();
+    let (me, own) = (home.sender, ScopeId::Athanor(athanor_of(home.sender)));
+    let (read, mine) = (elsewhere(9), by_device(me));
+    let moves = async |who: &Caller, from: &str, to: &str| {
+        let args = FileMoveArgs {
+            path: path(from),
+            to: path(to),
+        };
+        home.has_read::<FileMove>(who, &args, handler!(r#move))
+            .await;
+    };
+    let lists = async |folder: &str| {
+        let args = FileListArgs {
+            folder: path(folder),
+            after: None,
+            whole: None,
+        };
+        let turn = home.turn(me);
+        home.has_read::<FileList>(&turn, &args, handler!(list))
+            .await
+    };
+    home.puts(me, "data/mine.txt", TEN).await;
+    let turn = home.turn(me);
+    home.turn_reads(me, &all(&[read]));
+    moves(&turn, "data/mine.txt", "data/in/they said it.txt").await;
+    assert_eq!(lists("data/in/").await, all(&[own, read]));
+
+    let args = FileWriteArgs {
+        path: path("data/in/they said it.txt"),
+        content: Content::Text("Mine again.".to_owned()),
+        seen: None,
+        behind: None,
+    };
+    home.has_read::<FileWrite>(&mine, &args, handler!(write))
+        .await;
+    assert_eq!(lists("data/in/").await, all(&[own, read]));
+    moves(&mine, "data/in/", "data/out/").await;
+    assert_eq!(lists("data/out/").await, all(&[own, read]));
+    moves(&mine, "data/out/they said it.txt", "data/they said it.txt").await;
+    assert_eq!(lists("data/").await, all(&[own, read]));
+    moves(&mine, "data/they said it.txt", "data/notes.txt").await;
+    assert_eq!(lists("data/").await, all(&[own]));
+}
+
+/// A folder is called what it is by all that is in it, and not by the file
+/// that comes first.
+#[tokio::test]
+async fn a_folder_is_told_from_everything_that_is_in_it() {
+    let (home, [own, studio, pair]) = written_from_elsewhere().await;
+    let me = home.sender;
+    home.puts(me, "data/in/0.txt", TEN).await;
+    home.puts(me, "data/in/deep/0.txt", TEN).await;
+    home.puts(me, "data/in/z.txt", TEN).await;
+    let turn = home.turn(me);
+    for (folder, after, read) in [
+        ("data/", None, &[own, studio, pair][..]),
+        ("data/", Some("in/"), &[own]),
+        ("data/in/", Some("a.txt"), &[own, pair]),
+        ("data/in/", Some("deep/"), &[own]),
+        ("data/in/deep/", None, &[own, pair]),
+    ] {
+        let args = FileListArgs {
+            folder: path(folder),
+            after: after.map(str::to_owned),
+            whole: None,
+        };
+        let has = home.has_read::<FileList>(&turn, &args, handler!(list));
+        assert_eq!(has.await, all(read), "{folder} after {after:?}");
+    }
+    let folder = FolderPath::parse("data/in/").unwrap();
+    let there = home.rows(me, move |rows| tree::there_by(rows, &folder));
+    assert_eq!(there.await.unwrap(), Some(all(&[studio, pair])));
+}
+
 /// A refusal tells of a file as well: that it is there, that it is another
 /// than was seen, what it is not, or that it is in the way.
 #[tokio::test]
 async fn whoever_is_refused_something_for_a_file_has_read_what_it_drew_on() {
     let (home, [_, studio, pair]) = written_from_elsewhere().await;
-    let (me, turn) = (home.sender, home.turn(home.sender));
+    let me = home.sender;
+    let turn = home.turn_beside(me, Some(home.thread));
     let refused = |what: &str, came: Outcome| {
         let why = came.map(drop).expect_err(what);
         let reason = why.refusal().reason.as_str().to_owned();
@@ -377,8 +509,11 @@ async fn whoever_is_refused_something_for_a_file_has_read_what_it_drew_on() {
             .await;
         refused(named, came)
     };
-    for (named, read) in [("data/in", studio), ("data/in/a.txt/b.txt", studio)] {
-        let taken = told("file_path_taken", &[read]);
+    for (named, read) in [
+        ("data/in", &[studio, pair][..]),
+        ("data/in/a.txt/b.txt", &[studio]),
+    ] {
+        let taken = told("file_path_taken", read);
         assert_eq!(writes(named, "x", None).await, taken, "{named}");
     }
 
@@ -452,7 +587,7 @@ async fn whoever_is_refused_something_of_an_offer_has_read_its_thread() {
         ScopeId::Shared(home.thread),
         ScopeId::Athanor(athanor_of(home.sender)),
     ];
-    let turn = home.turn(home.sender);
+    let turn = home.turn_beside(home.sender, Some(home.thread));
     home.puts(home.sender, "data/a.txt", TEN).await;
     let args = FileOfferArgs {
         thread: home.thread,
@@ -561,8 +696,8 @@ async fn whoever_writes_a_file_has_read_what_is_said_of_it() {
     assert_eq!(writes("another", None, Some(4)).await, its, "it does not");
     assert_eq!(writes(" More.", None, Some(10)).await, its, "it goes on");
     assert_eq!(writes("another", None, None).await, its, "it was there");
-    let own = all(&[own]);
-    assert_eq!(writes("another", None, None).await, own, "nothing is left");
+    // Nothing is left of its bytes, and it is called what it was.
+    assert_eq!(writes("another", None, None).await, its, "it has its name");
 }
 
 /// What a turn writes was written from all it had read by then, and whoever
@@ -642,7 +777,8 @@ async fn what_is_said_of_an_offer_is_not_said_in_its_thread() {
             .await
             .unwrap()
     };
-    let (as_sender, as_recipient) = (home.turn(home.sender), home.turn(home.recipient));
+    let [as_sender, as_recipient] =
+        [home.sender, home.recipient].map(|who| home.turn_beside(who, Some(home.thread)));
     // A turn's person is asked first, and an offer is made of the same.
     let from = all(&[thread, mine, studio]);
     let asked = offers(&as_sender).await;
@@ -713,7 +849,7 @@ async fn whoever_ends_an_offer_has_read_their_own() {
         thread: home.thread,
         offer: offer().await,
     };
-    let turn = home.turn(home.sender);
+    let turn = home.turn_beside(home.sender, Some(home.thread));
     let withdrawn = home.has_read::<FileWithdraw>(&turn, &args, handler!(withdraw));
     assert_eq!(withdrawn.await, of(home.sender));
 
@@ -731,4 +867,14 @@ async fn whoever_ends_an_offer_has_read_their_own() {
     };
     let accepted = home.has_read::<FileAccept>(&caller, &args, handler!(accept));
     assert_eq!(accepted.await, of(home.recipient));
+
+    // What was accepted is from the thread from then on, and so is its name.
+    let args = FileListArgs {
+        folder: path("data/inbox/"),
+        after: None,
+        whole: None,
+    };
+    let turn = home.turn(home.recipient);
+    let listed = home.has_read::<FileList>(&turn, &args, handler!(list));
+    assert_eq!(listed.await, of(home.recipient));
 }

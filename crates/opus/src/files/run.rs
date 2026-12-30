@@ -181,7 +181,7 @@ impl Tree for Kept {
                     Err(why) if why.class == Class::NotFound => return Err(KEEPS_CHANGING),
                     whole => whole?,
                 };
-                let there = there.map(|file| (file.revision, file.drew_on));
+                let there = there.map(|file| (file.revision, file.content));
                 let (seen, had) = there.unwrap_or_default();
                 (whole, Some(seen), had)
             } else {
@@ -223,7 +223,9 @@ impl Tree for Kept {
         Box::pin(async move {
             let folder = FolderPath::parse(folder).ok_or(PATH_INVALID)?;
             let listed = self.tells(by, Lane::Normal, move |rows| {
-                tree::list(rows, &folder, "", LISTED + 1)
+                let listed = tree::list(rows, &folder, "", LISTED + 1)?;
+                let drew_on = tree::listed_from(rows, &folder, &listed)?;
+                Ok((listed, drew_on))
             });
             let listed = listed.await?;
             if listed.len() > LISTED {

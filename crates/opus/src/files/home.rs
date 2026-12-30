@@ -250,7 +250,7 @@ impl Home {
     }
 
     /// The same of one they asked beside the shared thread `beside`.
-    pub(super) fn turn_beside(&self, person: PersonId, beside: Option<SharedThreadId>) -> Caller {
+    pub(crate) fn turn_beside(&self, person: PersonId, beside: Option<SharedThreadId>) -> Caller {
         let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
         let step = Execution::Turn { turn, fence };
         self.turns.open(person, step);
@@ -470,7 +470,7 @@ impl Home {
         while let Some(within) = folders.pop() {
             let folder = FolderPath::parse(&within).unwrap();
             let listed = self.rows(who, move |rows| tree::list(rows, &folder, "", 100));
-            for entry in listed.await.unwrap().0 {
+            for entry in listed.await.unwrap() {
                 let path = format!("{within}{}", entry.name());
                 if path.ends_with('/') {
                     folders.push(path);

@@ -25,7 +25,12 @@ pub const PUT_CARDS: &str = "put_cards";
 /// leaves it out, and the turn names the thread that is (`form`).
 pub const CANVAS_READ: &str = "canvas.read";
 pub const CANVAS_APPLY: &str = "canvas.apply";
-/// What names the thread of either, and what a brain writes in its place.
+/// Offers files to somebody in a shared thread, and takes that back. A brain
+/// names the thread of these as it does a canvas's, and always says `beside`:
+/// there is no other they could be for.
+const FILE_OFFER: &str = "file.offer";
+const FILE_WITHDRAW: &str = "file.withdraw";
+/// What names the thread of each, and what a brain writes in its place.
 pub(crate) const THREAD: &str = "thread";
 const BESIDE: &str = "beside";
 /// What a brain is told of that.
@@ -61,8 +66,8 @@ const ASKS_ALOUD: Refusal = Refusal::new(
 pub enum Parsed {
     /// An operation of the catalog, by its name. The Gate decides it.
     Operation,
-    /// One of a canvas's, without the thread it is of.
-    Canvas {
+    /// One that names a thread, without the one it is of.
+    InThread {
         beside: bool,
         args: Members,
     },
@@ -93,7 +98,8 @@ pub fn parse(call: &ToolCall) -> Result<Parsed, Refusal> {
     match call.operation.as_str() {
         SAY_ALOUD => say(args),
         PUT_CARDS => put(args),
-        CANVAS_READ | CANVAS_APPLY => canvas(args),
+        CANVAS_READ | CANVAS_APPLY => in_thread(args, false),
+        FILE_OFFER | FILE_WITHDRAW => in_thread(args, true),
         name => OpName::parse(name)
             .map(|_| Parsed::Operation)
             .ok_or(NO_SUCH_TOOL),
@@ -117,26 +123,35 @@ fn beside(args: &Members) -> Result<bool, Refusal> {
         .ok_or(MALFORMED)
 }
 
-/// A call of a canvas's. What else it takes is its owner's to read.
-fn canvas(args: &Members) -> Result<Parsed, Refusal> {
+/// A call that names a thread, which `is_shared` where it is of no other. What
+/// else it takes is its owner's to read.
+fn in_thread(args: &Members, is_shared: bool) -> Result<Parsed, Refusal> {
     if args.contains_key(THREAD) {
         return Err(MALFORMED);
     }
     let beside = beside(args)?;
+    if is_shared && !beside {
+        return Err(MALFORMED);
+    }
     let mut args = args.clone();
     args.remove(BESIDE);
-    Ok(Parsed::Canvas { beside, args })
+    Ok(Parsed::InThread { beside, args })
 }
 
 /// What a brain is told that `operation` takes, where the catalog says that
-/// it takes `schema`. A brain names no thread to a canvas: it is told of
-/// `beside` in its place, and only where its turn was asked beside one. Any
-/// other operation it is told as the catalog has it.
+/// it takes `schema`. A brain names no thread to a canvas, nor where it offers
+/// files: it is told of `beside` in its place, and only where its turn was
+/// asked beside one. Any other operation it is told as the catalog has it.
 ///
-/// None where the catalog's own cannot be read as one that names a thread.
+/// None where the catalog's own cannot be read as one that names a thread,
+/// and of one that is of a shared thread alone where there is none beside.
 pub fn form(operation: &str, schema: &str, beside: bool) -> Option<String> {
-    if !matches!(operation, CANVAS_READ | CANVAS_APPLY) {
+    let is_shared = matches!(operation, FILE_OFFER | FILE_WITHDRAW);
+    if !is_shared && !matches!(operation, CANVAS_READ | CANVAS_APPLY) {
         return Some(schema.to_owned());
+    }
+    if is_shared && !beside {
+        return None;
     }
     let read = |text: &str| json::read(text.as_bytes()).ok();
     let mut schema = read(schema)?.as_object()?.clone();
@@ -149,7 +164,10 @@ pub fn form(operation: &str, schema: &str, beside: bool) -> Option<String> {
     let needs = schema.remove("required");
     let needs = needs.as_ref().and_then(Value::as_list).unwrap_or_default();
     let is_left = |name: &&Value| name.as_text() != Some(THREAD);
-    let needs: Vec<_> = needs.iter().filter(is_left).cloned().collect();
+    let mut needs: Vec<_> = needs.iter().filter(is_left).cloned().collect();
+    if is_shared {
+        needs.push(BESIDE.into());
+    }
     if !needs.is_empty() {
         schema.insert("required".to_owned(), Value::List(needs));
     }
@@ -551,6 +569,23 @@ mod tests {
         // Any other operation is told as it is declared, to the letter, and a
         // canvas's that names no thread is none a turn could fill in.
         assert_eq!(form("run.start", TAKES, true).as_deref(), Some(TAKES));
+        // What is of a shared thread alone needs it said, and is told of
+        // where there is one.
+        for shared in [FILE_OFFER, FILE_WITHDRAW] {
+            assert_eq!(form(shared, TAKES, false), None);
+            let told = Document::parse(&form(shared, TAKES, true).unwrap()).unwrap();
+            let needs = told.value().get("required").unwrap().as_list().unwrap();
+            assert_eq!(needs, [Value::from("base"), Value::from(BESIDE)]);
+            for args in [
+                "{}",
+                r#"{"beside":false}"#,
+                r#"{"beside":true,"thread":"x"}"#,
+            ] {
+                assert_eq!(parse(&call(shared, args)), Err(MALFORMED), "{args}");
+            }
+            let beside = parse(&call(shared, r#"{"beside":true}"#));
+            assert!(matches!(beside, Ok(Parsed::InThread { beside: true, .. })));
+        }
         for bad in ["{", "[]", "{}", r#"{"properties":{"base":{}}}"#] {
             assert_eq!(form(CANVAS_READ, bad, true), None, "{bad}");
         }

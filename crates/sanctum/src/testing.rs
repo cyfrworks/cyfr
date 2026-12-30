@@ -30,9 +30,9 @@ use prima::teller::{
     Held, Job, MAX_DATA_BYTES, Sealed, TellerRefusal, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
-    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, Seq,
-    SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation,
+    Ingress, Mark, OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
+    ScopeSet, Seq, SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -515,6 +515,7 @@ pub struct Decisions(Arc<Mutex<Vec<Row>>>);
 
 struct Row {
     person: Option<PersonId>,
+    actor: Option<Actor>,
     named: Named,
     digest: Digest,
     idem: Option<String>,
@@ -549,6 +550,7 @@ impl Decisions {
     fn row(core: &Core, met: &Met) -> Row {
         Row {
             person: met.caller.person(),
+            actor: met.caller.actor(),
             named: met.named.clone(),
             digest: met.digest,
             idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
@@ -576,6 +578,7 @@ impl Decisions {
             return match &it.ended {
                 None if core.at_work.has(record) => Err(STILL_AT_WORK.into()),
                 None => Err(NOT_KNOWN.into()),
+                Some(Err(_)) if it.actor != row.actor => Err(KEY_TAKEN.into()),
                 Some(Err((why, read))) => {
                     Err(GateRejection::from(why.clone()).told_from(read.clone()))
                 }

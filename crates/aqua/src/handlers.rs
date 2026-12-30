@@ -36,7 +36,7 @@ use crate::ops::{
 };
 use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
-use crate::turns::{self, Begun};
+use crate::turns::Begun;
 use crate::{Aqua, canvas, events};
 
 const NOT_ASIDE: Refusal = Refusal::new(
@@ -699,14 +699,10 @@ impl CardHandlers for Aqua {
                     (rows.scope(), list_cards(&rows, at, args)?)
                 }
                 own => {
+                    let its = call.place(tx)?.map(|it| ThreadRef::Own(it.thread()));
+                    let thread = own.or(its).ok_or(NO_THREAD_NAMED)?;
+                    call.acts_in(tx, thread)?;
                     let rows = tx.athanor(&call.enter(tx)?);
-                    let thread = match (own, call.execution()) {
-                        (Some(thread), _) => thread,
-                        (None, Some(Execution::Turn { turn, .. })) => {
-                            ThreadRef::Own(turns::thread(&rows, turn)?)
-                        }
-                        (None, _) => return Err(NO_THREAD_NAMED),
-                    };
                     (rows.scope(), list_cards(&rows, thread, args)?)
                 }
             };
@@ -766,6 +762,7 @@ mod tests {
     use super::*;
     use crate::ops::{MessageSendArgs, ThreadStopArgs};
     use crate::tables::{LAST_TURN, TurnRow};
+    use crate::turns;
 
     fn aqua() -> (Arc<Sanctum>, Arc<Aqua>) {
         aqua_of(Parts::default())
