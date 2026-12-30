@@ -443,12 +443,14 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
     let new = home.is_asked(&turn, "feed.set", counts("many", 5)).await;
     assert_eq!(set(&home).await, json!([[], []]));
     let of = "api#fetch of r:local.http:2.0.4";
+    const SHAPE: &str = r#"{"fields":{"n":{"nullable":false,"type":"integer"}},"nullable":false,"required":["n"],"type":"object"}"#;
     let expected = [
         ("Called", "many, from r:local.http"),
         ("Shown as", "How many"),
         ("Starts", of),
         ("Every", "5 minutes"),
         ("With", "{}"),
+        ("Holds to", SHAPE),
     ];
     assert_eq!(shown(&home).await, facts(&expected));
     home.does(&me, "feed.set", counts("many", 5)).await.unwrap();
@@ -469,6 +471,7 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
         ("Starts", of),
         ("Every", "1 minutes"),
         ("With", "{}"),
+        ("Holds to", SHAPE),
     ];
     assert_eq!(shown(&home).await, facts(&expected));
     home.says(card, Verdict::AllowAlways).await.unwrap();
@@ -479,6 +482,17 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
         assert_ne!(set(&home).await, before);
     }
     home.is_asked(&turn, "feed.set", counts("others", 1)).await;
+
+    // What its results hold to is part of it, also where nothing else of it is
+    // another.
+    let home = shipped_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    home.does(&me, "feed.set", counts("many", 5)).await.unwrap();
+    let mut otherwise = counts("many", 5);
+    otherwise["shape"] = json!({ "type": "string", "max": 9 });
+    home.is_asked(&turn, "feed.set", otherwise).await;
+    let holds = ("Holds to", r#"{"max":9,"nullable":false,"type":"string"}"#);
+    assert!(shown(&home).await.contains(&facts(&[holds])[0]));
 
     // A yes to one change is to a change of what there was.
     let home = shipped_home().await;

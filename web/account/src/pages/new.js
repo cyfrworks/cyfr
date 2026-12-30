@@ -41,7 +41,7 @@ import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here} from "./common.js"
 import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
-import {readTerms} from "../network.js"
+import {readConfig, readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, copyCode, drawCode, focusOn, only, say, showWayBack, tell, words} from "../view.js"
 
@@ -62,7 +62,8 @@ async function showTerms(doc, env, policy, ids) {
   const link = $(doc, ids.link)
   const box = $(doc, ids.box)
   link.href = policy.url
-  $(doc, ids.version).textContent = `, version ${policy.version}`
+  // A version ends in its text's SHA-256, whose first 8 digits are enough to see.
+  $(doc, ids.version).textContent = `, version ${policy.version.replace(/(-[0-9a-f]{8})[0-9a-f]{56}$/, "$1")}`
   box.hidden = true
   try {
     const {title, markdown: text} = await readTerms(policy.url, env.fetch)
@@ -204,15 +205,20 @@ export class Creation {
     }
     if (found.error !== "handle_not_found") refuse(found.error)
     const {accepted, accept} = this.attempt
-    if (accepted !== null && !accept?.done) {
-      await this.send("accept", "policy.accept", {policy_version: accepted})
-      this.keep({accept: {...this.attempt.accept, done: true}})
-    }
     try {
+      if (accepted !== null && !accept?.done) {
+        await this.send("accept", "policy.accept", {policy_version: accepted})
+        this.keep({accept: {...this.attempt.accept, done: true}})
+      }
       await this.send("claim", "handle.claim", {handle: name})
     } catch (error) {
       if (error instanceof Refusal && error.reason === "handle_taken") refuse("name_taken")
-      if (error instanceof Refusal && error.reason === "policy_required") refuse("policy_changed")
+      if (error instanceof Refusal && error.reason === "policy_required") {
+        // The terms this page showed are no longer the current ones: the ones
+        // to show next are read anew.
+        this.config = {...this.config, policy: (await readConfig(this.env.origin, this.env.fetch)).policy}
+        refuse("policy_changed")
+      }
       throw error
     }
   }
@@ -279,6 +285,18 @@ export async function run(doc, env) {
     only(doc, "done-late")
   }
 
+  // The box for terms that changed is empty each time they are shown, and the
+  // button waits for it.
+  const acceptAgain = $(doc, "accept-again")
+  const again = $(doc, "policy-again-submit")
+  const readyAgain = () => (again.disabled = !acceptAgain.checked)
+  const askAgain = () => {
+    acceptAgain.checked = false
+    readyAgain()
+  }
+  acceptAgain.addEventListener("change", readyAgain)
+  askAgain()
+
   const proceed = async () => {
     only(doc, "working")
     say(doc, "working-error", "")
@@ -294,7 +312,7 @@ export async function run(doc, env) {
       }
       if (error instanceof Refusal && error.reason === "policy_changed" && creation.config.policy) {
         showTerms(doc, env, creation.config.policy, TERMS_AGAIN)
-        $(doc, "accept-again").checked = false
+        askAgain()
         only(doc, "policy-again")
         return
       }
@@ -350,13 +368,9 @@ export async function run(doc, env) {
     })
   )
 
-  const acceptAgain = $(doc, "accept-again")
-  const again = $(doc, "policy-again-submit")
-  const readyAgain = () => (again.disabled = !acceptAgain.checked)
-  acceptAgain.addEventListener("change", readyAgain)
-  readyAgain()
   again.addEventListener("click", () =>
     attempt(doc, again, "policy-again-error", async () => {
+      if (!acceptAgain.checked) return
       creation.acceptPolicy()
       await proceed()
     })

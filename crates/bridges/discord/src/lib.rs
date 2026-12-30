@@ -250,7 +250,7 @@ impl ChatBridge for Discord {
         Box::pin(async move {
             let path = format!("channels/{}/messages", out.chat);
             let mut messages = Vec::new();
-            let text = wire::escaped(&out.text());
+            let text = self.platform().text(&out.body, out.link.as_deref());
             let texts = pieces(&text, wire::MAX_MESSAGE_CHARS, |_| 1);
             for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let is_last = nth + 1 == texts.len();

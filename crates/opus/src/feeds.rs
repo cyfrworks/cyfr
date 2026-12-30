@@ -129,7 +129,11 @@ fn setting(
     facts.push(Fact::written("Shown as", &binding.label));
     facts.push(Fact::written("Starts", binding.starts(version)));
     facts.push(Fact::said("Every", format!("{} minutes", binding.minutes)));
-    facts.extend(Fact::pieces("With", &json::write(&binding.args)));
+    facts.extend(Fact::whole("With", &json::write(&binding.args)));
+    facts.extend(Fact::whole(
+        "Holds to",
+        &json::write(&binding.shape.write()),
+    ));
     let on = format!("{}, from {}", binding.name, binding.reference);
     let so = (json::write(&binding.write()), version.to_string());
     let of = Some(binding.reference.clone());

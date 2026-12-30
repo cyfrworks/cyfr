@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use arca::testkit::read_by_hand;
 use opus::ports::{NoPlace, Placed, Room};
-use opus::testkit::locus::backends::Operation;
+use opus::testkit::locus::backends::{Code, Operation};
 use opus::testkit::locus::homes::{Homes, home as usual};
 
 use tokio::sync::Notify;
@@ -367,6 +367,127 @@ async fn a_place_is_let_go_of_once_nothing_is_there() {
     assert_eq!(group.released()[2..], [(ONE.to_owned(), true)]);
     let no = home.opens("shell").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Unavailable, "locus_unavailable"));
+}
+
+/// A node that knows the home by another secret than it was placed by, as one does
+/// that was set up anew, is asked for the place again: once something was refused
+/// there, the next that is begun begins.
+#[tokio::test]
+async fn a_node_that_knows_the_home_by_it_no_more_is_asked_again() {
+    let there = || Some(ONE.to_owned());
+    let group = Group::new().await;
+    let home = group.home();
+    home.creates(&shell()).await.unwrap();
+    let lost = home.opens("shell").await.unwrap();
+    group.state().nodes[ONE].0.has(usual(), [7; 32]);
+    let no = home.opens("shell").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Unavailable, "programs_unavailable"));
+    let open = home.opens("shell").await.unwrap();
+    home.types("shell", open, "typed").await.unwrap();
+    assert_eq!(group.named(), [None, there()]);
+    // Its service is the same, and runs nothing of what it ran by the other.
+    let no = home.types("shell", lost, "typed").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
+    assert_eq!(group.at(ONE).running().len(), 1);
+
+    // The same where it took the greeting, and nothing after it.
+    let group = Group::new().await;
+    let home = group.home();
+    home.creates(&shell()).await.unwrap();
+    group
+        .at(ONE)
+        .refuses(Operation::Reconcile, Code::Unauthorized);
+    let no = home.opens("shell").await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Unavailable, "programs_unavailable"));
+    home.opens("shell").await.unwrap();
+    assert_eq!(group.named(), [None, there()]);
+}
+
+/// What runs on such a node begins nothing that would ask for the place, and its
+/// lease is refused. It is asked for all the same, so whoever comes next finds it.
+/// Whoever asks about the program first, its person reads that what ran it started
+/// again: nothing made room.
+#[tokio::test(start_paused = true)]
+async fn a_place_in_use_is_asked_for_again_by_itself() {
+    for how in ["left alone", "watched", "typed into"] {
+        // As the secret changes at one moment of the leases and at another.
+        for after in [0, 1_700, 3_400] {
+            let group = Group::new().await;
+            let home = group.home();
+            home.opus.start();
+            let _speaks = home.runs("opus.programs");
+            let _places = home.runs("opus.places");
+            home.creates(&shell()).await.unwrap();
+            let lost = home.opens("shell").await.unwrap();
+            let mut shown = home.watches("shell", lost, None).await.unwrap();
+            tokio::time::sleep(Duration::from_millis(after)).await;
+            group.state().nodes[ONE].0.has(usual(), [7; 32]);
+            let goes_on = async {
+                match how {
+                    "watched" => while !shows(&mut shown).await.starts_with("ended") {},
+                    "typed into" => loop {
+                        // What is refused meanwhile is typed again.
+                        drop(home.types("shell", lost, "typed").await);
+                        tokio::time::sleep(Duration::from_millis(700)).await;
+                    },
+                    _ => {}
+                }
+                std::future::pending::<()>().await;
+            };
+            tokio::select! {
+                () = goes_on => {}
+                () = tokio::time::sleep(Duration::from_secs(40)) => {}
+            }
+            assert_eq!(group.named(), [None, Some(ONE.to_owned())], "{how}");
+            let why = "What runs your programs started again.".to_owned();
+            let ended = ("ended".to_owned(), Some(why));
+            assert_eq!(home.stands().await, ended, "{how}, after {after}");
+            let no = home.types("shell", lost, "typed").await.unwrap_err();
+            assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
+            home.opens("shell").await.unwrap();
+            assert_eq!(group.released(), []);
+        }
+    }
+}
+
+/// What a node says of its service holds for that alone. One that calls its start
+/// what another does, which it says to whoever asks, takes nothing from that one:
+/// not as the leases are renewed, nor as it starts again, nor as it knows the home
+/// by another secret.
+#[tokio::test(start_paused = true)]
+async fn a_node_that_takes_anothers_name_ends_nothing_there() {
+    for starts_again in [true, false] {
+        let group = Group::new().await;
+        let mut home = group.home();
+        home.opus.start();
+        let _speaks = home.runs("opus.programs");
+        let _places = home.runs("opus.places");
+        home.creates(&shell()).await.unwrap();
+        let mine = home.opens("shell").await.unwrap();
+        group.is_full(ONE, true);
+        group.at(OTHER).starts_again_as(group.at(ONE).boot());
+        as_the(&mut home, 1);
+        home.creates(&shell()).await.unwrap();
+        let theirs = home.opens("shell").await.unwrap();
+        let both = async |home: &mut Home| {
+            as_the(home, 0);
+            home.types("shell", mine, "typed").await.unwrap();
+            as_the(home, 1);
+            home.types("shell", theirs, "typed").await
+        };
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        both(&mut home).await.unwrap();
+        if starts_again {
+            group.at(OTHER).starts_again();
+        } else {
+            group.state().nodes[OTHER].0.has(usual(), [7; 32]);
+        }
+        both(&mut home).await.unwrap_err();
+        tokio::time::sleep(Duration::from_secs(40)).await;
+        let no = both(&mut home).await.unwrap_err();
+        assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
+        assert_eq!(group.at(ONE).running().len(), 1);
+    }
 }
 
 /// A place whose first use comes to nothing is let go of as well.

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { Card } from "../src/cards.ts";
 import { CREDIT } from "../src/sync.ts";
 import { bridged } from "./bridged.ts";
-import { type FakeElement, type Json, settle } from "./fakes.ts";
+import { type FakeElement, type Json, SESSION, keeps, opensShare, settle } from "./fakes.ts";
 
 test("what only the kernel may call or read is refused here, and the home hears nothing", async () => {
   const { says, told, sent } = bridged();
@@ -151,7 +151,7 @@ test("a call's key is what the home takes for one, and nothing else is carried",
 });
 
 test("no form is opened over a card that waits, whoever asks", async () => {
-  const { says, told, forms, card } = bridged();
+  const { says, told, forms, card, home } = bridged();
   card.waits = true;
   for (const [id, act] of ["secret_form", "pair_form", "share_form"].entries()) says({ t: "host", id, act });
   await settle();
@@ -159,6 +159,7 @@ test("no form is opened over a card that waits, whoever asks", async () => {
   assert.deepEqual(told.map((message) => { const { id, refusal } = message as Json; return [id, refusal.class, refusal.reason]; }), [0, 1, 2].map((id) => [id, "conflict", "card_open"]));
   card.waits = false;
   says({ t: "host", id: 3, act: "share_form" });
+  await opensShare(home);
   assert.equal((forms.dialog as unknown as FakeElement).open, true);
 });
 
@@ -175,7 +176,7 @@ test("end of an epoch answers open work once and drops late replies", async () =
 });
 
 test("the application asks for a form, and learns only how it ended", async () => {
-  const { says, told, forms, answer } = bridged();
+  const { says, told, forms, answer, home } = bridged();
   says({ t: "host", id: 5, act: "secret_form" });
   const dialog = forms.dialog as unknown as FakeElement;
   assert.equal(dialog.open, true);
@@ -198,8 +199,9 @@ test("the application asks for a form, and learns only how it ended", async () =
 
   // The application opens the share form and fills in nothing of it.
   says({ t: "host", id: 10, act: "share_form" });
+  await opensShare(home);
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Share");
-  assert.deepEqual(dialog.querySelectorAll("input").map((field) => field.value), ["", ""]);
+  assert.deepEqual(dialog.querySelectorAll("select").map((field) => field.value), ["", "person", ""]);
   dialog.close();
   await settle();
   assert.deepEqual(told.at(-1), { t: "ret", id: 10, ok: { state: "closed" } });
@@ -216,8 +218,8 @@ test("an application's call that waits for a card is kept, and made again with t
   await settle();
   // The bridge keeps the request open while the trusted card waits.
   assert.deepEqual(told, []);
-  assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), { [CARD]: { op: "pairing.remove", args: { device: "key-1" }, idem: "k1" } });
-  assert.equal(confirmations.holds(CARD), true);
+  assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), { [CARD]: { op: "pairing.remove", args: { device: "key-1" }, idem: "k1", session_id: SESSION } });
+  assert.equal(keeps(store, CARD), true);
 
   // A settled card on the trusted stream repeats the call under the same key.
   confirmations.heard({ card: CARD, revision: 0, kind: "fresh_confirmation", state: "settled", title: "Remove device", facts: [], verdicts: ["cancel", "sign"], verdict: "sign" });
@@ -305,14 +307,14 @@ test("a confirmation of the retired application cannot repeat its call", async (
   const card = "card_01a09fee-045b-770b-b745-a62792bb8798";
   const refusal = { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card };
   for (const arrived of [true, false]) {
-    const { bridge, says, sent, answer, told, confirmations } = bridged();
+    const { bridge, says, sent, answer, told, confirmations, store } = bridged();
     confirmations.hearing();
     says({ t: "op", id: 1, op: "pairing.remove", args: { device: "key-1" }, idem: "k1" });
     if (arrived) await answer({ refusal });
-    assert.equal(confirmations.holds(card), arrived);
+    assert.equal(keeps(store, card), arrived);
     bridge.over();
     if (!arrived) await answer({ refusal });
-    assert.equal(confirmations.holds(card), false);
+    assert.equal(keeps(store, card), false);
     confirmations.heard({ card, revision: 0, kind: "fresh_confirmation", state: "settled", title: "Remove device", facts: [], verdicts: ["cancel", "sign"], verdict: "sign" });
     await settle();
     assert.deepEqual(sent().map(({ idem }) => idem), ["k1"]);

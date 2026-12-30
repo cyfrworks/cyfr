@@ -12,6 +12,7 @@ use prima::{AthanorId, Class, EntryId, PersonId, Reason, Refusal, ShareId, Share
 use crate::Core;
 use crate::gate::{Found, NOWHERE};
 use crate::live::{Live, whose};
+use crate::ops::vault::Shareable;
 use crate::people::Belief;
 use crate::rows::{Audience, EntryRow, ShareRow, ShareUse, ThreadState};
 use crate::tables::{Rows, RowsMut};
@@ -313,6 +314,17 @@ fn may_be_shared(entry: &EntryRow) -> Result<(), Refusal> {
         Err(UNBOUNDED)
     } else {
         Ok(())
+    }
+}
+
+/// The same as its owner is told it before they choose: as it is, or once it is
+/// bound to less. None for one that is lent to nobody.
+pub(crate) fn shareable(entry: &EntryRow) -> Option<Shareable> {
+    match may_be_shared(entry) {
+        _ if !entry.live() => None,
+        Ok(()) => Some(Shareable::Now),
+        Err(why) if why == UNBOUNDED => Some(Shareable::Narrowed),
+        Err(_) => None,
     }
 }
 

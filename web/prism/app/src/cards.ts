@@ -290,9 +290,7 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
   const said = el("p", { class: "tc-said quiet", role: "status" });
   const trouble = el("p", { class: "trouble", role: "alert" });
   const acts = el("div", { class: "acts", hidden: "" });
-  /** What a dismissal drops with the card, from its first press on. */
-  const goes = el("div", { class: "tc-goes", role: "status" });
-  const element = el("div", { class: "thread-card", "data-card": id }, head, form, said, trouble, acts, goes);
+  const element = el("div", { class: "thread-card", "data-card": id }, head, form, said, trouble, acts);
   /** What is drawn, as it was written: what is read as the same is not drawn anew. */
   let was = "";
   /** The question the form is of. */
@@ -301,39 +299,18 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
   let shown: Card | undefined;
   /** What is said under the card, and the question it is said of. What is said of the card itself is of none. */
   let word: { at: HTMLElement; of: string | undefined } | undefined;
-  /** Which first press of Dismiss is the last: what an older one read, or one that was let go, is shown nowhere. */
-  let presses = 0;
   // The second press sends the card that the first was of, and no newer.
-  const dismiss: HTMLButtonElement = sure<Card>(
-    "Dismiss",
-    (of) => {
-      release();
-      return does(() => cards.dismiss(of), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss);
-    },
-    async () => {
+  const dismiss: HTMLButtonElement = sure<Card>("Dismiss", (of) => does(() => cards.dismiss(of), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss), {
+    reads: "Reading what is inside this card…",
+    async look() {
       const of = shown;
       if (of === undefined) return undefined;
-      const mine = ++presses;
-      hush();
-      goes.replaceChildren("Reading what is inside this card…");
       const within = await cards.within(of);
-      if (mine !== presses) return undefined;
-      if ("trouble" in within) {
-        release();
-        tell(trouble, within.trouble);
-        return undefined;
-      }
-      shows(goes, ...(within.cards.length > 0 ? ["Dismissed with it:", el("ul", {}, ...within.cards.map(({ key, title }) => el("li", {}, `${key} · ${title}`)))] : []));
-      return { label: "Dismiss", seen: of };
+      if ("trouble" in within) return within;
+      return { label: "Dismiss", seen: of, comes: within.cards.length > 0 && el("div", { class: "tc-goes" }, "Dismissed with it:", el("ul", {}, ...within.cards.map(({ key, title }) => el("li", {}, `${key} · ${title}`)))) };
     },
-  );
+  });
   dismiss.setAttribute("title", "Drops this card, and what is inside it");
-  /** Lets go of a first press, and of what it showed. */
-  function release(): void {
-    presses++;
-    goes.replaceChildren();
-  }
-  dismiss.addEventListener("blur", release);
   /** Takes a first press back: whatever became another since is not what was pressed for. The button asks anew, as when its person turns away from it. */
   const unpress = () => void dismiss.dispatchEvent(new Event("blur"));
   if (!brief) acts.append(dismiss);

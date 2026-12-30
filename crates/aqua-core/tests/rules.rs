@@ -146,6 +146,7 @@ fn idle() -> TurnState {
             tool_calls: 4,
         },
         history: 0,
+        omitted_history: false,
         transcript: Transcript::default(),
         saying: Delta::default(),
         answering: false,

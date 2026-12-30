@@ -18,29 +18,32 @@ import { people } from "./settings/people.ts";
 import { registries } from "./settings/registries.ts";
 import { shares } from "./settings/shares.ts";
 import { usage } from "./settings/usage.ts";
+import { Viewer } from "./settings/viewer.ts";
 
-const AREAS: Record<Section, [title: string, subtitle: string]> = {
+/** Each section by its title, what it is for, and what to do there first where it does not say that itself. */
+const AREAS: Record<Section, [title: string, subtitle: string, helps?: string]> = {
   appearance: ["Appearance", "Only you see these choices. Everyone else keeps their own."],
-  credentials: ["Credentials", "Manage the credentials your CYFR can send and where it can send them."],
-  shares: ["Shares", "See what you share, who can use it, and what others share with you."],
-  chats: ["Chats", "Paired chats talk to your Aqua as you."],
-  devices: ["Devices", "Review paired devices, requests to join, and active sessions."],
-  aqua: ["Your Aqua", "Manage your crew and what your Aqua keeps in memory and notes."],
-  servers: ["Tool servers", "Connect the tools available to your Aqua and reagents."],
-  registries: ["Registries", "Choose where your CYFR looks for entries and their namespaces."],
-  usage: ["Usage", "Memory use over the last 30 days, measured in GB hours."],
-  people: ["People", "Manage access to this CYFR and review outstanding invitations."],
-  home: ["This CYFR", "Review your standing, shared limits, and decisions made on your behalf."],
+  credentials: ["Credentials", "Manage the credentials your CYFR can send and where it can send them.", "Press Add a credential to give your CYFR a key, and name the hosts it may be sent to. You sign for it with your passkey."],
+  shares: ["Shares", "See what you share, who can use it, and what others share with you.", "Press Share a credential to let a person, a thread or everyone here use one of yours. They use it and never see it, until you stop sharing it."],
+  chats: ["Chats", "Paired chats talk to your Aqua as you.", "Press Pair a chat to write to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours."],
+  devices: ["Devices", "Review paired devices, requests to join, and active sessions.", "Nothing has to be done here first. Remove a device you no longer have."],
+  aqua: ["Your Aqua", "Manage your crew and what your Aqua keeps in memory and notes.", "Press Change beside aqua to choose what it thinks with and what it may use. Add one to your crew for work that needs instructions of its own."],
+  servers: ["Tool servers", "Connect the tools available to your Aqua and reagents.", "Fill in Connect this server with an address, or with the name of a program of yours. Then open Its tools and try one."],
+  registries: ["Registries", "Choose where your CYFR looks for entries and their namespaces.", "Add a registry, then look through what it has under Entries. As long as you choose none, the default ones are used."],
+  usage: ["Usage", "Memory use over the last 30 days, measured in GB hours.", "What runs for you holds memory while it goes on. One gigabyte held for one hour is one GB hour."],
+  people: ["People", "Manage access to this CYFR and review outstanding invitations.", "Open Security in the CYFR bar to invite someone, who stands under Invitations until they come. Whoever was removed is let back in beside their name."],
+  home: ["This CYFR", "How you stand here, and what was decided on your behalf.", "Decisions are what this CYFR did, refused or asked you first. Its limits hold for everyone here; an administrator sees and sets them."],
 };
 const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["Personal", ["appearance"]],
   ["Access", ["credentials", "shares", "chats", "devices"]],
   ["Tools", ["aqua", "servers", "registries"]],
-  ["CYFR", ["usage", "people", "home"]],
+  // Whoever sees People sees it last: nothing stands beneath that moves as the home says that they may.
+  ["CYFR", ["usage", "home", "people"]],
 ];
 
-/** What each section shows, and what ends with it. */
-const SHOWS: Record<Section, (ground: Ground, page: Page) => void | (() => void)> = {
+/** What each section shows, and what ends with it. Its person is the `viewer`, as the home says by now: what they may do can change while Prism is open. */
+const SHOWS: Record<Section, (ground: Ground, page: Page, viewer: Viewer) => void | (() => void)> = {
   appearance,
   credentials,
   shares,
@@ -55,8 +58,8 @@ const SHOWS: Record<Section, (ground: Ground, page: Page) => void | (() => void)
 };
 
 export function settings(ground: Ground, section: Section): View {
-  const [title, subtitle] = AREAS[section];
-  const page = new Page(ground, title, subtitle);
+  const page = new Page(ground, ...AREAS[section]);
+  const viewer = new Viewer(ground.people);
   const sections = el(
     "nav",
     { class: "sections", id: "settings-sections", "aria-label": "Settings sections" },
@@ -65,9 +68,14 @@ export function settings(ground: Ground, section: Section): View {
         "div",
         { class: "section-group" },
         el("p", { class: "settings-group-name" }, label),
-        ...areas
-          .filter((name) => name !== "people" || ground.people.me?.administrator)
-          .map((name) => button(AREAS[name][0], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined })),
+        ...areas.map((name) => {
+          const goes = button(AREAS[name][0], () => ground.go({ page: "settings", section: name }), { "aria-current": name === section ? "page" : undefined });
+          if (name !== "people") return goes;
+          // It is there for as long as the page beside it goes by an administrator, and not before the home has said so.
+          goes.hidden = true;
+          viewer.heeds((me) => void (goes.hidden = !me?.administrator));
+          return goes;
+        }),
       ),
     ),
   );
@@ -87,6 +95,6 @@ export function settings(ground: Ground, section: Section): View {
     expand(false);
     toggle.focus();
   });
-  const end = SHOWS[section](ground, page);
-  return { element: el("div", { class: "settings" }, navigation, page.element), ...(end ? { end } : {}) };
+  const end = SHOWS[section](ground, page, viewer);
+  return { element: el("div", { class: "settings" }, navigation, page.element), reach: (live, restarted) => page.reach(live, restarted), ...(end ? { end } : {}) };
 }

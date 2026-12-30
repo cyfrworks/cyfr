@@ -135,6 +135,33 @@ func TestKeptEnvironPutsTheHomeAfterCyfrsDrivers(t *testing.T) {
 	}
 }
 
+// A spawn that is apart has nothing of its person's but its home: no work
+// folder on its PATH, and what it installs lands in that home. It is a kept
+// one that shares nothing.
+func TestASpawnApartHasItsHomeAlone(t *testing.T) {
+	apart := validSpec()
+	apart.Kept, apart.Home, apart.Work, apart.User = true, keptHome, keptWork, "40001"
+	apart.HomeRoot, apart.KeptRoot = keptRoot, keptRoot
+	apart.Apart, apart.Env = true, nil
+	want := []string{
+		"HOME=" + keptHome,
+		"LOGNAME=40001",
+		"PATH=/opt/cyfr/bin:" + keptHome + "/.local/bin:" + Path,
+		"TMPDIR=/tmp",
+		"USER=40001",
+		"NPM_CONFIG_PREFIX=" + keptHome + "/.local",
+		"XDG_BIN_HOME=" + keptHome + "/.local/bin",
+	}
+	if got := apart.Environ(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("environ\n got %q\nwant %q", got, want)
+	}
+	scratch := validSpec()
+	scratch.Apart = true
+	if err := scratch.Validate(); err == nil {
+		t.Fatal("a scratch spawn is apart")
+	}
+}
+
 func TestLookPathUsesTheSpawnsPath(t *testing.T) {
 	pooled := validSpec()
 	if got, err := pooled.LookPath("./relative/tool"); err != nil || got != "./relative/tool" {

@@ -12,7 +12,7 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
+import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
@@ -39,8 +39,9 @@ const HELD: Record<string, Json> = {
 };
 /** Standing answers, a page at a time. */
 const ANSWERS = [
-  { answer: "a1", line: "http", verdict: "allow", caller: "r:local.http", about: "https://wttr.in" },
-  { answer: "a2", line: "credential", verdict: "deny", caller: "Your Aqua", about: "OpenAI" },
+  { answer: "a1", line: "ask", verdict: "allow", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
+  { answer: "a2", line: "http", verdict: "allow", caller: "r:local.http", about: "Requests to wttr.in", may_be_for_any: false },
+  { answer: "a3", line: "credential", verdict: "deny", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
 ];
 
 /** The page over a home that answers as `HELD` does, unless `answers` says otherwise. */
@@ -50,7 +51,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
-  const forms = new Forms(calls, () => false, new Guard(() => performance.now()));
+  const forms = new Forms(calls, () => false, new Guard(() => performance.now()), () => {});
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
   /** Answers what was asked since, and resolves to it. */
@@ -60,7 +61,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
       answered = home.sent.length;
       asked.push(...more);
       for (const { id, op, args } of more) {
-        const paged = { answers: args.after ? { answers: [ANSWERS[1]], more: false } : { answers: [ANSWERS[0]], more: true } };
+        const paged = { answers: args.after ? { answers: ANSWERS.slice(1), more: false } : { answers: [ANSWERS[0]], more: true } };
         const outcome = answers[op] ?? { ok: op === "system.answers" ? paged : (HELD[op] ?? { done: {} }) };
         home.say({ t: "ret", id, ...outcome });
       }
@@ -97,7 +98,9 @@ test("the page says who acts for its person and how each stands, every page of i
       ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
       ["Tablet, which calls itself Kitchen now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
       ["Old laptop removed", ["Let back in"]],
-      ["r:local.http always allowed: https://wttr.in", ["Forget", "Allow for any reagent"]],
+      ["r:local.http always allowed: drop_table", ["Forget", "Allow for any reagent"]],
+      // An answer that is the asker's alone is never offered to any other.
+      ["r:local.http always allowed: Requests to wttr.in", ["Forget"]],
       ["Your Aqua always denied: OpenAI", ["Forget"]],
       ["Telegram 4729, suspended by a restore", ["Let it allow once", "Use again"]],
       ["Matrix suspended by a restore, may allow something once", ["Stop it allowing once", "Use again"]],
@@ -214,7 +217,10 @@ test("an invitation's link is said once, and only an administrator invites", asy
   pass();
   button("Invite someone").click();
   (page.querySelectorAll("input")[0] as FakeElement).value = " Sam ";
-  page.querySelectorAll("form")[0]?.dispatch("submit");
+  // The form has stood for its guard.
+  const stood = performance.now() + GUARD_MS;
+  mock.method(performance, "now", () => stood);
+  send(page);
   assert.deepEqual(await answer(), [["invitation.create", { label: "Sam" }]]);
   assert.equal(page.querySelectorAll("p")[0]?.textContent, `https://home.example/invite#${code}`);
 });

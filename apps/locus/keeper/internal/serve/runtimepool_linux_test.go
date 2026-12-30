@@ -51,6 +51,12 @@ func (l *runtimeLog) add(level, format string, args ...any) {
 	l.lines = append(l.lines, level+": "+fmt.Sprintf(format, args...))
 }
 
+func (l *runtimeLog) said() []string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return append([]string(nil), l.lines...)
+}
+
 func (l *runtimeLog) Info(format string, args ...any)  { l.add("info", format, args...) }
 func (l *runtimeLog) Warn(format string, args ...any)  { l.add("warning", format, args...) }
 func (l *runtimeLog) Error(format string, args ...any) { l.add("error", format, args...) }
@@ -245,11 +251,14 @@ func runtimePool(t *testing.T, ck *clientKeeper, script string) (*runtime.Pool, 
 		cancel()
 		keeper.end()
 		ck.emptied(t)
+		if t.Failed() {
+			t.Logf("the pool wrote %q", log.said())
+		}
 	})
 	p, err := runtime.StartPool(ctx, runtime.PoolOptions{
 		ServiceID: runtimeService, Boot: runtimeBoot, Keeper: keeper,
 		Command: []string{"/bin/sh", "-c", script}, Owner: heard.put,
-		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: log,
+		WatchdogGrace: 5 * time.Second, IdleTTL: 15 * time.Minute, Log: log, Shared: runtime.NewShared(),
 	})
 	if err != nil {
 		t.Fatalf("the pool did not start on the keeper's answer of its pool: %v", err)

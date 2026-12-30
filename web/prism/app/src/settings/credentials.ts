@@ -6,25 +6,13 @@
 // only what it is called and where it may go.
 
 import { button, el } from "../dom.ts";
-import type { EntryKind } from "../gen/vault.ts";
-import { type Choice, type Ground, Missing, type Page, asks, fills, part, row } from "../parts.ts";
+import type { Entry, EntryKind, Listed } from "../gen/vault.ts";
+import { Choices, type Ground, Missing, type Page, asks, fills, part, row } from "../parts.ts";
+import type { Choice } from "../../../shared/src/names.ts";
 import { byLines, byWords } from "../../../shared/src/lists.ts";
 
 const HOSTS = "The servers this secret may go to, by name. *.example.com is every name under example.com, so api.example.com stays allowed for as long as that is here.";
 const PATHS = "Where on those servers it may go. /v1 is /v1 itself and all under it, such as /v1/chat, and not /v10. With none named it may go anywhere on them, so the last one cannot be taken away here.";
-
-/** The credentials of `kind` to choose among, by what they are called: those that are used. */
-export async function credentialChoices({ kernel }: Ground, kind: EntryKind): Promise<Choice[]> {
-  const found: Choice[] = [];
-  for (let after: string | undefined, more = true; more; more = after !== undefined) {
-    const answer = await kernel.call("vault.list", after ? { after } : {});
-    if (!("entries" in answer)) break;
-    const { entries, more: isMore } = answer.entries;
-    found.push(...entries.filter((one) => one.kind === kind && one.state === "live").map(({ entry, name }): Choice => [entry, name]));
-    after = isMore ? entries.at(-1)?.entry : undefined;
-  }
-  return found;
-}
 
 /** Whether CYFR picks one of several such credentials by itself, so that one of them can be used first: any other is named by what uses it. */
 const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefined }) => ["api_key", "oauth", "oauth_client"].includes(kind) || (kind === "bundle" && !!provider);
@@ -37,6 +25,168 @@ function goes({ kind, hosts, placement }: { kind: string; hosts: readonly string
   if (PLACED.includes(kind) && !placement) return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
   return (PLACED.includes(kind) || kind === "oauth_client") && `sent to ${hosts.join(", ")}`;
 }
+
+/** Every credential a person stored, as their list says it. */
+export async function listed({ kernel }: Pick<Ground, "kernel">): Promise<Listed[]> {
+  const found: Listed[] = [];
+  for (let after: string | undefined, more = true; more; more = after !== undefined) {
+    const answer = await kernel.call("vault.list", after ? { after } : {});
+    if (!("entries" in answer)) break;
+    const { entries, more: isMore } = answer.entries;
+    found.push(...entries);
+    after = isMore ? entries.at(-1)?.entry : undefined;
+  }
+  return found;
+}
+
+/** Those of `all` that are used and fit, to choose among: by what each is called and where it goes. The one that `stood` there stays what it is, also where it fits no more. */
+export function fitting(all: readonly Listed[], fits: (one: Listed) => boolean, stood = ""): Choice[] {
+  const called = (one: Listed) => [one.name, goes(one)].filter(Boolean).join(", ");
+  const does = (one: Listed) => one.state === "live" && fits(one);
+  return all.filter((one) => does(one) || one.entry === stood).map((one): Choice => [one.entry, does(one) ? called(one) : `${one.name}, which cannot be used here`]);
+}
+
+/** Whether one that goes to `hosts` may go to `host`: to each by its name, and to every name under one that begins with `*.`. */
+export const goesTo = (hosts: readonly string[], host: string) => hosts.some((of) => (of.startsWith("*.") ? host.endsWith(of.slice(1)) && host.length >= of.length : of === host));
+
+/** Where `address` is, or nothing where it is none yet. */
+function placeOf(address: string): { scheme: string; host: string; port: number; path: string } | undefined {
+  try {
+    const { protocol, hostname: host, port, pathname: path } = new URL(address);
+    const scheme = protocol.slice(0, -1);
+    return { scheme, host, port: Number(port) || (scheme === "http" ? 80 : 443), path };
+  } catch {
+    return undefined;
+  }
+}
+export const hostOf = (address: string): string | undefined => placeOf(address)?.host;
+
+/** What is asked with a credential: at `url`, by each of `methods`, and all of it below `path` of that address, where it has to go there for certain. */
+export interface Asked {
+  url: string;
+  methods: readonly string[];
+  path?: string;
+  /** Where in a request it is read. */
+  as: string;
+}
+/** Said beside one that was chosen and could not be looked into. */
+export const UNREAD = "Where this one may go could not be read, so your CYFR says it once this is sent. Choose it again to look once more.";
+
+/** Why the credential `is` cannot be used for what is `asked`, or nothing where it can: its home says the same once it is sent. */
+export function misfit({ name, destination, placement }: Entry, { url, methods, path, as }: Asked): string | undefined {
+  const to = placeOf(url);
+  if (!to || !destination) return undefined;
+  const { scheme, port, hosts, paths } = destination;
+  const instead = "Choose another, or store one that does under Settings, Credentials.";
+  if (!goesTo(hosts, to.host)) return `${name} does not go to ${to.host}. ${instead}`;
+  if (scheme !== to.scheme || port !== to.port) return `${name} goes to ${scheme} at port ${port}, and this address is ${to.scheme} at port ${to.port}. ${instead}`;
+  if (!methods.every((method) => (destination.methods as string[]).includes(method))) return `${name} goes with ${destination.methods.join(", ")}, and this is asked with ${methods.join(" and ")}. ${instead}`;
+  if (placement !== as) return `${name} is sent ${placement ? `as ${placement}` : "nowhere"}, and this is read as ${as}. ${instead}`;
+  if (path === undefined || paths.length === 0) return undefined;
+  const below = `${to.path.replace(/\/$/, "")}${path}`;
+  const isBelow = paths.some((of) => below.startsWith(`${of.replace(/\/$/, "")}/`) || of.startsWith(below));
+  return isBelow ? undefined : `${name} goes to ${paths.join(", ")} alone, and this is asked under ${below}. ${instead}`;
+}
+
+/** All that is known of the credential `entry`, or nothing where that cannot be read: then its home alone says whether it can be used. */
+export async function whole({ kernel }: Pick<Ground, "kernel">, entry: string): Promise<Entry | undefined> {
+  const answer = await kernel.call("vault.list", { entry }).catch(() => undefined);
+  return answer && "entry" in answer ? answer.entry.entry : undefined;
+}
+
+/** What a person stored, for every part of a page that one is chosen in: read as a part asks for it, and once more as another is stored. */
+export class Stored {
+  readonly #ground: Ground;
+  readonly #page: Page;
+  #all: readonly Listed[] = [];
+  #reads: Promise<void> | undefined;
+  /** All that was known of each as it was last looked into, or that it could not be read. */
+  readonly #known = new Map<string, Entry | "unread">();
+  /** Each that is being looked into. Only that is shared: whatever is stored may be replaced under its own id at any time. */
+  readonly #looks = new Map<string, Promise<Entry | undefined>>();
+  readonly #lists = new Map<Choices, () => boolean>();
+  /** One is being signed for. */
+  #isAwaited = false;
+  readonly #back = () => void (this.#isAwaited && this.#again());
+
+  constructor(ground: Ground, page: Page) {
+    [this.#ground, this.#page] = [ground, page];
+    globalThis.addEventListener("focus", this.#back);
+  }
+
+  /** The page is left. */
+  end(): void {
+    globalThis.removeEventListener("focus", this.#back);
+  }
+
+  /** Those that `now` gives of all there are, for as long as whoever chooses of them `isThere`. */
+  choices(none: string, now: (all: readonly Listed[]) => Choice[], isThere: () => boolean): Choices {
+    const choices = new Choices(none);
+    this.#lists.set(choices, isThere);
+    void choices.offer(() => this.#read().then(() => () => now(this.#all)));
+    return choices;
+  }
+
+  /** Whether any there is fits. */
+  has(fits: (one: Listed) => boolean): boolean {
+    return fitting(this.#all, fits).length > 0;
+  }
+
+  kindOf(entry: string): string | undefined {
+    return this.#all.find((one) => one.entry === entry)?.kind;
+  }
+
+  /** `entry` was chosen: what was known of it was of before. */
+  chose(entry: string): void {
+    this.#known.delete(entry);
+  }
+
+  /** All that is known of `entry` since it was chosen, or that it could not be read. `then` is called once either is so. */
+  known(entry: string, then: () => void): Entry | "unread" | undefined {
+    const known = this.#known.get(entry);
+    if (known === undefined) void this.whole(entry).then(then);
+    return known;
+  }
+
+  isUnread(entry: string): boolean {
+    return this.#known.get(entry) === "unread";
+  }
+
+  /** Looks into `entry`, as it is now. */
+  whole(entry: string): Promise<Entry | undefined> {
+    const going = this.#looks.get(entry);
+    if (going) return going;
+    const looks = whole(this.#ground, entry).then((is) => {
+      this.#known.set(entry, is ?? "unread");
+      this.#looks.delete(entry);
+      return is;
+    });
+    this.#looks.set(entry, looks);
+    return looks;
+  }
+
+  /** Has the kernel ask for another. It is signed for in the kernel's own dialog, which says nothing here: it is there once its person is back. */
+  async adds(): Promise<void> {
+    const ended = await fills(this.#page, () => this.#ground.kernel.form("secret_form"), () => this.#again());
+    if (ended === "signing") this.#isAwaited = true;
+  }
+
+  #read(): Promise<void> {
+    return (this.#reads ??= listed(this.#ground).then((now) => {
+      if (now.some(({ entry }) => !this.#all.some((one) => one.entry === entry))) this.#isAwaited = false;
+      this.#all = now;
+    }).finally(() => void (this.#reads = undefined)));
+  }
+
+  async #again(): Promise<void> {
+    this.#known.clear();
+    for (const [choices, isThere] of this.#lists) if (!isThere()) this.#lists.delete(choices);
+    await Promise.all([...this.#lists.keys()].map((choices) => choices.again()));
+  }
+}
+
+/** The credentials of `kind` to choose among. */
+export const credentialChoices = async (ground: Ground, kind: EntryKind): Promise<Choice[]> => fitting(await listed(ground), (one) => one.kind === kind);
 
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;

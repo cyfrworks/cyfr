@@ -221,7 +221,7 @@ arca::statements! { SanctumTables;
     ANSWER_NAMED = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE answer_id = :answer_id";
     ANSWERS_AFTER = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND answer_id > :after AND (until IS NULL OR until > :now) ORDER BY answer_id LIMIT 101";
     ANSWERS_ALOUD = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND caller = :caller AND kind = 'aloud' AND thread = :thread ORDER BY line";
-    ANSWERS_TO_OPERATIONS = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND kind = 'operation'";
+    ANSWERS_OF_KIND = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE athanor_id = :athanor_id AND kind = :kind";
     ANSWERS_SIGNED_WITH = query "SELECT answer_id, athanor_id, caller, line, kind, verdict, entry, share, thread, audience_rev, bound, named, about, until, definition FROM sanctum_answers WHERE entry = :entry AND definition IS NOT NULL ORDER BY named, line";
     DROP_ANSWERS_TO = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller";
     DROP_ANSWER = delete sanctum_answers where "athanor_id = :athanor_id AND caller = :caller AND line = :line";
@@ -289,7 +289,11 @@ arca::statements! { SanctumTables;
     // is live (`live::whose`), each with what it last read of their name.
     NAMED = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id";
     NAMED_AFTER = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_athanors a ON a.person_id = p.person_id AND a.state = 'live' LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT 101";
-    // Those of them whose name is due: the home follows them at `now`, as
+    // The same of one person, whether or not the home lets them in.
+    NAME_READ = query "SELECT p.person_id, p.account, n.name FROM sanctum_people p JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.person_id = :person_id";
+    // How many people the home knows had a name as it last read theirs.
+    NAMES_ALIKE = query "SELECT count(*) AS count FROM sanctum_names WHERE name = :name";
+    // Whoever may be seated whose name is due: the home follows them at `now`, as
     // `PEOPLE_HERE` has them, and the registry never answered of them, or
     // answered at `before` or earlier. Nobody else is told to the registry.
     // Whoever was asked of longest ago comes first, and before them whoever
@@ -1781,6 +1785,22 @@ impl Rows<'_, '_> {
         self.many(NAMED_AFTER, Binds(vec![("after", text(after))]))
     }
 
+    /// What the home last read of the name of `person`, who may be let in no
+    /// more.
+    pub(crate) fn name(&self, person: PersonId) -> Kept<Option<Name>> {
+        let row: Option<NamedRow> =
+            self.one(NAME_READ, Binds(vec![("person_id", text(person))]))?;
+        Ok(row.and_then(|row| row.name))
+    }
+
+    /// How many people the home knows were called `name` as it last read
+    /// theirs, whether or not it lets them in.
+    pub(crate) fn called(&self, name: &Name) -> Kept<u64> {
+        let binds = Binds(vec![("name", text(name))]);
+        let called: Option<Counted<COUNT>> = self.one(NAMES_ALIKE, binds)?;
+        Ok(called.map_or(0, |called| called.0))
+    }
+
     /// At most `most` of those whose name is due: the home follows them at
     /// `now`, and the registry never answered of them or answered at
     /// `before` or earlier. Whoever was asked of longest ago comes first.
@@ -1935,10 +1955,10 @@ impl Rows<'_, '_> {
         self.many(ANSWERS_AFTER, binds)
     }
 
-    /// Every standing answer of `athanor` to one of the home's own operations.
-    pub(crate) fn answers_to_operations(&self, athanor: AthanorId) -> Kept<Vec<AnswerRow>> {
-        let binds = Binds(vec![("athanor_id", text(athanor))]);
-        self.many(ANSWERS_TO_OPERATIONS, binds)
+    /// Every standing answer of `athanor` to a line of the kind `kind`.
+    pub(crate) fn answers_of(&self, athanor: AthanorId, kind: &str) -> Kept<Vec<AnswerRow>> {
+        let binds = Binds(vec![("athanor_id", text(athanor)), ("kind", text(kind))]);
+        self.many(ANSWERS_OF_KIND, binds)
     }
 
     /// The answers that a signature for a tool server or a program left, and

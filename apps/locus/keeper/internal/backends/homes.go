@@ -365,12 +365,20 @@ func (t *table) measureHome(ctx context.Context, id, athanor string) (uint64, bo
 	return m.Bytes, true
 }
 
+// isFull is whether h was found at or past its cap and holds that much for p
+// too, whose cap may be another by now. It is measured anew before a session
+// of a program that gives it more room starts in it.
+func (h *home) isFull(p lb.Program) bool {
+	return h.overCap && p.HomeMaxBytes != nil && (h.measure == nil || *h.measure >= *p.HomeMaxBytes)
+}
+
 // measuredLocked is a measure of h: at or past its cap, every session in it
-// ends and it is over its cap until a reset or its disk's removal.
+// ends and it is over its cap until a reset, its disk's removal, or more room.
 func (t *table) measuredLocked(h *home, bytes, cap uint64, fx *later) {
 	h.measure = &bytes
-	if bytes >= cap && !h.overCap {
-		h.overCap = true
+	was := h.overCap
+	h.overCap = bytes >= cap
+	if h.overCap && !was {
 		t.endHomeLocked(h, causeHome, fx)
 	}
 }

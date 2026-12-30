@@ -20,9 +20,9 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
 )
 
-// roomOf is a request of home's for all of its share, which ended hears of as it gives
+// allOf is a request of home's for all of its share, which ended hears of as it gives
 // way.
-func roomOf(t *testing.T, a *asks, home string, ended chan<- string) *request {
+func allOf(t *testing.T, a *asks, home string, ended chan<- string) *request {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
@@ -55,9 +55,9 @@ func TestWhatStandsStillGivesWayToWhatWaits(t *testing.T) {
 	a := newAsks()
 	a.still = 400 * time.Millisecond
 	ended := make(chan string, 8)
-	held := []*request{roomOf(t, a, "still", ended)}
+	held := []*request{allOf(t, a, "still", ended)}
 	for _, home := range []string{"one", "two", "three"} {
-		r := roomOf(t, a, home, ended)
+		r := allOf(t, a, home, ended)
 		moving(t, r)
 		held = append(held, r)
 	}
@@ -66,7 +66,7 @@ func TestWhatStandsStillGivesWayToWhatWaits(t *testing.T) {
 		t.Fatal("a request gave way with nobody waiting")
 	}
 	began := time.Now()
-	held = append(held, roomOf(t, a, "another", ended))
+	held = append(held, allOf(t, a, "another", ended))
 	if took := time.Since(began); len(ended) != 1 || <-ended != "still" || took > a.still {
 		t.Fatalf("after %v another had room, and %d more gave way", took, len(ended))
 	}
@@ -84,10 +84,10 @@ func TestAHomeThatTricklesHasItsShareAlone(t *testing.T) {
 	a := newAsks()
 	a.still = 400 * time.Millisecond
 	ended := make(chan string, 8)
-	moving(t, roomOf(t, a, "trickles", ended))
+	moving(t, allOf(t, a, "trickles", ended))
 	began := time.Now()
 	for _, home := range []string{"one", "two", "three"} {
-		moving(t, roomOf(t, a, home, ended))
+		moving(t, allOf(t, a, home, ended))
 	}
 	if took := time.Since(began); took > a.still/2 || len(ended) != 0 {
 		t.Fatalf("three other homes had room after %v, and %d gave way", took, len(ended))

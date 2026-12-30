@@ -374,7 +374,7 @@ def check_vectors():
     compare("owner_key", owner_key(key, owner["athanor"], owner["server"], owner["generation"],
                                    owner["epoch"]).hex(), WIRE["owner_key_hex"])
 
-    compare("version", VERSION, 13)
+    compare("version", VERSION, 14)
     compare("routes", sorted(ROUTES), ["close", "control", "health", "session"])
     for kind in ["hello", "reconcile", "sync", "renew", "release", "status", "home", "homes", "remove_disk"]:
         vector = WIRE[kind]
@@ -472,7 +472,7 @@ def post(url, headers, body, timeout=60):
     """POSTs `body`, whatever the answer's status: (status, JSON or text or None, the boot it names)."""
     request = urllib.request.Request(url, data=body, method="POST", headers=headers)
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        with urllib.request.urlopen(request, timeout=timeout, context=imagesuite.ANYBODY) as response:
             return response.status, _decode(response.read()), response.headers.get(BOOT_HEADER)
     except urllib.error.HTTPError as error:
         return error.code, _decode(error.read()), error.headers.get(BOOT_HEADER)
@@ -669,14 +669,14 @@ class Controller:
         return self._opened[session]["lifetime"]
 
     def open(self, owner, program, key="k", mode="run", argv=None, home_id=None, rows=None, cols=None, lifetime=None,
-             packs=None, nonce=None, **options):
+             packs=None, apart=None, nonce=None, **options):
         """Opens the session of a lifetime of `key` and `mode`, a new one unless given: (status, answer).
 
         A `terminal` open names its terminal's `rows` and `cols`; a run open names neither.
         """
         message = {"type": "open", "program": program, "key": key, "mode": mode, "argv": list(argv or [])}
         for name, value in [("home_id", home_id), ("rows", rows), ("cols", cols), ("lifetime", lifetime),
-                            ("packs", packs), ("nonce", nonce)]:
+                            ("packs", packs), ("apart", apart), ("nonce", nonce)]:
             if value is not None:
                 message[name] = value
         status, answer, _boot, _request = self.session(owner, message, **options)
@@ -1111,8 +1111,10 @@ class Stack(imagesuite.Stack):
         self.pool = pool or f"{POOL_FIRST}-{POOL_LAST}"
         self.pool_settings = imagesuite.work_settings(self.image, work_bytes) if work_bytes else {}
         self.known()
-        self.compose("up", "--detach", "--no-build", "--force-recreate", SERVICE, *([STAND_IN] if stand_in else []),
-                     *(["name-listener"] if self.names else []))
+        up = self.compose("up", "--detach", "--no-build", "--force-recreate", SERVICE, *([STAND_IN] if stand_in else []),
+                          *(["name-listener"] if self.names else []), check=False)
+        expect(up.returncode == 0, "compose started the service",
+               f"{up.stderr}\nThe guard's log:\n{self.guard_logs()}\nIts health:\n{self.guard_health()}")
         self.container = self.compose("ps", "--quiet", SERVICE).stdout.strip()
         self.guard = self.compose("ps", "--quiet", GUARD).stdout.strip()
         expect(self.container and self.guard, f"compose started the {SERVICE} container behind its guard")
@@ -1135,9 +1137,14 @@ class Stack(imagesuite.Stack):
         The service listens in the guard's namespace: the port is the guard's.
         """
         address = self.compose("port", GUARD, str(PORT)).stdout.strip().splitlines()[0]
-        self.base = f"http://{address}"
+        self.base = f"https://{address}"
         wait_healthy(self.base, self.logs)
         return self.base
+
+    def guard_health(self):
+        """What the guard's health probe said, each time Docker asked it."""
+        guard = self.compose("ps", "--all", "--quiet", GUARD, check=False).stdout.strip()
+        return run("docker", "inspect", "--format", "{{json .State}}", guard, check=False).stdout if guard else "it has no container"
 
     def guard_logs(self):
         return read_output(self.compose("logs", "--no-color", GUARD, check=False), "the backends guard's log")
@@ -1382,10 +1389,16 @@ def wait_healthy(base, logs=lambda: ""):
     sys.exit(f"FAIL: the backends service never answered POST {ROUTES['health']}\n" + logs())
 
 
+def over_tls(url, sock):
+    """`sock`, which is connected to where `url` is, as whoever asks there speaks: over TLS, taking whatever certificate
+    is shown, for an https url."""
+    return imagesuite.ANYBODY.wrap_socket(sock) if url.startswith("https://") else sock
+
+
 def raw_head(base, route, header, declared):
     """Sends a request's head and a little of a large declared body, and reads the status it is answered with."""
-    host, port = base.removeprefix("http://").rsplit(":", 1)
-    with socket.create_connection((host, int(port)), timeout=5) as sock:
+    host, port = base.split("://", 1)[1].rsplit(":", 1)
+    with over_tls(base, socket.create_connection((host, int(port)), timeout=5)) as sock:
         sock.sendall(f"POST {route} HTTP/1.1\r\nhost: {host}\r\ncontent-type: application/json\r\n"
                      f"content-length: {declared}\r\n{AUTH_HEADER}: {header}\r\n\r\n".encode())
         sock.sendall(b"{" * 1024)
@@ -1401,16 +1414,17 @@ def raw_head(base, route, header, declared):
 def stalled(requests, sent=None):
     """A connection that sends the signed `requests` one after another and reads nothing, its receive buffer as small
     as the kernel makes one: of the last's body only the first `sent` bytes, all of it by default. Its caller closes it."""
-    host, port = requests[0].url.removeprefix("http://").split("/", 1)[0].rsplit(":", 1)
+    host, port = requests[0].url.split("://", 1)[1].split("/", 1)[0].rsplit(":", 1)
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     try:
         # Before it connects, so the service is never told of more room than this.
         sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         sock.settimeout(10)
         sock.connect((host, int(port)))
+        sock = over_tls(requests[0].url, sock)
         for request in requests:
             body = request.body if request is not requests[-1] else request.body[:sent]
-            path = "/" + request.url.removeprefix("http://").split("/", 1)[1]
+            path = "/" + request.url.split("://", 1)[1].split("/", 1)[1]
             headers = "".join(f"{name}: {value}\r\n" for name, value in request.headers.items())
             sock.sendall(f"POST {path} HTTP/1.1\r\nhost: {host}\r\n{headers}content-length: {len(request.body)}\r\n\r\n".encode()
                          + body)

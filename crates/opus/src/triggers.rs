@@ -1009,6 +1009,19 @@ impl Record for Noted {
     }
 }
 
+/// What the schedule, the webhook or the feed `id` is called to its person: a
+/// feed by its label, and not by the name a page reads it by. None once it is
+/// gone.
+pub(crate) fn called(rows: &impl ScopedRead, id: StandingId) -> Read<Option<String>> {
+    if let Some(schedule) = schedules::find(rows, id)? {
+        return Ok(Some(schedule.title));
+    }
+    if let Some(webhook) = webhooks::find(rows, id)? {
+        return Ok(Some(webhook.title));
+    }
+    Ok(feeds::find(rows, id)?.map(|feed| feed.binding.label))
+}
+
 impl Opus {
     /// What a schedule or a webhook said as it fired, and where, as it was
     /// set then, with what it was written from: for whoever consumes `record`,

@@ -34,6 +34,7 @@ use prima::locus::attested::{DrawnId, Of, Vm, statement};
 use prima::teller::SessionOwner;
 use prima::{AthanorId, Refusal, RunId, b64};
 
+use super::controller::Start;
 use super::held::{Asked, Live, Owner, lock};
 use super::sessions::over;
 use super::{NO_SESSION, UNANSWERED};
@@ -65,7 +66,7 @@ pub(super) struct Resumes {
     all: Mutex<BTreeMap<RunId, Last>>,
     /// The starts of a service that was asked something and not heard since, and
     /// how often each was not.
-    unheard: Mutex<BTreeMap<String, u64>>,
+    unheard: Mutex<BTreeMap<Start, u64>>,
     /// The athanors whose programs run in a machine at a start of a service: all of
     /// them do, for as long as that start lasts.
     in_one: Mutex<BTreeSet<(String, AthanorId)>>,
@@ -119,10 +120,11 @@ impl Resumes {
         lock(&self.all).remove(&id);
     }
 
-    /// The start `boot` of a service is there no more.
-    pub(super) fn restarted(&self, boot: &str) {
-        lock(&self.unheard).remove(boot);
-        lock(&self.in_one).retain(|(of, _)| of != boot);
+    /// The start `start` of a service is there no more, which has the programs of
+    /// each athanor that `is_its`.
+    pub(super) fn restarted(&self, start: &Start, is_its: impl Fn(AthanorId) -> bool) {
+        lock(&self.unheard).remove(start);
+        lock(&self.in_one).retain(|(boot, athanor)| *boot != start.boot || !is_its(*athanor));
     }
 }
 
@@ -191,7 +193,7 @@ impl Opus {
             self.finds_again(live, &named, &asked).await?;
         }
         Ok(Reached {
-            locus: self.loci.programs_now(live.athanor)?,
+            locus: self.programs_of(live.athanor).await?,
             named,
             of: asked.owner.of.clone(),
             has_ended: self.held.resumes.has_ended(live.id),
@@ -205,7 +207,7 @@ impl Opus {
         let Ok(named) = self.process(live).await else {
             return false;
         };
-        let (Some(asked), Ok(locus)) = (live.asked(), self.loci.programs_now(live.athanor)) else {
+        let (Some(asked), Ok(locus)) = (live.asked(), self.programs_of(live.athanor).await) else {
             return false;
         };
         let Ok(backends) = locus.backends() else {
@@ -296,13 +298,14 @@ impl Opus {
     /// ends the session unless it is there as it was. Where nobody can say, it
     /// goes on and nothing is given it: it is asked for again the next time.
     async fn finds_again(&self, live: &Live, named: &str, asked: &Asked) -> Result<(), Refusal> {
-        let locus = self.loci.programs_now(live.athanor)?;
+        let locus = self.programs_of(live.athanor).await?;
         let (of, nonce) = (&asked.owner.of, nonce()?);
         let open = Open {
             process: asked.process.clone(),
             argv: live.argv.clone(),
             size: live.size,
             packs: lock(&live.packs).as_ref().map(|given| given.name),
+            apart: live.apart,
             nonce: nonce.clone(),
         };
         let opened = match locus.backends()?.open(of, open).await {
@@ -364,33 +367,36 @@ impl Opus {
         endpoint.is_ok_and(|its| its.dial.vouches(service, &statement, &signature))
     }
 
-    /// The service at its start `boot` was not heard, and runs `owners`. What it
+    /// The service at its start `start` was not heard, and runs `owners`. What it
     /// has of them may be another by when it is.
-    pub(super) fn lost_sight(&self, boot: &str, owners: &[Arc<Owner>]) {
+    pub(super) fn lost_sight(&self, start: &Start, owners: &[Arc<Owner>]) {
         *lock(&self.held.resumes.unheard)
-            .entry(boot.to_owned())
+            .entry(start.clone())
             .or_default() += 1;
         for live in owners.iter().flat_map(|owner| self.held.of_owner(owner)) {
             self.held.resumes.doubts(live.id);
         }
     }
 
-    /// The service at its start `boot`, which runs `owners`, is heard. Where it was
+    /// The service at its start `start`, which runs `owners`, is heard. Where it was
     /// not for a while it is asked what each machine of theirs is, until it says,
     /// and a session is over whose machine is another. That spares none of the
     /// others being found again before it is given anything: a machine that runs
     /// now may sleep before then, and nothing is said of whose process is in it. Of
     /// one that sleeps nothing is said. Where the service is out of sight once more
     /// before it has said all, it is asked again.
-    pub(super) async fn sees_again(&self, boot: String, owners: Vec<Arc<Owner>>) {
-        let unheard = |boot: &str| lock(&self.held.resumes.unheard).get(boot).copied();
-        let (Some(times), Some(locus)) = (unheard(&boot), self.locus_of(&owners)) else {
+    pub(super) async fn sees_again(&self, start: Start, owners: Vec<Arc<Owner>>) {
+        let unheard = lock(&self.held.resumes.unheard).get(&start).copied();
+        let (Some(times), Some(first)) = (unheard, owners.first()) else {
+            return;
+        };
+        let Ok(locus) = self.programs_of(first.of.athanor).await else {
             return;
         };
         let Ok(backends) = locus.backends() else {
             return;
         };
-        let by = self.controller(&boot);
+        let by = self.controller(&start.boot);
         for owners in owners.chunks(MAX_STATUS_OWNERS) {
             let Ok(nonce) = nonce() else {
                 return;
@@ -411,7 +417,7 @@ impl Opus {
                 self.sees(owner, &said, &nonce).await;
             }
         }
-        lock(&self.held.resumes.unheard).retain(|of, now| *of != boot || *now != times);
+        lock(&self.held.resumes.unheard).retain(|of, now| *of != start || *now != times);
     }
 
     /// What `said` says of the machine of `owner`'s sessions.

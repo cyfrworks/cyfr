@@ -406,11 +406,11 @@ fn writing(
     let said = (path, content.map(|(digest, _)| digest), at);
     let facts = match content {
         Some((_, bytes)) => {
-            let mut facts = Fact::pieces("File", path);
+            let mut facts = Fact::whole("File", path);
             facts.push(Fact::said("Size", format!("{bytes} bytes")));
             facts
         }
-        None => Fact::pieces("Removes", path),
+        None => Fact::whole("Removes", path),
     };
     about(entry, None, said, facts)
 }

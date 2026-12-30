@@ -1255,22 +1255,20 @@ async fn pending_messages_over_the_model_limit_are_answered_in_order() {
     assert!(rest.contains("Pending 9:"));
 }
 
-#[tokio::test]
-async fn a_turn_says_once_when_older_person_messages_are_left_out() {
-    let mut script = Scripted::default();
-    for _ in 0..8 {
-        script = script.then(ended(&says("Noted.")));
-    }
-    let script = script
-        .then(ended(&reads_a_page()))
-        .then(ended(&json!({ "ok": "A page" })))
-        .then(ended(&says("Checked.")));
-    let home = home(script);
-    let notice = "aqua: I left out some of your earlier messages to fit this request.";
-    let mut thread = home.say("history-0", &"a".repeat(30_000)).await;
+const HISTORY_NOTICE: &str = "aqua: I left out some of your earlier messages to fit this request.";
+
+fn history_answers() -> Scripted {
+    (0..8).fold(Scripted::default(), |script, _| {
+        script.then(ended(&says("Noted.")))
+    })
+}
+
+async fn long_history(home: &Home) -> ThreadId {
+    let body = "a".repeat(30_000);
+    let mut thread = home.say("history-0", &body).await;
     home.carry().await;
     for n in 1..8 {
-        thread = home.say(&format!("history-{n}"), &"a".repeat(30_000)).await;
+        thread = home.say(&format!("history-{n}"), &body).await;
         home.carry().await;
     }
     assert!(
@@ -1278,14 +1276,77 @@ async fn a_turn_says_once_when_older_person_messages_are_left_out() {
             .read(me(), thread)
             .await
             .iter()
-            .any(|(_, body)| body == notice)
+            .any(|(_, body)| body == HISTORY_NOTICE)
     );
+    thread
+}
+
+#[tokio::test]
+async fn no_history_notice_is_said_when_the_key_is_refused() {
+    let home = home(history_answers().then(Ok(RunState::Running)));
+    let thread = long_history(&home).await;
     assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waiting = home.read(me(), thread).await;
+    home.answers(
+        8,
+        &json!({ "err": { "kind": "secret-denied", "message": "No key." } }),
+    )
+    .await;
+    assert_eq!(carried.await, Exit::Done);
+
+    let read = home.read(me(), thread).await;
+    assert!(
+        !waiting
+            .iter()
+            .chain(&read)
+            .any(|(_, body)| body == HISTORY_NOTICE)
+    );
+    assert_eq!(read.last().unwrap().1, "Failed");
+    assert_eq!(
+        unanswered(&home, thread).await,
+        Some(Unanswered::KeyMissing)
+    );
+}
+
+#[tokio::test]
+async fn a_turn_says_once_when_older_person_messages_are_left_out() {
+    let script = history_answers()
+        .then(ended(&reads_a_page()))
+        .then(ended(&json!({ "ok": "A page" })))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    let thread = long_history(&home).await;
+    assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waiting = home.read(me(), thread).await;
+    assert!(!waiting.iter().any(|(_, body)| body == HISTORY_NOTICE));
+
+    let id = *turns_of(&home, thread).await.last().unwrap();
+    assert_eq!(home.fence(me(), id).await, Some(1));
+    drop(carried);
+    aqua::testkit::recovers(&home.aqua).await;
+    assert_eq!(home.fence(me(), id).await, Some(2));
+    home.answers(10, &says("Checked.")).await;
     home.carry().await;
 
     let read = home.read(me(), thread).await;
-    assert_eq!(read.iter().filter(|(_, body)| body == notice).count(), 1);
-    assert_eq!(read.last().unwrap().1, "Answered");
+    assert_eq!(
+        read.iter()
+            .filter(|(_, body)| body == HISTORY_NOTICE)
+            .count(),
+        1
+    );
+    let end: Vec<_> = read
+        .iter()
+        .rev()
+        .take(3)
+        .map(|(_, body)| body.as_str())
+        .collect();
+    assert_eq!(end, ["Answered", "aqua: Checked.", HISTORY_NOTICE]);
     assert_eq!(home.runs.started().len(), 11);
 }
 

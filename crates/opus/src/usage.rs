@@ -16,7 +16,9 @@
 //! athanor first, and reads that one's alone.
 
 use std::collections::BTreeMap;
+use std::future::poll_fn;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use arca::{
@@ -25,7 +27,7 @@ use arca::{
 };
 use prima::json::MAX_SAFE_INTEGER;
 use prima::locus::pool::HolderKind;
-use prima::task::{Exit, Work};
+use prima::task::{BoxFuture, Exit, Work};
 use prima::{AthanorId, PersonId, Refusal, ScopeId};
 use sanctum::{ATHANOR_MADE, AthanorMade};
 
@@ -33,6 +35,7 @@ use crate::Opus;
 use crate::core::usage::{
     Days, MAX_COUNTERS, Page, Place, Use, day_at, follow, kept, told_together, whole_days,
 };
+use crate::loci::rows::disk;
 use crate::locus::pool::{self, By, Report, Role};
 use crate::tables::{
     ADD_ATHANOR, ADD_REPORT, ADD_USE, CURSORS, GIVEN_UP, HAS_ATHANOR, OpusTables, RAISE_USE,
@@ -152,14 +155,14 @@ fn read_to(home: &Home<'_, '_>, of: impl Into<Told>, place: &Place) -> Result<()
     Ok(())
 }
 
-/// The rows of one role a page is written to, and what was looked up of the
-/// home for it.
+/// The rows of one role of one Locus a page is written to, and what was looked up
+/// of the home for it.
 struct Counting<'c> {
-    role: Role,
+    of: &'c Told,
     boot: &'c str,
-    /// Whether the home has each athanor that was looked up.
-    known: BTreeMap<AthanorId, bool>,
-    /// How many rows each day that was looked up has of this role.
+    /// Whether that Locus is heard on each athanor that was looked up.
+    heard: BTreeMap<AthanorId, bool>,
+    /// How many rows each day that was looked up has of this role there.
     held: BTreeMap<u64, u64>,
 }
 
@@ -168,15 +171,15 @@ impl Counting<'_> {
     /// rows of a role than what counts there has counters at once: a Locus
     /// that says more is not believed, and what it says fills no disk.
     fn count(&mut self, home: &Home<'_, '_>, used: &Use) -> Result<(), StoreError> {
-        let known = match self.known.get(&used.athanor) {
-            Some(known) => *known,
+        let is_heard = match self.heard.get(&used.athanor) {
+            Some(is_heard) => *is_heard,
             None => {
-                let known = has(home, used.athanor)?;
-                self.known.insert(used.athanor, known);
-                known
+                let is_heard = has(home, used.athanor)? && self.of.has(home, used.athanor)?;
+                self.heard.insert(used.athanor, is_heard);
+                is_heard
             }
         };
-        if !known {
+        if !is_heard {
             return Ok(());
         }
         let athanor = used.athanor.to_string();
@@ -184,7 +187,7 @@ impl Counting<'_> {
             [
                 ("athanor_id", Value::Text(&athanor)),
                 ("day", stored(used.day)),
-                ("role", Value::Text(self.role.name())),
+                ("role", Value::Text(&self.of.name)),
                 ("boot", Value::Text(self.boot)),
                 ("kind", Value::Text(used.kind.name())),
                 ("subject", Value::Text(&used.subject)),
@@ -199,7 +202,7 @@ impl Counting<'_> {
             None => {
                 let of = [
                     ("day", stored(used.day)),
-                    ("role", Value::Text(self.role.name())),
+                    ("role", Value::Text(&self.of.name)),
                 ];
                 let found: Option<Count> = home.one(USES_OF_A_DAY, of)?;
                 found.map_or(0, |found| found.0)
@@ -213,28 +216,29 @@ impl Counting<'_> {
     }
 }
 
-/// Writes down what `role` counted since its start `boot`, of each athanor
-/// this home has.
+/// Writes down what the role `of` counted since its start `boot`, of each athanor
+/// this home has whose work is with that Locus.
 pub(crate) fn writes(
     home: &Home<'_, '_>,
-    role: Role,
+    of: impl Into<Told>,
     boot: &str,
     used: impl IntoIterator<Item = Use>,
 ) -> Result<(), StoreError> {
     let mut counting = Counting {
-        role,
+        of: &of.into(),
         boot,
-        known: BTreeMap::new(),
+        heard: BTreeMap::new(),
         held: BTreeMap::new(),
     };
     let mut used = used.into_iter();
     used.try_for_each(|used| counting.count(home, &used))
 }
 
-/// Whose report it is, as how far it was read is written down.
+/// Whose report it is, as what it says and how far it was read are written down.
 #[derive(Clone)]
-struct Told {
-    role: Role,
+pub(crate) struct Told {
+    /// The node it is at, or none for the home's own Locus.
+    node: Option<Arc<str>>,
     name: Arc<str>,
 }
 
@@ -246,7 +250,19 @@ impl Told {
             None => role.name().into(),
             Some(node) => format!("{}@{node}", role.name()).into(),
         };
-        Self { role, name }
+        let node = node.map(Arc::from);
+        Self { node, name }
+    }
+
+    /// Whether the work of `athanor` is there. What a node has of one is written
+    /// down before anything of it runs there, and stays written once its place was
+    /// let go of. The home's own Locus is heard on everybody of the home.
+    fn has(&self, home: &Home<'_, '_>, athanor: AthanorId) -> Result<bool, StoreError> {
+        let Some(node) = self.node.as_deref() else {
+            return Ok(true);
+        };
+        let disk = disk(home, athanor)?;
+        Ok(disk.is_some_and(|disk| disk.node.as_deref() == Some(node)))
     }
 }
 
@@ -308,7 +324,7 @@ impl Usage<'_> {
             }
             let days = Days::kept(day_at(tx.now().0));
             let used = counters.iter().filter_map(|it| kept(it, this, days));
-            writes(&home, of.role, &boot, used)?;
+            writes(&home, of.clone(), &boot, used)?;
             read_to(&home, of, &place)?;
             Ok::<_, StoreError>(Some(Went { place, more }))
         });
@@ -371,6 +387,9 @@ impl Opus {
             let opus = opus.clone();
             Box::pin(async move {
                 let mut swept = None;
+                // Each Locus is read on beside the others, and one that is slow to
+                // answer keeps none of them waiting.
+                let mut reads: BTreeMap<Option<String>, BoxFuture<'_, ()>> = BTreeMap::new();
                 loop {
                     let round = async {
                         let today = day_at(opus.sanctum.store().now().0);
@@ -378,9 +397,19 @@ impl Opus {
                             swept = Some(today);
                         }
                         for locus in opus.loci.all() {
-                            opus.usage().poll(locus.node(), &locus.reporters()).await;
+                            let reads = reads.entry(locus.node().map(str::to_owned));
+                            reads.or_insert_with(|| {
+                                let usage = opus.usage();
+                                Box::pin(async move {
+                                    usage.poll(locus.node(), &locus.reporters()).await;
+                                })
+                            });
                         }
-                        tokio::time::sleep(POLL_EVERY).await;
+                        let read = poll_fn(|cx| {
+                            reads.retain(|_, read| read.as_mut().poll(cx).is_pending());
+                            Poll::<()>::Pending
+                        });
+                        drop(tokio::time::timeout(POLL_EVERY, read).await);
                     };
                     tokio::select! {
                         () = token.cancelled() => return Exit::Done,

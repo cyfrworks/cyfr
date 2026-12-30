@@ -14,7 +14,7 @@ use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerR
 use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
 use serde::de::DeserializeOwned;
 
-use crate::cards::{Also, Arguments, Called};
+use crate::cards::{Also, Arguments, Called, Says};
 use crate::custody::refusal;
 use crate::deck::{Stands, gives_instead, inert, is_read, is_sent};
 use crate::gate::Found;
@@ -107,7 +107,7 @@ const fn state_said(state: EntryState) -> Option<State> {
 /// A credential as a list says it, with its hosts and its place in a request
 /// of where it goes.
 fn listed(row: EntryRow) -> Option<Listed> {
-    let state = state_said(row.state)?;
+    let (state, shareable) = (state_said(row.state)?, shares::shareable(&row));
     let hosts = row.destination.hosts.iter();
     Some(Listed {
         entry: row.id,
@@ -120,6 +120,7 @@ fn listed(row: EntryRow) -> Option<Listed> {
         disclosable: row.disclosable,
         default: row.preferred,
         state,
+        shareable,
     })
 }
 
@@ -382,7 +383,7 @@ pub(crate) fn called(
                 held.map(|row| row.name)
             }
         };
-        called.extend(name.map(|name| (arg, inert(&name))));
+        called.extend(name.map(|name| (arg, Says::NameAndId(inert(&name)))));
     }
     Ok(called)
 }

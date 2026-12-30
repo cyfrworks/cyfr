@@ -590,6 +590,7 @@ impl Engine {
             let ended = self.ended(turn, run, token).await?.map(Came::Ran);
             return Ok(ended.map(|came| said(&open.work, came)));
         }
+        let mut omitted_history = false;
         let (name, raw) = match &open.work {
             Work::Brain(request) => {
                 let Some((who, tools)) = self.who(turn, open, request).await? else {
@@ -617,24 +618,12 @@ impl Engine {
                             }
                         };
                         let seen = seen.as_deref().map_err(|sight| *sight);
-                        let run = match brain::run(request, model, &who, &tools, seen) {
-                            Ok((run, omitted_person)) => {
-                                if omitted_person
-                                    && self
-                                        .turn_notice(
-                                            turn,
-                                            "history",
-                                            "I left out some of your earlier messages to fit this request.",
-                                        )
-                                        .await?
-                                        .is_none()
-                                {
-                                    return Ok(None);
-                                }
+                        let run = brain::run(request, model, &who, &tools, seen).and_then(
+                            |(run, omitted_person)| {
+                                omitted_history = omitted_person;
                                 RawCall::of(&run)
-                            }
-                            Err(why) => Err(why),
-                        };
+                            },
+                        );
                         (Ok(RunStart::NAME), run)
                     }
                 }
@@ -647,7 +636,10 @@ impl Engine {
         };
         let came = match (name, raw) {
             (Err(why), _) | (_, Err(why)) => Some(Came::Refused(why.into())),
-            (Ok(name), Ok(raw)) => self.calls(turn, open, name, raw, token).await?,
+            (Ok(name), Ok(raw)) => {
+                self.calls(turn, open, name, raw, omitted_history, token)
+                    .await?
+            }
         };
         Ok(came.map(|came| said(&open.work, came)))
     }
@@ -1009,7 +1001,7 @@ impl Engine {
         }
         loop {
             if let Some(body) = at.notice {
-                if self.turn_notice(turn, "prompt", body).await?.is_none() {
+                if self.program_notice(turn, body).await?.is_none() {
                     return Ok(None);
                 }
                 at.notice = None;
@@ -1088,7 +1080,7 @@ impl Engine {
     ) -> Result<Option<Vec<TurnEvent>>, Refusal> {
         if why.reason == PROGRAM_PERMISSION_DENIED.reason
             && self
-                .turn_notice(turn, "prompt", brain::UNANSWERABLE_PROMPT)
+                .program_notice(turn, brain::UNANSWERABLE_PROMPT)
                 .await?
                 .is_none()
         {
@@ -1097,14 +1089,13 @@ impl Engine {
         Ok(Some(brain_failed(why)))
     }
 
-    async fn turn_notice(
+    async fn program_notice(
         &self,
         turn: &Arc<Carrying>,
-        kind: &'static str,
         body: &'static str,
     ) -> Result<Option<()>, Refusal> {
         let id = turn.turn;
-        let key = format!("{id}:{kind}:{}", Digest::of(body.as_bytes()));
+        let key = format!("{id}:prompt:{}", Digest::of(body.as_bytes()));
         self.write(turn, move |_, _, turns| {
             turns.notice(&turns.turn(id)?, &key, body)
         })
@@ -1212,6 +1203,7 @@ impl Engine {
         open: &Arc<Open>,
         name: OpName,
         raw: RawCall,
+        omitted_history: bool,
         token: &Token,
     ) -> Result<Option<Came>, Refusal> {
         let starts = name == RunStart::NAME;
@@ -1247,7 +1239,9 @@ impl Engine {
             Err(why) => return Ok(Some(Came::Refused(why.into()))),
         };
         let of = open.clone();
-        let noted = self.write(turn, move |_, _, turns| turns.note(&of, run));
+        let noted = self.write(turn, move |_, _, turns| {
+            turns.note(&of, run, omitted_history)
+        });
         match noted.await? {
             Some(()) => Ok(self.ended(turn, run, token).await?.map(Came::Ran)),
             // The turn has ended, and the run with it.
@@ -1606,7 +1600,7 @@ fn says_nothing_of_the_first(why: &Refusal) -> bool {
 }
 
 /// Whether the same thing may well be done a little later.
-fn may_pass(why: &Refusal) -> bool {
+pub(crate) fn may_pass(why: &Refusal) -> bool {
     matches!(why.class, Class::Unavailable | Class::Timeout)
 }
 

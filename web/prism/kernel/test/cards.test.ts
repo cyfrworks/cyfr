@@ -8,10 +8,13 @@ import { test } from "node:test";
 
 import { type Card, GUARD_MS, Guard, SystemLayer, readCard } from "../src/cards.ts";
 import { Confirmations, elsewhere } from "../src/confirm.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wiredWithMalformedCalls } from "./fakes.ts";
+import { type FakeElement, FakeStore, type Json, OTHER, SESSION, fakeDocument, hand, keeps, settle, watchedBy, wired, wiredWithMalformedCalls } from "./fakes.ts";
 
 const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/rejection.json", import.meta.url), "utf8"));
 const CARD = vectors.confirm.card as string;
+
+/** When the home made the card `CARD`, by the home's clock: its id says so. */
+const MINTED = Number.parseInt(CARD.slice(5).replaceAll("-", "").slice(0, 12), 16);
 
 const line: Card = {
   card: "card_01a09fee-045c-770b-b745-a62792bb8799",
@@ -34,6 +37,7 @@ const fresh: Card = {
   title: "Store this credential",
   facts: [{ label: "Name", value: "OpenAI", untrusted: false }],
   verdicts: ["cancel", "sign"],
+  deadline: MINTED + 300_000,
   signing: "eyJwdXJwb3NlIjoiY29uZmlybSJ9",
 };
 
@@ -72,22 +76,25 @@ function layered(...malformedCalls: string[]) {
   const left: string[] = [];
   const states: [boolean, number][] = [];
   let now = 1000;
-  const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), (card) => layer.anew(card));
+  /** The time of day by this browser's clock, which the home's is not held to. */
+  const day = { now: MINTED };
+  const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), (card) => layer.anew(card), () => day.now);
+  confirmations.session(SESSION);
   const guard = new Guard(() => now);
+  /** The kernel's window, and whether it has the focus. */
+  const page = document.createElement("window");
+  const window = watchedBy(page);
+  guard.watch(window, () => window.away);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
-      return undefined;
-    },
+    sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
     state: (open, waiting) => void states.push([open, waiting]),
     guard,
   });
   const dialog = layer.dialog as unknown as FakeElement;
   const button = (label: string) => dialog.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { layer, guard, dialog, button, home, store, left, states, confirmations, sync, document, wait: (ms: number) => void (now += ms) };
+  return { layer, guard, dialog, button, home, store, left, states, confirmations, sync, document, page, window, day, hand: hand(page), wait: (ms: number) => void (now += ms) };
 }
 
 test("a card is shown as the home stored it, in plain text, with the answers it offers", () => {
@@ -130,6 +137,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   assert.equal(dialog.getAttribute("class"), "system line secret");
   layer.take({ ...line, revision: 2, line: "http" });
   assert.equal(dialog.getAttribute("class"), "system line");
+  wait(GUARD_MS);
   button("Deny").click();
   await settled("deny", { ...line, revision: 2 });
 
@@ -154,6 +162,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   assert.equal(dialog.getAttribute("class"), "system fresh_confirmation");
   assert.deepEqual(labels(), ["Cancel", "Sign"]);
   assert.equal(document.activeElement, button("Cancel"));
+  wait(GUARD_MS);
   button("Cancel").click();
   await settled("cancel", fresh);
 
@@ -163,6 +172,7 @@ test("each of the four kinds is shown as what it is, with its own answers and no
   assert.deepEqual(dialog.querySelectorAll("dt, dd").map((made) => made.textContent), ["Credential", "OpenAI", "Chat", "Telegram bot"]);
   assert.deepEqual(labels(), ["Dismiss"]);
   assert.equal(document.activeElement, button("Dismiss"));
+  wait(GUARD_MS);
   button("Dismiss").click();
   await settled("dismiss", checklist);
   assert.equal(dialog.open, false);
@@ -179,7 +189,7 @@ test("a card left to be signed is held to nothing: come back to, or its leaving 
   assert.equal(left.length, 1);
 
   // The page is still here: its loading was stopped, or the browser kept it and shows it again.
-  // Signing again waits its guard anew, and cancelling is taken at once.
+  // Signing again waits its guard anew, and so does cancelling.
   button("Sign").click();
   wait(GUARD_MS - 1);
   button("Sign").click();
@@ -188,6 +198,9 @@ test("a card left to be signed is held to nothing: come back to, or its leaving 
   button("Sign").click();
   assert.equal(left.length, 2);
   guard.arm();
+  button("Cancel").click();
+  assert.equal(home.sent.some(({ op }) => op === "system.settle"), false);
+  wait(GUARD_MS);
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
 });
@@ -227,9 +240,23 @@ test("a card a browser closes while it is still asked is shown again at once, an
   layer.raise();
   await settle();
   assert.deepEqual([dialog.open, dialog.shows], [true, 5]);
+  // It opened at its top, and closed by its browser or put over a notice it is where its reader was.
+  assert.equal(dialog.scrollTop, 0);
+  dialog.scrollTop = 120;
+  dialog.dispatch("scroll");
+  dialog.close();
+  await settle();
+  assert.deepEqual([dialog.shows, dialog.scrollTop], [6, 120]);
+  dialog.scrollTop = 240;
+  layer.raise();
+  // What its browser scrolls it to a moment after it is shown is not where its reader is.
+  dialog.scrollTop = 4060;
+  dialog.dispatch("scroll");
+  await settle();
+  assert.deepEqual([dialog.shows, dialog.scrollTop], [7, 240]);
   layer.clear();
   await settle();
-  assert.deepEqual([dialog.open, dialog.shows], [false, 5]);
+  assert.deepEqual([dialog.open, dialog.shows], [false, 7]);
 });
 
 test("a card that offers this screen no answer is not asked: nobody is held at a card with no way out", () => {
@@ -278,9 +305,14 @@ test("an approving answer takes no click for 400 ms, and a line is settled by th
   assert.deepEqual(states, [[true, 1], [false, 0]]);
 });
 
-test("a safe answer is taken at once, and a refusal is said in the home's own words", async () => {
-  const { layer, dialog, button, home } = layered();
+test("a safe answer waits for its guard as every answer does, and a refusal is said in the home's own words", async () => {
+  const { layer, dialog, button, home, wait } = layered();
   layer.take(line);
+  button("Deny").click();
+  wait(GUARD_MS - 1);
+  button("Deny").click();
+  assert.equal(home.sent.some(({ t }) => t === "call"), false);
+  wait(1);
   button("Deny").click();
   const call = home.sent.at(-1) as Json;
   assert.deepEqual(call.args, { card: line.card, revision: 1, verdict: "deny" });
@@ -399,12 +431,11 @@ test("a name every object has is no card of this tab's: nothing is held, signed 
   void confirmations.call("vault.put", VAULT_PUT, "k1");
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
-  assert.equal(confirmations.holds(CARD), true);
+  assert.equal(keeps(store, CARD), true);
   const sent = home.sent.length;
   const none = ["toString", "constructor", "__proto__", "hasOwnProperty", "valueOf", "", "card_1", CARD.replace("-b745-", "-0745-"), CARD.replace("-b745-", "-c745-")];
   const refused = async () => {
     for (const name of none) {
-      assert.equal(confirmations.holds(name), false, name);
       assert.deepEqual(await confirmations.signed(name, 1, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, name);
     }
     assert.equal(home.sent.length, sent);
@@ -412,13 +443,12 @@ test("a name every object has is no card of this tab's: nothing is held, signed 
   await refused();
 
   // Nor is one a call the tab's storage was made to hold under such a name.
-  const kept = '{"op":"channel.create","args":{},"idem":"k2"}';
+  const kept = JSON.stringify({ op: "channel.create", args: {}, idem: "k2", session_id: SESSION });
   store.setItem("cyfr.waiting", `{${none.map((name) => `${JSON.stringify(name)}:${kept}`).join(",")}}`);
   await refused();
   // And storage that holds no calls at all holds none.
   for (const held of ['"card"', "7", "[]", "null", "{"]) {
     store.setItem("cyfr.waiting", held);
-    assert.equal(confirmations.holds(CARD), false, held);
     assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, held);
   }
   assert.equal(home.sent.length, sent);
@@ -430,13 +460,12 @@ test("a tab whose storage cannot be read holds no call and was left for nothing"
   home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
   await settle();
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 3 }));
-  assert.equal(confirmations.holds(CARD), true);
+  assert.equal(keeps(store, CARD), true);
   const sent = home.sent.length;
   store.getItem = () => {
     throw new DOMException("The operation is insecure.", "SecurityError");
   };
   assert.equal(confirmations.returned(), undefined);
-  assert.equal(confirmations.holds(CARD), false);
   assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } });
   assert.equal(home.sent.length, sent);
 });
@@ -444,8 +473,10 @@ test("a tab whose storage cannot be read holds no call and was left for nothing"
 test("what the tab's storage holds under a card that is no call is not signed for: no signature is spent on it", async () => {
   const { home, store, confirmations } = layered();
   const sent = home.sent.length;
-  const call = { op: "vault.put", args: VAULT_PUT, idem: "k1" };
+  const call = { op: "vault.put", args: VAULT_PUT, idem: "k1", session_id: SESSION };
   const none: unknown[] = [null, 7, {}, "vault.put", [], [call], true];
+  // A call that says no session it was made in, or anything else than a time or a title beside it.
+  none.push({ op: call.op, args: call.args, idem: call.idem }, { ...call, session_id: 7 }, { ...call, deadline: "soon" }, { ...call, deadline: 1.5 }, { ...call, title: 7 });
   // A call with a part missing, or of another kind than a call's.
   none.push({ op: call.op, args: call.args }, { op: call.op, idem: call.idem }, { args: call.args, idem: call.idem });
   none.push({ ...call, op: 7 }, { ...call, idem: null }, { ...call, args: null }, { ...call, args: [] }, { ...call, args: "{}" });
@@ -465,17 +496,16 @@ test("what the tab's storage holds under a card that is no call is not signed fo
   none.push(most(room + 1));
   for (const kept of none) {
     store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
-    assert.equal(confirmations.holds(CARD), false, JSON.stringify(kept));
     assert.deepEqual(await confirmations.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } }, JSON.stringify(kept));
   }
   assert.equal(home.sent.length, sent);
   // The call whole is held, and nothing else was in its way: the longest key, and the most the door takes.
   for (const kept of [{ ...call, idem: "k".repeat(128) }, { ...call, idem: "!~" }, { ...call, op: `vault.${"p".repeat(58)}` }, { ...call, op: "a1_b.c_2" }, most(room)]) {
     store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: kept }));
-    assert.equal(confirmations.holds(CARD), true);
+    assert.equal(keeps(store, CARD), true);
   }
   store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: call }));
-  assert.equal(confirmations.holds(CARD), true);
+  assert.equal(keeps(store, CARD), true);
   void confirmations.signed(CARD, 3, "c2lnbmVk");
   const settled = home.sent.at(-1) as Json;
   assert.deepEqual([home.sent.length, settled.op], [sent + 1, "system.settle"]);
@@ -507,6 +537,7 @@ test("a change is signed on the account's pages, settled, and made again to the 
   sync.start();
   later.greet();
   const back = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {});
+  back.session(SESSION);
   assert.deepEqual(back.returned(), { kind: "confirm", card: CARD, revision: 3 });
   assert.equal(back.returned(), undefined);
   const done = back.signed(CARD, 3, "c2lnbmVk");
@@ -519,7 +550,7 @@ test("a change is signed on the account's pages, settled, and made again to the 
   const again = later.sent.at(-1) as Json;
   assert.equal(JSON.stringify({ ...again, id: repeated.id }), repeated.frame);
   later.say({ t: "ret", id: again.id, ok: { stored: { entry: "e", revision: 1 } } });
-  assert.deepEqual(await done, { asked: { op: asked.op, args: asked.args, idem: asked.idem }, outcome: { ok: { stored: { entry: "e", revision: 1 } } } });
+  assert.deepEqual(await done, { asked: { op: asked.op, args: asked.args, idem: asked.idem }, title: fresh.title, outcome: { ok: { stored: { entry: "e", revision: 1 } } } });
 
   // It is made once: signed again, nothing waits for the card, and nothing is sent.
   assert.deepEqual(await back.signed(CARD, 3, "c2lnbmVk"), { outcome: { refusal: elsewhere() } });
@@ -528,13 +559,19 @@ test("a change is signed on the account's pages, settled, and made again to the 
 
 test("a card nobody was watching still waits, and is answered as an open one", async () => {
   const { layer, dialog, button, home, states, wait } = layered();
-  layer.take({ ...line, state: "left" });
+  layer.take(line);
+  assert.equal(dialog.textContent.includes("Asked at"), false);
+  // It says when it was asked: its person was not there.
+  const asked_at = Date.UTC(2026, 11, 30, 8);
+  layer.take({ ...line, revision: 2, state: "left", asked_at });
+  assert.deepEqual(dialog.querySelectorAll("dl")[0]?.elements.slice(-2).map((made) => made.textContent), ["Asked at", new Date(asked_at).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" })]);
+  assert.equal(readCard({ ...line, asked_at: "noon" }), undefined);
   assert.equal(dialog.open, true);
   assert.deepEqual(states.at(-1), [true, 1]);
   wait(GUARD_MS);
   button("Allow once").click();
   const call = home.sent.at(-1) as Json;
-  assert.deepEqual(call.args, { card: line.card, revision: 1, verdict: "allow_once" });
+  assert.deepEqual(call.args, { card: line.card, revision: 2, verdict: "allow_once" });
   home.say({ t: "ret", id: call.id, ok: {} });
   await settle();
   assert.equal(dialog.open, false);
@@ -555,6 +592,551 @@ test("a card that moved or was out of sight makes its approving answers wait ane
   assert.equal(asked(), 1);
 });
 
+test("an answer is pressed by a pointer that went down on it once it was armed and came up on it, and by no other", () => {
+  const { layer, button, home, wait, hand } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+  layer.take(line);
+  // A button that went down before the card was armed gives nothing when it comes up after, on the safe answer either.
+  wait(100);
+  hand.down(button("Allow once"));
+  hand.down(button("Deny"), 2);
+  wait(GUARD_MS);
+  hand.up(button("Allow once"));
+  hand.up(button("Deny"), 2);
+  assert.deepEqual(asked(), []);
+  // One that went down on another answer and came up here is no click of any browser's, and stands in the way of nothing.
+  hand.down(button("Deny"));
+  hand.off(button("Allow once"));
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), ["allow_once"]);
+});
+
+test("there is one press at a time: whatever else goes down in between ends it, and what comes up then presses nothing", () => {
+  const { layer, button, home, wait, hand } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+  layer.take(line);
+  // Enter is down, and the mouse goes down inside the guard. Enter coming up does not make the mouse's press a new one.
+  hand.enter(button("Deny"));
+  wait(100);
+  hand.down(button("Allow once"));
+  hand.release(button("Deny"), "Enter");
+  wait(GUARD_MS);
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), []);
+  // Once armed: a second finger, a finger that is taken away, a key. Each ends the press that was there, and is none itself.
+  const between: [goes: () => unknown, comes: () => unknown][] = [
+    [() => hand.down(button("Deny"), 7), () => hand.up(button("Deny"), 7)],
+    [() => (hand.down(button("Deny"), 7), hand.off(button("Deny"), 7, "pointercancel")), () => {}],
+    [() => hand.enter(button("Deny")), () => hand.release(button("Deny"), "Enter")],
+    [() => hand.space(button("Deny")), () => hand.release(button("Deny"), " ")],
+  ];
+  for (const [goes, comes] of between) {
+    hand.down(button("Allow once"));
+    goes();
+    hand.up(button("Allow once"));
+    comes();
+    assert.deepEqual(asked(), []);
+  }
+  // The two Enter keys are two keys. One that went down too soon is not let go by the other, in either order.
+  layer.take({ ...line, revision: 2 });
+  hand.enter(button("Allow once"));
+  wait(GUARD_MS);
+  hand.enter(button("Allow once"), false, button("Allow once"), "NumpadEnter");
+  hand.release(button("Allow once"), "Enter");
+  hand.release(button("Allow once"), "Enter", "NumpadEnter");
+  hand.enter(button("Allow once"));
+  hand.enter(button("Allow once"), false, button("Allow once"), "NumpadEnter");
+  hand.release(button("Allow once"), "Enter", "NumpadEnter");
+  hand.release(button("Allow once"), "Enter");
+  assert.deepEqual(asked(), []);
+  // With everything let go, one press of either answers.
+  hand.enter(button("Allow once"), false, button("Allow once"), "NumpadEnter");
+  hand.release(button("Allow once"), "Enter", "NumpadEnter");
+  assert.deepEqual(asked(), ["allow_once"]);
+});
+
+test("the middle button answers no card, and a touch that is over leaves nothing in the way", () => {
+  const { layer, dialog, button, home, wait, hand } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+  layer.take(line);
+  wait(GUARD_MS);
+  hand.down(button("Allow once"), 1, 1);
+  assert.equal(hand.up(button("Allow once"), 1, 1).defaultPrevented, false);
+  assert.deepEqual(asked(), []);
+  // Fingers on what is no control, each a new one, and then a finger on an answer.
+  const title = dialog.querySelectorAll("h2")[0] as FakeElement;
+  for (let finger = 10; finger < 15; finger++) {
+    hand.down(title, finger);
+    hand.off(title, finger);
+  }
+  hand.down(button("Deny"), 15);
+  hand.up(button("Deny"), 15);
+  assert.deepEqual(asked(), ["deny"]);
+});
+
+test("Enter answers as it comes up, where it went down once the card was armed, and a key that is held answers nothing", async () => {
+  const { layer, button, home, wait, hand } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call");
+  layer.take(line);
+  layer.take(ask);
+  // Enter was down before the card came, on what the card covers: it repeats on the safe answer, which has the focus.
+  hand.enter(button("Deny"), true);
+  hand.enter(button("Deny"), true);
+  hand.release(button("Deny"), "Enter");
+  assert.deepEqual(asked(), []);
+  // Pressed inside the guard it answers nothing as it comes up after.
+  hand.enter(button("Deny"));
+  wait(GUARD_MS);
+  hand.release(button("Deny"), "Enter");
+  assert.deepEqual(asked(), []);
+  // Pressed once armed, it answers nothing while it is down, nothing once it repeated, and once as it comes up clean.
+  assert.equal(hand.enter(button("Deny")).defaultPrevented, true);
+  assert.deepEqual(asked(), []);
+  hand.enter(button("Deny"), true);
+  hand.release(button("Deny"), "Enter");
+  assert.deepEqual(asked(), []);
+  hand.enter(button("Deny"));
+  assert.deepEqual(asked(), []);
+  hand.release(button("Deny"), "Enter");
+  assert.deepEqual(asked().map(({ args }) => [args.card, args.verdict]), [[line.card, "deny"]]);
+  home.say({ t: "ret", id: asked()[0]?.id, ok: {} });
+  await settle();
+
+  // Down on one card and up on the next, it answers neither. Nor does one that something was put over meanwhile.
+  wait(GUARD_MS);
+  hand.enter(button("Allow once"));
+  layer.take({ ...ask, revision: 2 });
+  hand.release(button("Allow once"), "Enter");
+  wait(GUARD_MS);
+  hand.enter(button("Allow once"));
+  layer.raise();
+  wait(GUARD_MS);
+  hand.release(button("Allow once"), "Enter");
+  assert.equal(asked().length, 1);
+
+  // Space presses as it comes up, and never once it repeated.
+  hand.space(button("Allow once"));
+  hand.space(button("Allow once"), true);
+  hand.release(button("Allow once"), " ");
+  assert.equal(asked().length, 1);
+  hand.space(button("Allow once"));
+  hand.release(button("Allow once"), " ");
+  assert.deepEqual(asked().map(({ args }) => [args.card, args.verdict]), [[line.card, "deny"], [ask.card, "allow_once"]]);
+});
+
+test("a press that something came over, or that the window lost the focus under, answers nothing", () => {
+  const { layer, button, home, wait, hand, window, guard } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").length;
+  /** The window is without the focus for `ms`, or has it, and the guard looks as often as it does. */
+  const stands = (ms: number, away: boolean) => {
+    window.away = away;
+    for (let stood = 0; stood < ms; stood += GUARD_MS / 8) {
+      window.look();
+      wait(GUARD_MS / 8);
+    }
+  };
+  layer.take(line);
+  wait(GUARD_MS);
+  hand.down(button("Allow once"));
+  guard.arm();
+  wait(GUARD_MS);
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+
+  // A window over this one takes the focus for a long while and gives it back: a press on its way to that window is none here.
+  stands(10 * GUARD_MS, true);
+  window.away = false;
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+  // Nor is a press that went down while the other window had the focus and came up long after it was back.
+  stands(GUARD_MS, true);
+  hand.down(button("Allow once"));
+  stands(2 * GUARD_MS, false);
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+  // It waits anew from when its window came back, and is answered then.
+  stands(GUARD_MS, true);
+  stands(GUARD_MS - GUARD_MS / 8, false);
+  button("Allow once").click();
+  assert.equal(asked(), 0);
+  stands(GUARD_MS / 4, false);
+  button("Allow once").click();
+  assert.equal(asked(), 1);
+});
+
+test("a window that takes the focus for a moment, between two looks of the guard, is heard of by the page all the same", () => {
+  const { layer, button, home, wait, hand, window } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").length;
+  layer.take(line);
+  wait(GUARD_MS);
+  // Gone for three milliseconds: the page is told as it goes, and sees that its window is without the focus.
+  window.away = true;
+  window.blur();
+  wait(3);
+  window.away = false;
+  window.focus();
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+  // Gone long enough to be seen with another window, and back before the guard looked again.
+  wait(GUARD_MS);
+  window.away = true;
+  window.blur();
+  window.soon();
+  wait(18);
+  window.away = false;
+  window.focus();
+  wait(GUARD_MS - 1);
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+  wait(1);
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 1);
+});
+
+test("nothing is kept of what was ended: no order of keys, buttons and windows makes a press of what was none", () => {
+  const { layer, dialog, button, home, wait, hand, window } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+  /** Another window has the focus for a moment, and the card has stood again since. */
+  const switched = () => {
+    window.away = true;
+    window.blur();
+    window.away = false;
+    window.focus();
+    wait(GUARD_MS);
+  };
+  layer.take(line);
+  // The mouse goes down too soon. Enter goes down once the card is armed, and repeats. Whichever comes up first, nothing is answered.
+  for (const first of ["key", "mouse"]) {
+    layer.take({ ...line, revision: first === "key" ? 2 : 3 });
+    hand.down(button("Allow once"));
+    wait(GUARD_MS);
+    hand.enter(button("Allow once"));
+    hand.enter(button("Allow once"), true);
+    if (first === "key") hand.release(button("Allow once"), "Enter");
+    hand.up(button("Allow once"));
+    if (first === "mouse") hand.release(button("Allow once"), "Enter");
+    assert.deepEqual(asked(), []);
+  }
+  // A button held through two windows and let go long after presses nothing.
+  hand.down(button("Allow once"));
+  switched();
+  switched();
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), []);
+  // Space goes down on an answer and comes up on something else: it is let go there, and the mouse and Enter press as ever after.
+  hand.space(button("Deny"));
+  hand.release(dialog.querySelectorAll("h2")[0] as FakeElement, " ");
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), ["allow_once"]);
+});
+
+test("a pointer's click is the press of the pointer that came up, by the button that went down, and of no other that is there", () => {
+  const { layer, button, home, wait, hand, page, window } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+  layer.take(line);
+  // The mouse goes down too soon, and Enter ends its press once the card is armed. A finger goes down on the same answer and stays. The mouse comes up: its click is no press, the finger's being there or not.
+  hand.down(button("Allow once"));
+  wait(GUARD_MS);
+  hand.enter(button("Allow once"));
+  hand.release(button("Allow once"), "Enter");
+  hand.down(button("Allow once"), 10);
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), []);
+  hand.off(button("Allow once"), 10, "pointercancel");
+  // A mouse's second button, in either order, and whichever comes up first: the left one's click is no press.
+  hand.down(button("Allow once"), 1, 1);
+  page.dispatch("mousedown", { target: button("Allow once"), button: 0 });
+  button("Allow once").dispatch("click", { pointerId: 1, detail: 1 });
+  hand.off(button("Allow once"), 1);
+  hand.down(button("Allow once"));
+  page.dispatch("mousedown", { target: button("Allow once"), button: 0 });
+  page.dispatch("mousedown", { target: button("Allow once"), button: 1 });
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), []);
+  // Enter or Space held while Tab takes the focus to the next answer and back chooses nothing as it comes up.
+  for (const key of ["Enter", " "] as const) {
+    if (key === "Enter") hand.enter(button("Allow once"));
+    else hand.space(button("Allow once"));
+    for (const shiftKey of [false, true]) page.dispatch("keydown", { target: button("Allow once"), key: "Tab", code: "Tab", shiftKey });
+    hand.release(button("Allow once"), key);
+  }
+  assert.deepEqual(asked(), []);
+  // A key held while the focus goes to the application's frame and back chooses nothing: it may have come up there.
+  hand.enter(button("Allow once"));
+  window.blur();
+  window.focus();
+  hand.release(button("Allow once"), "Enter");
+  assert.deepEqual(asked(), []);
+  // A button held while a script of the application moves the focus to its frame and back, with the window never without it, is a press as ever.
+  hand.down(button("Allow once"));
+  window.blur();
+  window.soon();
+  window.focus();
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), ["allow_once"]);
+});
+
+test("a key whose coming up is never told costs the one press after it, and stands in the way of nothing more", () => {
+  const { layer, button, home, wait, hand } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+  layer.take(line);
+  wait(GUARD_MS);
+  hand.enter(button("Always allow"));
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), []);
+  hand.enter(button("Deny"));
+  hand.release(button("Deny"), "Enter");
+  assert.deepEqual(asked(), ["deny"]);
+});
+
+test("the page losing the focus and having it back at once, with its window never without it, keeps nobody from answering", () => {
+  const { layer, button, home, wait, hand, window } = layered();
+  layer.take(line);
+  wait(GUARD_MS);
+  // A script of the application takes the focus for its frame and hands it back, again and again.
+  for (let flips = 0; flips < 20; flips++) {
+    window.blur();
+    window.soon();
+    window.focus();
+    window.look();
+    wait(20);
+  }
+  hand.down(button("Deny"));
+  hand.up(button("Deny"));
+  assert.deepEqual(home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict), ["deny"]);
+});
+
+test("a key or a button whose coming up was never heard stands in nobody's way, and presses nothing if it comes up after all", () => {
+  for (const comesUp of [false, true]) {
+    const { layer, button, home, wait, hand, window } = layered();
+    const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+    layer.take(line);
+    wait(GUARD_MS);
+    // Space goes down on an answer, and its person turns to another window, where it comes up. The mouse does the same after.
+    hand.space(button("Allow once"));
+    window.away = true;
+    window.blur();
+    window.soon();
+    window.away = false;
+    window.focus();
+    wait(GUARD_MS);
+    if (comesUp) {
+      // Held all the while and let go here, it presses nothing.
+      hand.release(button("Allow once"), " ");
+      assert.deepEqual(asked(), []);
+    }
+    // What reads the page to its person clicks the very answer Space went down on, as before, and a mouse presses it.
+    hand.down(button("Always allow"));
+    window.away = true;
+    window.blur();
+    window.soon();
+    window.away = false;
+    window.focus();
+    wait(GUARD_MS);
+    if (comesUp) assert.equal(hand.up(button("Always allow")).defaultPrevented, true);
+    button("Allow once").click();
+    assert.deepEqual(asked(), ["allow_once"]);
+  }
+});
+
+test("the focus going to the application's frame and back is no leaving of the window, and a script there keeps no window's leaving from the guard", () => {
+  const { guard, window, hand, wait, document } = layered();
+  let pressed = 0;
+  const control = guard.on(document.createElement("a") as unknown as HTMLElement, () => void pressed++) as unknown as FakeElement;
+  /** A press on the control, as the page hears of its own focus coming back with it. */
+  const back = () => {
+    hand.down(control);
+    window.focus();
+    return hand.up(control).defaultPrevented;
+  };
+  guard.arm();
+  wait(GUARD_MS);
+  // Its person works in the application, whose frame has the focus: the window has it all the while, and the press that comes back answers the bar.
+  window.blur();
+  window.soon();
+  window.look();
+  assert.equal(back(), false);
+  assert.equal(pressed, 1);
+  // With the focus in the frame, by its person or by a script of the application, another window takes it and gives it back. The page hears of neither, and the press that comes back is none.
+  window.blur();
+  window.soon();
+  window.away = true;
+  wait(10 * GUARD_MS);
+  window.look();
+  window.away = false;
+  wait(GUARD_MS / 8);
+  assert.equal(back(), true);
+  assert.equal(pressed, 1);
+  // Once the window has stood with the focus for its guard, the frame's person presses as before.
+  window.look();
+  wait(GUARD_MS);
+  assert.equal(back(), false);
+  assert.equal(pressed, 2);
+});
+
+test("a link is followed by the middle button as by the left one: by a press once it is armed, and not before", () => {
+  const { guard, hand, wait, document } = layered();
+  let pressed = 0;
+  const link = guard.on(document.createElement("a") as unknown as HTMLElement, () => void pressed++) as unknown as FakeElement;
+  guard.arm();
+  hand.down(link, 1, 1);
+  wait(GUARD_MS);
+  assert.equal(hand.up(link, 1, 1).defaultPrevented, true);
+  hand.down(link, 1, 1);
+  assert.equal(hand.up(link, 1, 1).defaultPrevented, false);
+  // The right button's click is no press, and nothing of the guard's.
+  assert.equal(link.dispatch("auxclick", { pointerId: 1, button: 2 }).defaultPrevented, false);
+  assert.equal(pressed, 1);
+});
+
+/** A tab that asked for a change and left to have its card signed: what it kept, and the home it comes back to. */
+async function leftToSign() {
+  const { layer, button, home, store, confirmations, wait, day } = layered();
+  void confirmations.call("vault.put", VAULT_PUT, "k1");
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+  await settle();
+  layer.take(fresh);
+  wait(GUARD_MS);
+  button("Sign").click();
+  const { sync, home: later } = wired();
+  sync.start();
+  later.greet();
+  /** The page it comes back to, in the session `session`. */
+  const back = (session: string) => {
+    const page = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {}, () => day.now);
+    page.session(session);
+    return page;
+  };
+  return { store, later, back, day, kept: () => JSON.parse(store.getItem("cyfr.waiting") ?? "{}") as Json };
+}
+
+test("a call is kept with the session it was made in, and with its card's deadline and title once the card is heard of", async () => {
+  const { kept } = await leftToSign();
+  assert.deepEqual(kept(), { [CARD]: { op: "vault.put", args: VAULT_PUT, idem: "k1", session_id: SESSION, deadline: fresh.deadline, title: fresh.title } });
+});
+
+test("what was signed is not used in another session than asked for it: nothing is settled, and the tab keeps that call no longer", async () => {
+  const { later, back, kept } = await leftToSign();
+  // Somebody else signed in meanwhile: the page that comes back is theirs.
+  const theirs = back(OTHER);
+  assert.deepEqual(kept(), {});
+  const { outcome } = await theirs.signed(CARD, 3, "c2lnbmVk");
+  assert.deepEqual("refusal" in outcome && [outcome.refusal.reason, outcome.refusal.message], ["session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again."]);
+  assert.equal(later.sent.some(({ t }) => t === "call"), false);
+});
+
+test("the home alone says what is late: whatever the browser's clock says, a signature that comes back is handed to the home", async () => {
+  for (const clock of [-3_600_000, 3_600_000, 86_400_000 * 365]) {
+    const { later, back, day, store, kept } = await leftToSign();
+    // Another call of this tab's, for a card that ran out while no page was there, and one whose card still has time.
+    const others = { ["card_01a09fee-045b-770b-b745-a62792bb8701"]: { op: "share.create", args: {}, idem: "k2", session_id: SESSION, deadline: MINTED + 1 }, ["card_01a09fee-045b-770b-b745-a62792bb8702"]: { op: "share.create", args: {}, idem: "k3", session_id: SESSION, deadline: MINTED + 86_400_000 * 400 } };
+    store.setItem("cyfr.waiting", JSON.stringify({ ...kept(), ...others }));
+    day.now = MINTED + clock;
+    const page = back(SESSION);
+    assert.deepEqual(page.returned(), { kind: "confirm", card: CARD, revision: 3 });
+    page.hearing();
+    // What nobody came back for is thrown away once its card's deadline is past, by the only clock there is here. What they came back for is not.
+    assert.deepEqual(Object.keys(kept()).sort(), clock < 0 ? [CARD, ...Object.keys(others)].sort() : [CARD, "card_01a09fee-045b-770b-b745-a62792bb8702"].sort(), String(clock));
+    const signing = page.signed(CARD, 3, "c2lnbmVk");
+    const settled = later.sent.at(-1) as Json;
+    assert.deepEqual([settled.op, settled.args.card], ["system.settle", CARD], String(clock));
+    // The home says what became of it. What it could not answer for now is kept. A card that ran out was never signed: it is said so in the home's words, its call is not made again, since the home would raise a new card for it, and it is kept no longer.
+    const expired = { class: "conflict", reason: "card_settled", message: "This card has expired.", stage: "handler" };
+    later.say({ t: "ret", id: settled.id, refusal: clock < 0 ? { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } : expired });
+    assert.deepEqual((await signing).outcome, { refusal: clock < 0 ? { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } : expired }, String(clock));
+    assert.deepEqual([keeps(store, CARD), later.sent.filter(({ t }) => t === "call").map(({ op }) => op)], [clock < 0, ["system.settle"]], String(clock));
+  }
+});
+
+test("two windows wait for one card: whichever makes the call makes it once, and the other says that it was done in another window", async () => {
+  const used = { class: "conflict", reason: "confirmation_used", message: "This confirmation was already used.", stage: "fresh" };
+  const answered = { class: "conflict", reason: "card_settled", message: "This card was already answered.", stage: "handler" };
+  /** A window of the same person's, in the same session, that asked for the same change and was answered with the same card. */
+  const window_ = async (idem: string) => {
+    const { sync, home } = wired();
+    sync.start();
+    home.greet();
+    const store = new FakeStore();
+    const page = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {});
+    page.session(SESSION);
+    page.hearing();
+    const realm = new AbortController();
+    const waits = page.held("vault.put", VAULT_PUT, idem, realm.signal);
+    home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+    await settle();
+    const last = () => home.sent.at(-1) as Json;
+    return { page, home, store, waits, last, calls: () => home.sent.filter(({ t }) => t === "call").map(({ op, idem, confirmation }) => [op, idem, confirmation]) };
+  };
+  const signed: Card = { ...fresh, state: "settled", verdict: "sign", revision: 4 };
+
+  // One comes back with the signature and carries the change out. The other hears that the card was signed, makes its call, and is told that the signature was used.
+  for (const first of ["the one that signed", "the one that waited"]) {
+    const [a, b] = [await window_("k1"), await window_("k2")];
+    const done = a.page.signed(CARD, 3, "c2lnbmVk");
+    await settle();
+    a.home.say({ t: "ret", id: a.last().id, ok: { settled: {} } });
+    await settle();
+    void b.page.heard(signed);
+    await settle();
+    const [carries, other] = first === "the one that signed" ? [a, b] : [b, a];
+    carries.home.say({ t: "ret", id: carries.last().id, ok: { updated: {} } });
+    other.home.say({ t: "ret", id: other.last().id, refusal: used });
+    await settle();
+    const outcomes = { a: (await done).outcome, b: await b.waits };
+    const [did, said] = first === "the one that signed" ? [outcomes.a, outcomes.b] : [outcomes.b, outcomes.a];
+    assert.deepEqual(did, { ok: { updated: {} } }, first);
+    assert.deepEqual("refusal" in said! && [said.refusal.reason, said.refusal.message], ["done_elsewhere", "This was done in another window."], first);
+    // Each made its call once, naming the card, and neither keeps it or asks for anything more.
+    assert.deepEqual([a.calls().slice(-1), b.calls().slice(-1)], [[["vault.put", "k1", CARD]], [["vault.put", "k2", CARD]]], first);
+    assert.deepEqual([a.calls().length, b.calls().length, a.store.getItem("cyfr.waiting"), b.store.getItem("cyfr.waiting")], [3, 2, "{}", "{}"], first);
+  }
+
+  // Both went to sign. The second to come back finds its card answered already. The window that answered it makes the call: this one makes none, says what the home said of the card, and keeps nothing.
+  const [a, b] = [await window_("k1"), await window_("k2")];
+  const late = b.page.signed(CARD, 3, "c2lnbmVk");
+  await settle();
+  b.home.say({ t: "ret", id: b.last().id, refusal: answered });
+  const { outcome } = await late;
+  assert.deepEqual([outcome, b.calls().slice(-1), b.store.getItem("cyfr.waiting"), keeps(a.store, CARD)], [{ refusal: answered }, [["system.settle", b.calls().at(-1)?.[1], undefined]], "{}", true]);
+});
+
+test("once every card that waits was heard of, a call kept for a card that is not among them is kept no longer", async () => {
+  const { home, confirmations, store } = layered();
+  const other = "card_01a09fee-045b-770b-b745-a62792bb8701";
+  for (const [idem, card] of [["k1", CARD], ["k2", other]]) {
+    void confirmations.call("vault.put", VAULT_PUT, idem);
+    home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: { ...vectors.confirm.rejection, card } });
+    await settle();
+  }
+  // The page is loaded anew, or the stream starts over after a gap: the cards that wait are told first.
+  confirmations.hearing();
+  void confirmations.heard(fresh);
+  assert.deepEqual([keeps(store, CARD), keeps(store, other)], [true, true]);
+  // The first that is told as over says that all that wait were told: the other card is not among them.
+  void confirmations.heard({ ...ask, state: "settled", verdict: "deny" });
+  assert.deepEqual([keeps(store, CARD), keeps(store, other)], [true, false]);
+});
+
+test("a card that ends with nobody waiting for it here takes the call the tab kept for it", async () => {
+  for (const ended of [{ state: "expired" }, { state: "withdrawn" }, { state: "settled", verdict: "cancel" }, { state: "settled", verdict: "sign" }] as const) {
+    const { home, confirmations, store } = layered();
+    void confirmations.call("vault.put", VAULT_PUT, "k1");
+    home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+    await settle();
+    void confirmations.heard(fresh);
+    assert.equal(keeps(store, CARD), true);
+    void confirmations.heard({ ...fresh, ...ended, revision: 4 });
+    assert.equal(store.getItem("cyfr.waiting"), "{}", ended.state);
+  }
+});
+
 test("a tab that did not ask for a change neither signs nor settles its card", async () => {
   const { layer, dialog, button, home, store, left, confirmations, wait } = layered();
   // The card of a change another tab asked for comes to every tab.
@@ -571,6 +1153,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
   assert.equal(home.sent.length, calls);
 
   // It may still say no. And the tab that asked signs as before.
+  wait(GUARD_MS);
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
   const asking = confirmations.call("vault.put", VAULT_PUT, "k1");
@@ -583,7 +1166,7 @@ test("a tab that did not ask for a change neither signs nor settles its card", a
 });
 
 test("a card that did not settle, or was cancelled, makes no call", async () => {
-  const { layer, button, home, store, confirmations } = layered("vault.put");
+  const { layer, button, home, store, confirmations, wait } = layered("vault.put");
   const [, first] = vectors.calls as [Json, Json];
   const asked = JSON.parse(first.frame);
   const answer = confirmations.call(asked.op, asked.args, asked.idem);
@@ -597,6 +1180,7 @@ test("a card that did not settle, or was cancelled, makes no call", async () => 
   assert.notEqual(store.getItem("cyfr.waiting"), "{}");
 
   layer.take(fresh);
+  wait(GUARD_MS);
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
   assert.equal(store.getItem("cyfr.waiting"), "{}");

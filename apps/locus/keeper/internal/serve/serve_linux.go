@@ -1525,7 +1525,7 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handleReport(c, req)
 	case protocol.TypePacksHold, protocol.TypePacksPut:
 		s.handlePacks(c, req)
-	case protocol.TypeIdentity, protocol.TypeHomeKey, protocol.TypeVouch:
+	case protocol.TypeIdentity, protocol.TypeHomeKey, protocol.TypeVouch, protocol.TypeCertify:
 		s.handleHomes(c, req)
 	case protocol.TypeAttest:
 		s.handleAttest(c, req)
@@ -1537,15 +1537,22 @@ func (s *server) handle(c *client, req *protocol.Request) {
 // and the role homes make their streams to who this Locus is too. The role whose
 // sessions keep homes, which runs people's programs, is told no more of that than
 // its name, with this Locus's word for the key the role drew: the key that signs
-// stays here. A keeper that runs for no home knows none of it.
+// stays here. So it does for every role but the one homes make their streams to,
+// which are given a certificate of the key each shows its homes, for the role
+// whose channel this is and for no other. A keeper that runs for no home knows
+// none of it.
 func (s *server) handleHomes(c *client, req *protocol.Request) {
-	if !s.servesHomes() || req.Type == protocol.TypeIdentity && !c.role.spec.Homes || req.Type == protocol.TypeVouch && !c.role.spec.Kept {
+	spec := c.role.spec
+	if !s.servesHomes() || req.Type == protocol.TypeIdentity && !spec.Homes || req.Type == protocol.TypeVouch && !spec.Kept ||
+		req.Type == protocol.TypeCertify && spec.Homes {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}
 	go func() {
-		reply, err := protocol.HomesReply(s.cfg.Locus, s.locus, c.role.spec.Name, req)
-		if err != nil {
+		reply, err := protocol.HomesReply(s.cfg.Locus, s.locus, spec.Name, req)
+		if err != nil && req.Type == protocol.TypeCertify {
+			s.log.Error("the key of the role %s is not certified: %v", spec.Name, err)
+		} else if err != nil {
 			s.homes.lock()
 			s.tells(req.HomeID, err)
 			s.homes.mu.Unlock()
@@ -2032,6 +2039,7 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		Home:     sp.home,
 		Work:     sp.work,
 		Kept:     sp.kept,
+		Apart:    req.Apart,
 		Argv:     req.Argv,
 		Env:      req.Env,
 		Limits:   limits(sp.kept, req.Rlimits),

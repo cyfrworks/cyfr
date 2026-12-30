@@ -9,6 +9,8 @@ import type { Clock, Dial, Heard, Hooks, Posted, Ready } from "../src/sync.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { Sync } from "../src/sync.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
+import { OTHER_PERSON, reads } from "./stub-roster.ts";
 
 export type Json = Record<string, any>;
 
@@ -135,6 +137,21 @@ export class FakeStore {
   removeItem = (key: string) => void this.held.delete(key);
 }
 
+/** Whether the tab keeps a call for `card`, to make again once the card is signed. */
+export const keeps = (store: FakeStore, card: string): boolean => Object.hasOwn(JSON.parse(store.getItem("cyfr.waiting") ?? "{}"), card);
+
+/** Sends the form open in `dialog` as its person does: by a press of its key. */
+export function send(dialog: FakeElement): void {
+  const key = dialog.querySelectorAll("button").find((made) => made.getAttribute("type") === "submit");
+  if (key && !key.disabled) key.click();
+}
+
+/** A guard for where no guard is tried: time passes by more than its wait whenever it looks. */
+export const unguarded = () => {
+  let now = 0;
+  return () => (now += 1000);
+};
+
 /** Lets every promise that is ready run. */
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
 
@@ -142,6 +159,27 @@ export const settle = () => new Promise<void>((resolve) => setImmediate(resolve)
 export async function until(check: () => boolean): Promise<void> {
   for (let tries = 0; tries < 2000 && !check(); tries++) await new Promise((resolve) => setTimeout(resolve, 1));
   if (!check()) throw new Error("it never came true");
+}
+
+/** What a home holds that the share form chooses from: two keys of one name, one that it does not share, a bot's, one that has to be narrowed first, somebody else, and a thread with them. */
+export const LENT = fixtureId("ent", 1);
+export const LENT_IN = fixtureId("sth", 1);
+const key = (nth: number, more: Json) => ({ entry: fixtureId("ent", nth), revision: 1, kind: "api_key", hosts: ["api.openai.com"], disclosable: false, default: false, state: "live", shareable: "now", ...more });
+const SHAREABLE: Json = {
+  "vault.list": { entries: { more: false, entries: [key(1, { name: "OpenAI" }), key(2, { name: "OpenAI" }), key(3, { name: "Seen", disclosable: true, shareable: undefined }), key(4, { name: "Bot", kind: "chat", shareable: undefined }), key(5, { name: "Wide", shareable: "narrowed" })] } },
+  "athanor.get": reads("athanor.get", {}),
+  "shared_thread.everyone": reads("shared_thread.everyone", {}),
+  "shared_thread.list": { threads: { more: false, threads: [{ thread: LENT_IN, kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2, archived: false, aqua_listens: true }] } },
+};
+
+/** Answers what the share form asked last, before it opens or as it is sent, once each, with `more` in place of what is there. */
+export async function opensShare(home: FakeHome, more: Json = {}): Promise<void> {
+  const held: Json = { ...SHAREABLE, ...more };
+  for (const op of Object.keys(held)) {
+    const asked = home.sent.findLast((frame) => frame.op === op);
+    if (asked) home.say({ t: "ret", id: asked.id, ...(held[op] === undefined ? { refusal: { class: "unavailable", reason: "unavailable", message: "No.", stage: "handler" } } : { ok: held[op] }) });
+  }
+  await settle();
 }
 
 // ── a document ───────────────────────────────────────────────
@@ -166,6 +204,7 @@ export class FakeElement {
   clientWidth = 0;
   clientHeight = 0;
   scrollHeight = 0;
+  scrollTop = 0;
   #value: string | undefined;
   readonly #listeners = new Map<string, { run: Listener; once: boolean }[]>();
   readonly #document: FakeDocument;
@@ -243,6 +282,16 @@ export class FakeElement {
     return this.elements.flatMap((child) => [child, ...child.all]);
   }
 
+  get parentNode(): FakeElement | undefined {
+    return this.parent;
+  }
+
+  /** Whether `other` is this element or under it. */
+  contains(other: FakeElement | null | undefined): boolean {
+    for (let at = other ?? undefined; at; at = at.parent) if (at === this) return true;
+    return false;
+  }
+
   /** Elements under this one by tag: `"input, select, button"`. */
   querySelectorAll(tags: string): FakeElement[] {
     const wanted = tags.split(",").map((tag) => tag.trim());
@@ -268,13 +317,21 @@ export class FakeElement {
     if (!this.disabled) this.dispatch("click");
   }
 
+  /** Whether every field under this form that has to be filled in is. */
+  reportValidity(): boolean {
+    const asked = (field: FakeElement) => (field as unknown as { required?: boolean }).required ?? field.attributes.has("required");
+    return this.querySelectorAll("input, select").every((field) => field.disabled || !asked(field) || field.value !== "");
+  }
+
   focus(): void {
     this.#document.activeElement = this;
   }
 
+  /** Opens it as a browser does a long one: scrolled to its end, where what it gives the focus is. */
   showModal(): void {
     this.shows++;
     this.open = true;
+    this.scrollTop = this.children.length > 0 ? 4060 : 0;
   }
 
   /** Closes it now, and tells of it after, as a browser does: what closed may be open again by then. */
@@ -286,6 +343,15 @@ export class FakeElement {
 
 export class FakeDocument {
   activeElement: FakeElement | undefined;
+  /** Whether the window has the focus: the page, or a frame of the page's. */
+  focused = true;
+  hasFocus = () => this.focused;
+  /** What listens to the window itself. */
+  readonly heard: [type: string, run: Listener][] = [];
+  /** Tells the window's listeners of something of the window's own. */
+  tell(type: string): void {
+    for (const [heard, run] of this.heard) if (heard === type) run({ type, target: globalThis });
+  }
   readonly body = new FakeElement(this, "body");
   /** Every element ever made, mounted or not. */
   readonly made: FakeElement[] = [];
@@ -296,10 +362,71 @@ export class FakeDocument {
   };
 }
 
+/**
+ * A window a guard watches: what `heard` hears of it, and whether it is
+ * `away`, without the focus. `look()` is the guard looking whether it is,
+ * as it does again and again, and `soon()` what it put off for a moment.
+ * `blur()` and `focus()` are the window's own, as a browser tells of them.
+ */
+export function watchedBy(heard: FakeElement) {
+  const looks: (() => void)[] = [];
+  let later: (() => void)[] = [];
+  const window = {
+    away: false,
+    addEventListener: (type: string, run: (event: Event) => void) => heard.addEventListener(type, run as unknown as Listener),
+    setInterval: (run: () => void) => looks.push(run),
+    setTimeout: (run: () => void) => later.push(run),
+    look: () => looks.forEach((run) => run()),
+    soon() {
+      const due = later;
+      later = [];
+      for (const run of due) run();
+    },
+    blur: () => void heard.dispatch("blur", { target: window }),
+    focus: () => void heard.dispatch("focus", { target: window }),
+  };
+  return window;
+}
+
+/**
+ * A person's hands on a page a guard watches, which hears of them as
+ * `watched` does: pointers and keys as a browser tells of them, each with
+ * the click a browser makes of it, where the page did not prevent that.
+ */
+export function hand(watched: FakeElement) {
+  const key = (type: string, on: FakeElement, key: string, code: string, repeat = false) => watched.dispatch(type, { target: on, key, code, repeat });
+  return {
+    /** A pointer goes down on `on`: the mouse's left button, unless it is another pointer or the middle button (1). */
+    down: (on: FakeElement, pointerId = 1, button = 0) => void watched.dispatch("pointerdown", { target: on, pointerId, button }),
+    /** It comes up over `on`, which a browser clicks where it went down there too, and says which pointer did. */
+    up(on: FakeElement, pointerId = 1, button = 0): Json {
+      watched.dispatch("pointerup", { target: on, pointerId, button });
+      return on.dispatch(button === 1 ? "auxclick" : "click", { pointerId, button, detail: 1 });
+    },
+    /** It comes up somewhere else, or is taken away: a browser clicks nothing. */
+    off: (on: FakeElement, pointerId = 1, type = "pointerup") => void watched.dispatch(type, { target: on, pointerId, button: 0 }),
+    /** Enter goes down on `on`, or is still down: a browser clicks a button at each. `clicks` is what it clicks, where that is another: a form's key, for a field. `code` is which Enter key it is. */
+    enter(on: FakeElement, repeat = false, clicks = on, code = "Enter"): Json {
+      const went = key("keydown", on, "Enter", code, repeat);
+      if (!went.defaultPrevented) clicks.dispatch("click", { pointerId: -1, detail: 0 });
+      return went;
+    },
+    /** Space goes down on `on`, or is still down. */
+    space: (on: FakeElement, repeat = false) => void key("keydown", on, " ", "Space", repeat),
+    /** A key comes up over `on`. A browser clicks a button that Space comes up on. */
+    release(on: FakeElement, pressed: "Enter" | " ", code = pressed === " " ? "Space" : "Enter") {
+      const came = key("keyup", on, pressed, code);
+      if (pressed === " " && on.tagName === "button" && !came.defaultPrevented) on.dispatch("click", { pointerId: -1, detail: 0 });
+    },
+  };
+}
+
 /** Makes `document` a fake one at an address of its own, and resolves to it. */
 export function fakeDocument(): FakeDocument {
   const document = new FakeDocument();
   (globalThis as Json).location = { origin: "https://home.example" };
   (globalThis as Json).document = document;
+  (globalThis as Json).addEventListener = (type: string, run: Listener) => void document.heard.push([type, run]);
+  (globalThis as Json).requestAnimationFrame = (run: () => void) => setImmediate(run);
   return document;
 }

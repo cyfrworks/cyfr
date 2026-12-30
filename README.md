@@ -42,6 +42,13 @@ When a task becomes routine, it can become a small program that runs at once, in
 
 CYFR runs in Docker, on Linux, on macOS with Apple silicon, and on Windows. It needs Docker Engine 28 or later with the Compose plugin, on a machine with cgroup v2. On a Mac or on Windows, that is [Docker Desktop](https://www.docker.com/products/docker-desktop/). A Docker daemon with `selinux-enabled` turned on is not supported: use a host without that setting, or give CYFR a Docker daemon of its own. Turning the setting off would take SELinux's separation from every other container of that daemon.
 
+On Linux, check for cgroup v2 with `stat -fc %T /sys/fs/cgroup` (it prints `cgroup2fs`). As starting estimates, allow at least 4 GiB of memory visible to Linux for a small start, at least 8 GiB with coding programs, and at least 10 GB of free disk space for container images and runtime data, plus extra room for snapshots. On macOS and Windows with Hyper-V, set that under **Settings → Resources → Memory limit** in Docker Desktop (its VM defaults to half of host RAM where the slider applies, and Docker Desktop on Windows requires at least 8 GB of system RAM). On Windows with the WSL 2 backend, Docker Desktop has no memory slider: put this in `%UserProfile%\.wslconfig` (using `4GB` for a small start or `8GB` with coding programs), then run `wsl --shutdown`:
+
+```ini
+[wsl2]
+memory=8GB
+```
+
 ### 1. Install `cyfr`
 
 ```bash
@@ -97,6 +104,12 @@ Run that on your own computer, leave it open, and open the link in your browser 
 
 ### 4. Give Aqua a model
 
+CYFR does not bundle a free model; Aqua calls a model provider or coding program of your choice:
+
+- **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
+- **OpenRouter (`r:local.openrouter`, paid and free-tier models):** requires an OpenRouter account and API key for `openrouter.ai` for both paid and [free-tier `:free` models](https://openrouter.ai/docs/guides/routing/model-variants/free) (subject to provider rate limits and terms).
+- **A coding program you already have a subscription or account for:** add it under **Automation → Programs** (below, with use **What your Aqua thinks with** and a kept folder), press **Install or update** on its row and then **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again), then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**) set **Thinks with** to **A program of yours** and enter its name in **For a program: its name**. For a crew member, talk to it under **With your crew**.
+
 Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your key for it:
 
 1. In **Settings → Credentials**, press **Add a credential**.
@@ -107,7 +120,7 @@ When the provider gives you a new key, press **Replace** beside the old one ther
 
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-For another provider's models, use `r:local.openrouter`, with an OpenRouter key for `openrouter.ai`: add one to your crew with it in **Settings → Your Aqua**.
+For another provider's models—paid or free—create an OpenRouter account and add your OpenRouter API key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model** and fill **both** **For a model: the reagent that asks it** (`r:local.openrouter`) **and** **Which model** (leaving either blank is refused): enter your chosen paid model ID, or for OpenRouter's free tier pick a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0). For a crew member, open it under **With your crew** in the left strip to talk to it.
 
 ## In Prism
 
@@ -126,8 +139,9 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 - **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
+- **?** beside a page's title says what to do there first.
 
-**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you.
+**Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you. That run is over: what you always allow there holds from the next one on.
 
 **Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it and never see it.
 
@@ -186,7 +200,7 @@ CYFR=https://your-cyfr.example TOKEN=the-token node ask.mjs "What is on my list 
 
 ### Programs
 
-A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. Add one under **Automation → Programs**, with a name, the command, and one of four uses:
+A program is a command of yours that Locus runs, each session in a sandbox of its own. Where the machine can run virtual machines, each person's programs run in a small computer of their own. Add one under **Automation → Programs**, with a name, the command, and one of three uses:
 
 | Use | For |
 |---|---|
@@ -194,11 +208,11 @@ A program is a command of yours that Locus runs, each session in a sandbox of it
 | **A server of tools** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
 | **What your Aqua thinks with** | A coding program as a brain. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
 
-Say how many megabytes its folder keeps, or 0 for a folder that goes when the session ends. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: a program is installed in its own folder, by its maker's own installer. Name the hosts it may reach, or leave that empty for every public one. Never put a credential into the command: everything the program starts can read it there.
+Set **Megabytes of a folder it keeps, or 0** for how much its folder keeps (0 for a folder that goes when the session ends: a kept one that is set to 0 is erased with all that is in it). **Its folder** says how full it is while the program runs, and empties it. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: for a program used as **What your Aqua thinks with** with a kept folder, press **Install or update** on its row once it is added—which runs its maker's own installer in its folder and with nothing else of yours—and then **Sign in** (if the installer asks you to sign in first, press **Sign in** and run **Install or update** again). Its maker's hosts have to be among those it may reach. Under **May reach**, choose **Every public host** or **Only these hosts**. Never put a credential into the command: everything the program starts can read it there.
 
-A coding program can ask its model with a key of yours instead of a sign-in. Keep the key in your vault, where it need never be shown to code, and name it under **Provider keys**: `anthropic=ent_…` for Claude Code, `openai=` for Codex, any of `anthropic`, `openai` and `xai` for OpenCode, and `xai=` for Grok. CYFR attaches the key as each request leaves, so the program never has it.
+Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your vault; Antigravity takes no vault key and uses **Sign in** alone. For those four, keep the key in your vault, where it need never be shown to code, then press **Add a key** under **Provider keys, which the program never sees**, pick the **Provider**, set **Its address** first if you ask that provider through a custom gateway (leave it empty for the provider's own address), and choose the key by its name: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR attaches the key as each request leaves, so the program never has it.
 
-A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
+On the program's row under **Automation → Programs**, end a terminal session by opening **Watch \<session\>** and pressing **Close this terminal** (**Stop watching** leaves the session open), or end a brain or tool-server session with **End \<session\>**. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
 
 ### Reagents
 
@@ -206,7 +220,7 @@ A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your
 
 ### Tool servers
 
-**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
+**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. Disconnecting the last server that is such a program stops what runs of it as one, and leaves it and its folder under **Automation → Programs**. Where it ended by itself, **What it wrote as it ended** shows the end of its errors there, unless it keeps a folder. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
 
 ## Reaching it from other devices
 
@@ -267,7 +281,7 @@ An administrator invites someone from **Security**, in the bar at the top: **Inv
 - It opens at the address you were at when you made it. Make it at an address the other person can reach, not at `localhost`.
 - **Settings → People** lists the invitations nobody has used, and takes one back. When whoever gave it stops being an administrator, or CYFR is restored from a snapshot, it opens nothing.
 
-The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, or removes them. Removing someone signs them out everywhere, takes them out of every shared thread and stops their schedules and shares. What they kept stays sealed, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
+The newcomer signs in with their own `@name` and has an athanor of their own. A sign-in lasts 14 days. **Settings → People** also makes someone an administrator, removes them, and lets back in whoever was removed. Removing someone signs them out everywhere, takes them out of every shared thread, closes their one-to-one threads for both, and stops their schedules and shares. What they kept stays sealed until they are let back in, and can be erased, unread, after 30 days. A CYFR always keeps one administrator.
 
 ## Running it
 
@@ -282,8 +296,6 @@ What `cyfr up` starts:
 | `caddy` or `tailscale` | HTTPS, for a domain or a tailnet address |
 
 CYFR is published on `127.0.0.1` alone. `GET /api/health/ready` answers whether it is ready. Its logs are in `docker compose logs cyfrd`, run in CYFR's folder. Start, stop and change CYFR with `cyfr`, not with `docker compose up`: `cyfr` checks first, and holds a lock so that two commands never cross. `cyfr down` stops it.
-
-Locus keeps about 2.25 GB of the machine's memory free for CYFR itself, takes about 0.8 GB for its own services, and gives the rest to what runs. On a small machine little is left for programs. `.env` has the settings.
 
 ### Settings
 
@@ -328,16 +340,16 @@ It stops CYFR, copies it into `backups/<UTC time>/` in CYFR's folder, and starts
 - `data/home`: the database, the files and the description;
 - `data/teller`: the keys;
 - the folders programs keep, with their sign-ins;
-- `.env`, `docker-compose.yml`, the release's other files, and the file of certificates that `CYFR_CERTIFICATE_ROOTS` names.
+- `.env`, `docker-compose.yml`, the release's other files, `Caddyfile`, `.env.locus`, any Compose override file (`compose.override.yml`, `compose.override.yaml`, `docker-compose.override.yml`, or `docker-compose.override.yaml`) where present, and the file of certificates that `CYFR_CERTIFICATE_ROOTS` names. If `docker-compose.yml`, `Caddyfile`, `.env.locus`, or the override file is a link, the snapshot keeps the file behind it: a restore writes through a link that is already there and leaves the link in place, or creates a plain file where none exists.
 
-A database without its keys opens no credential, so the two always go together. Whoever has a snapshot has your CYFR. Keep it as you keep CYFR, and keep a copy on another machine. No command removes a snapshot: delete the old ones yourself.
+A database without its keys opens no credential, so the two always go together. Whoever has a snapshot has your CYFR, its keys, and its local settings: keep snapshots private, as you keep CYFR, and keep a copy on another machine. No command removes a snapshot: delete the old ones yourself.
 
 ```bash
 cyfr restore                       # lists the snapshots
 cyfr restore 20261016T120000Z      # puts one back
 ```
 
-A restore replaces everything CYFR holds now, on the release the snapshot was taken on. At a terminal it asks you to type the name of CYFR's folder first. Afterwards nothing acts for anybody by itself:
+A restore replaces everything CYFR holds now, on the release the snapshot was taken on. It needs free space on the disk holding CYFR's folder for the snapshot's size plus about 5%, and checks a copy of the snapshot before replacing anything live. If CYFR's folder holds a `Caddyfile`, `.env.locus`, or Compose override that the snapshot lacks, move that file aside first or the restore is refused (restoring the same folder from an update's snapshot removes an untouched release `Caddyfile` that the update added where there was none). At a terminal it asks you to type the name of CYFR's folder first. If `cyfr up` says a restore was cut short, run the same `cyfr restore` command again. Afterwards nothing acts for anybody by itself:
 
 - everyone signs in again, and devices, shares and answers of "always" are gone. Let a device of yours back in under **Security**;
 - credentials, paired chats, schedules, webhooks and feeds are suspended until each person turns their own on again. **Security** has the credentials and the chats;

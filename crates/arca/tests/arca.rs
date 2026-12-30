@@ -19,6 +19,8 @@ mod crash;
 mod opening;
 #[path = "arca/outbox.rs"]
 mod outbox;
+#[path = "arca/parts.rs"]
+mod parts;
 #[path = "arca/properties.rs"]
 mod properties;
 #[path = "arca/replica.rs"]

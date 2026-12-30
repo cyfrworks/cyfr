@@ -222,7 +222,12 @@ impl Turned {
 
     /// Release `of` ships `r:local.{name}` at `version`.
     async fn ships(&self, of: &str, name: &str, version: &str) {
-        let root = release(of, name, version, r#","defaults":{"days":3}"#);
+        let root = release(
+            of,
+            name,
+            version,
+            r#","defaults":{"days":3,"to":"https://a.example/"}"#,
+        );
         let named = entry(&format!("r:local.{name}:{version}"));
         let shipped = Shipped::read(&root, &named).unwrap();
         self.home.fill(athanor_of(me()), &[shipped]).await.unwrap();
@@ -2282,6 +2287,28 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
     let removes = json!({ "entry": "r:local.other" });
     let card = home.asked("entry.remove", &removes).await;
     assert_eq!(home.first_card().await.card, card);
+}
+
+/// Changed defaults say where an entry goes with what it is given, so they are on
+/// the card to the last letter, or nobody is asked.
+#[tokio::test]
+async fn changed_defaults_are_shown_whole_or_nobody_is_asked() {
+    let home = Turned::new().await;
+    let goes = |letters: usize| {
+        let to = format!("https://a.example:{}@b.example/", "x".repeat(letters));
+        json!({ "entry": "r:local.kept:1.1.0", "changes": { "to": to } })
+    };
+    let long = goes(5_000);
+    let card = home.asked("entry.activate", &long).await;
+    let (_, _, facts) = home.shown(card).await;
+    let changed = facts
+        .iter()
+        .filter(|(label, _)| label == "Changed defaults?");
+    let changed: String = changed.map(|(_, value)| value.as_str()).collect();
+    assert_eq!(changed, long["changes"].to_string());
+    let longer = goes(20_000);
+    let why = home.refused("entry.activate", &longer).await;
+    assert_eq!(why, "line_not_shown");
 }
 
 /// What tells one such call from another is on its card, and what a file is

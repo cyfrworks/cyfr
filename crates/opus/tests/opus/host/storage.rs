@@ -846,7 +846,10 @@ async fn a_delete_of_a_run_nobody_watches_is_left_and_ends_it() {
     assert_eq!(home.run(run).await.unwrap().state, lapsed);
     let card = left(&home, &browser).await;
     assert_eq!(card_state(&home.sanctum, card.card).await, "left");
-    answers(&home, &browser, (card.card, card.revision), "allow_once").await;
+    // It is asked each time, and there is nobody left to allow it to.
+    let may: Vec<_> = card.verdicts.iter().map(|it| json!(it)).collect();
+    assert_eq!(may, [json!("deny")]);
+    answers(&home, &browser, (card.card, card.revision), "deny").await;
     assert_eq!(
         runner.call(Callback::Storage, &delete).await.refused().0,
         "ended"

@@ -30,25 +30,24 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
-use prima::confirm::Detail;
+use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
 use prima::dest::{Method, Scheme, Target};
 use prima::json;
-use prima::op::Bounded;
 use prima::placement::Placement;
+use prima::task::{Canceller, Token};
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
-use serde::de::DeserializeOwned;
 use tokio::time::Instant;
 
+use crate::card::{Listed, Stands, said, text};
 use crate::core::Url;
 use crate::core::tools::{self, Declared};
 use crate::locus::random;
 use crate::mcp::Unanswered;
 use crate::mcp::client::{Client, Greeted, Use, Used};
 use crate::mcp::message::TOO_LONG;
-use crate::ops::toolserver::{Address, At, Attached, Kept, ServerState};
+use crate::ops::toolserver::{Address, At, Attached, FailingFor, Kept, ServerState};
 use crate::ops::{
     ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateArgs, ToolserverDelete,
     ToolserverInspect, ToolserverInspectAnswer, ToolserverList, ToolserverListAnswer,
@@ -56,7 +55,7 @@ use crate::ops::{
 };
 use crate::revisions;
 use crate::tables::OpusTables;
-use crate::{Opus, Programs};
+use crate::{EgressPolicy, Opus, Programs};
 use allowed::{LEAVE_OVER, Using};
 use asks::ASKS;
 use reach::Whose;
@@ -176,6 +175,9 @@ const ASKED_OF_LATE_MS: u64 = 60_000;
 pub(crate) struct Links {
     greeted: Mutex<BTreeMap<RunId, (u64, Greeted)>>,
     at_work: Mutex<BTreeMap<RunId, usize>>,
+    /// The last that each was asked what it offers, by its number, and what is
+    /// cancelled as that is over.
+    looks: Mutex<BTreeMap<RunId, (u64, Token)>>,
     numbers: AtomicU64,
 }
 
@@ -198,6 +200,37 @@ impl Links {
         lock(&self.greeted).remove(&ask);
     }
 
+    /// Nobody has this server any more.
+    fn drops(&self, ask: RunId) {
+        self.forgets(ask);
+        lock(&self.looks).remove(&ask);
+    }
+
+    /// It is asked what it offers from here on, for as long as this is held.
+    fn looks(self: &Arc<Self>, ask: RunId) -> Look {
+        let (ends, over) = Token::new();
+        let mut looks = lock(&self.looks);
+        let number = looks.get(&ask).map_or(1, |(last, _)| last + 1);
+        looks.insert(ask, (number, over));
+        Look {
+            links: self.clone(),
+            ask,
+            number,
+            ends,
+        }
+    }
+
+    /// Waits until nobody asks it what it offers.
+    async fn is_looked_at(&self, ask: RunId) {
+        loop {
+            let last = lock(&self.looks).get(&ask).map(|(_, over)| over.clone());
+            match last.filter(|over| !over.is_cancelled()) {
+                Some(over) => over.cancelled().await,
+                None => return,
+            }
+        }
+    }
+
     fn begins(self: &Arc<Self>, ask: RunId) -> Result<AtWork, Refusal> {
         let mut held = lock(&self.at_work);
         let uses = held.entry(ask).or_default();
@@ -207,6 +240,30 @@ impl Links {
         *uses += 1;
         let links = self.clone();
         Ok(AtWork { links, ask })
+    }
+}
+
+/// One time that a server is asked what it offers. Of several at once the one
+/// that began last is heard, and what came of any other changes nothing.
+struct Look {
+    links: Arc<Links>,
+    ask: RunId,
+    number: u64,
+    ends: Canceller,
+}
+
+impl Look {
+    fn is_last(&self) -> bool {
+        let looks = lock(&self.links.looks);
+        looks
+            .get(&self.ask)
+            .is_some_and(|(last, _)| *last == self.number)
+    }
+}
+
+impl Drop for Look {
+    fn drop(&mut self) {
+        self.ends.cancel();
     }
 }
 
@@ -261,85 +318,72 @@ pub(crate) fn declared(
 /// part that is another than it was, what it was stands beside it. `lost` says
 /// whether the server is not given its credential any more: one that its person
 /// took back is given again by a change that names it. It is the server they
-/// looked at, and `update` changes no other.
+/// looked at, and `update` changes no other. One at an address that `egress`
+/// lets nothing go to is refused, and nobody is asked to sign for it.
 pub(crate) fn shows(
+    egress: &EgressPolicy,
     rows: &impl ScopedRead,
     operation: &OpName,
     args: &str,
     lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
-) -> Result<Defining, Refusal> {
-    let text = |name, label, value: &str| Also {
-        name,
-        label,
-        value: Detail::Text(value.to_owned()),
+) -> Result<Option<Defining>, Refusal> {
+    let named = Listed {
+        name: "tools",
+        label: "Tool",
+        new: ("new_tools", "New tool"),
+        again: None,
     };
-    let names = |name, label, patterns: Vec<&String>| Also {
-        name,
-        label,
-        value: Detail::List(patterns.into_iter().map(|it| tools::quoted(it)).collect()),
+    let tools = |patterns: &[String], let_in: &dyn Fn(&String) -> bool| -> Vec<_> {
+        let stands = |it: &String| match let_in(it) {
+            true => Stands::Before,
+            false => Stands::New,
+        };
+        let shown = named.apart(patterns, stands, |it| tools::quoted(it));
+        shown.into_iter().map(|(_, also)| also).collect()
     };
     let gives = |at: &At, first| Defining {
         first,
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
-    let every = || text("tools", "Tools", "Every tool it offers");
-    // One that is written as it stands is shown so with the other arguments.
-    let alone = |at: &At| {
-        let (_, attached) = reached(at);
-        let alone = attached.is_some_and(|it| it.template.is_none());
-        alone.then(|| {
-            text(
-                "sent",
-                "The credential is sent",
-                "Alone, with nothing around it",
-            )
-        })
+    let goes = |at: &At| match at {
+        At::Program(_) => Ok(()),
+        At::Url(address) => is_reached(egress, &address.url),
     };
+    let every = || text("tools", "Tools", "Every tool it offers");
     if *operation == ToolserverCreate::NAME {
         let args: ToolserverCreateArgs = said(args)?;
+        goes(&args.at)?;
         let mut shown = match &args.tools {
             None => vec![every()],
-            Some(patterns) => vec![names("tools", "Tool", patterns.iter().collect())],
+            Some(patterns) => tools(patterns, &|_| true),
         };
-        shown.extend(alone(&args.at));
-        return Ok(gives(&args.at, shown));
+        shown.extend(place(&args.at));
+        return Ok(Some(gives(&args.at, shown)));
     }
     if *operation != ToolserverUpdate::NAME {
-        return Ok(Defining::default());
+        return Ok(None);
     }
     let args: ToolserverUpdateArgs = said(args)?;
+    goes(&args.at)?;
     let was = rows::server(rows, &args.server)?.ok_or(NO_SERVER)?;
     if was.revision != args.seen {
         return Err(CHANGED_SINCE);
     }
-    let mut shown = Vec::new();
-    match &args.tools {
-        None => shown.push(every()),
-        Some(patterns) => {
-            let let_in = |it: &&String| {
-                tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(*it)))
-            };
-            let (before, new): (Vec<_>, Vec<_>) = patterns.iter().partition(let_in);
-            // One of the two has the argument's own name, which stands for the
-            // argument itself.
-            if before.is_empty() {
-                shown.push(names("tools", "New tool", new));
-            } else {
-                if !new.is_empty() {
-                    shown.push(names("new_tools", "New tool", new));
-                }
-                shown.push(names("tools", "Tool", before));
-            }
-        }
-    }
+    let let_in =
+        |it: &String| tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(it)));
+    let mut shown = match &args.tools {
+        None => vec![every()],
+        Some(patterns) => tools(patterns, &let_in),
+    };
     if args.tools != was.patterns {
         let was = was.patterns.as_deref();
         let was = was.map_or("Every tool it offered".to_owned(), tools::shortened);
         shown.push(text("until_now_tools", "Tools until now", &was));
     }
-    let ((place, attached), (place_was, attached_was)) = (reached(&args.at), reached(&was.at));
-    if place != place_was {
-        shown.push(text("until_now_at", "At until now", &place_was));
+    shown.extend(place(&args.at));
+    let ((at, attached), (at_was, attached_was)) = (reached(&args.at), reached(&was.at));
+    if at != at_was {
+        shown.push(text("until_now_at", at_was.until_now, at_was.named));
     }
     let (is, before) = (placement(attached), placement(attached_was));
     let again = match (attached, attached_was, was.as_signed()?) {
@@ -358,21 +402,68 @@ pub(crate) fn shows(
     if attached.is_none() && attached_was.is_some() {
         shown.push(text("sent", "Credential", "None"));
     }
-    shown.extend(alone(&args.at));
-    Ok(gives(&args.at, shown))
+    Ok(Some(gives(&args.at, shown)))
 }
 
-/// The arguments the Gate read already, as it wrote them down.
-fn said<A: DeserializeOwned + Bounded>(args: &str) -> Result<A, StoreError> {
-    prima::op::read(args).map_err(|_| StoreError::Internal)
-}
-
-/// Where a server is, for its person to read, and what it is given.
-fn reached(at: &At) -> (String, Option<&Attached>) {
-    match at {
-        At::Program(program) => (format!("The program {program}"), None),
-        At::Url(Address { url, attached }) => (url.clone(), attached.as_ref()),
+/// Refuses `address` where nothing is ever sent to a server there, as far as
+/// that is known by how it is written. A name is looked up before each
+/// request, and judged then.
+fn is_reached(egress: &EgressPolicy, address: &str) -> Result<(), Refusal> {
+    let url = tools::address(address, |host| egress.is_listed(host))?;
+    match egress.known(url.name()) {
+        Some(at) => reach::picked(egress, &url, &at).map(drop),
+        None => Ok(()),
     }
+}
+
+/// Where a server is, for its person to read.
+#[derive(PartialEq, Eq)]
+struct Reached<'a> {
+    label: &'static str,
+    until_now: &'static str,
+    named: &'a str,
+}
+
+/// Where the server at `at` is, and what it is given.
+fn reached(at: &At) -> (Reached<'_>, Option<&Attached>) {
+    match at {
+        At::Program(program) => {
+            let at = Reached {
+                label: "Program",
+                until_now: "Program until now",
+                named: program,
+            };
+            (at, None)
+        }
+        At::Url(Address { url, attached }) => {
+            let at = Reached {
+                label: "Address",
+                until_now: "Address until now",
+                named: url,
+            };
+            (at, attached.as_ref())
+        }
+    }
+}
+
+/// All that the argument `at` says, each part of it under a name of its own
+/// that begins with the argument's.
+fn place(at: &At) -> Vec<Also> {
+    let (reached, attached) = reached(at);
+    let mut shown = vec![text("at", reached.label, reached.named)];
+    if let Some(it) = attached {
+        // The argument is said here alone, so nothing it has is left out.
+        let Attached {
+            entry,
+            header,
+            template: _,
+        } = it;
+        let around = surrounds(it).unwrap_or("Alone, with nothing around it");
+        shown.push(text("at_entry", "Credential", &entry.to_string()));
+        shown.push(text("at_header", "Sent in the header", header));
+        shown.push(text("at_template", "Sent as", around));
+    }
+    shown
 }
 
 /// What stands around a credential in its header. None where nothing does.
@@ -467,6 +558,9 @@ impl ToolServers<'_> {
                 op.takes_away(tx)?;
             }
             servers.gives(tx, &op, (&owner, signed), &definition)?;
+            if definition.at != server.at {
+                servers.leaves(tx, &rows, &server.at)?;
+            }
             let now = tx.now().0;
             let home = tx.home::<OpusTables>();
             rows::change_ask(&home, server.ask, |ask| {
@@ -482,22 +576,42 @@ impl ToolServers<'_> {
         changed.await
     }
 
+    /// A server is at `at` no more: a program that no other server is any more
+    /// is used by nobody as one.
+    fn leaves(
+        &self,
+        tx: &WriteTx<'_>,
+        rows: &arca::AthanorTx<'_, '_>,
+        at: &At,
+    ) -> Result<(), Refusal> {
+        let At::Program(program) = at else {
+            return Ok(());
+        };
+        if rows::servers(rows)?.iter().all(|other| other.at != *at) {
+            self.opus.programs().serves_nobody(tx, rows, program)?;
+        }
+        Ok(())
+    }
+
     /// Disconnects a server: what it offered is offered no more.
     pub async fn delete(&self, op: Admitted<ToolserverDelete>) -> Result<String, Refusal> {
         // It only takes away, and is done though the disk is nearly full.
-        let cards = self.opus.sanctum.cards();
+        let opus = self.opus.clone();
         let gone = self.opus.sanctum.store().write(Lane::Control, move |tx| {
             let owner = op.enter(tx)?;
             let rows = tx.athanor(&owner);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
             rows::remove(&rows, &server.name)?;
             let given = Defined::ToolServer(&server.name);
-            cards.removed(tx, &owner, given, &server.name)?;
+            opus.sanctum
+                .cards()
+                .removed(tx, &owner, given, &server.name)?;
+            opus.tool_servers().leaves(tx, &rows, &server.at)?;
             rows::remove_ask(&tx.home::<OpusTables>(), server.ask)?;
             Ok::<_, Refusal>(server)
         });
         let gone = gone.await?;
-        self.opus.links.forgets(gone.ask);
+        self.opus.links.drops(gone.ask);
         Ok(gone.name)
     }
 
@@ -570,6 +684,10 @@ impl ToolServers<'_> {
         Ok(ToolserverListAnswer::Tools {
             tools: tools.collect(),
             next,
+            count: server.tools,
+            of: server.offers.map(|digest| digest.to_string()),
+            state: server.state,
+            reason: server.reason,
         })
     }
 
@@ -592,7 +710,8 @@ impl ToolServers<'_> {
         // more, unless it was only just.
         if !matches!(found.server.state, ServerState::Connected) && !found.just_asked {
             let (ask, revision) = (found.server.ask, found.server.revision);
-            self.asks(ask, op.person(), revision).await;
+            // What came of it stands in its rows, and is read there next.
+            drop(self.asks(ask, op.person(), revision).await);
             found = self.finds(&op).await?;
         }
         let server = found.server;
@@ -655,17 +774,7 @@ impl ToolServers<'_> {
         let at = match at {
             At::Program(program) => At::Program(program.clone()),
             At::Url(address) => {
-                let egress = &self.opus.egress;
-                let listed = |host: &str| {
-                    let private = |it: &String| it.eq_ignore_ascii_case(host);
-                    egress.private_hosts.iter().any(private)
-                };
-                let url = tools::address(&address.url, listed)?;
-                // A name is looked up before each request. What is an
-                // address already is refused here.
-                if let Some(literal) = url.literal() {
-                    reach::picked(egress, &url, &[literal])?;
-                }
+                is_reached(&self.opus.egress, &address.url)?;
                 let attached = address.attached.as_ref().map(|attached| {
                     let header = attached.header.to_ascii_lowercase();
                     placed(attached)?;
@@ -767,7 +876,7 @@ impl ToolServers<'_> {
             let goes = match server.state {
                 ServerState::Connected => goes(&opus, &op, (&server, tool)),
                 ServerState::Unasked => Goes::Refused(NOT_ASKED),
-                ServerState::Failing => Goes::Refused(not_now(server.reason.clone())),
+                ServerState::Failing => Goes::Refused(not_now(server.reason)),
             };
             Ok::<_, Refusal>(Found {
                 server,
@@ -901,20 +1010,21 @@ struct Found {
     just_asked: bool,
 }
 
-/// Why a server is not used now, in the home's own words.
-fn not_now(reason: Option<String>) -> Refusal {
-    const FAILING: Refusal = Refusal::new(
-        Class::Unavailable,
-        Reason::new("tool_server_failing"),
-        "The server does not answer as it should.",
-    );
-    match reason {
-        Some(reason) => Refusal {
-            message: reason.into(),
-            ..FAILING
-        },
-        None => FAILING,
-    }
+/// Why a server is not used now, for whoever would use it.
+fn not_now(reason: Option<FailingFor>) -> Refusal {
+    let message = match reason {
+        Some(FailingFor::Unreachable) => "Nothing answers at the server's address.",
+        Some(FailingFor::Troubled) => "The server says that it cannot answer now.",
+        Some(FailingFor::Credential) => "The server does not take the credential it is sent.",
+        Some(FailingFor::Address) => "The server is at an address CYFR does not send to.",
+        Some(FailingFor::Moved) => "The server sends whoever asks it to another address.",
+        Some(FailingFor::Unreadable) => "The server answers something CYFR does not read.",
+        Some(FailingFor::TooMany) => "The server offers more tools than CYFR keeps of one.",
+        Some(FailingFor::Program) => "The program that the server is does not run.",
+        None => "The server does not answer as it should.",
+    };
+    let reason = Reason::new("tool_server_failing");
+    Refusal::new(Class::Unavailable, reason, message)
 }
 
 impl From<Server> for toolserver::Server {

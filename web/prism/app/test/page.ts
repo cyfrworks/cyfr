@@ -12,13 +12,13 @@ export class Page {
   readonly attributes = new Map<string, string>();
   readonly style: Record<string, string> = {};
   readonly #listeners = new Map<string, Listener[]>();
+  #value = "";
   children: (Page | string)[] = [];
   /** Taken out of what it was in. What was never put anywhere is taken to be on the screen. */
   #isOut = false;
   /** That it opened or closed is about to be said. */
   #isTold = false;
   parentElement: Page | undefined;
-  #value = "";
   selectionStart = 0;
   selectionEnd = 0;
   disabled = false;
@@ -45,10 +45,10 @@ export class Page {
   get value(): string {
     return this.#value;
   }
-  /** What a field is given leaves the caret at its end. */
-  set value(value: string) {
-    this.#value = value;
-    this.selectionStart = this.selectionEnd = value.length;
+  /** What a browser makes of a text: a field of several lines ends each with one character, and one of a single line has none. The caret is left at its end. */
+  set value(text: string) {
+    this.#value = this.tagName === "textarea" ? text.replace(/\r\n?/g, "\n") : this.tagName === "input" ? text.replace(/[\r\n]/g, "") : text;
+    this.selectionStart = this.selectionEnd = this.#value.length;
   }
   setRangeText(text: string, from: number, to: number, _: "preserve"): void {
     const [start, end] = [this.selectionStart, this.selectionEnd].map((at) => (at <= from ? at : at < to ? from : at - (to - from) + text.length)) as [number, number];
@@ -59,8 +59,14 @@ export class Page {
   selects(from: number, to = from): void {
     [this.selectionStart, this.selectionEnd] = [from, to];
   }
+  /** Whether nobody can press or type here: it, or what it is in, is inert. */
+  get #isStill(): boolean {
+    for (let one: Page | undefined = this; one; one = one.parentElement) if (one.inert) return true;
+    return false;
+  }
   /** A person puts `text` where the caret is, over what is selected. */
   types(text: string): void {
+    if (this.#isStill) return;
     const how = { inputType: text === "" ? "deleteContentBackward" : "insertText" };
     this.dispatch("beforeinput", how);
     const [from, to] = [this.selectionStart, this.selectionEnd];
@@ -213,6 +219,10 @@ export class Page {
   classed(name: string): Page[] {
     return this.all.filter((element) => element.classList.contains(name));
   }
+  /** What a button says that it does: what it asks, for as long as it does. */
+  get says(): string {
+    return this.getAttribute("aria-label") ?? this.textContent;
+  }
   /** The first button whose words or name are `label`. */
   button(label: string): Page {
     const found = this.tagged("button").find((made) => made.textContent === label || made.getAttribute("aria-label") === label);
@@ -227,10 +237,12 @@ export class Page {
     this.#listeners.set(type, (this.#listeners.get(type) ?? []).filter((held) => held !== run));
   }
   dispatch(type: string, more: object = {}): void {
-    for (const run of this.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
+    // What is filled in is heard of by all it is in.
+    const heard = type === "input" || type === "change";
+    for (let one: Page | undefined = this; one; one = heard ? one.parentElement : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
-    if (this.disabled) return;
+    if (this.disabled || this.#isStill) return;
     this.dispatch("click");
     // A browser opens and closes what is folded once its summary was heard.
     if (this.tagName === "summary" && this.parentElement) this.parentElement.open = !this.parentElement.open;
@@ -243,6 +255,10 @@ export class Page {
     Object.assign(document, { activeElement: this });
   }
   scrollIntoView(): void {}
+  showPopover(): void {}
+  scrollBy(_: number, by: number): void {
+    this.scrollTop += by;
+  }
   setPointerCapture(): void {}
   get offsetWidth(): number {
     return this.rect.width;
@@ -251,7 +267,8 @@ export class Page {
     return this.rect.height;
   }
   getBoundingClientRect(): object {
-    return this.rect;
+    const { x, y, width, height } = this.rect;
+    return { ...this.rect, left: x, top: y, right: x + width, bottom: y + height };
   }
 }
 
@@ -259,6 +276,8 @@ export class Page {
 export function page(): Page {
   const [body, defaultView] = [new Page("body"), new Page("window")];
   Object.assign(globalThis, {
+    innerWidth: 1280,
+    innerHeight: 800,
     addEventListener: defaultView.addEventListener.bind(defaultView),
     removeEventListener: defaultView.removeEventListener.bind(defaultView),
     document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) },

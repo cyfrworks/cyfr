@@ -733,6 +733,7 @@ arca::statements! { OpusTables;
     // it did as it was before is held against it no more.
     SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
         where "name = :name AND revision = :seen";
+    SET_FOLDER = update opus_programs set "folder_id = :folder_id" where "name = :name";
     DROP_PROGRAM = delete opus_programs where "name = :name";
     // Its next session is of another version than the last ones were.
     NEXT_VERSION = update opus_programs set "epoch = epoch + 1"
@@ -782,11 +783,11 @@ arca::statements! { OpusTables;
         WHERE a.ended IS NULL AND a.opening <> :opening ORDER BY a.session_id LIMIT 64";
     ATTACHED_NOW = query "SELECT a.session_id FROM opus_attached a WHERE a.ended IS NULL ORDER BY a.session_id";
     ATTACHED_UNDER = query "SELECT a.session_id FROM opus_attached a
-        WHERE a.ended IS NULL AND a.athanor_id = :athanor_id AND a.began_after < :before
+        WHERE a.ended IS NULL AND a.athanor_id = :athanor_id AND a.record < :before
             AND (:standing_id IS NULL OR a.standing_id = :standing_id)
         ORDER BY a.session_id";
     ADD_ATTACHED = insert opus_attached (session_id, athanor_id, person_id, standing_id, server_id, generation, epoch,
-        opening, folder_id, process_key, mode, lifetime, ended, written, close_owed, began_after, record);
+        opening, folder_id, process_key, mode, lifetime, ended, written, close_owed, record);
     ASK_ATTACHED = update opus_attached set "lifetime = :lifetime" where "session_id = :session_id AND ended IS NULL";
     TAKE_ATTACHED = update opus_attached set "generation = :generation" where "session_id = :session_id AND ended IS NULL";
     // The first end stands. One that was asked for is to be closed, whatever came of asking.

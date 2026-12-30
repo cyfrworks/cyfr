@@ -10,6 +10,7 @@ use prima::{
 use serde::{Deserialize, Serialize};
 
 use crate::Widening;
+use crate::brain::to_model;
 use crate::cards::CardEdit;
 use crate::parse::{Parsed, THREAD, parse};
 use crate::words::{Picture, Pointed};
@@ -197,6 +198,25 @@ impl Transcript {
         })
     }
 
+    /// The tool that what stands at `at` came of, by the name a brain knows
+    /// it by: that of the nearest call before it with its id. An id is one
+    /// call's alone only within one answer, and a later answer may use it again.
+    pub fn tool_at(&self, at: usize) -> String {
+        let (before, after) = self.0.split_at(at.min(self.0.len()));
+        let Some(Message::Tool { call: id, .. }) = after.first() else {
+            return String::new();
+        };
+        let mut calls = before.iter().rev().flat_map(|message| match message {
+            Message::Aqua { calls, .. } => calls.as_slice(),
+            Message::Person { .. }
+            | Message::Note { .. }
+            | Message::Context { .. }
+            | Message::Tool { .. } => &[],
+        });
+        let made = calls.find(|call| call.id == *id);
+        made.map_or_else(String::new, |call| to_model(&call.operation))
+    }
+
     /// The calls of the last answer that asked for any, each with whether
     /// what it came to is here.
     fn last_calls(&self) -> impl Iterator<Item = (&ToolCall, bool)> {
@@ -315,6 +335,9 @@ pub struct TurnState {
     /// The transcript prefix from before the messages this turn answers.
     #[serde(default)]
     pub history: usize,
+    /// Whether a model request of this turn left out earlier person messages.
+    #[serde(default)]
+    pub omitted_history: bool,
     pub transcript: Transcript,
     /// What the brain has said so far of the answer it is giving.
     pub saying: Delta,

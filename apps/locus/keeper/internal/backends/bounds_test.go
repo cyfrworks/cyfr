@@ -270,7 +270,7 @@ func TestAStatusIsMadeOnceThereIsRoomForIt(t *testing.T) {
 		t.Fatal(got.Raw)
 	}
 	r.setRoom(lb.MaxStatusAnswerBytes)
-	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":13}` {
+	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":14}` {
 		t.Fatalf("a status given room once its owner was released answered %s", got.Raw)
 	}
 }
@@ -601,6 +601,40 @@ func TestWhatAnOwnerRecordsIsBounded(t *testing.T) {
 		crash(fmt.Sprint("another_", i))
 		if len(own.crashes) > maxCrashKeys {
 			t.Fatalf("%d keys have crashes", len(own.crashes))
+		}
+	}
+}
+
+// What a process wrote of its errors is told with how it ended, whatever of its
+// program began since, and of a kept program only how much it was.
+func TestAnEndSaysWhatItsOwnProcessWroteOfItsErrors(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	o := r.c.Owner("ath_a", "mcp_a", 1)
+	two := append(program("scratch", nil), map[string]any{"name": "keeps", "command": "true", "env_names": []string{}, "home": "kept"})
+	if got := r.c.Sync(t, o, 60_000, 600_000, two, map[string]map[string]string{"fetch": {"API_TOKEN": canary}, "keeps": {}}); got.Status != 200 {
+		t.Fatal(got.Raw)
+	}
+	long := strings.Repeat("é", lb.StderrEndBytes)
+	for i, c := range []struct{ named, wrote, want string }{
+		{"fetch", "no " + canary, `"stderr_tail":"no [REDACTED]"`},
+		{"fetch", long, `"stderr_tail":"` + long[lb.StderrEndBytes:] + `"`},
+		{"keeps", "mine", `"stderr_bytes":4`},
+		{"fetch", "", `"running":false`},
+	} {
+		more := map[string]any{"program": c.named, "key": fmt.Sprint("k", i)}
+		if c.named == "keeps" {
+			more["home_id"] = "one"
+		}
+		id := r.open(t, o, 2*i+1, more)
+		if c.wrote != "" {
+			r.spawnOf(t, id).push(t, keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamStderr, Data: []byte(c.wrote)})
+		}
+		r.exits(t, id)
+		next := r.open(t, o, 2*i+2, more)
+		r.spawnOf(t, next).push(t, keeperclient.Event{Kind: keeperclient.EventData, Stream: frame.StreamStderr, Data: []byte("another")})
+		got := r.c.Session(t, o, "recv", map[string]any{"session": id, "after": 0, "max_wait_ms": 0})
+		if got.Status != 200 || !strings.Contains(got.Raw, c.want) || strings.Contains(got.Raw, "another") || c.wrote == "" && strings.Contains(got.Raw, "stderr") {
+			t.Errorf("%s that wrote %.20q ended as %.300s", c.named, c.wrote, got.Raw)
 		}
 	}
 }
