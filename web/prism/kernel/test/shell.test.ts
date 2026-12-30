@@ -603,7 +603,7 @@ test("the application is told once that what its person signed for is done, and 
     ["app1", { refusal: { class: "uncertain", reason: "answer_lost", message: "What was asked may or may not have happened.", stage: "once" } }, false, false, ["That may have been done", "What was asked may or may not have happened."]],
     ["app1", { refusal: { class: "conflict", reason: "confirmation_used", message: "Used.", stage: "handler" } }, false, false, ["This was done in another window."]],
     // One that is made again while the first is at work was not refused: it is not handed back to be sent once more.
-    ["app1", { refusal: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" } }, false, false, ["Your CYFR is still doing this", "How it ends is not said here. Look whether it is there before you do it again."]],
+    ["app1", { refusal: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" } }, false, false, ["Your CYFR is still doing this", "How it ends is not said here. In a moment, open the page again and look whether it is there, before you do it again."]],
     ["app1", { refusal: { class: "conflict", reason: "changed", message: "It was changed.", stage: "handler" } }, false, true, ["That was not done", "It was changed."]],
   ];
   for (const [from, outcome, isDone, isHanded, says] of cases) {
@@ -655,6 +655,54 @@ test("while what was signed for is at work the kernel says so, over the page onc
   await anew.ends({ refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: OTHER_CARD } });
   assert.deepEqual([anew.form.open, anew.status.textContent], [false, ""]);
   anew.end();
+});
+
+test("how something signed for ended waits for the form that is open by then: what is typed in it stays, the bar says that it has ended, and it is said once the form is over", async () => {
+  const ENDED = "What you signed for has ended.";
+  for (const outcome of [{ ok: { removed: {} } }, { refusal: { class: "conflict", reason: "changed", message: "It was changed.", stage: "handler" } }]) {
+    const back = await comesBack({ from: "app1" });
+    const app = application(back);
+    const presses = async (label: string) => (back.form.querySelectorAll("button").find((made) => made.textContent === label)?.click(), await settle());
+    back.home.say({ t: "ret", id: back.calls()[0]?.id, ok: {} });
+    await settle();
+    back.clock.advance(300);
+    await presses("Close");
+    app.send({ t: "host", id: 1, act: "secret_form" });
+    await until(() => back.form.open);
+    const secret = back.form.querySelectorAll("input").find((one) => one.getAttribute("type") === "password") as FakeElement;
+    secret.value = "sk-typed";
+    back.home.say({ t: "ret", id: back.calls()[1]?.id, ...outcome });
+    for (let turn = 0; turn < 4; turn++) await settle();
+    assert.deepEqual([back.said()[0], secret.value, back.status.textContent], ["Add a credential", "sk-typed", ENDED]);
+    // The application was down for the secret. It is loaded anew, and hears of a refused call only once the kernel's word of it is closed.
+    await presses("Cancel");
+    await settle();
+    const isDone = "ok" in outcome;
+    assert.deepEqual([back.said(), back.status.textContent], [isDone ? ["Remove this device", "It was removed."] : ["That was not done", "It was changed."], ""]);
+    const anew = application(back);
+    const handed = () => anew.messages.filter(({ refused }) => refused).length;
+    await settle();
+    assert.equal(handed(), 0);
+    await presses("Close");
+    await settle();
+    assert.deepEqual([back.form.open, handed()], [false, isDone ? 0 : 1]);
+    back.end();
+  }
+  // It goes with its session: what the last one ended with is not said in the next.
+  const over = await comesBack({ from: "app1" });
+  const app = application(over);
+  over.home.say({ t: "ret", id: over.calls()[0]?.id, ok: {} });
+  await settle();
+  app.send({ t: "host", id: 1, act: "secret_form" });
+  await until(() => over.form.open);
+  over.home.say({ t: "ret", id: over.calls()[1]?.id, ok: { removed: {} } });
+  await settle();
+  over.home.last.heard.close();
+  over.clock.advance(250);
+  over.home.greet("app1", "act_1", OTHER);
+  await settle();
+  assert.deepEqual([over.form.open, over.status.textContent === ENDED], [false, false]);
+  over.end();
 });
 
 test("whoever comes back from signing for a publication is on the page of that entry: the application that asked for it is told it once, and no other", async () => {

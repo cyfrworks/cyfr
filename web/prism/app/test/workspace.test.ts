@@ -143,6 +143,72 @@ test("what somebody pressed on a page is answered there, though the page is told
   assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
 });
 
+/** What `on` asked the home for, from its `from`-th message on, each once. */
+const asks = (on: Awaited<ReturnType<typeof opened>>, from = 0) => new Set(on.posted.slice(from).flatMap(({ t, op, args }) => (t === "op" && !["athanor.get", "shared_thread.everyone"].includes(op) ? [`${op} ${Object.keys(args).join()}`] : [])));
+const LOST = "This page may still show what was there before. Open it again to see what is there now.";
+
+test("once the home is back that was out of reach, or began again, every page reads anew all it had read, and where something was typed or pressed it keeps that and reads its lists", async () => {
+  const pages = ["entries", "automation", "files", "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home"];
+  /** Those that show more of the home than they list, and say so where they are not read anew whole. */
+  const shows = ["settings.appearance", "settings.registries", "settings.usage", "settings.home"];
+  for (const page of pages) {
+    for (const activation of ["act_1", "act_2"]) {
+      const on = await opened(1200, {}, undefined, undefined, { page });
+      const [heading, first, from] = [on.heading(), asks(on), on.posted.length];
+      on.home("lost");
+      await on.turns();
+      on.home("live", { activation });
+      await on.turns();
+      const again = asks(on, from);
+      // The threads are the strip's to read. What a page keeps for as long as it is open, as the look, is read by whoever keeps it.
+      const missing = [...first].filter((one) => !again.has(one) && !/^(thread|shared_thread|canvas)\./.test(one));
+      assert.deepEqual([on.heading(), missing], [heading, []], `${page} ${activation}`);
+    }
+    const used = await opened(1200, {}, undefined, undefined, { page });
+    const shown = used.body.classed("page")[0]?.children[0] as Page;
+    shown.dispatch("change");
+    const from = used.posted.length;
+    used.home("lost");
+    await used.turns();
+    used.home("live");
+    await used.turns();
+    assert.equal(used.body.classed("page")[0]?.children[0], shown, `${page} stays`);
+    assert.equal(used.body.textContent.includes(LOST), shows.includes(page), page);
+    if (!shows.includes(page)) assert.ok(asks(used, from).size > 0, page);
+  }
+});
+
+test("a token that was made and whose answer was lost with the connection is on the page its person is sent to", async () => {
+  let channels: Json[] = [];
+  const on = await opened(1200, { "channel.list": () => ({ channels: { channels, more: false } }) }, undefined, undefined, { page: "settings.chats" });
+  assert.equal(on.body.textContent.includes("my script"), false);
+  channels = [{ channel: `chn_${THREAD.slice(4)}`, label: "my script", platform: "external", state: "active", last: 1 }];
+  on.home("lost");
+  await on.turns();
+  on.home("live");
+  await on.turns();
+  assert.ok(on.body.textContent.includes("my script"));
+});
+
+test("a page that is read anew keeps its person where they had scrolled to, and where the keyboard is it is not made anew", async () => {
+  const on = await opened(1200, {}, undefined, undefined, { page: "settings.credentials" });
+  const main = on.body.classed("page")[0] as Page;
+  const back = async () => {
+    on.home("lost");
+    await on.turns();
+    on.home("live");
+    await on.turns();
+  };
+  const first = main.children[0];
+  main.scrollTop = 340;
+  await back();
+  assert.deepEqual([main.children[0] === first, main.scrollTop], [false, 340]);
+  const second = main.children[0];
+  main.button("Add a credential").focus();
+  await back();
+  assert.equal(main.children[0], second);
+});
+
 test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
   let entries: Json[] = [];
   const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
@@ -169,7 +235,7 @@ test("the page a person is on is read anew once what they signed for was answere
   await signs();
   assert.deepEqual([draft.isConnected, draft.value, listed()], [true, "my-draft", before + 1]);
   // A page that is no list and holds what was typed says that it is as before.
-  const BEFORE = "This page may still show what was there before you signed. Open it again to see what is there now.";
+  const BEFORE = "This page may still show what was there before. Open it again to see what is there now.";
   assert.equal(on.body.textContent.includes(BEFORE), false);
   await on.press("Settings");
   const kept = await types("Registries", 0);

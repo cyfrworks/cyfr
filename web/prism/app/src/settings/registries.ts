@@ -22,6 +22,7 @@ const READ_AS = "authorization: Bearer {}";
 const LET_GO = "No registry of its own, and no key";
 
 export function registries(ground: Ground, page: Page, viewer: Viewer): void {
+  page.shows = true;
   const { kernel } = ground;
   /** Whether its person administers this CYFR, as the home says by now, and not where it does not say. */
   const runsIt = (asked: Promise<Me>) => asked.then((me) => me.administrator, () => false);

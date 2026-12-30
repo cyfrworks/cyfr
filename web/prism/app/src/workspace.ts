@@ -99,11 +99,8 @@ export function workspace(transport: Transport): void {
       if (restarted && people.me) threads.follow();
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       if (page) first = entry === undefined ? placeOf(page) : { page: "entries", entry: unversioned(entry) };
-      // What its person signed for was answered: the page they are on is read anew, and where they typed or pressed something, only what can be without losing it, or the answer to it. A thread hears of what is new by itself.
-      if (signed && people.me && at && at.page !== "thread") {
-        if (!isUsed) go(at);
-        else if (!shown?.anew?.()) trouble.textContent = "This page may still show what was there before you signed. Open it again to see what is there now.";
-      }
+      // What its person signed for is done, or the home is back that was out of reach or began again: what the page shows may be of before.
+      if (signed || (live && (!wasLive || restarted))) rereads();
       // A call that is handed back is said at the top of the page of the form it was sent from. Its person is taken there, unless they are there or typed something where they are: nothing of that is lost.
       const from = refused && FORMS[refused.op];
       if (!refused || !from) return;
@@ -186,6 +183,24 @@ export function workspace(transport: Transport): void {
     threads.show(place);
     main.scrollTop = 0;
     if (focus) main.focus({ preventScroll: true });
+  }
+
+  /**
+   * Reads the page anew that is open. Where its person typed or pressed something, or is in it by the keyboard, that
+   * stays, and only what the page lists is read anew. A thread and a run hear of what is new by themselves.
+   */
+  function rereads(): void {
+    if (!people.me || !at || !shown || at.page === "thread" || (at.page === "automation" && at.run !== undefined)) return;
+    const [focused, top, tall] = [document.activeElement, main.scrollTop, shown.element.offsetHeight];
+    if (isUsed || (focused !== main && main.contains(focused))) {
+      if (!shown.anew?.()) trouble.textContent = "This page may still show what was there before. Open it again to see what is there now.";
+      return;
+    }
+    go(at);
+    // Whoever had scrolled down stays there, while what was there comes again.
+    if (top === 0) return;
+    shown.element.style.minHeight = `${tall}px`;
+    main.scrollTop = top;
   }
 
   /** Whether the page of the forms at `place` is the one that is shown. */
