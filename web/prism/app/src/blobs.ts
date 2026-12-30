@@ -32,10 +32,10 @@ export function joined(pieces: Uint8Array[]): Uint8Array<ArrayBuffer> {
   return whole;
 }
 
-/** The text `bytes` spell in UTF-8, or nothing where they spell none. */
+/** The text `bytes` spell in UTF-8, a mark of the encoding before it included, or nothing where they spell none. */
 export function textOf(bytes: Uint8Array): string | undefined {
   try {
-    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+    return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch {
     return undefined;
   }

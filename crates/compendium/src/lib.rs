@@ -45,8 +45,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
 use prima::task::BoxFuture;
-use prima::{AthanorId, EntryRef, Refusal, RunId, ScopeId};
+use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, ScopeId};
 use sanctum::Sanctum;
+use tokio::sync::{Semaphore, oneshot};
 
 pub use activation::Follows;
 pub use asking::Acted;
@@ -85,6 +86,15 @@ pub(crate) fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// How many archives are opened at once. Each is held whole meanwhile.
+const OPENED_AT_ONCE: usize = 2;
+
+const NOT_OPENED: Refusal = Refusal::new(
+    Class::Internal,
+    Reason::new("archive_unopened"),
+    "Something went wrong.",
+);
+
 /// What every part of Compendium works with.
 pub(crate) struct Core {
     sanctum: Arc<Sanctum>,
@@ -95,6 +105,8 @@ pub(crate) struct Core {
     names: Arc<dyn registry::Names>,
     /// The builds this opening is at work on.
     building: Mutex<BTreeSet<RunId>>,
+    /// The places of those whose archives are open.
+    opening: Arc<Semaphore>,
     /// The entries a test lists, in place of the athanor's own rows.
     #[cfg(feature = "testkit")]
     listed: Option<testkit::Shelf>,
@@ -122,6 +134,28 @@ impl Core {
             return Ok(bytes);
         }
         self.blobs.read(blob).await
+    }
+
+    /// Has `looks` have the archive that `blob` is, where that keeps no thread
+    /// from anyone who waits. Whoever asked may be gone before it is done: its
+    /// place is given back with it and not before.
+    async fn opens<T: Send + 'static>(
+        &self,
+        blob: &BlobRef,
+        looks: impl FnOnce(&[u8]) -> Result<T, Refusal> + Send + 'static,
+    ) -> Result<T, Refusal> {
+        let held = self.opening.clone().acquire_owned().await;
+        let held = held.map_err(|_| NOT_OPENED)?;
+        let archive = self.bytes(blob).await?;
+        let (answers, answered) = oneshot::channel();
+        let work = move || {
+            let looked = looks(&archive);
+            drop((archive, held));
+            drop(answers.send(looked));
+        };
+        let tasks = self.sanctum.tasks();
+        tasks.computes("compendium.opens", Box::new(work));
+        answered.await.map_err(|_| NOT_OPENED)?
     }
 
     /// Charges `payer` for `bytes`, or refuses what there is no room for,
@@ -180,6 +214,7 @@ impl Compendium {
             shipped,
             names: Arc::new(registry::SystemNames),
             building: Mutex::default(),
+            opening: Arc::new(Semaphore::new(OPENED_AT_ONCE)),
             #[cfg(feature = "testkit")]
             listed: None,
         })

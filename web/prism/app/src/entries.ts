@@ -8,6 +8,7 @@ import { Pictures, fromBase64, joined, textOf } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
 import { preview } from "./files.ts";
 import type { EntryInspectAnswer } from "./gen/entry.ts";
+import { Refused } from "./kernel.ts";
 import { type Ground, Page, bytes, facts, part, pill, row, several, when } from "./parts.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
@@ -15,6 +16,13 @@ const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
 const SWITCHED_OFF = "It is not used until you choose a version again. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
+/** Said where a version is another than the one whose files were being read. */
+const REMADE = "This version was removed and made again meanwhile. This is what it holds now.";
+/** What a version that is another by now is refused with. */
+const replaced = (error: unknown): "changed" => {
+  if (error instanceof Refused && error.refusal.reason === "version_replaced") return "changed";
+  throw error;
+};
 const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).join(":")}:${version}`;
 
 export function entries(ground: Ground): View {
@@ -135,52 +143,80 @@ export function entry(ground: Ground, named: string): View {
     return parts;
   }
 
+  /** The picture that is open, if one is. */
   const pictures = new Pictures();
   /** The files of one version of a scroll. */
   const reader = el("div", {});
   let over = false;
   let reading = 0;
-  function held(version: string): HTMLElement {
+  /** The files of `version`, and the one at `again` open, where it was being read as the version became another. */
+  function held(version: string, again?: string): HTMLElement {
+    pictures.end();
+    /** Which files these are: a version that was removed and made again has others. */
+    let digest: string | undefined;
     const shown = el("div", { class: "file file-preview", hidden: "" });
-    const show = async (path: string) => {
+    const close = () => {
+      pictures.end();
+      shown.replaceChildren();
+      shown.hidden = true;
+    };
+    const show = async (path: string, note = "") => {
       const mine = ++reading;
-      const file = await whole(version, path);
+      const file = await whole(version, path, digest);
       if (!file || over || mine !== reading) return;
-      shown.replaceChildren(el("h3", {}, path), el("div", {}, ...preview(file.bytes, path, pictures, ground.asks)), el("div", { class: "acts" }, button("Close", () => void (shown.hidden = true))));
+      if (file === "changed") return reader.replaceChildren(held(version, path));
+      pictures.end();
+      shown.replaceChildren(el("h3", {}, path), el("div", {}, ...preview(file.bytes, path, pictures, ground.asks)), el("div", { class: "acts" }, button("Close", close)));
       shown.hidden = false;
       shown.scrollIntoView({ block: "nearest" });
+      if (note !== "") page.feedback(note);
     };
     const list = page.list(
       async (after) => {
-        const answer = await kernel.call("entry.inspect", { entry: version, ...(after ? { after } : {}) });
+        const answer = await kernel.call("entry.inspect", { entry: version, ...(after ? { after } : {}), ...(digest ? { digest } : {}) }).catch(replaced);
+        if (answer === "changed") {
+          // What is listed already is of files that are there no more.
+          queueMicrotask(() => {
+            reader.replaceChildren(held(version));
+            page.feedback(REMADE);
+          });
+          return { items: [] };
+        }
         const files = "entry" in answer ? answer.entry.described?.files : undefined;
+        digest = files?.digest;
         return { items: files?.files ?? [], next: files?.more ? files.files.at(-1)?.path : undefined };
       },
       (file) => row(file.path, bytes(file.bytes), button("Read", () => show(file.path))),
       "This version holds no files.",
     );
+    if (again !== undefined) void show(again, REMADE);
     return part(`Files of ${version.slice(version.lastIndexOf(":") + 1)}`, list.element, shown);
   }
 
-  /** A file of the source of `entry`, or of its version where that is named, whole and as it was at one revision. */
-  async function whole(entry: string, path: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; revision: number } | undefined> {
+  /**
+   * A file of the source of `entry`, or of its version where that is named, whole and as it was at once: every piece is of
+   * what the first was of. It is "changed" where that is there no more. `digest` is of the version's files, as they were listed.
+   */
+  async function whole(entry: string, path: string, digest?: string): Promise<{ bytes: Uint8Array<ArrayBuffer>; revision: number } | "changed" | undefined> {
     const parts: Uint8Array<ArrayBuffer>[] = [];
-    let first: number | undefined;
+    let revision: number | undefined;
     for (let from: number | undefined = 0; from !== undefined; ) {
       const start: number = from;
-      const answer = await page.does(() => kernel.call("entry.inspect", { entry, file: path, ...(start > 0 ? { from: start } : {}) }), "That file could not be read.");
-      // A version's file never changes, and has no revision.
-      const piece = answer && ("file" in answer ? answer.file : "held" in answer ? { revision: 0, ...answer.held } : undefined);
-      if (!piece) return undefined;
-      const { content, next, revision } = piece;
-      if (revision !== (first ??= revision)) {
-        page.say("It changed while it was read. Open it again.");
-        return undefined;
-      }
-      parts.push("text" in content ? new TextEncoder().encode(content.text) : fromBase64(content.base64));
-      from = next;
+      const of: string | undefined = digest;
+      const answer = await page.does(() => kernel.call("entry.inspect", { entry, file: path, ...(start > 0 ? { from: start } : {}), ...(of ? { digest: of } : {}) }).catch(replaced), "That file could not be read.");
+      if (!answer || answer === "changed") return answer;
+      let piece;
+      if ("file" in answer) {
+        piece = answer.file;
+        if (piece.revision !== (revision ??= piece.revision)) return "changed";
+      } else if ("held" in answer) {
+        piece = answer.held;
+        digest = piece.digest;
+      } else return undefined;
+      parts.push("text" in piece.content ? new TextEncoder().encode(piece.content.text) : fromBase64(piece.content.base64));
+      from = piece.next;
     }
-    return { bytes: joined(parts), revision: first ?? 0 };
+    return { bytes: joined(parts), revision: revision ?? 0 };
   }
 
   const logged = el("pre", { class: "log", hidden: "" });
@@ -202,12 +238,14 @@ export function entry(ground: Ground, named: string): View {
     const next = button("More", async () => {
       const after = files.at(-1)?.path;
       const answer = await page.does(() => kernel.call("entry.inspect", { entry, ...(after ? { after } : {}) }));
+      if (answer && "entry" in answer && answer.entry.source?.revision !== revision) return read();
       if (answer && "entry" in answer && answer.entry.source) open.parentElement?.replaceWith(sources(entry, { ...answer.entry.source, files: [...files, ...answer.entry.source.files] }));
     });
     next.hidden = !more;
     async function edit(path: string): Promise<void> {
       const file = await whole(entry, path);
       if (!file) return;
+      if (file === "changed") return page.say("It changed while it was read. Open it again.");
       const text = textOf(file.bytes);
       if (text === undefined) return page.say("That file is not text.");
       const area = el("textarea", { rows: "16", class: "source", "aria-label": path, spellcheck: "false" });

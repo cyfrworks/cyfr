@@ -31,6 +31,7 @@ fn whole(named: &str) -> EntryInspectArgs {
     EntryInspectArgs {
         entry: entry(named),
         after: None,
+        digest: None,
         file: None,
         from: None,
         functions: None,

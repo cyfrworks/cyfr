@@ -73,6 +73,10 @@ operations:
         # The last file of the page before, of the source and of what is
         # described.
         after: { $ref: "#/$defs/Path" }
+        # With a scroll's version: the files that a page or a piece before was
+        # of, by their digest. Every piece but a file's first names them. Where
+        # the version is another by now, nothing is read.
+        digest: { $ref: "#/$defs/Digest" }
         functions: { type: boolean }
     answers:
       entry:
@@ -105,13 +109,15 @@ operations:
           revision: { $ref: "#/$defs/Revision" }
           content: { $ref: "#/$defs/Content" }
           next: { $ref: "#/$defs/Next" }
-      # A file of a scroll's version, which never changes.
+      # A file of a scroll's version.
       held:
         type: object
         additionalProperties: false
-        required: [version, path, content]
+        required: [version, digest, path, content]
         properties:
           version: { $ref: "#/$defs/Version" }
+          # Of all of the version's files.
+          digest: { $ref: "#/$defs/Digest" }
           path: { $ref: "#/$defs/Path" }
           content: { $ref: "#/$defs/Content" }
           next: { $ref: "#/$defs/Next" }
@@ -138,6 +144,7 @@ operations:
         file: File
         log: Build
         from: From
+        digest: Digest
         after: After
         functions: Functions
 
@@ -475,8 +482,10 @@ $defs:
   Files:
     type: object
     additionalProperties: false
-    required: [files, more]
+    required: [digest, files, more]
     properties:
+      # Of all of them.
+      digest: { $ref: "#/$defs/Digest" }
       files:
         type: array
         maxItems: 64

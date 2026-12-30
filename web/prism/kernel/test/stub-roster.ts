@@ -49,7 +49,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "entry.search":
       return { entries: { more: false, entries: [{ entry: ENTRY.entry, active: "0.5.0", description: `Looks the weather up. ${HOSTILE}`, origin: "seed" }, { entry: "r:local.http", active: "2.0.4", description: "Fetches a page.", origin: "seed" }] } };
     case "entry.inspect":
-      if (args.file && String(args.entry).split(":").length === 3) return { held: { content: { text: HOSTILE }, path: args.file, version: args.entry.split(":")[2] } };
+      if (args.file && String(args.entry).split(":").length === 3) return { held: { content: { text: HOSTILE }, digest: DIGEST, path: args.file, version: args.entry.split(":")[2] } };
       if (args.file) return { file: { content: { text: HOSTILE }, path: args.file, revision: 3 } };
       if (args.functions) return { functions: { document: { "api#fetch": {} }, version: "2.0.4" } };
       return { entry: { ...ENTRY, entry: args.entry } };

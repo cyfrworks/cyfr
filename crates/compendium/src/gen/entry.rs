@@ -237,6 +237,12 @@ pub mod entry {
             skip_serializing_if = "Option::is_none"
         )]
         pub after: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub digest: Option<String>,
         pub entry: ::prima::EntryRef,
         #[serde(
             default,
@@ -273,6 +279,9 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.after {
                 ::prima::op::check_text("after", value, 1, 1024)?;
+            }
+            if let Some(value) = &self.digest {
+                ::prima::op::check_text("digest", value, 71, 71)?;
             }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             if let Some(value) = &self.file {
@@ -360,6 +369,7 @@ pub mod entry {
         #[serde(rename = "held")]
         Held {
             content: Content,
+            digest: String,
             #[serde(
                 default,
                 deserialize_with = "::prima::op::present",
@@ -409,6 +419,7 @@ pub mod entry {
             }),
             labels: &[
                 ("after", "After"),
+                ("digest", "Digest"),
                 ("entry", "Entry"),
                 ("file", "File"),
                 ("from", "From"),
@@ -417,7 +428,7 @@ pub mod entry {
             ],
             summary: "One reagent, tincture or scroll, its versions, its source and its last build.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Entry",
             sentence: None,
@@ -906,6 +917,7 @@ pub mod entry {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Files {
+        pub digest: String,
         pub files: Vec<File>,
         pub more: bool,
     }
@@ -917,6 +929,7 @@ pub mod entry {
     }
     impl ::prima::op::Bounded for Files {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("digest", &self.digest, 71, 71)?;
             ::prima::op::check_len("files", self.files.len(), 0, 64)?;
             for item in &self.files {
                 ::prima::op::Bounded::check(item)?;

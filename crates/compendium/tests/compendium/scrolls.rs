@@ -9,11 +9,12 @@ use compendium::ops::entry::{Content, Files};
 use compendium::ops::{
     BuildCompile, BuildCompileAnswer, BuildCompileArgs, BuildHandlers, BuildValidate,
     BuildValidateAnswer, BuildValidateArgs, EntryFork, EntryForkAnswer, EntryForkArgs,
-    EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs,
+    EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs, EntryRemove,
+    EntryRemoveArgs,
 };
 use compendium::{ActiveScroll, Shipped};
-use prima::Refusal;
 use prima::digest::Digest;
+use prima::{Class, Refusal};
 use sanctum::testing::athanor_of;
 
 use crate::seed::scroll;
@@ -25,6 +26,9 @@ const PACK: [(&str, &[u8]); 3] = [
     ("bin/go", b"#!/bin/sh\n"),
     ("notes/a.txt", b"a"),
 ];
+
+/// Of no page and no digest that came before.
+const ANY: (Option<&str>, Option<String>) = (None, None);
 
 fn shipped(named: &str, files: &[(&str, &[u8])]) -> Shipped {
     let named = entry(named);
@@ -241,10 +245,11 @@ async fn the_files_of_each_version_of_a_scroll_are_read() {
         .await
         .unwrap();
 
-    let asks = |named: &str, file: Option<&str>, from, after: Option<&str>| {
+    let asks = |named: &str, file: Option<&str>, from, (after, digest): (Option<&str>, _)| {
         let args = EntryInspectArgs {
             entry: entry(named),
             after: after.map(str::to_owned),
+            digest,
             file: file.map(str::to_owned),
             from,
             functions: None,
@@ -256,32 +261,38 @@ async fn the_files_of_each_version_of_a_scroll_are_read() {
             EntryHandlers::inspect(&*home.compendium, call).await
         }
     };
-    let listed = async |named: &str, after: Option<&str>| {
-        let answer = asks(named, None, None, after).await.unwrap();
+    let listed = async |named: &str, after: Option<&str>, digest: Option<String>| {
+        let answer = asks(named, None, None, (after, digest)).await.unwrap();
         let EntryInspectAnswer::Entry { described, .. } = answer else {
             panic!("an entry")
         };
-        let Files { files, more } = described.unwrap().files.unwrap();
+        let Files {
+            digest,
+            files,
+            more,
+        } = described.unwrap().files.unwrap();
         let files = files.into_iter().map(|it| (it.path, it.bytes));
-        (files.collect::<Vec<_>>(), more)
+        (files.collect::<Vec<_>>(), more, digest)
     };
     let sizes = of_one.map(|(path, bytes)| (path.to_owned(), bytes.len() as u64));
     // Without a version, the one that is used is described.
     for named in ["s:local.one", "s:local.one:1.0.0"] {
-        assert_eq!(listed(named, None).await, (sizes.to_vec(), false));
+        let (files, more, _) = listed(named, None, None).await;
+        assert_eq!((files, more), (sizes.to_vec(), false));
     }
-    let (first, more) = listed("s:local.one:1.1.0", None).await;
+    let (first, more, digest) = listed("s:local.one:1.1.0", None, None).await;
     assert_eq!((first.len(), more), (64, true));
     let last = first.last().unwrap().0.clone();
-    let (rest, more) = listed("s:local.one:1.1.0", Some(&last)).await;
+    let (rest, more, _) = listed("s:local.one:1.1.0", Some(&last), Some(digest)).await;
     assert_eq!((rest.len(), more), (7, false));
 
     let mut read = String::new();
-    let mut from = None;
+    let (mut from, mut of) = (None, None);
     loop {
-        let piece = asks("s:local.one:1.0.0", Some("SKILL.md"), from, None).await;
+        let piece = asks("s:local.one:1.0.0", Some("SKILL.md"), from, (None, of)).await;
         let EntryInspectAnswer::Held {
             version,
+            digest,
             content: Content::Text(text),
             next,
             ..
@@ -291,21 +302,21 @@ async fn the_files_of_each_version_of_a_scroll_are_read() {
         };
         assert_eq!(version, "1.0.0");
         read.push_str(&text);
-        from = next;
+        (from, of) = (next, Some(digest));
         if from.is_none() {
             break;
         }
     }
     assert!(read == long);
-    let bytes = asks("s:local.one:1.0.0", Some("art.bin"), None, None).await;
+    let bytes = asks("s:local.one:1.0.0", Some("art.bin"), None, ANY).await;
     assert!(matches!(
         bytes,
         Ok(EntryInspectAnswer::Held { content: Content::Base64(bytes), .. }) if bytes == "/wA="
     ));
-    let source = asks("s:local.one", Some("SKILL.md"), None, None).await;
+    let source = asks("s:local.one", Some("SKILL.md"), None, ANY).await;
     assert!(matches!(
         source,
-        Ok(EntryInspectAnswer::File { content: Content::Text(text), revision: 1, .. }) if text == "source"
+        Ok(EntryInspectAnswer::File { content: Content::Text(text), .. }) if text == "source"
     ));
 
     let root = crate::seed::release("scrolls", "one", "1.0.0", "");
@@ -316,9 +327,45 @@ async fn the_files_of_each_version_of_a_scroll_are_read() {
         ("s:local.one:1.2.0", "entry_not_found"),
         ("r:local.one:1.0.0", "no_files"),
     ] {
-        let refused = asks(named, Some("art.bin"), None, None).await;
+        let refused = asks(named, Some("art.bin"), None, ANY).await;
         assert_eq!(refused.unwrap_err().reason.as_str(), why, "{named}");
     }
+
+    // A version that was removed and made again is read from its start: no page
+    // and no piece is of the one while the page or the piece before was of the
+    // other.
+    let (_, _, before) = listed("s:local.one:1.0.0", None, None).await;
+    let args = EntryRemoveArgs {
+        entry: entry("s:local.one"),
+    };
+    let call = home.admit::<EntryRemove>(args).await;
+    EntryHandlers::remove(&*home.compendium, call)
+        .await
+        .unwrap();
+    let other = "a".repeat(40_000);
+    let files = [("SKILL.md", other.as_bytes()), ("art.bin", &b""[..])];
+    holds(&home, "s:local.one:1.0.0", &files).await;
+    let of = |digest: &str| (None, Some(digest.to_owned()));
+    for (file, from) in [
+        (Some("SKILL.md"), Some(32_768)),
+        (Some("SKILL.md"), None),
+        (None, None),
+    ] {
+        let refused = asks("s:local.one:1.0.0", file, from, of(&before)).await;
+        let refused = refused.unwrap_err();
+        let told = (refused.class, refused.reason.as_str());
+        assert_eq!(told, (Class::Stale, "version_replaced"));
+    }
+    let named = ("s:local.one:1.0.0", Some("SKILL.md"), Some(32_768));
+    let unnamed = asks(named.0, named.1, named.2, ANY).await;
+    assert_eq!(unnamed.unwrap_err().reason.as_str(), "digest_missing");
+    let (_, _, now) = listed("s:local.one:1.0.0", None, None).await;
+    let rest = asks(named.0, named.1, named.2, of(&now)).await;
+    assert!(matches!(
+        rest,
+        Ok(EntryInspectAnswer::Held { content: Content::Text(text), digest, .. })
+            if digest == now && other.ends_with(&text) && text.len() == 40_000 - 32_768
+    ));
 }
 
 /// A scroll with more in it than a source may have is used, and is not made

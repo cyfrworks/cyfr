@@ -27,8 +27,8 @@ use crate::ops::{
     SourceWriteAnswer, build, entry,
 };
 use crate::registry::Published;
-use crate::rows::{self, CORRUPT, NOT_FOUND};
-use crate::scroll::SCROLL_BOUNDS;
+use crate::rows::{self, CORRUPT, Held, NOT_FOUND};
+use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, Sources};
 use crate::version::Origin;
 use crate::{Compendium, Core};
@@ -42,6 +42,16 @@ const NO_FILES: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_files"),
     "Only a scroll's version has files to read. Name the entry without a version for its source.",
+);
+const NO_DIGEST: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("digest_missing"),
+    "Name the files the piece before was of, by the digest it answered.",
+);
+const ANOTHER: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("version_replaced"),
+    "This version was removed and made again. Read it from its start.",
 );
 const NO_PIECE: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -172,13 +182,21 @@ impl From<BuildView> for build::Build {
     }
 }
 
+/// The files of the version `held`, if it is a scroll's and they are those that
+/// whoever goes on reading had.
+fn files_of<'h>(held: &'h Held, digest: Option<&str>) -> Result<&'h [ScrollFile], Refusal> {
+    let files = held.scroll.as_deref().ok_or(NO_FILES)?;
+    let same = digest.is_none_or(|digest| digest == held.artifact.to_string());
+    same.then_some(files).ok_or(ANOTHER)
+}
+
 /// What `entry.inspect` describes, as far as rows say, and the source whose
 /// files are still to be listed.
 fn described(
     core: &Core,
     rows: &impl ScopedRead,
     asked: &prima::EntryRef,
-    after: Option<&str>,
+    (after, digest): (Option<&str>, Option<&str>),
 ) -> Result<(EntryInspectAnswer, Option<sources::Tree>), Refusal> {
     let name = asked.unversioned();
     let source = sources::find(rows, &name)?;
@@ -194,12 +212,19 @@ fn described(
     }
     let activated = rows::activated(rows, &name)?;
     let active = activated.as_ref().map(|it| &it.active);
-    let describe = |held: rows::Held| {
-        let files = held.scroll.as_ref().map(|files| {
-            let files = files.iter().map(|it| (it.path.as_str(), it.size));
-            let (files, more) = page(files, after);
-            entry::Files { files, more }
-        });
+    let describe = |held: Held| {
+        let files = match held.scroll {
+            Some(_) => {
+                let files = files_of(&held, digest)?.iter();
+                let (files, more) = page(files.map(|it| (it.path.as_str(), it.size)), after);
+                Some(entry::Files {
+                    digest: held.artifact.to_string(),
+                    files,
+                    more,
+                })
+            }
+            None => None,
+        };
         Ok::<_, Refusal>(entry::Described {
             digest: held.manifest.digest.to_string(),
             files,
@@ -242,7 +267,8 @@ async fn inspect(
     let (from, after) = (call.args().from, call.args().after.clone());
     let read = core.store().read(move |tx| {
         let rows = tx.athanor(&call.enter(tx)?);
-        let after = call.args().after.as_deref();
+        let digest = call.args().digest.as_deref();
+        let page = (call.args().after.as_deref(), digest);
         let asked = &call.args().entry;
         if let Some(build) = call.args().log {
             let row = builds::build(&rows, build)?;
@@ -252,7 +278,10 @@ async fn inspect(
         if let Some(path) = &call.args().file {
             if let Some(version) = asked.version() {
                 let held = of.held(&rows, asked)?;
-                let files = held.scroll.as_ref().ok_or(NO_FILES)?;
+                let files = files_of(&held, digest)?;
+                if digest.is_none() && from.is_some_and(|from| from > 0) {
+                    return Err(NO_DIGEST);
+                }
                 if !files.iter().any(|it| it.path == *path) {
                     return Err(sources::NO_FILE);
                 }
@@ -268,7 +297,7 @@ async fn inspect(
             let version = held.manifest.entry.version().unwrap_or_default();
             return Ok(Read::Functions(version.to_owned(), functions));
         }
-        let (answer, source) = described(&of, &rows, asked, after)?;
+        let (answer, source) = described(&of, &rows, asked, page)?;
         Ok::<_, Refusal>(Read::Entry(Box::new(answer), source))
     });
     match read.await? {
@@ -301,11 +330,16 @@ async fn inspect(
             })
         }
         Read::Held(version, path, archive) => {
-            let mut files = bundle::read(&core.bytes(&archive).await?, SCROLL_BOUNDS)?;
-            let bytes = files.remove(&path).ok_or(CORRUPT)?;
-            let (content, next) = content(&bytes, from)?;
+            let digest = archive.digest.to_string();
+            let wanted = path.clone();
+            let read = core.opens(&archive, move |archive| {
+                let bytes = bundle::file(archive, SCROLL_BOUNDS, &wanted)?;
+                content(&bytes.ok_or(CORRUPT)?, from)
+            });
+            let (content, next) = read.await?;
             Ok(EntryInspectAnswer::Held {
                 content,
+                digest,
                 next,
                 path,
                 version,
