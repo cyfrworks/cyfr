@@ -44,7 +44,9 @@ func PlaceFile(from, to string) error {
 	if err := os.Link(from, to); err != nil {
 		return err
 	}
-	return os.Remove(from)
+	// It has its name by now, whatever becomes of the other.
+	os.Remove(from)
+	return nil
 }
 
 // SyncDir makes a rename or a removal in dir durable.

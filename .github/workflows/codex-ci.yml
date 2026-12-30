@@ -229,7 +229,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BACKUP_TESTS="TestParseKeepsManagedSlashPathsOnEveryPlatform TestBackupAndRestoreOnEveryPlatform TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths TestSnapshotsArePrivateInAFolderOpenToAll TestARestoreOpensNoSettingToOthers"
+          BACKUP_TESTS="TestParseKeepsManagedSlashPathsOnEveryPlatform TestBackupAndRestoreOnEveryPlatform TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths TestSnapshotsArePrivateInAFolderOpenToAll TestARestoreOpensNoSettingToOthers TestARestoreKeepsWhoMayOpenAFile TestTheSwitchTakesItsCaddyfileBackInAPrivateFolder"
           go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${BACKUP_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/backup-tests.log"
           for t in $BACKUP_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/backup-tests.log" || { echo "::error::the Windows backup test $t did not run and pass"; exit 1; }; done
           if grep -- "--- SKIP: " "$RUNNER_TEMP/backup-tests.log"; then echo "::error::a Windows backup test skipped"; exit 1; fi

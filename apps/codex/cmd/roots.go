@@ -347,7 +347,8 @@ func (e *earlyRoots) takeBack() {
 }
 
 // putRoots puts the snapshot's file of certificates where its .env names it in
-// CYFR's folder, this account's alone.
+// CYFR's folder, this account's alone unless somebody had shut it to others than
+// that.
 func putRoots(snap *snapshotFiles) error {
 	here := snap.rootsHere()
 	if here == "" {
@@ -358,10 +359,7 @@ func putRoots(snap *snapshotFiles) error {
 		err = plainPlace(here)
 	}
 	if err == nil {
-		err = putProjectFile(here, data, 0o600)
-	}
-	if err == nil {
-		err = syncDir(filepath.Dir(here))
+		err = folderFile{name: here, data: data, mode: 0o600, list: snap.list(rootsPart, 0o600), saved: true}.put()
 	}
 	if err != nil {
 		return fmt.Errorf("put the certificates %s names in %s: %w", access.RootsVar, snap.rootsSaid(here), snap.rootsQuiet(err))
