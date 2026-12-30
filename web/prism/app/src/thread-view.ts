@@ -43,10 +43,12 @@ export interface Kept {
   with?: string;
   /** Of a shared one, where this page knows: whether it is two people's or a group's. */
   kind?: "group" | "pair";
+  /** Whether its person put it away. */
+  archived?: boolean;
   /** Something was said in a thread nobody had named: this is it. */
   known(thread: string): void;
-  /** It was renamed, put away or left, or who sits in it is another: the list says it as it is now. */
-  changed(change: { title?: string; gone?: true }): void;
+  /** It was renamed, put away, brought back or left, or who sits in it is another: the list says it as it is now. */
+  changed(change: { title?: string; archived?: boolean; gone?: true }): void;
 }
 
 /** One thing of a thread as it is drawn, and what ends with it. */
@@ -576,8 +578,14 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
   const name = el("input", { "aria-label": "Title", maxlength: "120", value: title, placeholder: "No title" });
   const update = (change: { title?: string; archived?: boolean; aqua_listens?: boolean }) => (shared ? kernel.call("shared_thread.update", { thread, ...change }) : kernel.call("thread.update", { thread, ...change }));
   const rename = button("Rename", () => name.value.trim() !== "" && does(() => update({ title: name.value.trim() }), () => kept.changed({ title: name.value.trim() })));
-  const archived = kept.listed?.archived === true;
-  const putAway = button(archived ? "Bring back" : "Put away", () => does(() => update({ archived: !archived }), () => kept.changed({ gone: true })));
+  let archived = kept.archived === true;
+  const putAway = button("", () => does(() => update({ archived: !archived }), () => {
+    archived = !archived;
+    kept.changed({ archived });
+    stands();
+  }));
+  const stands = () => void (putAway.textContent = archived ? "Bring back" : "Put away");
+  stands();
   const seats = el("div", { class: "rows" });
   let seated: string[] = [];
   /** Says who sits here, by what each is called now. */

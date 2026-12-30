@@ -149,11 +149,12 @@ export function workspace(transport: Transport): void {
         ...(sits?.title !== undefined && { title: sits.title }),
         ...(sits?.with !== undefined && { with: sits.with }),
         ...(sits?.kind !== undefined && { kind: sits.kind }),
+        archived: (of ?? sits)?.archived === true,
         known: () => void threads.read(),
         changed(change) {
           if (!named) return;
           threads.change(named, change);
-          if (change.gone) go({ page: "thread" });
+          if (change.gone || change.archived) go({ page: "thread" });
           else if (change.title !== undefined) made.rename(change.title);
         },
       },

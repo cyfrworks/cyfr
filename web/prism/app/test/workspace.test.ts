@@ -360,6 +360,61 @@ test("a thread someone else shared is found in the list, by its title or by who 
   assert.deepEqual(["@bob", "Attic"].map((label) => labels().includes(label)), [false, true]);
 });
 
+test("a thread that was put away is called by its title, brought back where it is open, and then stands among those in use", async () => {
+  const own = THREAD.replace("8798", "8799");
+  const attic: Json = { thread: SHARED, kind: "group", title: "Attic", seated: 1, others: [], archived: true, aqua_listens: true };
+  const cellar: Json = { id: own, kind: "workspace", title: "Cellar", archived: true, at: 1 };
+  const answers: Record<string, unknown> = {
+    "shared_thread.list": { threads: { threads: [attic], more: false } },
+    "shared_thread.update": { updated: { thread: SHARED } },
+    "thread.list": { threads: { threads: [cellar] } },
+    "thread.update": { updated: { thread: { ...cellar, archived: false } } },
+  };
+  const { body, press, heading, asked } = await opened(1200, answers);
+  const list = body.classed("threads")[0] as Page;
+  const labels = () => list.classed("thread-link").map(({ textContent }) => textContent);
+  const manage = () => body.classed("manage")[0] as Page;
+  for (const [title, op, thread] of [["Attic", "shared_thread.update", SHARED], ["Cellar", "thread.update", own]] as const) {
+    await press("Show those put away", list);
+    await press(title, list);
+    // Whichever of the two is listed, it is there as long as it is open, and nobody is offered a title nobody gave it.
+    if (title === "Attic") await press("Show those in use", list);
+    assert.ok(labels().includes(title));
+    assert.ok(labels().every((label) => !label.startsWith("Shared thread")));
+    await press(title, list);
+    assert.deepEqual([heading(), manage().tagged("input")[0]?.value], [title, title]);
+    assert.throws(() => manage().button("Put away"));
+    attic.archived = cellar.archived = false;
+    await press("Bring back", manage());
+    assert.deepEqual([asked(op), heading()], [[{ thread, archived: false }], title]);
+    assert.ok(list.button("Show those put away"));
+    await press("Today", list);
+    assert.ok(labels().includes(title));
+    // Put away again, it is in the list no more, and today's thread is open.
+    await press(title, list);
+    attic.archived = cellar.archived = true;
+    answers["thread.list"] = { threads: { threads: [] } };
+    await press("Put away", manage());
+    assert.deepEqual([asked(op).at(-1), heading(), labels()], [{ thread, archived: true }, "Today", ["Today"]]);
+    answers["thread.list"] = { threads: { threads: [cellar] } };
+  }
+});
+
+test("a shared thread that is open and not read yet is in the list with no part of its id, and is called by its title once it was read", async () => {
+  page();
+  const sits = { thread: SHARED, kind: "group", title: "Attic", seated: 1, others: [], archived: true, aqua_listens: true };
+  const kernel = new FakeKernel({ "thread.list": { threads: { threads: [] } }, "shared_thread.list": { threads: { threads: [sits], more: false } } });
+  const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => {});
+  const links = () => (threads.element as unknown as Page).classed("thread-link").map(({ textContent }) => textContent);
+  threads.show({ page: "thread", thread: SHARED });
+  assert.deepEqual(links(), ["Today", "Shared thread"]);
+  await threads.read();
+  assert.deepEqual(links(), ["Today", "Attic"]);
+  // It was put away: with another open it is not among those in use.
+  threads.show({ page: "thread" });
+  assert.deepEqual(links(), ["Today"]);
+});
+
 test("a person's own threads are listed though those they share cannot be read", async () => {
   const { body } = await opened(1200, { "shared_thread.list": undefined });
   const list = body.classed("threads")[0] as Page;

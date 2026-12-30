@@ -52,7 +52,7 @@ export function among(some: readonly string[], all: number, name: (person: strin
 }
 
 /** What a shared thread is called that has no title, and whose others are not known. */
-export const untitled = (thread: string): string => `Shared thread (…${thread.slice(-TAIL)})`;
+const untitled = (thread: string): string => `Shared thread (…${thread.slice(-TAIL)})`;
 
 /** `words` as they are read on a screen: a browser shows any space in an option as one, and a letter looks the same however its accent is spelled. */
 export const asRead = (words: string): string => words.trim().replace(/\s+/g, " ").normalize("NFC");
