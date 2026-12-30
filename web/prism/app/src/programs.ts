@@ -43,6 +43,9 @@ const NOT_DONE = {
   unsupported: "It cannot be installed or updated from here. Do it at its terminal, by its maker's own instructions.",
 };
 
+/** What is said of a folder once it was emptied. */
+const GONE = "What was in it is gone.";
+
 /** The programs a person added, and the terminal of each. */
 export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement {
   const { kernel } = ground;
@@ -69,20 +72,40 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
     terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
   }
-  /** The folder a program keeps: how full it is, as far as that is known, and the way to empty it, which is of this one alone. */
-  async function keeps(program: string, emptied = false): Promise<void> {
+  /** The folder that was shown last, which is shown still where its panel is in its place. */
+  let folderOf: { program: string; panel: HTMLElement } | undefined;
+  /** The folder a program keeps, in the place of what is shown. */
+  async function keeps(program: string): Promise<void> {
     const isMine = turn();
-    const answer = await page.does(() => kernel.call("program.folder", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
-    if (!answer || !isMine()) return;
+    const panel = el("div", {});
+    if (!(await fills(panel, program, isMine))) return;
     close();
+    folderOf = { program, panel };
+    terminal.replaceChildren(el("h3", {}, `The folder of ${program}`), panel);
+  }
+  /** Has `panel` say how full the folder of `program` is, as far as that is known, with the way to empty it, which is of this one alone. Resolves to whether it does: what comes once it is not `wanted` any more is dropped. */
+  async function fills(panel: HTMLElement, program: string, wanted: () => boolean, emptied = false): Promise<boolean> {
+    const answer = await page.does(() => kernel.call("program.folder", { program }), undefined, (sentence) => void (wanted() && page.say(sentence)));
+    if (!answer || !wanted()) return false;
     const { megabytes, folder, bytes: holds } = answer.folder;
     // In the megabytes the limit is said in.
     const held = holds === undefined ? "How much is in it is measured while the program runs, and is not known now." : `It holds ${(holds / 2 ** 20).toLocaleString(undefined, { maximumFractionDigits: 1 })} of them.`;
-    terminal.replaceChildren(
-      el("h3", {}, `The folder of ${program}`),
-      el("p", { role: "status" }, `${emptied ? "What was in it is gone. " : ""}It keeps up to ${megabytes.toLocaleString()} megabytes. ${held}`),
-      el("div", { class: "acts" }, page.act("program.empty", { program, seen: folder }, () => (isMine() && void keeps(program, true), list.again())), button("Close", () => (turn(), terminal.replaceChildren()))),
+    const closes = button("Close", () => (turn(), terminal.replaceChildren()));
+    /** What is said of it anywhere is of before: where it is shown it is said anew, whatever else was asked for since and not done. */
+    const after = () => {
+      void list.again();
+      if (folderOf?.program !== program) return;
+      const { panel: now } = folderOf;
+      const isShown = () => now.parentElement === terminal;
+      if (!isShown()) return;
+      now.replaceChildren(el("p", { role: "status" }, GONE), el("div", { class: "acts" }, closes));
+      void fills(now, program, isShown, true);
+    };
+    panel.replaceChildren(
+      el("p", { role: "status" }, `${emptied ? `${GONE} ` : ""}It keeps up to ${megabytes.toLocaleString()} megabytes. ${held}`),
+      el("div", { class: "acts" }, page.act("program.empty", { program, seen: folder }, after), closes),
     );
+    return true;
   }
   /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands apart, as its own. */
   const installs = (program: string, seen: number, again: () => unknown) => {

@@ -899,6 +899,55 @@ test("a folder that is emptied late takes no terminal that is typed at meanwhile
   view.end?.();
 });
 
+test("a folder that is emptied says so where it is shown, also after a terminal that was refused", async () => {
+  const shell = { program: "shell", way: "terminal", command: "bash", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [] };
+  for (const [reason, holds] of [["program_folder_full", {}], ["program_no_room", { bytes: 7 * 2 ** 20 }]] as const) {
+    const { ground: on, kernel } = await ground({
+      "program.list": { programs: { programs: [shell] } },
+      "program.folder": { folder: { program: "shell", folder: FOLDER, megabytes: 64, ...holds } },
+      "program.session": refusal(reason, "It cannot run now."),
+      "program.empty": { emptied: { program: "shell" } },
+    });
+    const view = automation(on);
+    const made = await shown(view);
+    const panel = () => made.classed("terminal")[0]?.tagged("p")[0]?.textContent;
+    made.button("Its folder").click();
+    await settle();
+    made.button("Open a terminal").click();
+    await settle();
+    // Nothing that is still to come of the folder that was: it is gone at once, and its button with it.
+    let looks = (_: unknown) => {};
+    kernel.answers["program.folder"] = () => new Promise((resolve) => void (looks = resolve));
+    await twice(made, "Empty its folder");
+    assert.equal(panel(), "What was in it is gone.");
+    assert.throws(() => made.button("Empty its folder"));
+    looks({ folder: { program: "shell", folder: ANOTHER, megabytes: 64, bytes: 2 ** 20 } });
+    await settle();
+    assert.equal(panel(), "What was in it is gone. It keeps up to 64 megabytes. It holds 1 of them.");
+    await twice(made, "Empty its folder");
+    assert.deepEqual(kernel.asked("program.empty").map(({ seen }) => seen), [FOLDER, ANOTHER]);
+    looks({ folder: { program: "shell", folder: FOLDER, megabytes: 64, bytes: 3 * 2 ** 20 } });
+    await settle();
+    // Asked for once more while it is emptied, it is another panel, and that one says so.
+    let empties = () => {};
+    kernel.answers["program.empty"] = () => new Promise((resolve) => void (empties = () => resolve({ emptied: { program: "shell" } })));
+    await twice(made, "Empty its folder");
+    made.button("Its folder").click();
+    looks({ folder: { program: "shell", folder: FOLDER, megabytes: 64, bytes: 3 * 2 ** 20 } });
+    await settle();
+    assert.equal(panel(), "It keeps up to 64 megabytes. It holds 3 of them.");
+    empties();
+    await settle();
+    assert.equal(panel(), "What was in it is gone.");
+    // Closed while it is looked at, it stays so.
+    made.classed("terminal")[0]?.button("Close").click();
+    looks({ folder: { program: "shell", folder: FOLDER, megabytes: 64 } });
+    await settle();
+    assert.equal(panel(), undefined);
+    view.end?.();
+  }
+});
+
 test("what runs of a program at no terminal is ended from its row, and what a tool said as it crashed is shown", async () => {
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [{ session: "s1", way: "mcp", state: "open", opened_at: 1 }, { session: "s2", way: "terminal", state: "open", opened_at: 1 }], ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { done: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
