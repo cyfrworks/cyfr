@@ -1431,12 +1431,15 @@ async fn a_device_refused_for_want_of_room_is_let_in_by_the_same_call_once_there
     assert_eq!(why(admits().await), no_room);
     let devices = home.sanctum.devices();
     assert!(matches!(devices.settled(&waits).await, Ok(None)));
-    // It was never let through, and nothing of its key is kept.
+    // It was never let through. Nothing is written of it until there is room,
+    // and nothing of its key is kept then.
+    assert_eq!(testing::decided(&home.sanctum).await.len(), since);
+    home.has_room(true);
+    assert_eq!(testing::tallied(&home.sanctum).await, 1);
     let written = testing::decided(&home.sanctum).await.split_off(since);
     let written: Vec<_> = written.into_iter().map(|it| (it.idem, it.ended)).collect();
     assert_eq!(written, [(None, Some(Err(Class::Unavailable)))]);
 
-    home.has_room(true);
     let admitted = json!({ "admitted": { "device": bob.device_kid() } });
     assert_eq!(answer(admits().await), admitted);
     assert!(devices.settled(&waits).await.unwrap().is_some());

@@ -18,7 +18,7 @@ use prima::{AthanorId, Refusal};
 
 use crate::Core;
 use crate::gate::{Footing, Reach, RecordId, STILL_AT_WORK};
-use crate::live::{Held, holder};
+use crate::live::{Holder, holder};
 use crate::rows::DecisionRow;
 use crate::tables::RowsMut;
 
@@ -94,9 +94,9 @@ pub(crate) fn enters(
     {
         let rows = core.rows(tx);
         match holder(core, &rows, taking.row.person, idem, tx.now().0)? {
-            Held::Nobody => {}
-            Held::Over(decision) => over = Some(decision),
-            Held::By(_) => return Err(STILL_AT_WORK),
+            Holder::Nobody => {}
+            Holder::Over(decision) => over = Some(decision),
+            Holder::By(_) => return Err(STILL_AT_WORK),
         }
     }
     let cap = core.cap.clone();

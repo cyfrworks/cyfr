@@ -254,6 +254,9 @@ pub trait Tx<'x>: Opened {
 /// What is told in memory of what was committed.
 pub(crate) type Tell = Box<dyn FnOnce() + Send>;
 
+/// What is done last of all in a transaction, and commits with it.
+type Last = Box<dyn for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError>>;
+
 /// The writer's transaction. Its opening checked that this process holds
 /// the home's lease, so a write that does not is not one.
 ///

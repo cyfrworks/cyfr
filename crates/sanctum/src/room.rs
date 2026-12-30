@@ -82,20 +82,13 @@ pub(crate) fn takes_nothing_on(decl: &OpDecl, reduces: bool) -> bool {
     decl.effect == Effect::Read || reduces || decl.reduces_authority == Reduces::ByCard
 }
 
-fn stores(decl: &OpDecl, reduces: bool, reserve: ReserveState) -> Result<(), Refusal> {
-    match reserve {
-        ReserveState::Depleted if !takes_nothing_on(decl, reduces) => {
-            Err(Refusal::from(StoreError::Depleted).at(Stage::Room))
-        }
-        ReserveState::Ok | ReserveState::Depleted => Ok(()),
+/// Whether the home has room for the call `met`: in its storage, for one that
+/// is not `light`, and in how often its caller asks. One that `reduces`
+/// authority alone is asked for as often as anyone likes.
+pub(crate) fn room(core: &Core, met: &Met, reduces: bool, light: bool) -> Result<(), Refusal> {
+    if !light && core.store.reserve() == ReserveState::Depleted {
+        return Err(Refusal::from(StoreError::Depleted).at(Stage::Room));
     }
-}
-
-/// Whether the home has room for the call `met`, of `decl`: in its storage,
-/// and in how often its caller asks. One that only takes authority away is
-/// asked for as often as anyone likes.
-pub(crate) fn room(core: &Core, decl: &OpDecl, met: &Met, reduces: bool) -> Result<(), Refusal> {
-    stores(decl, reduces, core.store.reserve())?;
     match &met.tried {
         Some(tried) if !reduces => core.may(tried),
         Some(_) | None => Ok(()),

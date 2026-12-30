@@ -138,7 +138,11 @@ impl Declared {
             scope: word_of(decl.scope),
             effect: word_of(decl.effect),
             fresh: decl.fresh.is_some(),
-            let_in: decl.recorded && decl.reduces_authority != Reduces::Yes,
+            // Of those whose arguments or whose card decide, `args` has a
+            // device refused and a card denied, which take away.
+            let_in: decl.recorded
+                && decl.reduces_authority != Reduces::Yes
+                && !["pairing.settle", "system.settle"].contains(&decl.name.as_str()),
         }
     }
 
@@ -1649,9 +1653,10 @@ async fn a_depleted_home_does_what_only_takes_authority_away_and_reads() {
         let came = home.asks(&caller, name, under(name, card, &args)).await;
         assert_eq!(why_not(&came), (!takes).then(|| full.clone()), "{name}");
         // Whatever takes some away is counted once, with the record of it, in
-        // the commit that does, and nothing else is.
+        // the commit that does, and nothing else is: whoever is demoted here
+        // administers nothing.
         let now = home.counts().await;
-        let reduces = takes && decl.effect != Effect::Read;
+        let reduces = takes && decl.effect != Effect::Read && name != "door.demote";
         assert_eq!(now, counted.map(|it| it + u64::from(reduces)), "{name}");
         counted = now;
         *done.entry(takes).or_insert(0) += 1;
@@ -1862,7 +1867,8 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
             let it = it.unwrap_or_else(|| panic!("{name}, {way:?}: {written:?}"));
             let refusal = it.refusal.as_ref().map(|why| why.class);
             let is = (it.admitted, it.ended, refusal);
-            assert_eq!(is, (decl.let_in, true, Some(should.0)), "{name}, {way:?}");
+            let let_in = Declared::operation(decl).let_in;
+            assert_eq!(is, (let_in, true, Some(should.0)), "{name}, {way:?}");
             *cells.entry(way).or_insert(0) += 1;
         }
     }

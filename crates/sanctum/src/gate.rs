@@ -29,9 +29,11 @@ use serde_json::value::RawValue;
 use crate::Core;
 use crate::cards::{Arguments, Confirmed};
 use crate::devices::Connection;
+use crate::live::{Holder, holder};
 use crate::ports::{Dispatch, Handlers, Place, Subscribe};
 use crate::rates::{Counting, Tried};
 use crate::room;
+use crate::rows::DecisionRow;
 use crate::source::{Event, Source, as_json};
 use crate::tables::Rows;
 use crate::taken::{self, Taking};
@@ -494,6 +496,9 @@ pub(crate) struct Met {
     /// Whether it is let in while the home takes on nothing more
     /// (`room::takes_nothing_on`), once that is known.
     pub(crate) light: bool,
+    /// The call that holds its key, as its caller was found: whoever makes
+    /// that again is answered what it was.
+    pub(crate) earlier: Option<Arc<DecisionRow>>,
     pub(crate) confirmation: Option<CardId>,
     /// What the call is counted as. None for one that is not counted: a
     /// subscription, and a read that is not written down.
@@ -535,6 +540,7 @@ impl Met {
             recorded: true,
             reduces: false,
             light: false,
+            earlier: None,
             confirmation: None,
             tried: None,
         }
@@ -701,7 +707,7 @@ impl Footing {
 
     /// Everything an answer drew on: the rows `reach` names in `athanor`'s
     /// person's reach, and what its owner added.
-    fn read(&self, reach: Reach, athanor: AthanorId) -> ScopeSet {
+    pub(crate) fn read(&self, reach: Reach, athanor: AthanorId) -> ScopeSet {
         let drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
         let mut read = drawn.clone();
         match reach {
@@ -1263,13 +1269,20 @@ impl Gate {
             let rows = core.rows(tx);
             let reduces = room::only_takes_away(&core, &rows, O::DECL, &found, &said)?;
             let basis = core.stands(tx, &asked.caller, found, reduces)?;
-            room::room(&core, O::DECL, &asked, reduces)?;
-            Ok::<_, Refusal>(basis)
+            let earlier = match asked.idem.as_ref().filter(|_| asked.once) {
+                Some(idem) => holder(&core, &rows, found.person, idem.as_str(), tx.now().0)?,
+                None => Holder::Nobody,
+            };
+            let earlier = earlier.by().map(Arc::new);
+            // What was done already takes nothing on by being asked again.
+            let light = room::takes_nothing_on(O::DECL, reduces) || earlier.is_some();
+            room::room(&core, &asked, reduces, light)?;
+            Ok::<_, Refusal>((basis, light, earlier))
         });
-        let basis = found.await?;
+        let (basis, light, earlier) = found.await?;
+        (met.light, met.earlier) = (light, earlier);
         // What only takes authority away is not counted.
         met.reduces = basis.reduces;
-        met.light = room::takes_nothing_on(O::DECL, met.reduces);
         if met.reduces {
             met.tried = None;
         }

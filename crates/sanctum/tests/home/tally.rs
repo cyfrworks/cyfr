@@ -15,7 +15,7 @@ use sanctum::ops::{
     ChannelRevoke, DecisionHandlers, DecisionList, DoorDemote, DoorHandlers, PairingHandlers,
     PairingSettle, SystemCard,
 };
-use sanctum::testing::{Decision, closes, decisions, tallied};
+use sanctum::testing::{Decision, decisions, sweeps_and_closes, tallied};
 
 use super::restore::closed;
 use super::*;
@@ -23,8 +23,6 @@ use super::*;
 /// The most rows a caller has in an hour, and the most of subscriptions.
 const ROWS: usize = 100;
 const MORE: usize = 30;
-/// How many decisions wait to be written at most.
-const WAITING: usize = 1_024;
 
 macro_rules! ask {
     ($home:expr, $caller:expr, $op:ty, $handlers:ident::$first:ident, $args:expr) => {{
@@ -97,16 +95,18 @@ impl Home {
 
     /// What `call` comes to while decisions flood the home: the writer is
     /// always at one, as many more wait as may, and no other is taken. It goes
-    /// on to the next only once something waits that comes before them.
+    /// on to the next only once something waits that comes before them, and
+    /// `call` goes on only once it is at that.
     async fn flooded<T>(&self, call: impl Future<Output = T>) -> T {
         let store = self.sanctum.store();
         let (go, goes) = mpsc::channel::<()>();
-        let goes = Arc::new(Mutex::new(goes));
+        let (goes, begun) = (Arc::new(Mutex::new(goes)), Arc::new(AtomicUsize::new(0)));
         let mut waiting = Vec::new();
         let mut fills = || {
             loop {
-                let goes = goes.clone();
+                let (goes, begun) = (goes.clone(), begun.clone());
                 let mut asked = Box::pin(store.write(Lane::Audit, move |_| {
+                    begun.fetch_add(1, Ordering::SeqCst);
                     let _ = goes.lock().unwrap().recv();
                     Ok::<_, Refusal>(())
                 }));
@@ -119,26 +119,24 @@ impl Home {
             }
         };
         let full = Refusal::from(arca::StoreError::Unavailable);
-        while self.waits_in("audit") < WAITING {
-            assert_eq!(fills(), full);
-            tokio::time::sleep(Duration::from_millis(1)).await;
-        }
         let mut call = pin!(call);
         let floods = async {
-            loop {
-                let step = tokio::time::sleep(Duration::from_millis(1));
-                tokio::select! {
-                    came = &mut call => break came,
-                    () = step => {}
+            for at in 1.. {
+                fills();
+                while begun.load(Ordering::SeqCst) < at {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
                 }
-                if self.waits_in("control") > 0 {
-                    go.send(()).unwrap();
-                    while self.waits_in("control") > 0 || self.waits_in("audit") < WAITING {
-                        fills();
-                        tokio::time::sleep(Duration::from_millis(1)).await;
+                assert_eq!(fills(), full);
+                while self.waits_in("control") == 0 {
+                    let step = tokio::time::sleep(Duration::from_millis(1));
+                    tokio::select! {
+                        came = &mut call => return came,
+                        () = step => {}
                     }
                 }
+                go.send(()).unwrap();
             }
+            unreachable!("it goes on for as long as `call` does")
         };
         let came = tokio::time::timeout(Duration::from_secs(60), floods).await;
         drop(go);
@@ -254,6 +252,28 @@ async fn what_is_refused_past_so_many_rows_is_named_and_counted() {
     assert_eq!(tallied(&home.sanctum).await, 0);
 }
 
+/// A member who wears out their rows with nonsense and then tries what is an
+/// administrator's is named for that.
+#[tokio::test]
+async fn a_member_who_tries_what_is_an_administrators_is_named_for_it() {
+    let home = sessions::home_of_both();
+    let me = home.alice().await;
+    let bob = home.bob_comes(&me).await;
+    let before = home.last().await;
+    for _ in 0..=ROWS {
+        assert!(home.probe(&bob, raw(json!(7))).await.is_err());
+    }
+    for _ in 0..MORE {
+        let refused = why(home.demotes(&bob, &alice().identifier).await);
+        assert_eq!((refused.0, refused.2), (Class::NotFound, Stage::Where));
+    }
+    assert_eq!(tallied(&home.sanctum).await, 2);
+    let rest = home.since(before + ROWS as u64).await;
+    let tried = ("door.demote", false, Some(Class::NotFound), MORE as u64 - 1);
+    assert!(said(&rest).contains(&tried), "{:?}", said(&rest));
+    assert!(rest.iter().all(|it| it.person == person_of(&bob)));
+}
+
 /// A home with no room writes down nothing of whom it refuses: its file is as
 /// it was, and what is left of the disk is there for what takes authority
 /// away. Once it has room, it says how often each was refused what.
@@ -296,7 +316,19 @@ async fn what_waited_while_the_disk_filled_up_is_written_once_there_is_room() {
     // A caller of their own with rows left, whose refusal waits.
     let other = testing::by_device(testing::neighbour(&home.sanctum, 1).await);
     let last = home.last().await;
-    let (release, busy) = home.keeps_the_writer().await;
+    // The writer is at something that a full disk keeps nobody from.
+    let (at_work, begun) = tokio::sync::oneshot::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let store = home.sanctum.store().clone();
+    let busy = tokio::spawn(async move {
+        let held = store.write(Lane::Control, move |_| {
+            let _ = at_work.send(());
+            let _ = released.recv();
+            Ok::<_, Refusal>(())
+        });
+        held.await.unwrap();
+    });
+    begun.await.unwrap();
     let mut refused = Box::pin(home.probe(&other, raw(json!(7))));
     let mut swept = Box::pin(tokio::time::timeout(
         Duration::from_secs(60),
@@ -311,11 +343,24 @@ async fn what_waited_while_the_disk_filled_up_is_written_once_there_is_room() {
     };
     let both_wait = tokio::time::timeout(Duration::from_secs(60), both_wait);
     both_wait.await.expect("both come to wait");
-    home.has_room(false);
+    // The latch turns though the writer is busy, and whoever looks goes on
+    // once it is not.
+    home.clock.leave_free(0);
+    let store = home.sanctum.store().clone();
+    let looks = std::thread::spawn(move || arca::testkit::look_at_disk(&store));
+    let store = home.sanctum.store();
+    let fills_up = async {
+        while store.reserve() == arca::ReserveState::Ok {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+    };
+    let fills_up = tokio::time::timeout(Duration::from_secs(60), fills_up);
+    fills_up.await.expect("the disk is found full");
     release.send(()).unwrap();
     busy.await.unwrap();
     assert!(refused.await.is_err());
     assert!(swept.await.unwrap().is_err());
+    looks.join().unwrap();
     assert_eq!(home.last().await, last);
 
     home.has_room(true);
@@ -433,6 +478,11 @@ async fn nothing_on_the_way_holds_up_what_takes_authority_away() {
         drop(home.lets_device_in(&me, &account).await);
         let given = asked(home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1))).await);
         let turned_down = asked(home.put(&me, raw(a_key("Other", "api_key", BOT, 1))).await);
+        let shown = home.card(&me, given).await;
+        let signed = alice().passkey_signs(shown.signing.as_deref().unwrap());
+        let signs = json!({
+            "card": given, "revision": shown.revision, "verdict": "sign", "signed": signed,
+        });
         while home.probe(&me, raw(json!({}))).await.is_ok() {}
         home.has_room(room);
         let before = home.last().await;
@@ -440,7 +490,7 @@ async fn nothing_on_the_way_holds_up_what_takes_authority_away() {
             home.removes_device(&me, &account).await;
             let cancels = json!({ "card": turned_down, "revision": 0, "verdict": "cancel" });
             answer(home.settle(&me, raw(cancels)).await);
-            home.signs(&me, &alice(), given).await
+            home.settle(&me, raw(signs)).await
         };
         let gives = match room {
             true => home.flooded(takes).await,
@@ -456,6 +506,30 @@ async fn nothing_on_the_way_holds_up_what_takes_authority_away() {
         ];
         assert_eq!(said(&written), taken, "room: {room}");
     }
+}
+
+/// Nothing is taken away without its decision: where that cannot be written
+/// neither is done, whoever asked is told so, and it is done once it can be.
+#[tokio::test]
+async fn nothing_is_taken_where_its_decision_cannot_be_written() {
+    let home = home_in_a_file();
+    let me = home.alice().await;
+    let (chat, token) = home.connects_chat(&me, "WeChat").await;
+    let by_hand = |sql| arca::testkit::by_hand(&home.file.as_ref().unwrap().0.0, sql);
+    by_hand(
+        "CREATE TRIGGER no_decision BEFORE INSERT ON sanctum_decisions BEGIN
+             SELECT RAISE(ABORT, 'none'); END;",
+    );
+    assert!(home.revokes(&me, chat).await.is_err());
+    assert!(home.by_token(&token).await.is_ok());
+    by_hand("DROP TRIGGER no_decision;");
+    let before = home.last().await;
+    answer(home.revokes(&me, chat).await);
+    assert!(home.by_token(&token).await.is_err());
+    assert_eq!(
+        said(&home.since(before).await),
+        [("channel.revoke", true, None, 0)]
+    );
 }
 
 /// A flood of decisions keeps out what is not let in without one.
@@ -481,7 +555,7 @@ async fn a_home_that_closes_with_no_room_says_what_it_counted_in_the_next_openin
         assert!(home.revokes(&me, nobodys()).await.is_err());
     }
     assert_eq!(home.told(&me, Some("channel.revoke")).await.len(), 0);
-    closes(&home.sanctum).await;
+    sweeps_and_closes(&home.sanctum).await;
 
     let home = home_of(Some(closed(home).await));
     let people = home.sanctum.people();

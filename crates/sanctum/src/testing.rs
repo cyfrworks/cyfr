@@ -1307,7 +1307,7 @@ pub async fn sweeps_tallies(sanctum: &Sanctum) -> Result<usize, Refusal> {
 }
 
 /// Does what an open home does every hour once more and as it closes.
-pub async fn closes(sanctum: &Sanctum) {
+pub async fn sweeps_and_closes(sanctum: &Sanctum) {
     let (closes, token) = Token::new();
     closes.cancel();
     crate::purge::sweeps(sanctum.core.clone(), token).await;

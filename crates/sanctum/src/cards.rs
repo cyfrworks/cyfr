@@ -13,7 +13,7 @@ use std::fmt;
 use std::marker::PhantomData;
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Lane, Store, Tx, WriteTx};
+use arca::{Access, AthanorGrant, Lane, ReserveState, Store, Tx, WriteTx};
 use prima::chat::Credential;
 use prima::confirm::{Detail, Preview, Unconfirmable};
 use prima::dest::{Destination, Method};
@@ -802,7 +802,14 @@ impl Cards {
             signed_by(&core, found.person, &home, &request, &signed).await?;
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
-        let settled = self.core.store.write(call.lane(), move |tx| {
+        // While the home's storage is depleted any answer is taken where what
+        // takes authority away is, and only one that does is taken there
+        // (`deck::settle`): any other is told what its surface may not.
+        let lane = match self.core.store.reserve() {
+            ReserveState::Ok => call.lane(),
+            ReserveState::Depleted => Lane::Control,
+        };
+        let settled = self.core.store.write(lane, move |tx| {
             drop(call.enter(tx)?);
             deck::settle(&core, tx, &found, &settlement)
         });

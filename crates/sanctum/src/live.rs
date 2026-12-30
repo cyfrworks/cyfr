@@ -364,13 +364,22 @@ fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Record
 }
 
 /// Who holds a key.
-pub(crate) enum Held {
+pub(crate) enum Holder {
     Nobody,
     /// The call of this decision did, and its time is over: the decision goes
     /// in the write that decides the next call under the key, if it is not gone
     /// yet (`purge::forget`).
     Over(u64),
-    By(DecisionRow),
+    By(Box<DecisionRow>),
+}
+
+impl Holder {
+    pub(crate) fn by(self) -> Option<DecisionRow> {
+        match self {
+            Self::By(earlier) => Some(*earlier),
+            Self::Nobody | Self::Over(_) => None,
+        }
+    }
 }
 
 /// Who holds `person`'s key `idem` at `now`. A call that was admitted
@@ -382,15 +391,15 @@ pub(crate) fn holder(
     person: PersonId,
     idem: &str,
     now: u64,
-) -> Result<Held, Refusal> {
+) -> Result<Holder, Refusal> {
     let Some(earlier) = rows.decision_of(person, idem)? else {
-        return Ok(Held::Nobody);
+        return Ok(Holder::Nobody);
     };
     let is_over = now.saturating_sub(earlier.at) >= IDEMPOTENCY_RETENTION_MS;
     Ok(if !is_over || core.at_work.has(RecordId(earlier.id)) {
-        Held::By(earlier)
+        Holder::By(Box::new(earlier))
     } else {
-        Held::Over(earlier.id)
+        Holder::Over(earlier.id)
     })
 }
 
@@ -407,9 +416,9 @@ fn once(
     row.at = now;
     if once && let Some(idem) = &row.idem {
         match holder(core, &rows, row.person, idem, now)? {
-            Held::Nobody => {}
-            Held::Over(earlier) => rows.drop_decision(earlier)?,
-            Held::By(earlier) => return Ok(again(core, &earlier, &row)),
+            Holder::Nobody => {}
+            Holder::Over(earlier) => rows.drop_decision(earlier)?,
+            Holder::By(earlier) => return Ok(again(core, &earlier, &row)),
         }
     }
     if !recorded {
@@ -509,8 +518,11 @@ impl Judge for Live {
                 admitted: true,
                 ..row(core, met)?
             };
-            let held = core.clone();
+            if let Some(earlier) = &met.earlier {
+                return again(core, earlier, &row);
+            }
             if !met.reduces {
+                let held = core.clone();
                 let flags = (met.once, met.recorded);
                 let decided = core
                     .store
@@ -523,15 +535,6 @@ impl Judge for Live {
                     }
                     decided => decided?,
                 };
-            }
-            if let Some(idem) = row.idem.clone().filter(|_| met.once) {
-                let person = row.person;
-                let looked = core
-                    .store
-                    .read(move |tx| holder(&held, &held.rows(tx), person, &idem, tx.now().0));
-                if let Held::By(earlier) = looked.await? {
-                    return again(core, &earlier, &row);
-                }
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
