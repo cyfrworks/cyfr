@@ -43,7 +43,7 @@ fn files(folder: &Path) -> BTreeMap<String, Vec<u8>> {
 /// What a person's Aqua itself is told, from `seed/`.
 const SOUL: &str = "aqua/aqua.md";
 /// The scroll that ships, from there.
-const SCROLL: &str = "entries/local/s/cyfr/1.0.0/";
+const SCROLL: &str = "entries/local/s/cyfr/1.1.0/";
 /// What of it is for people as well, who have operations no turn does.
 const GUIDE: &str = "skills/builder/references/reagent-guide.md";
 
@@ -260,7 +260,7 @@ fn tools() -> BTreeMap<String, Takes> {
 fn every_tool_it_names_is_one_a_turn_has() {
     let tools = tools();
     let told = words();
-    assert_eq!(told.len(), 11, "{:?}", told.keys());
+    assert_eq!(told.len(), 10, "{:?}", told.keys());
     for (path, text) in &told {
         assert_eq!(unknown(text, &tools), BTreeSet::new(), "{path}");
     }
@@ -517,7 +517,6 @@ fn every_scroll_that_ships_is_called_as_its_folder_is() {
         met,
         [
             "avatars",
-            "browser",
             "builder",
             "canvas",
             "capability-acquisition",

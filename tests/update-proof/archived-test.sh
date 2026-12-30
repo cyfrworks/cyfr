@@ -144,7 +144,8 @@ reads
 check 'a home of the last release opens on the tree it was made of' "$?" 0 ', 0 came after, and it is whole'
 archives "$version" "$scratch/planted/earlier.tar.gz"
 reads
-check 'and one of an earlier release, which had a migration less, has it then' "$?" 0 ', 1 came after, and it is whole'
+came=$(tar -xzOf "$made" schema.json | jq '.migrations | .[-1].domain as $last | map(select(.domain == $last)) | length')
+check 'and one of an earlier release, which had not the last domain yet, has it then' "$?" 0 ", $came came after, and it is whole"
 archives "$version" "$scratch/planted/unmade.tar.gz"
 reads
 check 'a database that lacks a table its migrations made is not opened' "$?" 1 'docker start ended with'

@@ -39,6 +39,10 @@ const Version = 1
 // MaxList is the most declared needs an assignment carries.
 const MaxList = 256
 
+// maxValues is the most values an assignment has: those of every list it carries, each
+// at its most, and its few others.
+const maxValues = 4096
+
 // MaxLibraries is the most libraries a reagent's artifact composes
 // (Prima.Manifest.Embeds.max/0).
 const MaxLibraries = 2
@@ -131,8 +135,9 @@ func Read(token string) (Assignment, error) {
 	if !ok {
 		return Assignment{}, ErrMalformed
 	}
-	wire, err := wirejson.Object(payload)
-	if err != nil {
+	v, err := wirejson.ReadWithin(payload, maxValues)
+	wire, isObject := v.(map[string]any)
+	if err != nil || !isObject {
 		return Assignment{}, ErrMalformed
 	}
 	switch v := wire["v"]; {

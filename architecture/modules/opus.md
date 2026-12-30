@@ -103,7 +103,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 
 | Table | Holds |
 |---|---|
-| `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, the thread of the turn it came of or else the first 4 KiB of its input, outcome |
+| `opus_runs` | Entry version, manifest and artifact digests, what its person had changed of the defaults, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, the thread of the turn it came of or else the first 4 KiB of its input, outcome |
 | `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
 | `opus_trees` (`Home`) | Every run tree by its root's ID: whose it is, how many bytes of events it has stored, how far the sweep is with it, and when it looks at it next |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
@@ -155,7 +155,9 @@ Opus runs eight outbox consumers:
 `Runs::start` accepts `Admitted<RunStart>` and nothing weaker. A single write transaction re-verifies the standing, resolves `compendium::Entries::runnable`, acquires budget holds, and inserts the run and its first attempt. Dispatch occurs only after the transaction commits.
 
 - **Single-person principal.** A run's principal is always one person in their own athanor—using their standing, vault, shares, and standing answers. Its system cards go to that person regardless of what triggered the run.
-- **Initiator tracking.** `started_by` records who initiated the run: the principal, a standing belonging to them, or a share's audience. A shared reagent executes as its owner under the owner's answers.
+- **Initiator tracking.** `started_by` records who initiated the run: the principal, or a standing belonging to them.
+- **Defaults as they were.** The run's row keeps what its person had changed of the entry's defaults, and every host call of the run is held to that, its hosts included. A change made while it runs is of later runs. `run.get` shows it. The run has read what the defaults were written from before it does anything, and so has each child that starts with some.
+- **The same build throughout.** The row keeps the digests of the manifest and the artifact. A host call, and a child that is handed over again, go on only while the entry still holds that build under its name (`Entries::began`).
 - **Origin is informational.** `origin` (`interactive`, `programmatic`, `schedule`, `webhook`) is recorded for auditability and grants no authority.
 - **Shared-thread questions.** A question asked beside a shared thread executes as a run in the asker's own athanor.
 
@@ -200,7 +202,7 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | Import | Host calls (`host_api.json`) | Opus decides | Card when uncovered |
 |---|---|---|---|
 | `http.send` | `egress_pin`, `take_rate` | Manifest egress, rate limit, and private-address policy; resolves and pins address | `Line`: address |
-| `http.send` with `connection` | `attached_fetch` | Same as above, then the attempt and any share it was allowed by, read again in the transaction that records it as sent, then `Custody::send` | `Line`: credential at its address |
+| `http.send` with `connection` | `attached_fetch` | Same as above, then the attempt, the credential, and any share it was allowed by, read again in the transaction that records it as sent, then `Custody::send` | `Line`: credential at its address |
 | `storage.*` | `storage` | Manifest paths and actions; bytes routed through Arca | `Line`: path and act |
 | `secrets.get`, `secrets.token` | `secret_get`, `oauth_token` | Need or provider is declared and disclosable | `Line`: secret, per call |
 | `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |
@@ -209,6 +211,8 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | `invoke.tool` | `tool_call` | Tool declared; admitted on the `run` plane | The tool's own |
 | `clock.sleep` | none | Enforced by the runner itself, one active sleep at a time | None |
 | lifecycle | `attach`, `renew`, `fetch_artifact`, `complete`, `fail`, `runner_exited`, `record_denial` | Fence and generation | None |
+
+**What a guest is given besides.** A runner calls a function with the call document that the assignment's digest is of: `function`, `args`, and `defaults` where the version has any. The guest finds those defaults in its environment as `CYFR_DEFAULTS`, one JSON object. The environment holds nothing else, and none of it is ever a secret: a credential is attached to a request or asked for by `secrets`, and reaches a run in no other way.
 
 Any call outside the manifest's declarations is refused without prompting and recorded.
 
@@ -241,7 +245,7 @@ A scope is either an athanor or a shared thread. Each run tracks `read_scopes` a
 
 - Writing into a shared thread whose seated members cannot all read every scope in `read_scopes` requires explicit consent first via Sanctum's `Line` card naming both. Both the principal's own athanor and another shared thread with different members count as such scopes.
 - The check is re-evaluated at the point of effect: the write commits as the principal under a `SharedTx<'_, 'x>` with the `Cleared<'x>` produced by `sanctum::Flow::clear` in that exact transaction over the live seat set. A lost seat refuses the write. **Someone who joined since the prior answer widens the audience, requiring a fresh prompt; someone who left only narrows it, requiring none** ([sanctum.md](sanctum.md) §4.11).
-- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. Child runs inherit their parent's `read_scopes`.
+- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's.
 
 ### 4.8 Schedules, webhooks, and feeds
 
@@ -281,6 +285,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 
 - **Definitions.** `program.update` replaces all of a program but how it is used, and begins from `program.inspect`, which answers all of it with its revision (§4.9). A program without a list of hosts may reach every public one, and its card says so: an empty list does not read. The card of a change shows each variable, key, and host once: what is new first, a changed command too, then each credential that is given again after its person took it back or changed it, under whatever name, then what stays. Behind that it says how each part that changes was, with what a person wrote there between quotes: the text or credential of a variable, the credential and address of a key, and the names of those that are gone. That is shortened where the card has no room for it. What cannot be run as it is written is refused before anyone signs; whether each credential may be given is decided as it is given.
 - **Sessions.** Each session belongs to one person on their disk and carries a durable generation; calls from an older generation are refused. One that waits goes on across its VM's sleep only by its Locus's word that the VM is the same (§4.17).
+- **A brain goes on with the session it was started on.** A driver that is started on a session of its program's answers with that one, by its name, or that it is gone. One that answers with another, or with a new one in its place, has broken the wire: the program is ended, and the turn is told that it failed.
 - **Kept folders.** A kept folder belongs to the person inside Locus and is accessed by the control plane only for snapshot and restore; a program's own sign-in state lives there.
 - **Provider keys.** A brain's definition may name, for each provider (`anthropic`, `openai`, `xai`), a vault entry and the provider's base address (`keys`). Its person signs for the pair, as for a tool server's credential, and the entry need not be disclosable. `programs/keys.rs` passes on what the program asks:
   - **The program asks its driver.** The driver is told the providers' names alone. It listens on `127.0.0.1` under a token drawn for that driver process, and starts the program with that address and token by the program's own documented setting (`internal/drivers/keyrelay`; the variables each driver sets are in `drivers.json`). A caller without the token is turned away. The status says `account: key`, so a sign-in in the kept folder is optional.
@@ -299,7 +304,7 @@ Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `wa
 
 | Role | Connection | Vectors |
 |---|---|---|
-| Runtime | The home's stream, `cyfr-locus/5` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
+| Runtime | The home's stream, `cyfr-locus/6` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
 | Builds | Client | `locus_builds.json` |
 | Backends | Client | `locus_backends.json`, `program_logins.json` |
 

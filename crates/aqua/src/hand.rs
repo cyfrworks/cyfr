@@ -21,6 +21,10 @@ pub(crate) enum Doing {
     /// What a step of the turn in this thread came to is decided and being
     /// committed.
     Committing(PersonId, ThreadId),
+    /// The program that thinks for the turn was written to by another session
+    /// of its own, or may have been, since whoever listened to it left. What
+    /// the turn has read by that is not written yet.
+    WrittenTo(TurnId),
 }
 
 /// Each thing in hand, and how many do it.
@@ -82,6 +86,13 @@ impl Hand {
 
     pub(crate) fn has(&self, doing: Doing) -> bool {
         self.0.borrow().contains_key(&doing)
+    }
+
+    /// Which of these are being done, all as of one moment: whoever asks for
+    /// one after the other may be told of two that never were together.
+    pub(crate) fn has_each<const N: usize>(&self, doings: [Doing; N]) -> [bool; N] {
+        let held = self.0.borrow();
+        doings.map(|doing| held.contains_key(&doing))
     }
 
     /// Ready once nobody does it.
@@ -151,6 +162,30 @@ mod tests {
         let elsewhere = Doing::Stopping(person, other);
         let commits = hand.take_unless(Doing::Committing(person, other), elsewhere);
         assert!(commits.is_some());
+    }
+
+    /// One who carries a turn leaves it while something of it is not written
+    /// yet, and lets go of the turn first. Whoever asks for both never finds it
+    /// carried with nothing left to be written, whenever they ask.
+    #[test]
+    fn what_is_asked_for_together_is_of_one_moment() {
+        let hand = Hand::default();
+        let turn = TurnId::mint(1, [1; 10]);
+        let (carrying, behind) = (Doing::Carrying(turn), Doing::WrittenTo(turn));
+        std::thread::scope(|scope| {
+            let leaves = scope.spawn(|| {
+                for _ in 0..200_000 {
+                    let is_behind = hand.take(behind);
+                    let carries = hand.take(carrying);
+                    drop(carries);
+                    drop(is_behind);
+                }
+            });
+            while !leaves.is_finished() {
+                assert_ne!(hand.has_each([carrying, behind]), [true, false]);
+            }
+        });
+        assert_eq!(hand.has_each([carrying, behind]), [false, false]);
     }
 
     /// How a transaction that has begun to commit goes on.

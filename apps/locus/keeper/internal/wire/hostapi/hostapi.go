@@ -21,6 +21,9 @@ import (
 )
 
 const (
+	// MaxValues is the most values an answer has that the service reads for itself: a pin,
+	// what admits a child, a report's.
+	MaxValues = 4096
 	// MaxBodyBytes is the most a host call's body carries.
 	MaxBodyBytes = workerwire.MaxBodyBytes
 	// MaxBodyValues is the most values a host call's body has, which CYFR
@@ -117,11 +120,16 @@ func named(name string, roster []string) bool {
 	return false
 }
 
+// short reads an answer of the home's that has MaxValues at the most.
+func short(answer []byte) (any, error) {
+	return wirejson.ReadWithin(answer, MaxValues)
+}
+
 // read is what an opened answer reads as for callback, or lost; final is
 // an answer that says the host speaks another version, which is lost and
 // never asked again.
 func read(callback string, plain []byte) (r Reading, ok, final bool) {
-	decoded, err := wirejson.Read(plain)
+	decoded, err := short(plain)
 	if err != nil {
 		return Reading{}, false, false
 	}
@@ -240,14 +248,13 @@ func meet(callback string, open func(macenvelope.Message, []byte) ([]byte, error
 	case sent.Status == 413:
 		return Reading{}, TooLarge, false, false
 	case sent.Status != 200:
-		if o, err := wirejson.Object(sent.Body); err == nil && o["error"] == "unknown_version" {
+		decoded, err := short(sent.Body)
+		if o, isObject := decoded.(map[string]any); err == nil && isObject && o["error"] == "unknown_version" {
 			return Reading{}, Lost, false, true
 		}
-		if unavailable {
-			if decoded, err := wirejson.Read(sent.Body); err == nil {
-				if kind, _, name, _ := workerwire.ReadAnswer(decoded); kind == workerwire.Refused && name == "unavailable" {
-					return Reading{Kind: "refused", Name: name}, Answered, false, false
-				}
+		if unavailable && err == nil {
+			if kind, _, name, _ := workerwire.ReadAnswer(decoded); kind == workerwire.Refused && name == "unavailable" {
+				return Reading{Kind: "refused", Name: name}, Answered, false, false
 			}
 		}
 		return Reading{}, 0, true, false

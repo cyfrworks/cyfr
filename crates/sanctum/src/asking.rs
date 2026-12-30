@@ -91,6 +91,9 @@ pub enum Doing {
         /// The entry that is, or that it has run.
         entry: Option<EntryRef>,
         registry: Option<Registry>,
+        /// Whether it would have that send where it does not now. It is asked
+        /// about each time then, whatever was allowed for good.
+        elsewhere: bool,
     },
 }
 
@@ -207,7 +210,10 @@ impl Cards {
             facts,
         };
         match self.check(tx, line)? {
-            Checked::Allowed(_) => {
+            Checked::Allowed(allowed) => {
+                // As it was handed over: what is entered after is another.
+                let held = allowed.credential.as_ref().map(|it| it.binding.revision);
+                let credential = credential.map(|entry| (entry, held.unwrap_or_default()));
                 call.allows(tx, credential);
                 Ok(Leave::Given)
             }
@@ -251,6 +257,7 @@ fn question(operation: &OpName, what: &Doing, exactly: Digest) -> Digest {
             on,
             entry: _,
             registry,
+            elsewhere: _,
         } => {
             let registry = registry.iter();
             let of = registry.flat_map(|it| {
@@ -295,6 +302,7 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
             on,
             entry,
             registry,
+            elsewhere,
         } => {
             let credential = registry.as_ref().and_then(|it| it.credential);
             let kind = LineKind::Operation {
@@ -302,6 +310,7 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
                 on,
                 entry,
                 registry,
+                elsewhere,
             };
             (kind, credential)
         }
