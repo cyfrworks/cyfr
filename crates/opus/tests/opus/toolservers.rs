@@ -944,7 +944,7 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
         (
             with(other, Some("{}")),
             get(),
-            vec![("Tool", "“get”"), ("Credential until now", &alone), ALONE],
+            vec![("Tool", "“get”"), ("Credential until now", &alone)],
         ),
         (
             with(other, Some("Bearer {}")),
@@ -1230,12 +1230,25 @@ async fn the_longest_change_of_a_server_is_shown_whole() {
     };
     let made = signed(&made).await;
     home.create(&browser, made).await.unwrap();
-    let mut at = home.at(&url("b"));
-    at["url"]["attached"]["template"] = json!(format!("{{}}{}", "x".repeat(198)));
+    let long = format!("{{}}{}", "x".repeat(198));
     let some = [&tools("a")[..12], &tools("b")[..12]].concat();
-    let change = json!({ "server": "github", "seen": 1, "at": at, "tools": some });
-    let change = signed(&change).await;
-    home.update(&browser, change).await.unwrap();
+    let templates = [(Some(long), "b"), (Some("{}".to_owned()), "a"), (None, "b")];
+    for (seen, (template, end)) in (1..).zip(templates) {
+        let mut at = home.at(&url(end));
+        match template {
+            Some(template) => at["url"]["attached"]["template"] = json!(template),
+            None => drop(
+                at["url"]["attached"]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove("template"),
+            ),
+        }
+        let tools = if end == "a" { tools("c") } else { some.clone() };
+        let change = json!({ "server": "github", "seen": seen, "at": at, "tools": tools });
+        let change = signed(&change).await;
+        home.update(&browser, change).await.unwrap();
+    }
 }
 
 // --- Where requests go ---

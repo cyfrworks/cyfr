@@ -277,9 +277,10 @@ pub(crate) fn shows(
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
     let every = || text("tools", "Tools", "Every tool it offers");
+    // One that is written as it stands is shown so with the other arguments.
     let alone = |at: &At| {
         let (_, attached) = reached(at);
-        let alone = attached.is_some_and(|it| surrounds(it).is_none());
+        let alone = attached.is_some_and(|it| it.template.is_none());
         alone.then(|| {
             text(
                 "sent",

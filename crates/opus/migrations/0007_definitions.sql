@@ -5,8 +5,9 @@
 -- program or a server of tools. It gives none twice, whatever was removed
 -- since and is called the same now. An athanor has one row.
 CREATE TABLE opus_definitions (
-    athanor_id TEXT    NOT NULL PRIMARY KEY,
-    revision   INTEGER NOT NULL
+    athanor_id TEXT    NOT NULL,
+    revision   INTEGER NOT NULL,
+    PRIMARY KEY (athanor_id, revision)
 ) STRICT;
 
 INSERT INTO opus_definitions (athanor_id, revision)

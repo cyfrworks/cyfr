@@ -10,7 +10,8 @@ use arca::{Table, TableScope};
 use super::*;
 
 /// Sanctum's domain as its first three migrations leave a home, when an entry
-/// still opened in a frame.
+/// still opened in a frame. It is opened to be written to by hand alone, and
+/// has no statement of now's: those are of tables as they are now.
 fn before() -> DomainSpec {
     let now = sanctum::DOMAIN;
     let frames = Table {
@@ -20,6 +21,7 @@ fn before() -> DomainSpec {
     DomainSpec {
         migrations: &now.migrations[..3],
         tables: [now.tables, &[frames]].concat().leak(),
+        statements: &[],
         ..now
     }
 }
