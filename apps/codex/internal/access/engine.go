@@ -15,6 +15,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -90,6 +91,8 @@ type Engine struct {
 	dir    string
 	docker Docker
 	lock   *os.File
+	// locked is the lock's file as it was locked, nil without the lock (still).
+	locked atomic.Pointer[os.FileInfo]
 
 	// project is the name of the folder's Compose project, as the folder gives it
 	// (namingOf), "" with projectErr where it gives none. settled is whether it

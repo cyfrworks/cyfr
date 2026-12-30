@@ -4,6 +4,7 @@
 package access
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -83,6 +84,9 @@ func (e *Engine) take(ctx context.Context, write bool) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := e.still(); err != nil {
+		return err
+	}
 	if n.folder == "" || !e.isOwn(n.folder) {
 		if err := e.writeJSON(e.path(claimFile), claim{Project: n.name, Folder: placeOf(e.dir)}); err != nil {
 			return err
@@ -94,6 +98,9 @@ func (e *Engine) take(ctx context.Context, write bool) (err error) {
 		}
 	}
 	if write && n.env && !n.stated {
+		if err := e.still(); err != nil {
+			return err
+		}
 		if err := EditEnvFile(e.envPath(), map[string]string{ProjectVar: n.name}, nil); err != nil {
 			return fmt.Errorf("access: %s could not be written to .env, so nothing was started or changed: %w", ProjectVar, err)
 		}
@@ -181,10 +188,16 @@ func (e *Engine) refuseUnsaid(ctx context.Context, n naming) error {
 // mark has Docker mark the project named name as this folder's, in place of the
 // mark that is there where marked.
 func (e *Engine) mark(ctx context.Context, name string, marked bool) error {
+	if err := e.still(); err != nil {
+		return err
+	}
 	if marked {
 		// Of a folder that is gone, or has another name by now.
 		if res, err := e.docker.Run(ctx, Call{Args: []string{"volume", "rm", markOf(name)}, Deadline: probeDeadline}); err != nil {
 			return unsaid(res, err)
+		}
+		if err := e.still(); err != nil {
+			return err
 		}
 	}
 	if res, err := e.docker.Run(ctx, Call{Args: markArgs(name, placeOf(e.dir)), Deadline: probeDeadline}); err != nil {
@@ -192,6 +205,9 @@ func (e *Engine) mark(ctx context.Context, name string, marked bool) error {
 	}
 	// Whoever made it first has it.
 	marks, err := e.marks(ctx, name)
+	if err == nil {
+		err = e.still()
+	}
 	if err == nil && (len(marks) != 1 || !e.isOwn(marks[0].folder)) {
 		err = fmt.Errorf("Docker did not keep the volume %s, which says whose folder the stack is of. Nothing was started or changed", markOf(name))
 	}
@@ -273,10 +289,18 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 	if n.folder != "" && !e.isOwn(n.folder) && !slices.Contains(from, n.folder) {
 		from = append(from, n.folder)
 	}
+	// A spelling that has the name counts before one that says nothing.
+	var untold error
 	for _, dir := range from {
-		if err := rivalOf(e.dir, dir, n.name); err != nil {
+		err := rivalOf(e.dir, dir, n.name)
+		if errors.As(err, new(errWhose)) {
+			untold = cmp.Or(untold, err)
+		} else if err != nil {
 			return owned{}, err
 		}
+	}
+	if untold != nil {
+		return owned{}, untold
 	}
 	owner := owned{marked: len(marks) > 0}
 	switch {
@@ -286,7 +310,7 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 		if n.said {
 			return owner, nil
 		}
-		return owned{}, errWhose{dir: e.dir, what: "Docker holds " + n.name + " as of the CYFR in " + strings.Join(gone, " and ") + ", which is there no more, and nothing in " + e.dir + " says that it is that one, moved", how: "put the line " + ProjectVar + "=" + n.name + " into its .env"}
+		return owned{}, errWhose{dir: e.dir, what: "Docker holds " + n.name + " as of the CYFR in " + strings.Join(gone, " and ") + ", which is gone or has given it up, and nothing in " + e.dir + " says that it is that one, moved", how: "put the line " + ProjectVar + "=" + n.name + " into its .env"}
 	}
 	left, err := e.left(ctx, n.name)
 	if err != nil || len(left) == 0 {
@@ -366,11 +390,13 @@ func nothingDone(err error) error {
 	return err
 }
 
-// rivalOf refuses the project named name to the folder dir where the folder
-// other, which Docker says it is of, has the name too: one of the two is a copy
-// of the other. A folder that is not there was moved or removed, and one that
-// says another name is another's by now. One that cannot be looked into
-// may have it.
+// rivalOf refuses the project named name to the folder dir while the folder other,
+// which Docker or this folder's record says it is of, has not given it up. Given up
+// it has where it is gone, where nothing of a CYFR is in it any more, and where it
+// states another project itself. One that says the project's name has it, so one of
+// the two is a copy of the other (errCopy), and so may one that cannot be looked
+// into. One that says no name at all, and whose own is another, may be the stack's
+// or another CYFR that was put there: that cannot be told (errWhose).
 func rivalOf(dir, other, name string) error {
 	info, err := os.Stat(other)
 	switch {
@@ -383,8 +409,10 @@ func rivalOf(dir, other, name string) error {
 	switch {
 	case err != nil:
 		return errCopy{dir: dir, other: other, name: name, unread: err}
-	case n.name != name, !n.said && !HasComposeFile(other):
+	case n.said && n.name != name, !holdsCYFR(other, n):
 		return nil
+	case n.name != name:
+		return errWhose{dir: dir, what: "Docker holds " + name + " as of the CYFR in " + other + ", which is still there and states no project of its own", how: "put the line " + ProjectVar + "=" + newName() + " into the .env of " + other + ", so that it is a CYFR of its own"}
 	}
 	return errCopy{dir: dir, other: other, name: name, unsaid: !n.said}
 }
