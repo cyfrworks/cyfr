@@ -28,7 +28,7 @@ main a { display: inline-block; margin: 16px; }
 .outside { max-width: 30rem; margin: 12vh auto 0; padding: 0 16px; }
 .outside:empty { display: none; }
 aside q { display: block; max-height: 9rem; overflow: auto; }
-aside p, aside q, .row p, dialog p, dt, dd, pre { overflow-wrap: anywhere; }
+aside p, aside q, .row p, dialog p, .outside p, dt, dd, pre { overflow-wrap: anywhere; }
 aside q, dd, pre { white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }
 .row { gap: 8px; padding: 6px 0; }
@@ -41,8 +41,15 @@ dialog {
   border: 1px solid var(--line); border-radius: 12px; background: light-dark(#ffffff, #212327); color: var(--ink);
 }
 dialog::backdrop { background: rgb(0 0 0 / 0.55); }
-/* The kernel's own line above a card or a form: which CYFR asks, and of which account. */
-.whose { overflow-wrap: anywhere; margin: 0 0 10px; padding-bottom: 8px; border-bottom: 1px solid var(--line); font-size: 0.85rem; opacity: 0.8; }
+/* The kernel's own line above a card or a form: which CYFR asks, and of which account. It stays in sight while what is under it scrolls. */
+.whose {
+  position: sticky; top: -20px; z-index: 1; margin: -20px -20px 10px; padding: 12px 20px 8px; overflow-wrap: anywhere;
+  border-bottom: 1px solid var(--line); background: light-dark(#ffffff, #212327); color: var(--quiet); font-size: 0.85rem; line-height: 1.45;
+}
+/* The account has room for two lines from the first, so that nothing under it moves as a long name comes. */
+.whose span { display: block; }
+.whose .who { min-height: 2.9em; }
+.whose button { font-size: inherit; padding: 2px 8px; }
 h2 { margin: 0 0 8px; font-size: 1.15rem; }
 /* What a fact is called takes two fifths of its line at the most, and wraps there: what it says is what is signed for. */
 dl { display: grid; grid-template-columns: fit-content(40%) minmax(0, 1fr); gap: 4px 12px; margin: 12px 0; }

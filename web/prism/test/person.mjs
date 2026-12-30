@@ -39,7 +39,7 @@ async function watched(ms) {
   }
   form.removeEventListener("close", anew);
   const { x, y, width, height } = dialog.getBoundingClientRect();
-  return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: document.elementFromPoint(x + 4, y + 4) === dialog };
+  return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: dialog.contains(document.elementFromPoint(x + 4, y + 4)) };
 }
 
 /** In the kernel: presses the open form's key once the form has stood for `ms`, as its person does who has read it. */
@@ -87,7 +87,7 @@ export function person(page, kernel) {
   async function answer(card, label) {
     await page.waitFor(kernel, `the card "${card}"`, says, CARD, card);
     // Above all a card says stands the kernel's own line: this CYFR, and who is signed in.
-    await page.waitFor(kernel, "whose card it is", () => document.querySelector("dialog.system").firstElementChild.matches(".whose") && document.querySelector("dialog.system .whose").textContent.startsWith(`${location.host} · `));
+    await page.waitFor(kernel, "whose card it is", () => document.querySelector("dialog.system").firstElementChild.matches(".whose") && document.querySelector("dialog.system .whose").textContent.startsWith(`${location.origin} `) && /^(@[^ ]+ )?\(…[0-9a-f]{4}\)/.test(document.querySelector("dialog.system .whose .who").textContent));
     assert.equal(await page.call(kernel, () => document.activeElement?.className), "safe", "the safe answer has the focus");
     assert.equal(await page.call(kernel, click, "dialog.system button", label), true);
     const stood = await page.call(kernel, watched, GUARD_MS);

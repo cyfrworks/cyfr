@@ -35,6 +35,9 @@ function tail(id: string, others: string[]): string {
   return its.slice(1);
 }
 
+/** An account as a host says who is signed in: by the name it holds, where it holds one, and always by a short end of its id, which tells apart two that are called the same and one that is called nothing. */
+export const account = (person: string, name: string | undefined): string => `${name === undefined ? "" : `@${name} `}(…${letters(person).slice(-TAIL)})`;
+
 /** What `person` is called among everyone `names` has. Whoever reads it is `mine`, and is taken for nobody else. */
 export function called(person: string, names: Names, mine?: string): string {
   const name = names.get(person);

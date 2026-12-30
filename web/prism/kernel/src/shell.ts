@@ -16,6 +16,7 @@ import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
+import { account } from "../../shared/src/names.ts";
 import { type Fault, type FromHost, PAGES, type Page, isObject } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
@@ -56,11 +57,17 @@ const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/i
 const REFUSED = "This link was not accepted.";
 /** What each link's page says it does, under what its button is called. */
 const OPENS = {
-  setup: ["Set up this CYFR", "Nobody is here yet. Whoever sets it up becomes its administrator."],
-  invite: ["Join this CYFR", "This link lets one person into this CYFR. It works once."],
+  setup: ["Set up this CYFR", "Whoever signs in with this link becomes an administrator of this CYFR."],
+  invite: ["Join this CYFR", "This link lets one person into this CYFR: whoever signs in with it first."],
 } as const;
-/** What is said of an account that holds no name at its registry. */
-const NAMELESS = "an account with no name";
+/** What the kernel's line says until the home has said who is signed in, and where it did not. */
+const READING = "Reading who is signed in…";
+const UNSAID = "Your CYFR did not say who is signed in.";
+/** What is said beside an account whose name the home has not read at its registry yet. */
+const UNNAMED = ", name not known yet";
+/** How soon who is signed in is asked again while the home has not said it whole, and how often after the last of these. */
+const SOON_MS = [2_000, 10_000, 60_000];
+const AGAIN_MS = 5 * 60_000;
 /** What is said while the application is closed for having taken the keyboard from what the kernel asks. */
 const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
 /** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
@@ -141,6 +148,14 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let draft = "";
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 1;
+  /** The account that stands on the kernel's line, and how often the home was asked for it. */
+  let stands: string | undefined;
+  /** What the line says of them now: nothing before it was written first. */
+  let said: string | undefined;
+  let reading = 0;
+  /** When it is asked again, and which time that is, while the home has not said it whole. */
+  let again: unknown;
+  let soon = 0;
   let signed = "";
   /** The card its person signed, once, on the account's pages. */
   let handoff: Extract<Handoff, { kind: "confirm" }> | undefined;
@@ -162,6 +177,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signedIn.hidden = true;
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
         session++;
+        reading++;
+        browser.clock.cancel(again);
+        soon = 0;
         whose();
         wanted = undefined;
         draft = "";
@@ -199,12 +217,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave, (card) => layer.anew(card));
   for (const event of ["online", "focus"]) globalThis.addEventListener?.(event, sync.wake);
   const { guard } = browser;
-  const forms = new Forms(confirmations, () => layer.open, guard, alone, (text) => browser.copy(text));
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (signedIn.hidden || who()), copy: (text) => browser.copy(text) });
   const bar = new Bar(guard, () => layer.open || forms.dialog.open);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    shown: () => void (signedIn.hidden || who()),
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
       if (open) return;
@@ -243,23 +262,45 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /**
    * Says above every card and form which CYFR asks, and of which account,
    * in the kernel's own words: whoever is signed in under another account
-   * than they think, or at another CYFR, sees it there. The account is said
-   * by the name it holds at its registry, once the home has said it.
+   * than they think, or at another CYFR, sees it there. The CYFR is said by
+   * this page's whole origin. The account is said as the home says it now:
+   * by a short end of its id, always, and by the name it holds at its
+   * registry, where the home knows one. Until it stands there nothing is
+   * approved and nothing is sent, and what waits for the guard waits anew
+   * as it comes to stand or changes.
    */
-  function whose(account?: string): void {
-    const { host } = new URL(location.origin);
-    for (const said of [layer.whose, forms.whose]) said.textContent = account === undefined ? host : `${host} · ${account}`;
+  function whose(now?: { account: string } | typeof READING | typeof UNSAID): void {
+    const account = isObject(now) ? now.account : undefined;
+    const says = account ?? (typeof now === "string" ? now : "");
+    // What stands there already is left as it is: a card that is being answered is not drawn in again for nothing.
+    if (said === says) return;
+    said = says;
+    for (const said of [layer.whose, forms.whose]) {
+      const row = el("span", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, true)] : []));
+      said.replaceChildren(el("span", {}, location.origin), " ", row);
+    }
+    if (account === stands) return;
+    stands = account;
+    guard.sure(account !== undefined);
   }
 
-  /** Asks the home who is signed in, and says it for as long as that session lasts. */
+  /**
+   * Asks the home who is signed in. Only the newest asking of the session
+   * there is counts. Where the home did not say, or does not know their name
+   * yet, as of somebody who has only just come in, it is asked again in a
+   * while: sooner at first.
+   */
   async function who(): Promise<void> {
-    const began = session;
+    const [mine, began] = [++reading, session];
+    browser.clock.cancel(again);
+    if (stands === undefined) whose(READING);
     const me = await confirmations.call("athanor.get", {});
-    const person = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor.person : undefined;
-    const people = typeof person === "string" ? await confirmations.list("shared_thread.everyone", "everyone", "person", "people") : undefined;
-    if (began !== session || !people) return;
-    const name = people.find((named) => named.person === person)?.name;
-    whose(typeof name === "string" ? name : NAMELESS);
+    if (mine !== reading || began !== session) return;
+    const { person, name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
+    const isNamed = typeof name === "string";
+    whose(typeof person === "string" ? { account: `${account(person, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` } : UNSAID);
+    if (typeof person === "string" && (isNamed || isRead === true)) return void (soon = 0);
+    again = browser.clock.after(SOON_MS[soon++] ?? AGAIN_MS, () => void who());
   }
 
   function ready(told: Ready): void {
@@ -420,9 +461,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function later(after: number): string {
     if (after === 0) return STILL_BUSY;
     const said = `That was too often. Try again in ${after} second${after === 1 ? "" : "s"}.`;
-    signIn.disabled = true;
+    // Both ways on wait together: the one in the bar, and the one in the middle of a link's page.
+    signIn.disabled = on.disabled = true;
     browser.clock.after(after * 1_000, () => {
-      signIn.disabled = false;
+      signIn.disabled = on.disabled = false;
       if (status.textContent === said) status.textContent = "";
     });
     return said;

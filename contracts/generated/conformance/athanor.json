@@ -97,6 +97,7 @@
               "administrator": false,
               "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
               "bytes": 0,
+              "name_read": false,
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798",
               "state": "live"
             }
@@ -106,6 +107,8 @@
               "administrator": true,
               "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798",
               "bytes": 9007199254740991,
+              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "name_read": true,
               "person": "usr_01a09fee-045b-770b-b745-a62792bb8798",
               "state": "purging"
             }
