@@ -1029,8 +1029,10 @@ async fn the_turn_deadline_refuses_a_late_answer() {
     clock.advance_ms(60 * 60 * 1_000);
     home.answers(0, &says("Too late.")).await;
     assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
+    let device = sanctum::testing::by_device(me());
+    let mut events = home.events(&device, thread, None).await.unwrap();
     assert_eq!(
-        home.read(me(), thread).await,
+        waiting(&mut events).await,
         lines([(1, "person: Hi"), (3, "Failed")])
     );
 }
