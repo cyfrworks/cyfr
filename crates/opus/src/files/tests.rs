@@ -105,10 +105,13 @@ async fn written_from_elsewhere() -> (Home, [ScopeId; 3]) {
     let home = home();
     let (me, own) = (home.sender, ScopeId::Athanor(athanor_of(home.sender)));
     let [studio, pair] = [7, 8].map(elsewhere);
+    // Its person made both folders, by a file that is gone.
+    home.puts(me, "data/in/deep/first.txt", TEN).await;
     home.puts_from(me, "data/in/a.txt", TEN, all(&[studio]))
         .await;
     home.puts_from(me, "data/in/deep/b.txt", TEN, all(&[pair]))
         .await;
+    home.deletes(me, "data/in/deep/first.txt").await;
     home.puts(me, "data/mine.txt", TEN).await;
     (home, [own, studio, pair])
 }
