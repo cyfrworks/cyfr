@@ -3,14 +3,32 @@
 
 // A person's crew, and what their Aqua remembers and notes.
 
+import { words } from "../catalog.ts";
 import { button, el } from "../dom.ts";
-import { type Ground, type Page, part, pill, row, several, when } from "../parts.ts";
+import type { Member } from "../gen/crew.ts";
+import { type Ground, type Page, facts, part, pill, row, several, when } from "../parts.ts";
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
 
+const thinksWith = ({ brain }: Member) => ("model" in brain ? `${brain.model.model}, by ${brain.model.reagent}` : `the program ${brain.program.name}`);
+/** What a member is, by the words of the form that changes them. */
+const told = (member: Member): [label: string, value: string][] => {
+  const { labels } = words("crew.set");
+  return [[labels.text ?? "", member.text], [labels.tools ?? "", member.tools.join(", ")], [labels.brain ?? "", thinksWith(member)], [labels.retired ?? "", member.retired ? "Yes" : "No"]];
+};
+
 export function aqua(ground: Ground, page: Page): void {
   const { kernel } = ground;
+  const named = async (name: string) => {
+    for (let after: string | undefined, more = true; more; more = after !== undefined) {
+      const { crew } = await kernel.call("crew.list", after ? { after } : {});
+      const found = crew.members.find((member) => member.name === name);
+      if (found) return found;
+      after = crew.next;
+    }
+    return undefined;
+  };
   const changing = el("div", { class: "setting-detail" });
   const crew = page.list(
     async (after) => {
@@ -18,22 +36,32 @@ export function aqua(ground: Ground, page: Page): void {
       return { items: crew.members, next: crew.next };
     },
     (member, again) => {
-      const { name, brain, retired, revision, text, tools } = member;
-      const thinks = "model" in brain ? `${brain.model.model}, by ${brain.model.reagent}` : `the program ${brain.program.name}`;
+      const { name, retired, revision, text, tools } = member;
       /** What was typed of tools, unless it is what they are: a member who has the ones everyone begins with keeps those as they come to be. */
       const changed = (typed: string[]) => (typed.join() === tools.join() ? {} : { tools: typed });
       const change = () => {
         const form = page.form(
           "crew.set",
           [{ name: "text", kind: "long", value: text }, { name: "tools", optional: true, value: tools.join(", ") }, { name: "retired", kind: "check", value: retired }],
-          (filled) => ({ name, seen: revision, text: filled.text, ...changed(several(filled.tools ?? "")), retired: filled.retired }),
-          (answer) => (page.say("changed" in answer ? "It was changed elsewhere since. Look again." : ""), changing.replaceChildren(), again()),
+          (filled, over = revision) => ({ name, seen: over, text: filled.text, ...changed(several(filled.tools ?? "")), retired: filled.retired }),
+          () => (changing.replaceChildren(), again()),
           `Change ${name}`,
+          undefined,
+          async () => {
+            const now = await named(name);
+            const was = new Map(told(member));
+            const others = now ? told(now).filter(([label, value]) => was.get(label) !== value) : [];
+            return {
+              says: `${name} was changed elsewhere since you opened this. Nothing was saved, and what you filled in is still here.`,
+              send: "Save mine over it",
+              now: others.length > 0 ? [el("p", { class: "quiet" }, "What was changed, as it is now:"), facts(Object.fromEntries(others))] : [],
+            };
+          },
         );
         form.setAttribute("open", "");
         changing.replaceChildren(form);
       };
-      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinks), button("Change", change));
+      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(member)), button("Change", change));
     },
     "There is no crew.",
   );

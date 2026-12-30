@@ -397,6 +397,58 @@ test("a crew member's tools are sent only where they were changed, and one who i
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", text: "Help." }, { name: "Bo", text: "Help.", tools: ["file.read", "note.add"] }]);
 });
 
+test("a crew member who was changed elsewhere is not saved over unseen: what was typed stays, and what is there now is shown", async () => {
+  const labels = words("crew.set").labels as { text: string; tools: string };
+  const member = (revision: number, text: string) => ({ name: "Ada", brain: { program: { name: "claude" } }, retired: false, revision, shipped: false, text, tools: ["file.read"] });
+  let held = member(3, "Be brief.");
+  const { ground: on, kernel } = await ground({
+    "crew.list": ({ after }: Json) => (after ? { crew: { members: [held] } } : { crew: { members: [{ ...member(1, "Yours."), name: "aqua" }], next: "aqua" } }),
+    "crew.set": ({ seen, text }: Json) => (seen === held.revision ? { set: { member: (held = member(seen + 1, text)) } } : { changed: { revision: held.revision } }),
+  });
+  const made = await shown(settings(on, "aqua"));
+  made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Crew")?.button("More").click();
+  await settle();
+  made.classed("row").find((row) => row.textContent.includes("Ada"))?.button("Change").click();
+  held = member(4, "Be thorough.");
+
+  await fill(made, "Change Ada", { [labels.text]: "Be kind." });
+  const open = form(made, "Change Ada");
+  const typed = open.tagged("textarea")[0] as Page;
+  assert.deepEqual([open.getAttribute("open"), typed.value, held.text], ["", "Be kind.", "Be thorough."]);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^Ada was changed elsewhere since you opened this\. Nothing was saved/);
+  assert.deepEqual([open.tagged("dt").map((of) => of.textContent), open.tagged("dd").map((of) => of.textContent)], [[labels.text], ["Be thorough."]]);
+  assert.throws(() => open.button("Change Ada"));
+
+  // Whoever leaves the form there has agreed to nothing: it is asked anew.
+  open.button("Cancel").click();
+  await fill(made, "Change Ada", {});
+  assert.equal(held.text, "Be thorough.");
+  open.button("Save mine over it").click();
+  await settle();
+  assert.deepEqual([held, kernel.asked("crew.set").map(({ seen }) => seen)], [member(5, "Be kind."), [3, 3, 4]]);
+  assert.equal(form(made, "Change Ada"), undefined);
+});
+
+test("a source that was changed elsewhere keeps the new file that was typed, and says that a file was not removed", async () => {
+  let at = 9;
+  const { ground: on, kernel } = await ground({ "source.write": ({ at: seen }: Json) => (seen === at ? { written: { revision: ++at } } : { changed: { revision: at } }) });
+  const made = await shown(entry(on, "t:local.weather-lookup"));
+  const read = kernel.asked("entry.inspect").length;
+  await fill(made, "New file", { File: "src/notes.txt", Content: "typed" });
+  const open = form(made, "New file");
+  assert.deepEqual([open.tagged("textarea")[0]?.value, kernel.asked("entry.inspect").length, at], ["typed", read, 9]);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /changed elsewhere.*Nothing was written.*still here/);
+  made.button("Remove").click();
+  await settle();
+  assert.match(made.classed("trouble")[0]?.textContent ?? "", /changed elsewhere since this page read it, and nothing was done/);
+  assert.equal(kernel.asked("entry.inspect").length, read);
+
+  open.button("Write it all the same").click();
+  await settle();
+  assert.deepEqual(kernel.asked("source.write").at(-1), { entry: "t:local.weather-lookup", path: "src/notes.txt", at: 9, content: { text: "typed" } });
+  assert.deepEqual([at, kernel.asked("entry.inspect").length], [10, read + 1]);
+});
+
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {
   const chat = (platform: string, more: Json = {}) => ({ channel: `std_${platform}`, platform, state: "active", allow_once: false, made_at: 1, ...more });
   const channels = [...["telegram", "slack", "discord", "whatsapp"].map((platform) => chat(platform)), chat("external", { label: "Matrix" })];
@@ -573,8 +625,8 @@ test("the Settings sections toggle controls its panel and returns focus after Es
 
 test("publishing an entry and offering files are acknowledged in the quiet status area", async () => {
   const { ground: on, kernel } = await ground({
-    "entry.publish": {},
-    "file.offer": {},
+    "entry.publish": { published: { entry: "t:local.weather-lookup:0.5.0", registry: "https://registry.example", digest: "sha256:0" } },
+    "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
   });
   const published = await shown(entry(on, "t:local.weather-lookup"));
   published.button("Publish this").click();
@@ -589,6 +641,14 @@ test("publishing an entry and offering files are acknowledged in the quiet statu
     assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", words]);
     assert.ok(made.classed("trouble").every((alert) => alert.textContent === ""));
   }
+});
+
+test("an entry that was not published is not said to be", async () => {
+  const { ground: on } = await ground({ "entry.publish": { unpublished: { entry: "t:local.weather-lookup:0.5.0", registry: "https://registry.example", digest: "sha256:0", notice: "It would be public.", to_sign: true } } });
+  const made = await shown(entry(on, "t:local.weather-lookup"));
+  made.button("Publish this").click();
+  await settle();
+  assert.deepEqual([made.classed("feedback")[0]?.textContent, made.classed("trouble")[0]?.textContent], ["", "It was not published."]);
 });
 
 test("the appearance is chosen from a card for each theme, drawn in that theme, and from one for each way to walk a thread", async () => {

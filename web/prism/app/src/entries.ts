@@ -97,7 +97,7 @@ export function entry(ground: Ground, named: string): View {
         el("code", { title: digest }, `${digest.slice(0, 19)}…`),
       ),
       version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
-      page.act("entry.publish", { entry: at(entry, version) }, () => page.feedback("Published.")),
+      page.act("entry.publish", { entry: at(entry, version) }, (done) => ("published" in done ? page.feedback("Published.") : page.say("It was not published."))),
     ));
     const parts = [
       part(
@@ -172,7 +172,10 @@ export function entry(ground: Ground, named: string): View {
       });
       open.replaceChildren(el("h3", {}, path), area, el("div", { class: "acts" }, save, button("Close", () => open.replaceChildren())));
     }
-    const write = page.form("source.write", [{ name: "path", like: "src/lib.rs" }, { name: "content", kind: "long" }], ({ path, content }) => ({ entry, path, at: revision, content: { text: content } }), read, "New file");
+    const write = page.form("source.write", [{ name: "path", like: "src/lib.rs" }, { name: "content", kind: "long" }], ({ path, content }, over = revision) => ({ entry, path, at: over, content: { text: content } }), read, "New file", undefined, () => ({
+      says: "This source was changed elsewhere since you opened it. Nothing was written, and what you filled in is still here. Written now, it takes the place of any file of the same name.",
+      send: "Write it all the same",
+    }));
     const check = button("Check this source", async () => {
       const answer = await page.does(() => kernel.call("build.validate", { entry }));
       if (!answer) return;

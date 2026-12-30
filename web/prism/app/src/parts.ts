@@ -6,7 +6,7 @@
 // is called, warns of and asks for are the catalog's words.
 
 import type { Appearance } from "./appearance.ts";
-import { type Args, type Operation, words } from "./catalog.ts";
+import { type Args, type Done, type Operation, words } from "./catalog.ts";
 import { type Child, type View, button, el, sure } from "./dom.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
@@ -49,6 +49,16 @@ export interface Field {
   like?: string;
 }
 type Filled = Record<string, any>;
+
+/** What a form says where its thing was changed elsewhere first, and what sending it over that is called. */
+export interface Meanwhile {
+  says: string;
+  send: string;
+  /** The thing as it is now. */
+  now?: Node[];
+}
+/** Which revision a thing is at, where an answer says that it is another than was seen and that nothing was done. */
+const changed = (answer: object) => ("changed" in answer ? (answer.changed as { revision: number }) : undefined);
 
 /** A list on a page, which can be read again. */
 export interface Listing {
@@ -111,23 +121,48 @@ export class Page implements View {
     }
   }
 
-  /** A button that does `op`, and then what follows from it. */
-  act<Name extends Operation>(op: Name, args: Args<Name>, then: () => unknown = () => {}, label = words(op).title): HTMLButtonElement {
+  /** A button that does `op`, and then what follows from what it answered. */
+  act<Name extends Operation>(op: Name, args: Args<Name>, then: (done: Done<Name>) => unknown = () => {}, label = words(op).title): HTMLButtonElement {
     const run = async () => {
       made.disabled = true;
-      const done = await this.does(() => this.ground.kernel.call(op, args));
+      const answer = await this.does(() => this.ground.kernel.call(op, args));
       made.disabled = false;
-      if (done !== undefined) then();
+      if (answer === undefined) return;
+      if (changed(answer)) this.say("This was changed elsewhere since this page read it, and nothing was done. Open the page again to see it as it is now.");
+      else then(answer as Done<Name>);
     };
     const made = ENDS.test(op) ? sure(label, run) : button(label, run);
     return made;
   }
 
-  /** A form for `op`, folded away until it is wanted. `args` makes the call of what was filled in, and `sentence` is said before it is sent. */
-  form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled) => Args<Name>, then: (answer: any) => unknown = () => {}, title = words(op).title, sentence = words(op).sentence): HTMLElement {
+  /**
+   * A form for `op`, folded away until it is wanted. `args` makes the call of
+   * what was filled in, and `sentence` is said before it is sent. Where the
+   * thing was changed elsewhere first the form stays as it was filled in and
+   * says what `meanwhile` does, and `args` is given the revision to send it over.
+   */
+  form<Name extends Operation>(
+    op: Name,
+    fields: Field[],
+    args: (filled: Filled, over?: number) => Args<Name>,
+    then: (done: Done<Name>) => unknown = () => {},
+    title = words(op).title,
+    sentence = words(op).sentence,
+    meanwhile: () => Meanwhile | Promise<Meanwhile> = () => ({ says: "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.", send: "Save it all the same" }),
+  ): HTMLElement {
     const { labels } = words(op);
     const made = fields.map((field) => ({ field, ...control(field) }));
     const trouble = el("p", { class: "trouble", role: "alert" });
+    const current = el("div", { hidden: "" });
+    let over: number | undefined;
+    /** What stands in the way of sending it, or nothing any more. */
+    const stands = (revision?: number, { says, send: label, now = [] }: Meanwhile = { says: "", send: title }) => {
+      over = revision;
+      trouble.textContent = says;
+      send.textContent = label;
+      current.replaceChildren(...now);
+      current.hidden = now.length === 0;
+    };
     const run = async () => {
       send.disabled = true;
       const filled: Filled = {};
@@ -137,7 +172,11 @@ export class Page implements View {
           if (value === undefined && !field.optional) throw new Missing(`${field.label ?? labels[field.name] ?? field.name} is missing, or cannot be read.`);
           if (value !== undefined) filled[field.name] = value;
         }
-        return this.ground.kernel.call(op, args(filled));
+        const answer = await this.ground.kernel.call(op, args(filled, over));
+        const other = changed(answer);
+        if (!other) return answer as Done<Name>;
+        stands(other.revision, await meanwhile());
+        return undefined;
       }, undefined, (sentence) => void (trouble.textContent = sentence));
       send.disabled = false;
       if (answer === undefined) return;
@@ -148,7 +187,7 @@ export class Page implements View {
     const send = button(title, run, { class: "send" });
     const summary = el("summary", {}, title);
     const close = () => {
-      trouble.textContent = "";
+      stands();
       folded.open = false;
       summary.focus();
     };
@@ -161,6 +200,7 @@ export class Page implements View {
         // No form element: a sandboxed page submits none.
         ...made.map(({ field, element }) => el("label", {}, el("span", {}, field.label ?? labels[field.name] ?? field.name), element)),
         trouble,
+        current,
         el("div", { class: "form-actions" }, button("Cancel", close), send),
       ),
     );
