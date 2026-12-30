@@ -289,9 +289,10 @@ func (c *Client) settle() *link {
 }
 
 // Live reports whether r's connection is the client's live one at this
-// instant: it stands, its reader has not seen it end, and no end or packet
-// waits on it unread. It takes no lock a request holds, so it may be asked
-// under a lock the connection's end takes (the keeper's).
+// instant: it stands, its reader has not seen it end, and the guard has not
+// closed it, whatever it said that is still unread. It takes no lock a request
+// holds, so it may be asked under a lock the connection's end takes (the
+// keeper's).
 func (c *Client) Live(r Route) bool {
 	l := c.live.Load()
 	if l == nil || l.number != r.Conn {
@@ -302,7 +303,7 @@ func (c *Client) Live(r Route) bool {
 		return false
 	default:
 	}
-	return l.isQuiet()
+	return !l.isClosed()
 }
 
 // end closes l and waits for its reader to have handled the end; c.mu is
@@ -452,6 +453,23 @@ func (l *link) isQuiet() bool {
 		})
 	}
 	return quiet
+}
+
+// isClosed is whether either side has closed l. The guard's close is seen from
+// the instant it is made, behind whatever it said before that is still unread.
+func (l *link) isClosed() bool {
+	closed := true
+	if raw, err := l.conn.SyscallConn(); err == nil {
+		_ = raw.Control(func(fd uintptr) {
+			fds := []unix.PollFd{{Fd: int32(fd), Events: unix.POLLRDHUP}}
+			_, err := unix.Poll(fds, 0)
+			for errors.Is(err, unix.EINTR) {
+				_, err = unix.Poll(fds, 0)
+			}
+			closed = err != nil || fds[0].Revents != 0
+		})
+	}
+	return closed
 }
 
 // Heard returns once everything the guard has said until now was handed on, or

@@ -186,8 +186,8 @@ func (a asker) says(t *testing.T, network, name string, kind dnsmessage.Type) st
 
 // A route held to its hosts names them alone: each has the addresses the
 // route was admitted with, any other is a name there is not, its keeper is told
-// once of each that is not reached, and no query, whatever its name holds, reaches the island's
-// resolver.
+// once of each that is not reached, and no query, whatever its name holds,
+// reaches the island's resolver.
 func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	island := startIslandNames(t)
 	ts := startServer(t, "net:[1]", func(s *server) { s.upstream = island.addr })
@@ -234,6 +234,32 @@ func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	}
 	if m := keeper.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); m.Type != TypeCleared {
 		t.Errorf("a name was told twice: %+v", m)
+	}
+}
+
+// A host is refused for want of an IPv4 address only where it has none: a
+// question of another class than the Internet's has no answer and refuses
+// nothing.
+func TestOnlyAHostWithoutAnIPv4AddressIsRefusedForWantOfOne(t *testing.T) {
+	k := knownOf(&route{reach: ReachHosts, hosts: []Host{{"both.example.com", []string{"1.2.3.4", "2606:4700::1111"}}, {"six.example.com", []string{"2606:4700::1111"}}}})
+	for _, c := range []struct {
+		host  string
+		class dnsmessage.Class
+		want  refusal
+	}{
+		{"both.example.com", dnsmessage.ClassINET, refusal{}},
+		{"both.example.com", dnsmessage.ClassCHAOS, refusal{}},
+		{"six.example.com", dnsmessage.ClassINET, refusal{"six.example.com", protocol.ReasonNoIPv4}},
+		{"six.example.com", dnsmessage.ClassCHAOS, refusal{}},
+	} {
+		m := dnsmessage.Message{Questions: []dnsmessage.Question{{Name: dnsmessage.MustNewName(c.host + "."), Type: dnsmessage.TypeA, Class: c.class}}}
+		query, err := m.Pack()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if answer, refused := k.answer(query, true); answer == nil || refused != c.want {
+			t.Errorf("an A question of class %s for %s refuses %+v, want %+v", c.class, c.host, refused, c.want)
+		}
 	}
 }
 
