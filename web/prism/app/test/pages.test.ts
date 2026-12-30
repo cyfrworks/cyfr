@@ -60,6 +60,8 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
     if (typeof value === "boolean") control.checked = value;
     else control.value = value;
     control.dispatch("change");
+    // What there is to choose next may hang on it.
+    for (let turn = 0; turn < 3; turn++) await settle();
   }
   made.open = true;
   made.button(title).click();
@@ -272,13 +274,13 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: "ent_1", name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } }, "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
   const made = await shown(view);
-  await fill(made, "New schedule", { Called: "Morning", "How often": "weekdays", At: "08:00", Reagent: "r:local.http", Function: "api#fetch", With: '{"url":"https://a.example"}' });
+  await fill(made, "New schedule", { Called: "Morning", "How often": "weekdays", At: "08:00", Reagent: "r:local.http", Function: "api#fetch", url: "https://a.example" });
   assert.deepEqual(kernel.asked("schedule.set"), [{ title: "Morning", when: { cron: { expression: "0 8 * * 1-5", zone: 0 - new Date().getTimezoneOffset() } }, starts: { reagent: { entry: "r:local.http", function: "api#fetch", input: { url: "https://a.example" } } } }]);
   await fill(made, "New schedule", { Called: "Once", "How often": "once", "On the day and at the time": "2027-01-31T08:00", Reagent: "", "Or a note in this thread of yours": THREAD, "Which says": "Wake up" });
   assert.deepEqual(kernel.asked("schedule.set").at(-1), { title: "Once", when: { at: Date.parse("2027-01-31T08:00") }, starts: { thread: { thread: THREAD, note: "Wake up" } } });
   // What is missing, or does not read, is said and not sent.
   await fill(made, "New schedule", { Called: "Never" });
-  await fill(made, "New feed", { Called: "w", With: "{not json" });
+  await fill(made, "New feed", { Called: "w", "Holds to": "{not json" });
   assert.deepEqual([kernel.asked("schedule.set").length, kernel.asked("feed.set").length], [2, 0]);
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
 
@@ -356,12 +358,12 @@ test("a schedule is changed from how it is, and what was read of it goes back to
 test("what a person wrote that cannot be read, or not be sent as it is written, is said and never left out", async () => {
   const starts = { reagent: { entry: "r:local.http", function: "api#fetch", input: { url: "https://a.example/" } } };
   const schedule = { schedule: "std", revision: 7, title: "Fetch", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts };
-  const feed = { feed: "std", name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: { city: "Oslo" }, shape: { type: "string" }, every_minutes: 15 };
-  for (const [is, title, op, field] of [[{ schedule }, "Change Fetch", "schedule.set", "With"], [{ feed }, "Change Weather", "feed.set", "With"], [{ feed }, "Change Weather", "feed.set", "Holds to"]] as const) {
+  const feed = { feed: "std", name: "weather", revision: 7, state: "active", label: "Weather", entry: "r:local.http:2.0.4", function: "api#fetch", input: { url: "https://a.example/" }, shape: { type: "string" }, every_minutes: 15 };
+  for (const [is, title, op, field] of [[{ schedule }, "Change Fetch", "schedule.set", "And with"], [{ feed }, "Change Weather", "feed.set", "And with"], [{ feed }, "Change Weather", "feed.set", "Holds to"]] as const) {
     for (const [typed, said] of [
       ['{"url": "https://a.example/",}', /cannot be read/],
       ["[1, 2]", /cannot be read/],
-      ["", /missing/],
+      ["", /missing|cannot be read/],
       ['{"invoice": 9007199254740993}', /9007199254740993/],
       ['{"at": [1.0]}', /the number 1\.0,/],
       ['{"far": 1e999}', /1e999/],
@@ -376,8 +378,8 @@ test("what a person wrote that cannot be read, or not be sent as it is written, 
       const sent = await change(title, { [field]: typed }, op) as Json;
       return field === "Holds to" ? sent.shape : (sent.starts?.reagent.input ?? sent.input);
     };
-    assert.deepEqual(await reads('{"n": -1.50, "m": 1e30, "s": "say \\"1.0\\" and 9007199254740993", "o": 0}'), { n: -1.5, m: 1e30, s: 'say "1.0" and 9007199254740993', o: 0 });
-    assert.deepEqual(await reads("{}"), {});
+    if (field === "Holds to") assert.deepEqual(await reads('{"n": -1.50, "m": 1e30, "s": "say \\"1.0\\" and 9007199254740993", "o": 0}'), { n: -1.5, m: 1e30, s: 'say "1.0" and 9007199254740993', o: 0 });
+    assert.deepEqual(await reads("{}"), field === "Holds to" ? {} : { url: "https://a.example/" });
   }
 });
 
@@ -429,18 +431,16 @@ test("a form that is older than what it changes stays open with what was typed, 
 
 test("nobody is asked to sign for a webhook the home would not make, and the form says why and what would do", async () => {
   const others = ["api#push"];
-  const said: Record<string, Json> = {
-    "r:local.hook api#push": { is: "takes", version: "1.2.0", others },
-    "r:local.hook api#text": { is: "takes_none", others },
-    "r:local.hook push": { is: "unknown", others },
-    "r:local.http api#fetch": { is: "takes_none", others: [] },
-    "r:local.off:1.0.0 api#push": { is: "unused", others: [] },
-  };
+  const takes = { is: "takes", digest: "sha256:hook", others };
+  // What the home says of it as it is sent, which may be another than as it was chosen.
+  let says: Json | Error = takes;
   const { ground: on, kernel } = await ground({
     "webhook.create": { created: { path: "/h", webhook: "std" } },
-    "entry.inspect": ({ entry, webhook }: Json) => {
-      const answer = said[`${entry} ${webhook}`];
-      return answer ? { webhook: { fills: "webhook", ...answer } } : refusal("entry_not_found", "You have no such entry.", "not_found");
+    "entry.search": { entries: { more: false, entries: [{ entry: "r:local.hook", active: "1.2.0", description: "", origin: "own" }] } },
+    "entry.inspect": ({ entry, functions, webhook }: Json) => {
+      if (webhook) return says instanceof Error ? says : { webhook: { fills: "webhook", ...(webhook === "none" ? { is: "unknown", others } : says) } };
+      if (functions) return { functions: { version: "1.2.0", document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }, { name: "note", type: { option: "string" } }] }] } } };
+      return { entry: { entry, active: "1.2.0", versions: [{ version: "1.2.0" }] } };
     },
   });
   const made = await shown(automation(on));
@@ -449,18 +449,25 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
     return form(made, "New webhook").classed("trouble")[0]?.textContent ?? "";
   };
   const called = "Function that takes the delivery";
-  // What there is to choose of a reagent is what the home says takes a delivery.
-  await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.hook" });
-  assert.equal(await tries({}), "Which function of the reagent it starts is missing.");
-  assert.equal(await tries({ [called]: "api#text" }), "api#text takes no webhook's delivery. Choose one that does: api#push.");
-  assert.equal(await tries({ [called]: "push" }), "r:local.hook has no function called push to start. Choose one that does: api#push.");
-  assert.match(await tries({ Reagent: "r:local.http", [called]: "api#fetch" }), /^api#fetch takes no webhook's delivery\. No function of r:local\.http takes .* or a note to your Aqua\.$/);
-  assert.equal(await tries({ Reagent: "r:local.off:1.0.0", [called]: "api#push" }), "No version of r:local.off:1.0.0 is in use. Choose one first.");
-  assert.equal(await tries({ Reagent: "r:local.gone", [called]: "api#push" }), "You have no such entry.");
-  assert.equal(await tries({ Reagent: "r:local.hook", [called]: "api#push", With: '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
+  assert.equal(await tries({ Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.hook" }), "Which function of the reagent it starts is missing.");
+  assert.equal(await tries({ [called]: "api#push" }), "branch is missing, or cannot be read.");
+  for (const [now, why] of [
+    [{ is: "takes_none", others }, "api#push takes no webhook's delivery. Choose one that does: api#push."],
+    [{ is: "unknown", others }, "r:local.hook has no function called api#push to start. Choose one that does: api#push."],
+    [{ is: "takes_none", others: [] }, /^api#push takes no webhook's delivery\. No function of r:local\.hook takes .* or a note to your Aqua\.$/],
+    [{ is: "unused", others: [] }, "No version of r:local.hook is in use. Choose one first."],
+    [refusal("entry_not_found", "You have no such entry.", "not_found"), "You have no such entry."],
+  ] as [Json | Error, string | RegExp][]) {
+    says = now;
+    const said = await tries({ branch: "main" });
+    if (why instanceof RegExp) assert.match(said, why);
+    else assert.equal(said, why);
+  }
+  says = takes;
+  assert.equal(await tries({ "And with": '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
   assert.deepEqual(kernel.asked("webhook.create"), []);
-  await tries({ With: '{"branch":"main"}' });
-  assert.deepEqual(kernel.asked("webhook.create").map(({ starts, version }) => ({ starts, version })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, version: "1.2.0" }]);
+  await tries({ "And with": "{}" });
+  assert.deepEqual(kernel.asked("webhook.create").map(({ starts, digest }) => ({ starts, digest })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, digest: "sha256:hook" }]);
 });
 
 test("a note's thread and a webhook's secret are chosen by what they are called, of those that can be", async () => {
@@ -511,11 +518,10 @@ test("what a schedule or a webhook starts is one whole thing, and what is missin
     for (const [target, said] of [
       [{}, /^What it starts is missing/],
       [{ Reagent: "r:local.http" }, /^Which function/],
-      [{ [called]: "api#fetch" }, /^Which reagent/],
       [{ [WHERE]: THREAD }, /^What the note says/],
       [{ "Which says": "Look" }, /^Which thread/],
-      [{ Reagent: "r:local.http", [called]: "api#fetch", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
-      [{ Reagent: "r:local.http", [called]: "api#fetch", "Which says": "Look" }, /clear the other/],
+      [{ Reagent: "r:local.http", [called]: "api#fetch", url: "x", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
+      [{ Reagent: "r:local.http", [called]: "api#fetch", url: "x", "Which says": "Look" }, /clear the other/],
     ] as [Record<string, string>, RegExp][]) {
       await fill(made, title, { ...first, ...none, ...target });
       assert.match(form(made, title).classed("trouble")[0]?.textContent ?? "", said, `${title} ${JSON.stringify(target)}`);

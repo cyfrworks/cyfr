@@ -6,8 +6,9 @@
 // is to choose is the home's to say.
 
 import { el } from "./dom.ts";
-import type { When } from "./gen/schedule.ts";
-import { type Choice, Choices, type Field, type Ground, Missing } from "./parts.ts";
+import type { Reagent, When } from "./gen/schedule.ts";
+import { type Arguments, type Described, given, labelled } from "./given.ts";
+import { type Choice, Choices, type Field, type Ground, Missing, picker } from "./parts.ts";
 
 /** The first of what an entry says of itself, as long as a line has room for. */
 function brief(description: string): string {
@@ -27,63 +28,132 @@ export async function reagentChoices({ kernel }: Ground): Promise<Choice[]> {
   return found;
 }
 
-/** A function as its reagent's functions document has it. */
-interface Described {
-  name: string;
-  /** Whether what it takes and answers has a form in JSON: nothing else is called from here. */
-  json?: boolean;
-  params?: { name: string; type: unknown }[];
-}
-const isLeftOut = (type: unknown) => typeof type === "object" && type !== null && "option" in type;
-/** What `called` is given, by the names it has for it. */
-const takes = ({ name, params = [] }: Described): string =>
-  params.length === 0 ? `${name} takes nothing.` : `${name} takes ${params.map((one) => (isLeftOut(one.type) ? `${one.name} (may be left out)` : one.name)).join(", ")}.`;
-
 /** What to choose from for whatever starts a reagent: `used` are the reagents there are, for every form of a page. */
 export interface Starting {
   used: Promise<Choice[]>;
-  /** Only the functions that a webhook may start. */
+  /** Only the functions that a webhook may start, which are given what was sent. */
   receives?: true;
+  /** It runs one version for good, the one that is in use as it is chosen, and not whichever is. */
+  pins?: true;
+  /** It may start something else in its place. */
+  optional?: true;
 }
 
-/** The fields of a reagent and its function, filled in as they are. The function is one of the reagent that is chosen, and what it takes is said. */
-export function target({ kernel }: Ground, { used, receives }: Starting, { entry = "", function: called = "" }: { entry?: string; function?: string } = {}, optional = false): Field[] {
-  const entries = new Choices("You use no reagent. Choose a version of one under Entries first.");
-  const functions = new Choices(receives ? "It has no function that takes a webhook's delivery" : "It has no function to start");
-  const given = el("span", { class: "quiet", role: "status" });
-  let described: Described[] = [];
-  let chosen = called;
-  const says = () => {
-    const found = described.find(({ name }) => name === chosen);
-    given.textContent = found ? takes(found) : "";
-  };
-  const read = async (of: string): Promise<Choice[]> => {
-    if (receives) {
-      // Which take a delivery is the home's rule: it says so whatever is asked for.
-      const answer = await kernel.call("entry.inspect", { entry: of, webhook: called || "none" });
-      return "webhook" in answer ? answer.webhook.others.map((name): Choice => [name, name]) : [];
-    }
-    const answer = await kernel.call("entry.inspect", { entry: of, functions: true });
-    const all = "functions" in answer ? (answer.functions.document as { functions?: Described[] }).functions ?? [] : [];
-    described = all.filter(({ json }) => json);
-    says();
-    return described.map(({ name }) => [name, name]);
-  };
-  const look = (of: string) => {
-    described = [];
-    chosen = "";
-    says();
-    void functions.offer(of === "" ? Promise.resolve([]) : read(of), of === "" ? "Choose a reagent first" : undefined);
-  };
-  // A version that is named, as a feed runs one, is in no list of what is used, and stays the one it is.
-  void entries.offer(used.then((now) => (entry === "" || now.some(([of]) => of === entry) || !entry.includes(":", 2) ? now : [[entry, entry], ...now])));
-  look(entry);
-  chosen = called;
-  return [
-    { name: "entry", label: "Reagent", kind: "pick", choices: entries, value: entry, optional, chose: look },
-    { name: "function", label: receives ? "Function that takes the delivery" : "Function", kind: "pick", choices: functions, value: called, optional, help: given, chose: (name) => ((chosen = name), says()) },
-  ];
+/** What the home says of a reagent at one version of it. */
+interface Looked {
+  version?: string | undefined;
+  versions: string[];
+  functions: Described[];
+  /** What its manifest shows each function being given. */
+  examples: Record<string, { args?: Record<string, unknown> }[]>;
+  /** The argument the home fills in. */
+  fills?: string | undefined;
 }
+
+async function look({ kernel }: Ground, entry: string, receives = false): Promise<Looked> {
+  const at = entry.split(":")[2];
+  const [whole, all, hook] = await Promise.all([
+    kernel.call("entry.inspect", { entry }),
+    kernel.call("entry.inspect", { entry, functions: true }),
+    // Which take a delivery is the home's rule: it says so whatever is asked for.
+    receives ? kernel.call("entry.inspect", { entry, webhook: "none" }) : undefined,
+  ]);
+  if (!("entry" in whole) || !("functions" in all)) throw new Missing(`${entry} could not be read.`);
+  const { functions = [] } = all.functions.document as { functions?: Described[] };
+  const webhook = hook && "webhook" in hook ? hook.webhook : undefined;
+  return {
+    version: at ?? all.functions.version,
+    versions: whole.entry.versions.map(({ version }) => version),
+    functions: functions.filter(({ name, json }) => json && (!webhook || webhook.others.includes(name))),
+    examples: (whole.entry.described?.manifest as { examples?: Looked["examples"] } | undefined)?.examples ?? {},
+    fills: webhook?.fills,
+  };
+}
+
+/** What a person chooses of a reagent: which, at which version, which function of it, and what that is given. Filled in as it `is`, and that very thing while nobody changes it. What was chosen of one reagent, or of one version, is chosen of no other. */
+export const target = (ground: Ground, { used, receives, pins, optional }: Starting, is?: Reagent): Field => ({
+  name: "reagent",
+  label: optional ? "A function of a reagent" : "What it runs",
+  ...(optional ? { optional } : {}),
+  make() {
+    const [publisher = "", name = "", began = ""] = is?.entry.split(":") ?? [];
+    const base = is ? `${publisher}:${name}` : "";
+    const entries = new Choices("You use no reagent. Choose a version of one under Entries first.");
+    void entries.offer(used);
+    const version = el("select", {});
+    const called = el("select", {});
+    const args = el("div", { class: "given" });
+    /** Whether anything but what it is given was chosen anew. */
+    let isAnew = false;
+    let looked: Looked | undefined;
+    let filled: Arguments | undefined;
+    const says = (control: HTMLSelectElement, options: Choice[], value = "") => {
+      control.replaceChildren(...options.map(([of, words]) => el("option", { value: of }, words)));
+      control.value = value;
+    };
+    const fill = () => {
+      const chosen = looked?.functions.find((one) => one.name === called.value);
+      filled = chosen && given(chosen, isAnew ? undefined : (is?.input as Record<string, unknown> | undefined), looked?.examples[chosen.name]?.[0]?.args, looked?.fills);
+      args.replaceChildren(...(filled?.elements ?? []));
+    };
+    let reading = 0;
+    const read = async () => {
+      const [mine, at] = [++reading, version.value];
+      const of = entry.read();
+      [looked, filled] = [undefined, undefined];
+      args.replaceChildren();
+      const kept = isAnew ? "" : (is?.function ?? "");
+      const keeps: Choice[] = kept ? [[kept, kept]] : [];
+      const inUse = pins ? "The one in use now" : "Whichever is in use";
+      if (of === undefined) {
+        says(version, [["", inUse]]);
+        return says(called, [["", "Choose a reagent first"]]);
+      }
+      says(called, [["", "Loading…"], ...keeps], kept);
+      const found = await look(ground, at ? `${of}:${at}` : of, receives).catch(() => undefined);
+      // What comes late is of what is chosen no more.
+      if (mine !== reading) return;
+      looked = found;
+      const versions = [...new Set([...(at ? [at] : []), ...(found?.versions ?? [])])];
+      says(version, [["", inUse], ...versions.map((one): Choice => [one, one])], at);
+      const isThere = found?.functions.some((one) => one.name === kept);
+      const none = !found ? "This could not be read" : found.functions.length > 0 ? "Choose one" : receives ? "It has none that takes a webhook's delivery" : "It has none to start";
+      says(called, [["", none], ...(isThere ? [] : keeps.map(([of]): Choice => [of, `${of}, which is not there any more`])), ...(found?.functions ?? []).map((one): Choice => [one.name, one.name])], kept);
+      fill();
+    };
+    const entry = picker("Reagent", entries, { value: base, ...(optional ? { optional } : {}), chose: () => {
+      isAnew = true;
+      says(version, [["", ""]]);
+      void read();
+    } });
+    version.addEventListener("change", () => {
+      isAnew = true;
+      void read();
+    });
+    called.addEventListener("change", () => {
+      isAnew = true;
+      fill();
+    });
+    const clear = () => {
+      isAnew = false;
+      entry.clear();
+      says(version, [[began, began]], began);
+      void read();
+    };
+    clear();
+    const chosen = (): Reagent | undefined => {
+      const of = entry.read();
+      if (is && !isAnew && (!filled || filled.isUntouched())) return is;
+      if (of === undefined) return undefined;
+      if (called.value === "") throw new Missing("Which function of the reagent it starts is missing.");
+      if (!filled || !looked) throw new Missing(`What ${called.value} is given is still being read, or could not be. Choose the reagent again.`);
+      const input = filled.read();
+      const at = version.value || (pins ? looked.version : undefined);
+      return { entry: at ? `${of}:${at}` : of, function: called.value, input };
+    };
+    return { element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), labelled(receives ? "Function that takes the delivery" : "Function", called), args), read: chosen, clear };
+  },
+});
 
 /** How far this screen's clock is from UTC. */
 export const zone = () => 0 - new Date().getTimezoneOffset();
@@ -194,6 +264,8 @@ export const timed = (is?: When): Field => ({
         case "once": {
           const of = Date.parse(once.value);
           if (Number.isNaN(of)) throw new Missing("The day and the time it starts at are missing.");
+          // An hour that the clocks pass over is no time, and is read as another.
+          if (local(of) !== once.value.slice(0, 16)) throw new Missing("There is no such time on that day: the clocks are put forward then. Choose another.");
           return { at: of };
         }
         case "cron":

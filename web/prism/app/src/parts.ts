@@ -45,9 +45,8 @@ export interface Field {
   value?: string | number | boolean;
   /** For a `choice`: the few there ever are, the first of them chosen. */
   options?: Choice[];
-  /** For a `pick`: what the page found to choose from, and who is told what was chosen. */
+  /** For a `pick`: what the page found to choose from. */
   choices?: Choices;
-  chose?(value: string): void;
   optional?: boolean;
   /** It names the thing that the form writes. */
   names?: true;
@@ -115,12 +114,11 @@ export class Choices {
     this.#none = none;
   }
 
-  /** `none` is said of this list where it is empty, and what was said at first otherwise. */
-  async offer(coming: Promise<readonly Choice[]>, none = this.#none): Promise<void> {
+  async offer(coming: Promise<readonly Choice[]>): Promise<void> {
     this.#last = coming;
     this.#tell([], "Loading…", false, true);
     const [now, says, known] = await coming.then(
-      (now): [readonly Choice[], string, boolean] => [apart(now), now.length === 0 ? none : "", true],
+      (now): [readonly Choice[], string, boolean] => [apart(now), now.length === 0 ? this.#none : "", true],
       (): [readonly Choice[], string, boolean] => [[], "This list could not be read.", false],
     );
     if (this.#last === coming) this.#tell(now, says, known);
@@ -580,7 +578,7 @@ const MANY = 12;
 const helps = ({ help }: Field) => (typeof help === "string" ? el("span", { class: "quiet" }, help) : help);
 
 /** A choice of one among `choices`, by what they are called: no person types what stands for one. */
-export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: (value: string) => unknown } = {}): Omit<Control, "read"> & { read(): string | undefined } {
+export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Omit<Control, "read"> & { read(): string | undefined } {
   let value = first;
   const find = el("input", { type: "search", "aria-label": `Find: ${label}`, placeholder: "Find", autocomplete: "off" });
   const select = el("select", { "aria-label": label });
@@ -604,7 +602,7 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   find.addEventListener("input", show);
   select.addEventListener("change", () => {
     value = select.value;
-    chose(value);
+    chose();
   });
   choices.watch((isAnother) => {
     // What was chosen from another list is chosen no more. What the page itself began with stays until its person chooses.
@@ -634,7 +632,7 @@ function lost(text: string): string | undefined {
 }
 
 /** The JSON object that is written as `typed` in what is called `label`. Fails, and says why, where it is none: what a person wrote is never left out unsaid. */
-function object(typed: string, label: string): object {
+export function object(typed: string, label: string): object {
   let said: unknown;
   try {
     said = JSON.parse(typed);
@@ -647,13 +645,10 @@ function object(typed: string, label: string): object {
   return said;
 }
 
-function control({ kind = "text", value, options = [], choices, chose, optional, like, exact, was, make }: Field, label: string): Control {
+function control({ kind = "text", value, options = [], choices, optional, like, exact, was, make }: Field, label: string): Control {
   if (make) return make();
   const first = value === undefined ? "" : String(value);
-  if (choices) {
-    const made = picker(label, choices, { value: first, ...(optional ? { optional } : {}), ...(chose ? { chose } : {}) });
-    return { ...made, clear: () => (made.clear(), chose?.(first)) };
-  }
+  if (choices) return picker(label, choices, { value: first, ...(optional ? { optional } : {}) });
   if (kind === "check") {
     const element = el("input", { type: "checkbox" });
     element.checked = value === true;

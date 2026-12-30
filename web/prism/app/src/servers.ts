@@ -49,7 +49,7 @@ export function servers(ground: Ground, page: Page): void {
   const { element: shown, chooses } = page.detail();
   const has: Has = { programs: new Choices("You added no program that is a server of tools"), credentials: new Choices("You stored no credential one could take") };
   void has.programs.offer(programChoices(ground, "mcp"));
-  void has.credentials.offer(credentialChoices(ground, "api_key", "oauth", "bundle"));
+  void has.credentials.offer(credentialChoices(ground, "api_key", "oauth"));
   const list = page.list(
     async () => {
       const answer = await kernel.call("toolserver.list", {});
