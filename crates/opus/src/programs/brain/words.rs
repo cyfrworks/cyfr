@@ -642,7 +642,7 @@ impl From<&event::Refused> for BrainRefused {
         };
         Self {
             how,
-            says: says(&refused.reason),
+            says: says(refused.reason.as_str()),
         }
     }
 }
@@ -718,7 +718,7 @@ impl From<Native> for BrainSaid {
             },
             Native::Error(failure) => Self::Failed {
                 kind: failure.kind.into(),
-                says: says(&failure.message),
+                says: says(failure.message.as_str()),
             },
         }
     }

@@ -4,8 +4,10 @@
 package brainwire
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -178,6 +180,30 @@ func TestAnAskIsWrittenWithAsMuchAsCYFRReadsOfOne(t *testing.T) {
 		_, err := EncodeEvent(askOf(c.Values, max(c.Depth, 3)))
 		if c.Reads && err != nil || !c.Reads && !errors.Is(err, ErrTooLarge) {
 			t.Errorf("%s: %v", c.Name, err)
+		}
+	}
+}
+
+// Why a command was not done can end in anything the system or a program
+// says. It is written within its bound, its kind kept.
+func TestWhateverARefusalSaysIsWrittenWithinItsBound(t *testing.T) {
+	for _, c := range []struct{ said, begins, ends string }{
+		{"It did not start: no such file.", "It did not start: no such file.", ""},
+		{"It did not start: " + strings.Repeat("x", 1<<20), "It did not start: xxx", cutMark},
+		{"It did not start: " + strings.Repeat("a line\n", 1<<16) + "quota exhausted", "It did not start: " + cutMark + "\n", "quota exhausted"},
+		{strings.Repeat("é", 1<<20), "éé", cutMark},
+		{strings.Repeat("\xffa", MaxDetailBytes), "\uFFFDa\uFFFDa", cutMark},
+	} {
+		var out bytes.Buffer
+		if err := NewConn("test", &out, io.Discard).Refuse("r", c.said); err != nil {
+			t.Fatalf("%.40q is not written: %v", c.said, err)
+		}
+		_, members, err := ReadLine(bytes.TrimSuffix(out.Bytes(), []byte("\n")), Events)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Str(members, "reason"); len(got) > MaxDetailBytes || !strings.HasPrefix(got, c.begins) || !strings.HasSuffix(got, c.ends) {
+			t.Errorf("%.40q is written as %.80q, %d bytes", c.said, got, len(got))
 		}
 	}
 }
