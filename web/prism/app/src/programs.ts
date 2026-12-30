@@ -67,7 +67,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const made = ({ warnings = [] }: Made) => ["It is done.", ...warnings].join(" ");
   const changing = el("div", {});
   const change = (program: Program) => {
-    const form = page.form("program.update", fields(program), (filled) => ({ ...given(filled), program: program.program, seen: program.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program.program}`, undefined, { of: program.program, ended: ({ updated }) => made(updated) });
+    const form = page.form("program.update", fields(program), (filled) => ({ ...given(filled), program: program.program, seen: program.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program.program}`, undefined, { of: () => program.program, ended: ({ updated }) => made(updated) });
     form.setAttribute("open", "");
     return form;
   };

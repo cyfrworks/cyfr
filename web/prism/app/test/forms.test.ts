@@ -85,7 +85,7 @@ for (const [way, close] of WAYS) {
       note.resolve(answer);
       await rest();
       assert.deepEqual([done, made.open, typed.value, said(made), send.disabled], [[], true, "Another note.", "", false]);
-      assert.equal(late(made), `What you sent before you closed this: ${says}`);
+      assert.equal(late(made), `What was sent for this before: ${says}`);
       // It is one attempt after the other: the next is sent, and what was said of the last goes.
       send.click();
       assert.deepEqual([kernel.asked("note.add").length, late(made)], [2, ""]);
@@ -103,7 +103,7 @@ test("an answer that comes between a form's closing and the browser's word of it
   note.resolve({ added: { note: "one" } });
   await rest();
   made.dispatch("toggle");
-  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What you sent before you closed this: It is done."]);
+  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What was sent for this before: It is done."]);
 });
 
 test("a form closed and opened again before the browser says either has ended its attempt", async () => {
@@ -118,7 +118,7 @@ test("a form closed and opened again before the browser says either has ended it
   await rest();
   note.resolve({ added: { note: "one" } });
   await rest();
-  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What you sent before you closed this: It is done."]);
+  assert.deepEqual([done, typed.value, late(made)], [[], "One note.", "What was sent for this before: It is done."]);
 });
 
 test("a form closed while it looks at what is there sends nothing", async () => {
@@ -257,7 +257,8 @@ async function sourced(files: Record<string, string | Buffer>, more: Json = {}) 
         const [piece, next] = [whole.slice(from, from + PIECE), from + PIECE < whole.length ? { next: from + PIECE } : {}];
         return { file: { content: typeof piece === "string" ? { text: piece } : { base64: piece.toString("base64") }, path: file, revision: held.revision, ...next } };
       }
-      const { entry: of } = reads("entry.inspect", { entry: named }) as Json;
+      // It names the entry, and not the version it was asked for by.
+      const { entry: of } = reads("entry.inspect", { entry: named.split(":").slice(0, 2).join(":") }) as Json;
       const later = Object.keys(held.files).filter((path) => after === undefined || path > after);
       return { entry: { ...of, source: { revision: held.revision, more: later.length > 1, files: later.slice(0, 1).map((path) => ({ path, bytes: held.files[path]?.length })) } } };
     },
@@ -269,8 +270,13 @@ async function sourced(files: Record<string, string | Buffer>, more: Json = {}) 
     },
     ...more,
   });
-  const view = entry(ground, ENTRY).element as unknown as Page;
-  await rest();
+  /** The entry's page, come to by `named`: the entry itself, or a version of it. */
+  const opens = async (named = ENTRY) => {
+    const view = entry(ground, named).element as unknown as Page;
+    await rest();
+    return view;
+  };
+  const view = await opens();
   const makes = async (path: string, text: string) => {
     const open = form(view, "New file");
     open.open = true;
@@ -280,7 +286,7 @@ async function sourced(files: Record<string, string | Buffer>, more: Json = {}) 
     return open;
   };
   const elsewhere = (path: string, text: string) => void ((held.files[path] = text), held.revision++);
-  return { kernel, held, view, makes, elsewhere };
+  return { kernel, held, view, opens, makes, elsewhere };
 }
 
 test("a new file of a source whose name was taken meanwhile is written over it only once what is there was shown", async () => {
@@ -387,7 +393,92 @@ test("a file that is edited is saved once, though its editor is closed and opene
   assert.match(late(next), /not answered yet/);
   write.resolve({ written: { revision: 5 } });
   await rest();
-  assert.deepEqual([late(next), next.classed("send")[0]?.disabled, next.tagged("textarea")[0]?.value], ["What you sent before you closed this: It is done.", false, "a"]);
+  assert.deepEqual([late(next), next.classed("send")[0]?.disabled, next.tagged("textarea")[0]?.value], ["What was sent for this before: It is done.", false, "a"]);
+});
+
+test("a file has one write under way, by whichever way its entry was come to and from whichever form", async () => {
+  const writes: { resolve(answer: unknown): void }[] = [];
+  const { kernel, opens } = await sourced({ "a.txt": "a", "b.txt": "b" }, {
+    "source.write": () => {
+      const write = later();
+      writes.push(write);
+      return write.promise;
+    },
+  });
+  const edits = async (view: Page) => {
+    view.button("Edit").click();
+    await rest();
+    return form(view, "Edit a.txt");
+  };
+  const forked = await opens(`${ENTRY}:0.5.0`);
+  (await edits(forked)).button("Save").click();
+  assert.equal(kernel.asked("source.write")[0]?.entry, ENTRY);
+
+  const installed = await opens();
+  const again = await edits(installed);
+  assert.deepEqual([again.classed("send")[0]?.disabled, late(again)], [true, "What was sent for this before is not answered yet. It can be sent again once it is."]);
+  // A new file of that name is the same file: it is asked as the name is typed, and once more as it is sent.
+  const fresh = form(installed, "New file");
+  fresh.open = true;
+  const [path, content] = [fresh.tagged("input")[0], fresh.tagged("textarea")[0]] as [Page, Page];
+  [path.value, content.value] = ["b.txt", "mine"];
+  path.dispatch("input");
+  assert.equal(fresh.classed("send")[0]?.disabled, false);
+  path.value = "a.txt";
+  fresh.classed("send")[0]?.click();
+  await rest();
+  fresh.classed("send")[0]?.click();
+  await rest();
+  path.dispatch("input");
+  assert.deepEqual([kernel.asked("source.write").length, fresh.classed("send")[0]?.disabled], [1, true]);
+
+  writes[0]?.resolve({ written: { revision: 5 } });
+  await rest();
+  for (const made of [again, fresh]) assert.deepEqual([made.classed("send")[0]?.disabled, late(made)], [false, "What was sent for this before: It is done."]);
+});
+
+test("what is kept of what ended unread is how, and of the last ones alone", async () => {
+  const { ground } = setup({ "crew.set": ({ name }: Json) => ({ set: { member: member(1, "", name) } }) });
+  const makes = (name: string) => new AppPage(ground, "Example").form("crew.set", [{ name: "text" }], ({ text }) => ({ name, text }), undefined, "Set", undefined, { of: () => name, ended: () => `${name} is set.` }) as unknown as Page;
+  for (let nth = 0; nth < 60; nth++) {
+    const made = makes(`n${nth}`);
+    made.open = true;
+    (made.tagged("input")[0] as Page).value = "x";
+    made.classed("send")[0]?.click();
+    made.button("Cancel").click();
+    await rest();
+  }
+  const known = Array.from({ length: 60 }, (_, nth) => late(makes(`n${nth}`)) !== "");
+  assert.deepEqual(known, Array.from({ length: 60 }, (_, nth) => nth >= 10));
+});
+
+test("a file is edited as it stood at one revision, and only the last that was asked for", async () => {
+  const long = "0123456789".repeat(7);
+  const { held, view, kernel } = await sourced({ "a.txt": long });
+  const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+  let changes = 1;
+  kernel.answers["entry.inspect"] = (args: Json) => {
+    if (args.from === 2 * PIECE && changes > 0) {
+      changes--;
+      held.files["a.txt"] = `${held.revision}${long.slice(1)}`;
+      held.revision++;
+    }
+    return reads(args);
+  };
+  view.button("Edit").click();
+  await rest();
+  const editor = form(view, "Edit a.txt");
+  assert.equal(editor.tagged("textarea")[0]?.value, held.files["a.txt"]);
+  editor.button("Save").click();
+  await rest();
+  assert.equal(kernel.asked("source.write").at(-1)?.at, 5);
+
+  // One that is written again and again is not offered to be saved over in parts.
+  changes = 9;
+  view.button("Edit").click();
+  await rest();
+  assert.equal(form(view, "Edit a.txt"), undefined);
+  assert.match(said(view), /could not be read whole/);
 });
 
 test("a file that was changed elsewhere while it was edited is shown before it is saved over", async () => {
@@ -417,7 +508,7 @@ test("a build that was asked for before its form was closed is said to stand as 
     open.button("Cancel").click();
     built.resolve({ build: { build: "b1", entry: ENTRY, ...build } });
     await rest();
-    assert.equal(late(open), `What you sent before you closed this: ${says}`);
+    assert.equal(late(open), `What was sent for this before: ${says}`);
   }
 });
 
@@ -459,7 +550,7 @@ test("a tool that is being called is not called again by whoever comes back to i
 
   returned.resolve({ returned: { content: "no funds", cut: false, failed: true } });
   await rest();
-  assert.deepEqual([late(last), last.classed("send")[0]?.disabled], ["What you sent before you closed this: The tool was called, and it failed.", false]);
+  assert.deepEqual([late(last), last.classed("send")[0]?.disabled], ["What was sent for this before: The tool was called, and it failed.", false]);
   // It was read: whoever comes again finds a form that says nothing of it.
   assert.equal(late(await comes(0)), "");
 });
@@ -473,10 +564,10 @@ test("how something ended is there for whoever comes back only once it has", asy
   note.resolve({ added: { note: "one" } });
   await rest();
   const next = new AppPage(ground, "Example").form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body })) as unknown as Page;
-  assert.equal(late(next), "What you sent before you closed this: It is done.");
+  assert.equal(late(next), "What was sent for this before: It is done.");
   next.open = true;
   await rest();
-  assert.equal(late(next), "What you sent before you closed this: It is done.");
+  assert.equal(late(next), "What was sent for this before: It is done.");
   next.button("Cancel").click();
   assert.deepEqual([late(next), kernel.asked("note.add").length], ["", 1]);
 });
