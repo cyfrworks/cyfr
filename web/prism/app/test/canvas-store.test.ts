@@ -188,7 +188,7 @@ test("a form that changes under a draft keeps what was typed, lays it against th
   const changed: FormField[] = [{ key: "name", label: "Full name", asks: "words", needed: true }, { key: "size", label: "Size", asks: "one", choices: ["Small"] }, { key: "age", label: "Age", asks: "figure" }];
   home.says("canvas.changes", batch(6, [form("face-2", changed, { changed: 6 })]));
   const draft = store.draft("signup");
-  assert.deepEqual([draft?.earlier, draft?.values, draft?.unsent], [true, { name: { words: "Ana" } }, [{ label: "Size", says: "Large" }, { label: "Send me news", says: "Yes" }]]);
+  assert.deepEqual([draft?.earlier, Object.fromEntries(draft?.values ?? []), draft?.unsent], [true, { name: { words: "Ana" } }, [{ label: "Size", says: "Large" }, { label: "Send me news", says: "Yes" }]]);
   // A press that was aimed at the form as it was sends nothing. A fresh one, on the form as it is, does.
   assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: "face-1" }), "changed");
   assert.equal(home.asked("canvas.act").length, 0);
@@ -205,7 +205,7 @@ test("an act the home answers as changed publishes nothing, reads the control ag
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
   assert.equal(await store.send("signup", { made: store.view("signup")?.made ?? 0, face: "face-1" }), "changed");
   assert.deepEqual(home.asked("canvas.read").at(-1), { thread: THREAD, of: { nodes: ["signup"] } });
-  assert.deepEqual([store.view("signup")?.face, store.draft("signup")?.values, store.draft("signup")?.earlier], ["face-2", { name: { words: "Ana" } }, true]);
+  assert.deepEqual([store.view("signup")?.face, Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.earlier], ["face-2", { name: { words: "Ana" } }, true]);
 });
 
 test("a control says what was done with the face of the view that was drawn, and never with one it did not show", async () => {
@@ -283,7 +283,7 @@ test("what is typed into a form goes to the form it was typed into: never to ano
   // What was picked was the second of the choices on the screen. The form lists it first.
   store.fill("signup", before, "size", { picked: [1] }, ["Small", "Large"]);
   const draft = store.draft("signup");
-  assert.deepEqual([draft?.earlier, draft?.values, draft?.unsent, draft?.face], [true, { name: { words: "Ana" }, size: { picked: [0] } }, [{ label: "news", says: "Yes" }], "face-10"]);
+  assert.deepEqual([draft?.earlier, Object.fromEntries(draft?.values ?? []), draft?.unsent, draft?.face], [true, { name: { words: "Ana" }, size: { picked: [0] } }, [{ label: "news", says: "Yes" }], "face-10"]);
 });
 
 test("a read that was on its way when a node was removed cannot bring it back, however late its answer is merged", async () => {
@@ -347,7 +347,7 @@ test("an answer to an earlier sending leaves what was typed since, and never the
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana Maria" });
   sent.resolve({ acted: { revision: 5, told: true } });
   assert.equal(await sending, "acted");
-  assert.deepEqual(store.draft("signup")?.values, { name: { words: "Ana Maria" } });
+  assert.deepEqual(Object.fromEntries(store.draft("signup")?.values ?? []), { name: { words: "Ana Maria" } });
 
   // The form is replaced while a sending flies, and its person fills in the new one.
   const again = later<unknown>();
@@ -358,7 +358,7 @@ test("an answer to an earlier sending leaves what was typed since, and never the
   store.fill("signup", seen(store, "signup"), "name", { words: "for the new form" });
   again.resolve({ acted: { revision: 8, told: true } });
   await second;
-  assert.deepEqual([store.draft("signup")?.made, store.draft("signup")?.values], [7, { name: { words: "for the new form" } }]);
+  assert.deepEqual([store.draft("signup")?.made, Object.fromEntries(store.draft("signup")?.values ?? [])], [7, { name: { words: "for the new form" } }]);
 });
 
 test("a question that takes one answer where it took several keeps none of them, and nothing a form no longer shows is sent", async () => {
@@ -369,10 +369,10 @@ test("a question that takes one answer where it took several keeps none of them,
   store.fill("signup", seen(store, "signup"), "name", { words: "Ana" });
   // Still several, but the first choice is gone: the others stay, each at the place it has among those that are left.
   home.says("canvas.changes", batch(5, [form("face-2", [{ ...(days[0] as FormField), choices: ["Tuesday", "Wednesday"] }, days[1] as FormField], { changed: 5 })]));
-  assert.deepEqual([store.draft("signup")?.values.days, store.draft("signup")?.unsent], [{ picked: [0, 1] }, [{ label: "Days", says: "Monday" }]]);
+  assert.deepEqual([store.draft("signup")?.values.get("days"), store.draft("signup")?.unsent], [{ picked: [0, 1] }, [{ label: "Days", says: "Monday" }]]);
   // Now it takes one alone: neither of the two is the one, so neither stays.
   home.says("canvas.changes", batch(6, [form("face-3", [{ ...(days[0] as FormField), asks: "one" }, days[1] as FormField], { changed: 6 })]));
-  assert.deepEqual([store.draft("signup")?.values, store.draft("signup")?.unsent.at(-1)], [{ name: { words: "Ana" } }, { label: "Days", says: "Tuesday, Wednesday" }]);
+  assert.deepEqual([Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.unsent.at(-1)], [{ name: { words: "Ana" } }, { label: "Days", says: "Tuesday, Wednesday" }]);
   assert.equal(await store.send("signup", seen(store, "signup")), "acted");
   assert.deepEqual(home.asked("canvas.act")[0]?.did, { sent: [{ key: "name", value: { words: "Ana" } }] });
 });
@@ -448,7 +448,7 @@ test("an answer to something said in a reading that is over says nothing of the 
   sent.resolve({ acted: { revision: 5, told: true } });
   pressed.resolve(new Error("the home fell over"));
   assert.deepEqual([await sending, await pressing], ["over", "over"]);
-  assert.deepEqual([store.draft("signup")?.values, store.draft("signup")?.sending, notices], [{ name: { words: "typed in the new reading" } }, false, []]);
+  assert.deepEqual([Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.sending, notices], [{ name: { words: "typed in the new reading" } }, false, []]);
 });
 
 test("what a question no longer takes in its form is never sent: a day is a day, and a figure a figure", async () => {
@@ -459,21 +459,21 @@ test("what a question no longer takes in its form is never sent: a day is a day,
   store.fill("signup", seen(store, "signup"), "much", { words: "12.50" });
   // The first question now asks for a day, which no date field could show "Ana" as. The second asks for a figure, which "12.50" is.
   home.says("canvas.changes", batch(5, [form("face-2", [{ key: "who", label: "When", asks: "date" }, { key: "much", label: "How much", asks: "figure" }], { changed: 5 })]));
-  assert.deepEqual([store.draft("signup")?.values, store.draft("signup")?.unsent], [{ much: { words: "12.50" } }, [{ label: "Who", says: "Ana" }]]);
+  assert.deepEqual([Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.unsent], [{ much: { words: "12.50" } }, [{ label: "Who", says: "Ana" }]]);
   assert.equal(await store.send("signup", seen(store, "signup")), "acted");
   assert.deepEqual(home.asked("canvas.act")[0]?.did, { sent: [{ key: "much", value: { words: "12.50" } }] });
 
   // What its person types into the question as it stands is kept as typed, and said to be no day when they send it.
   store.fill("signup", seen(store, "signup"), "who", { words: "2026-02-30" });
   assert.equal(await store.send("signup", seen(store, "signup")), "refused");
-  assert.deepEqual([store.draft("signup")?.trouble, store.draft("signup")?.values, home.asked("canvas.act").length], ["When is not a day.", { who: { words: "2026-02-30" } }, 1]);
+  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["When is not a day.", { who: { words: "2026-02-30" } }, 1]);
   store.fill("signup", seen(store, "signup"), "who", { words: "2026-02-28" });
   assert.equal(await store.send("signup", seen(store, "signup")), "acted");
   assert.deepEqual(home.asked("canvas.act")[1]?.did, { sent: [{ key: "who", value: { words: "2026-02-28" } }] });
   // A figure has a point before its parts, and never a comma.
   store.fill("signup", seen(store, "signup"), "much", { words: "12,50" });
   assert.equal(await store.send("signup", seen(store, "signup")), "refused");
-  assert.deepEqual([store.draft("signup")?.trouble, store.draft("signup")?.values, home.asked("canvas.act").length], ["How much is not a figure.", { much: { words: "12,50" } }, 2]);
+  assert.deepEqual([store.draft("signup")?.trouble, Object.fromEntries(store.draft("signup")?.values ?? []), home.asked("canvas.act").length], ["How much is not a figure.", { much: { words: "12,50" } }, 2]);
 });
 
 test("a day there is none of is no day, and a draft that holds one does not stop the document from being merged", async () => {
@@ -482,7 +482,7 @@ test("a day there is none of is no day, and a draft that holds one does not stop
   store.fill("signup", seen(store, "signup"), "when", { words: "2026-13-01" });
   home.says("canvas.changes", batch(5, [form("face-2", [{ key: "when", label: "When", asks: "date" }], { changed: 5 }), note("a", "after", 5)]));
   // The whole batch is taken: the form, the node after it, and the revision.
-  assert.deepEqual([store.revision, store.view("signup")?.face, textOf(store, "a"), store.draft("signup")?.values, store.draft("signup")?.unsent], [5, "face-2", "after", {}, [{ label: "When", says: "2026-13-01" }]]);
+  assert.deepEqual([store.revision, store.view("signup")?.face, textOf(store, "a"), Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.unsent], [5, "face-2", "after", {}, [{ label: "When", says: "2026-13-01" }]]);
 });
 
 test("a reading that ends in the moment a page of it is merged asks for no further page", async () => {
@@ -505,7 +505,7 @@ test("a sending whose reading ends before it is done with its answer is not said
     return came;
   };
   assert.equal(await store.send("signup", seen(store, "signup")), "over");
-  assert.deepEqual([store.standing, store.draft("signup")?.values, store.draft("signup")?.sending], ["over", { name: { words: "Ana" } }, false]);
+  assert.deepEqual([store.standing, Object.fromEntries(store.draft("signup")?.values ?? []), store.draft("signup")?.sending], ["over", { name: { words: "Ana" } }, false]);
 });
 
 test("two edits of a node's rectangle that wait together are laid one on the other, side by side: neither takes what the other said", async () => {
@@ -535,4 +535,20 @@ test("a change is taken only with assets that are assets: one that is empty, or 
     const taken = !wrong.includes(asset);
     assert.deepEqual([store.standing, store.revision, store.assets().length, store.view("a")?.changed], taken ? ["live", 5, 1, 5] : ["fault", 4, 0, 4], JSON.stringify(asset));
   }
+});
+
+test("a question keyed by a name every object has is a question like any other: blank it is still needed, and what was cleared is not sent", async () => {
+  const fields: FormField[] = [{ key: "constructor", label: "Builder", asks: "words", needed: true }, { key: "__proto__", label: "Kind", asks: "words" }, { key: "words", label: "Notes", asks: "words" }];
+  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", fields)]), "canvas.act": { acted: { revision: 5, told: true } } });
+  await settle();
+  assert.equal(await store.send("signup", seen(store, "signup")), "refused");
+  assert.deepEqual([store.draft("signup")?.trouble, home.asked("canvas.act")], ["Still needed: Builder.", []]);
+
+  store.fill("signup", seen(store, "signup"), "__proto__", { words: "typed, then taken back" });
+  // What stands under one question is no answer to another, and gives the draft nothing it did not have.
+  assert.deepEqual([store.draft("signup")?.values.get("words"), store.draft("signup")?.values.get("__proto__")], [undefined, { words: "typed, then taken back" }]);
+  store.fill("signup", seen(store, "signup"), "__proto__", undefined);
+  store.fill("signup", seen(store, "signup"), "constructor", { words: "Ana" });
+  assert.equal(await store.send("signup", seen(store, "signup")), "acted");
+  assert.deepEqual(home.asked("canvas.act")[0]?.did, { sent: [{ key: "constructor", value: { words: "Ana" } }] });
 });
