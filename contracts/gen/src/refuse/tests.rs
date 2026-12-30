@@ -3,7 +3,7 @@
 
 //! A planted violation of every rule, and what refuses it.
 
-use serde_json::json;
+use serde_json::{Map, json};
 
 use super::*;
 use crate::authority::Authority;

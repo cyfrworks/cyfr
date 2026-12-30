@@ -96,6 +96,15 @@ pub mod source {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    SourceWriteAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    SourceWriteAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                    SourceWriteAnswer::Written { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]

@@ -68,6 +68,9 @@ pub mod shared_thread {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Start a shared thread, with you in it.
     pub struct SharedThreadCreate;
@@ -127,6 +130,9 @@ pub mod shared_thread {
         type Answer = SharedThreadCreateAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     impl ::prima::op::Keyed for SharedThreadCreate {}
@@ -258,6 +264,9 @@ pub mod shared_thread {
         type Answer = SharedThreadPairAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     impl ::prima::op::Keyed for SharedThreadPair {}
@@ -403,6 +412,9 @@ pub mod shared_thread {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Rename a shared thread, or change how you sit in it.
     pub struct SharedThreadUpdate;
@@ -491,6 +503,9 @@ pub mod shared_thread {
         type Answer = SharedThreadUpdateAnswer;
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

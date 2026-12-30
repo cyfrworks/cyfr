@@ -70,6 +70,9 @@ pub mod share {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     impl ::prima::op::Keyed for ShareAudience {}
     /// Let someone else use something of yours.
@@ -150,6 +153,9 @@ pub mod share {
         type Answer = ShareCreateAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     impl ::prima::op::Keyed for ShareCreate {}
@@ -316,6 +322,9 @@ pub mod share {
         type Answer = ShareRevokeAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

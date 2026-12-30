@@ -76,6 +76,9 @@ pub mod webhook {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     impl ::prima::op::Keyed for WebhookCreate {}
     /// End a webhook for good.
@@ -145,6 +148,14 @@ pub mod webhook {
         type Answer = WebhookDeleteAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    WebhookDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    WebhookDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     /// What other services start for you by sending to an address.

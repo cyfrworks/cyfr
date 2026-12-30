@@ -151,8 +151,12 @@ pub mod decision {
     pub enum DecisionCameTo {
         #[serde(rename = "done")]
         Done,
-        #[serde(rename = "undone")]
-        Undone,
+        #[serde(rename = "begun")]
+        Begun,
+        #[serde(rename = "nothing")]
+        Nothing,
+        #[serde(rename = "failed")]
+        Failed,
         #[serde(rename = "refused")]
         Refused,
         #[serde(rename = "unsigned")]

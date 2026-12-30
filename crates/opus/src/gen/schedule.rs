@@ -72,6 +72,14 @@ pub mod schedule {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ScheduleDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    ScheduleDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
     }
     /// What starts at a time for you.
     pub struct ScheduleList;
@@ -247,6 +255,14 @@ pub mod schedule {
         type Answer = ScheduleSetAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ScheduleSetAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    ScheduleSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     impl ::prima::op::Keyed for ScheduleSet {}

@@ -202,6 +202,14 @@ pub mod crew {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    CrewSetAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                    CrewSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]

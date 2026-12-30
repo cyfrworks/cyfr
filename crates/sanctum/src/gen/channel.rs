@@ -65,6 +65,9 @@ pub mod channel {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// The chats that reach your Aqua.
     pub struct ChannelList;
@@ -231,6 +234,9 @@ pub mod channel {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Begun)
+        }
     }
     /// End a chat for good.
     pub struct ChannelRevoke;
@@ -293,6 +299,9 @@ pub mod channel {
         type Answer = ChannelRevokeAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     /// Set whether a chat may allow something once, and pause it or have it go on.
@@ -372,6 +381,9 @@ pub mod channel {
         type Answer = ChannelUpdateAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     #[derive(

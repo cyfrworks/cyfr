@@ -74,6 +74,9 @@ pub mod door {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Make someone an administrator of this CYFR no more.
     pub struct DoorDemote;
@@ -136,6 +139,9 @@ pub mod door {
         type Answer = DoorDemoteAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     /// Let an account into this CYFR no more.
@@ -209,6 +215,9 @@ pub mod door {
         type Answer = DoorDenyAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     /// Who may come into this CYFR, and who is in it.
@@ -301,6 +310,9 @@ pub mod door {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Make someone an administrator of this CYFR.
     pub struct DoorPromote;
@@ -365,6 +377,9 @@ pub mod door {
         type Answer = DoorPromoteAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     impl ::prima::op::Keyed for DoorPromote {}

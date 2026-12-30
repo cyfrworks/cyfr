@@ -68,6 +68,9 @@ pub mod athanor {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Begun)
+        }
     }
     impl ::prima::op::Keyed for AthanorErase {}
     /// Who you are here, and how your athanor stands.

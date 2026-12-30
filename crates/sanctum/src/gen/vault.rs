@@ -98,6 +98,9 @@ pub mod vault {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Begun)
+        }
     }
     /// The key a new secret is sealed to, and whose vault it goes in.
     pub struct VaultIntake;
@@ -343,6 +346,9 @@ pub mod vault {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     impl ::prima::op::Keyed for VaultPut {}
     /// End a credential for good.
@@ -406,6 +412,9 @@ pub mod vault {
         type Answer = VaultRevokeAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     /// Rename a credential, make it the one used first, or narrow where it may be sent.
@@ -498,6 +507,9 @@ pub mod vault {
         type Answer = VaultUpdateAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

@@ -92,6 +92,17 @@ pub mod toolserver {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ToolserverCallAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    ToolserverCallAnswer::Returned { failed, .. } if *failed => {
+                        ::prima::op::CameTo::Failed
+                    }
+                    ToolserverCallAnswer::Returned { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
     }
     impl ::prima::op::Keyed for ToolserverCall {}
     /// Connect a server whose tools your Aqua and your reagents may use.
@@ -172,6 +183,9 @@ pub mod toolserver {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     impl ::prima::op::Keyed for ToolserverCreate {}
     /// Disconnect a tool server.
@@ -235,6 +249,9 @@ pub mod toolserver {
         type Answer = ToolserverDeleteAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     /// How a tool server of yours is reached, and what it may offer.
@@ -503,6 +520,9 @@ pub mod toolserver {
         type Answer = ToolserverUpdateAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     impl ::prima::op::Keyed for ToolserverUpdate {}

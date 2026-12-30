@@ -135,6 +135,9 @@ pub mod system {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     impl ::prima::op::Keyed for SystemBroaden {}
     /// A change of yours that waits for your signature.
@@ -259,6 +262,9 @@ pub mod system {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Have something of yours that was suspended be in use again.
     pub struct SystemReenable;
@@ -318,6 +324,9 @@ pub mod system {
         type Answer = SystemReenableAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     impl ::prima::op::Keyed for SystemReenable {}
@@ -399,6 +408,9 @@ pub mod system {
         type Answer = SystemSettleAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     impl ::prima::op::Keyed for SystemSettle {}

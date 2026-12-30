@@ -72,6 +72,9 @@ pub mod thread {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     impl ::prima::op::Keyed for ThreadCreate {}
     /// The threads that are yours, the newest first.
@@ -221,6 +224,14 @@ pub mod thread {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Own(args.thread))
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ThreadStopAnswer::Idle { .. } => ::prima::op::CameTo::Nothing,
+                    ThreadStopAnswer::Stopped { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
     }
     /// Rename a thread of yours, or put it away.
     pub struct ThreadUpdate;
@@ -302,6 +313,9 @@ pub mod thread {
         type Answer = ThreadUpdateAnswer;
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Own(args.thread))
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     /// What is said and done in a thread, in order.

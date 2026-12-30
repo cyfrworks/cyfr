@@ -199,6 +199,9 @@ pub mod message {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             args.thread
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     impl ::prima::op::Keyed for MessageSend {}
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

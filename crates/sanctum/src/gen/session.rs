@@ -60,6 +60,9 @@ pub mod session {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Where you are signed in, and your devices here.
     pub struct SessionList;
@@ -177,6 +180,9 @@ pub mod session {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Open a session in the browser beside a device of yours.
     pub struct SessionUnlock;
@@ -245,6 +251,14 @@ pub mod session {
         type Answer = SessionUnlockAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    SessionUnlockAnswer::Challenge(..) => ::prima::op::CameTo::Begun,
+                    SessionUnlockAnswer::Ticketed { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     #[derive(

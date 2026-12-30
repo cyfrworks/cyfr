@@ -79,6 +79,14 @@ pub mod memory {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             args.thread.map(::prima::ThreadRef::Shared)
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    MemoryForgetAnswer::Absent { .. } => ::prima::op::CameTo::Nothing,
+                    MemoryForgetAnswer::Forgotten { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
     }
     /// What is remembered, the newest first.
     pub struct MemoryList;

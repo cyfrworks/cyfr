@@ -70,6 +70,14 @@ pub mod feed {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FeedDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    FeedDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
     }
     /// What is kept fresh for your pages.
     pub struct FeedList;
@@ -240,6 +248,14 @@ pub mod feed {
         type Answer = FeedSetAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FeedSetAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    FeedSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     /// What your feeds last returned, and each new result.

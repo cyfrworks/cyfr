@@ -262,6 +262,9 @@ pub mod run {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     impl ::prima::op::Keyed for RunStart {}
     /// Stop a run.
@@ -329,6 +332,14 @@ pub mod run {
         type Answer = RunStopAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    RunStopAnswer::Ended { .. } => ::prima::op::CameTo::Nothing,
+                    RunStopAnswer::Stopped { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     /// What a run says and does while it runs.

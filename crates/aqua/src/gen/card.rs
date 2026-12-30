@@ -85,6 +85,14 @@ pub mod card {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(args.thread)
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    CardActAnswer::Acted { .. } => ::prima::op::CameTo::Done,
+                    CardActAnswer::Refused { .. } => ::prima::op::CameTo::Nothing,
+                },
+            )
+        }
     }
     /// The cards of a thread, in the order they were put there.
     pub struct CardList;

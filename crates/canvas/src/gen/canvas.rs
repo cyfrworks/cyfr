@@ -79,6 +79,14 @@ pub mod canvas {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(args.thread)
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    CanvasActAnswer::Acted { .. } => ::prima::op::CameTo::Done,
+                    CanvasActAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                },
+            )
+        }
     }
     impl ::prima::op::Keyed for CanvasAct {}
     /// Draw on a thread's canvas.
@@ -160,6 +168,15 @@ pub mod canvas {
         type Answer = CanvasApplyAnswer;
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(args.thread)
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    CanvasApplyAnswer::Applied { .. } => ::prima::op::CameTo::Done,
+                    CanvasApplyAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    CanvasApplyAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                },
+            )
         }
     }
     impl ::prima::op::Keyed for CanvasApply {}

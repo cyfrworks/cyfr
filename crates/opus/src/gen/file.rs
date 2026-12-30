@@ -70,6 +70,9 @@ pub mod file {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Turn down files someone offered you.
     pub struct FileDecline;
@@ -134,6 +137,9 @@ pub mod file {
         type Answer = FileDeclineAnswer;
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
+        }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
         }
     }
     /// Delete a file or a folder of yours.
@@ -215,6 +221,14 @@ pub mod file {
         type Answer = FileDeleteAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    FileDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     /// What is in a folder of your files.
@@ -450,6 +464,14 @@ pub mod file {
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileMoveAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    FileMoveAnswer::Moved { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
     }
     /// Offer copies of files of yours to someone in a shared thread.
     pub struct FileOffer;
@@ -522,6 +544,14 @@ pub mod file {
         type Answer = FileOfferAnswer;
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileOfferAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    FileOfferAnswer::Offered { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     impl ::prima::op::Keyed for FileOffer {}
@@ -759,6 +789,9 @@ pub mod file {
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(::prima::ThreadRef::Shared(args.thread))
         }
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
     }
     /// Write a file of yours.
     pub struct FileWrite;
@@ -862,6 +895,15 @@ pub mod file {
         type Answer = FileWriteAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
+        }
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    FileWriteAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    FileWriteAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                    FileWriteAnswer::Written { .. } => ::prima::op::CameTo::Done,
+                },
+            )
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
