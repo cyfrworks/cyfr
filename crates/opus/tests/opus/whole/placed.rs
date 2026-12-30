@@ -15,6 +15,7 @@ use opus::ports::{LocusPlaces, NoPlace, Placed, Room};
 use opus::testkit::locus::backends::Heard;
 use opus::testkit::locus::builds::Reply;
 use opus::testkit::locus::homes::Homes;
+use opus::testkit::locus::pool::{Of, has};
 use opus::testkit::locus::worker::report;
 use opus::{
     DialedLocus, EgressPolicy, Loci, LocusClient, LocusDial, LocusEndpoint, LocusRole, NoLocus,
@@ -22,6 +23,7 @@ use opus::{
 };
 use prima::entry::EntryKind;
 use prima::locus::identity::Identities;
+use prima::locus::pool::HolderKind;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 
 use super::*;
@@ -581,4 +583,37 @@ async fn a_node_whose_locus_is_another_is_asked_for_and_taken_for_that() {
     role.replies(Reply::built(made()));
     assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
     assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+}
+
+/// What a node counts is believed of those whose work it has, and of nobody else.
+#[tokio::test(start_paused = true)]
+async fn a_node_counts_for_whom_it_has_and_for_nobody_else() {
+    let (one, [first, second], _builds) = placed().await;
+    let other = one.of_the_other();
+    for (locus, home) in [(&first, &one), (&second, &other)] {
+        has(&home.opus, home.me).await.unwrap();
+        locus.is_called_by(&home.opus);
+        locus.plays(HTTP, |guest| async move {
+            let called = guest.called_with();
+            guest.returns(&called).await.ok();
+        });
+        let run = home.starts(json!({})).await;
+        home.ends(run).await;
+    }
+    let today = one.sanctum.store().now().0 / 86_400_000;
+    let work = |of: &Home| Of::one(home(), athanor_of(of.me), today, HolderKind::Run);
+    let told = async |of: &Home| {
+        let days = json!({ "days": 1 });
+        crate::usage::told(&of.sanctum, &of.opus, &person(of.me), days).await
+    };
+    let read = || tokio::time::sleep(Duration::from_secs(12));
+    first.runs().counts(work(&one), 5_000);
+    second.runs().counts(work(&other), 7_000);
+    read().await;
+    let is = |amount| (vec![(today, "run", amount)], Vec::new());
+    assert_eq!((told(&one).await, told(&other).await), (is(5), is(7)));
+    // The second never had anything of the first person's.
+    second.runs().counts(work(&one), 9_000_000);
+    read().await;
+    assert_eq!((told(&one).await, told(&other).await), (is(5), is(7)));
 }
