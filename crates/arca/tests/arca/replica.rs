@@ -2183,7 +2183,7 @@ async fn what_is_committed_is_sent_before_all_that_waits() {
         // While this has the writer it is asked for what is to be sent, unless
         // that is there.
         let sends = async {
-            while !is_there(&store, committed) && waiting(&store, &["keeps", "control"]) <= left {
+            while !is_there(&store, committed) && waiting(&store, &["ships", "control"]) <= left {
                 tokio::time::sleep(Duration::from_millis(1)).await;
             }
         };

@@ -136,7 +136,7 @@ impl Shipper {
             && self.pending.is_none()
             && (sends || shared.standing.owes())
         {
-            let read = || home.workers.ask_now(Slot::Keeps, false, Engine::changes);
+            let read = || home.workers.ask_now(Slot::Ships, false, Engine::changes);
             self.reads(last, read)?;
         }
         if let Some(home) = &home {
@@ -272,7 +272,7 @@ impl Shipper {
             engine.fold();
             Ok(())
         };
-        let _ = home.workers.ask_now(Slot::Keeps, false, folds);
+        let _ = home.workers.ask_now(Slot::Ships, false, folds);
         Ok(())
     }
 
@@ -287,7 +287,7 @@ impl Shipper {
             let _ = is_done.recv_timeout(PRESSED);
             engine.fold();
         };
-        let asked = home.workers.ask(Slot::Keeps, false, Box::new(job));
+        let asked = home.workers.ask(Slot::Ships, false, Box::new(job));
         asked.map_err(|_| Unwritten::Unsettled)?;
         self.reads(false, || read.recv().unwrap_or(Err(StoreError::NotOwner)))?;
         self.sends(home)?;
@@ -320,7 +320,7 @@ impl Shipper {
                 let folds = engine.db.folds_as_it_closes(true);
                 folds.map_err(|why| failed("journal", &why))
             };
-            let _ = home.workers.ask_now(Slot::Keeps, false, folds);
+            let _ = home.workers.ask_now(Slot::Ships, false, folds);
         }
         Ok(())
     }

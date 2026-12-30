@@ -16,7 +16,7 @@
 //! but for the last as it closes: those are few, and are lost otherwise.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use arca::{Lane, StoreError};
@@ -58,12 +58,17 @@ struct Hour {
 /// was written (`write`). It has as many callers at most as the home has
 /// people, devices and standings, and begins with none as a home opens.
 #[derive(Default)]
-pub(crate) struct Tallies(Mutex<Hour>);
+pub(crate) struct Tallies {
+    hour: Mutex<Hour>,
+    /// How many are at work at something that may come to be counted
+    /// (`Unsaid`).
+    unsaid: AtomicUsize,
+}
 
 impl Tallies {
     fn held(&self) -> MutexGuard<'_, Hour> {
         // Nothing panics while it holds this lock.
-        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+        self.hour.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Whether one more row of `by` may be written, which is one of theirs
@@ -76,15 +81,10 @@ impl Tallies {
         takes
     }
 
-    /// Counts `row`, which is not written, among what `by` did of the kind.
-    fn counts(&self, by: Counted, class: Option<Class>, row: DecisionRow) {
-        let alike = Alike {
-            by: (by, row.stream),
-            named: row.named.clone(),
-            class,
-            answered: row.answered.clone(),
-        };
-        self.held().adds(alike, row);
+    /// Whether anything is on its way that may come to be counted. Whatever
+    /// was before this says that there is none is counted by then.
+    pub(crate) fn waits(&self) -> bool {
+        self.unsaid.load(Ordering::Acquire) > 0
     }
 
     /// What was only counted, the earliest first. Everyone begins anew.
@@ -130,10 +130,8 @@ impl Hour {
 /// though its caller has gone, and has this with it.
 pub(crate) struct Unsaid {
     core: Arc<Core>,
-    by: Counted,
-    class: Option<Class>,
     /// What there is to say.
-    row: DecisionRow,
+    rows: Vec<(Alike, DecisionRow)>,
     is_said: AtomicBool,
 }
 
@@ -144,11 +142,20 @@ impl Unsaid {
         class: Option<Class>,
         row: DecisionRow,
     ) -> Self {
+        let alike = Alike {
+            by: (by, row.stream),
+            named: row.named.clone(),
+            class,
+            answered: row.answered.clone(),
+        };
+        Self::all(core, vec![(alike, row)])
+    }
+
+    fn all(core: &Arc<Core>, rows: Vec<(Alike, DecisionRow)>) -> Self {
+        core.tallies.unsaid.fetch_add(1, Ordering::Relaxed);
         Self {
             core: core.clone(),
-            by,
-            class,
-            row,
+            rows,
             is_said: AtomicBool::new(false),
         }
     }
@@ -157,14 +164,33 @@ impl Unsaid {
     pub(crate) fn said(&self) {
         self.is_said.store(true, Ordering::Relaxed);
     }
+
+    /// Writes it down in `lane`. Where that comes to nothing it is counted by
+    /// the time this answers, and it is all the same if nobody waits for that.
+    async fn says(self, lane: Lane) -> Result<(), StoreError> {
+        let store = self.core.store.clone();
+        let written = store.write(lane, move |tx| {
+            let to = self.core.rows_mut(tx);
+            for (_, row) in &self.rows {
+                to.add_decision(&mut row.clone())?;
+            }
+            tx.after_commit(move || self.said());
+            Ok(())
+        });
+        written.await
+    }
 }
 
 impl Drop for Unsaid {
     fn drop(&mut self) {
+        let tallies = &self.core.tallies;
         if !*self.is_said.get_mut() {
-            let tallies = &self.core.tallies;
-            tallies.counts(self.by, self.class, self.row.clone());
+            let mut hour = tallies.held();
+            for (alike, row) in self.rows.drain(..) {
+                hour.adds(alike, row);
+            }
         }
+        tallies.unsaid.fetch_sub(1, Ordering::Release);
     }
 }
 
@@ -175,17 +201,10 @@ impl Drop for Unsaid {
 pub(crate) async fn keeps(core: &Arc<Core>, by: Counted, class: Option<Class>, row: DecisionRow) {
     let takes = core.tallies.takes((by, row.stream));
     let unsaid = Unsaid::of(core, by, class, row);
-    if !takes {
-        return;
+    if takes {
+        // One that failed is counted already.
+        let _: Result<(), StoreError> = unsaid.says(Lane::Audit).await;
     }
-    let written = core.store.write(Lane::Audit, move |tx| {
-        let mut row = unsaid.row.clone();
-        unsaid.core.rows_mut(tx).add_decision(&mut row)?;
-        tx.after_commit(move || unsaid.said());
-        Ok(())
-    });
-    // One that failed is counted already.
-    let _: Result<(), StoreError> = written.await;
 }
 
 /// Writes down in `lane` what was only counted, one row for each caller, name
@@ -194,19 +213,10 @@ pub(crate) async fn keeps(core: &Arc<Core>, by: Counted, class: Option<Class>, r
 pub(crate) async fn write(core: &Arc<Core>, lane: Lane) -> Result<usize, Refusal> {
     let counted = core.tallies.take();
     let mut wrote = Ok(counted.len());
-    for some in counted.chunks(BATCH) {
-        let (held, rows) = (core.clone(), some.to_vec());
-        let written = core.store.write(lane, move |tx| {
-            let to = held.rows_mut(tx);
-            rows.into_iter()
-                .try_for_each(|(_, mut row)| to.add_decision(&mut row))
-        });
-        if let Err(why) = written.await {
-            let mut hour = core.tallies.held();
-            for (alike, row) in some {
-                hour.adds(alike.clone(), row.clone());
-            }
-            drop(hour);
+    let some = counted.chunks(BATCH).map(<[_]>::to_vec);
+    let some: Vec<_> = some.map(|rows| Unsaid::all(core, rows)).collect();
+    for unsaid in some {
+        if let Err(why) = unsaid.says(lane).await {
             wrote = Err(Refusal::from(why));
         }
     }

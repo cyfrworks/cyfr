@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:a29b0cf1f30eea54892419dcebbcca412a8005764a5f19267b4329ba783f2aa1";
+    "sha256:3473db3e956b27bd34b78e9caf03ad55f8203cc64ccc94e921f1007f9866d518";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -646,6 +646,12 @@ pub const OPERATIONS: &[Operation] = &[
     },
     Operation {
         name: "toolserver.delete",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "toolserver.inspect",
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
