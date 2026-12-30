@@ -155,7 +155,7 @@ async function slice() {
   await page.call(KERNEL, send, GUARD_MS);
   await answer("Store this credential", "Sign");
   await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
-  await page.call(ACCOUNT, () => history.back());
+  await page.call(ACCOUNT, () => void setTimeout(() => history.back()));
   await page.waitFor(KERNEL, "the card, back from the account's page", says, CARD, "Store this credential");
   await page.waitFor(KERNEL, "the socket back", () => document.querySelector("header p").textContent === "");
   await sleep(GUARD_MS);
