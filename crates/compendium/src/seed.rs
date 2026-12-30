@@ -18,7 +18,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::task::{BoxFuture, Canceller, Exit, Token};
-use prima::{AthanorId, Class, EntryRef, Reason, Refusal};
+use prima::{AthanorId, Class, EntryRef, Reason, Refusal, ScopeSet};
 use sanctum::{ATHANOR_FOLLOW, ATHANOR_MADE, Bringing, Entered, Followed, Following, Unfollowed};
 
 use crate::activation::Active;
@@ -377,7 +377,7 @@ fn gives(
     Shipped(version): &Shipped,
     put: (Put, Keep),
 ) -> Result<Option<VersionId>, Refusal> {
-    rows::store(rows, version, put)?;
+    rows::store(rows, version, put, &ScopeSet::new())?;
     rows::seeds(rows, &tx.home(), version)?;
     Ok(VersionId::of(&version.manifest.entry))
 }

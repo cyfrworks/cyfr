@@ -70,8 +70,8 @@ impl Webhooks {
 }
 pub struct Files;      // the tree, and offers: offer, accept, decline, withdraw (§4.13)
 impl Files {
-    /// One file as it stands at `seen`, inside the caller's transaction. The grant is the authority: no `Admitted<FileRead>`.
-    pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str, seen: Revision) -> Result<FileAt, Refusal>;
+    /// One file as it stands, inside the caller's transaction. The grant is the authority: no `Admitted<FileRead>`.
+    pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str) -> Result<FileAt, Refusal>;
     /// What a picture is, for the turn that is about to be shown it. Never its bytes.
     pub async fn look(&self, op: Admitted<FileLook>) -> Result<FileLookAnswer, Refusal>;
 }
@@ -109,17 +109,19 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 | `opus_kept` | One row for each run tree that is over: the bytes kept of it, charged to its athanor, and how many of them give way |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
 | `opus_lines`, `opus_pins`, `opus_rates`, `opus_holds` | What a run tree works with: guarded calls by number, address pins, rate windows, and budget holds. All of it is deleted once the tree's root has ended |
-| `opus_schedules`, `opus_fires` | A schedule and its `standing_id`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
+| `opus_schedules`, `opus_fires` | A schedule, its `standing_id` and its `source_scopes`; unbroken spans of fired `due_at` timestamps so no time fires twice across clock steps |
 | `opus_webhooks`, `opus_deliveries` | A webhook and its `standing_id`; one unique row per `(webhook, delivery id)`, serving as the sole record of a delivery |
-| `opus_feeds` | A feed binding (grammar pinned by `feed.json`) and its `standing_id` |
+| `opus_armed` | The revision of its standing by which a schedule's or feed's next time, or that it has none, was last decided |
+| `opus_notes` | What a schedule or webhook bound to a thread said as it fired, where it goes, by which revision of its standing, and from what it was written (`source_scopes`), until `aqua.wake` takes it or that right is gone |
+| `opus_feeds` | A feed binding (grammar pinned by `feed.json`), its `standing_id` and its `source_scopes` |
 | `opus_definitions` | The last revision given to a program or a tool server of the athanor |
 | `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
 | `opus_programs`, `opus_sessions` | Program definitions; sessions with their generation, way, and kept folder ID |
 | `opus_disks` | Where the athanor's disk is, a node of the hosting group or the home's own Locus, and the disk's identity and last checkpoint as its Locus last signed for them (§4.16) |
 | `opus_disks_left` (`Home`) | The nodes that may have a folder or a disk which is nobody's any more, until each has none, with a revision that rises with each that is left there |
-| `opus_files` | `(athanor_id, path)` → blob, size, digest, revision, and the `read_scopes` of whatever wrote it: the person's file tree under `data/` |
-| `opus_file_offers` (`Shared`) | `(shared_thread_id, offer)`: sender, recipient, name, size, original digest, snapshot blob, state, expiry |
-| `opus_file_receipts` | In the recipient's athanor: custody blob, state, chosen and issued path, completer claim |
+| `opus_files` | `(athanor_id, path)` → blob, size, digest, revision, and `source_scopes`, which is what whoever wrote it had read, `name_scopes`, which is what its name was chosen from, and `folder_scopes`, which is what the name of each folder on its path was, one after the other: the person's file tree under `data/` |
+| `opus_file_offers` (`Shared`) | `(shared_thread_id, offer)`: sender, recipient, name, size, original digest, snapshot blob, state, expiry, and `source_scopes`, which only its sender's queries find |
+| `opus_file_receipts` | In the recipient's athanor: custody blob, state, chosen and issued path, completer claim, and `source_scopes`, the thread it was offered in |
 | `opus_usage` (`Home`) | Memory usage aggregated by person, kind, program name, and day |
 | `opus_outbox_cursors`, `opus_parked` (`Home`) | Consumer cursors and parked records |
 
@@ -129,21 +131,20 @@ The canonical event list lives in [arca.md](arca.md) §4.4: a record goes into t
 
 | Outbox record Opus emits | Consumers |
 |---|---|
-| `opus.run.ended` | `sanctum.run` withdraws its open cards; `opus.feed` keeps what a feed's run returned; `aqua.work` delivers the outcome to the waiting turn; `aqua.memory` captures it and `aqua.memory.publish` publishes it |
+| `opus.run.ended` | `sanctum.run` withdraws its open cards; `aqua.work` delivers the outcome to the waiting turn; `aqua.memory` captures it and `aqua.memory.publish` publishes it |
 | `opus.session.ended` | `sanctum.run` withdraws its open cards. A turn whose brain it was learns of the end from the session itself, not from this record ([aqua.md](aqua.md) §3.5) |
 | `opus.schedule.fired` | `aqua.wake` for schedules bound to a thread. Schedules bound to a reagent start their run in the same transaction and emit no outbox record |
 | `opus.webhook.received` | `aqua.wake` for webhooks bound to a thread. Webhooks bound to a reagent start their run in the same transaction and emit no outbox record |
 
 Signal-only notifications (not persisted in the outbox): `opus.run.started`, `opus.run.events`, `opus.offer.changed`, and program status changes.
 
-Opus runs eight outbox consumers:
+Opus runs seven outbox consumers:
 
 | Opus's consumer | Of | Reaction, committed with its cursor |
 |---|---|---|
 | `opus.card` | `sanctum.card.settled` | Resumes or terminates the parked attempt |
-| `opus.standing` | `sanctum.standing.changed` | Stops runs and sessions backed by the revoked or suspended standing |
+| `opus.standing` | `sanctum.standing.changed` | Stops the runs and sessions that had begun by a standing when it was suspended or revoked; what began since it was given back goes on. Deletes what was said before by a right that was gone (`opus_notes`). Arms the schedule, webhook, or feed of one given back: due at the first time after that, unless its person has set it since |
 | `opus.trigger` | `sanctum.standing.changed` | Deletes what is kept of a schedule, webhook, or feed whose standing was revoked for good, a bounded number of rows at a time |
-| `opus.feed` | `opus.run.ended` | Keeps the result of a feed's latest completed run, when it fits the shape the feed declares |
 | `opus.usage` | `sanctum.athanor.made` | Writes down the new athanor and its person, so its work is counted from then on (§4.14) |
 | `opus.offer` | `sanctum.seat.changed` | Ends open file offers between people who no longer sit in the same thread |
 | `opus.entry` | `compendium.entry.deactivated`, `compendium.entry.removed` | Suspends schedules, webhooks, and feeds that invoke the entry, whichever version they name. One that is active again by then changes nothing. Until it is heard, nothing starts all the same: a schedule, webhook, or feed is dispatched, and one given back is armed, only where the entry has an active version in that very transaction |
@@ -248,16 +249,17 @@ A scope is either an athanor or a shared thread. Each run tracks `read_scopes` a
 
 - Writing into a shared thread whose seated members cannot all read every scope in `read_scopes` requires explicit consent first via Sanctum's `Line` card naming both. Both the principal's own athanor and another shared thread with different members count as such scopes.
 - The check is re-evaluated at the point of effect: the write commits as the principal under a `SharedTx<'_, 'x>` with the `Cleared<'x>` produced by `sanctum::Flow::clear` in that exact transaction over the live seat set. A lost seat refuses the write. **Someone who joined since the prior answer widens the audience, requiring a fresh prompt; someone who left only narrows it, requiring none** ([sanctum.md](sanctum.md) §4.11).
-- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's.
+- The underlying rule is a single pure function, `prima::flow::wider`, which `Flow::clear` applies to runs and turns alike. A run starts with its person's athanor and with everything that whatever asks for it has read: a child run with its parent's `read_scopes`, and a run that a turn starts with its turn's. It starts with all that its entry was written from as well (`Runnable.sources`).
 
 ### 4.8 Schedules, webhooks, and feeds
 
 Each trigger stores its own `standing_id` owned by its person (and no permissions of its own); [Sanctum](sanctum.md) owns the standing row. Each acts inside its person's athanor and stops when that trigger's standing is suspended or revoked (including when its person leaves or is denied, or on declared restore; disconnecting an unrelated chat channel does not kill schedules the person created). Opus cannot read Sanctum's tables directly; instead, it claims a fire or delivery only inside a transaction where Sanctum—taking Opus's `&WriteTx`—confirms the standing is live via `sanctum::Standings::hold(&tx, standing_id) -> Result<StandingLive, Refusal>` ([ARCHITECTURE.md](../ARCHITECTURE.md) §4.4). Suspending a standing therefore requires no writes to Opus's tables.
 
-- **Schedules.** `core::next_fire` is pure. Fires are tracked as unbroken `due_at` spans so no time fires twice across clock steps; a reagent target starts a run directly, while a thread target emits `opus.schedule.fired`. Missed fires collapse to one; scheduled times fire even while an earlier run of the same schedule is still active. `cyfrd` reports the earliest `due_at` so a hosted home can be woken on time ([enterprise.md](enterprise.md)). Live triggers are capped at 128 per person across schedules, webhooks, and feeds.
+- **What is set says what it was written from.** A turn writes a title, a note, and what a reagent is given from all it has read, so `schedule.set` and `feed.set` keep the turn's `read_scopes` with them, in the same transaction, and nothing for what a person sets. What was there before stays among it whatever is said anew, and a turn that has a feed go on again is among what that is from. Whoever is told of one, by a list, a change, a change that is asked for again, or a refusal, has read that, and whoever is told that a list goes on has read that of the next. A run it starts begins with it, and the note it says carries it into its thread. A webhook is a person's alone to set.
+- **Schedules.** `core::next_fire` is pure. Fires are tracked as unbroken `due_at` spans so no time fires twice across clock steps; a reagent target starts a run directly, while a thread target keeps its note in `opus_notes` as it is at that moment and emits `opus.schedule.fired`, so a later edit changes nothing of what was said (`Opus::take_note`). A due time and a note are of the revision of the standing they were made by (`opus_armed`, `opus_notes`): once that was suspended, the time is not claimed and the note not said, though the standing was given back before anybody looked. A due time that an older release left names none. It is not claimed as it is: the home arms it as it opens, at the very time it has, once `opus.standing` has heard all there is of that standing. Nobody has to set it again. A fire that an older release told, and that nobody had taken yet, has no words kept with it and is not said. Missed fires collapse to one; scheduled times fire even while an earlier run of the same schedule is still active. `cyfrd` reports the earliest `due_at` so a hosted home can be woken on time ([enterprise.md](enterprise.md)). Live triggers are capped at 128 per person across schedules, webhooks, and feeds.
 - **Webhooks.** Opus alone owns delivery deduplication and receipt. Emissary reads the request body within its size bound and calls `Webhooks::receive` without keeping any delivery table. Opus verifies the MAC over the raw bytes through `sanctum::Custody` before opening a transaction, then runs one transaction containing `Standings::hold`, the `opus_deliveries` insert, and either the run start or `opus.webhook.received`. A repeated delivery ID trips the unique constraint, returns `Already`, and performs no side effect. Only headers listed in `wit/host.wit` are forwarded. Nobody signs for a webhook that is not made: how its deliveries say who sent them, what it starts and that there is room for it is judged before the card by the function that makes it, and what they are signed with by Sanctum.
 - **After a restore.** Every standing starts suspended, so nothing fires and Opus notifies no one. The `RestoreChecklist` card belongs to Sanctum and is presented only to its subject.
-- **Feeds.** A feed binds a reagent function's output to a declared stream, governed by `feed.json`.
+- **Feeds.** A feed binds a reagent function's output to a declared stream, governed by `feed.json`. It runs one at a time, and what a run returned is kept in the transaction that ends the run, when it fits the shape the feed declares. Setting a feed otherwise stops the run it has.
 
 ### 4.9 Outside tool servers
 
@@ -338,9 +340,9 @@ Opus implements `compendium::BuildRunner`: Compendium owns the `build` family an
 
 ### 4.13 Files and file offers
 
-`opus_files` stores a person's file tree under `data/`. User `file` operations and reagent `storage` calls operate on the same rows, with optimistic revision checks on every write and Arca quota checks before storing bytes. Each file keeps what whoever wrote it had read, and reading, copying, or looking at it from a run or turn adds that and its athanor to the reader's `read_scopes`.
+`opus_files` stores a person's file tree under `data/`. User `file` operations and reagent `storage` calls operate on the same rows, with optimistic revision checks on every write and Arca quota checks before storing bytes. Each file keeps what whoever wrote it had read, and beside that what its name was chosen from: what whoever wrote it first had read, or whoever moved it last. New bytes are from whoever writes them, what goes behind the bytes there are is from what those are from as well, as they are when it is written, and the name stays what it was chosen from until the file is called something else. A folder has no row: what its name was chosen from is kept with every file in it, so whatever is put into a folder that is there takes that on, by a write or a move, and it is gone only with the last file or once the folder is called something else. Each file keeps that for each folder on its own path apart, and so takes on nothing of a folder beside or below. A folder is listed with what everything in it is from. Reading, copying, or looking at it from a run or turn adds that and its athanor to the reader's `read_scopes`. So does being refused for it, as one that changed, is in the way, or is not what was asked for: whoever is told that is told that the file is there.
 
-**One file at one revision.** `Files::at` is for a caller that copies a file elsewhere, such as Canvas bringing in a model. It is synchronous and reads through the `AthanorRead` of the caller's own transaction, so that grant is its whole authority. It returns the blob, revision, size, and what the file drew on; the caller reads the bytes from Arca outside the transaction. A file at another revision is refused as `stale`, and one that is not there as `not_found`. It pins nothing: a caller asks again in the transaction that commits its copy.
+**One file as it stands.** `Files::at` is for a caller that copies a file elsewhere, such as Canvas bringing in a model. It is synchronous and reads through the `AthanorRead` of the caller's own transaction, so that grant is its whole authority. It returns the blob, revision, size, and what the file drew on; the caller reads the bytes from Arca outside the transaction. One that is not there is refused as `not_found`. A caller that saw it at a revision compares the two itself, once it has named what the file drew on. It pins nothing: a caller asks again in the transaction that commits its copy.
 
 **Deleting a folder.** `file.list {folder, whole: true}` also answers with all of the folder, `{files, size, digest}`, whose digest is of the revision of each file in it. `file.delete {path, whole}` takes that digest back and refuses with `folder_changed` where the folder is another by then. Both are for the person themself: a turn is refused with `whole`, and its card asks about all of the folder. Prism says how many files go before it deletes a folder, and deletes that one alone.
 
@@ -360,10 +362,11 @@ Opus implements `compendium::BuildRunner`: Compendium owns the `build` family an
               └──expiry · a lost seat · purge──► ended
 ```
 
-- **Storage and visibility.** An offer names a single recipient and lives as a row in the shared thread both people sit in, written under the sender's `SharedTx` where Sanctum also verifies the recipient is seated. Each party accesses it through their own seat. Every statement constrains the caller to the offer's sender or recipient, so no other member can read it and outsiders have no access. Files posted in thread messages are Aqua attachments, not file offers.
+- **Storage and visibility.** An offer names a single recipient and lives as a row in the shared thread both people sit in, written under the sender's `SharedTx` where Sanctum also verifies the recipient is seated. Each party accesses it through their own seat. Every statement constrains the caller to the offer's sender or recipient, so no other member can read it and outsiders have no access. A turn offers files, and takes an offer back, only in the shared thread it was asked beside. Files posted in thread messages are Aqua attachments, not file offers.
+- **What an offer says.** A turn chooses which files it offers from all it has read. So its offer is cleared for the thread with the turn's `read_scopes` beside what the files drew on, and its row keeps both, for its sender alone.
 - **Immutable snapshot.** `offer` copies each file immediately into an immutable blob in the shared thread's scope, one row per file. Subsequent edits or deletions of the original file do not affect the offer.
 - **Content deduplication vs. quota charges.** The physical blob is keyed by `(scope_id, digest)` and stored once regardless of how many offers reference it. Each offer holds its own charge reference—`(scope_id, digest, offer_id, charged_to)`—managed by [Arca](arca.md). If two seated members offer identical bytes in the same thread, each is charged independently; when one offer ends, only that sender's charge is released, and the underlying blob is deleted only when the last reference is removed.
-- **Custody-first acceptance.** Acceptance moves custody to the recipient first so a departing sender cannot strand the transfer: (1) check the recipient's quota once for twice the file size and copy the snapshot to a custody blob in the recipient's athanor; (2) in one transaction, conditionally transition the offer `offered → accepted`, insert the `received` receipt in the recipient's athanor, and release the snapshot; (3) publish to `<folder>/<offer id>[-n]/<name>` in the recipient's file tree using conditional create so nothing is ever overwritten; (4) mark the receipt `completed` and release the custody blob.
+- **Custody-first acceptance.** Acceptance moves custody to the recipient first so a departing sender cannot strand the transfer: (1) check the recipient's quota once for twice the file size and copy the snapshot to a custody blob in the recipient's athanor; (2) in one transaction, conditionally transition the offer `offered → accepted`, insert the `received` receipt in the recipient's athanor, and release the snapshot; (3) publish to `<folder>/<offer id>[-n]/<name>` in the recipient's file tree using conditional create so nothing is ever overwritten, as a file from the thread it was offered in, and of nothing its sender had read elsewhere, which is not the recipient's to be told; (4) mark the receipt `completed` and release the custody blob.
 - **Single-owner publication.** A completer claims the receipt for a short lease and records the destination path before writing. A stale completer is rejected on its next row write and publishes nothing. A background receipts sweep finishes crashed publications from the recorded path exactly once.
 - **Terminal transitions.** Decline, withdrawal, expiry, a lost seat, and purge each release the offer's charge reference and return the sender's quota, updating the offer's rows in one fixed order.
 - **Quota accounting.** Sender: charged the file size at offer creation and credited back on any terminal state. Recipient: charged the file size once upon acceptance. Everyone else: zero charge. A quota refusal writes nothing and leaves the offer open.

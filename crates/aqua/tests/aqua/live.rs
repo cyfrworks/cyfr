@@ -62,14 +62,14 @@ pub(crate) fn live(runs: Scripted) -> (Home, FakeCustody) {
 }
 
 /// The folder of a home that is kept in a file, and what holds it open.
-struct Kept {
-    folder: PathBuf,
-    lease: Option<LeaseKeeper>,
+pub(crate) struct Kept {
+    pub(crate) folder: PathBuf,
+    pub(crate) lease: Option<LeaseKeeper>,
 }
 
 impl Kept {
     /// Closes the home, so that it can be opened again.
-    async fn closes(&mut self) {
+    pub(crate) async fn closes(&mut self) {
         self.lease.take().unwrap().release().await.unwrap();
     }
 }
@@ -83,7 +83,7 @@ impl Drop for Kept {
 
 /// The same in a file, as `cyfrd` opens one: its writer is a thread of its
 /// own, with a queue for each lane.
-fn live_in_a_file(runs: Scripted) -> (Home, Kept) {
+pub(crate) fn live_in_a_file(runs: Scripted) -> (Home, Kept) {
     let folder = a_folder();
     let (home, lease) = opened(&folder, runs);
     let lease = Some(lease);
@@ -98,7 +98,7 @@ fn a_folder() -> PathBuf {
 }
 
 /// The home in `folder`, opened, and what holds it open.
-fn opened(folder: &Path, runs: Scripted) -> (Home, LeaseKeeper) {
+pub(crate) fn opened(folder: &Path, runs: Scripted) -> (Home, LeaseKeeper) {
     let mut kept = None;
     let home = home_of(runs, parts(&FakeCustody::default()), |parts| {
         let opened = opening_in(folder, None, &parts.domains(), &parts.clock);

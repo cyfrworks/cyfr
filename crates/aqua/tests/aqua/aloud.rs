@@ -511,6 +511,40 @@ async fn a_turn_asked_beside_a_thread_ends_when_its_person_sits_there_no_more() 
     assert_eq!(seated.read().await, Vec::<String>::new());
 }
 
+/// She left and was seated again before anybody heard that she had: what she
+/// asks beside the thread since goes on.
+#[tokio::test]
+async fn a_turn_asked_beside_since_its_person_sits_there_again_goes_on() {
+    let seated = seated(Scripted::default().then(Ok(RunState::Running))).await;
+    let home = &seated.home;
+    let people = [seated.person(), seated.bob.person().unwrap()];
+    testing::unseated(&home.sanctum, seated.person()).await;
+    testing::sits(&home.sanctum, seated.thread, &people).await;
+    let aside = json!({ "body": "Hi", "thread": seated.thread, "aside": true });
+    let sent = home.send(&seated.alice, "a1", aside).await;
+    let MessageSendAnswer::Sent {
+        thread: ThreadRef::Own(own),
+        ..
+    } = sent.unwrap()
+    else {
+        panic!("it is said to her own Aqua")
+    };
+    let mut carried = home.carried().unwrap();
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    for _ in 0..4 {
+        delivers(&home.aqua, "aqua.seat").await.unwrap();
+    }
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    assert!(!seated.own(own).await.contains(&"Stopped".to_owned()));
+    // Once she leaves again, it ends.
+    testing::unseated(&home.sanctum, seated.person()).await;
+    for _ in 0..4 {
+        delivers(&home.aqua, "aqua.seat").await.unwrap();
+    }
+    assert_eq!(carried.await, prima::task::Exit::Done);
+    assert_eq!(seated.own(own).await.last().unwrap(), "Stopped");
+}
+
 /// Her seat is gone while her account cannot be read: the turn that was asked
 /// beside the thread ends all the same, the first time that is heard.
 #[tokio::test]

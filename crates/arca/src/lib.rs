@@ -46,12 +46,12 @@ pub use aside::{Holder, schema_fingerprint};
 pub use blob::{BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, Quota, StagedBlob};
 pub use domain::{
     BlobColumn, Change, Domain, DomainSpec, End, Export, Migration, Query, RowBytes, SearchIndex,
-    Shape, Statement, Statements, Table, TableScope,
+    Shape, SourceColumn, Sourceless, Statement, Statements, Table, TableScope,
 };
 pub use error::StoreError;
 pub use event::{
     Consumer, ConsumerSpec, Delivered, Delivery, Head, MAX_FAILURES, OutboxRecord, Parked,
-    RECORDS_KEPT, Reaction, RecordKind, unheard,
+    RECORDS_KEPT, Reaction, RecordKind, Told, unheard,
 };
 pub use replica::{CopyStatus, Replica, Upkeep};
 pub use storage::{RowQuota, StorageAllowance, StorageCeiling};

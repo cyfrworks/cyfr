@@ -678,6 +678,30 @@ fn a_canvas_is_asked_of_the_thread_the_turn_names_and_never_of_one_a_brain_does(
     assert_eq!(decided, [Decision::CallTool(named)]);
 }
 
+/// Files are offered, and taken back, in the shared thread the turn was asked
+/// beside and in no other: a brain says so, and never which thread that is.
+#[test]
+fn files_are_offered_in_the_thread_beside_and_nowhere_else() {
+    let there = beside().to_string();
+    for operation in ["file.offer", "file.withdraw"] {
+        let mut beside_it = asked();
+        beside_it.offered.0.push(operation.to_owned());
+        let alone = TurnState {
+            beside: None,
+            ..beside_it.clone()
+        };
+        let wrote = asks("c1", operation, r#"{"beside":true}"#);
+        let (_, decided) = step(&beside_it, TurnEvent::BrainToolCall(wrote.clone()));
+        let made = asks("c1", operation, &format!(r#"{{"thread":"{there}"}}"#));
+        assert_eq!(decided, [Decision::CallTool(made)]);
+        let named = asks("c1", operation, &format!(r#"{{"thread":"{there}"}}"#));
+        for (from, call) in [(&alone, wrote), (&beside_it, named)] {
+            let (state, decided) = step(from, TurnEvent::BrainToolCall(call));
+            assert_eq!((decided.len(), state.pending.len()), (0, 0));
+        }
+    }
+}
+
 /// What its person allowed is made again as it was asked for, in the same
 /// thread, and is a call like the first.
 #[test]

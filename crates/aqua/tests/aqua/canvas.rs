@@ -239,7 +239,7 @@ async fn a_turn_that_ends_at_a_card_holds_it_and_one_stopped_before_it_does_not(
     let thread = workspace(&home).await;
     let standing = schedule(&home, thread, "Draw").await;
     home.tool_says(&asked_on(card()), lent());
-    fires(&home, standing, thread, 1).await;
+    fires(&home, standing, 1).await;
     let id = turn(&home, thread).await;
     home.carry().await;
     assert_eq!(home.read(me(), thread).await.pop().unwrap().1, "Waiting");

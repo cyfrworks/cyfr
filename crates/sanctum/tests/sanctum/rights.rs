@@ -230,6 +230,59 @@ async fn an_answer_names_whose_rows_it_was_read_from() {
     assert_eq!(read, ScopeSet::from_iter([own, lent]));
 }
 
+/// Whoever is refused has read what the call's owner found before it refused
+/// them, and nothing that nobody says it found.
+#[tokio::test]
+async fn a_refusal_names_what_its_owner_said_it_was_told_from() {
+    let (sanctum, notes) = (home(AllowGate::default()), Notes::default());
+    let [whose, another, _] = people().seated;
+    let (me, lent) = (
+        testing::person(whose),
+        ScopeId::Athanor(testing::athanor_of(another)),
+    );
+    for read in [vec![lent], vec![]] {
+        let said = read.clone();
+        let first = move |call: Admitted<Safe>| -> Answer {
+            said.into_iter().for_each(|scope| call.drew_on(scope));
+            Box::pin(async { Err(Repeat::<Note>::unanswerable()) })
+        };
+        let gate = sanctum.gate();
+        let refused = gate.answer::<Safe>(&me, text("two"), first, unrepeatable);
+        let refused = refused.await.unwrap_err();
+        assert_eq!(*refused.read(), ScopeSet::from_iter(read));
+    }
+
+    // Refused again under its key, it is told from the same.
+    let unanswerable = |finds: Option<ScopeId>| {
+        move |call: Admitted<Note>| -> Answer {
+            call.drew_on(finds.expect("it is asked once"));
+            Box::pin(async { Err(Repeat::<Note>::unanswerable()) })
+        }
+    };
+    let gate = sanctum.gate();
+    let mut told = Vec::new();
+    for finds in [Some(lent), None] {
+        let refused =
+            gate.answer::<Note>(&me, keyed("k0", "none"), unanswerable(finds), notes.again());
+        told.push(refused.await.unwrap_err());
+    }
+    assert_eq!(*told[0].read(), ScopeSet::from_iter([lent]));
+    assert_eq!(told[0], told[1]);
+
+    // One who may not be told an answer again is told that there was one.
+    let first = |call: Admitted<Note>| {
+        call.drew_on(lent);
+        notes.first()(call)
+    };
+    let gate = sanctum.gate();
+    let answered = gate.answer::<Note>(&me, keyed("k1", "one"), first, notes.again());
+    let read = answered.await.unwrap().read;
+    let again =
+        |_: Repeat<Note>| -> Answer { Box::pin(async { Err(Repeat::<Note>::unanswerable()) }) };
+    let refused = gate.answer::<Note>(&me, keyed("k1", "one"), notes.first(), again);
+    assert_eq!(*refused.await.unwrap_err().read(), read);
+}
+
 /// Whoever is told an answer a second time has read what the first read.
 #[tokio::test]
 async fn a_repeat_names_every_scope_its_first_was_read_from() {

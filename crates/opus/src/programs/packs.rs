@@ -11,7 +11,7 @@ use std::time::Duration;
 use compendium::ActiveScroll;
 use compendium::ports::Scrolls;
 use prima::digest::Digest;
-use prima::{Class, Reason, Refusal};
+use prima::{Class, Reason, Refusal, ScopeSet};
 use sanctum::Execution;
 use tokio::time::Instant;
 
@@ -39,6 +39,16 @@ const NO_SET: Refusal = Refusal::new(
     Reason::new("packs_too_large"),
     "Your scrolls are more than a program can be given. Switch some off.",
 );
+
+/// The scrolls a process was given.
+#[derive(Clone)]
+pub(super) struct Given {
+    /// Of their set.
+    pub(super) name: Digest,
+    /// What they were written from. Its program says it on, so whoever hears
+    /// the program has read it.
+    pub(super) drew_on: ScopeSet,
+}
 
 /// Why they are not ready.
 enum Unready {
@@ -71,13 +81,13 @@ fn listed(scrolls: &[ActiveScroll]) -> Vec<File> {
 
 impl Opus {
     /// Has the service hold the scrolls of the session's person for the process
-    /// that is about to be asked for, and answers their name. None for a
-    /// program that loads none.
+    /// that is about to be asked for, and answers which it is given. None for
+    /// a program that loads none.
     pub(super) async fn holds_packs(
         &self,
         live: &Live,
         asked: &Asked,
-    ) -> Result<Result<Option<Digest>, Undone>, Refusal> {
+    ) -> Result<Result<Option<Given>, Undone>, Refusal> {
         if !live.loads_packs {
             return Ok(Ok(None));
         }
@@ -86,7 +96,11 @@ impl Opus {
         loop {
             let scrolls = self.scrolls_of(live).await?;
             match self.hands_over(asked, &scrolls).await {
-                Ok(held) => return Ok(Ok(Some(held))),
+                Ok(name) => {
+                    let mut drew_on = ScopeSet::new();
+                    scrolls.iter().for_each(|it| drew_on.absorb(&it.drew_on));
+                    return Ok(Ok(Some(Given { name, drew_on })));
+                }
                 Err(Unready::Refused(why)) => return Err(why),
                 Err(Unready::Moved) if moves < MOVES => moves += 1,
                 Err(Unready::Moved) => return Err(UNREADY),
@@ -114,7 +128,8 @@ impl Opus {
         let Ok(scrolls) = self.scrolls_of(live).await else {
             return false;
         };
-        *lock(&live.packs) == Some(packs::name(&listed(&scrolls)))
+        let given = lock(&live.packs).as_ref().map(|given| given.name);
+        given == Some(packs::name(&listed(&scrolls)))
     }
 
     /// The scrolls the session's person uses as their rows say now, read with

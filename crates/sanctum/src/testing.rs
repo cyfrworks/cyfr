@@ -32,9 +32,9 @@ use prima::teller::{
     Held, Job, MAX_DATA_BYTES, Sealed, TellerRefusal, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
-    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, Seq,
-    SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation,
+    Ingress, Mark, OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
+    ScopeSet, Seq, SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -519,6 +519,7 @@ pub struct Decisions(Arc<Mutex<Vec<Row>>>);
 
 struct Row {
     person: Option<PersonId>,
+    actor: Option<Actor>,
     named: Named,
     digest: Digest,
     idem: Option<String>,
@@ -527,8 +528,9 @@ struct Row {
     admitted: bool,
     /// When it came: it holds its key for as long as any call does.
     at: WallTime,
-    /// Once it was answered, with what the answer was read from.
-    ended: Option<Result<ScopeSet, Refusal>>,
+    /// Once it was answered, with what the answer was read from, or refused,
+    /// with what that was told from.
+    ended: Option<Result<ScopeSet, (Refusal, ScopeSet)>>,
 }
 
 impl Decisions {
@@ -544,7 +546,7 @@ impl Decisions {
                 ended: row
                     .ended
                     .clone()
-                    .map(|ended| ended.map(drop).map_err(|why| why.class)),
+                    .map(|ended| ended.map(drop).map_err(|(why, _)| why.class)),
             })
             .collect()
     }
@@ -552,6 +554,7 @@ impl Decisions {
     fn row(core: &Core, met: &Met) -> Row {
         Row {
             person: met.caller.person(),
+            actor: met.caller.actor(),
             named: met.named.clone(),
             digest: met.digest,
             idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
@@ -561,7 +564,7 @@ impl Decisions {
         }
     }
 
-    fn record(&self, core: &Core, met: &Met) -> Result<Recorded, Refusal> {
+    fn record(&self, core: &Core, met: &Met) -> Result<Recorded, GateRejection> {
         let mut rows = lock(&self.0);
         let row = Self::row(core, met);
         let of_its_key = |(at, it): (usize, &Row)| {
@@ -574,17 +577,20 @@ impl Decisions {
         if let Some((at, it)) = earlier.and_then(|at| Some((at, rows.get(at)?))) {
             let record = RecordId(at as u64);
             if it.named != row.named || it.digest != row.digest {
-                return Err(KEY_TAKEN);
+                return Err(KEY_TAKEN.into());
             }
             return match &it.ended {
-                None if core.at_work.has(record) => Err(STILL_AT_WORK),
-                None => Err(NOT_KNOWN),
-                Some(Err(why)) => Err(why.clone()),
+                None if core.at_work.has(record) => Err(STILL_AT_WORK.into()),
+                None => Err(NOT_KNOWN.into()),
+                Some(Err(_)) if it.actor != row.actor => Err(KEY_TAKEN.into()),
+                Some(Err((why, read))) => {
+                    Err(GateRejection::from(why.clone()).told_from(read.clone()))
+                }
                 Some(Ok(read)) => Ok(Recorded::Again(record, read.clone())),
             };
         }
         if met.is_forgotten(row.at) {
-            return Err(NOT_KNOWN);
+            return Err(NOT_KNOWN.into());
         }
         rows.push(row);
         // At work before anyone else can read the row.
@@ -595,7 +601,11 @@ impl Decisions {
     fn keep(&self, core: &Core, met: &Met, ended: Result<(), &Refusal>) {
         lock(&self.0).push(Row {
             admitted: ended.is_ok(),
-            ended: Some(ended.map(|()| ScopeSet::new()).map_err(Clone::clone)),
+            ended: Some(
+                ended
+                    .map(|()| ScopeSet::new())
+                    .map_err(|why| (why.clone(), ScopeSet::new())),
+            ),
             ..Self::row(core, met)
         });
     }
@@ -606,7 +616,10 @@ impl Decisions {
             // Refused in the transaction it entered, it holds its key no
             // more.
             row.admitted = !ended.frees_key();
-            row.ended = Some(ended.refused.map_or(Ok(ended.read), Err));
+            row.ended = Some(match ended.refused {
+                Some(why) => Err((why, ended.read)),
+                None => Ok(ended.read),
+            });
         }
     }
 }
@@ -741,7 +754,7 @@ impl Judge for Allow {
         met: &'a Met,
         _basis: &'a Basis,
         _footing: &'a Arc<Footing>,
-    ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
+    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
     }
@@ -960,7 +973,7 @@ impl Judge for Refuse {
         met: &'a Met,
         _basis: &'a Basis,
         _footing: &'a Arc<Footing>,
-    ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
+    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
     }

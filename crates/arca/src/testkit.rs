@@ -5,6 +5,7 @@
 //! with no file behind them.
 
 mod bench;
+mod sources;
 mod storage;
 
 use std::path::Path;
@@ -409,13 +410,18 @@ pub fn seated<'x>(tx: &impl Tx<'x>, thread: SharedThreadId, person: PersonId) ->
     SeatCheck::mint(&SecurityCap::of(tx.opening()), tx, thread, person, REV)
 }
 
-/// `record` as its consumer is handed it in `tx`: the home's first.
+/// `record` as its consumer is handed it in `tx`: the one after all that the
+/// home has.
 pub fn delivered<'x>(
     tx: &WriteTx<'x>,
     scope: Option<ScopeId>,
     record: OutboxRecord,
 ) -> Delivered<'x> {
-    Delivered::of(tx, Seq(1), scope, record)
+    let last = tx
+        .engine()
+        .last_record()
+        .unwrap_or_else(|why| panic!("{why:?}"));
+    Delivered::of(tx, Seq(last.0 + 1), scope, record)
 }
 
 /// Fails unless `C`'s two tables are its domain's own, and the home's.
@@ -443,7 +449,9 @@ pub fn check_consumer<C: Consumer>() {
 /// Every statement `D` declared is run in one scope of a home that has two
 /// athanors and two shared threads, all with the same rows, and again in the
 /// same scope of a home that has no other. Both must come to the same, and
-/// the others' rows stay as they were. Then the scope is purged.
+/// the others' rows stay as they were. Then the scope is purged. And each
+/// tenant's table says what the words in it were written from, or why it need
+/// not (`Domain::SOURCES`).
 pub fn check<D: Statements>() {
     check_above::<D>(&[]);
 }
@@ -451,6 +459,24 @@ pub fn check<D: Statements>() {
 /// The same for a domain whose statements read what domains below it export:
 /// `below` are those, in layer order, and all they come after.
 pub fn check_above<D: Statements>(below: &[DomainSpec]) {
+    let said = sources::Said {
+        tables: D::TABLES,
+        sources: D::SOURCES,
+        sourceless: D::SOURCELESS,
+        statements: D::ALL,
+    };
+    let domains: Vec<_> = below
+        .iter()
+        .copied()
+        .chain([DomainSpec::of::<D>()])
+        .collect();
+    let home = bench::opens(&domains).unwrap_or_else(|why| panic!("{why}"));
+    let holds = |table: &str, column: &str| {
+        sources::holds_sources(&home.db, table, column).expect("the table is there")
+    };
+    if let Err(why) = sources::are_said(&said, holds) {
+        panic!("{why}");
+    }
     if let Err(why) = bench::compare(below, DomainSpec::of::<D>(), "") {
         panic!("{why}");
     }

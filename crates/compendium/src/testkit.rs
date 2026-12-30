@@ -134,6 +134,7 @@ fn list(manifest: Manifest, bytes: Vec<u8>) -> Listed {
             functions: None,
             scroll,
             provenance: Provenance::Seed {},
+            drew_on: ScopeSet::new(),
         },
         bytes: Arc::new(bytes),
     }
@@ -291,11 +292,12 @@ pub async fn uses(
 }
 
 /// Removes the entry of `made`, as its person does, and has `made` run by its
-/// name, as one they built again does.
+/// name, as one does that was built again from what `drew_on` names.
 pub async fn made_anew(
     compendium: &Arc<Compendium>,
     athanor: AthanorId,
     made: Shipped,
+    drew_on: ScopeSet,
 ) -> Result<(), Refusal> {
     let seeded = Provenance::Seed {};
     let put = compendium.core.stage_version(athanor, &made.0, seeded);
@@ -304,7 +306,7 @@ pub async fn made_anew(
         let grant = arca::testkit::athanor(tx, athanor);
         let (rows, version) = (tx.athanor(&grant), &made.0.manifest);
         entries::removes(&rows, &version.entry.unversioned())?;
-        rows::store(&rows, &made.0, put)?;
+        rows::store(&rows, &made.0, put, &drew_on)?;
         let number = version.entry.version().unwrap_or_default();
         let next = Activated {
             active: Active::shipped(number, Revision(0)),

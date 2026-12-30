@@ -80,6 +80,16 @@ impl Acting for Allow {
         Ok((found, held.kind))
     }
 
+    /// One that no test has said anything of acts, as it was made.
+    fn acting(&self, _rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
+        let taken = lock(&self.rights.0);
+        let Some(held) = taken.standings.get(&id) else {
+            return Ok(Some(Revision(1)));
+        };
+        let acts = held.state == StandingState::Active && !taken.denied.contains(&held.person);
+        Ok(acts.then_some(Revision(held.rev)))
+    }
+
     fn mint(
         &self,
         _core: &Core,
@@ -154,6 +164,10 @@ impl Acting for Allow {
 }
 
 impl Acting for Refuse {
+    fn acting(&self, _rows: &Rows<'_, '_>, _id: StandingId) -> Result<Option<Revision>, Refusal> {
+        Err(self.why.clone())
+    }
+
     fn hold(
         &self,
         _rows: &Rows<'_, '_>,
