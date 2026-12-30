@@ -21,11 +21,12 @@ use crate::ops::{
     BuildValidate, BuildValidateAnswer, EntryActivate, EntryActivateAnswer, EntryDeactivate,
     EntryDeactivateAnswer, EntryFork, EntryForkAnswer, EntryHandlers, EntryInspect,
     EntryInspectAnswer, EntryPublish, EntryPublishAnswer, EntryPull, EntryPullAnswer, EntryRemove,
-    EntryRemoveAnswer, EntrySearch, EntrySearchAnswer, RegistryDefaults, RegistryDefaultsAnswer,
-    RegistryHandlers, RegistrySearch, RegistrySearchAnswer, RegistrySet, RegistrySetAnswer,
-    SourceHandlers, SourceWrite, SourceWriteAnswer, build, entry,
+    EntryRemoveAnswer, EntrySearch, EntrySearchAnswer, RegistryAdd, RegistryAddAnswer,
+    RegistryDefaults, RegistryDefaultsAnswer, RegistryHandlers, RegistryOffer, RegistryOfferAnswer,
+    RegistrySearch, RegistrySearchAnswer, RegistrySet, RegistrySetAnswer, SourceHandlers,
+    SourceWrite, SourceWriteAnswer, build, entry, registry,
 };
-use crate::registry::Published;
+use crate::registry::{Published, Settings};
 use crate::rows::{self, CORRUPT, NOT_FOUND};
 use crate::sources::{self, SourceWritten, Sources};
 use crate::version::Origin;
@@ -510,18 +511,63 @@ impl SourceHandlers for Compendium {
     }
 }
 
+/// What someone chose, and what holds where they chose nothing.
+fn standing((own, defaults): (Settings, registry::Defaults)) -> registry::Standing {
+    registry::Standing {
+        defaults,
+        namespaces: own.namespaces,
+        registries: own.registries,
+    }
+}
+
 impl RegistryHandlers for Compendium {
+    fn add(
+        &self,
+        call: Admitted<RegistryAdd>,
+    ) -> BoxFuture<'_, Result<RegistryAddAnswer, Refusal>> {
+        Box::pin(async move {
+            let added = self.registries().add(call).await?;
+            Ok(RegistryAddAnswer::Registries(standing(added)))
+        })
+    }
+
+    fn add_repeat(
+        &self,
+        call: Repeat<RegistryAdd>,
+    ) -> BoxFuture<'_, Result<RegistryAddAnswer, Refusal>> {
+        Box::pin(async move {
+            let added = self.registries().added(call).await?;
+            Ok(RegistryAddAnswer::Registries(standing(added)))
+        })
+    }
+
+    fn offer(
+        &self,
+        call: Admitted<RegistryOffer>,
+    ) -> BoxFuture<'_, Result<RegistryOfferAnswer, Refusal>> {
+        Box::pin(async move {
+            let offered = self.registries().offer(call).await?;
+            Ok(RegistryOfferAnswer::Defaults(offered))
+        })
+    }
+
+    fn offer_repeat(
+        &self,
+        call: Repeat<RegistryOffer>,
+    ) -> BoxFuture<'_, Result<RegistryOfferAnswer, Refusal>> {
+        Box::pin(async move {
+            let offered = self.registries().offered(call).await?;
+            Ok(RegistryOfferAnswer::Defaults(offered))
+        })
+    }
+
     fn set(
         &self,
         call: Admitted<RegistrySet>,
     ) -> BoxFuture<'_, Result<RegistrySetAnswer, Refusal>> {
         Box::pin(async move {
-            let (own, defaults) = self.registries().set(call).await?;
-            Ok(RegistrySetAnswer::Registries {
-                defaults,
-                namespaces: own.namespaces,
-                registries: own.registries,
-            })
+            let set = self.registries().set(call).await?;
+            Ok(RegistrySetAnswer::Registries(standing(set)))
         })
     }
 

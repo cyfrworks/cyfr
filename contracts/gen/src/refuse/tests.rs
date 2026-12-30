@@ -1110,6 +1110,13 @@ fn what_is_signed_for_names_its_row() {
         ("pairing", "sanctum", "pairing.remove", "pairing_revocation"),
         ("program", "opus", "program.create", "program_definition"),
         ("program", "opus", "program.update", "program_definition"),
+        ("registry", "compendium", "registry.add", "registry_choice"),
+        (
+            "registry",
+            "compendium",
+            "registry.offer",
+            "registry_choice",
+        ),
         ("share", "sanctum", "share.audience", "credential_sharing"),
         ("share", "sanctum", "share.create", "credential_sharing"),
         ("system", "sanctum", "system.broaden", "question_always_any"),
@@ -1759,6 +1766,12 @@ fn what_is_the_homes_own_and_what_settles_a_card_are_declared_so() {
         }
         assert_eq!(named(family, owner, name, vec![]), "", "{name}");
     }
+    // One that is signed for is the home's under its row all the same.
+    let offers = ("registry", "compendium", "registry.offer");
+    let signed = || vec![op("fresh", json!("registry_choice"))];
+    let refused = scoped("athanor", offers, signed());
+    assert_eq!(said_of(&refused, offers.2), [homes]);
+    assert_eq!(scoped("home", offers, signed()), "");
     // The rest of that one's family is each person's own.
     let own = scoped(
         "athanor",

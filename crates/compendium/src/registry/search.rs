@@ -25,6 +25,10 @@ const NO_LIST: Refusal = Refusal::new(
     "This registry does not say what it has. Get an entry from it by its name.",
 );
 
+/// What of these the person of a search can do something about.
+#[cfg(test)]
+pub(super) const MET: &[Refusal] = &[NO_LIST];
+
 /// How many are asked for at once.
 const PAGE: u64 = 50;
 /// The most characters of what an outsider says that are passed on.
@@ -114,6 +118,7 @@ pub(super) async fn search(
     core: &Arc<Core>,
     op: Admitted<RegistrySearch>,
 ) -> Result<Found, Refusal> {
+    let _open = core.pulls.open(op.person())?;
     let op = Arc::new(op);
     let args = op.args();
     let place = placed(core, &op, None, args.registry.clone()).await?;

@@ -96,6 +96,8 @@ pub(crate) struct Core {
     names: Arc<dyn registry::Names>,
     /// What asks a registry that takes no credential.
     outward: Arc<dyn OutwardHttp>,
+    /// What each person has open at registries.
+    pulls: registry::Pulls,
     /// The builds this opening is at work on.
     building: Mutex<BTreeSet<RunId>>,
     /// The entries a test lists, in place of the athanor's own rows.
@@ -184,6 +186,7 @@ impl Compendium {
             shipped,
             names: Arc::new(registry::SystemNames),
             outward,
+            pulls: registry::Pulls::default(),
             building: Mutex::default(),
             #[cfg(feature = "testkit")]
             listed: None,

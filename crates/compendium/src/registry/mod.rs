@@ -5,30 +5,35 @@
 //! namespace comes from, and who has to have signed it.
 //!
 //! A person chooses for themselves, and the home's administrator for whoever
-//! chose nothing. Until they do, it is CYFR's own. No token is here: a
-//! registry's credential is an entry of the vault, and the teller attaches
-//! it. A registry nobody chose one for is asked as anybody would ask it.
+//! chose nothing. Until they do, it is CYFR's own. No other is asked,
+//! whoever names it: what is asked of a registry goes out of the home, so an
+//! address that was not there before is signed for (`add`, `offer`). No token
+//! is here: a registry's credential is an entry of the vault, and the teller
+//! attaches it. A registry nobody chose one for is asked as anybody would ask
+//! it.
 
 mod client;
 mod oci;
+mod open;
 mod search;
 mod signature;
 
 use std::sync::Arc;
 
-use arca::{HomeRead, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
+use arca::{HomeRead, HomeTx, Lane, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
 use prima::{Class, EntryId, EntryRef, Reason, Refusal, Revision};
-use sanctum::Admitted;
+use sanctum::{Admitted, Repeat};
 use serde::{Deserialize, Serialize};
 
 pub(crate) use client::{Names, SystemNames, publish, pull};
 pub use client::{Published, Pulled, Unpublished};
+pub(crate) use open::Pulls;
 pub(crate) use search::Found;
 use signature::Signer;
 
 use crate::Core;
 use crate::ops::registry::{Defaults, Namespace, Registry};
-use crate::ops::{RegistryDefaults, RegistrySearch, RegistrySet};
+use crate::ops::{RegistryAdd, RegistryDefaults, RegistryOffer, RegistrySearch, RegistrySet};
 use crate::rows::{CORRUPT, Columns, number};
 use crate::tables::{
     ADD_DEFAULTS, ADD_REGISTRIES, CompendiumTables, DEFAULTS, DROP_DEFAULTS, DROP_REGISTRIES,
@@ -40,6 +45,9 @@ pub(crate) const LOCAL: &str = "local";
 
 /// The registry a home uses until its administrator says otherwise.
 const CYFRS_OWN: &str = "https://registry.cyfr.run";
+
+/// The registries one person, or a home for everyone, has at once.
+const MAX_REGISTRIES: usize = 16;
 
 const ADDRESS_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -59,7 +67,17 @@ const NAMED_TWICE: Refusal = Refusal::new(
 const NO_REGISTRY: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_missing"),
-    "No registry is chosen for this. Choose one in Settings.",
+    "No registry is chosen for this. Add one in Settings, under Registries.",
+);
+const NOT_CHOSEN: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("registry_not_chosen"),
+    "This registry is none you use. Add it in Settings, under Registries, first.",
+);
+const FULL: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("registries_full"),
+    "There are as many registries as there may be. Remove one first.",
 );
 
 /// Where a registry answers: its scheme, its host and its port, in one
@@ -72,8 +90,9 @@ pub(crate) struct Address {
 }
 
 impl Address {
-    /// `http` is for a registry on this machine and for no other: what is
-    /// sent to one carries a credential.
+    /// `http` is for a registry on this machine and for no other: anywhere
+    /// else somebody on the way could answer in its place, or read the
+    /// credential that is sent.
     pub(crate) fn parse(text: &str) -> Result<Self, Refusal> {
         let (scheme, rest) = text.split_once("://").ok_or(ADDRESS_INVALID)?;
         let rest = rest.strip_suffix('/').unwrap_or(rest);
@@ -166,6 +185,37 @@ impl Settings {
         Ok(self)
     }
 
+    /// Whether `address`, in its one spelling, is named here.
+    fn names(&self, address: &str) -> bool {
+        let registries = self.registries.iter().map(|it| &it.address);
+        let placed = self.namespaces.iter().map(|it| &it.registry);
+        registries.chain(placed).any(|named| named == address)
+    }
+
+    /// Fails unless each address of `next` is one that is `there`.
+    fn adds_none(next: &Self, there: &[&Self]) -> Result<(), Refusal> {
+        let registries = next.registries.iter().map(|it| &it.address);
+        let mut named = registries.chain(next.namespaces.iter().map(|it| &it.registry));
+        let is_there = |address: &String| there.iter().any(|it| it.names(address));
+        named.all(is_there).then_some(()).ok_or(NOT_CHOSEN)
+    }
+
+    /// It with `registry`, in the place of the one of its address or last.
+    fn with_one(mut self, registry: Registry) -> Result<Self, Refusal> {
+        let address = Address::parse(&registry.address)?.to_string();
+        let registry = Registry {
+            address,
+            ..registry
+        };
+        let mut there = self.registries.iter();
+        match there.position(|it| it.address == registry.address) {
+            Some(at) => self.registries[at] = registry,
+            None if self.registries.len() >= MAX_REGISTRIES => return Err(FULL),
+            None => self.registries.push(registry),
+        }
+        Ok(self)
+    }
+
     fn of(&self, namespace: &str) -> Option<&Namespace> {
         self.namespaces.iter().find(|of| of.namespace == namespace)
     }
@@ -207,7 +257,8 @@ pub(crate) struct Place {
     pub(crate) signer: Option<Signer>,
 }
 
-/// Where `namespace`, or whatever is of none, comes from: the registry `asked` for, the person's own
+/// Where `namespace`, or what is of none, comes from: the registry `asked`
+/// for, if it is one that the person or the home has, the person's own
 /// choice, the home's, or whichever of the two is named first. What the home
 /// says has to be signed has to be, whatever the person chose.
 pub(crate) fn place(
@@ -225,6 +276,9 @@ pub(crate) fn place(
         .or(home.registries.first().map(|it| it.address.as_str()));
     let address = Address::parse(chosen.ok_or(NO_REGISTRY)?)?;
     let named = address.to_string();
+    if !own.names(&named) && !home.names(&named) {
+        return Err(NOT_CHOSEN);
+    }
     let used = own.registries.iter().find(|it| it.address == named);
     let signer = |of: Option<&Namespace>| of.and_then(|of| of.signer.clone());
     let signer = signer(theirs).or(signer(mine));
@@ -264,6 +318,36 @@ pub(crate) fn defaults(home: &HomeRead<'_, '_, CompendiumTables>) -> Result<Sett
     Ok(settings)
 }
 
+/// Keeps `next` as what the person of `rows` chose, after what stood at `at`.
+pub(crate) fn keeps(rows: &impl ScopedTx, next: &Settings, at: Revision) -> Result<(), Refusal> {
+    let document = serde_json::to_string(next).map_err(|_| CORRUPT)?;
+    let document = ("document", Value::Text(&document));
+    let revision = ("revision", Value::Integer(number(at.0 + 1)?));
+    rows.run(ADD_REGISTRIES, [document, revision])?;
+    rows.run(DROP_REGISTRIES, [revision])?;
+    Ok(())
+}
+
+/// The same of what holds for whoever chose nothing.
+fn keeps_for_all(
+    home: &HomeTx<'_, '_, CompendiumTables>,
+    next: &Settings,
+    at: Revision,
+) -> Result<(), Refusal> {
+    let document = serde_json::to_string(next).map_err(|_| CORRUPT)?;
+    let document = ("document", Value::Text(&document));
+    let revision = ("revision", Value::Integer(number(at.0 + 1)?));
+    home.run(ADD_DEFAULTS, [document, revision])?;
+    home.run(DROP_DEFAULTS, [revision])?;
+    Ok(())
+}
+
+/// Below which address everything that is asked of the registry at `address`
+/// is.
+fn api(address: &str) -> String {
+    format!("{address}/v2/")
+}
+
 pub struct Registries {
     core: Arc<Core>,
 }
@@ -288,24 +372,103 @@ impl Registries {
             let args = op.args();
             let next = before.with(args.registries.clone(), args.namespaces.clone());
             let next = next.checked()?;
+            let home = tx.home::<CompendiumTables>();
+            let Kept(home, _) = Kept::of_home(home.one(DEFAULTS, ())?);
+            Settings::adds_none(&next, &[&before, &home])?;
             let chosen = next.registries.iter();
             for registry in chosen.filter(|it| !before.registries.contains(it)) {
                 if let Some(credential) = registry.credential {
-                    cards.is_for_registry(tx, &op, credential, &registry.address)?;
+                    cards.is_for_registry(tx, &op, credential, &api(&registry.address))?;
                 }
             }
             if next != before {
-                let document = serde_json::to_string(&next).map_err(|_| CORRUPT)?;
-                let document = ("document", Value::Text(&document));
-                let revision = ("revision", Value::Integer(number(at.0 + 1)?));
-                rows.run(ADD_REGISTRIES, [document, revision])?;
-                rows.run(DROP_REGISTRIES, [revision])?;
+                keeps(&rows, &next, at)?;
             }
+            Ok::<_, Refusal>((next, home.defaults()))
+        });
+        set.await
+    }
+
+    /// Has the caller use a registry they signed for, with the credential
+    /// they chose for it, if any.
+    pub(crate) async fn add(
+        &self,
+        op: Admitted<RegistryAdd>,
+    ) -> Result<(Settings, Defaults), Refusal> {
+        let cards = self.core.sanctum.cards();
+        let added = self.core.store().write(Lane::Normal, move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let (before, at) = own(&rows)?;
+            let args = op.args();
+            let registry = Registry {
+                address: args.address.clone(),
+                credential: args.credential,
+            };
+            let next = before.with_one(registry)?;
+            if let Some(credential) = args.credential {
+                let address = Address::parse(&args.address)?.to_string();
+                cards.is_for_registry(tx, &op, credential, &api(&address))?;
+            }
+            // Everything that could refuse it has: the signature is used up
+            // in the commit that keeps it.
+            drop(op.consume_confirmation(tx)?);
+            keeps(&rows, &next, at)?;
             let home = tx.home::<CompendiumTables>();
             let Kept(home, _) = Kept::of_home(home.one(DEFAULTS, ())?);
             Ok::<_, Refusal>((next, home.defaults()))
         });
-        set.await
+        added.await
+    }
+
+    /// The same call again, once it was made: what stands, if the registry is
+    /// among it.
+    pub(crate) async fn added(
+        &self,
+        op: Repeat<RegistryAdd>,
+    ) -> Result<(Settings, Defaults), Refusal> {
+        let added = self.core.store().read(move |tx| {
+            let (own, _) = own(&op.read(tx)?)?;
+            let address = Address::parse(&op.args().address)?.to_string();
+            let is_there = own.registries.iter().any(|it| it.address == address);
+            let home = defaults(&tx.home())?;
+            is_there
+                .then(|| (own, home.defaults()))
+                .ok_or_else(Repeat::<RegistryAdd>::unanswerable)
+        });
+        added.await
+    }
+
+    /// Has whoever chose nothing use a registry an administrator signed for.
+    pub(crate) async fn offer(&self, op: Admitted<RegistryOffer>) -> Result<Defaults, Refusal> {
+        let offered = self.core.store().write(Lane::Normal, move |tx| {
+            drop(op.enter(tx)?);
+            let home = tx.home::<CompendiumTables>();
+            let Kept(before, at) = Kept::of_home(home.one(DEFAULTS, ())?);
+            let registry = Registry {
+                address: op.args().address.clone(),
+                credential: None,
+            };
+            let next = before.with_one(registry)?;
+            drop(op.consume_confirmation(tx)?);
+            keeps_for_all(&home, &next, at)?;
+            Ok::<_, Refusal>(next.defaults())
+        });
+        offered.await
+    }
+
+    /// The same call again, once it was made.
+    pub(crate) async fn offered(&self, op: Repeat<RegistryOffer>) -> Result<Defaults, Refusal> {
+        let offered = self.core.store().read(move |tx| {
+            op.read(tx)?;
+            let address = Address::parse(&op.args().address)?.to_string();
+            let home = defaults(&tx.home())?;
+            home.registries
+                .iter()
+                .any(|it| it.address == address)
+                .then(|| home.defaults())
+                .ok_or_else(Repeat::<RegistryOffer>::unanswerable)
+        });
+        offered.await
     }
 
     /// What a registry says it has: the one that is asked for, or the first
@@ -326,19 +489,16 @@ impl Registries {
             let home = tx.home::<CompendiumTables>();
             let Kept(before, at) = Kept::of_home(home.one(DEFAULTS, ())?);
             let args = op.args();
-            let registry = |address: &String| Registry {
+            let of = |address: &String| Registry {
                 address: address.clone(),
                 credential: None,
             };
             let registries = args.registries.as_ref();
-            let registries = registries.map(|them| them.iter().map(registry).collect());
+            let registries = registries.map(|them| them.iter().map(of).collect());
             let next = before.with(registries, args.namespaces.clone()).checked()?;
+            Settings::adds_none(&next, &[&before])?;
             if next != before {
-                let document = serde_json::to_string(&next).map_err(|_| CORRUPT)?;
-                let document = ("document", Value::Text(&document));
-                let revision = ("revision", Value::Integer(number(at.0 + 1)?));
-                home.run(ADD_DEFAULTS, [document, revision])?;
-                home.run(DROP_DEFAULTS, [revision])?;
+                keeps_for_all(&home, &next, at)?;
             }
             Ok::<_, Refusal>(next.defaults())
         });
@@ -421,6 +581,12 @@ mod tests {
         let asked = Some("https://mine.example");
         assert_eq!(at(&own, "acme.com", asked).unwrap(), "https://mine.example");
         assert_eq!(at(&own, "bob", None).unwrap(), "https://cyfr.run");
+        // Nobody has one asked that nobody chose, however it is spelt.
+        for unchosen in ["https://other.example", "https://mine.example:444"] {
+            assert_eq!(at(&own, "carol", Some(unchosen)), Err(NOT_CHOSEN));
+        }
+        let spelt = Some("https://Work.Example:443/");
+        assert_eq!(at(&own, "carol", spelt).unwrap(), "https://work.example");
         // What its person keeps for a registry goes there, however it was
         // chosen, and to no other.
         let with = |of: &str, asked| place(&own, &home, Some(of), asked).unwrap().credential;
@@ -487,5 +653,38 @@ mod tests {
         assert!(namespaces(vec![one(), one()]).checked().is_err());
         let unsigned = namespaces(vec![namespace("alice", "https://a.example", Some("a key"))]);
         assert!(unsigned.checked().is_err());
+    }
+
+    /// Every reason a catalog file says a registry's operation is refused for
+    /// is one it is, and each that is a registry's own is said there.
+    #[test]
+    fn the_catalog_says_what_a_registry_is_refused_for() {
+        let met = [
+            ADDRESS_INVALID,
+            NAMESPACE_INVALID,
+            NAMED_TWICE,
+            NO_REGISTRY,
+            NOT_CHOSEN,
+            FULL,
+        ];
+        let met = met.iter().chain(client::MET).chain(signature::MET);
+        let met = met.chain(oci::MET).chain(open::MET).chain(search::MET);
+        let mut met: Vec<&str> = met.map(|why| why.reason.as_str()).collect();
+        // Sanctum's, of the credential that was chosen.
+        met.extend(["registry_credential_gone", "registry_credential_unfit"]);
+        met.sort_unstable();
+        let mut said = Vec::new();
+        for family in ["entry", "registry"] {
+            let file = format!("generated/conformance/{family}.json");
+            let file = prima::testkit::contracts_json(&file);
+            for operation in file["operations"].as_object().unwrap().values() {
+                let refuses = operation["refuses"].as_array();
+                let refuses = refuses.into_iter().flatten();
+                said.extend(refuses.map(|reason| reason.as_str().unwrap()));
+            }
+        }
+        said.sort_unstable();
+        said.dedup();
+        assert_eq!(said, met);
     }
 }

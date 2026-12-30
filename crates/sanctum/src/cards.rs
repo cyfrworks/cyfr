@@ -881,18 +881,18 @@ impl Cards {
     }
 
     /// Fails unless `entry` is a credential `call`'s person keeps for the
-    /// registry at `address`: one of their own for registries, in use, that a
-    /// pull from there may be sent with.
+    /// registry whose every request is below `api`: one of their own for
+    /// registries, in use, that something may be pulled with there.
     pub fn is_for_registry<'x, O: Operation>(
         &self,
         tx: &impl Tx<'x>,
         call: &Admitted<O>,
         entry: EntryId,
-        address: &str,
+        api: &str,
     ) -> Result<(), Refusal> {
         let athanor = call.enter(tx)?.athanor();
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
-        judge.is_for_registry(&rows, athanor, entry, address)
+        judge.is_for_registry(&rows, athanor, entry, api)
     }
 
     /// Has what `call`'s person just signed for be given the credentials they
@@ -1112,7 +1112,7 @@ pub(crate) trait Asking: Send + Sync {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         entry: EntryId,
-        address: &str,
+        api: &str,
     ) -> Result<(), Refusal>;
 
     /// Gives what was signed for with `admission`'s call its credentials
@@ -1238,9 +1238,9 @@ impl Asking for Live {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         entry: EntryId,
-        address: &str,
+        api: &str,
     ) -> Result<(), Refusal> {
-        deck::is_for_registry(rows, athanor, entry, address)
+        deck::is_for_registry(rows, athanor, entry, api)
     }
 
     fn define<'x>(

@@ -73,6 +73,7 @@
         "platform_admin_marking",
         "program_definition",
         "question_always_any",
+        "registry_choice",
         "restore_reenable"
       ]
     },
@@ -145,6 +146,13 @@
           }
         },
         "cases": { "$ref": "#/$defs/Cases" },
+        "refuses": {
+          "description": "The reasons it may be refused for that are its family's own and that its caller can do something about, a closed set. Whoever shows a refusal has words for each.",
+          "type": "array",
+          "minItems": 1,
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/Word" }
+        },
         "words": {
           "type": "object",
           "additionalProperties": false,

@@ -58,7 +58,7 @@ const NOT_YOURS: Refusal = Refusal::new(
 const NO_ADDRESS: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("registry_unreachable"),
-    "The registry could not be found.",
+    "The registry could not be found. Check its address in Settings.",
 );
 const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::SetupRequired,
@@ -68,7 +68,12 @@ const NO_CREDENTIAL: Refusal = Refusal::new(
 const REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("registry_refused"),
-    "The registry refused this with the credential you chose for it.",
+    "The registry refused the credential you chose for it. Choose another in Settings.",
+);
+const TAKEN_DOWN: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("registry_took_down"),
+    "The registry took this version down. Get another version of it.",
 );
 const NOT_THERE: Refusal = Refusal::new(
     Class::NotFound,
@@ -78,7 +83,7 @@ const NOT_THERE: Refusal = Refusal::new(
 const BUSY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("registry_unavailable"),
-    "The registry cannot answer just now.",
+    "The registry cannot answer just now. Try again later.",
 );
 const ANSWER_UNKNOWN: Refusal = Refusal::new(
     Class::Corrupt,
@@ -112,11 +117,28 @@ const NOT_AS_SHOWN: Refusal = Refusal::new(
     "This is not what you were shown. Look at it again before you publish it.",
 );
 
+/// What of these the person of a pull can do something about.
+#[cfg(test)]
+pub(super) const MET: &[Refusal] = &[
+    NEVER_LOCAL,
+    NO_ADDRESS,
+    NO_CREDENTIAL,
+    REFUSED,
+    TAKEN_DOWN,
+    NOT_THERE,
+    BUSY,
+    ANSWER_UNKNOWN,
+    NOT_WHAT_IT_SAYS,
+    UNSIGNED,
+];
+
 /// How long the registry may take over a request, and over one that carries
 /// a layer.
 const SOON_MS: u64 = 30_000;
 const LONG_MS: u64 = 5 * 60_000;
 pub(super) const MAX_LIST_BYTES: usize = 1024 * 1024;
+/// What an answer whose body nobody reads may span.
+const MAX_WHY_NOT_BYTES: usize = 64 * 1024;
 /// The signatures of one image that are looked at.
 const MAX_SIGNATURES: usize = 8;
 
@@ -159,6 +181,7 @@ impl Answer {
             status if good.contains(&status) => Ok(self),
             401 | 403 => Err(REFUSED),
             404 => Err(NOT_THERE),
+            410 => Err(TAKEN_DOWN),
             408 | 429 | 500..=599 => Err(BUSY),
             // A redirect among them: what is asked is asked of this registry,
             // and nothing is sent where it points.
@@ -175,7 +198,8 @@ pub(super) struct Request<'a> {
     accept: Option<&'a str>,
     /// What is sent, and what it is.
     body: Option<(&'a str, Vec<u8>)>,
-    /// The most of the answer's body that is read.
+    /// The most its body may span. Of an answer that has it none more is
+    /// read, and of one that says why it has not nothing is.
     most: usize,
     within_ms: u64,
 }
@@ -242,7 +266,6 @@ impl<O: Operation<Args: Sync>> Client<O> {
         };
         let headers = [named("accept", request.accept), named("content-type", kind)];
         let body = body.unwrap_or_default();
-        let most = request.most.max(MAX_LIST_BYTES);
         let sends = Unattached {
             head: RequestHead {
                 method: request.method,
@@ -252,21 +275,26 @@ impl<O: Operation<Args: Sync>> Client<O> {
             address: self.pinned,
             limits: SendLimits {
                 request_bytes: body.len() as u64,
-                response_bytes: most as u64,
+                response_bytes: request.most.max(MAX_WHY_NOT_BYTES) as u64,
                 timeout_ms: request.within_ms,
             },
             body,
         };
-        let mut answer = match self.credential {
-            Some(credential) => self.attached(credential, sends).await?,
-            None => self.bare(sends).await?,
+        let answer = match self.credential {
+            Some(credential) => self.attached(credential, sends).await,
+            None => self.bare(sends).await,
         };
+        // What is only read may be asked for again, whatever became of it.
+        let is_read = matches!(request.method, Method::Get | Method::Head);
+        let mut answer = answer.map_err(|why| match why.class {
+            Class::Unavailable | Class::Timeout | Class::Uncertain if is_read => BUSY,
+            _ => why,
+        })?;
         let mut body = Vec::new();
-        while request.method != Method::Head
-            && let Some(chunk) = answer.body.next().await
-        {
+        let reads = request.most > 0 && (200..300).contains(&answer.status);
+        while reads && let Some(chunk) = answer.body.next().await {
             body.extend(chunk?);
-            if body.len() > most {
+            if body.len() > request.most {
                 return Err(ANSWER_UNKNOWN);
             }
         }
@@ -541,6 +569,7 @@ pub(crate) async fn pull(
     core: &Arc<Core>,
     op: Admitted<EntryPull>,
 ) -> Result<Acted<Pulled>, Refusal> {
+    let _open = core.pulls.open(op.person())?;
     let op = Arc::new(op);
     let asked = op.args().entry.clone();
     let place = place(core, &op, &asked, op.args().registry.clone()).await?;
@@ -699,6 +728,7 @@ pub(crate) async fn publish(
     core: &Arc<Core>,
     op: Admitted<EntryPublish>,
 ) -> Result<Acted<Published>, Refusal> {
+    let _open = core.pulls.open(op.person())?;
     let op = Arc::new(op);
     let entry = op.args().entry.clone();
     let version = entry.version().ok_or(NO_VERSION)?.to_owned();

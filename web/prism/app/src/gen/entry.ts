@@ -50,6 +50,7 @@ export interface EntryPullArgs {
   registry?: Address;
 }
 export type EntryPullAnswer = { asked: { card: CardId } } | { pulled: { digest: Digest; entry: Entry; registry: Address; signed: boolean } };
+export type EntryPullRefusal = "local_stays_home" | "pulls_open" | "registry_answer_unknown" | "registry_credential_gone" | "registry_credential_missing" | "registry_digest_wrong" | "registry_has_none" | "registry_image_invalid" | "registry_missing" | "registry_not_chosen" | "registry_refused" | "registry_took_down" | "registry_unavailable" | "registry_unreachable" | "signature_missing" | "signature_refused";
 
 /** Remove a reagent, a tincture or a scroll and every version of it. */
 export interface EntryRemoveArgs {

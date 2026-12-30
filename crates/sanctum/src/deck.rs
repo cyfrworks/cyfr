@@ -143,7 +143,7 @@ const NO_CREDENTIAL: Refusal = Refusal::new(
 const REGISTRY_CREDENTIAL_GONE: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_credential_gone"),
-    "The credential chosen for this registry can no longer be used. Choose another in Settings.",
+    "The credential chosen for this registry can no longer be used. Choose another for it in Settings.",
 );
 const NOT_FOR_REGISTRY: Refusal = Refusal::new(
     Class::InvalidArgument,
@@ -1357,7 +1357,9 @@ fn named(
             // What its person keeps for the registry goes with it, as it is
             // now: with another one it is asked again.
             let credential = registry.as_ref().and_then(|it| it.credential);
-            let offer = match credential {
+            // Which one, or that there is none, is said beside the address:
+            // the answers to each are told apart where they are taken back.
+            let offer: Option<Offer> = match credential {
                 None => None,
                 Some(credential) => {
                     let kept = kept_for_a_registry(rows, found.athanor, credential)?;
@@ -1370,7 +1372,12 @@ fn named(
             // Another credential is another answer's, also one that is kept
             // for the same registry, and so is none.
             let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
-            let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
+            let with = match &offer {
+                Some(offer) => format!("with the credential {}", offer.entry.name),
+                None => "without a credential".to_owned(),
+            };
+            let at = address.map(|it| format!(" at {it}, {with}"));
+            let at = at.unwrap_or_default();
             let said = Digest::of(said.as_bytes());
             let entry = entry.as_ref().map(|it| it.unversioned().to_string());
             Ok(vec![Way {
@@ -2237,17 +2244,26 @@ pub(crate) fn registry(
     attaching(core, rows, line, &kept)
 }
 
-/// Fails unless `athanor`'s person keeps `entry` for the registry at
-/// `address`: whatever a pull asks there may carry it.
+/// Fails unless `athanor`'s person keeps `entry` for the registry whose every
+/// request is below `api`: it may go there to read, and along one path at
+/// least that is asked.
 pub(crate) fn is_for_registry(
     rows: &Rows<'_, '_>,
     athanor: AthanorId,
     entry: EntryId,
-    address: &str,
+    api: &str,
 ) -> Result<(), Refusal> {
     let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NOT_FOR_REGISTRY)?;
+    let below = grants::target(api, Method::Get).ok_or(NOT_FOR_REGISTRY)?;
+    // All that is asked is along one of its paths, or some of it is.
+    let mut paths = kept.destination.paths.iter();
+    let meets = kept.destination.covers(&below)
+        || paths.any(|path| path.to_string().starts_with(below.path));
+    if !meets {
+        return Err(NOT_FOR_REGISTRY);
+    }
     let mut asks = [Method::Get, Method::Head].into_iter();
-    asks.all(|method| goes_to(&kept, address, method))
+    asks.all(|method| goes_to(&kept, api, method))
         .then_some(())
         .ok_or(NOT_FOR_REGISTRY)
 }
