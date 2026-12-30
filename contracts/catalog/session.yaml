@@ -19,6 +19,7 @@ operations:
     args: { type: object, additionalProperties: false, properties: {} }
     answers:
       ended: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { ended: done }
     words:
       title: Sign out
 
@@ -70,6 +71,7 @@ operations:
         proof: { x-document: { maxBytes: 4096 } }
     answers:
       locked: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { locked: done }
     words:
       title: Lock
 
@@ -103,6 +105,7 @@ operations:
           expires_at: { $ref: "#/$defs/Time" }
           session_id: { $ref: "#/$defs/SessionId" }
           ticket: { type: string, minLength: 43, maxLength: 43 }
+    comes_to: { challenge: begun, ticketed: done }
     words:
       title: Unlock
 

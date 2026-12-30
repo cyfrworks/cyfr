@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -52,6 +54,7 @@ type side struct {
 	key  *identity.Key
 	host homes.Host
 	rows *store.Store
+	book *places.Book
 	// witness is its rollback witness, each time that it starts another.
 	witness *witness.Witness
 	log     *hosttest.Log
@@ -59,6 +62,8 @@ type side struct {
 	change func(*homes.Config, *homes.Host)
 	// wraps has something be done as its rows are written, or is nil.
 	wraps func(Rows) Rows
+	// knows has something be done as where a home keeps something is written down, or is nil.
+	knows func(places.Rows) places.Rows
 	// forgets has nothing be known of how far a home was.
 	forgets bool
 	runs    bool
@@ -132,7 +137,11 @@ func (s *side) starts() {
 	if s.forgets {
 		kept = forgets{}
 	}
-	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+	s.book = &places.Book{Key: s.key, Group: s.host.Group.(*replica.Group), Rows: rows, Log: log}
+	if s.knows != nil {
+		s.book.Rows = s.knows(rows)
+	}
+	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
 	if err != nil {
 		s.Fatal(err)
 	}
@@ -192,7 +201,7 @@ func (s *side) makes(host string) string {
 
 // asks asks the home of that name on this node what it is.
 func (s *side) asks(host, path string) (is fakehome.Answer, err error) {
-	visit, err := s.Enter(s.Context(), host)
+	visit, err := s.Enter(s.Context(), host, netip.IPv6Loopback())
 	if err != nil {
 		return is, err
 	}
@@ -298,7 +307,7 @@ func (s *side) gone(home string) {
 	if _, err := os.Lstat(filepath.Join(s.root, "homes", home)); !errors.Is(err, fs.ErrNotExist) {
 		s.Errorf("its folder is there: %v", err)
 	}
-	if _, err := s.Enter(s.Context(), host); !errors.Is(err, homes.ErrUnknown) {
+	if _, err := s.Enter(s.Context(), host, netip.IPv6Loopback()); !errors.Is(err, homes.ErrUnknown) {
 		s.Errorf("its name leads somewhere: %v", err)
 	}
 }

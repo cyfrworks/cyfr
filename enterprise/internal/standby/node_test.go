@@ -14,6 +14,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -82,6 +84,7 @@ type side struct {
 	key  *identity.Key
 	host homes.Host
 	rows *store.Store
+	book *places.Book
 	// witness is its rollback witness, each time that it starts another.
 	witness *witnesses.Witness
 	log     *hosttest.Log
@@ -137,7 +140,8 @@ func (s *side) starts() {
 		Root: s.root, Rows: rows, Machine: &s.host, Users: homes.DefaultUsers, Known: homes.Known, MostOpen: 8,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
 	}
-	stands := Config{Key: s.key, Rows: rows, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Looks: 10 * time.Millisecond, Now: s.time.now}
+	s.book = &places.Book{Key: s.key, Group: s.host.Group.(*replica.Group), Rows: rows, Log: log}
+	stands := Config{Key: s.key, Rows: rows, Book: s.book, Witness: s.witness, Group: s.host.Group.(*replica.Group), Log: log, Looks: 10 * time.Millisecond, Now: s.time.now}
 	if s.change != nil {
 		s.change(&config, &stands)
 	}
@@ -296,7 +300,7 @@ func (s *side) state(home string) store.State {
 
 // asks asks the home on this node what it is.
 func (s *side) asks() (is fakehome.Answer, err error) {
-	visit, err := s.Enter(s.Context(), host)
+	visit, err := s.Enter(s.Context(), host, netip.IPv6Loopback())
 	if err != nil {
 		return is, err
 	}
@@ -350,7 +354,7 @@ func (s *side) gone(home string) {
 	if _, err := os.Lstat(filepath.Join(s.root, "homes", home)); !errors.Is(err, fs.ErrNotExist) {
 		s.Errorf("its folder is there: %v", err)
 	}
-	if _, err := s.Enter(s.Context(), host); !errors.Is(err, homes.ErrUnknown) {
+	if _, err := s.Enter(s.Context(), host, netip.IPv6Loopback()); !errors.Is(err, homes.ErrUnknown) {
 		s.Errorf("its name leads somewhere: %v", err)
 	}
 }

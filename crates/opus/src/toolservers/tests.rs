@@ -37,11 +37,13 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
             };
             rows::add(&rows, &definition, 1, id)?;
             let server = rows::server(&rows, "github")?.unwrap();
-            let listed: Vec<_> = (0..7)
-                .map(|n| json::object([("name", format!("t{n}").as_str().into())]))
-                .collect();
-            let listed = listed.iter().map(|tool| (tool, None));
-            let tools = tools::taken(listed, None, &server.place()).unwrap();
+            let place = server.place();
+            let mut taking = tools::Taking::of(None, &place);
+            for n in 0..7 {
+                let tool = json::object([("name", format!("t{n}").as_str().into())]);
+                taking.takes(&tool, None).unwrap();
+            }
+            let tools = taking.kept();
             rows::connected(&rows, &server, &tools, tools::digest_of(&tools))?;
             let ask = Ask {
                 id,

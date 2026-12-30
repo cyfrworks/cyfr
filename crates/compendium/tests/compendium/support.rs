@@ -25,7 +25,7 @@ use compendium::{
 };
 use prima::{AthanorId, EntryRef, Operation, PersonId, Refusal};
 use sanctum::testing::{
-    AllowGate, FakeCustody, Inline, LiveGate, NoQuota, Parts, athanor_of, people, person,
+    AllowGate, FakeCustody, Inline, LiveGate, NoQuota, Outside, Parts, athanor_of, people, person,
 };
 use sanctum::{Admitted, Caller, RawCall, Sanctum};
 use serde::Serialize;
@@ -51,6 +51,8 @@ pub struct Home {
     pub sanctum: Arc<Sanctum>,
     pub compendium: Arc<Compendium>,
     pub tasks: Arc<Inline>,
+    /// Whoever is asked without a credential.
+    pub outside: Outside,
 }
 
 impl Home {
@@ -99,11 +101,14 @@ impl Home {
         let parts = parts.with_domains(&[compendium::DOMAIN, HEARD]);
         let sanctum = Arc::new(sanctum(parts));
         let quota = Arc::new(NoQuota);
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let outside = Outside::default();
+        let outward = Arc::new(outside.clone());
+        let compendium = Compendium::new(sanctum.clone(), builds, outward, quota, Vec::new());
         Self {
             sanctum,
             compendium: Arc::new(compendium),
             tasks,
+            outside,
         }
     }
 
