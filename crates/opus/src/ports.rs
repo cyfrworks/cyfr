@@ -272,7 +272,7 @@ impl Definitions for DefinitionTable {
         webhooks::may_be_made(rows, operation, args)?;
         let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;
         let shown = match shown {
-            None => Programs::shows(rows, operation, args, lost, fits)?,
+            None => Programs::shows(&self.egress, rows, operation, args, lost, fits)?,
             of_a_server => of_a_server,
         };
         Ok(shown.unwrap_or_default())
