@@ -3,18 +3,16 @@
 
 //! What Sanctum keeps, row by row. `tables` reads and writes them.
 
-use std::fmt;
-
 use arca::StoreError;
 use prima::chat::Platform;
 use prima::dest::Destination;
 use prima::digest::Digest;
-use prima::entry::EntryKind;
 use prima::link::PeerKey;
+use prima::op::CameTo;
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, Envelope, OauthBinding};
 use prima::{
-    AthanorId, CardId, EntryId, EntryRef, Ingress, PersonId, SessionId, ShareId, SharedThreadId,
+    AthanorId, CardId, EntryId, Ingress, PersonId, Seq, SessionId, ShareId, SharedThreadId,
     StandingId,
 };
 use serde::{Deserialize, Serialize};
@@ -40,19 +38,30 @@ pub(crate) struct PersonRow {
     pub(crate) read_at: u64,
     /// How much of what they do waits until it is read again.
     pub(crate) paused: Paused,
+    /// The home's last record as the account was last closed, if it ever was.
+    /// What they had asked for by then is over, whoever reads the account
+    /// since.
+    pub(crate) closed_after: Option<Seq>,
 }
 
 impl PersonRow {
     /// Has the account be a closed one, until its directory serves its log
     /// again: all of it waits, and no reading of it is believed. What they
-    /// were admitted to before stands on the row as it was.
-    pub(crate) fn close(&mut self) {
-        (self.paused, self.read_at) = (Paused::All, 0);
+    /// were admitted to before stands on the row as it was. `last` is the
+    /// home's last record by now.
+    pub(crate) fn close(&mut self, last: Seq) {
+        (self.paused, self.read_at, self.closed_after) = (Paused::All, 0, Some(last));
         self.rev += 1;
     }
 
     pub(crate) fn is_closed(&self) -> bool {
         self.paused == Paused::All && self.read_at == 0
+    }
+
+    /// Whether the account was closed since what `record` recorded was asked
+    /// for. No clock is asked, which may be set back.
+    pub(crate) fn closed_since(&self, record: Seq) -> bool {
+        self.closed_after.is_some_and(|last| record <= last)
     }
 
     /// Whether they administer the home: someone it lets in, whose account
@@ -451,45 +460,6 @@ impl EntryRow {
     }
 }
 
-/// What one share is of.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum Subject {
-    Entry(EntryId),
-    Reagent(EntryRef),
-}
-
-impl Subject {
-    /// What `text` names, or none where it is no name of anything that is
-    /// shared.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
-        if let Ok(entry) = EntryId::parse(text) {
-            return Some(Self::Entry(entry));
-        }
-        let entry = EntryRef::parse(text).ok()?;
-        (entry.kind == EntryKind::Reagent).then_some(Self::Reagent(entry))
-    }
-
-    /// Whether what this names holds `other`: the very same thing, or the
-    /// reagent that `other` is one version of.
-    pub(crate) fn holds(&self, other: &Self) -> bool {
-        match (self, other) {
-            (Self::Reagent(all), Self::Reagent(one)) => {
-                all == one || (all.version().is_none() && *all == one.unversioned())
-            }
-            _ => self == other,
-        }
-    }
-}
-
-impl fmt::Display for Subject {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Entry(entry) => entry.fmt(f),
-            Self::Reagent(entry) => entry.fmt(f),
-        }
-    }
-}
-
 /// Whom a share is with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Audience {
@@ -506,7 +476,8 @@ pub(crate) struct ShareRow {
     pub(crate) id: ShareId,
     /// The owner's.
     pub(crate) athanor: AthanorId,
-    pub(crate) subject: Subject,
+    /// The credential of theirs it is of.
+    pub(crate) entry: EntryId,
     pub(crate) audience: Audience,
     /// The most uses a day by each person, and by everyone together. None
     /// is no cap, and nothing is used under one of zero.
@@ -514,6 +485,8 @@ pub(crate) struct ShareRow {
     pub(crate) cap_all: Option<u64>,
     pub(crate) live: bool,
     pub(crate) made_at: u64,
+    /// Raised by every change to it.
+    pub(crate) revision: u64,
 }
 
 /// How often one person used one share on one day.
@@ -688,11 +661,13 @@ pub(crate) struct DecisionRow {
     /// None while an admitted call has not ended.
     pub(crate) ended_at: Option<u64>,
     pub(crate) answer_bytes: u64,
+    /// What it came to, of one that was answered.
+    pub(crate) came_to: Option<CameTo>,
     /// The scopes the answer was read from, as JSON: of a call that holds
     /// its key and was answered, for whoever makes it again.
     pub(crate) read_scopes: Option<String>,
     /// How many more calls of its caller it stands for: those of the same
-    /// name that came after it, by `ended_at`, ended in the same class and
-    /// were only counted (`tally`).
+    /// name that came after it, by `ended_at`, ended as it did and were only
+    /// counted (`tally`).
     pub(crate) more: u64,
 }

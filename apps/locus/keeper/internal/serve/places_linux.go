@@ -145,6 +145,10 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 			p.machine = s.machineFor(c.role, req.Athanor, req.AthanorMax, known)
 			p.machine.places++
 			e.Machine = p.machine.entry
+		} else if s.cfg.Memory == 0 {
+			// A person's own machine's pool is what that person may hold: the
+			// relays there are of what the machine keeps beside it.
+			e.Relay = admission.RelayBytes
 		}
 		c.places[req.ID] = p
 		s.admit(s.ledger.Place(e, now()))
@@ -207,8 +211,12 @@ func personsPlace(c *client, p *place) string {
 	return p.whose.Athanor
 }
 
-// ending freezes the charge of sp's place until it is free, with s.mu held.
+// ending freezes the charge of sp's place until it is free, with s.mu held. A spawn
+// ends once its start is over: one that has no relay by then gets none.
 func (s *server) ending(sp *spawn) {
+	if sp.relay == nil {
+		s.relayEnded(sp)
+	}
 	if p := sp.client.places[sp.place]; p != nil && p.spawn == sp {
 		s.ledger.Ending(p.entry, now())
 	}
@@ -221,8 +229,10 @@ func (s *server) ending(sp *spawn) {
 // each start refused is freed and answered `no_memory` with what holds the
 // memory, and each work at rest asked to give way is named to its role. No
 // step waits for a line to be written: a client that stops reading holds
-// only its own lines.
+// only its own lines. What the step changed of the places and their relays is
+// told to slowPool.
 func (s *server) admit(ev admission.Events) {
+	s.heldChanged()
 	for _, e := range ev.Settled {
 		m := e.Ref.(machineRef).m
 		m.settled++
@@ -670,7 +680,8 @@ func (s *server) slowPool(stop <-chan struct{}) {
 	}
 }
 
-// heldChanged tells slowPool that a place was read or let hold more. It
+// heldChanged tells slowPool that a place was read or let hold more, or that places
+// or their relays came or went. It
 // never waits: signals not yet taken are one.
 func (s *server) heldChanged() {
 	select {

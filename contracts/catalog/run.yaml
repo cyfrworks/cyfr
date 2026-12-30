@@ -36,6 +36,7 @@ operations:
         required: [run]
         properties:
           run: { $ref: "#/$defs/RunId" }
+    comes_to: { started: begun }
     words:
       title: Run
       labels: { entry: Reagent, function: Function, input: With }
@@ -76,6 +77,7 @@ operations:
           run: { $ref: "#/$defs/RunId" }
           state: { $ref: "#/$defs/State" }
           answered: { $ref: "#/$defs/Answered" }
+    comes_to: { stopped: done, ended: nothing }
     words:
       title: Stop this run
       labels: { run: Run }
@@ -107,6 +109,8 @@ operations:
         required: [run, uncertain]
         properties:
           run: { $ref: "#/$defs/Run" }
+          # What you had changed of the reagent's defaults as it began.
+          changes: { x-document: { maxBytes: 65536 } }
           # The beginning of what its function was called with, by name, as
           # JSON: one that ends in … went on. Its person alone is told, and no
           # turn. Nothing is kept of what a run of a turn was called with.

@@ -239,32 +239,30 @@ impl ChatBridge for Discord {
         Err(BridgeError::Malformed)
     }
 
-    /// Sends `out`, in as many messages as it takes, and answers the last,
-    /// which has its buttons. Once one of them has gone, whatever stops the
-    /// rest is said to have left it uncertain: the whole is not sent again.
+    /// Sends `out`, in as many messages as it takes, of which the last has its
+    /// buttons.
     fn send<'a>(
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             let path = format!("channels/{}/messages", out.chat);
-            // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Malformed);
+            let mut messages = Vec::new();
             let text = wire::escaped(&out.text());
             let texts = pieces(&text, wire::MAX_MESSAGE_CHARS, |_| 1);
-            for (nth, text) in texts.iter().enumerate() {
+            for (nth, text) in texts.iter().enumerate().skip(taken) {
                 let is_last = nth + 1 == texts.len();
                 let buttons = if is_last { &out.buttons[..] } else { &[] };
                 let message = self.request(&path, &wire::message(text, buttons));
                 let sent = cx.send(message).await;
-                delivered = match sent.and_then(|sent| wire::sent(&sent)) {
-                    Ok(message) => Ok(Delivered { message }),
-                    Err(_) if delivered.is_ok() => return Err(BridgeError::Uncertain),
-                    Err(why) => return Err(why),
-                };
+                match sent.and_then(|sent| wire::sent(&sent)) {
+                    Ok(message) => messages.push(message),
+                    Err(why) => return Delivered::of(messages, Some(why)),
+                }
             }
-            delivered
+            Delivered::of(messages, None)
         })
     }
 }

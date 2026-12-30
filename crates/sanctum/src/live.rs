@@ -8,10 +8,10 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{Lane, ReadTx, StandingRev, StoreError, WriteTx};
-use prima::op::{CallerClass, ScopeClass};
+use prima::op::{CallerClass, CameTo, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, SharedThreadId, Stage,
+    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, Seq, SharedThreadId, Stage,
     StandingId, StreamDecl,
 };
 
@@ -22,8 +22,8 @@ use crate::channels::CHANNELS;
 use crate::deck;
 use crate::devices::{self, Connection};
 use crate::gate::{
-    Basis, Caller, ENDED, Ended, Footing, Found, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met,
-    NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    Basis, Caller, ENDED, Ended, Footing, Found, GoOn, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN,
+    Met, NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
 use crate::people;
 use crate::rates::Counted;
@@ -332,6 +332,7 @@ fn row(core: &Core, met: &Met) -> Result<DecisionRow, Refusal> {
         at: core.store.now().0,
         ended_at: None,
         answer_bytes: 0,
+        came_to: None,
         read_scopes: None,
         more: 0,
     })
@@ -428,6 +429,39 @@ fn once(
     // At work before anyone else can read the row.
     let working = core.at_work.begin(RecordId(row.id));
     Ok(Ok(Recorded::First(Some(working))))
+}
+
+/// Whether `person`'s account was closed since what `record` recorded was
+/// asked for.
+pub(crate) fn is_closed_since(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    record: Seq,
+) -> Result<bool, Refusal> {
+    let row = rows.person(person)?;
+    Ok(row.is_some_and(|row| row.closed_since(record)))
+}
+
+/// What `found` comes to for work of `person`'s, started by `via` if it was
+/// by something that acts for them: a right that is gone is gone for it, and
+/// what waits for their account to be read waits. What was asked for by
+/// `record`, and the account closed after, is over for good.
+pub(crate) fn go_on(
+    found: Result<Found, Refusal>,
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    via: Option<StandingId>,
+    record: Seq,
+) -> Result<GoOn, Refusal> {
+    if is_closed_since(rows, person, record)? {
+        return Ok(GoOn::Never);
+    }
+    match found.and_then(|_| people::unpaused(rows, person, via)) {
+        Ok(()) => Ok(GoOn::Now),
+        Err(why) if people::is_paused(&why) => Ok(GoOn::Later),
+        Err(why) if why.class == Class::Unauthenticated => Ok(GoOn::Never),
+        Err(why) => Err(why),
+    }
 }
 
 impl Judge for Live {
@@ -537,8 +571,8 @@ impl Judge for Live {
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
-            let unsaid = self.unsaid(core, met).ok_or(NOBODY)?;
-            let taking = Taking::new(row, met.once, whose, footing.clone(), unsaid);
+            let said = (self.unsaid(core, met).ok_or(NOBODY)?, met.if_changed);
+            let taking = Taking::new(row, met.once, whose, footing.clone(), said);
             Ok(Recorded::Takes(Arc::new(taking)))
         })
     }
@@ -547,10 +581,10 @@ impl Judge for Live {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
         Box::pin(async move {
-            let refused = ended.err();
+            let (came_to, refused) = (ended.ok().flatten(), ended.err());
             let waits = refused.is_some_and(|why| why.stage == Stage::Fresh);
             if let Some(tried) = met.tried.filter(|_| waits) {
                 // It is refused already, whether or not that was too often.
@@ -565,6 +599,7 @@ impl Judge for Live {
                 idem: None,
                 admitted: refused.is_none(),
                 refusal: refused.and_then(written),
+                came_to,
                 ended_at: Some(row.at),
                 ..row
             };
@@ -599,6 +634,7 @@ impl Judge for Live {
                 row.refusal = ended.refused.as_ref().and_then(written);
                 row.ended_at = Some(tx.now().0);
                 row.answer_bytes = ended.bytes as u64;
+                row.came_to = ended.came_to;
                 // Told to whoever makes the call again.
                 let repeats = row.keyed && ended.refused.is_none();
                 row.read_scopes = repeats
@@ -624,7 +660,21 @@ impl Judge for Live {
         person: PersonId,
         via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
-        whose(rows, person, via).map_err(|_| ENDED)
+        // One that could not be read is no right that ended.
+        whose(rows, person, via).map_err(|why| match why.class {
+            Class::Unauthenticated => ENDED,
+            _ => why,
+        })
+    }
+
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+        record: Seq,
+    ) -> Result<GoOn, Refusal> {
+        go_on(whose(rows, person, via), rows, person, via, record)
     }
 
     fn administers(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {

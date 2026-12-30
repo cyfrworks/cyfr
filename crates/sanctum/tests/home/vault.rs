@@ -334,9 +334,11 @@ async fn a_credential_that_ended_holds_nothing_again() {
     home.keeps_key(&me, key.clone()).await;
     assert_eq!(home.known(&me, KEY).await, (vec![key.clone()], Some(key)));
     let everyone = || json!({ "everyone": {} });
-    let share = home.lends(owner, KEY, everyone()).await;
-    let beside = home.lends(owner, WEATHER, everyone()).await;
-    assert!(home.enters(bob, share).await.is_ok());
+    let share = home.lends_key(owner, KEY, everyone()).await;
+    let third = PersonId::mint(1, [3; 10]);
+    testing::resident(&home.sanctum, third).await;
+    let beside = home.lends(third, json!({ "person": bob })).await;
+    assert!(home.offered(bob, share).await.is_some());
     // Its person lets the reagent use it always.
     let card = asked_card(home.checks(to_send(owner, 1)).await);
     answer(home.says(&me, card, "allow_always").await);
@@ -350,9 +352,8 @@ async fn a_credential_that_ended_holds_nothing_again() {
     assert_eq!(home.known(&me, KEY).await, (Vec::new(), None));
     let sent = home.checks(to_send(owner, 3)).await;
     assert_eq!(refused(sent), "no_credential_fits");
-    let nothing = home.nothing(bob).await;
-    assert_eq!(home.enters(bob, share).await, Err(nothing));
-    assert!(home.enters(bob, beside).await.is_ok());
+    assert_eq!(home.offered(bob, share).await, None);
+    assert_eq!(home.offered(bob, beside).await, Some(third));
     let listed = answer(home.vault_list(&me, json!({ "entry": KEY })).await);
     assert_eq!(listed["entry"]["entry"]["state"], "revoked");
 
@@ -878,7 +879,7 @@ async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
         let on = format!("{kind} {paths:?} {placement} {disclosable}");
         home.stores(&me, put(1, "api_key", &["/v1"], bearer, false))
             .await;
-        let share = home.lends(owner, KEY, json!({ "everyone": {} })).await;
+        let share = home.lends_key(owner, KEY, json!({ "everyone": {} })).await;
         let next = put(2, kind, paths, placement, disclosable);
         let said = says_of_before(&home, &me, next.clone()).await;
         let ends = said
@@ -886,10 +887,10 @@ async fn a_credential_stored_again_is_lent_for_no_more_than_it_was() {
             .any(|(label, _)| label == "What you share of it");
         assert_eq!(ends, !lent, "{on}");
         home.stores(&me, next).await;
-        assert_eq!(home.enters(bob, share).await.is_ok(), lent, "{on}");
+        assert_eq!(home.offered(bob, share).await.is_some(), lent, "{on}");
         home.stores(&me, put(3, "api_key", &["/v1"], bearer, false))
             .await;
-        let still = home.enters(bob, share).await.is_ok();
+        let still = home.offered(bob, share).await.is_some();
         assert_eq!(still, lent && paths == ["/v1"], "{on}");
     }
 }
@@ -1008,6 +1009,30 @@ async fn a_default_is_compared_as_what_it_will_be() {
     assert!(first(KEY).await && !first(third).await);
 }
 
+/// Naming no path and naming `/` are one: neither is a change of the other,
+/// and the secret is not sealed again for it.
+#[tokio::test]
+async fn every_path_spelled_another_way_changes_nothing() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let before = home.whole(&me, KEY).await;
+    let asked = home.teller.asked().len();
+    for paths in [&["/"][..], &[]] {
+        let same = json!({ "entry": KEY, "destination": to_paths(paths) });
+        let unchanged = json!({ "updated": { "entry": KEY, "revision": 1 } });
+        assert_eq!(answer(home.update(&me, same).await), unchanged);
+    }
+    assert_eq!(home.whole(&me, KEY).await, before);
+    assert_eq!(home.teller.asked().len(), asked);
+    // Nor does a card say that it was otherwise.
+    let mut again = a_key("OpenAI", "api_key", KEY, 2);
+    again["destination"] = to_paths(&["/"]);
+    let said = says_of_before(&home, &me, again).await;
+    let labels: Vec<_> = said.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["Takes the place of"]);
+}
+
 /// Narrowing has the teller seal the same secret for less, as the next
 /// revision. Anywhere else than it may be sent now is refused before the
 /// teller is asked, and leaves it as it was.
@@ -1124,7 +1149,7 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     let (owner, bob) = (person_of(&me), PersonId::mint(1, [2; 10]));
     testing::resident(&home.sanctum, bob).await;
     home.keeps_key(&me, lendable("OpenAI", KEY, 1)).await;
-    let share = home.lends(owner, KEY, json!({ "everyone": {} })).await;
+    let share = home.lends_key(owner, KEY, json!({ "everyone": {} })).await;
     let card = asked_card(home.checks(to_send(owner, 1)).await);
     answer(home.says(&me, card, "allow_always").await);
     let sent = home.checks(to_send(owner, 2)).await;
@@ -1133,7 +1158,7 @@ async fn narrowing_keeps_a_share_and_asks_again() {
     home.seals();
     let change = json!({ "entry": KEY, "destination": to_paths(&["/v1/chat"]) });
     answer(home.update(&me, change).await);
-    assert!(home.enters(bob, share).await.is_ok());
+    assert!(home.offered(bob, share).await.is_some());
     asked_card(home.checks(to_send(owner, 3)).await);
     // And what goes past it now fits nothing.
     home.seals();
@@ -1429,6 +1454,7 @@ async fn a_mask_is_of_every_revision_that_was_shown() {
             kind: LineKind::Secret {
                 need: "openai".to_owned(),
                 field: field.to_owned(),
+                addresses: Vec::new(),
                 to: reader(1),
             },
             ..http(RunId::mint(1, [1; 10]), person, number, "a reagent")

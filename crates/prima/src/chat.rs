@@ -252,10 +252,28 @@ impl fmt::Debug for Outbound {
     }
 }
 
-/// What a platform said of a message it took.
+/// What a platform took of a message, which a bridge sends in as many parts as
+/// it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivered {
-    pub message: String,
+    /// Its own id of each part it took now, in their order. It took one at
+    /// least.
+    pub messages: Vec<String>,
+    /// Why the parts after those did not go, where there are any.
+    pub missing: Option<BridgeError>,
+}
+
+impl Delivered {
+    /// What came of a message of which the platform took the parts `messages`
+    /// now,
+    /// until it was whole or `missing` stopped the rest. One with nothing in
+    /// it is no message, and is refused.
+    pub fn of(messages: Vec<String>, missing: Option<BridgeError>) -> Result<Self, BridgeError> {
+        if messages.is_empty() {
+            return Err(missing.unwrap_or(BridgeError::Refused));
+        }
+        Ok(Self { messages, missing })
+    }
 }
 
 /// A platform's delivery as it was posted, its signature verified.
@@ -278,17 +296,25 @@ pub enum Pushed {
     /// wrote too long ago: its own id of that. It takes the same message
     /// once they write again.
     Undelivered(String),
+    /// It did not deliver a message it had taken, and will not, however often
+    /// it is asked: its own id of that.
+    Refused(String),
+    /// A message it had taken arrived: its own id of that.
+    Arrived(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BridgeError {
-    /// The platform's message is none this bridge knows.
+    /// The platform's message is none this bridge knows. As the answer to
+    /// one that was sent, it says nothing of what became of that.
     Malformed,
     /// The platform refused the channel's credential: the person pairs
     /// again.
     Unauthorized,
     /// It answered with an error, or not at all. Asking again may work.
     Unavailable,
+    /// The platform will not take the message, however often it is asked.
+    Refused,
     /// The message may have been delivered.
     Uncertain,
     /// The platform lets a bot write only for a while after its person did,
@@ -509,6 +535,11 @@ pub trait ChatBridge: Send + Sync {
     /// Where it sends the tokens of a channel. Nobody pairs a chat by one
     /// that may not go there.
     fn needs(&self) -> Vec<Need>;
+    /// For how long after it took a message the platform may still say that
+    /// it did not deliver it. None for one that never does.
+    fn reports_within(&self) -> Option<Duration> {
+        None
+    }
     /// Carries in what is written to the bot of a channel, in whichever of
     /// its chats, until that channel ends. A platform keeps one queue for a
     /// bot, so there is one of these for it at a time. Never asked of a
@@ -521,10 +552,13 @@ pub trait ChatBridge: Send + Sync {
     /// Everything in what the platform posted, in its order. Asked of one
     /// that posts alone.
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError>;
+    /// Sends `out` but for its first `taken` parts, which the platform has. The
+    /// same message is always the same parts.
     fn send<'a>(
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
 }
 

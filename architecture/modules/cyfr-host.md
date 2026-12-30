@@ -216,7 +216,7 @@ pub enum Policy { Never, OnFault { max: u32, within: Duration }, Always { backof
 | `Tunnel` | A Unix socket in the volume shared with `cyfr-link` | Link peers and link control |
 | `HomeSocket` | Descriptor 4 from `cyfr-hostd` | A hosted home's single hostname |
 
-`cyfrd` accepts connections, seals the ingress and peer into an `AcceptedIngress`, and hands it to Emissary. Any crate may inspect `prima::Ingress`, but only `listen.rs` can construct `AcceptedIngress` ([Prima](prima.md) §3.1)—request bytes cannot alter it, and Emissary cannot forge one. `run/admin.sock` stays inside `cyfrd`. Every accept loop bounds open connections per ingress and per peer.
+`cyfrd` accepts connections, seals the ingress and peer into an `AcceptedIngress`, and hands it to Emissary. Any crate may inspect `prima::Ingress`, but only `listen.rs` can construct `AcceptedIngress` ([Prima](prima.md) §3.1)—request bytes cannot alter it, and Emissary cannot forge one. `run/admin.sock` stays inside `cyfrd`. Every accept loop bounds open connections per ingress and per peer: 1,024 of a listener and 512 of one peer, unless the description's `limits` say otherwise. A peer is an address or an OS user, so a proxy, `cyfr-link`, and `cyfr-hostd` are one each; Emissary counts the clients behind them ([Emissary](emissary.md) §4.11).
 
 ### 4.6 Wiring
 
@@ -227,7 +227,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
     let quota   = base.quota();
     let custody = Custody::new(&d.teller);
     let locus   = Arc::new(LocusClient::new(d.locus));          // its `LocusDial` is `locus::Dial` (§4.10)
-    let outward = Arc::new(Outward::new(d.egress.clone())?);    // implements `opus::OutwardHttp`
+    let outward = Arc::new(Outward::new(d.egress.clone())?);    // implements `sanctum::OutwardHttp`
     let (sending, receiving) = mailbox();                       // the two halves of `Handlers`
 
     let sanctum = Arc::new(base.open(Ports {
@@ -239,7 +239,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
         directory: Arc::new(PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?),
         custody, tasks: tasks.clone(),
     }));
-    let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), quota.clone()));
+    let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), outward.clone(), quota.clone()));
     let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, d.egress.clone(), outward, quota.clone()));
     let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads)));   // canvas::Files, canvas::OwnThreads
     let aqua        = Arc::new(Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), canvas.clone(), quota));
@@ -300,7 +300,7 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 `locus.rs` implements `opus::ports::LocusDial`, the home's one connection to its Locus's runtime ([Opus](opus.md) §4.11). Nothing of Locus connects to a home.
 
 - **Pinned.** The file `identities` names (`locus_homes.json`) says each Locus's Ed25519 key. It is read at every dial, since a Locus writes it as it starts; without it nothing is dialed. A certificate is taken only for a key that is named. Its names, dates, and issuer mean nothing and are not read.
-- **Proved.** TLS 1.3 alone, ALPN `cyfr-locus/5`, Ed25519 as the only signature scheme. `rustls` verifies the handshake's signature under the certificate's key, so whoever shows a Locus's certificate without its private key is refused before the home has said anything.
+- **Proved.** TLS 1.3 alone, ALPN `cyfr-locus/6`, Ed25519 as the only signature scheme. `rustls` verifies the handshake's signature under the certificate's key, so whoever shows a Locus's certificate without its private key is refused before the home has said anything.
 - **Fresh.** No session is resumed and no early data is sent. The hello is made over the bytes TLS exports for this connection, and is worth nothing on another.
 - **Placed.** `place.rs` implements `opus::ports::LocusPlaces` where the description has a `place`: it asks at that socket, a connection for each question, for a place and for its end ([enterprise.md](enterprise.md) §4.9). An answer is taken only for the handle and the node that were asked for. The Locus of a place is dialed in the same way, by the key that the answer names instead of the file's. What it is known by is dropped with the place, and `cyfrd` tells its Teller nothing of it: whose word a Teller takes is root's to say.
 - **Said once.** Why no Locus is reached goes to standard error when it changes, not at every dial.

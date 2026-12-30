@@ -45,6 +45,7 @@ type vectors struct {
 	Frames          []frameVector     `json:"frames"`
 	ControlFrames   []frameVector     `json:"control_frames"`
 	RelayFrames     []frameVector     `json:"relay_frames"`
+	TakenFrames     []frameVector     `json:"taken_frames"`
 	ValidRequests   []json.RawMessage `json:"valid_requests"`
 	InvalidRequests []struct {
 		Why     string          `json:"why"`
@@ -147,7 +148,10 @@ func TestSharedFrameVectors(t *testing.T) {
 			t.Fatalf("relay frame vector on stream %d, want %d", f.Stream, frame.StreamRelay)
 		}
 	}
-	for _, f := range append(append(v.Frames, v.ControlFrames...), v.RelayFrames...) {
+	if len(v.TakenFrames) != 1 || v.TakenFrames[0].Stream != frame.StreamTaken {
+		t.Fatalf("the relay's word of what was taken: %+v", v.TakenFrames)
+	}
+	for _, f := range slices.Concat(v.Frames, v.ControlFrames, v.RelayFrames, v.TakenFrames) {
 		payload, _ := hex.DecodeString(f.PayloadHex)
 		encoded, err := frame.Append(nil, f.Stream, payload)
 		if err != nil {
@@ -541,6 +545,7 @@ func TestSharedRepliesMatchTheEncoders(t *testing.T) {
 		NewIdentified("60", "loc_c56becd6b425f543725007c8c3d3440c", "8c8c196285b4e61cb38cc4e715e6026f9f770712a1fcb1bd8abf5b2a338a496f"),
 		NewHomeKeyed("61", "6f57f476c56fa5b23d3b6002a8d59c7866659a80e942550a69fe97f962822799"),
 		NewError("62", "", CodeUnknownHome),
+		NewError("62", "", CodeUnreadHome),
 		NewVouched("63", "loc_c56becd6b425f543725007c8c3d3440c", "S98eHtBTnD6d05PHSmyLWcQvsCSC4FlZ11ataCJtEgNRU3vE6s6Lvb5bRkVBoU6tsDccgpRLd20K70BUwtWDBw"),
 		NewAttested("64", &AttestedVM{Incarnation: "0f1e2d3c4b5a69788796a5b4c3d2e1f0", Checkpoint: 3, ID: "a1b2c3d4e5f60718293a4b5c6d7e8f90",
 			Signature: "tmvGWqbLcYw9wcYINcIuBOuGmMRQnxWf9D6YOJnISyy5e2zPzPU7PNtq1NRMoGNRgk1wO1jGjUuTQ5yxfzoMBg"}),

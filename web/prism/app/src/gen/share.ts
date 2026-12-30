@@ -10,7 +10,7 @@ export interface ShareListArgs {
 }
 export type ShareListAnswer = { shares: { more: boolean; offered: Array<Offered>; yours: Array<Share> } } | { uses: { share: ShareId; uses: Array<{ count: number; person: PersonId }> } };
 
-/** Stop sharing something of yours. */
+/** Stop sharing a credential of yours. */
 export interface ShareRevokeArgs {
   share: ShareId;
 }

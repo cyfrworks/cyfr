@@ -783,6 +783,12 @@ impl Homes {
         }
     }
 
+    /// Keeps a call of the host's own until its card is over.
+    fn waits(&mut self, home: &Home, card: CardId, call: Call, refusal: GateRejection) {
+        self.last += 1;
+        self.hold(home, card, Owner::Host(self.last), call, refusal);
+    }
+
     /// A card is over. The call that waited for it is made again as it was,
     /// naming the card, where it was signed. Otherwise whoever made it is
     /// told what the home said of it.
@@ -910,9 +916,7 @@ impl Homes {
                     Err(refusal) => refusal,
                 };
                 if let Some(card) = refusal.card() {
-                    self.last += 1;
-                    let owner = Owner::Host(self.last);
-                    self.hold(home, card, owner, call, refusal);
+                    self.waits(home, card, call, refusal);
                     self.stored(page, FormEnd::Signing, now, acts);
                 } else {
                     self.not_stored(page, refusal, now, acts);
@@ -922,7 +926,15 @@ impl Homes {
                 Ok(_) => self.stored(page, FormEnd::Done, now, acts),
                 Err(why) => self.not_stored(page, why, now, acts),
             },
-            Errands::Signed => {}
+            // What it was signed for stands otherwise by now: it waits for the
+            // card that says how.
+            Errands::Signed => {
+                if let Err(refusal) = answer
+                    && let Some(card) = refusal.card()
+                {
+                    self.waits(home, card, call, refusal);
+                }
+            }
         }
     }
 

@@ -5,11 +5,11 @@
 //! holds the tree to it, and lists what a change of it changes.
 #![forbid(unsafe_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use contracts_gen::tree::{self, Fragments};
-use contracts_gen::{diff, digest, emit, load};
+use contracts_gen::{built, diff, digest, emit, load};
 
 const USAGE: &str = "\
 usage: contracts-gen <command>
@@ -25,9 +25,9 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let run = match args[..] {
-        ["write"] => load::root().and_then(|root| write(&root)),
-        ["check"] => load::root().and_then(|root| check(&root)),
-        ["diff", revision] => load::root().and_then(|root| diff::run(&root, revision)),
+        ["write"] => root(&args).and_then(|root| write(&root)),
+        ["check"] => root(&args).and_then(|root| check(&root)),
+        ["diff", revision] => root(&args).and_then(|root| diff::run(&root, revision)),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(EXIT_USAGE);
@@ -45,6 +45,13 @@ fn main() -> ExitCode {
     }
 }
 
+/// The tree this is run in, if this was built from its sources.
+fn root(command: &[&str]) -> Result<PathBuf, String> {
+    let root = load::root()?;
+    built::is_of(&root, &command.join(" "))?;
+    Ok(root)
+}
+
 /// All that is generated: each family's fragments, and of them all the digest
 /// and the native host's table.
 fn fragments(root: &Path) -> Result<Fragments, String> {
@@ -53,6 +60,7 @@ fn fragments(root: &Path) -> Result<Fragments, String> {
     let mut fragments = emit::all(&families)?;
     fragments.extend(digest::fragments(&digest));
     fragments.extend(emit::native::fragments(&families, &digest));
+    fragments.extend(emit::schema::test_calls(&families));
     Ok(fragments)
 }
 

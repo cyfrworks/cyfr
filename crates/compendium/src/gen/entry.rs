@@ -76,6 +76,15 @@ pub mod entry {
         };
         type Args = EntryActivateArgs;
         type Answer = EntryActivateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryActivateAnswer::Activated { .. } => ::prima::op::CameTo::Done,
+                    EntryActivateAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -140,11 +149,22 @@ pub mod entry {
             ),
             title: "Switch this off",
             sentence: Some(
-                "It is not used until you choose a version again. Every version stays.",
+                "It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.",
             ),
         };
         type Args = EntryDeactivateArgs;
         type Answer = EntryDeactivateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryDeactivateAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryDeactivateAnswer::Deactivated { .. } => {
+                        ::prima::op::CameTo::Done
+                    }
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -222,6 +242,15 @@ pub mod entry {
         };
         type Args = EntryForkArgs;
         type Answer = EntryForkAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryForkAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryForkAnswer::Forked { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -350,6 +379,12 @@ pub mod entry {
                 skip_serializing_if = "Option::is_none"
             )]
             source: Option<Source>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            unused: Option<Vec<Unused>>,
             versions: Vec<Stored>,
         },
         #[serde(rename = "file")]
@@ -550,6 +585,18 @@ pub mod entry {
         };
         type Args = EntryPublishArgs;
         type Answer = EntryPublishAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryPublishAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryPublishAnswer::Published { .. } => ::prima::op::CameTo::Done,
+                    EntryPublishAnswer::Unpublished { .. } => {
+                        ::prima::op::CameTo::Nothing
+                    }
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -631,6 +678,15 @@ pub mod entry {
         };
         type Args = EntryPullArgs;
         type Answer = EntryPullAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryPullAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryPullAnswer::Pulled { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -700,6 +756,15 @@ pub mod entry {
         };
         type Args = EntryRemoveArgs;
         type Answer = EntryRemoveAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    EntryRemoveAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    EntryRemoveAnswer::Removed { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -819,7 +884,7 @@ pub mod entry {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub reason: Option<String>,
+        pub reason: Option<Why>,
         pub state: BuildState,
     }
     ::prima::object_only!(Build);
@@ -832,9 +897,6 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("build", &self.build, 41, 41)?;
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
-            if let Some(value) = &self.reason {
-                ::prima::op::check_text("reason", value, 1, 64)?;
-            }
             Ok(())
         }
     }
@@ -976,7 +1038,12 @@ pub mod entry {
             skip_serializing_if = "Option::is_none"
         )]
         pub follows: Option<Follows>,
-        pub origin: Origin,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub origin: Option<Origin>,
     }
     ::prima::object_only!(Found);
     impl ::std::fmt::Debug for Found {
@@ -1094,6 +1161,98 @@ pub mod entry {
             Ok(())
         }
     }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Unused {
+        pub address: bool,
+        pub default: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub version: Option<String>,
+    }
+    ::prima::object_only!(Unused);
+    impl ::std::fmt::Debug for Unused {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Unused")
+        }
+    }
+    impl ::prima::op::Bounded for Unused {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("default", &self.default, 0, 64)?;
+            if let Some(value) = &self.version {
+                ::prima::op::check_text("version", value, 5, 64)?;
+            }
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum Why {
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "reagent_invalid")]
+        ReagentInvalid,
+        #[serde(rename = "reagent_feature_refused")]
+        ReagentFeatureRefused,
+        #[serde(rename = "reagent_import_refused")]
+        ReagentImportRefused,
+        #[serde(rename = "wit_invalid")]
+        WitInvalid,
+        #[serde(rename = "wit_mismatch")]
+        WitMismatch,
+        #[serde(rename = "tincture_invalid")]
+        TinctureInvalid,
+        #[serde(rename = "scroll_empty")]
+        ScrollEmpty,
+        #[serde(rename = "scroll_path_invalid")]
+        ScrollPathInvalid,
+        #[serde(rename = "scroll_name_reserved")]
+        ScrollNameReserved,
+        #[serde(rename = "entry_too_large")]
+        EntryTooLarge,
+        #[serde(rename = "version_immutable")]
+        VersionImmutable,
+        #[serde(rename = "library_invalid")]
+        LibraryInvalid,
+        #[serde(rename = "storage_depleted")]
+        StorageDepleted,
+        #[serde(rename = "storage_quota_reached")]
+        StorageQuotaReached,
+        #[serde(rename = "capacity")]
+        Capacity,
+        #[serde(rename = "timeout")]
+        Timeout,
+        #[serde(rename = "memory")]
+        Memory,
+        #[serde(rename = "no_memory")]
+        NoMemory,
+        #[serde(rename = "unavailable")]
+        Unavailable,
+        #[serde(rename = "unauthorized")]
+        Unauthorized,
+        #[serde(rename = "malformed")]
+        Malformed,
+        #[serde(rename = "protocol_mismatch")]
+        ProtocolMismatch,
+        #[serde(rename = "output_invalid")]
+        OutputInvalid,
+        #[serde(rename = "abandoned")]
+        Abandoned,
+        #[serde(rename = "other")]
+        Other,
+    }
+    ::prima::name_only!(Why);
     /// What answers for `entry`. `cyfrd` binds each method to its name.
     pub trait EntryHandlers: Send + Sync + 'static {
         /// Choose the version of a reagent, a tincture or a scroll that is used.

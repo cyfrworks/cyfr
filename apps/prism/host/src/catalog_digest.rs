@@ -18,8 +18,8 @@ use prima::json::{Members, Value, object};
 /// The version of the projection.
 const VERSION: u64 = 1;
 
-/// What of an operation is said to people alone.
-const OPERATION_PROSE: [&str; 3] = ["summary", "words", "cases"];
+/// What of an operation is said to people alone, and what the home alone keeps.
+const OPERATION_PROSE: [&str; 4] = ["summary", "words", "cases", "comes_to"];
 /// What of a stream is.
 const STREAM_PROSE: [&str; 2] = ["summary", "cases"];
 /// The one keyword of a schema that is.

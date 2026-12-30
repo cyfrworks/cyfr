@@ -12,7 +12,7 @@
 
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
-use arca::{Head, Lane, WallTime, WriteTx};
+use arca::{Head, Lane, Store, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
 use prima::device::Id;
 use prima::device::cert::{Certificate, Held, Terms};
@@ -32,7 +32,7 @@ use prima::{
 };
 
 use crate::cards::{Also, Arguments};
-use crate::gate::{Going, PersonCaller};
+use crate::gate::{Ends, Going, PersonCaller};
 use crate::link;
 use crate::live::whose;
 use crate::ops::{PairingReadmit, PairingRemove};
@@ -189,6 +189,11 @@ impl Connection {
     /// Cancelled once the device is let in no more, or its channel closed.
     pub fn revoked(&self) -> &Token {
         &self.going.revoked
+    }
+
+    /// When it is over, by the time of the home whose rows `clock` has.
+    pub fn ends(&self, clock: &Store) -> Ends {
+        Ends::of(&self.going, clock)
     }
 
     /// Where the device reached the home: what it signs is signed there.

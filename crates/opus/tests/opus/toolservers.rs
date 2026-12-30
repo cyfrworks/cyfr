@@ -33,16 +33,17 @@ use opus::testkit::Hosts;
 use opus::{EgressPolicy, LocusEndpoint, Opus};
 use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
+use prima::op::CameTo;
 use prima::placement::Placement;
 use prima::teller::{Answer, CredentialKind, Job};
 use prima::{
-    AthanorId, Catalog, Class, EntryId, GateRejection, Generation, PersonId, Refusal, RunId,
-    StandingId, TurnId,
+    AthanorId, Catalog, Class, EntryId, GateRejection, Generation, Operation, PersonId, Refusal,
+    RunId, StandingId, TurnId,
 };
 use sanctum::testing::{
-    AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Parts, Rights,
-    Signatures, alice, answers_kept, athanor_of, card_state, enters_anew, people, person, places,
-    revokes, store,
+    AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Outside,
+    Parts, Rights, Signatures, alice, answers_kept, athanor_of, card_state, enters_anew, people,
+    person, places, revokes, store,
 };
 use sanctum::{
     Caller, Custody, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
@@ -211,6 +212,7 @@ impl Home {
         let compendium = Arc::new(Compendium::new(
             sanctum.clone(),
             Arc::new(FakeBuilds::default()),
+            Arc::new(Outside::default()),
             Arc::new(NoQuota),
             Vec::new(),
         ));
@@ -1889,6 +1891,11 @@ async fn a_tool_that_failed_says_so_and_one_its_server_no_longer_has_has_it_aske
     home.answers(json!({ "content": [{ "type": "text", "text": "no repo" }], "isError": true }));
     let used = home.call(&who, uses(None, "get", json!({}))).await.unwrap();
     assert_eq!(used["returned"]["failed"], true);
+    // What its record keeps of the answer says so too.
+    let came_to = |answer| ToolserverCall::comes_to(&serde_json::from_value(answer).unwrap());
+    assert_eq!(came_to(used), Some(CameTo::Failed));
+    let well = json!({ "returned": { "content": "ok", "failed": false, "cut": false } });
+    assert_eq!(came_to(well), Some(CameTo::Done));
     home.clock.advance_ms(2 * 60 * 1_000);
     home.round().await;
     let before = home.sent().len();
