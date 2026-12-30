@@ -141,12 +141,13 @@ export class Threads {
   #reading = 0;
   readonly #groups = el("div", { class: "thread-groups" });
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
+  readonly #again = el("div", { class: "acts" });
 
   constructor(ground: Ground, changed: () => void) {
     this.#ground = ground;
     this.#changed = changed;
     this.element.append(
-      this.#groups, this.#trouble, this.#begin(), this.#put,
+      this.#groups, this.#trouble, this.#again, this.#begin(), this.#put,
     );
     ground.people.says(this.element, () => this.#draw());
   }
@@ -221,32 +222,49 @@ export class Threads {
     }
   }
 
-  /** Reads the list from its start, or `on` from where it ended. */
+  /**
+   * Reads the list from its start, or `on` from where it ended. The person's
+   * own and those they share are two readings: what one says counts whatever
+   * became of the other, and of the one that failed it is said that it did.
+   */
   async read(on = false): Promise<void> {
     const reading = ++this.#reading;
-    this.#trouble.textContent = "";
-    try {
-      const theirs = this.#ground.kernel.call("thread.list", { ...(this.#archived ? { archived: true } : {}), ...(on && this.#next ? { before: this.#next } : {}) });
-      // A person's own are shown whatever became of the rest.
-      const kept = (error: unknown) => {
-        if (reading === this.#reading) this.#trouble.textContent = why(error, "The threads you share could not be read.");
-      };
-      const [{ threads }, sits] = await Promise.all([theirs, on ? undefined : shared(this.#ground).catch(kept)]);
-      if (reading !== this.#reading) return;
-      for (const [id, is] of sits ?? []) this.#said.set(id, is);
-      if (sits) this.#sits = [...sits.keys()];
-      for (const listed of threads.threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#said.set(listed.id, own(listed));
-      this.#own = [...(on ? this.#own : []), ...threads.threads.map(({ id }) => id)];
-      this.#next = threads.next;
-      if (!this.#archived) this.#isWhole = this.#next === undefined;
-      // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
-      if (this.#answers !== "known") void this.look();
-    } catch (error) {
-      if (reading !== this.#reading) return;
-      this.#trouble.textContent = why(error, "Your threads could not be read.");
-    }
-    this.#draw();
-    this.#changed();
+    this.#lacks([]);
+    const missing: string[] = [];
+    const half = async <Read>(asked: Promise<Read>, takes: (read: Read) => void, otherwise: string) => {
+      try {
+        const read = await asked;
+        if (reading !== this.#reading) return;
+        takes(read);
+      } catch (error) {
+        if (reading !== this.#reading) return;
+        missing.push([otherwise, why(error, "")].filter(Boolean).join(" "));
+        this.#lacks(missing, on);
+      }
+      this.#draw();
+      this.#changed();
+    };
+    const { kernel } = this.#ground;
+    await Promise.all([
+      half(kernel.call("thread.list", { ...(this.#archived ? { archived: true } : {}), ...(on && this.#next ? { before: this.#next } : {}) }), ({ threads }) => {
+        for (const listed of threads.threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#said.set(listed.id, own(listed));
+        this.#own = [...(on ? this.#own : []), ...threads.threads.map(({ id }) => id)];
+        this.#next = threads.next;
+        if (!this.#archived) this.#isWhole = this.#next === undefined;
+        // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
+        if (this.#answers !== "known") void this.look();
+      }, "Your own threads could not be read."),
+      ...(on ? [] : [half(shared(this.#ground), (sits) => {
+        for (const [id, is] of sits) this.#said.set(id, is);
+        this.#sits = [...sits.keys()];
+      }, "The threads you share could not be read.")]),
+    ]);
+  }
+
+  /** Says what of the list is missing, with the way to read it again. */
+  #lacks(missing: string[], on = false): void {
+    this.#trouble.textContent = missing.join(" ");
+    this.#again.replaceChildren(...(missing.length > 0 ? [button("Try again", () => this.read(on))] : []));
   }
 
   /** Shows which thread is open. */
@@ -318,7 +336,7 @@ export class Threads {
     const daily = open("Today", { page: "thread" }, "today");
     const today = this.today;
     const days = (thread: Thread) => (thread.day === undefined ? thread.title : new Date(thread.day * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" }));
-    const own = this.#listed().filter(({ id }) => id !== today);
+    const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
     // The one that is open is listed though it is not among those that are, or not read yet.
     const sits = (this.#sits ?? []).filter((id) => id === this.#here || this.#said.get(id)?.archived === this.#archived);
     if (isShared(this.#here) && !sits.includes(this.#here as string)) sits.push(this.#here as string);
