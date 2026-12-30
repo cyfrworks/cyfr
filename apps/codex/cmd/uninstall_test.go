@@ -43,6 +43,8 @@ type uninstallDocker struct {
 	// volumesLater it makes them after the uninstall's first look.
 	noVolumes, volumesLater bool
 	volumeLooks             int
+	// refuses is what a call docker fails has in it, "" for none.
+	refuses string
 }
 
 func (d *uninstallDocker) Run(ctx context.Context, c access.Call) (access.Result, error) {
@@ -50,6 +52,9 @@ func (d *uninstallDocker) Run(ctx context.Context, c access.Call) (access.Result
 	defer d.mu.Unlock()
 	d.calls = append(d.calls, strings.ReplaceAll(strings.Join(c.Args, " "), d.dir, "<dir>"))
 	var res access.Result
+	if d.refuses != "" && strings.Contains(strings.Join(c.Args, " "), d.refuses) {
+		return access.Result{ExitCode: 1, Stderr: []byte("Error response from daemon: refused")}, errors.New("docker exited with status 1")
+	}
 	switch strings.Join(c.Args[:min(2, len(c.Args))], " ") {
 	case "network ls":
 		res.Stdout = []byte("n1\nn2\n")
@@ -99,8 +104,9 @@ type uninstallScenario struct {
 	// adminGroup is the administrators\' group the account is in, sudo
 	// unless a test names admin, a Mac\'s.
 	adminGroup string
-	// app is the CYFR app's package installed on this machine.
-	app           bool
+	// installed are the packages and paths of CYFR's other parts on this
+	// machine (installedParts).
+	installed     []string
 	authErr       error
 	authenticated int
 	compose       []byte
@@ -132,21 +138,26 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 	if err := os.Symlink(s.self, s.link); err != nil {
 		t.Fatal(err)
 	}
+	// Every folder of an account's, whatever names it, is the test's own.
 	t.Setenv("HOME", s.home)
-	t.Setenv("XDG_CONFIG_HOME", "") // Linux's override of the account's own
+	t.Setenv("USERPROFILE", s.home)
+	t.Setenv("APPDATA", filepath.Join(s.home, "AppData", "Roaming"))
+	t.Setenv("LOCALAPPDATA", filepath.Join(s.home, "AppData", "Local"))
 	s.docker = &uninstallDocker{dir: s.dir, inUse: map[string]bool{}, absent: map[string]bool{}}
 	s.downDocker = &uninstallDocker{dir: s.down}
 
-	savedSelf, savedCask, savedLink, savedScreen, savedQuit := selfExecutable, caskInstalled, usrLocalLink, screenInstalled, quitApp
-	quitApp = func() (bool, error) { return false, nil }
+	savedSelf, savedLink := selfExecutable, usrLocalLink
 	savedMachine := machine
 	savedOpen, savedTerminal, savedInput := openEngine, askTerminal, askInput
 	t.Cleanup(func() {
-		selfExecutable, caskInstalled, usrLocalLink, screenInstalled, quitApp = savedSelf, savedCask, savedLink, savedScreen, savedQuit
+		selfExecutable, usrLocalLink = savedSelf, savedLink
 		machine = savedMachine
 		openEngine, askTerminal, askInput = savedOpen, savedTerminal, savedInput
 	})
-	machine.installed = func(pkg string) bool { return s.app && pkg == appPackage }
+	machine.installed = func(pkg string) bool { return slices.Contains(s.installed, pkg) }
+	machine.there = func(path string) bool {
+		return slices.Contains(s.installed, path) || strings.HasPrefix(path, s.home) && exists(path)
+	}
 	machine.groups = func(context.Context, string) []string {
 		if s.notAdministrator {
 			return []string{"users"}
@@ -161,9 +172,7 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 		return s.authErr
 	}
 	selfExecutable = func() (string, error) { return s.self, nil }
-	caskInstalled = func() bool { return false }
 	usrLocalLink = s.link
-	screenInstalled = func() bool { return false }
 	machine.apply = func(_ io.Writer, commands []string) error {
 		if len(commands) != 1 {
 			t.Fatalf("sudo was handed %d commands at once: %q", len(commands), commands)
@@ -173,11 +182,8 @@ func newUninstallScenario(t *testing.T) *uninstallScenario {
 		if s.refuseRoot != "" && strings.Contains(c, s.refuseRoot) {
 			return errors.New("sudo: 3 incorrect password attempts")
 		}
-		switch {
-		case c == shellQuote([]string{"rm", "-f", "--", s.link}):
+		if c == shellQuote([]string{"rm", "-f", "--", s.link}) {
 			return os.Remove(s.link)
-		case slices.Contains(screenOffCommands, c), c == appRemoval:
-			return nil
 		}
 		t.Fatalf("sudo was handed %q, which no step of the uninstall runs", c)
 		return nil
@@ -225,6 +231,19 @@ func (s *uninstallScenario) fill(dir string) {
 			s.t.Fatal(err)
 		}
 	}
+}
+
+// appData is the CYFR app's own data in the scenario's account, with a file in
+// it.
+func (s *uninstallScenario) appData() string {
+	s.t.Helper()
+	configs, err := machine.configFolder()
+	if err != nil || !strings.HasPrefix(configs, s.home+string(filepath.Separator)) {
+		s.t.Fatalf("this account's settings are in %q (%v), not the test's own %s", configs, err, s.home)
+	}
+	data := filepath.Join(configs, "CYFR")
+	s.write(filepath.Join(data, "Local State"), "wrapped")
+	return data
 }
 
 // both writes data at name in each of the two folders.
@@ -405,6 +424,7 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 				selfExecutable = func() (string, error) { return stays[0], nil }
 			}
 			t.Setenv("HOME", home)
+			t.Setenv("USERPROFILE", home)
 			// ~/.cyfr loses the record, so a Mac, whose folder's size is
 			// its entries', lists its size changed: it is compared without.
 			homeListing := func() map[string]string {
@@ -454,7 +474,7 @@ func TestUninstallStopsAsDownDoesAndRemovesNothingElseFromTheFolder(t *testing.T
 				t.Errorf("the other file in %s is gone", home)
 			}
 			if home == s.home {
-				want += "  this program's files, in " + s.home + "/.cyfr, which this command removes:\n    rm -rf -- '" + s.home + "/.cyfr'\n"
+				want += "  whatever else is in " + s.home + "/.cyfr\n"
 			}
 			want += "  the stack's volumes, which this command removes:\n    docker volume rm 'cyfr_homes' 'cyfr_tailscale'\n"
 			if !strings.HasSuffix(out, want) {
@@ -518,8 +538,7 @@ func TestUninstallSaysWhatIsGoneWhenAStepFails(t *testing.T) {
 
 // Its root steps take the machine's one order. An account outside the sudo
 // and admin groups is refused before anything is shown or asked, with the
-// screen's, the app's and the link's commands as one sudo line for whoever
-// administers the machine; a refused password, asked after the question
+// link's command as one sudo line for whoever administers the machine; a refused password, asked after the question
 // and before the stack stops, changes nothing; an accepted one comes after
 // the sentence, once, before every root command. The sentence names Ubuntu
 // on Ubuntu 26.04 alone, and with no terminal for sudo nothing is
@@ -527,15 +546,14 @@ func TestUninstallSaysWhatIsGoneWhenAStepFails(t *testing.T) {
 func TestUninstallChecksTheAccountAndThePasswordFirst(t *testing.T) {
 	t.Run("outside the groups", func(t *testing.T) {
 		s := newUninstallScenario(t)
-		screenInstalled = func() bool { return true }
-		s.notAdministrator, s.app = true, true
+		s.notAdministrator = true
 		before := listing(t, s.dir)
 		out, err := s.run(true)
 		if err == nil || err.Error() != "Nothing was changed. Run `cyfr uninstall` again once they have" {
 			t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 		}
 		want := "Your account, " + currentAccount(t) + ", is not in the sudo or admin group, so CYFR does not run commands as root for it. Whoever administers this machine can run this for you:\n" +
-			"  sudo sh -c " + shellQuote([]string{strings.Join(append(slices.Clone(screenOffCommands), appRemoval, linkRemoval()), " &&\n    ")}) + "\n"
+			"  sudo sh -c " + shellQuote([]string{linkRemoval()}) + "\n"
 		if out != want {
 			t.Errorf("cyfr uninstall printed:\n%s\nwant:\n%s", out, want)
 		}
@@ -720,24 +738,10 @@ func TestUninstallNamesNoVolumesWhereTheStackHasNone(t *testing.T) {
 	}
 }
 
-// The screen service is given back, one root command at a time; a Homebrew
-// install keeps its program for brew; an image another container uses
-// stays and is said, and one that is not on the machine is no failure.
-// screenGivenBack is how `cyfr access screen off` and `cyfr uninstall` give the
-// screen back, in order: the unit's stop first, the one path that ends the
-// screen's session and every process in it (session.sh), then its files,
-// and tty1's login prompt last.
-var screenGivenBack = []string{
-	"{ systemctl disable --now cyfr-screen || true; }",
-	"rm -f " + screenUnit,
-	"systemctl daemon-reload",
-	"systemctl enable --now getty@tty1",
-}
-
-func TestUninstallGivesTheScreenBackLeavesBrewAndKeepsAnImageInUse(t *testing.T) {
+// An image another container uses stays and is said, and one that is not on
+// the machine is no failure.
+func TestUninstallKeepsAnImageInUse(t *testing.T) {
 	s := newUninstallScenario(t)
-	screenInstalled = func() bool { return true }
-	caskInstalled = func() bool { return true }
 	images := s.images()
 	s.docker.inUse[images[0]] = true
 	s.docker.absent[images[1]] = true
@@ -745,57 +749,255 @@ func TestUninstallGivesTheScreenBackLeavesBrewAndKeepsAnImageInUse(t *testing.T)
 	if err != nil {
 		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 	}
-	for _, line := range []string{
-		"  this machine's screen service, which gives the screen back to its login prompt\n",
-		"  this program, which Homebrew installed: remove it with 'brew uninstall --cask cyfr'\n",
-		"The image " + images[0] + " stays: another container uses it.\n",
+	if line := "The image " + images[0] + " stays: another container uses it.\n"; !strings.Contains(out, line) {
+		t.Errorf("the output lacks %q:\n%s", line, out)
+	}
+}
+
+// removes is the ending of a part that one command removes.
+func removes(command string) string { return ", which this command removes:\n    " + command + "\n" }
+
+// What else of CYFR's a computer holds, the CYFR app with its own data and
+// what shows CYFR on a machine's screen, is never removed: the plan names each
+// as it is left, and the ending says how each is removed, by the Homebrew that
+// installed it where one did, and what stops working without it. A computer
+// that holds none is told of none.
+func TestUninstallLeavesAndNamesTheInstalledParts(t *testing.T) {
+	const exe = "/account/Programs/cyfr-desktop/CYFR.exe"
+	for name, c := range map[string]struct {
+		system    string
+		installed []string
+		data      bool
+		parts     [][2]string
+	}{
+		"none": {"linux", nil, false, nil},
+		"Linux, whole": {"linux", []string{"/etc/systemd/system/cyfr-screen.service", "cyfr-desktop"}, true, [][2]string{
+			{"this machine's screen service, cyfr-screen", removes("sudo sh -c 'systemctl disable --now cyfr-screen; rm -f /etc/systemd/system/cyfr-screen.service; systemctl daemon-reload; systemctl enable --now getty@tty1'")},
+			{"the CYFR app, the package cyfr-desktop", removes("sudo apt-get remove cyfr-desktop")},
+		}},
+		"a Mac": {"darwin", []string{"/Applications/CYFR.app"}, true, [][2]string{
+			{"the CYFR app, /Applications/CYFR.app", removes("rm -rf -- '/Applications/CYFR.app'")},
+		}},
+		"a Mac, by Homebrew": {"darwin", []string{"/Applications/CYFR.app", "/opt/homebrew/Caskroom/cyfr"}, false, [][2]string{
+			{"the CYFR app, which Homebrew in /opt/homebrew installed", removes("/opt/homebrew/bin/brew uninstall --cask cyfr")},
+		}},
+		"an Intel Mac, by Homebrew": {"darwin", []string{"/Applications/CYFR.app", "/usr/local/Caskroom/cyfr"}, false, [][2]string{
+			{"the CYFR app, which Homebrew in /usr/local installed", removes("/usr/local/bin/brew uninstall --cask cyfr")},
+		}},
+		"Windows, whatever LOCALAPPDATA says": {"windows", []string{filepath.FromSlash(exe)}, true, [][2]string{
+			{"the CYFR app, " + filepath.FromSlash(exe), ", which you remove in Windows' Settings, under Apps, Installed apps\n"},
+		}},
 	} {
-		if !strings.Contains(out, line) {
-			t.Errorf("the output lacks %q:\n%s", line, out)
+		t.Run(name, func(t *testing.T) {
+			s := newUninstallScenario(t)
+			machine.system = func() string { return c.system }
+			machine.programsFolder = func() (string, error) { return filepath.FromSlash("/account"), nil }
+			t.Setenv("LOCALAPPDATA", filepath.Join(s.outside, "elsewhere"))
+			s.installed = c.installed
+			if c.data {
+				data := s.appData()
+				ending := removes(removal(data, false))
+				if c.system != "linux" {
+					ending = ". Without it, the app cannot read the keys it keeps for its accounts. This command removes it:\n    " + removal(data, false) + "\n"
+				}
+				c.parts = append(c.parts, [2]string{"the CYFR app's own data, in " + data, ending})
+			}
+			parts := installedParts(c.system, machine.there)
+			if len(parts) != len(c.parts) {
+				t.Fatalf("the computer holds %v, want %v", parts, c.parts)
+			}
+			p := &uninstallPlan{dir: s.dir, parts: parts}
+			var plan strings.Builder
+			p.show(&plan)
+			left := p.left(nil)
+			for i, want := range c.parts {
+				if got := parts[i].ending(); got != "  "+want[0]+want[1] {
+					t.Errorf("part %d ends as %q, want %q", i, got, want)
+				}
+				if removes, stays, _ := strings.Cut(plan.String(), "It leaves, as they are:\n"); strings.Contains(removes, want[0]) || !strings.Contains(stays, "  "+want[0]+"\n") {
+					t.Errorf("the plan does not leave %q:\n%s", want[0], plan.String())
+				}
+				if !strings.Contains(left, "  "+want[0]+want[1]) {
+					t.Errorf("the ending lacks %q:\n%s", want, left)
+				}
+			}
+			if c.parts == nil && strings.Contains(plan.String()+left, "CYFR app") {
+				t.Errorf("a computer with no other part is told of one:\n%s%s", plan.String(), left)
+			}
+		})
+	}
+}
+
+// A whole uninstall on a machine that holds the app and its data runs no
+// command of theirs, and says how each is removed.
+func TestUninstallTouchesNoInstalledPart(t *testing.T) {
+	s := newUninstallScenario(t)
+	s.installed = []string{appPackage}
+	data := s.appData()
+	out, err := s.run(true)
+	if err != nil {
+		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+	}
+	if !slices.Equal(s.root, []string{linkRemoval()}) {
+		t.Errorf("sudo ran %q, want the link's removal alone", s.root)
+	}
+	if !exists(filepath.Join(data, "Local State")) {
+		t.Error("the app's data is gone")
+	}
+	if !strings.Contains(out, "sudo apt-get remove cyfr-desktop") || !strings.Contains(out, removal(data, false)) {
+		t.Errorf("the uninstall did not say how the parts are removed:\n%s", out)
+	}
+}
+
+// How the parts are removed is said where the uninstall had nothing to remove,
+// and where a step of it failed: there without the folder's and the volumes'
+// removals, whose stack may still run.
+func TestTheInstalledPartsAreNamedWhateverBecameOfTheUninstall(t *testing.T) {
+	const app = "  the CYFR app, the package cyfr-desktop, which this command removes:\n    sudo apt-get remove cyfr-desktop\n"
+	parts := func(t *testing.T, s *uninstallScenario) string {
+		s.installed = []string{appPackage}
+		key := filepath.Join(s.home, ".cyfr", "device", "holder.json")
+		s.write(key, "{}")
+		return fileRemoval(key) + "\n"
+	}
+	t.Run("nothing to remove", func(t *testing.T) {
+		s := newUninstallScenario(t)
+		key := parts(t, s)
+		t.Setenv(folderVar, filepath.Join(t.TempDir(), "cyfr"))
+		bundle := filepath.Join(t.TempDir(), "CYFR.app")
+		s.self = filepath.Join(bundle, "Contents", "Resources", "cyfr")
+		s.write(s.self, "the app's cyfr")
+		openRealEngine(s.docker)
+		askInput = noInput{t}
+		out, err := runCommand(t, t.Context(), "uninstall")
+		if err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\nLeft as they were:\n") || !strings.Contains(out, app) || !strings.Contains(out, key) {
+			t.Errorf("cyfr uninstall answered %v\n%s", err, out)
 		}
+	})
+	for _, step := range []string{"stopping the stack", "removing this program"} {
+		t.Run(step+" fails", func(t *testing.T) {
+			s := newUninstallScenario(t)
+			key := parts(t, s)
+			if step == "removing this program" {
+				saved := removeProgram
+				t.Cleanup(func() { removeProgram = saved })
+				removeProgram = func(string) error { return errors.New("the disk is read only") }
+			} else {
+				s.docker.refuses = "ps "
+			}
+			out, err := s.run(true)
+			if err == nil || !strings.HasPrefix(err.Error(), "cyfr uninstall stopped: "+step) {
+				t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+			}
+			if !strings.Contains(out, app) || !strings.Contains(out, key) {
+				t.Errorf("a failed uninstall does not say how the parts are removed:\n%s", out)
+			}
+			if strings.Contains(out, folderRemoval(s.dir)) || strings.Contains(out, "docker volume rm") {
+				t.Errorf("a failed uninstall says how CYFR's data is removed:\n%s", out)
+			}
+		})
 	}
-	if !slices.Equal(s.root, screenGivenBack) {
-		t.Errorf("sudo ran %q, want the screen's commands one by one", s.root)
+}
+
+// Windows removes no program that runs: the uninstall does the rest, says that
+// this program is still there and the command that removes it once it ended,
+// and is no failure.
+func TestAProgramWindowsKeepsWhileItRunsIsNamedAtTheEnd(t *testing.T) {
+	s := newUninstallScenario(t)
+	machine.system = func() string { return "windows" }
+	saved := removeProgram
+	t.Cleanup(func() { removeProgram = saved })
+	removeProgram = func(path string) error { return &fs.PathError{Op: "remove", Path: path, Err: fs.ErrPermission} }
+	out, err := s.run(true)
+	if err != nil {
+		t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
 	}
-	if !exists(s.self) {
-		t.Error("a Homebrew install's program was removed")
+	if want := "Windows keeps a program while it runs, so this one, " + s.self + ", is still there. Once this command has ended, this one removes it:\n    " + removal(s.self, false) + "\n"; !strings.HasSuffix(out, want) || strings.Contains(out, "Removed this program.") {
+		t.Errorf("cyfr uninstall ended\n%s\nwant\n%s", out, want)
+	}
+	if !exists(s.self) || exists(filepath.Join(s.home, ".cyfr", "version-check.json")) {
+		t.Error("the program is gone, or its record of the newest release is still there")
+	}
+}
+
+// appLayouts are where a cyfr lies inside the CYFR app, on each system, with
+// the app's own program beside it: the app's folder, then cyfr in it.
+func appLayouts(t *testing.T) map[string][2]string {
+	t.Helper()
+	at := map[string][2]string{}
+	for name, l := range map[string][3]string{
+		"a Mac":   {"CYFR.app", "Contents/Resources/cyfr", "Contents/MacOS/CYFR"},
+		"Windows": {"cyfr-desktop", "resources/cyfr.exe", "CYFR.exe"},
+		"Linux":   {"cyfr", "resources/cyfr", "CYFR"},
+	} {
+		app := filepath.Join(resolvedPath(t, t.TempDir()), l[0])
+		cyfr := filepath.Join(app, filepath.FromSlash(l[1]))
+		for path, data := range map[string]string{cyfr: "the app's cyfr", filepath.Join(app, filepath.FromSlash(l[2])): "the app"} {
+			if err := errors.Join(os.MkdirAll(filepath.Dir(path), 0o755), os.WriteFile(path, []byte(data), 0o755)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		at[name] = [2]string{app, cyfr}
+	}
+	return at
+}
+
+// A cyfr inside the CYFR app stays with it, run by its own path or by a link:
+// the uninstall takes off the stack, and neither that program nor its link.
+func TestUninstallLeavesTheCyfrInsideAnApp(t *testing.T) {
+	for name, at := range appLayouts(t) {
+		for _, byLink := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, by a link %v", name, byLink), func(t *testing.T) {
+				s := newUninstallScenario(t)
+				app, cyfr := at[0], at[1]
+				if err := errors.Join(os.Remove(s.link), os.Symlink(cyfr, s.link)); err != nil {
+					t.Fatal(err)
+				}
+				s.self = cyfr
+				if byLink {
+					s.self = s.link
+				}
+				out, err := s.run(true)
+				if err != nil {
+					t.Fatalf("cyfr uninstall answered %v\n%s", err, out)
+				}
+				line := "  this program, " + s.self + ", inside the CYFR app at " + app + ", which goes with the app\n"
+				if strings.Count(out, line) != 2 || strings.Contains(out, "Removed this program.") {
+					t.Errorf("cyfr uninstall does not leave %q:\n%s", line, out)
+				}
+				if !exists(cyfr) || !exists(s.link) || len(s.root) != 0 {
+					t.Errorf("the app's cyfr or its link is gone; root ran %q", s.root)
+				}
+			})
+		}
 	}
 }
 
 // A cyfr the package records name as a package's never removes itself,
-// reached by its own path or by a link, the app beside it whole or not:
-// the uninstall removes what it owns, the link in /usr/local/bin among it,
-// and leaves the program, naming the package's tool, and the CYFR app's
-// package, which may be its own. Where the records cannot answer both stay
-// too, saying why; a file named like the app's code beside a cyfr no
-// package installed decides nothing, and that cyfr removes the app's
-// package, saying so first.
+// reached by its own path or by a link: the uninstall removes what it owns,
+// the link in /usr/local/bin among it, and leaves the program, naming the
+// package's tool. Where the records cannot answer it stays too, saying why;
+// one no package installed goes.
 func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 	for _, c := range []struct {
-		name    string
-		byLink  bool
-		dpkg    string // "owns", "says no" or "fails"
-		appAsar bool
+		name   string
+		byLink bool
+		dpkg   string // "owns", "says no" or "fails"
 	}{
-		{"the package's, by its own path, the app's code gone", false, "owns", false},
-		{"the package's, by a link", true, "owns", true},
-		{"records that fail", false, "fails", false},
-		{"an install script's, an app.asar beside it", false, "says no", true},
+		{"the package's, by its own path", false, "owns"},
+		{"the package's, by a link", true, "owns"},
+		{"records that fail", false, "fails"},
+		{"an install script's", false, "says no"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUninstallScenario(t)
-			s.app = true
 			switch c.dpkg {
 			case "owns":
-				standInDpkg(t, map[string]string{s.self: "cyfr-desktop"}, false)
+				standInDpkg(t, map[string]string{s.self: "cyfr-other"}, false)
 			case "says no":
 				standInDpkg(t, nil, false)
 			case "fails":
 				standInDpkg(t, nil, true)
-			}
-			code := filepath.Join(filepath.Dir(s.self), "app.asar")
-			if c.appAsar {
-				s.write(code, "the app")
 			}
 			runs := s.self
 			if c.byLink {
@@ -813,9 +1015,9 @@ func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 			switch c.dpkg {
 			case "owns":
 				lines = []string{
-					"  this program, " + runs + ", which the package cyfr-desktop installed: remove it with the system's package tool ('sudo apt remove cyfr-desktop')\n",
+					"  this program, " + runs + ", which the package cyfr-other installed: remove it with the system's package tool ('sudo apt remove cyfr-other')\n",
 					"  this program's link " + s.link + "\n",
-					"  this program, " + runs + ", with the package cyfr-desktop\n",
+					"  this program, " + runs + ", which goes with the package cyfr-other:\n    sudo apt remove cyfr-other\n",
 				}
 			case "fails":
 				lines = []string{"  this program, " + runs + ", since this system's package records could not tell whether a package installed it (dpkg-query --search " + s.self + ": exit status 2)\n"}
@@ -825,244 +1027,87 @@ func TestUninstallLeavesAPackagesProgramToThePackage(t *testing.T) {
 					t.Errorf("the output lacks %q:\n%s", line, out)
 				}
 			}
-			if stays := c.dpkg != "says no"; exists(s.self) != stays || (c.appAsar && !exists(code)) || !exists(runs) && stays {
-				t.Errorf("the program stays %v (want %v), its app.asar or its link were removed", exists(s.self), stays)
+			if stays := c.dpkg != "says no"; exists(s.self) != stays || !exists(runs) && stays {
+				t.Errorf("the program stays %v (want %v), or its link was removed", exists(s.self), stays)
 			}
 			if _, err := os.Lstat(s.link); err == nil {
 				t.Error("the link cyfr owns stays")
 			}
-			removes := c.dpkg == "says no"
-			if slices.Contains(s.root, appRemoval) != removes || strings.Contains(out, "  the CYFR app, the package cyfr-desktop\n") != removes ||
-				strings.Contains(out, "Removed the CYFR app.\n") != removes {
-				t.Errorf("the app's package removed: %v, want %v; sudo ran %q:\n%s", slices.Contains(s.root, appRemoval), removes, s.root, out)
-			}
 		})
 	}
 }
 
-// This account's keys, the box's screen's and the CYFR app's, with the CYFRs
-// each connects to, are outside the project folder: the uninstall leaves
-// them and names them, with the one command that removes them.
-func TestUninstallLeavesAndNamesTheDeviceKey(t *testing.T) {
-	for _, where := range []string{"device", filepath.Join("app", "accounts", "per_0")} {
-		t.Run(where, func(t *testing.T) {
-			s := newUninstallScenario(t)
-			key := filepath.Join(s.home, ".cyfr", where, "holder.json")
-			s.write(key, "{}")
-			plan, _ := s.plan()
-			out, err := s.run(true)
-			if err != nil {
-				t.Fatal(err)
-			}
-			own := filepath.Join(s.home, ".cyfr")
-			if line := "  this account's device key, in " + own + "\n"; !strings.Contains(plan, "It leaves, as they are:\n") || !strings.Contains(plan, line) {
-				t.Errorf("the plan does not leave %q:\n%s", line, plan)
-			}
-			if line := "  this account's device key, in " + own + ", which this command removes:\n    rm -rf -- '" + own + "'\n"; !strings.Contains(out, line) {
-				t.Errorf("the uninstall did not name the device key with its removal:\n%s", out)
-			}
-			if _, err := os.Stat(key); err != nil {
-				t.Errorf("the device key is gone: %v", err)
-			}
-		})
-	}
-}
-
-// An app left open writes its folder again once the person removed it: it is
-// closed before anything stops or goes, also where its package is the system's
-// to remove, and one that does not close leaves everything as it was.
-func TestUninstallClosesTheAppBeforeAnythingElse(t *testing.T) {
-	for _, owned := range []bool{false, true} {
-		s := newUninstallScenario(t)
-		s.app = true
-		standInDpkg(t, map[bool]map[string]string{true: {s.self: appPackage}}[owned], false)
-		asked := 0
-		quitApp = func() (bool, error) { asked++; return true, nil }
-		out, err := s.run(true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		closed, stopped := strings.Index(out, "Closed the CYFR app.\n"), strings.Index(out, "Removed the stack's containers.\n")
-		if asked != 1 || closed < 0 || stopped < closed {
-			t.Errorf("this program the package's %v: the app was asked to close %d times:\n%s", owned, asked, out)
-		}
-	}
+// This account's keys, the machine's screen's and the CYFR app's for each of
+// its accounts, are outside the project folder: the uninstall leaves them and
+// names each by its own record, with what stops working without it and the
+// command that removes that file alone. A folder that holds no key's record is
+// no key, whatever else is in it: the app leaves the list of an account's CYFRs
+// there once its key is gone. No command it prints removes anything else of
+// ~/.cyfr.
+func TestUninstallNamesEachKeyByItsOwnRecord(t *testing.T) {
 	s := newUninstallScenario(t)
-	s.app = true
-	before := listing(t, s.dir)
-	quitApp = func() (bool, error) { return true, errors.New("it was still running") }
-	out, err := s.run(true)
-	want := "cyfr uninstall stopped: the CYFR app did not close (it was still running). Nothing was stopped or removed. Close the app, then run 'cyfr uninstall' again."
-	if err == nil || err.Error() != want {
-		t.Errorf("an app that does not close: %v", err)
+	machine.system = func() string { return "linux" }
+	own := filepath.Join(s.home, ".cyfr")
+	at := func(name string) string { return filepath.Join(own, filepath.FromSlash(name)) }
+	for _, file := range []string{
+		"device/holder.json", "device/homes.json",
+		"app/current", "app/new/holder.json", "app/new/attempt.json",
+		"app/accounts/per_0/holder.json", "app/accounts/per_0/homes.json",
+		"app/accounts/per_1/homes.json",             // its key was taken off it
+		"app/accounts/per_2/holder.json/homes.json", // a folder by the record's name
+		"app/accounts/notes.txt",
+	} {
+		s.write(at(file), "{}")
 	}
-	// Docker was asked for the plan's volumes, and for nothing since.
-	if strings.Contains(out, "Removed ") || len(s.root) > 0 || len(s.docker.calls) != 1 || !strings.HasPrefix(s.docker.calls[0], "volume ls ") || !maps.Equal(before, listing(t, s.dir)) {
-		t.Errorf("an app that does not close left sudo running %q and docker %q\n%s", s.root, s.docker.calls, out)
+	// The record of the newest release goes, and with it a Mac's size of the
+	// folder.
+	left := func() map[string]string {
+		l := listing(t, own)
+		delete(l, "version-check.json")
+		delete(l, ".")
+		return l
 	}
-}
-
-// What the CYFR app keeps of its own stays, named with its removal: on macOS
-// and Windows it holds the key that the device keys are encrypted under. With
-// no app ever run here, nothing is said of it.
-func TestUninstallLeavesAndNamesTheAppsOwnData(t *testing.T) {
-	s := newUninstallScenario(t)
-	if plan, _ := s.plan(); strings.Contains(plan, "the CYFR app's own data") {
-		t.Errorf("the plan names data of an app never run here:\n%s", plan)
-	}
-	configs, err := os.UserConfigDir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	data := filepath.Join(configs, "CYFR")
-	key := filepath.Join(data, "wrapping-key")
-	s.write(key, "wrapped")
+	before := left()
 	plan, _ := s.plan()
 	out, err := s.run(true)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if line := "  the CYFR app's own data, in " + data + "\n"; !strings.Contains(plan, line) {
-		t.Errorf("the plan does not leave %q:\n%s", line, plan)
+	fresh := func(to string) string {
+		return "this computer is a new device to " + to + ", and to each CYFR that let it in by that key, where somebody has to let it in again"
 	}
-	if line := "  the CYFR app's own data, in " + data + ", which this command removes:\n    rm -rf -- '" + data + "'\n"; !strings.Contains(out, line) {
-		t.Errorf("the uninstall did not name the app's data with its removal:\n%s", out)
-	}
-	if _, err := os.Stat(key); err != nil {
-		t.Errorf("the app's data is gone: %v", err)
-	}
-}
-
-// appBundleLayout makes, in dir, the CYFR app as this system's packaging
-// lays it out, and answers the bundle and the cyfr inside it.
-func appBundleLayout(t *testing.T, dir string) (bundle, cyfr string) {
-	t.Helper()
-	switch runtime.GOOS {
-	case "darwin":
-		bundle = filepath.Join(dir, "CYFR.app")
-		cyfr = filepath.Join(bundle, "Contents", "Resources", "cyfr")
-		writeFile(t, filepath.Join(bundle, "Contents", "MacOS", "CYFR"), "the app")
-	case "windows":
-		bundle, cyfr = dir, filepath.Join(dir, "resources", "cyfr.exe")
-		writeFile(t, filepath.Join(bundle, "CYFR.exe"), "the app")
-	default:
-		bundle, cyfr = dir, filepath.Join(dir, "resources", "cyfr")
-		writeFile(t, filepath.Join(bundle, "CYFR"), "the app")
-	}
-	writeFile(t, cyfr, "the app's cyfr")
-	return resolvedPath(t, bundle), resolvedPath(t, cyfr)
-}
-
-// The cyfr inside an app's bundle, wherever the bundle lies, is never
-// removed alone: removed alone, it breaks the app's signature, as cyfr
-// uninstall did on macOS and Windows. It stays, named with its app.
-func TestUninstallNeverRemovesTheCyfrInsideAnAppsBundle(t *testing.T) {
-	bundle, cyfr := appBundleLayout(t, t.TempDir())
-	savedSelf, savedLink, savedCask, savedMachine, savedCyfr := selfExecutable, usrLocalLink, caskInstalled, machine, appCyfr
-	t.Cleanup(func() {
-		selfExecutable, usrLocalLink, caskInstalled, machine, appCyfr = savedSelf, savedLink, savedCask, savedMachine, savedCyfr
-	})
-	selfExecutable = func() (string, error) { return cyfr, nil }
-	usrLocalLink = filepath.Join(t.TempDir(), "no-link")
-	caskInstalled = func() bool { return false }
-	elsewhere := filepath.Join(t.TempDir(), "cyfr")
-	appCyfr = func() (string, error) { return elsewhere, nil }
-	t.Chdir(t.TempDir())
-	p, err := readUninstallPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.self != "" || p.bundled != cyfr {
-		t.Fatalf("the plan removes %q and keeps %q as the app's, want %q kept", p.self, p.bundled, cyfr)
-	}
-	var out strings.Builder
-	p.show(&out)
-	if want := "  this program, " + cyfr + ", inside the CYFR app at " + bundle + ", which goes with the app alone\n"; !strings.Contains(out.String(), want) {
-		t.Errorf("the plan does not say %q:\n%s", want, out.String())
-	}
-	if strings.Contains(out.String(), "  this program, "+cyfr+"\n") {
-		t.Errorf("the plan removes the app's cyfr:\n%s", out.String())
-	}
-}
-
-// The installed app this system's installer put there: on macOS the
-// uninstall removes its bundle whole, this program inside it with it; on
-// Windows it names Windows Installer's removal and removes nothing of it.
-func TestUninstallRemovesOrNamesTheInstalledApp(t *testing.T) {
-	if runtime.GOOS != "darwin" && runtime.GOOS != "windows" {
-		t.Skip("the DEB's app is the package tool's (TestUninstallLeavesAPackagesProgramToThePackage)")
-	}
-	bundle, cyfr := appBundleLayout(t, t.TempDir())
-	savedSelf, savedLink, savedCask, savedMachine, savedCyfr := selfExecutable, usrLocalLink, caskInstalled, machine, appCyfr
-	t.Cleanup(func() {
-		selfExecutable, usrLocalLink, caskInstalled, machine, appCyfr = savedSelf, savedLink, savedCask, savedMachine, savedCyfr
-	})
-	selfExecutable = func() (string, error) { return cyfr, nil }
-	usrLocalLink = filepath.Join(t.TempDir(), "no-link")
-	caskInstalled = func() bool { return false }
-	appCyfr = func() (string, error) { return cyfr, nil }
-	machine.appPresent = func() bool { return true }
-	t.Chdir(t.TempDir())
-	p, err := readUninstallPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	var out strings.Builder
-	p.show(&out)
-	if runtime.GOOS == "darwin" {
-		if p.bundle != bundle || p.self != "" || p.msi {
-			t.Errorf("the plan removes the bundle %q and the program %q, msi %v; want the bundle %q alone", p.bundle, p.self, p.msi, bundle)
+	var commands []string
+	for _, key := range [][3]string{
+		{"the key of this machine's CYFR screen", "device/holder.json", fresh("the account signed in on that screen")},
+		{"the CYFR app's key of the account per_0", "app/accounts/per_0/holder.json", fresh("that account")},
+		{"the CYFR app's key of an account it was making or adding", "app/new/holder.json", "an account that has no other key yet cannot be signed in to"},
+	} {
+		record := at(key[1])
+		command := "rm -f -- '" + record + "'"
+		commands = append(commands, command)
+		if line := "  " + key[0] + ", " + record + "\n"; !strings.Contains(plan, line) {
+			t.Errorf("the plan does not leave %q:\n%s", line, plan)
 		}
-		if want := "  the CYFR app, " + bundle + ", once it is closed, and this program inside it\n"; !strings.Contains(out.String(), want) {
-			t.Errorf("the plan does not say %q:\n%s", want, out.String())
+		if line := "  " + key[0] + ", " + record + ". Without it, " + key[2] + ". This command removes it:\n    " + command + "\n"; !strings.Contains(out, line) {
+			t.Errorf("the ending lacks %q:\n%s", line, out)
 		}
-		return
 	}
-	if !p.msi || p.bundle != "" || p.self != "" {
-		t.Errorf("the plan names the MSI %v, removes the bundle %q and the program %q", p.msi, p.bundle, p.self)
-	}
-	if want := "  the CYFR app, which Windows Installer installed, and the cyfr inside it: remove CYFR in Windows' Settings, Apps, Installed apps\n"; !strings.Contains(out.String(), want) {
-		t.Errorf("the plan does not say %q:\n%s", want, out.String())
-	}
-}
-
-// On macOS, cyfr uninstall run through the link the app makes for
-// Terminal, which macOS names this program by, removes that link with the
-// app, as root, and says so: it is the app's cyfr, run by its link.
-func TestUninstallRemovesTheMacAppsLinkItRunsThrough(t *testing.T) {
-	if runtime.GOOS != "darwin" {
-		t.Skip("the app makes its link for Terminal on macOS alone (linkForTerminal)")
-	}
-	bundle, cyfr := appBundleLayout(t, t.TempDir())
-	savedSelf, savedLink, savedCask, savedMachine, savedCyfr := selfExecutable, usrLocalLink, caskInstalled, machine, appCyfr
-	t.Cleanup(func() {
-		selfExecutable, usrLocalLink, caskInstalled, machine, appCyfr = savedSelf, savedLink, savedCask, savedMachine, savedCyfr
-	})
-	usrLocalLink = filepath.Join(t.TempDir(), "cyfr")
-	if err := os.Symlink(cyfr, usrLocalLink); err != nil {
-		t.Fatal(err)
-	}
-	selfExecutable = func() (string, error) { return usrLocalLink, nil }
-	caskInstalled = func() bool { return false }
-	appCyfr = func() (string, error) { return cyfr, nil }
-	machine.appPresent = func() bool { return true }
-	t.Chdir(t.TempDir())
-	p, err := readUninstallPlan()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if p.bundle != bundle || p.bundled != cyfr || p.self != "" || !p.link {
-		t.Fatalf("the plan removes the bundle %q, keeps %q as the app's, removes %q and the link %v; want the bundle, the app's cyfr in it and the link", p.bundle, p.bundled, p.self, p.link)
-	}
-	if got := p.rootCommands(); !slices.Equal(got, []string{linkRemoval()}) {
-		t.Errorf("the uninstall runs %q as root, want the link's removal", got)
-	}
-	var out strings.Builder
-	p.show(&out)
-	for _, want := range []string{"  the CYFR app, " + bundle + ", once it is closed, and this program inside it\n", "  the CYFR app's link " + usrLocalLink + "\n"} {
-		if !strings.Contains(out.String(), want) {
-			t.Errorf("the plan does not say %q:\n%s", want, out.String())
+	var printed []string
+	for _, line := range strings.Split(out, "\n") {
+		if command, ok := strings.CutPrefix(line, "    "); ok && strings.Contains(command, own) {
+			printed = append(printed, command)
 		}
+	}
+	if !slices.Equal(printed, commands) {
+		t.Errorf("the commands about %s are\n%s\nwant\n%s", own, strings.Join(printed, "\n"), strings.Join(commands, "\n"))
+	}
+	for _, said := range []string{plan, out} {
+		if !strings.Contains(said, "  whatever else is in "+own+"\n") || strings.Contains(said, "per_1") || strings.Contains(said, "per_2") || strings.Contains(said, "notes.txt") {
+			t.Errorf("what is no key is named as one, or the rest of %s is not left:\n%s", own, said)
+		}
+	}
+	if after := left(); !maps.Equal(before, after) {
+		t.Errorf("~/.cyfr holds %v, want it as it was, %v", after, before)
 	}
 }
 
@@ -1148,8 +1193,7 @@ func TestUninstallQuotesAPathForPowerShell(t *testing.T) {
 }
 
 // Where CYFR's folder holds no CYFR, or is not there, cyfr uninstall says so and
-// takes off this program and its link alone, whatever else is installed: the
-// CYFR app is not asked to end, nor its package or the screen service removed,
+// takes off this program and its link alone, whatever else is installed:
 // ~/.cyfr stays, Docker is asked nothing, and nothing of the folder changes.
 func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
 	for name, there := range map[string]bool{"no folder": false, "a folder with nothing of CYFR's": true} {
@@ -1161,10 +1205,7 @@ func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
 				s.write(filepath.Join(folder, "note.txt"), "the person's")
 			}
 			openRealEngine(s.docker)
-			s.app = true
-			screenInstalled = func() bool { return true }
-			machine.appPresent = func() bool { return true }
-			quitApp = func() (bool, error) { t.Error("the CYFR app was asked to end"); return true, nil }
+			s.installed = []string{appPackage}
 			own := listing(t, filepath.Join(s.home, ".cyfr"))
 			t.Cleanup(func() { _ = uninstallCmd.Flags().Set("yes", "false") })
 			out, err := runCommand(t, t.Context(), "uninstall", "--yes")
@@ -1174,8 +1215,10 @@ func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
 			for _, says := range []string{
 				"No CYFR is set up in the folder " + folder + ", so there is no stack to stop.\ncyfr uninstall removes:\n  this program, " + s.self + ", and its link " + s.link + "\n",
 				"Removed the link " + s.link + ".\n", "Removed this program.\n",
-				"  a CYFR set up in another folder, the CYFR app and this machine's screen service: CYFR_FOLDER=<that folder> cyfr uninstall takes them off\n",
-				"Done. Left as they were:\n  Docker, the CYFR app, this machine's screen service, and a CYFR set up in another folder than " + folder + "\n",
+				"  a CYFR set up in another folder: CYFR_FOLDER=<that folder> cyfr uninstall takes it off\n",
+				"  the CYFR app, the package cyfr-desktop\n",
+				"  the CYFR app, the package cyfr-desktop, which this command removes:\n    sudo apt-get remove cyfr-desktop\n",
+				"Done. Left as they were:\n  Docker, and a CYFR set up in another folder than " + folder + "\n",
 			} {
 				if !strings.Contains(out, says) {
 					t.Errorf("cyfr uninstall does not say %q:\n%s", says, out)
@@ -1205,8 +1248,7 @@ func TestUninstallTakesTheProgramOffWithNoCYFR(t *testing.T) {
 	}
 }
 
-// Unconfirmed, it removes nothing with no CYFR either, and a program that is not
-// cyfr's to remove leaves nothing to ask about.
+// Unconfirmed, it removes nothing with no CYFR either.
 func TestUninstallWithNoCYFRAsksToo(t *testing.T) {
 	s := newUninstallScenario(t)
 	folder := filepath.Join(t.TempDir(), "cyfr")
@@ -1223,11 +1265,6 @@ func TestUninstallWithNoCYFRAsksToo(t *testing.T) {
 	if !exists(s.self) || !exists(s.link) || len(s.root) != 0 {
 		t.Error("something was removed")
 	}
-	caskInstalled = func() bool { return true }
-	askInput = noInput{t}
-	if out, err := runCommand(t, t.Context(), "uninstall"); err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\n") || !strings.Contains(out, "'brew uninstall --cask cyfr'") {
-		t.Errorf("cyfr uninstall of Homebrew's program answered %v\n%s", err, out)
-	}
 }
 
 // With no CYFR, a program that a package installed stays, and with it the link
@@ -1242,7 +1279,7 @@ func TestUninstallWithNoCYFRLeavesAPackagesProgram(t *testing.T) {
 	standInDpkg(t, map[string]string{s.self: appPackage}, false)
 	askInput = noInput{t}
 	out, err := runCommand(t, t.Context(), "uninstall")
-	if err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\n") || !strings.Contains(out, "which the package "+appPackage+" installed") {
+	if err != nil || !strings.Contains(out, "cyfr uninstall finds nothing here to remove.\n") || !strings.Contains(out, "which goes with the package "+appPackage+":\n    sudo apt remove "+appPackage+"\n") {
 		t.Errorf("cyfr uninstall answered %v\n%s", err, out)
 	}
 	if !exists(s.self) || !exists(s.link) || len(s.root) != 0 {

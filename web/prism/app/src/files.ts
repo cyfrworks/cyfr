@@ -8,7 +8,7 @@ import { APPEARANCE_PATH } from "./appearance.ts";
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
-import type { Kernel } from "./kernel.ts";
+import { type Kernel, Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
 import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, several, when } from "./parts.ts";
 import { SHOWN, there } from "./there.ts";
@@ -52,7 +52,7 @@ function folder(ground: Ground, at: string): View {
     "This folder is empty.",
   );
   /** What is called `name` here. What is no text, or too long, is not shown: it says what it is, and is downloaded to be looked at. `anew` asks once more, about what is there by then. */
-  const stood = (name: string, anew: () => Promise<void>, says: (size: number) => string) => {
+  const stood = (name: string, anew: () => Promise<boolean>, says: (size: number) => string) => {
     const path = `${at}${name}`;
     return there({
       piece: async (from) => (await kernel.call("file.read", { path, ...(from > 0 ? { from } : {}) })).piece,
@@ -61,12 +61,11 @@ function folder(ground: Ground, at: string): View {
       async unshown(why, size, revision) {
         const written = when(await writtenAt(kernel, path, revision));
         // The kernel saves whatever is there then. No revision comes back, so what is at this one before and after was this one throughout.
-        const isStill = async () => (await kernel.call("file.read", { path })).piece.revision === revision;
+        const isStill = () => kernel.call("file.read", { path }).then(({ piece }) => piece.revision === revision, isGone);
         const save = async () => {
           const isIt = await page.does(async () => (await isStill()) && (await kernel.download({ kind: "file", path }), await isStill()));
-          if (isIt !== false) return;
-          await anew();
-          page.say(`${name} was changed meanwhile, and what was saved may be another than was described here. This is the one there is now.`);
+          // A prompt that is there no more is asked about no more, whatever became of its file.
+          if (isIt === false && (await anew())) page.say(`${name} was changed or removed meanwhile, and what was saved may be another than was described here. This is how it stands now.`);
         };
         return {
           shown: [el("p", {}, `${why}. It is ${bytes(size)}, written ${written}. Download it to look at it before it is replaced.`), button("Download the one that is here", save)],
@@ -93,9 +92,10 @@ function folder(ground: Ground, at: string): View {
   const asks = async (file: Placed): Promise<void> => {
     let asked: HTMLElement | undefined;
     const anew = async () => {
-      if (!asked?.isConnected) return;
+      if (!asked?.isConnected) return false;
       asked.remove();
       await asks(file).catch((error) => fails(file, error));
+      return true;
     };
     const now = await stood(file.name, anew, (size) => `There is one here already, ${bytes(size)}. It was not replaced. If you replace it, it is gone at once, before all of yours is here.`);
     file.seen = now?.revision ?? 0;
@@ -137,19 +137,25 @@ function folder(ground: Ground, at: string): View {
           "div",
           { class: "part-actions" },
           page.form("file.write", [{ name: "path", label: "Called", like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ path: `${at}${path}`, content: { text: content }, seen: over }), () => list.again(), "New text file", undefined, {
-            of: at,
+            of: ({ path }) => `${at}${path ?? ""}`,
             over: {
               there: async ({ path }, anew) =>
                 (await stood(path, anew, (size) => `There is a ${path} here already, ${bytes(size)}. Nothing was written, and what you typed is still here. Give this one another name, or replace that one.`)) ?? { revision: 0 },
             },
           }),
-          page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename", undefined, { of: at }),
+          page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename", undefined, { of: () => at }),
         ),
       ),
       offers(ground, page, at),
     ),
   );
   return { element: page.element, end: () => left.abort() };
+}
+
+/** Takes a file that is not there for one that is another. */
+function isGone(error: unknown): false {
+  if (error instanceof Refused && error.refusal.reason === "file_not_found") return false;
+  throw error;
 }
 
 /** When what is at `path` was written, at the revision it was read of. */

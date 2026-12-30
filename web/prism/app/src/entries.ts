@@ -4,11 +4,12 @@
 // The reagents, tinctures and scrolls a person has: finding one, its versions,
 // what it is built from, and making one.
 
+import { textOf } from "./blobs.ts";
 import type { Build } from "./gen/build.ts";
 import type { EntryInspectAnswer, Origin } from "./gen/entry.ts";
 import { type View, button, el } from "./dom.ts";
 import { type Ground, Page, type There, bytes, facts, part, pill, row, several, when } from "./parts.ts";
-import { there } from "./there.ts";
+import { there, whole } from "./there.ts";
 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
@@ -119,10 +120,10 @@ export function entry(ground: Ground, named: string): View {
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) parts.push(part("Changed defaults", facts(changes)));
     // A scroll has no defaults, and nothing runs one.
-    if (using && !isScroll(entry)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", undefined, { of: entry }));
-    if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF, { of: entry }));
+    if (using && !isScroll(entry)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", undefined, { of: () => entry }));
+    if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF, { of: () => entry }));
     if (using && !isTincture(entry) && !isScroll(entry)) {
-      parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run }), undefined, undefined, { of: entry, ended: () => "The run was started." }));
+      parts.push(page.form("run.start", [{ name: "function", like: "api#fetch" }, { name: "input", kind: "json", value: "{}" }], ({ function: called, input: given }) => ({ entry: using, function: called, input: input(given) }), ({ started }) => go({ page: "automation", run: started.run }), undefined, undefined, { of: () => entry, ended: () => "The run was started." }));
       const functions = el("div", {});
       const show = async () => {
         const answer = await page.does(() => kernel.call("entry.inspect", { entry: using, functions: true }));
@@ -130,7 +131,7 @@ export function entry(ground: Ground, named: string): View {
       };
       parts.push(part("Functions", button("Show its functions", show), functions));
     }
-    parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: using ?? entry, into }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, undefined, { of: entry }));
+    parts.push(page.form("entry.fork", [{ name: "into", like: `${entry[0]}:local.mine` }], ({ into }) => ({ entry: using ?? entry, into }), ({ forked }) => go({ page: "entries", entry: forked.entry }), undefined, undefined, { of: () => entry }));
     if (build) parts.push(part("Last build", row(build.entry, [build.state, build.reason].filter(Boolean).join(": "), button("Log", () => log(build.build))), logged));
     if (source) parts.push(sources(entry, source));
     parts.push(part("Remove entry", el("p", { class: "quiet" }, "Removes every stored version of this entry."), page.act("entry.remove", { entry }, () => go({ page: "entries" }))));
@@ -150,29 +151,34 @@ export function entry(ground: Ground, named: string): View {
     }
   }
 
+  const pieceOf = (path: string) => async (from: number) => {
+    const answer = await kernel.call("entry.inspect", { entry: own, file: path, ...(from > 0 ? { from } : {}) });
+    if (!("file" in answer)) throw new Error("no file was read");
+    return answer.file;
+  };
   /** What is at `path` in the source, and else the revision that has nothing there. */
   async function stoodAt(path: string, says: (size: number) => string): Promise<There> {
     // The source is read before the path is: whatever comes there after that is of a later revision, and is not written over.
-    const whole = await kernel.call("entry.inspect", { entry: own });
+    const source = await kernel.call("entry.inspect", { entry: own });
     const now = await there({
-      async piece(from) {
-        const answer = await kernel.call("entry.inspect", { entry: own, file: path, ...(from > 0 ? { from } : {}) });
-        if (!("file" in answer)) throw new Error("no file was read");
-        return answer.file;
-      },
+      piece: pieceOf(path),
       says,
       send: "Write it all the same",
       unshown: (why) => ({ shown: [el("p", {}, `${why}, so it is not written over from here. Give yours another name, or remove that one first.`)] }),
     });
-    return now ?? { revision: ("entry" in whole && whole.entry.source?.revision) || 0 };
+    return now ?? { revision: ("entry" in source && source.entry.source?.revision) || 0 };
   }
+  /** A file of the source, as its home names both, by whichever way this page was come to. */
+  const fileOf = (path: string) => `${own} ${path}`;
   // What a person is at in the source stays as they left it, however often what is around it is read again.
   const open = el("div", {});
+  /** Which file is the last that was asked for to be edited. */
+  let opening = 0;
   const write = page.form("source.write", [{ name: "path", like: "src/lib.rs", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ entry: own, path, at: over, content: { text: content } }), read, "New file", undefined, {
-    of: named,
+    of: ({ path }) => fileOf(path ?? ""),
     over: { there: ({ path }) => stoodAt(path, (size) => `There is a ${path} in this source already, ${bytes(size)}. Nothing was written, and what you filled in is still here.`), looksFirst: true },
   });
-  const compile = page.form("build.compile", [{ name: "version", label: "As version", like: "0.1.0" }, { name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ version, libraries }) => ({ entry: at(own, version), ...(libraries ? { libraries: several(libraries) } : {}) }), read, undefined, undefined, { of: named, ended: ({ build }) => BUILDS[build.state] + (build.reason ? `: ${build.reason}` : ".") });
+  const compile = page.form("build.compile", [{ name: "version", label: "As version", like: "0.1.0" }, { name: "libraries", optional: true, like: "r:local.http:2.0.4" }], ({ version, libraries }) => ({ entry: at(own, version), ...(libraries ? { libraries: several(libraries) } : {}) }), read, undefined, undefined, { of: () => own, ended: ({ build }) => BUILDS[build.state] + (build.reason ? `: ${build.reason}` : ".") });
 
   function sources(entry: string, source: NonNullable<Inspected["source"]>): HTMLElement {
     const list = el("div", { class: "rows" });
@@ -185,25 +191,20 @@ export function entry(ground: Ground, named: string): View {
     });
     /** Lists some of its files, each at the revision it was read of. */
     function add({ files, more, revision }: typeof source): void {
-      list.append(...files.map(({ path, bytes: size }) => row(path, bytes(size), button("Edit", () => edit(path, revision)), page.act("source.write", { entry, path, at: revision, remove: true }, read, "Remove"))));
+      list.append(...files.map(({ path, bytes: size }) => row(path, bytes(size), button("Edit", () => edit(path)), page.act("source.write", { entry, path, at: revision, remove: true }, read, "Remove"))));
       last = files.at(-1)?.path;
       next.hidden = !more;
     }
     add(source);
-    async function edit(path: string, revision: number): Promise<void> {
-      let text = "";
-      let seen = revision;
-      for (let from: number | undefined = 0; from !== undefined; ) {
-        const start: number = from;
-        const answer = await page.does(() => kernel.call("entry.inspect", { entry, file: path, ...(start > 0 ? { from: start } : {}) }));
-        if (!answer || !("file" in answer)) return;
-        if (!("text" in answer.file.content)) return page.say("That file is not text.");
-        text += answer.file.content.text;
-        seen = answer.file.revision;
-        from = answer.file.next;
-      }
-      const editor = page.form("source.write", [{ name: "content", kind: "source", label: path, value: text, optional: true }], ({ content = "" }, over = seen) => ({ entry, path, at: over, content: { text: content } }), () => (open.replaceChildren(), read()), `Edit ${path}`, undefined, {
-        of: `${named} ${path}`,
+    async function edit(path: string): Promise<void> {
+      const mine = ++opening;
+      const file = await page.does(() => whole(pieceOf(path)), "That file could not be read whole. Try again.");
+      // Another file was asked for since.
+      if (!file || mine !== opening) return;
+      const text = file.bytes && textOf(file.bytes);
+      if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
+      const editor = page.form("source.write", [{ name: "content", kind: "source", label: path, value: text, optional: true }], ({ content = "" }, over = file.revision) => ({ entry, path, at: over, content: { text: content } }), () => (open.replaceChildren(), read()), `Edit ${path}`, undefined, {
+        of: () => fileOf(path),
         send: "Save",
         over: { there: () => stoodAt(path, () => `${path} was changed elsewhere since you opened it. Nothing was written, and what you wrote is still here.`) },
       });

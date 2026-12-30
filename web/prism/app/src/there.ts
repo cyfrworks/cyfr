@@ -35,32 +35,39 @@ interface Reads {
   unshown(why: string, size: number, revision: number): Unshown | Promise<Unshown>;
 }
 
-/** Reads what is there, all of it of one revision, or nothing where there is no file. */
-export async function there({ piece, says, send, unshown }: Reads): Promise<There | undefined> {
-  const other = async (why: string, size: number, revision: number) => ({ revision, now: { says: says(size), ...(await unshown(why, size, revision)) } });
-  try {
-    // It may be written between two pieces of it: then it is read once more, from its beginning.
-    for (let tries = 0; tries < 2; tries++) {
-      const parts: Uint8Array<ArrayBuffer>[] = [];
-      let first: number | undefined;
-      let read = 0;
-      for (let from: number | undefined = 0; from !== undefined; ) {
-        const { content, next, revision, size }: Piece = await piece(from);
-        if (revision !== (first ??= revision)) break;
-        if ((size ?? read) > SHOWN) return await other("It is too long to show here", size ?? read, revision);
-        const bytes = "text" in content ? new TextEncoder().encode(content.text) : fromBase64(content.base64);
-        parts.push(bytes);
-        read += bytes.length;
-        if (next === undefined) {
-          const text = textOf(joined(parts));
-          return text === undefined ? await other("It is not text", read, revision) : { revision, now: { says: says(read), shown: [el("p", { class: "quiet" }, "All of it, as it is now:"), el("pre", { class: "log" }, text)], send } };
-        }
-        from = next;
-      }
+/** A file whole and of one revision, or how long it is where that is more than a page shows. */
+type Whole = { revision: number; size: number; bytes?: Uint8Array<ArrayBuffer> };
+
+/** Reads a file a piece at a time. Rejects where it is written again and again meanwhile. */
+export async function whole(piece: (from: number) => Promise<Piece>): Promise<Whole> {
+  // It may be written between two pieces of it: then it is read once more, from its beginning.
+  for (let tries = 0; tries < 2; tries++) {
+    const parts: Uint8Array<ArrayBuffer>[] = [];
+    let first: number | undefined;
+    let read = 0;
+    for (let from: number | undefined = 0; from !== undefined; ) {
+      const { content, next, revision, size }: Piece = await piece(from);
+      if (revision !== (first ??= revision)) break;
+      if ((size ?? read) > SHOWN) return { revision, size: size ?? read };
+      const bytes = "text" in content ? new TextEncoder().encode(content.text) : fromBase64(content.base64);
+      parts.push(bytes);
+      read += bytes.length;
+      if (next === undefined) return { revision, size: read, bytes: joined(parts) };
+      from = next;
     }
+  }
+  throw new Error("changed as it was read");
+}
+
+/** Reads what is there, or nothing where there is no file. */
+export async function there({ piece, says, send, unshown }: Reads): Promise<There | undefined> {
+  try {
+    const { revision, size, bytes } = await whole(piece);
+    const text = bytes && textOf(bytes);
+    if (text !== undefined) return { revision, now: { says: says(size), shown: [el("p", { class: "quiet" }, "All of it, as it is now:"), el("pre", { class: "log" }, text)], send } };
+    return { revision, now: { says: says(size), ...(await unshown(bytes ? "It is not text" : "It is too long to show here", size, revision)) } };
   } catch (error) {
     if (error instanceof Refused && error.refusal.reason === "file_not_found") return undefined;
     throw error;
   }
-  throw new Error("changed as it was read");
 }

@@ -94,6 +94,33 @@ test("every page shows what the home holds, and none of what an outsider wrote i
   }
 });
 
+test("Runs shows the next step for each refused call", async () => {
+  const cases = [
+    ["call_missing_argument", "Supply all required inputs"],
+    ["call_unknown_function", "Choose one it exports"],
+  ] as const;
+  const refused = cases.map(([call_refusal], index) => ({
+    run: `exec_${index}`, entry: "r:local.http", function: "api#read",
+    state: "failed", origin: "interactive", started_at: 1, call_refusal,
+  }));
+  const { ground: on } = await ground({
+    "run.list": { runs: { runs: refused } },
+    "run.get": ({ run: id }: Json) => ({ run: { run: refused.find((one) => one.run === id), uncertain: [] } }),
+  });
+  const list = automation(on);
+  const listed = await shown(list);
+  for (const [index, [, next]] of cases.entries()) {
+    assert.ok(listed.textContent.includes(next), next);
+    const view = run(on, refused[index]!.run);
+    const details = await shown(view);
+    assert.ok(details.textContent.includes(next), next);
+    const output = details.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Output");
+    assert.equal(output?.hidden, true);
+    view.end?.();
+  }
+  list.end?.();
+});
+
 test("a page whose home answers nothing says so in a sentence, and is there all the same", async () => {
   const { ground: on, kernel } = await ground();
   kernel.answers = {};
@@ -223,6 +250,18 @@ test("a program is given a provider's key by the provider's own address, or anot
     { provider: "openai", entry: credential, url: "https://gateway.example/v1" },
     { provider: "what is this", entry: "", url: "" },
   ]);
+  view.end?.();
+});
+
+test("a program that can no longer be used says so, and is there to be removed", async () => {
+  const unused = { program: "web", revision: 1, command: "run", folder: { scratch: {} }, environment: [], keys: [], hosts: [], sessions: [], ended: [] };
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  assert.match(made.textContent, /Can no longer be used\. You can remove it\./);
+  for (const act of ["Open a terminal", "Change"]) assert.throws(() => made.button(act), act);
+  await twice(made, "Remove this program");
+  assert.deepEqual(kernel.asked("program.delete"), [{ program: "web" }]);
   view.end?.();
 });
 
@@ -458,7 +497,7 @@ test("what is downloaded before a file is replaced is the one that was described
       size++;
       // One that is another already is not saved at all.
       assert.deepEqual([kernel.hosted.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
-      assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed meanwhile/);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed or removed meanwhile/);
     }
     // The other prompt is still of the one it was made of: it is not replaced by that.
     if (prompt !== upload) {
@@ -487,6 +526,55 @@ test("the file that keeps how a person's Prism looks says what it is, and is cha
   const [theme, lens] = [THEMES.find(({ id }) => id === "system"), LENSES.find(({ id }) => id === "studio")];
   assert.ok(its.textContent.includes(`Removed or renamed, it is not found the next time Prism looks, and Prism goes back to ${theme?.name} and the ${lens?.name} view.`));
   assert.doesNotMatch((await shown(files(on, "data/notes.md"))).textContent, /Removed or renamed/);
+});
+
+test("a prompt goes with the file it is about, and an answer that comes late brings none back", async () => {
+  const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true }, "data/b.bin": { revision: 6, text: "\u00ff\u00ff", isBinary: true } };
+  const listed = () => ({ files: { files: Object.entries(held).map(([path, { revision, text }]: [string, Json]) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: 1 } })) } });
+  const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": listed });
+  const view = files(on);
+  const made = await shown(view);
+  const rest = async () => {
+    for (let turn = 0; turn < 3; turn++) await shown(view);
+  };
+  kernel.picked = [picked("a.bin", "mine")];
+  made.button("Put files here").click();
+  await rest();
+  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await rest();
+  const open = form(made, "New text file");
+  const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+  const offered = "Download the one that is here";
+
+  // It is gone by the time it is to be downloaded: nothing is saved, and there is nothing to replace.
+  delete held["data/a.bin"];
+  for (const prompt of [open, upload()]) {
+    prompt.button(offered).click();
+    await rest();
+  }
+  assert.deepEqual(kernel.hosted, []);
+  assert.throws(() => open.button(offered));
+  assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, open.tagged("textarea")[0]?.value], ["New text file", "What was here is gone. Nothing was saved, and what you filled in is still here.", "typed"]);
+  assert.match(upload().textContent, /The one that was here is gone, and this one was not put here\./);
+
+  // Another name was typed while the one before was still being downloaded, and that changed: what is asked is of the new name alone.
+  const path = open.tagged("input")[0] as Page;
+  path.value = "b.bin";
+  path.dispatch("input");
+  await fill(made, "New text file", {});
+  await rest();
+  let come: () => void = () => {};
+  const download = kernel.download.bind(kernel);
+  kernel.download = async (of) => (await new Promise<void>((resolve) => (come = resolve)), download(of));
+  open.button(offered).click();
+  await rest();
+  path.value = "c.txt";
+  path.dispatch("input");
+  held["data/b.bin"].revision = 7;
+  come();
+  await rest();
+  assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, made.classed("trouble")[0]?.textContent], ["New text file", "", ""]);
+  assert.throws(() => open.button(offered));
 });
 
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
@@ -803,6 +891,22 @@ test("no two choices read alike, whatever people and threads are called and when
   await shown(view);
   assert.deepEqual(words(form(made, "Offer files to someone").tagged("select")[0] as Page), ["Choose one", "@eve (…aa1111)", "@eve (…bb2222)"]);
   assert.equal(kernel.asked("file.offers").length, 1);
+});
+
+test("a choice keeps apart from others however any of them is called, a number of the picker's own among them", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  const made = picker("Thread", choices, { optional: true }).element as unknown as Page;
+  const shows = () => made.tagged("option").map((option) => option.textContent);
+  const listed: Choice[] = [["c", "Plans"], ["a", "Plans"], ["b", "Plans (1 of 2)"], ["d", " Plans  (2 of 2) "], ["e", "Plans (2 of 2)"], ["f", "None"]];
+  await choices.offer(Promise.resolve(listed));
+  const words = shows();
+  assert.deepEqual([words.length, new Set(words.map((one) => one.replace(/\s+/g, " ").trim())).size], [7, 7]);
+  // Each is called the same whatever order they come in.
+  const called = Object.fromEntries(listed.map(([of], nth) => [of, words[nth + 1]]));
+  await choices.offer(Promise.resolve([...listed].reverse()));
+  assert.deepEqual(shows().slice(1), [...listed].reverse().map(([of]) => called[of]));
+  assert.deepEqual([called.b, called.a], ["Plans (1 of 2)", "Plans (1 of 2) (2)"]);
 });
 
 test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {

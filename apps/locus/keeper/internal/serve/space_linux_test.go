@@ -373,7 +373,7 @@ func containsInt(list []int, v int) bool {
 
 // A kept session's close sends SIGTERM to its command alone, which the
 // space passes down unchanged: a child the command ends itself, as a driver
-// closes its browser, is not sent it, and what the command says before it
+// ends its harness, is not sent it, and what the command says before it
 // ends is carried.
 func TestAKeptClosesSignalReachesTheCommandAlone(t *testing.T) {
 	k := keptKeeper(t)
@@ -498,7 +498,7 @@ X
 }
 
 // A process the command left is asked to end once, and its orderly end,
-// which a second ask would cut short as a browser's is, runs to its end
+// which a second ask would cut short, runs to its end
 // within the close's bound: the helper here writes its word 600 ms after
 // it is asked, and ends without it if it is asked again.
 func TestAKeptCloseAsksEachProcessLeftOnce(t *testing.T) {

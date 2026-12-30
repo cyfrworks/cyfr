@@ -127,12 +127,11 @@ func TestRealComposeConversionDiagnosticCarriesNoEnvValue(t *testing.T) {
 type leakCheck struct {
 	t      *testing.T
 	tokens []string
-	// boot are the tokens of the boot's own settings that are not head
-	// keys (CYFR_BIND_ADDRESS, CYFR_PROXY_*, CYFR_TRUSTED_PROXY_*): an
-	// invalid one fills access_setting_invalid's value slot under the
-	// boot-refusal contract (the boot vectors of access.json), so raw does
-	// not check them; they are
-	// redacted at the engine's boundary, which out checks.
+	// boot are the tokens of the settings a head is read from that are not
+	// its keys (CYFR_TRUSTED_PROXY_*): an invalid one fills
+	// access_setting_invalid's value slot as the heads vectors of access.json
+	// have it, so raw does not check them; they are redacted at the engine's
+	// boundary, which out checks.
 	boot []string
 }
 
@@ -269,7 +268,7 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 	// anything runs; "a setting of the boot's own" below plants one. So are
 	// those that hold no secret by design (unplanted).
 	head := map[string]bool{}
-	for _, k := range slices.Concat(readKeys, unplanted) {
+	for _, k := range slices.Concat(headKeys(), trustKeys, unplanted) {
 		head[k] = true
 	}
 	secrets := map[string]string{}
