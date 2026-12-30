@@ -323,14 +323,19 @@ func (e *Transfers) asksOf(home store.Home) (asked bool, err error) {
 	if err != nil {
 		return false, err
 	}
-	if claim == nil || claim.Retired || claim.Owner == e.self {
+	if claim == nil || claim.Retired || claim.Owner == e.self && claim.OfferedTo == "" {
 		return false, nil
+	}
+	to, state := claim.Owner, store.TransferClaimed
+	if to == e.self {
+		// The one that it is offered to took it from this node, and may be gone before it opened.
+		to, state = claim.OfferedTo, store.TransferHandedOff
 	}
 	signed, err := e.Book.Signed(e.ctx, home.ID)
 	if err != nil {
 		return false, err
 	}
-	row := store.Transfer{ID: newID(), Home: home.ID, Host: home.Host, From: e.self, To: claim.Owner, State: store.TransferClaimed, Predecessor: max(home.Generation, signed.Opening), Without: true, Started: time.Now().UnixMilli(), Restored: store.Known}
+	row := store.Transfer{ID: newID(), Home: home.ID, Host: home.Host, From: e.self, To: to, State: state, Predecessor: max(home.Generation, signed.Opening), Without: true, Started: time.Now().UnixMilli(), Restored: store.Known}
 	err = e.Homes.Gone(e.ctx, home.ID, func(from store.State) error { return e.Rows.Resume(row, from, store.Moving) })
 	if errors.Is(err, store.ErrTransferring) {
 		return false, nil
@@ -354,8 +359,14 @@ func (e *Transfers) confirms(id, from string, asked *said, there []string) error
 	if err != nil {
 		return err
 	}
+	claim, _, err := e.Group.Claim(e.ctx, row.Home)
+	if err != nil {
+		return err
+	}
 	yes, why := int64(0), "nothing of the home is there"
-	if i := slices.IndexFunc(rows, func(home store.Home) bool { return home.ID == row.Home }); i >= 0 {
+	if claim != nil && claim.Owner == e.self && claim.OfferedTo == from {
+		why = "the home is offered to the node that asks, and opens for nobody else"
+	} else if i := slices.IndexFunc(rows, func(home store.Home) bool { return home.ID == row.Home }); i >= 0 {
 		home := rows[i]
 		switch {
 		case home.Activation != "" && home.Generation >= asked.Generation:
@@ -377,10 +388,6 @@ func (e *Transfers) confirms(id, from string, asked *said, there []string) error
 			why = "nothing that opens the home is there"
 		}
 	} else {
-		claim, _, err := e.Group.Claim(e.ctx, row.Home)
-		if err != nil {
-			return err
-		}
 		if claim == nil || claim.Retired {
 			// It came here, and its operator had it removed since.
 			moves, err := e.Rows.Transfers()
