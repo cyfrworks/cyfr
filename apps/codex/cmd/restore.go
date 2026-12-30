@@ -314,78 +314,17 @@ func checkScaffoldPart(s *snapshotFiles) error {
 // putScaffoldBack puts each of the scaffold files names back as the
 // snapshot at dir holds it, as it stood before the update: the snapshot's
 // bytes where scaffold/ holds the file, and no file where the update
-// created it, each through putProjectFile, an os.Root of the
-// project, as cyfr update writes them.
+// created it.
 func putScaffoldBack(dir string, names []string) error {
 	for _, name := range names {
 		data, err := os.ReadFile(filepath.Join(dir, "scaffold", filepath.FromSlash(name)))
-		if errors.Is(err, fs.ErrNotExist) {
-			if err := removeProjectFile(name); err != nil {
-				return fmt.Errorf("remove %s: %w", name, err)
-			}
-			continue
-		}
-		if err != nil {
+		gone := errors.Is(err, fs.ErrNotExist)
+		if err != nil && !gone {
 			return err
 		}
-		if err := putProjectFile(name, data, 0644, func(tmp string) error { return access.Settle(tmp, 0644) }); err != nil {
+		if _, err := (folderFile{name: filepath.FromSlash(name), data: data, mode: 0644, gone: gone}).put(); err != nil {
 			return fmt.Errorf("put %s back: %w", name, err)
 		}
-	}
-	return nil
-}
-
-// putProjectFile writes data over the project's file name, mode, its directory
-// made first, through a synced temporary file beside it renamed into place, so it
-// holds its old bytes or data whole. A link at name itself is replaced, never
-// followed, and none on the way to it leads out of the project (an os.Root of it).
-// The temporary file is this account's alone, and settle says on Windows who else
-// may open it before its first byte.
-func putProjectFile(name string, data []byte, mode os.FileMode, settle func(tmp string) error) error {
-	if err := scaffold.MakeDir(path.Dir(filepath.ToSlash(name))); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(".")
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	osName := filepath.FromSlash(name)
-	tmp, err := access.CreatePrivate(filepath.Dir(osName), "."+filepath.Base(osName)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	made, err := tmp.Stat()
-	if err == nil {
-		var inside os.FileInfo
-		if inside, err = root.Stat(tmp.Name()); err == nil && !os.SameFile(made, inside) {
-			err = fmt.Errorf("%s does not lie in this project", name)
-		}
-	}
-	if err == nil {
-		err = errors.Join(tmp.Chmod(mode), settle(tmp.Name()))
-	}
-	if err == nil {
-		err = writeAll(tmp, data)
-	}
-	if err = errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
-		return err
-	}
-	return root.Rename(tmp.Name(), osName)
-}
-
-// removeProjectFile removes the project's file name through an os.Root of
-// the project, as putProjectFile writes one, so no link carries the
-// removal outside; one that is not there is no failure.
-func removeProjectFile(name string) error {
-	root, err := os.OpenRoot(".")
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	if err := root.Remove(filepath.FromSlash(name)); err != nil && !os.IsNotExist(err) {
-		return err
 	}
 	return nil
 }

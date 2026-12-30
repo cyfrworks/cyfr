@@ -127,7 +127,7 @@ func (r *restorer) lowerBarrier() error {
 		return engineFailure(err)
 	} else if values[restoreBarrier] != "" {
 		now := env
-		if r.held[".env"].is(now) {
+		if r.held[".env"].same(now) {
 			env.data, err = r.restoredEnv()
 		} else if env.data, err = access.EditEnv(now.data, nil, []string{restoreBarrier}); err != nil {
 			err = engineFailure(err)

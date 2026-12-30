@@ -148,7 +148,7 @@ func TestCertificatesSomebodyChangedAreNotTakenAway(t *testing.T) {
 }
 
 // A change is undone also where it was made and what came after it failed; and one
-// whose outcome could not be told is not undone, and said.
+// that cannot be undone keeps no other from it.
 func TestAChangeIsNotedOnceItIsMade(t *testing.T) {
 	t.Chdir(t.TempDir())
 	r := &restorer{updater: updater{engine: &fakeEngine{s: &fakeStack{t: t}, dir: "."}}, snap: &snapshotFiles{}, held: map[string]folderFile{}}
@@ -200,8 +200,11 @@ func TestAChangeIsNotedOnceItIsMade(t *testing.T) {
 	if err := r.change(folderFile{name: ".env", data: []byte("A=2\n"), mode: 0o600, linked: true}); err != nil {
 		t.Fatal(err)
 	}
-	r.changes = append(r.changes, &fileChange{before: held})
-	if _, err := r.undoChanges(); err == nil || !strings.Contains(err.Error(), "could not be checked after it was changed, and is left as it is") || read(t, caddyfile) != "late" || read(t, ".env") != "A=1\n" {
+	if err := os.Mkdir("folder", 0o700); err != nil {
+		t.Fatal(err)
+	}
+	r.changes = append(r.changes, &fileChange{before: folderFile{name: "folder", gone: true, linked: true}, left: held})
+	if _, err := r.undoChanges(); err == nil || !strings.Contains(err.Error(), "folder is not a file") || read(t, caddyfile) != "late" || read(t, ".env") != "A=1\n" {
 		t.Errorf("going back answered %v, and left %q and in .env %q", err, read(t, caddyfile), read(t, ".env"))
 	}
 }

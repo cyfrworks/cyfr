@@ -293,67 +293,124 @@ func (f folderFile) is(now folderFile) bool {
 	return f.mode == now.mode && bytes.Equal(f.data, now.data) && (f.list == "" || f.list == list)
 }
 
+// same reports whether now, the file as it was read, is still what f says is there:
+// its bytes and its permissions, or no file.
+func (f folderFile) same(now folderFile) bool {
+	return f.gone == now.gone && (f.gone || f.mode == now.mode && bytes.Equal(f.data, now.data))
+}
+
 // says is how the file is named to a person.
 func (f folderFile) says() string { return cmp.Or(f.said, f.name) }
 
-// put makes the file what f is, durably, and answers whether it did, also where
-// it failed since. One that is so already it leaves alone, so whatever else is true
-// of it stays.
+// at is where the file is: where a link at the name of one of the person's own
+// leads.
+func (f folderFile) at() string {
+	if f.linked {
+		return resolvedOr(f.name)
+	}
+	return f.name
+}
+
+// put is replace of the file as it stands, whatever it is, and answers whether it
+// changed it.
 func (f folderFile) put() (made bool, err error) {
-	if made, err = f.place(); made {
-		err = f.sync()
-	}
-	return made, err
-}
-
-// place is put but for making it durable (sync).
-func (f folderFile) place() (made bool, err error) {
-	if now, err := f.read(); err == nil && f.is(now) {
-		return false, nil
-	}
-	if f.plain {
-		if err := plainPlace(f.name); err != nil {
-			return false, err
-		}
-	}
-	switch {
-	case f.gone && f.only != nil && !f.only():
-		return false, f.another()
-	case f.gone:
-		err = removeProjectFile(f.name)
-	case f.linked:
-		err = f.lay(access.ReplaceFile)
-	default:
-		err = putProjectFile(f.name, f.data, f.mode, f.settle)
-	}
-	return err == nil, err
-}
-
-// sync makes what place did of the file durable.
-func (f folderFile) sync() error {
-	if f.linked && !f.gone {
-		return access.SyncDir(filepath.Dir(resolvedOr(f.name)))
-	}
-	if !fileExists(filepath.Dir(f.name)) {
-		return nil
-	}
-	return syncDir(filepath.Dir(f.name))
-}
-
-// write writes the file, one of the person's own, whole beside its name, or the one
-// a link there leads to, and has place give it that name, durably
-// (access.ReplaceFile, or access.PlaceFile where nothing may be at it). placed says
-// that it has it, whatever failed since.
-func (f folderFile) write(place func(from, to string) error) (placed bool, err error) {
-	if err := f.lay(place); err != nil {
+	now, err := f.read()
+	if err != nil {
 		return false, err
 	}
-	return true, f.sync()
+	change, err := f.replace(now)
+	return change != nil, err
 }
 
-// lay is write but for making it durable.
-func (f folderFile) lay(place func(from, to string) error) error {
-	return writeFileFor(resolvedOr(f.name), f.data, f.mode, func(tmp, _ string) error { return f.settle(tmp) }, place)
+// lay gives the file's name to a file with what f is, written whole and on the disk
+// beside it first, where held is there still as that is ready, and answers the file
+// it made, as it was before it had the name.
+func (f folderFile) lay(held folderFile) (folderFile, error) {
+	left := folderFile{name: f.name, data: f.data, linked: f.linked, plain: f.plain, said: f.said}
+	if !f.linked {
+		if err := scaffold.MakeDir(filepath.ToSlash(filepath.Dir(f.name))); err != nil {
+			return left, err
+		}
+	}
+	at := f.at()
+	settle := func(tmp, _ string) error { return f.settle(tmp) }
+	err := writeFileFor(at, f.data, f.mode, settle, func(tmp, target string) error {
+		info, err := os.Stat(tmp)
+		if err != nil {
+			return err
+		}
+		left.mode = access.ModeOf(tmp, info)
+		if left.list, err = access.ListOf(tmp); err != nil {
+			return err
+		}
+		looking(f.name)
+		if now, err := f.read(); err != nil {
+			return err
+		} else if !held.same(now) || f.at() != at {
+			return errAnother
+		}
+		return f.give(tmp, target, held.gone)
+	})
+	if errors.Is(err, errAnother) || errors.Is(err, fs.ErrExist) {
+		err = f.another()
+	}
+	return left, err
+}
+
+// give gives the file tmp the name target, in the place of the one there, and where
+// fresh only while nothing is. One that is not the person's own goes to its name in
+// CYFR's folder through an os.Root of it, so no link leads it elsewhere.
+func (f folderFile) give(tmp, target string, fresh bool) error {
+	switch {
+	case f.linked && fresh:
+		return access.PlaceFile(tmp, target)
+	case f.linked:
+		return access.ReplaceFile(tmp, target)
+	}
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	beside := filepath.Join(filepath.Dir(f.name), filepath.Base(tmp))
+	made, err := os.Stat(tmp)
+	if err != nil {
+		return err
+	}
+	if inside, err := root.Stat(beside); err != nil {
+		return err
+	} else if !os.SameFile(made, inside) {
+		return fmt.Errorf("%s does not lie in this project", f.says())
+	}
+	if fresh {
+		return root.Link(beside, f.name)
+	}
+	return root.Rename(beside, f.name)
+}
+
+// remove takes the file away where held is there still.
+func (f folderFile) remove(held folderFile) error {
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	looking(f.name)
+	if now, err := f.read(); err != nil {
+		return err
+	} else if !held.same(now) || f.only != nil && !f.only() {
+		return f.another()
+	}
+	return root.Remove(f.name)
+}
+
+// sync makes what was done of the file durable.
+func (f folderFile) sync() error {
+	dir := filepath.Dir(f.at())
+	if !fileExists(dir) {
+		return nil
+	}
+	return syncDir(dir)
 }
 
 // refuseFolder refuses, before anything stops, a restore that could not give
