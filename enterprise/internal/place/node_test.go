@@ -203,6 +203,7 @@ func (n *node) opens() {
 	must(n.T, err)
 	says := slog.New(slog.NewTextHandler(n.log, nil))
 	n.locus = &locusdir.Locus{At: n.locus.At, Folder: n.locus.Folder, Log: says}
+	n.rows.Unknown = n.locus.Take
 	config := Config{Key: n.key, Rows: n.rows, Locus: n.locus, Log: says, Places: true, Host: n.name + ".example", Now: n.clock.now, Book: n.books(says)}
 	if n.gauge != nil {
 		config.Gauge = n.gauge
@@ -268,6 +269,12 @@ func (n *node) has(homes ...string) {
 	}
 }
 
+// wasOpen has the home be closed that was open at the node, as every home is that came to it.
+func (n *node) wasOpen(home string) {
+	n.Helper()
+	must(n.T, errors.Join(n.rows.Opened(home, "an-opening"), n.rows.Move(home, store.Closed)))
+}
+
 // knows is the credential that the node's Locus knows the home by, or nothing.
 func (n *node) knows(home string) string {
 	n.Helper()
@@ -317,6 +324,7 @@ func (n *node) opened(home string) asking {
 	must(n.T, os.MkdirAll(at, 0o711))
 	o, err := n.begin(home, at)
 	must(n.T, err)
+	n.wasOpen(home)
 	return asking{n, o}
 }
 

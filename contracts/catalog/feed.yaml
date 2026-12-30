@@ -24,32 +24,33 @@ operations:
       additionalProperties: false
       required: [name, label, entry, function, input, shape, every_minutes]
       properties:
-        # What a page reads it by. One you have of this name is replaced.
+        # What a page reads it by.
         name: { $ref: "#/$defs/Name" }
-        label: { type: string, minLength: 1, maxLength: 120 }
+        # The revision the one of this name is changed from, whole, and whether
+        # it was seen to be paused. It stays paused where it is, and else runs
+        # at once: one that does the other by now is not changed. What it last
+        # returned is cleared. Without both, a new one is made.
+        seen: { $ref: "#/$defs/Revision" }
+        seen_paused: { type: boolean }
+        label: { $ref: "#/$defs/Label" }
         # At the version that is active now, or the one named.
-        entry:
-          type: string
-          minLength: 5
-          maxLength: 200
-          x-rust: prima::EntryRef
-          examples: ["r:local.http"]
-        function: { type: string, minLength: 1, maxLength: 200 }
-        input: { x-document: { maxBytes: 4096 } }
+        entry: { $ref: "#/$defs/Entry" }
+        function: { $ref: "#/$defs/Function" }
+        input: { $ref: "#/$defs/Input" }
         # What the page counts on: the shape a result has to hold to, as
         # feed.json writes one. A result that does not is not kept, and the
         # one before it stays.
-        shape: { x-document: { maxBytes: 16384 } }
-        # A whole part of an hour.
-        every_minutes: { type: integer, minimum: 1, maximum: 60 }
+        shape: { $ref: "#/$defs/Shape" }
+        every_minutes: { $ref: "#/$defs/Minutes" }
     answers:
       set:
         type: object
         additionalProperties: false
-        required: [feed, name]
+        required: [feed, name, revision]
         properties:
           feed: { $ref: "#/$defs/StandingId" }
           name: { $ref: "#/$defs/Name" }
+          revision: { $ref: "#/$defs/Revision" }
       # For a turn: nothing was set, and its person is asked. It asks for the
       # same once more after they said yes, which is good for that one time
       # unless they allowed it for good.
@@ -65,12 +66,55 @@ operations:
       sentence: It runs under your name until you end it, whether you are here or not.
       labels:
         name: Called
+        seen: The revision it is changed from
+        seen_paused: Seen paused
         label: Shown as
         entry: Reagent
         function: Function
         input: With
         shape: Holds to
         every_minutes: Every so many minutes
+
+  # What a change replaces, whole and in its own words: `revision` goes back as
+  # `seen`.
+  feed.inspect:
+    summary: What a feed of yours runs, what that is given, and what its result has to be.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: name, kind: feed }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name]
+      properties:
+        name: { $ref: "#/$defs/Name" }
+    answers:
+      feed:
+        type: object
+        additionalProperties: false
+        required: [feed, name, revision, label, entry, function, input, shape, every_minutes, exact, state]
+        properties:
+          feed: { $ref: "#/$defs/StandingId" }
+          name: { $ref: "#/$defs/Name" }
+          revision: { $ref: "#/$defs/Revision" }
+          label: { $ref: "#/$defs/Label" }
+          # At the version it runs.
+          entry: { $ref: "#/$defs/Entry" }
+          function: { $ref: "#/$defs/Function" }
+          input: { $ref: "#/$defs/Input" }
+          shape: { $ref: "#/$defs/Shape" }
+          every_minutes: { $ref: "#/$defs/Minutes" }
+          exact: { $ref: "#/$defs/Exact" }
+          state: { $ref: "#/$defs/FeedState" }
+    words:
+      title: How this feed is set up
+      labels: { name: Feed }
 
   feed.list:
     summary: What is kept fresh for your pages.
@@ -105,6 +149,92 @@ operations:
       title: Feeds
       labels: { after: After }
 
+  # It keeps its place and all it is set to. One that is paused stays so.
+  feed.pause:
+    summary: Have a feed run no more until it is resumed.
+    effect: write
+    planes: [external, turn]
+    turn_approval: scoped
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: true
+    recorded: true
+    resource: { arg: name, kind: feed }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name, seen]
+      properties:
+        name: { $ref: "#/$defs/Name" }
+        # The revision it was at when it was looked at.
+        seen: { $ref: "#/$defs/Revision" }
+    answers:
+      paused:
+        type: object
+        additionalProperties: false
+        required: [name]
+        properties:
+          name: { $ref: "#/$defs/Name" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
+    comes_to: { paused: done, asked: asked }
+    words:
+      title: Pause this feed
+      sentence: It runs no more until you resume it. What it last returned stays.
+      labels: { name: Feed, seen: The revision it is at }
+
+  # It runs at once, and then at its times. One that goes on already does.
+  feed.resume:
+    summary: Have a feed that is paused go on.
+    effect: execute
+    planes: [external, turn]
+    turn_approval: scoped
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: true
+    resource: { arg: name, kind: feed }
+    args:
+      type: object
+      additionalProperties: false
+      required: [name, seen]
+      properties:
+        name: { $ref: "#/$defs/Name" }
+        # The revision it was at when it was looked at.
+        seen: { $ref: "#/$defs/Revision" }
+    answers:
+      resumed:
+        type: object
+        additionalProperties: false
+        required: [name]
+        properties:
+          name: { $ref: "#/$defs/Name" }
+      # For a turn: nothing was done, and its person is asked. It asks for the
+      # same once more after they said yes, which is good for that one time
+      # unless they allowed it for good.
+      asked:
+        type: object
+        additionalProperties: false
+        required: [card]
+        properties:
+          card: { $ref: "#/$defs/CardId" }
+    comes_to: { resumed: done, asked: asked }
+    words:
+      title: Resume this feed
+      sentence: It runs now, and goes on under your name until you pause or end it, whether you are here or not.
+      labels: { name: Feed, seen: The revision it is at }
+
   feed.delete:
     summary: End a feed for good.
     effect: destructive
@@ -120,9 +250,12 @@ operations:
     args:
       type: object
       additionalProperties: false
-      required: [name]
+      required: [name, seen]
       properties:
         name: { $ref: "#/$defs/Name" }
+        # The revision it was at when it was looked at: no other of its name is
+        # ended in its place.
+        seen: { $ref: "#/$defs/Revision" }
     answers:
       deleted:
         type: object
@@ -142,7 +275,7 @@ operations:
     words:
       title: End this feed
       sentence: It runs no more, and its pages have nothing of it to read.
-      labels: { name: Feed }
+      labels: { name: Feed, seen: The revision it is at }
 
 streams:
   # The last result each feed kept, and each one after it.
@@ -177,6 +310,27 @@ $defs:
     x-rust: prima::StandingId
     examples: [std_01a09fee-07cc-791f-a598-e7f90608c9e2]
   Name: { type: string, minLength: 1, maxLength: 64 }
+  Label: { type: string, minLength: 1, maxLength: 80 }
+  Entry:
+    type: string
+    minLength: 5
+    maxLength: 200
+    x-rust: prima::EntryRef
+    examples: ["r:local.http:2.0.4"]
+  Function: { type: string, minLength: 1, maxLength: 200 }
+  Input: { x-document: { maxBytes: 4096 } }
+  Shape: { x-document: { maxBytes: 16384 } }
+  # A whole part of an hour.
+  Minutes: { type: integer, minimum: 1, maximum: 60 }
+  # Whether every number it is given comes back as it is written from whoever
+  # keeps numbers as doubles, a browser above all: one that does not cannot be
+  # sent back from there.
+  Exact: { type: boolean }
+  # Of its definition. No other has it, nor this one once it was changed.
+  Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  # One that is paused was paused by you, by a restore, or because its reagent
+  # was removed.
+  FeedState: { type: string, enum: [active, paused] }
   Value:
     type: object
     additionalProperties: false
@@ -184,7 +338,7 @@ $defs:
     properties:
       feed: { $ref: "#/$defs/StandingId" }
       name: { $ref: "#/$defs/Name" }
-      label: { type: string, minLength: 1, maxLength: 120 }
+      label: { $ref: "#/$defs/Label" }
       revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
       at: { type: integer, minimum: 0, maximum: 9007199254740991 }
       # Its one member is `value`: what the function returned, of the shape
@@ -193,23 +347,17 @@ $defs:
   Feed:
     type: object
     additionalProperties: false
-    required: [feed, name, label, state, entry, function, every_minutes]
+    required: [feed, name, revision, label, state, entry, function, every_minutes]
     properties:
       feed: { $ref: "#/$defs/StandingId" }
       name: { $ref: "#/$defs/Name" }
-      label: { type: string, minLength: 1, maxLength: 120 }
-      # One that is paused was paused by you, by a restore, or because its
-      # reagent was removed.
-      state: { type: string, enum: [active, paused] }
+      revision: { $ref: "#/$defs/Revision" }
+      label: { $ref: "#/$defs/Label" }
+      state: { $ref: "#/$defs/FeedState" }
       # At the version it runs.
-      entry:
-        type: string
-        minLength: 5
-        maxLength: 200
-        x-rust: prima::EntryRef
-        examples: ["r:local.http:2.0.4"]
-      function: { type: string, minLength: 1, maxLength: 200 }
-      every_minutes: { type: integer, minimum: 1, maximum: 60 }
+      entry: { $ref: "#/$defs/Entry" }
+      function: { $ref: "#/$defs/Function" }
+      every_minutes: { $ref: "#/$defs/Minutes" }
       next: { type: integer, minimum: 0, maximum: 9007199254740991 }
       last: { $ref: "#/$defs/Last" }
   # The last time it ran, and its run.

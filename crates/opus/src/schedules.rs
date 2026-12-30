@@ -6,9 +6,10 @@
 
 use arca::{
     AthanorRead, AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead,
-    ScopedTx, Tx, Value, WallTime,
+    ScopedTx, Tx, Value, WallTime, WriteTx,
 };
 use prima::json;
+use prima::op::Operation;
 use prima::{Class, Reason, Refusal, Revision, RunId, ScopeSet, StandingId};
 use sanctum::asking::{About, Leave};
 use sanctum::authority::StandingKind;
@@ -21,15 +22,16 @@ use crate::core::fire::{self, Due};
 use crate::files::has_read;
 use crate::ops::schedule::{self, Cron, Note, ScheduleState, Started, Starts, When};
 use crate::ops::{
-    ScheduleDelete, ScheduleDeleteAnswer, ScheduleList, ScheduleListAnswer, ScheduleSet,
-    ScheduleSetAnswer, ScheduleSetArgs,
+    ScheduleDelete, ScheduleDeleteAnswer, ScheduleInspect, ScheduleInspectAnswer, ScheduleList,
+    ScheduleListAnswer, SchedulePause, SchedulePauseAnswer, ScheduleResume, ScheduleResumeAnswer,
+    ScheduleSet, ScheduleSetAnswer, ScheduleSetArgs,
 };
 use crate::rows::{read_scopes, write_scopes};
 use crate::runs::{Begun, Origin, RunEnd};
 use crate::tables::{
     ADD_OCCURRENCE, ADD_SCHEDULE, FIRST_DUE, OpusTables, PAST_OCCURRENCES, SCHEDULE,
-    SCHEDULE_CALLED, SCHEDULE_CAME_DUE, SCHEDULE_FAILED, SCHEDULE_MOVED, SCHEDULES, SET_SCHEDULE,
-    STANDINGS,
+    SCHEDULE_CALLED, SCHEDULE_CAME_DUE, SCHEDULE_FAILED, SCHEDULE_MOVED, SCHEDULE_TURNED,
+    SCHEDULES, SET_SCHEDULE, STANDINGS,
 };
 use crate::triggers::{self, Acts, First, Kind, Last, Named, Stands, keyed, text};
 use crate::{Opus, canvas};
@@ -71,6 +73,17 @@ const NOT_FOUND: Refusal = Refusal::new(
     "There is no such schedule here.",
 );
 
+const CHANGED_SINCE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("schedule_changed"),
+    "The schedule was changed, paused or resumed meanwhile. Look at it again.",
+);
+const UNSEEN: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("schedule_unseen"),
+    "A change says which schedule it is of, at which revision that was, and whether it was paused.",
+);
+
 /// A schedule as its athanor's rows have it.
 pub(crate) struct Schedule {
     pub(crate) id: StandingId,
@@ -78,7 +91,10 @@ pub(crate) struct Schedule {
     pub(crate) when: When,
     pub(crate) due: Due,
     pub(crate) starts: Starts,
-    /// When it is next due. None for one that is paused or over.
+    /// The revision its person set it at.
+    pub(crate) revision: u64,
+    /// When its row has it due: none for one that is over, and nothing of one
+    /// that is paused (`Schedule::next`).
     pub(crate) next: Option<u64>,
     pub(crate) last: Option<Last>,
     /// What it was written from: every scope that a turn which set it had
@@ -95,6 +111,7 @@ impl Record for Schedule {
             due: triggers::due(&when).ok_or(triggers::CORRUPT)?,
             when,
             starts: triggers::parsed(row, "starts")?,
+            revision: triggers::number(row, "defined")?.ok_or(triggers::CORRUPT)?,
             next: triggers::number(row, "due_at")?,
             last: triggers::last(row)?,
             drew_on: read_scopes(row.text("source_scopes")?)?,
@@ -111,27 +128,82 @@ impl Schedule {
         triggers::ending(of, &self.title, &starts, set)
     }
 
-    /// Whether it is as `args` say already, as it `stands`.
-    fn is_so(&self, args: &ScheduleSetArgs, stands: Stands) -> bool {
-        let so = match args.paused.unwrap_or_default() {
-            true => Stands::Paused,
-            false => Stands::Decided,
-        };
-        self.title == args.title
-            && self.when == args.when
-            && self.starts == args.starts
-            && stands == so
+    /// The same before it is paused in `tx`.
+    pub(crate) fn pausing(
+        &self,
+        opus: &Opus,
+        tx: &WriteTx<'_>,
+        rows: &AthanorRead<'_, '_>,
+    ) -> Result<About, Refusal> {
+        let starts = triggers::named(opus, rows, &self.starts);
+        let mut facts = Fact::whole("Called", &self.title);
+        facts.extend(Fact::whole("Starts", &starts));
+        triggers::turning(
+            opus,
+            tx,
+            (self.id, self.id.to_string()),
+            self.revision,
+            facts,
+        )
+    }
+
+    /// The same before it goes on: all that it then does.
+    pub(crate) fn resuming(
+        &self,
+        opus: &Opus,
+        tx: &WriteTx<'_>,
+        rows: &AthanorRead<'_, '_>,
+    ) -> Result<About, Refusal> {
+        let starts = triggers::named(opus, rows, &self.starts);
+        let facts = does(&self.title, &self.when, (&self.starts, &starts));
+        let of = (self.id, self.id.to_string());
+        triggers::turning(opus, tx, of, self.revision, facts)
+    }
+
+    /// Keeps that it stands as it does now, paused or going on, from what
+    /// `drew_on` names as well.
+    fn turned(
+        &self,
+        rows: &AthanorTx<'_, '_>,
+        mut drew_on: ScopeSet,
+    ) -> Result<(), arca::StoreError> {
+        drew_on.absorb(&self.drew_on);
+        let (sources, id) = (write_scopes(&drew_on)?, self.id.to_string());
+        let now = [
+            ("source_scopes", Value::Text(&sources)),
+            ("standing_id", Value::Text(&id)),
+        ];
+        ScopedTx::run(rows, SCHEDULE_TURNED, now)?;
+        Ok(())
+    }
+
+    /// Whether it is as `args` say already.
+    fn is_so(&self, args: &ScheduleSetArgs) -> bool {
+        self.title == args.title && self.when == args.when && self.starts == args.starts
     }
 
     /// When it is next due, as it `stands`.
     fn next(&self, stands: Stands) -> Option<u64> {
         self.next.filter(|_| stands == Stands::Decided)
     }
+}
 
-    /// Whether it starts nothing until its person says so, as it `stands`.
-    fn is_still(&self, stands: Stands) -> bool {
-        stands != Stands::GivenBack && self.next(stands).is_none()
+/// Refuses what `call` would have started where that cannot be. Whether it has
+/// that function, or runs at all, says of the entry.
+fn startable<O: Operation>(
+    call: &Admitted<O>,
+    opus: &Opus,
+    rows: &impl ScopedRead,
+    starts: &Starts,
+) -> Result<(), Refusal> {
+    if let Starts::Reagent(reagent) = starts {
+        has_read(
+            call,
+            &opus.compendium.entries().drew_on(rows, &reagent.entry)?,
+        );
     }
+    triggers::reagent(rows, starts)?;
+    Ok(())
 }
 
 /// When something starts, as a card says it.
@@ -146,13 +218,26 @@ fn said(when: &When) -> String {
     }
 }
 
+/// All that a schedule called `title` does, as a card shows it: what it starts
+/// is `named` so.
+fn does(title: &str, when: &When, (starts, named): (&Starts, &str)) -> Vec<Fact> {
+    let mut facts = Fact::whole("Called", title);
+    facts.push(Fact::written("When", said(when)));
+    facts.extend(Fact::whole("Starts", named));
+    facts.extend(match starts {
+        Starts::Reagent(reagent) => Fact::whole("With", &json::write(reagent.input.value())),
+        Starts::Thread(note) => Fact::whole("Says", &note.note),
+    });
+    facts
+}
+
 /// What a turn's person is asked before a schedule is as `args` say, in the
 /// place of what it was `before`: all that would run while they are away. An
 /// answer for good is for what is started, and of one there is for that one.
 fn setting(
     (opus, rows): (&Opus, &AthanorRead<'_, '_>),
     args: &ScheduleSetArgs,
-    before: Option<(&Schedule, Stands)>,
+    before: Option<(&Schedule, ScheduleState)>,
 ) -> Result<About, arca::StoreError> {
     let named = |starts: &Starts| triggers::named(opus, rows, starts);
     let (starts, entry) = match &args.starts {
@@ -167,30 +252,23 @@ fn setting(
         None => starts,
     };
     let mut facts = Vec::new();
-    if let Some((before, stands)) = before {
+    if let Some((before, state)) = before {
         facts.extend(Fact::whole("Changes", &before.title));
         facts.extend(Fact::whole("Starts now", &named(&before.starts)));
         facts.push(Fact::written("Runs now", said(&before.when)));
-        if before.is_still(stands) {
-            facts.push(Fact::said("Is now", "Paused, or over"));
+        match state {
+            ScheduleState::Active => {}
+            ScheduleState::Paused => facts.push(Fact::said("Is now", "Paused, and stays so")),
+            ScheduleState::Over => facts.push(Fact::said("Is now", "Over")),
         }
     }
-    facts.extend(Fact::whole("Called", &args.title));
-    facts.push(Fact::written("When", said(&args.when)));
-    facts.extend(Fact::whole("Starts", &named(&args.starts)));
-    facts.extend(match &args.starts {
-        Starts::Reagent(reagent) => Fact::whole("With", &json::write(reagent.input.value())),
-        Starts::Thread(note) => Fact::whole("Says", &note.note),
-    });
-    let is_paused = args.paused.unwrap_or_default();
-    if is_paused {
-        facts.push(Fact::said("Paused", "It starts nothing until it goes on"));
-    }
-    let was = before.map(|(it, stands)| {
-        let is_still = it.is_still(stands);
-        (it.id, &it.title, &it.when, &it.starts, is_still)
-    });
-    let so = (&args.title, &args.when, &args.starts, is_paused);
+    facts.extend(does(
+        &args.title,
+        &args.when,
+        (&args.starts, &named(&args.starts)),
+    ));
+    let was = before.map(|(it, state)| (it.id, &it.title, &it.when, &it.starts, state));
+    let so = (&args.title, &args.when, &args.starts);
     triggers::about(on, entry, (was, so), facts)
 }
 
@@ -229,14 +307,20 @@ impl Record for Counted {
     }
 }
 
-/// Every schedule of an athanor, as it stands.
-pub(crate) fn standings(rows: &impl ScopedRead) -> Result<Vec<Standing>, Refusal> {
+/// Every schedule of an athanor, as it stands in `tx`, whose rows of it are
+/// `rows`.
+pub(crate) fn standings<'x>(
+    opus: &Opus,
+    tx: &impl Tx<'x>,
+    rows: &impl ScopedRead,
+) -> Result<Vec<Standing>, Refusal> {
     let found: Vec<Counted> = rows.many(STANDINGS, ())?;
-    let now = rows.now().0;
-    let stands = found.into_iter().map(|Counted(schedule, counts)| {
+    let stands = found.into_iter().map(|Counted(mut schedule, counts)| {
         let [runs, errors, revision] = counts;
+        let stands = triggers::stands(opus, tx, rows, schedule.id)?;
+        schedule.next = schedule.next(stands);
         Ok(Standing {
-            status: match state(rows, &schedule, now)? {
+            status: match state(rows, &schedule, stands)? {
                 ScheduleState::Active => "active",
                 ScheduleState::Paused => "paused",
                 ScheduleState::Over => "over",
@@ -251,19 +335,21 @@ pub(crate) fn standings(rows: &impl ScopedRead) -> Result<Vec<Standing>, Refusal
     stands.collect()
 }
 
-/// Whether a schedule goes on at `now`, waits for its person, or has no time
-/// ahead.
+/// Whether a schedule that `stands` so goes on, waits for its person, though
+/// its time has passed, or has no time ahead.
 fn state(
     rows: &impl ScopedRead,
     schedule: &Schedule,
-    now: u64,
+    stands: Stands,
 ) -> Result<ScheduleState, arca::StoreError> {
-    Ok(if schedule.next.is_some() {
-        ScheduleState::Active
-    } else if triggers::later(rows, schedule.id, &schedule.due, now)?.is_none() {
-        ScheduleState::Over
-    } else {
-        ScheduleState::Paused
+    let next = match stands {
+        Stands::Paused => return Ok(ScheduleState::Paused),
+        Stands::Decided => schedule.next,
+        Stands::GivenBack => triggers::later(rows, schedule.id, &schedule.due, rows.now().0)?,
+    };
+    Ok(match next {
+        Some(_) => ScheduleState::Active,
+        None => ScheduleState::Over,
     })
 }
 
@@ -416,8 +502,11 @@ impl Schedules<'_> {
     }
 
     /// Sets a schedule, a new one or one there is. What is so already stays as
-    /// it is, with the time it next starts at, though that has come. The
-    /// person of a turn is asked before anything changes.
+    /// it is. One that is changed goes on or stays paused as it did, and is due
+    /// when it was unless its time is what changes: also one whose time has
+    /// come, and that nobody has started yet. What its person saw of it, its
+    /// revision and whether it was paused, is still so or nothing changes. The
+    /// person of a turn is asked before anything does.
     pub(crate) async fn set(
         &self,
         op: Admitted<ScheduleSet>,
@@ -427,12 +516,7 @@ impl Schedules<'_> {
         let set = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
-            if let Starts::Reagent(reagent) = &args.starts {
-                // Whether it has that function, or runs at all, says of the entry.
-                let entries = opus.compendium.entries();
-                has_read(&op, &entries.drew_on(&rows, &reagent.entry)?);
-            }
-            triggers::reagent(&rows, &args.starts)?;
+            startable(&op, &opus, &rows, &args.starts)?;
             let entry = match &args.starts {
                 Starts::Reagent(reagent) => Some(reagent.entry.unversioned().to_string()),
                 Starts::Thread(_) => None,
@@ -441,12 +525,10 @@ impl Schedules<'_> {
                 triggers::written(&args.when)?,
                 triggers::written(&args.starts)?,
             );
-            let said = [
-                ("title", Value::Text(&args.title)),
-                ("due", Value::Text(&when)),
-                ("starts", Value::Text(&starts)),
-                ("entry", text(&entry)),
-            ];
+            let seen = args.seen.zip(args.seen_paused);
+            if [args.seen.is_some(), args.seen_paused.is_some()] != [args.schedule.is_some(); 2] {
+                return Err(UNSEEN);
+            }
             let before = args.schedule.map(|id| {
                 find(&rows, id)?.ok_or(NOT_FOUND)?;
                 let stands = triggers::stands_now(&opus, tx, &grant, id)?;
@@ -456,26 +538,31 @@ impl Schedules<'_> {
             if let Some((before, _)) = &before {
                 has_read(&op, &before.drew_on);
             }
-            if let Some((it, stands)) = before.as_ref().filter(|(it, now)| it.is_so(args, *now)) {
-                let (schedule, next) = (it.id, it.next(*stands));
-                return Ok(ScheduleSetAnswer::Set { schedule, next });
+            if let Some((it, stands)) = before.as_ref().filter(|(it, _)| it.is_so(args)) {
+                return Ok(ScheduleSetAnswer::Set {
+                    schedule: it.id,
+                    revision: it.revision,
+                    next: it.next(*stands),
+                });
+            }
+            let is = |(it, stands): &(Schedule, Stands)| (it.revision, *stands == Stands::Paused);
+            if before.as_ref().map(is) != seen {
+                return Err(CHANGED_SINCE);
             }
             let now = rows.now().0;
-            let next = match args.schedule {
-                Some(id) => triggers::later(&rows, id, &due, now)?,
-                None => fire::next(&due, now),
+            let next = match &before {
+                Some((it, stands)) if it.when == args.when => it.next(*stands),
+                Some((it, _)) => Some(triggers::later(&rows, it.id, &due, now)?.ok_or(NEVER)?),
+                None => Some(fire::next(&due, now).ok_or(NEVER)?),
             };
-            // One that is over may be called something else, and one is not
-            // set for a time that has passed.
-            if next.is_none() && before.as_ref().is_none_or(|(it, _)| it.when != args.when) {
-                return Err(NEVER);
-            }
             if before.is_none() {
                 triggers::has_room(&rows)?;
             }
-            let stood = before.as_ref().map(|(it, stands)| (it, *stands));
+            let was = before
+                .as_ref()
+                .map(|(it, stands)| Ok::<_, arca::StoreError>((it, state(&rows, it, *stands)?)));
             let own = tx.read_athanor(&grant);
-            let about = setting((&opus, &own), args, stood)?;
+            let about = setting((&opus, &own), args, was.transpose()?)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleSetAnswer::Asked { card });
             }
@@ -486,6 +573,12 @@ impl Schedules<'_> {
             }
             let sources = write_scopes(&drew_on)?;
             let sources = ("source_scopes", Value::Text(&sources));
+            let said = [
+                ("title", Value::Text(&args.title)),
+                ("due", Value::Text(&when)),
+                ("starts", Value::Text(&starts)),
+                ("entry", text(&entry)),
+            ];
             let id = match before {
                 Some((before, _)) => {
                     let id = before.id.to_string();
@@ -520,20 +613,84 @@ impl Schedules<'_> {
                     id
                 }
             };
-            if args.paused.unwrap_or_default() {
-                triggers::pause(&opus, tx, &grant, id)?;
-                return Ok(ScheduleSetAnswer::Set {
-                    schedule: id,
-                    next: None,
-                });
+            let acts = opus.sanctum.standings().acting(tx, id)?;
+            match acts {
+                Some(by) => triggers::due_at(&rows, (id, by), Kind::Schedule, next)?,
+                None => moved(&rows, id)?,
             }
-            // One that acts goes on. One that a restore suspended is refused:
-            // that is signed for elsewhere.
-            let by = triggers::given_back(&opus, tx, &grant, id)?;
-            triggers::due_at(&rows, (id, by), Kind::Schedule, next)?;
-            Ok(ScheduleSetAnswer::Set { schedule: id, next })
+            Ok(ScheduleSetAnswer::Set {
+                schedule: id,
+                revision: triggers::defined(&rows, id)?,
+                next: next.filter(|_| acts.is_some()),
+            })
         });
         set.await
+    }
+
+    /// Has a schedule start nothing until it is resumed: nothing more is asked
+    /// of it than that it is as its person saw it. The person of a turn is
+    /// asked first.
+    pub(crate) async fn pause(
+        &self,
+        op: Admitted<SchedulePause>,
+    ) -> Result<SchedulePauseAnswer, Refusal> {
+        let opus = self.opus.clone();
+        let paused = self.opus.sanctum.store().write(op.lane(), move |tx| {
+            let (grant, args) = (op.enter(tx)?, op.args());
+            let rows = tx.athanor(&grant);
+            let it = find(&rows, args.schedule)?.ok_or(NOT_FOUND)?;
+            has_read(&op, &it.drew_on);
+            if it.revision != args.seen {
+                return Err(CHANGED_SINCE);
+            }
+            let paused = SchedulePauseAnswer::Paused { schedule: it.id };
+            if triggers::stands(&opus, tx, &rows, it.id)? == Stands::Paused {
+                return Ok(paused);
+            }
+            let about = it.pausing(&opus, tx, &tx.read_athanor(&grant))?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(SchedulePauseAnswer::Asked { card });
+            }
+            it.turned(&rows, op.read_scopes(tx)?)?;
+            triggers::pause(&opus, tx, &grant, it.id)?;
+            Ok(paused)
+        });
+        paused.await
+    }
+
+    /// Has one that is paused go on, from the next time it names after now.
+    /// The person of a turn is asked first.
+    pub(crate) async fn resume(
+        &self,
+        op: Admitted<ScheduleResume>,
+    ) -> Result<ScheduleResumeAnswer, Refusal> {
+        let opus = self.opus.clone();
+        let resumed = self.opus.sanctum.store().write(op.lane(), move |tx| {
+            let (grant, args) = (op.enter(tx)?, op.args());
+            let (rows, id) = (tx.athanor(&grant), args.schedule);
+            find(&rows, id)?.ok_or(NOT_FOUND)?;
+            let stands = triggers::stands_now(&opus, tx, &grant, id)?;
+            let it = find(&rows, id)?.ok_or(NOT_FOUND)?;
+            has_read(&op, &it.drew_on);
+            if it.revision != args.seen {
+                return Err(CHANGED_SINCE);
+            }
+            if stands != Stands::Paused {
+                let next = it.next(stands);
+                return Ok(ScheduleResumeAnswer::Resumed { schedule: id, next });
+            }
+            startable(&op, &opus, &rows, &it.starts)?;
+            let about = it.resuming(&opus, tx, &tx.read_athanor(&grant))?;
+            if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
+                return Ok(ScheduleResumeAnswer::Asked { card });
+            }
+            it.turned(&rows, op.read_scopes(tx)?)?;
+            let by = triggers::given_back(&opus, tx, &grant, id)?;
+            let next = triggers::later(&rows, id, &it.due, rows.now().0)?;
+            triggers::due_at(&rows, (id, by), Kind::Schedule, next)?;
+            Ok(ScheduleResumeAnswer::Resumed { schedule: id, next })
+        });
+        resumed.await
     }
 
     /// The schedule the first call made, or changed, as it stands now. One of
@@ -560,11 +717,12 @@ impl Schedules<'_> {
             // As it is now, which another may have written since.
             found.drew_on.iter().for_each(|scope| op.drew_on(*scope));
             let stands = triggers::stands(&opus, tx, &rows, id)?;
-            if op.is_by_a_turn() && !found.is_so(op.args(), stands) {
+            if op.is_by_a_turn() && !found.is_so(op.args()) {
                 return Err(GONE);
             }
             Ok(ScheduleSetAnswer::Set {
                 schedule: id,
+                revision: found.revision,
                 next: found.next(stands),
             })
         });
@@ -575,6 +733,7 @@ impl Schedules<'_> {
         &self,
         op: Admitted<ScheduleList>,
     ) -> Result<ScheduleListAnswer, Refusal> {
+        let opus = self.opus.clone();
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let after = op.args().after.map(|id| id.to_string());
@@ -583,15 +742,16 @@ impl Schedules<'_> {
             let found: Vec<Schedule> = found;
             found.iter().for_each(|it| has_read(&op, &it.drew_on));
             let (found, more) = triggers::page(found);
-            let now = rows.now().0;
             let shown = |it: Schedule| {
+                let stands = triggers::stands(&opus, tx, &rows, it.id)?;
                 Ok(schedule::Schedule {
                     schedule: it.id,
-                    state: state(&rows, &it, now)?,
+                    revision: it.revision,
+                    state: state(&rows, &it, stands)?,
+                    next: it.next(stands),
                     title: it.title,
                     starts: started(&it.starts),
                     when: it.when,
-                    next: it.next,
                     last: it.last.map(|Last { at, run }| schedule::Last { at, run }),
                 })
             };
@@ -601,6 +761,34 @@ impl Schedules<'_> {
             Ok(ScheduleListAnswer::Schedules { schedules, next })
         });
         listed.await
+    }
+
+    /// The whole of a schedule, as `set` takes it: what its person changes
+    /// begins from this.
+    pub(crate) async fn inspect(
+        &self,
+        op: Admitted<ScheduleInspect>,
+    ) -> Result<ScheduleInspectAnswer, Refusal> {
+        let opus = self.opus.clone();
+        let inspected = self.opus.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            let it = find(&rows, op.args().schedule)?.ok_or(NOT_FOUND)?;
+            has_read(&op, &it.drew_on);
+            let stands = triggers::stands(&opus, tx, &rows, it.id)?;
+            Ok(ScheduleInspectAnswer::Schedule {
+                state: state(&rows, &it, stands)?,
+                exact: match &it.starts {
+                    Starts::Reagent(reagent) => reagent.input.value().is_exact_in_doubles(),
+                    Starts::Thread(_) => true,
+                },
+                schedule: it.id,
+                revision: it.revision,
+                title: it.title,
+                when: it.when,
+                starts: it.starts,
+            })
+        });
+        inspected.await
     }
 
     /// Ends a schedule for good, and stops what it started that still runs.

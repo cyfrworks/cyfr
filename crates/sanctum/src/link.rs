@@ -345,7 +345,6 @@ pub(crate) fn came_through(
             person,
             device,
             suspended: false,
-            unread: false,
             at: now,
         },
     };

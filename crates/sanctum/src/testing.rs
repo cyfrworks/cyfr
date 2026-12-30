@@ -90,7 +90,8 @@ pub(crate) use restore::a_card;
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
-    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, unseated,
+    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, revision,
+    unseated,
 };
 
 pub use cards::{
@@ -1181,7 +1182,7 @@ pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
     let read = sanctum.core.store.read(move |tx| {
         let rows = core.rows(tx);
         let mut written = Vec::new();
-        for id in 1..=rows.last_decision()? {
+        for id in 1..=rows.last_decision(None)?.unwrap_or_default() {
             let Some(row) = rows.decision(id)? else {
                 continue;
             };

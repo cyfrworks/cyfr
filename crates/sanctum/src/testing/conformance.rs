@@ -44,8 +44,10 @@ pub async fn last_decision(sanctum: &Sanctum) -> u64 {
     let read = sanctum
         .core
         .store
-        .read(move |tx| core.rows(tx).last_decision().map_err(Refusal::from));
-    read.await.expect("the decisions are counted")
+        .read(move |tx| core.rows(tx).last_decision(None).map_err(Refusal::from));
+    read.await
+        .expect("the decisions are counted")
+        .unwrap_or_default()
 }
 
 /// Every decision `sanctum` keeps of those after the number `after`, in
@@ -55,7 +57,7 @@ pub async fn decisions(sanctum: &Sanctum, after: u64) -> Vec<Decision> {
     let read = sanctum.core.store.read(move |tx| {
         let rows = core.rows(tx);
         let mut written = Vec::new();
-        for id in after + 1..=rows.last_decision()? {
+        for id in after + 1..=rows.last_decision(None)?.unwrap_or_default() {
             let Some(row) = rows.decision(id)? else {
                 continue;
             };

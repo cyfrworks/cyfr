@@ -18,6 +18,7 @@ use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal};
 
 use crate::events::{StandingChange, StandingChanged, standing_changed};
 use crate::gate::NOWHERE;
+use crate::ops::DoorAllowAnswer;
 use crate::people::{self, Drawn, draw};
 use crate::purge::{self, RETENTION_MS};
 use crate::rows::{AthanorRow, AthanorState, CardState, Door, DoorRow, PersonRow};
@@ -134,15 +135,21 @@ pub(crate) fn place_changed(
 
 /// Lets `named` in: it comes in when it next signs in. Someone the home had
 /// removed is let in again, and their athanor opens as it was. Nothing that
-/// ended when they left comes back.
+/// ended when they left comes back. They are at the revision that whoever lets
+/// them in had `seen`, which is 0 where nobody had come in by that account, or
+/// nothing is changed.
 pub(crate) fn allow(
     core: &Arc<Core>,
     tx: &WriteTx<'_>,
     by: PersonId,
-    named: &str,
-) -> Result<(String, Option<PersonId>), Refusal> {
+    (named, seen): (&str, u64),
+) -> Result<DoorAllowAnswer, Refusal> {
     let (rows, now, named) = (core.rows_mut(tx), tx.now().0, account(named)?);
     let known = rows.person_of(&named)?;
+    let revision = known.as_ref().map_or(0, |row| row.rev);
+    if revision != seen {
+        return Ok(DoorAllowAnswer::Changed { revision });
+    }
     if let Some(mut person) = known.clone().filter(|row| !row.admitted) {
         let mut athanor = rows.athanor_of(person.id)?;
         if let Some(athanor) = &mut athanor {
@@ -163,7 +170,10 @@ pub(crate) fn allow(
         }
     }
     rule(&rows, &named, Door::Allow, by, now)?;
-    Ok((named, known.map(|row| row.id)))
+    Ok(DoorAllowAnswer::Allowed {
+        account: named,
+        person: known.map(|row| row.id),
+    })
 }
 
 /// Whether the home would be left with nobody to administer it once

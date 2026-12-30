@@ -42,6 +42,8 @@ export type ToHost =
   | { t: "draft"; draft: string }
   /** Which of its pages its person is on, for the host to hold. */
   | { t: "page"; page: Page }
+  /** Whether something is there that its person has not seen, and never what: the tab says so in its title. */
+  | { t: "unread"; unread: boolean }
   | { t: "host"; id: number; act: "secret_form"; arg?: string }
   | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   /** An address, or plain text. */
@@ -178,6 +180,7 @@ export function readToHost(data: unknown, epoch: number): ToHost | Fault {
 function isToHost(m: Held): boolean {
   if (m.t === "draft") return only(m, "t", "draft") && typeof m.draft === "string";
   if (m.t === "page") return only(m, "t", "page") && (PAGES as readonly unknown[]).includes(m.page);
+  if (m.t === "unread") return only(m, "t", "unread") && typeof m.unread === "boolean";
   if (!count(m.id)) return false;
   switch (m.t) {
     case "op":

@@ -15,17 +15,23 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
 // claimed is a home's claim as the fake one has it: of a log and a copy with
 // nothing in them.
 type claimed struct {
-	socket, version string
-	claim           replica.Claim
+	socket string
+
+	mu      sync.Mutex
+	version string
+	claim   replica.Claim
 }
 
 // relayed asks the relay one thing.
@@ -56,6 +62,8 @@ func (c *claimed) relayed(head map[string]any, body []byte) (is string, version 
 
 // writes has the claim be as change has it, in the place of what was read.
 func (c *claimed) writes(change func(*replica.Claim)) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	next := c.claim
 	change(&next)
 	next.Write = rand.Text()
@@ -115,16 +123,29 @@ func (h *home) claims() (*claimed, string, error) {
 				return nil, "unrestorable", errors.New("there is no whole copy of it")
 			}
 		}
-		if _, here := numberAt(filepath.Join(h.told.Folder, generationFile)); c.claim.Owner != own || !here {
+		_, undeclared := os.Stat(filepath.Join(h.told.Folder, declaredFile))
+		had, here := numberAt(filepath.Join(h.told.Folder, generationFile))
+		switch at := c.claim.At; {
+		case c.claim.Owner != own || !here:
 			has, err := c.fetches(authorityKey)
 			if err != nil {
 				return nil, "claim_unknown", err
 			}
 			fetched = &has
+		case undeclared != nil && at != nil && had < at.Generation && h.covers(had):
+			// Its own is not fetched where a file is here, whatever that has. What its witness knows is
+			// asked first, as cyfrd does (Arca's claims_once): of a file that has less than that it says so.
+			return nil, "behind", errors.New(h.contract.Says("behind") + ": it was put back without saying so")
 		}
 	}
 	if err := h.comes(fetched); err != nil {
 		return nil, "rolled_back", err
+	}
+	if fetched != nil && c.claim.At != nil {
+		// What was fetched is in its place before the claim is written.
+		if err := errors.Join(writesNumber(filepath.Join(h.told.Folder, generationFile), c.claim.At.Generation), writesNumber(filepath.Join(h.told.Folder, authorityFile), *fetched)); err != nil {
+			return nil, "corrupt", err
+		}
 	}
 	// One more than the file's last too, as cyfrd has it.
 	err = c.writes(func(claim *replica.Claim) {
@@ -135,6 +156,43 @@ func (h *home) claims() (*claimed, string, error) {
 		return nil, "claim_unknown", err
 	}
 	return c, "", nil
+}
+
+// renewsFile says how often a home writes its claim anew while it is open, where a test has less
+// time than renewsEach: it is in the hosting root, which has the home's folder three below it.
+const (
+	renewsFile = "renews"
+	renewsEach = 5 * time.Second
+)
+
+// Renews has the homes of the hosting root write their claims so often.
+func Renews(root string, each time.Duration) error {
+	return os.WriteFile(filepath.Join(root, renewsFile), []byte(each.String()), 0o644)
+}
+
+// renews writes the claim anew now and then for as long as the home is open, as cyfrd does: by
+// that whoever watches it knows that somebody is at work. It says so once the claim is another's.
+func (c *claimed) renews(folder string, stop <-chan struct{}) <-chan error {
+	each, lost := renewsEach, make(chan error, 1)
+	if text, err := os.ReadFile(filepath.Join(folder, "..", "..", "..", renewsFile)); err == nil {
+		each, _ = time.ParseDuration(string(text))
+	}
+	go func() {
+		ticks := time.NewTicker(each)
+		defer ticks.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticks.C:
+				if err := c.writes(func(*replica.Claim) {}); err != nil && strings.Contains(err.Error(), string(replica.Unmet)) {
+					lost <- err
+					return
+				}
+			}
+		}
+	}()
+	return lost
 }
 
 // copiedEach is how long after a copy the home is due for the next.
@@ -153,4 +211,10 @@ func (c *claimed) copies(authority int64) (due int64, err error) {
 		claim.At, claim.Fresh = &replica.Place{Chain: none, Generation: claim.Generation}, false
 		claim.Base = &replica.Base{Chain: none, Pieces: none, MadeAt: now.UnixMilli()}
 	})
+}
+
+// covers is whether the file here, which has come so far, has all that the witness knows of.
+func (h *home) covers(had int64) bool {
+	authority, _ := numberAt(filepath.Join(h.told.Folder, authorityFile))
+	return (store.Mark{Generation: had, AuthorityRev: authority}).Covers(h.known)
 }

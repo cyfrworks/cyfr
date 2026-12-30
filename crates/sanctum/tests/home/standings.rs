@@ -1189,7 +1189,7 @@ async fn whoever_leaves_is_told_of_with_every_standing_that_ends_with_them() {
     assert_eq!(home.records(STANDING_CHANGED, before), []);
 
     let account = || raw(json!({ "account": bob().identifier }));
-    use sanctum::ops::{DoorAllow, DoorDeny, DoorHandlers};
+    use sanctum::ops::{DoorDeny, DoorHandlers};
     answer(call!(home, &me, DoorDeny, DoorHandlers::deny, account()));
     let expected = vec![
         changed(None, 2, "suspended"),
@@ -1202,7 +1202,7 @@ async fn whoever_leaves_is_told_of_with_every_standing_that_ends_with_them() {
     answer(call!(home, &me, DoorDeny, DoorHandlers::deny, account()));
     assert_eq!(home.records(STANDING_CHANGED, before + 3), []);
     for _ in 0..2 {
-        answer(call!(home, &me, DoorAllow, DoorHandlers::allow, account()));
+        super::door::lets_back(&home, &me, &bob()).await;
         let owed = home.records(STANDING_CHANGED, before + 3);
         assert_eq!(owed, [changed(None, 3, "reenabled")]);
     }

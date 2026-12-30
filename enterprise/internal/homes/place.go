@@ -79,12 +79,15 @@ func (p place) folders(by owners) []folder {
 	return []folder{
 		// Its users pass through it, and do not list it.
 		{string(p), 0o711, by.machine, by.machineGroup},
-		{p.home(), 0o700, by.cyfrd, by.group},
+		p.own(by),
 		tellers(p.teller(), by),
 		// Each makes its own socket there, and takes nobody else's away.
 		{p.run(), fs.ModeSticky | 0o770, by.machine, by.group},
 	}
 }
+
+// own is the folder that the home's cyfrd alone enters.
+func (p place) own(by owners) folder { return folder{p.home(), 0o700, by.cyfrd, by.group} }
 
 // tellers is a folder at the path that the home's teller alone enters.
 func tellers(path string, by owners) folder { return folder{path, 0o700, by.teller, by.group} }

@@ -1361,6 +1361,51 @@ test("an application that takes the focus under a card and gives it back at once
   kernel.end();
 });
 
+test("an application that is given the focus as a card closes stays while the next one opens, and one that takes it just then is taken down", async () => {
+  /** A card is closed by Escape and, as the browser has given the focus back to the application, asked again in that same moment. */
+  const between = async () => {
+    const kernel = await document_();
+    kernel.home.greet("app1");
+    application(kernel);
+    const page = globalThis.document as unknown as FakeDocument;
+    kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+    const deny = () => kernel.system.querySelectorAll("button").find((made) => made.textContent === "Deny") as FakeElement;
+    kernel.system.close();
+    page.activeElement = kernel.stage.elements[0];
+    page.tell("blur");
+    await settle();
+    assert.deepEqual([kernel.system.open, kernel.system.shows, page.activeElement === deny()], [true, 2, true]);
+    kernel.system.dispatch("focusin", { target: deny() });
+    return { kernel, page, deny };
+  };
+  const notice = (kernel: { system: FakeElement }) => kernel.system.all.find((made) => made.getAttribute("class") === "notice")?.hidden;
+
+  const given = await between();
+  given.kernel.clock.advance(50);
+  assert.deepEqual([given.kernel.frames().length, notice(given.kernel), given.page.activeElement === given.deny()], [1, true, true]);
+  // It is watched as before: what it takes itself from here on is the end of it.
+  given.page.activeElement = given.page.body;
+  given.page.tell("blur");
+  assert.deepEqual([given.kernel.frames(), notice(given.kernel)], [[], false]);
+  given.kernel.end();
+
+  // A script of the application takes the focus in the moment the card is there again, before anything was looked at.
+  const taken = await between();
+  taken.page.activeElement = taken.page.body;
+  taken.page.tell("blur");
+  assert.deepEqual([taken.kernel.frames(), notice(taken.kernel)], [[], false], "it is down as the page hears of it");
+  taken.kernel.clock.advance(0);
+  assert.equal(taken.page.activeElement, taken.deny());
+  taken.kernel.end();
+
+  // One that had it before and never let go of it tells nothing, and is seen by looking.
+  const kept = await between();
+  kept.page.activeElement = kept.kernel.stage.elements[0];
+  kept.kernel.clock.advance(50);
+  assert.deepEqual([kept.kernel.frames(), notice(kept.kernel), kept.page.activeElement === kept.deny()], [[], false, true]);
+  kept.kernel.end();
+});
+
 test("a browser that says only a moment later that its window kept the focus is asked once more, and the application is down by then", async () => {
   const kernel = await document_();
   kernel.home.greet("app1");
@@ -1421,6 +1466,20 @@ test("a revoke while a signed card is being settled opens nothing over sign-in a
   // What the tab kept for its person is not kept for whoever signs in next.
   assert.deepEqual([...store.held], []);
   assert.equal(kernel.status.textContent, "Sign in to open your CYFR.");
+});
+
+test("the tab's title says that something is unread, and not what, for as long as the application that said so is there", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  const app = application(kernel);
+  app.send({ t: "unread", unread: true });
+  await until(() => document.title === "• CYFR");
+  app.send({ t: "unread", unread: false });
+  await until(() => document.title === "CYFR");
+  app.send({ t: "unread", unread: true });
+  await until(() => document.title === "• CYFR");
+  kernel.home.say({ t: "revoke", reason: "session" });
+  assert.deepEqual([kernel.frames(), document.title], [[], "CYFR"]);
 });
 
 test("the application is taken down before the form for a secret is drawn, and is loaded anew afterwards on the page its person was on", async () => {

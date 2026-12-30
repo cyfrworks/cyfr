@@ -1,0 +1,433 @@
+// SPDX-License-Identifier: FSL-1.1-Apache-2.0
+// Copyright 2026 CYFR Works Inc.
+
+package standby
+
+import (
+	"context"
+	"errors"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
+)
+
+// These are of a node all of which is put back from a backup, its files and hostd.db, by the
+// steps that README has. Each names the line of the table in enterprise.md §4.7 that it is of.
+
+// backup is all of the node as it is at this moment. What it gives has the node be so again, its
+// operator declare what is held, and it start again.
+func (s *side) backup() (back func()) {
+	s.Helper()
+	s.stops()
+	kept := s.TempDir()
+	as := func(from, to string) {
+		s.Helper()
+		each := func(folder string, does func(path string) error) {
+			s.Helper()
+			all, err := os.ReadDir(folder)
+			if err != nil {
+				s.Fatal(err)
+			}
+			for _, one := range all {
+				if one.Name() == "hostd.run" || one.Name() == "node.key" || one.Name() == "fakehome" {
+					continue // No backup has the first two, and the last is the test's.
+				}
+				if err := does(filepath.Join(folder, one.Name())); err != nil {
+					s.Fatal(err)
+				}
+			}
+		}
+		each(to, os.RemoveAll)
+		each(from, func(path string) error { return exec.Command("cp", "-a", path, to).Run() })
+	}
+	as(s.root, kept)
+	s.starts()
+	return func() {
+		s.Helper()
+		s.stops()
+		as(kept, s.root)
+		s.rests = true
+		s.starts()
+		if _, err := s.Unbar(s.Context()); err != nil && !errors.Is(err, homes.ErrNoneHeld) {
+			s.Error(err)
+		}
+		if _, err := s.rows.Trusts(); err != nil {
+			s.Error(err)
+		}
+		s.again()
+	}
+}
+
+// claims has something be done before a home is claimed.
+type claims struct {
+	Homes
+	before func()
+}
+
+func (c claims) Claim(ctx context.Context, id, version string) error {
+	c.before()
+	return c.Homes.Claim(ctx, id, version)
+}
+
+// over waits until the standby of the home is over on the node, and so.
+func (s *side) over(home string, state store.StandbyState, says string) {
+	s.Helper()
+	eventually(s.T, "it is "+string(state), func() bool { return s.stand(home).State == state }, s)
+	if why := s.listed(home).Why; !strings.Contains(why, says) {
+		s.Errorf("it is over since %q", why)
+	}
+}
+
+// says waits until the node says why it does not go on.
+func (s *side) says(home string, these ...string) {
+	s.Helper()
+	eventually(s.T, "it says why", func() bool {
+		why := s.listed(home).Why
+		for _, one := range these {
+			if !strings.Contains(why, one) {
+				return false
+			}
+		}
+		return true
+	}, s)
+}
+
+// Nobody has the home but this node. The other one stands by for it still, by the claim, and has
+// all that it needs for that.
+func TestLine1AStandbyGoesOn(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	keeps(t, a, b, home)
+	back := a.backup()
+	a.is()
+	keeps(t, a, b, home)
+	back()
+	is := a.is()
+	hearsOf(t, a, b, home, is.Generation)
+	keeps(t, a, b, home)
+	if row := a.stand(home); row.State != store.StandbyNamed || row.Restored != 0 {
+		t.Errorf("it is %+v", row)
+	}
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Errorf("it is not taken over: %v", err)
+	}
+}
+
+// Its operator had no node stand by any more. It is not named again by what is from before.
+func TestLine1AStandbyThatWasClearedIsOver(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	keeps(t, a, b, home)
+	back := a.backup()
+	if err := a.Standbys.Clear(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it is gone there", func() bool { return b.state(home) == "" }, b)
+	back()
+	a.over(home, store.StandbyCleared, "does not name the node any more")
+	if claim := claimOf(t, bucket, home); claim.Standby != "" {
+		t.Errorf("its claim is %+v", claim)
+	}
+	a.is()
+	eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+	b.gone(home)
+	if err := a.Appoint(t.Context(), home, b.key.ID()); err != nil {
+		t.Error(err)
+	}
+	keeps(t, a, b, home)
+}
+
+// The home was handed to a third node since, which no node stood by for any more. It is that
+// one's by what this node signed, and nothing is signed for the one that stood by.
+func TestLine2AHomeThatWasStoodByForWentToAnother(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	c := at(t, bucket)
+	trusts(t, a, c)
+	keeps(t, a, b, home)
+	back := a.backup()
+	if err := a.Standbys.Clear(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it is gone there", func() bool { return b.state(home) == "" }, b)
+	group, last := a.host.Group.(*replica.Group), claimOf(t, bucket, home).Generation
+	if err := errors.Join(group.Offer(t.Context(), home, c.key.ID(), last, nil), a.book.Passes(t.Context(), home, c.key.ID(), last)); err != nil {
+		t.Fatal(err)
+	}
+	changes(t, bucket, home, func(claim *replica.Claim) {
+		claim.Owner, claim.OfferedTo, claim.Generation = c.key.ID(), "", last+4
+	})
+	signed, err := a.book.Signed(t.Context(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	back()
+	a.over(home, store.StandbyTaken, "handed the home over to the node "+c.key.ID())
+	if is, err := a.book.Signed(t.Context(), home); err != nil || is != signed || is.To != c.key.ID() {
+		t.Errorf("it is signed over as %+v, and was as %+v, %v", is, signed, err)
+	}
+	if known, is, err := a.rows.Known(home, a.key.ID()); err != nil || !is || known.By != c.key.ID() {
+		t.Errorf("what is kept here is by %+v, %v", known, err)
+	}
+	if err := a.Node.Remove(t.Context(), home); err != nil {
+		t.Error(err)
+	}
+	a.gone(home)
+}
+
+// The other node took the home over since. It is over by the claim, and nothing opens here,
+// but nothing is signed by the claim alone, or deleted.
+func TestLine4AHomeThatWasTakenOverSinceIsNotSignedOver(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	keeps(t, a, b, home)
+	back := a.backup()
+	keeps(t, a, b, home)
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	was := b.is()
+	back()
+	a.over(home, store.StandbyTaken, "names the node "+b.key.ID())
+	if is, err := a.book.Signed(t.Context(), home); err != nil || is.To != "" {
+		t.Errorf("it is signed over as %+v, %v", is, err)
+	}
+	if err := a.Node.Open(t.Context(), home); err == nil {
+		t.Error("it opens where it was")
+	}
+	if err := a.Node.Remove(t.Context(), home); err != nil {
+		t.Error(err)
+	}
+	a.gone(home)
+	if is := b.is(); is.Activation != was.Activation {
+		t.Errorf("it is %+v, and was %+v", is, was)
+	}
+}
+
+// What the claim says is matched by nothing that this node signed: it says so, and its operator
+// ends the standby.
+func TestLines5To7AStandbyOfAHomeThatNothingSaysWhoseItIs(t *testing.T) {
+	t.Parallel()
+	for name, change := range map[string]func(c *replica.Claim, a, b *side){
+		"5, offered, and not signed": func(c *replica.Claim, _, b *side) { c.OfferedTo = b.key.ID() },
+		"6, removed":                 func(c *replica.Claim, _, _ *side) { c.Retired = true },
+		"7, by an opening from before": func(c *replica.Claim, a, _ *side) {
+			if _, err := a.witness.Keep(c.Home, store.Mark{Generation: c.Generation + 5}); err != nil {
+				a.Fatal(err)
+			}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := pair(t)
+			keeps(t, a, b, home)
+			claim := claimOf(t, bucket, home)
+			if strings.HasPrefix(name, "7") {
+				change(&claim, a, b)
+			}
+			back := a.backup()
+			if !strings.HasPrefix(name, "7") {
+				changes(t, bucket, home, func(c *replica.Claim) { change(c, a, b) })
+			}
+			back()
+			a.says(home, "not to be told", "standby clear "+home)
+			a.again()
+			a.says(home, "not to be told", "standby clear "+home)
+			if err := a.Standbys.Clear(t.Context(), home); err != nil {
+				t.Error(err)
+			}
+			a.over(home, store.StandbyCleared, "operator's word")
+			eventually(t, "the other hears of it", func() bool { return b.state(home) == "" }, a, b)
+		})
+	}
+}
+
+// The node that stands by is put back, and goes on with that by the claim: what it has of the
+// home is what there is now, before it takes the home over.
+func TestLine10TheNodeThatStandsByGoesOn(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	keeps(t, a, b, home)
+	back := b.backup()
+	is := a.is()
+	hearsOf(t, a, b, home, is.Generation)
+	keeps(t, a, b, home)
+	back()
+	hearsOf(t, a, b, home, is.Generation)
+	keeps(t, a, b, home)
+	if row := b.stand(home); row.State != store.StandbyStanding || row.Restored != 0 {
+		t.Errorf("it is %+v", row)
+	}
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Errorf("it is not taken over: %v", err)
+	}
+}
+
+// This node had taken the home over since. Its claim says so, and nothing that is here: its
+// operator does. The home opens here again by that, or is not stood by for any more.
+func TestLine11AHomeThatThisNodeTookOverSince(t *testing.T) {
+	// It is this node's on the disk before it opens, as any that is taken over: nobody else's word
+	// of it counts here from then on.
+	t.Parallel()
+	for name, opens := range map[string]bool{"it is taken over again": true, "it is cleared": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := pair(t)
+			keeps(t, a, b, home)
+			back := b.backup()
+			a.stops()
+			b.stands(bucket, home, replica.SilentFor)
+			if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+				t.Fatal(err)
+			}
+			was := b.is()
+			back()
+			b.says(home, "names this node", "standby takeover "+home, "standby clear "+home)
+			if _, err := b.asks(); err == nil || b.state(home) != store.Standby {
+				t.Errorf("it opens by the claim alone: %v", err)
+			}
+			if opens {
+				var as store.StandbyState
+				b.wraps = func(is Homes) Homes { return claims{is, func() { as = b.stand(home).State }} }
+				b.again()
+				b.says(home, "standby takeover "+home)
+				if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+					t.Fatal(err)
+				}
+				if as != store.StandbyTaking {
+					t.Errorf("it is claimed while it is %s", as)
+				}
+				b.over(home, store.StandbyTaken, "took the home over")
+				if is := b.is(); is.Home != home || is.Generation <= was.Generation || is.Teller.Keyring != was.Teller.Keyring {
+					t.Errorf("it answers %+v, and was %+v", is, was)
+				}
+				b.again()
+				b.is()
+				return
+			}
+			if err := b.Standbys.Clear(t.Context(), home); err != nil {
+				t.Fatal(err)
+			}
+			b.over(home, store.StandbyTaken, "operator's word")
+			if is := b.state(home); is != store.Barred {
+				t.Errorf("it is %s", is)
+			}
+			if err := b.Node.Remove(t.Context(), home); err != nil {
+				t.Error(err)
+			}
+			b.gone(home)
+		})
+	}
+}
+
+// The same of a backup from when this node had claimed the home, and it had not answered here yet:
+// the file of its own that it had by then is behind, and is not what it opens with.
+func TestLine11AHomeThatWasCutOffAsItWasTakenOver(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	keeps(t, a, b, home)
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	own := filepath.Join(b.root, "homes", home, "home")
+	plants(t, filepath.Join(own, "fault"), "end-opened")
+	if err := b.Standbys.TakeOver(t.Context(), home); err == nil {
+		t.Fatal("it says that it is open")
+	}
+	if _, err := os.Stat(filepath.Join(own, "home.db")); err != nil || b.state(home) != store.Standby {
+		t.Fatalf("it is %s, with a file of its own: %v", b.state(home), err)
+	}
+	b.stops()
+	if err := os.Remove(filepath.Join(own, "fault")); err != nil {
+		t.Fatal(err)
+	}
+	back := b.backup()
+	b.over(home, store.StandbyTaken, "took the home over")
+	b.is()
+	b.again()
+	is := b.is()
+	back()
+	b.says(home, "names this node", "standby takeover "+home)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if now := b.is(); now.Teller.Keyring != is.Teller.Keyring || now.Generation <= is.Generation {
+		t.Errorf("it answers %+v, and did %+v", now, is)
+	}
+}
+
+// This node stands by for the home no more, by its claim. What it has of it may be the last that
+// opens the home all the same, so it stays until this node's operator takes it away.
+func TestLine12ANodeThatStandsByNoMoreKeepsWhatItHas(t *testing.T) {
+	t.Parallel()
+	for _, what := range []string{"cleared", "gone elsewhere"} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := pair(t)
+			keeps(t, a, b, home)
+			back, had := b.backup(), b.keyring(home)
+			if err := a.Standbys.Clear(t.Context(), home); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "it is gone there", func() bool { return b.state(home) == "" && len(lettersIn(bucket)) == 0 }, a, b)
+			if what != "cleared" {
+				changes(t, bucket, home, func(c *replica.Claim) { c.Owner, c.Generation = strings.Repeat("0", 32), c.Generation+3 })
+			}
+			back()
+			b.says(home, "stands by for the home no more", "standby clear "+home)
+			b.again()
+			b.says(home, "standby clear "+home)
+			if is := b.keyring(home); is == "" || is != had || b.state(home) != store.Standby {
+				t.Errorf("it is %s, and what opens it is %q, and was %q", b.state(home), is, had)
+			}
+			if err := b.Standbys.Clear(t.Context(), home); err != nil {
+				t.Fatal(err)
+			}
+			b.gone(home)
+			if what == "cleared" {
+				a.is()
+			}
+			eventually(t, "nothing that they said is left", func() bool { return len(lettersIn(bucket)) == 0 }, a, b)
+		})
+	}
+}
+
+// The node that has the home is lost, and the one that stands by for it was put back, or was not.
+// Somebody who has the bucket's key alone writes a claim that names a node nobody knows: what the
+// one that stands by has of the home is the last there is, and stays.
+func TestAClaimAloneDeletesNoStandbysCopy(t *testing.T) {
+	t.Parallel()
+	for name, restored := range map[string]bool{"it was not put back": false, "it was put back": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := pair(t)
+			keeps(t, a, b, home)
+			back, had := b.backup(), b.keyring(home)
+			a.stops()
+			changes(t, bucket, home, func(c *replica.Claim) {
+				c.Owner, c.Standby = strings.Repeat("0c", 16), ""
+				c.Generation++
+			})
+			if restored {
+				back()
+				b.says(home, "standby clear "+home)
+			}
+			time.Sleep(20 * b.Looks)
+			if is := b.keyring(home); had == "" || is != had || b.state(home) != store.Standby {
+				t.Errorf("it is %s, and what opens it is %q, and was %q", b.state(home), is, had)
+			}
+		})
+	}
+}

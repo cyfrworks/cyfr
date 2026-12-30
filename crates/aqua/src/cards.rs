@@ -24,7 +24,7 @@ use prima::{
 use crate::ops::card::{Act, Answer, Change};
 use crate::tables::{
     ADD_CARD, Answered, CARD, CARD_CHANGED, CARDS_AFTER, CARDS_OF, CardRow, DAILY_CARDS, EVENTS,
-    LAST_CARD, SAVE_CARD, StandsRow, integer, json as written, maybe,
+    LAST_CARD, LISTED, SAVE_CARD, StandsRow, integer, json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -460,6 +460,7 @@ impl Cards {
             if *is_new {
                 card.write(rows, true)?;
                 rows.signal(EVENTS);
+                rows.signal(LISTED.within(rows.scope()));
             } else {
                 card.save(rows)?;
             }

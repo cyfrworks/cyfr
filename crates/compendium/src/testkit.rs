@@ -410,13 +410,16 @@ impl BuildRunner for FakeBuilds {
         Box::pin(async { output })
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+    fn toolchains(
+        &self,
+        _athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
         let toolchain = |name: &str| Toolchain {
             name: name.to_owned(),
             digest: Digest::of(name.as_bytes()),
         };
         let both = ["javascript", "rust"].map(toolchain).to_vec();
-        Box::pin(async { Ok(both) })
+        Box::pin(async { Ok(Some(both)) })
     }
 }
 

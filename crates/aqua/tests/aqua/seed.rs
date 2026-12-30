@@ -612,6 +612,12 @@ async fn sessions_from_before_are_told_apart_by_their_thread_and_their_program()
             "|thr_1//session-1",
         ]
     );
+    // Nothing that stood in a person's own threads by then is news to them.
+    let seen = "SELECT thread_id, seq FROM aqua_seen ORDER BY thread_id";
+    assert_eq!(
+        place.says(seen),
+        ["thr_1|12", "thr_2|4", "thr_3|6", "thr_4|8"]
+    );
 }
 
 /// A home whose crew had files opens with none of them, and with every word

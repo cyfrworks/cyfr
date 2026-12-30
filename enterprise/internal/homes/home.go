@@ -83,6 +83,8 @@ type Home struct {
 	// declared is a home whose restore is declared, and that has not opened
 	// since: what is made in it before that, the restore takes away.
 	declared bool
+	// held is a home whose files were put back, and whose restore is not declared.
+	held bool
 	// replicated is a home that is kept in object storage as well.
 	replicated bool
 	// why is how it ended last, where that was not well, and leased how long
@@ -819,6 +821,8 @@ type ending struct {
 	said store.Said
 	// stood is how long it was open.
 	stood time.Duration
+	// behind is whether it refused its own file, since object storage was told of more than that has.
+	behind bool
 	// leased is whether it may have left its lease, or found another's, and
 	// returned whether it had one and gave it back.
 	leased, returned bool
@@ -955,6 +959,10 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 				opened = time.Now()
 				awake.Stop()
 				node.Log.Info("opened", "home", id, "after_ms", opened.Sub(began).Milliseconds())
+				// It has all that it is to have by now.
+				if err := node.Machine.Drops(h.told()); err != nil {
+					node.Log.Warn("a file of a home's that was set aside is there still, and goes as the home opens next", "home", id, "why", err)
+				}
 			}
 		case <-awake.C:
 			broken = errors.Join(broken, fmt.Errorf("it was not open within %s", now.deadline.Sub(began)))
@@ -1022,7 +1030,8 @@ func (h *Home) serves(now *life, began time.Time, lost <-chan loss) (end ending)
 	}
 	if end.why != nil && opened.IsZero() {
 		// One that was open may say something of who was in it.
-		end.why = fmt.Errorf("%w%s", end.why, quoted(process.Said()))
+		said := process.Said()
+		end.why, end.behind = fmt.Errorf("%w%s", end.why, quoted(said)), exit.Behind(said)
 		if failed != nil {
 			end.why = fmt.Errorf("%w; %w", end.why, failed)
 		}

@@ -6,6 +6,7 @@ package transfer
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -27,6 +28,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
@@ -67,6 +69,12 @@ type side struct {
 	// forgets has nothing be known of how far a home was.
 	forgets bool
 	runs    bool
+	// answers is how long it waits for another node's word that it has a home, or as briefly as a test
+	// can that has none come.
+	answers time.Duration
+	// waits has no transfer go on while hostd.db holds something for a restore, as is so of
+	// cyfr-hostd.
+	waits bool
 }
 
 // group is the storage as a node has it.
@@ -98,6 +106,9 @@ func at(t *testing.T, bucket *replicatest.Bucket, root string, change func(*home
 	if _, err := os.Stat(program); err != nil {
 		program = hosttest.Program(t, root)
 	}
+	if err := fakehome.Renews(root, renewsEach); err != nil {
+		t.Fatal(err)
+	}
 	log := slog.New(slog.NewJSONHandler(s.log, nil))
 	s.host = homes.Host{
 		Cyfrd: program, CyfrTeller: program, Directory: "https://accounts.example", OneUser: os.Geteuid() != 0,
@@ -109,6 +120,14 @@ func at(t *testing.T, bucket *replicatest.Bucket, root string, change func(*home
 	return s
 }
 
+// standsFor is how long a claim has to stand here before a home is taken by it, and renewsEach how often a
+// home that is open writes its own: six times as often, where it is four times in cyfrd. Each of those is
+// work for the machine, of which hundreds of cases have some home open.
+const (
+	standsFor  = 600 * time.Millisecond
+	renewsEach = 100 * time.Millisecond
+)
+
 func (s *side) starts() {
 	s.Helper()
 	log := slog.New(slog.NewJSONHandler(s.log, nil))
@@ -118,12 +137,16 @@ func (s *side) starts() {
 	}
 	s.witness = &witness.Witness{Rows: rows, Log: log}
 	s.host.Witness = s.witness
+	s.host.Unplaced = func(home string, do func()) error { return rows.Unplaced(home, s.key.ID(), do) }
 	config := homes.Config{
 		Root: s.root, Rows: rows, Machine: &s.host, Users: homes.DefaultUsers, Known: homes.Known, MostOpen: 8,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
 	}
 	if s.change != nil {
 		s.change(&config, &s.host)
+	}
+	if locus, is := s.host.Locus.(*locusdir.Locus); is {
+		rows.Unknown = locus.Take
 	}
 	if s.Node, err = homes.New(s.Context(), config); err != nil {
 		s.Fatal(err)
@@ -141,7 +164,12 @@ func (s *side) starts() {
 	if s.knows != nil {
 		s.book.Rows = s.knows(rows)
 	}
-	s.Transfers, err = Start(Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond})
+	moves := Config{Key: s.key, Homes: s.Node, Rows: written, Book: s.book, Witness: kept, Group: s.host.Group.(*replica.Group), Log: log, Listens: 20 * time.Millisecond, Looks: 10 * time.Millisecond, Silent: standsFor, Answers: cmp.Or(s.answers, standsFor)}
+	if held, _ := rows.Restoring(); held && s.waits {
+		s.Transfers = still(moves)
+	} else {
+		s.Transfers, err = Start(moves)
+	}
 	if err != nil {
 		s.Fatal(err)
 	}
@@ -162,6 +190,12 @@ func (s *side) stops() {
 	}
 }
 
+// givesUp has the operator of the node abandon a transfer.
+func (s *side) givesUp(ctx context.Context, id string) error {
+	_, err := s.Abandon(ctx, id, true)
+	return err
+}
+
 func (s *side) again() {
 	s.Helper()
 	s.stops()
@@ -180,10 +214,17 @@ func trusts(t *testing.T, a, b *side) {
 // which trusts the other.
 func two(t *testing.T) (bucket *replicatest.Bucket, a, b *side, home string) {
 	t.Helper()
+	bucket, a, b = none(t)
+	return bucket, a, b, a.makes(host)
+}
+
+// none are the two before there is any home.
+func none(t *testing.T) (bucket *replicatest.Bucket, a, b *side) {
+	t.Helper()
 	bucket = replicatest.New(t)
 	a, b = at(t, bucket, hosttest.Root(t, ""), nil), at(t, bucket, hosttest.Root(t, ""), nil)
 	trusts(t, a, b)
-	return bucket, a, b, a.makes(host)
+	return bucket, a, b
 }
 
 // makes a home that is kept in the bucket.
@@ -281,7 +322,7 @@ func (s *side) why(id string) string {
 // eventually waits for what is to be so, and fails the test where it never is.
 func eventually(t *testing.T, what string, is func() bool, sides ...*side) {
 	t.Helper()
-	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(2 * time.Millisecond) {
+	for until := time.Now().Add(15 * time.Second); !is(); time.Sleep(5 * time.Millisecond) {
 		if time.Now().After(until) {
 			for _, one := range sides {
 				t.Logf("%s wrote down\n%s", one.root, one.log)

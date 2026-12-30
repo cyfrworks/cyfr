@@ -637,7 +637,7 @@ def volume_image_stat(stack, image, owner):
 
 def vmm_group(uid):
     """The group a person's VM's VMM runs in: under the backends role's group in work, named by its disk's uid."""
-    return f"{imagesuite.work_group(ROLE)}/keeper-{uid}/bound"
+    return f"{imagesuite.work_group(ROLE)}/machines/keeper-{uid}/bound"
 
 
 def vmm_memory(stack, uid):

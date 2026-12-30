@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:51e03e8912a07a679bd019139d005aff0aae1d12d7b63dba00093f2bfc8bd692";
+    "sha256:e350565de11dc470c09f5589d458386a5aa686026bf28e3ca201e12f9146d026";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -231,7 +231,25 @@ pub const OPERATIONS: &[Operation] = &[
         replay: Replay::Safe,
     },
     Operation {
+        name: "feed.inspect",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
         name: "feed.list",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "feed.pause",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "feed.resume",
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
@@ -519,7 +537,25 @@ pub const OPERATIONS: &[Operation] = &[
         replay: Replay::Safe,
     },
     Operation {
+        name: "schedule.inspect",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
         name: "schedule.list",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "schedule.pause",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "schedule.resume",
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
@@ -693,7 +729,19 @@ pub const OPERATIONS: &[Operation] = &[
         replay: Replay::Safe,
     },
     Operation {
+        name: "thread.seen",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
         name: "thread.stop",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "thread.unread",
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
@@ -864,6 +912,11 @@ pub const STREAMS: &[Stream] = &[
         name: "system.cards",
         kernel_only: true,
         lane: Lane::System,
+    },
+    Stream {
+        name: "thread.changes",
+        kernel_only: false,
+        lane: Lane::Interactive,
     },
     Stream {
         name: "thread.events",

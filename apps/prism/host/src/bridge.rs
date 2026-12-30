@@ -164,6 +164,8 @@ pub enum FromApp {
     Draft(Text),
     /// Which of its pages its person is on.
     Page(PageName),
+    /// Whether something is there that its person has not seen.
+    Unread(bool),
     Host {
         id: u64,
         act: HostAct,
@@ -489,6 +491,7 @@ impl Bridge {
             }
             Message::Draft { draft } => return Ok(Some(FromApp::Draft(Text(draft.clone())))),
             Message::Page { page } => return Ok(Some(FromApp::Page(*page))),
+            Message::Unread { unread } => return Ok(Some(FromApp::Unread(*unread))),
             Message::Op { id, call } => (*id, Request::Call, call.args.as_str().len()),
             Message::Sub { id, reading } => (*id, Request::Stream, reading.args.as_str().len()),
             Message::Asset { id, .. } | Message::Host { id, .. } => (*id, Request::Waits, 0),
@@ -554,7 +557,8 @@ impl Bridge {
             | Message::Credit { .. }
             | Message::Cancel { .. }
             | Message::Draft { .. }
-            | Message::Page { .. } => Err(Refused::Message(Fault::Malformed)),
+            | Message::Page { .. }
+            | Message::Unread { .. } => Err(Refused::Message(Fault::Malformed)),
         }
     }
 }
@@ -617,6 +621,9 @@ enum Message {
     },
     Page {
         page: PageName,
+    },
+    Unread {
+        unread: bool,
     },
     Host {
         id: u64,
@@ -713,6 +720,12 @@ impl Message {
                 only(&["t", "page"], &[])?;
                 Self::Page {
                     page: fields.need("page", |it| PageName::parse(it.as_text()?))?,
+                }
+            }
+            "unread" => {
+                only(&["t", "unread"], &[])?;
+                Self::Unread {
+                    unread: fields.need("unread", Value::as_bool)?,
                 }
             }
             "host" => {

@@ -186,8 +186,8 @@ export class Stored {
   }
 }
 
-/** The credentials of `kind` to choose among. */
-export const credentialChoices = async (ground: Ground, kind: EntryKind): Promise<Choice[]> => fitting(await listed(ground), (one) => one.kind === kind);
+/** The credentials of any of `kinds` to choose among. */
+export const credentialChoices = async (ground: Ground, ...kinds: EntryKind[]): Promise<Choice[]> => fitting(await listed(ground), (one) => kinds.includes(one.kind));
 
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;

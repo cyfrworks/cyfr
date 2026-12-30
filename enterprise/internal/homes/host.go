@@ -30,7 +30,9 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -146,6 +148,10 @@ type Host struct {
 	// own (LociFile), which names those of other nodes too.
 	Locus      Locus
 	Identities string
+	// Unplaced has do done unless the Locus knows the home of that id by the word of another
+	// node, which has it: that is not this one's to end. It is nil where no other node places
+	// any.
+	Unplaced func(id string, do func()) error
 	// Witness is this node's, which no home opens without.
 	Witness Witness
 	// Pool is where homes may be placed, or nil where they have the node's Locus alone,
@@ -205,28 +211,30 @@ func (h *Host) Make(_ context.Context, row store.Home) error {
 }
 
 // Recall has what the home's programs keep on other nodes be deleted there. A home that
-// is another node's by its claim has nothing there that is this one's to delete.
-func (h *Host) Recall(ctx context.Context, row store.Home) error {
-	if h.Elsewhere == nil {
-		return nil
-	}
+// is another node's by its claim has nothing there that is this one's to delete, and is not
+// this one's.
+func (h *Host) Recall(ctx context.Context, row store.Home) (own bool, err error) {
 	if row.Replicated {
 		if h.Group == nil {
-			return errNoGroup
+			return false, errNoGroup
 		}
 		claim, _, err := h.Group.Claim(ctx, row.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if claim != nil && (claim.Owner != h.Node || claim.OfferedTo != "") {
-			return nil
+			return false, nil
 		}
 	}
-	return h.Elsewhere.Forget(ctx, row.ID)
+	if h.Elsewhere == nil {
+		return true, nil
+	}
+	return true, h.Elsewhere.Forget(ctx, row.ID)
 }
 
 // Unmake takes the home's groups and folders away with what is in them, what object
-// storage has of it, and where disks says so what its programs keep in the node's Locus.
+// storage has of it, and where disks says so what its programs keep in the node's Locus. Else
+// that stays, and what the Locus has of the home unless it is Unplaced.
 // Object storage is first: what is left of a home is found by its row, nobody opens one of
 // which something is gone, and one that is not known to be removed there keeps its disks.
 func (h *Host) Unmake(ctx context.Context, row store.Home, disks bool) error {
@@ -241,29 +249,40 @@ func (h *Host) Unmake(ctx context.Context, row store.Home, disks bool) error {
 			return err
 		}
 	}
-	switch {
-	case h.Locus == nil:
-	case !disks:
-		h.Locus.Dismiss(row)
-	default:
+	if disks && h.Locus != nil {
 		if err := h.Locus.Forget(ctx, row); err != nil {
 			return err
 		}
+	} else if err := h.dismisses(row); err != nil {
+		return err
 	}
 	return os.RemoveAll(row.Folder)
 }
 
 // Clear ends what an earlier node left of the home. Its cyfrd has nobody to
 // hear it any more, and ends by itself within the time any home has to drain;
-// its teller would once it is idle, and has nobody to serve by then.
+// its teller would once it is idle, and has nobody to serve by then. What the node's
+// Locus has of a home that is another node's was not left by this one.
 func (h *Host) Clear(ctx context.Context, row store.Home) error {
 	if err := h.clearGroups(ctx, row.ID, false); err != nil {
 		return err
 	}
-	if h.Locus != nil {
-		h.Locus.Dismiss(row)
+	if err := h.dismisses(row); err != nil {
+		return err
 	}
 	return place(row.Folder).forgets()
+}
+
+// dismisses has the Locus know the home no more, where it is Unplaced.
+func (h *Host) dismisses(row store.Home) error {
+	switch {
+	case h.Locus == nil:
+	case h.Unplaced == nil:
+		h.Locus.Dismiss(row)
+	default:
+		return h.Unplaced(row.ID, func() { h.Locus.Dismiss(row) })
+	}
+	return nil
 }
 
 func (h *Host) clearGroups(ctx context.Context, id string, removing bool) error {
@@ -345,11 +364,68 @@ func (h *Host) Usage(row store.Home) (bytes int64, err error) {
 	return bytes, nil
 }
 
-// Part is where what is the home's is.
+// onDisk are the homes that have a folder under the hosting root, by what is on the disk alone:
+// hostd.db may not read, or be gone.
+func onDisk(root string) (rows []store.Home, err error) {
+	all, err := os.ReadDir(filepath.Join(root, "homes"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	for _, one := range all {
+		if one.IsDir() && IsID(one.Name()) {
+			rows = append(rows, store.Home{ID: one.Name(), Folder: filepath.Join(root, "homes", one.Name())})
+		}
+	}
+	return rows, err
+}
+
+// Quiets ends what an earlier node left running of each home that has a folder under the
+// hosting root, as Clear does, with nothing of hostd.db. The caller knows that no node serves
+// them, nor comes to.
+func (h *Host) Quiets(ctx context.Context, root string) error {
+	all, err := onDisk(root)
+	for _, row := range all {
+		err = errors.Join(err, h.clearGroups(ctx, row.ID, false))
+	}
+	return err
+}
+
+// OnDisk is where there is something of homes under the hosting root, by what is on the disk
+// alone. kept is where a home keeps something in the node's Locus, or empty where it does
+// not. That is the home's own where the home was ever open here. Of one that this node only
+// stands by for it is for the other node to say.
+func OnDisk(root string, kept func(store.Home) (string, error)) (parts []Part, err error) {
+	all, err := onDisk(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range all {
+		part := Part{ID: row.ID, Host: "-"}
+		for path, is := range map[string]*string{place(row.Folder).home(): &part.Home, place(row.Folder).teller(): &part.Teller} {
+			if _, err := os.Lstat(path); err == nil {
+				*is = path
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		}
+		if !(*Host)(nil).Lacks(row) {
+			if part.Kept, err = kept(row); err != nil {
+				return nil, err
+			}
+		}
+		if part.Home != "" || part.Teller != "" || part.Kept != "" {
+			parts = append(parts, part)
+		}
+	}
+	return parts, nil
+}
+
+// Part is where what is the home's is. What one that is another node's yet keeps in the
+// node's Locus is no part of it: it was placed here, and is for the other node to say.
 func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 	at := place(row.Folder)
 	part := Part{ID: row.ID, Host: row.Host, Home: at.home(), Teller: at.teller()}
-	if h.Locus != nil {
+	if h.Locus != nil && !row.Theirs {
 		kept, err := h.Locus.Kept(ctx, row)
 		if err != nil {
 			return Part{}, err
@@ -434,6 +510,86 @@ func (h *Host) Stored(ctx context.Context, row store.Home) (is Stored, err error
 		return is, err
 	}
 	return Stored{Claimed: true, Copied: claim.Base != nil, Settled: h.Group.Settled(claim)}, nil
+}
+
+// Whose asks the object storage for the home's claim: hostd.db may be from before the home was
+// kept there, or went to another node, and says neither then.
+func (h *Host) Whose(ctx context.Context, row store.Home) (is restored.Is, unasked bool, err error) {
+	if h.Group == nil {
+		if row.Replicated {
+			return is, false, errNoGroup
+		}
+		return restored.Of(h.Node, restored.Alone, "", 0, nil, identity.Handover{}), true, nil
+	}
+	claim, _, err := h.Group.Claim(ctx, row.ID)
+	if err != nil {
+		return is, false, err
+	}
+	return restored.Of(h.Node, restored.Alone, "", 0, claim, identity.Handover{}), false, nil
+}
+
+// Empties has the folder of the home's own files be as it was made.
+func (h *Host) Empties(row store.Home) error {
+	at, by := place(row.Folder), h.owners(row)
+	if err := os.RemoveAll(at.home()); err != nil {
+		return err
+	}
+	if err := os.Mkdir(at.home(), 0o700); err != nil {
+		return err
+	}
+	return errors.Join(at.own(by).give(by.machine), syncFolder(string(at)))
+}
+
+// ownFiles are the home's file and what SQLite has beside it, the file itself last, and asideAs is
+// what each is called while it is set aside.
+var ownFiles = []string{"home.db-wal", "home.db-shm", "home.db"}
+
+const asideAs = ".aside"
+
+// SetsAside has the home's file be out of the way, if one is here, and is whether one was. As long as
+// that is in its place the rest is asked again.
+func (h *Host) SetsAside(row store.Home) (bool, error) {
+	at := place(row.Folder).home()
+	if h.Lacks(row) {
+		return false, nil
+	}
+	if _, err := os.Lstat(filepath.Join(at, "home.db"+asideAs)); err == nil {
+		if err := h.Drops(row); err != nil { // It was set aside before this one came.
+			return false, err
+		}
+	}
+	return true, renames(at, "", asideAs)
+}
+
+// Returns has the file be in its place again that was set aside, unless one is there.
+func (h *Host) Returns(row store.Home) error {
+	at := place(row.Folder).home()
+	if _, err := os.Lstat(filepath.Join(at, "home.db"+asideAs)); !h.Lacks(row) || errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	return renames(at, asideAs, "")
+}
+
+// Drops deletes the file that was set aside.
+func (h *Host) Drops(row store.Home) error {
+	var failed error
+	for _, name := range ownFiles {
+		if err := os.Remove(filepath.Join(place(row.Folder).home(), name+asideAs)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			failed = errors.Join(failed, err)
+		}
+	}
+	return failed
+}
+
+// renames has each of the home's files that is there be called by its name and the one ending in the
+// place of the other.
+func renames(folder, from, to string) error {
+	for _, name := range ownFiles {
+		if err := os.Rename(filepath.Join(folder, name+from), filepath.Join(folder, name+to)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+	}
+	return syncFolder(folder)
 }
 
 // Teller starts the home's teller, as its own user.

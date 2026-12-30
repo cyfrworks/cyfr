@@ -215,7 +215,9 @@ async fn an_entry_says_its_versions_its_functions_and_which_one_runs() {
         functions: Some(true),
         ..whole("r:local.http")
     };
-    let EntryInspectAnswer::Functions { version, document } = asks(&home, args).await.unwrap()
+    let EntryInspectAnswer::Functions {
+        version, document, ..
+    } = asks(&home, args).await.unwrap()
     else {
         panic!("its functions")
     };

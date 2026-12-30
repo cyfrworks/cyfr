@@ -69,6 +69,12 @@ export class FakeKernel {
     return () => void (this.reading.get(key) === on && this.reading.delete(key));
   }
 
+  /** What the host was told of whether something is unread. */
+  readonly unreads: boolean[] = [];
+  unread(unread: boolean): void {
+    this.unreads.push(unread);
+  }
+
   /** A stream that is read once and not followed: a canvas reads its own this way. */
   sub(stream: string, subject: Json, on: { item(item: unknown, seq: string): void }): () => void {
     this.calls.push([`sub ${stream}`, subject]);

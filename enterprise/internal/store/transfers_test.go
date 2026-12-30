@@ -180,6 +180,7 @@ func TestAHomeAndItsTransferMoveTogether(t *testing.T) {
 		t.Fatalf("one of a name that is another's: %v", err)
 	}
 	must(t, s.Expect(coming, false, nil, by, public("one")))
+	coming.Theirs = true
 	if got := rows(t, s); len(got) != 2 || !reflect.DeepEqual(got[1], coming) {
 		t.Errorf("it holds %+v", got)
 	}

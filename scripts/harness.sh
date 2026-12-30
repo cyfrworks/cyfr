@@ -19,6 +19,7 @@ tests=(
   'node --test tests/lib/accounts-test.mjs'
   'python3 -I tests/registry-stand-in/standin_test.py'
   'bash tests/install-screen-proof/printed-test.sh'
+  'bash tests/install-screen-proof/published-test.sh'
 )
 said=$(mktemp -d "${TMPDIR:-/tmp}/${PROOF_RUN_PREFIX:-}cyfr-harness.XXXXXX") || exit 1
 trap 'rm -rf "$said"' EXIT

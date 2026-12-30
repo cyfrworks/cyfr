@@ -15,9 +15,9 @@ use sanctum::testing::{disclosed, enters_anew, renews, revokes, sealed, work_end
 use sanctum::{Reader, VaultEntry};
 
 use super::brain::{going_on, hears, saying, starting, thinker};
-use super::dropped::stops;
 use super::teller::secret;
 use super::*;
+use crate::support::stops;
 
 pub(super) const MINUTE_MS: u64 = 60_000;
 

@@ -379,7 +379,10 @@ async fn an_order_is_held_to_its_source_and_to_what_can_be_built_in() {
     let BuildToolchainsAnswer::Toolchains { toolchains } =
         BuildHandlers::toolchains(&*home.compendium, call)
             .await
-            .unwrap();
+            .unwrap()
+    else {
+        panic!("it is known")
+    };
     assert_eq!(toolchains.len(), 2);
     assert!(home.tasks.settle().await.is_empty());
 }
@@ -570,8 +573,11 @@ impl BuildRunner for Ends {
         self.0.run(order)
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 
@@ -607,14 +613,17 @@ async fn opens(home: &Home, builds: Arc<dyn BuildRunner>) -> Vec<&'static str> {
 }
 
 /// Says so of what it builds with, and builds nothing.
-struct Offers(Result<Vec<Toolchain>, BuildRefusal>);
+struct Offers(Result<Option<Vec<Toolchain>>, BuildRefusal>);
 
 impl BuildRunner for Offers {
     fn run(&self, _order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
         Box::pin(async { Err(BuildRefusal::Unavailable) })
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+    fn toolchains(
+        &self,
+        _athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
         let offered = self.0.clone();
         Box::pin(async { offered })
     }
@@ -630,8 +639,15 @@ async fn a_home_with_no_builder_is_not_one_whose_builder_is_away() {
         let call = home.admit::<BuildToolchains>(BuildToolchainsArgs {}).await;
         BuildHandlers::toolchains(&compendium, call).await
     };
-    let BuildToolchainsAnswer::Toolchains { toolchains } = asked(Ok(Vec::new())).await.unwrap();
+    let BuildToolchainsAnswer::Toolchains { toolchains } =
+        asked(Ok(Some(Vec::new()))).await.unwrap()
+    else {
+        panic!("it is known")
+    };
     assert!(toolchains.is_empty());
+    // Nor is one of which it is not settled yet who builds for this person.
+    let unknown = asked(Ok(None)).await.unwrap();
+    assert!(matches!(unknown, BuildToolchainsAnswer::Unknown {}));
     for why in [BuildRefusal::Unavailable, BuildRefusal::Timeout] {
         let refused = asked(Err(why)).await.map(drop).unwrap_err();
         let told = (refused.class, refused.reason.as_str());
@@ -677,8 +693,11 @@ impl BuildRunner for Fills {
         self.0.run(order)
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 
@@ -1051,8 +1070,11 @@ impl BuildRunner for Meanwhile {
         self.0.run(order)
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 
@@ -1170,8 +1192,11 @@ impl BuildRunner for Counts {
         self.0.run(order)
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 
@@ -1260,8 +1285,11 @@ impl BuildRunner for Held {
         })
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 

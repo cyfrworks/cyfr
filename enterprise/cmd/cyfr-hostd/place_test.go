@@ -58,12 +58,7 @@ func identityOf(t *testing.T, root string) (id, key string) {
 // itself that nothing is left there.
 func TestAHomeIsPlacedOnAnotherNodeUntilThatIsDrained(t *testing.T) {
 	// What runs on this very machine is nobody's here.
-	machine := t.TempDir()
-	if err := errors.Join(os.WriteFile(filepath.Join(machine, "meminfo"), []byte("MemTotal: 67108864 kB\nMemAvailable: 41943040 kB\n"), 0o600),
-		os.MkdirAll(filepath.Join(machine, "self/ns"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(machine, "self/ns/pid")), os.Mkdir(filepath.Join(machine, "9"), 0o700)); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv(procOf, machine)
+	machine(t)
 	a, k := daemons(t), daemons(t)
 	with := []string{"--locus", "10.0.0.2", "--kvm-listen", "127.0.0.1:0", "--kvm-host", "kvm-1.example"}
 	runs := must(t, k, with...)
@@ -186,15 +181,65 @@ func TestAHomeIsToldOfNoPlaceWhereThereIsNone(t *testing.T) {
 	d.ends(d.terminate)
 }
 
-// machine is what /proc says of a machine that runs nothing, which a test's nodes find.
-func machine(t *testing.T) {
+// machine is what /proc says of a machine whose Locus runs, and has no virtual machine, which a
+// test's nodes find. It is what the Locus stops by, and starts again.
+func machine(t *testing.T) (locus func(runs bool)) {
 	t.Helper()
 	at := t.TempDir()
+	keeper := filepath.Join(at, "100/cgroup")
+	locus = func(runs bool) {
+		t.Helper()
+		err := os.RemoveAll(filepath.Dir(keeper))
+		if runs {
+			err = errors.Join(err, os.Mkdir(filepath.Dir(keeper), 0o700), os.WriteFile(filepath.Join(at, "100/status"), []byte("Name:\tlocus\nUid:\t0\t0\t0\t0\n"), 0o600), os.WriteFile(keeper, []byte("0::/docker/1f/service/keeper\n"), 0o600))
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
 	if err := errors.Join(os.WriteFile(filepath.Join(at, "meminfo"), []byte("MemTotal: 67108864 kB\nMemAvailable: 41943040 kB\n"), 0o600),
-		os.MkdirAll(filepath.Join(at, "self/ns"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(at, "self/ns/pid"))); err != nil {
+		os.MkdirAll(filepath.Join(at, "self/ns"), 0o700), os.Symlink("pid:[4026531836]", filepath.Join(at, "self/ns/pid")), os.Mkdir(filepath.Join(at, "9"), 0o700)); err != nil {
 		t.Fatal(err)
 	}
+	locus(true)
 	t.Setenv(procOf, at)
+	return locus
+}
+
+// A machine's Locus is started once cyfr-hostd has made what it is given, and may end. Before it
+// runs what the machine has is not known: that is said, no home is placed there, and the node is
+// not drained.
+func TestANodeWhoseLocusDoesNotRunIsNotMeasured(t *testing.T) {
+	locus := machine(t)
+	locus(false)
+	a, k := daemons(t), daemons(t)
+	runs, has := runsMachines(t, k, "127.0.0.1:0"), must(t, a, "--place")
+	id, key := identityOf(t, k)
+	knows(t, k, a)
+	does(t, a, "node", "trust", id, key, "--at", runs.kvm)
+	creates(t, a, "home.example")
+	unknown := func(when string) {
+		t.Helper()
+		if is := does(t, k, "node", "status"); !strings.Contains(is, "not to be measured: no Locus is seen to run") {
+			t.Errorf("%s: it stands as\n%s", when, is)
+		}
+	}
+	unknown("before its Locus runs")
+	if is := has.places("home.example", asksPlace); is["is"] != "unavailable" {
+		t.Errorf("a home is answered %v", is)
+	}
+	locus(true)
+	eventually(t, "it is placed once it does", func() bool { return has.places("home.example", asksPlace)["is"] == "placed" })
+	locus(false)
+	unknown("once its Locus has ended")
+	if _, said, exit := types(t, k, "node", "drain"); exit != operator.Done {
+		t.Errorf("it is drained with %d: %s", exit, said)
+	}
+	refuses(t, k, "no Locus is seen to run", "node", "drained", id)
+	has.ends(has.terminate)
+	if said := runs.ends(runs.terminate); !strings.Contains(said, "no home is placed on this machine before its Locus runs") {
+		t.Errorf("it wrote down\n%s", said)
+	}
 }
 
 // teller is what the teller of the home at host is, by its home's own word.
@@ -420,4 +465,58 @@ func TestANodeThatWasTakenAwayHoldsUpNoHome(t *testing.T) {
 	k.kill()
 	does(t, root, "home", "remove", id, "--yes")
 	a.ends(a.terminate)
+}
+
+// Two nodes of which the one runs the other's virtual machines and stands by for its home:
+// the home's people go on there, whichever node is started again, and find their disks.
+func TestAHomeGoesOnAtTheNodeThatStandsByForIt(t *testing.T) {
+	machine(t)
+	bucket, a, k := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, a, bucket)
+	with, _ := keeps(t, k, bucket)
+	with = append(with, "--locus", "10.0.0.2", "--kvm-host", "kvm-1.example", "--kvm-listen")
+	runs := must(t, k, append(with, "127.0.0.1:0")...)
+	if err := os.WriteFile(filepath.Join(k, "locus/public/locus.json"), []byte(whom), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	args = append(args, "--place")
+	has := must(t, a, args...)
+	idA, keyA := identityOf(t, a)
+	idK, keyK := identityOf(t, k)
+	does(t, k, "node", "trust", idA, keyA)
+	does(t, a, "node", "trust", idK, keyK, "--at", runs.kvm)
+	id, _ := creates(t, a, "home.example")
+	does(t, a, "home", "replicate", id)
+	place := `{"op":"place","handle":"h_1","memory_bytes":1073741824,"processors":1,"node_id":"` + idK + `"}`
+	goesOn := func(when string) {
+		t.Helper()
+		eventually(t, when+" it is placed", func() bool { return has.places("home.example", place)["is"] == "placed" })
+	}
+	goesOn("at first")
+	kept := programsKept(t, k, id)
+	does(t, a, "standby", "set", id, "--to", idK)
+	current(t, a, k)
+	goesOn("stood by for")
+	known := func() string {
+		text, err := os.ReadFile(filepath.Join(k, "locus/homes", id+".json"))
+		if err != nil {
+			t.Error(err)
+		}
+		return string(text)
+	}
+	before := known()
+	runs.ends(runs.terminate)
+	runs = must(t, k, append(with, runs.kvm)...)
+	if after := known(); after != before {
+		t.Errorf("a restart of the node that stands by has it be known by %q, and not by %q", after, before)
+	}
+	goesOn("started again")
+	does(t, a, "standby", "clear", id)
+	eventually(t, "it is cleared there", func() bool { return standsBy(t, k).State == "cleared" })
+	goesOn("cleared")
+	if _, err := os.Lstat(kept); err != nil {
+		t.Errorf("what its programs keep: %v", err)
+	}
+	has.ends(has.terminate)
+	runs.ends(runs.terminate)
 }

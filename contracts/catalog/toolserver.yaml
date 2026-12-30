@@ -368,11 +368,12 @@ $defs:
   # Why it is failing, as this CYFR found it: nothing answers there in time; it
   # says that it cannot; it does not take its credential, or there is none to
   # send; CYFR sends nothing to its address; it sends whoever asks to another;
-  # what it answers is not read; it has more tools than are kept; or the program
-  # it is did not run.
+  # what it answers is not read; it has more tools than are kept of those it may
+  # offer; its list of them all is longer than is read, whichever those are; or
+  # the program it is did not run.
   FailingFor:
     type: string
-    enum: [unreachable, troubled, credential, address, moved, unreadable, too_many, program]
+    enum: [unreachable, troubled, credential, address, moved, unreadable, too_many, too_long, program]
   Offered:
     type: object
     additionalProperties: false

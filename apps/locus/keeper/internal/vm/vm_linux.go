@@ -265,7 +265,8 @@ func giveBack(uid int, allotted bool) {
 // built by the same code. Its relay leads nowhere. Firecracker's own filter then holds it tighter.
 // Its uid is its own: a person's VM's their disk's, which owns their image
 // alone and runs nothing else on the host (Config.UID), guest-check's one
-// allotted from MachineUIDs; and so is its group, cgroup.Name of that uid.
+// allotted from MachineUIDs; and so is its group, cgroup.Name of that uid in
+// cfg.Groups: a person's VM's are its role's for VMs (cgroup.Manager's Machines).
 // Start takes cfg.Device: it is closed at the machine's end, or on an
 // error, as its group is removed and its uid given back. Its start and the
 // requests that configure or load its guest are subject to ctx.

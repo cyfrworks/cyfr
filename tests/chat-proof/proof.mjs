@@ -180,7 +180,9 @@ await proof(async (ctx) => {
   await admin.call("door.deny", { account });
   await assert.rejects(client.call("message.send", { body: "After removal" }), (e) => e.status === 401);
   await silent(bots, "denied");
-  await admin.call("door.allow", { account });
+  const { people } = (await admin.call("door.list", { show: "people" })).people;
+  const { allowed } = await admin.call("door.allow", { account, seen: people.find((it) => it.account === account).revision });
+  assert.equal(allowed.account, account);
   const back = await login("alice");
   const sync = await back.sync();
   try {

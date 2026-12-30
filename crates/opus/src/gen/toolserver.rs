@@ -751,6 +751,8 @@ pub mod toolserver {
         Unreadable,
         #[serde(rename = "too_many")]
         TooMany,
+        #[serde(rename = "too_long")]
+        TooLong,
         #[serde(rename = "program")]
         Program,
     }

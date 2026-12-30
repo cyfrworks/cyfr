@@ -86,7 +86,7 @@ func TestAHomeThatWasClaimedOpensByItself(t *testing.T) {
 			was := a.is()
 			hearsOf(t, a, b, home, was.Generation)
 			a.stops()
-			b.stands(bucket, home, SilentFor)
+			b.stands(bucket, home, replica.SilentFor)
 			fault := map[bool]string{true: "once silent-claimed", false: "once end-claimed"}[ends]
 			plants(t, filepath.Join(b.root, "homes", home, "home", "fault"), fault)
 			if ends {
@@ -536,7 +536,7 @@ func TestAHomeIsNotOpenedByAClaimThatNobodyHereAskedFor(t *testing.T) {
 		b.again()
 	}
 	bucket.Put(claimKey(home), now)
-	b.stands(bucket, home, SilentFor)
+	b.stands(bucket, home, replica.SilentFor)
 	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
 		t.Error(err)
 	}
@@ -551,7 +551,7 @@ func TestAHomeThatIsBeingTakenOverIsNotGivenUp(t *testing.T) {
 		t.Helper()
 		bucket, a, b, home := pair(t)
 		a.stops()
-		b.stands(bucket, home, SilentFor)
+		b.stands(bucket, home, replica.SilentFor)
 		free = holds(bucket, func(method, key string, _ []byte) bool {
 			return method == http.MethodPut && strings.HasSuffix(key, "/claim")
 		})
@@ -584,7 +584,7 @@ func TestAHomeThatIsBeingTakenOverIsNotGivenUp(t *testing.T) {
 		s, free := begun(t)
 		free()
 		s.b.tries(s.bucket, s.home, "at once", "since this node began to watch")
-		s.b.stands(s.bucket, s.home, SilentFor)
+		s.b.stands(s.bucket, s.home, replica.SilentFor)
 		if err := s.b.Standbys.TakeOver(t.Context(), s.home); err != nil {
 			t.Fatal(err)
 		}
@@ -648,7 +648,7 @@ func TestWhatWasSaidBeforeInOneOpeningIsOld(t *testing.T) {
 				t.Fatalf("it said %+v, and then %+v", one, other)
 			}
 			bucket.Put(key, first)
-			b.stands(bucket, home, SilentFor)
+			b.stands(bucket, home, replica.SilentFor)
 			time.Sleep(8 * b.Looks)
 			b.tries(bucket, home, "by what is old", "it was put back")
 			if is := b.stand(home); is.Now != known.Now || is.Seq != known.Seq || is.Holds != known.Holds {

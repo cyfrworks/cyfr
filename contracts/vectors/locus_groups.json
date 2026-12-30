@@ -1,0 +1,25 @@
+{
+  "comment": "Where a Locus's keeper has the virtual machines of its homes' people run, by which whoever hosts homes on the machine counts them. Each is the group that /proc/<pid>/cgroup says a process is in, after the group that the Locus itself was given, of which only what is below is said here. keeper is the keeper's own, which a process of root's is in for as long as the Locus runs. machines are those of VMs, one for each: role is the role that has it run, floor whether that one keeps the warm floor, and uid the user its VMM runs as. Whatever is in one belongs to a VM, and nothing else is ever put there: a process may call itself what it likes. others are groups that are no VM's. apps/locus/keeper makes the groups, and enterprise counts them.",
+  "keeper": "/service/keeper",
+  "machines": [
+    {"role": "backends", "floor": false, "uid": 40001, "group": "/work/rest/backends/machines/keeper-40001/bound"},
+    {"role": "backends", "floor": false, "uid": 41999, "group": "/work/rest/backends/machines/keeper-41999/bound"},
+    {"role": "runtime", "floor": true, "uid": 40002, "group": "/work/runtime/machines/keeper-40002/bound"}
+  ],
+  "others": [
+    {"why": "a program's session or a build", "group": "/work/rest/backends/keeper-30001/bound"},
+    {"why": "what is of a kept home", "group": "/work/rest/backends/keeper-s-0123456789abcdef0123456789abcdef/bound"},
+    {"why": "a runner", "group": "/work/runtime/keeper-20001/bound"},
+    {"why": "a role's own process", "group": "/service/backends"},
+    {"why": "the keeper's", "group": "/service/keeper"},
+    {"why": "all of a role's VMs together, in which no process is", "group": "/work/rest/backends/machines"},
+    {"why": "what is around a VM's, in which no process is", "group": "/work/rest/backends/machines/keeper-40001"},
+    {"why": "what a process within one could not make", "group": "/work/rest/backends/machines/keeper-40001/bound/machines/keeper-40002/bound"},
+    {"why": "a role of that name, which there is none of", "group": "/work/rest/machines/keeper-40001/bound"},
+    {"why": "one of a role of that name", "group": "/work/rest/machines/machines/keeper-40001/bound"},
+    {"why": "one of a role that has the keeper's name, which there is none of", "group": "/work/rest/keeper/machines/keeper-40001/bound"},
+    {"why": "one of that name in work", "group": "/work/machines/keeper-40001/bound"},
+    {"why": "one that is not in work", "group": "/machines/keeper-40001/bound"},
+    {"why": "the container's own", "group": "/"}
+  ]
+}

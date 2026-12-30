@@ -274,15 +274,23 @@ export class Page {
 
 /** Makes `document` one of these, in a window that is listened to as one of them is, and returns its body. */
 export function page(): Page {
-  const [body, defaultView] = [new Page("body"), new Page("window")];
+  const [body, defaultView, itself] = [new Page("body"), new Page("window"), new Page("document")];
   Object.assign(globalThis, {
     innerWidth: 1280,
     innerHeight: 800,
     addEventListener: defaultView.addEventListener.bind(defaultView),
     removeEventListener: defaultView.removeEventListener.bind(defaultView),
-    document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag) },
+    document: { body, defaultView, documentElement: new Page("html"), activeElement: body, createElement: (tag: string) => new Page(tag), createElementNS: (_ns: string, tag: string) => new Page(tag), addEventListener: itself.addEventListener.bind(itself), removeEventListener: itself.removeEventListener.bind(itself), visibilityState: "visible", hasFocus: () => inFront },
   });
+  inFront = true;
   return body;
+}
+
+let inFront = true;
+/** The window comes to the front, or another one takes its place. */
+export function comesToFront(is: boolean): void {
+  inFront = is;
+  happens(is ? "focus" : "blur");
 }
 
 /** Something happens to the window: it is made another size, or a key is pressed. */
