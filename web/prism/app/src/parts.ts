@@ -66,6 +66,13 @@ export interface Listing {
   again(): Promise<void>;
 }
 
+/** A place on a page for what is chosen there. */
+export interface Detail {
+  element: HTMLElement;
+  /** Something is chosen: what says how it is shown, and why it could not be. */
+  chooses(): { shows(...what: Node[]): void; says(sentence: string): void };
+}
+
 export class Page implements View {
   readonly element: HTMLElement;
   readonly ground: Ground;
@@ -183,6 +190,20 @@ export class Page implements View {
       close();
     });
     return folded;
+  }
+
+  /** A place for what is chosen of a list. What still comes for what was chosen before is neither shown nor said. */
+  detail(): Detail {
+    const element = el("div", { class: "setting-detail" });
+    let choice = 0;
+    const chooses = () => {
+      const mine = ++choice;
+      return {
+        shows: (...what: Node[]) => void (mine === choice && element.replaceChildren(...what)),
+        says: (sentence: string) => void (mine === choice && this.say(sentence)),
+      };
+    };
+    return { element, chooses };
   }
 
   /** A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before. */

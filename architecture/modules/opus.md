@@ -112,7 +112,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 | `opus_armed` | The revision of its standing by which a schedule's or feed's next time, or that it has none, was last decided |
 | `opus_notes` | What a schedule or webhook bound to a thread said as it fired, where it goes, and by which revision of its standing, until `aqua.wake` takes it or that right is gone |
 | `opus_feeds` | A feed binding (grammar pinned by `feed.json`) and its `standing_id` |
-| `opus_definitions` | The last revision given to a program or a tool server of the athanor |
+| `opus_definitions` | The last revision given to a program, a tool server, a schedule, or a feed of the athanor |
 | `opus_tool_servers` | An external tool server connection, its tool-list digest, and its state |
 | `opus_programs`, `opus_sessions` | Program definitions; sessions with their generation, way, and kept folder ID |
 | `opus_disks` | Where the athanor's disk is, a node of the hosting group or the home's own Locus, and the disk's identity and last checkpoint as its Locus last signed for them (§4.16) |
@@ -243,6 +243,7 @@ Each trigger stores its own `standing_id` owned by its person (and no permission
 - **Webhooks.** Opus alone owns delivery deduplication and receipt. Emissary reads the request body within its size bound and calls `Webhooks::receive` without keeping any delivery table. Opus verifies the MAC over the raw bytes through `sanctum::Custody` before opening a transaction, then runs one transaction containing `Standings::hold`, the `opus_deliveries` insert, and either the run start or `opus.webhook.received`. A repeated delivery ID trips the unique constraint, returns `Already`, and performs no side effect. Only headers listed in `wit/host.wit` are forwarded.
 - **After a restore.** Every standing starts suspended, so nothing fires and Opus notifies no one. The `RestoreChecklist` card belongs to Sanctum and is presented only to its subject.
 - **Feeds.** A feed binds a reagent function's output to a declared stream, governed by `feed.json`. It runs one at a time, and what a run returned is kept in the transaction that ends the run, when it fits the shape the feed declares. Setting a feed otherwise stops the run it has.
+- **Changing a schedule or a feed.** `schedule.set` and `feed.set` replace the whole of one, paused or not, from what `schedule.inspect` or `feed.inspect` answered: everything it is set to, with what it is given and the version a feed runs, and the revision that goes back as `seen`. Whoever sets, pauses, or resumes it gives it another revision, and so does the removal of what it starts. A form that is older than that is refused (`schedule_changed`, `feed_changed`), and so is one that would end a feed made anew under the same name. What is so already changes nothing, whichever revision it names, so the same call is safe to send again. A turn takes the revision from the list and is asked about the change ([sanctum.md](sanctum.md) §4.10).
 
 ### 4.9 Outside tool servers
 
@@ -250,7 +251,7 @@ A single MCP client serves every external tool server, whether connected over a 
 
 `toolserver.update` replaces the whole of a server. What a person changes begins from `toolserver.inspect`, which answers its address or program, the credential attached to it by its entry with its header and template, the tools it may offer, and its revision.
 
-- **Revisions.** An athanor gives each revision once, to one program or server (`opus_definitions`). One that is removed and made anew under its name is at another, so nothing that was opened or signed for the first changes the second.
+- **Revisions.** An athanor gives each revision once, to one program, server, schedule, or feed (`opus_definitions`). One that is removed and made anew under its name is at another, so nothing that was opened or signed for the first changes the second.
 - **What the card shows** (`sanctum::Definitions`): each tool the change lets in, whole, between quotes and as a fact of its own, before those that were let in already; "Every tool it offers" where none is named; that a credential is sent alone where nothing stands around it; and the tools, the address or program, and the credential with its header and template as they were until now, each where the change makes it another. A credential that is given again after its person took it back says so.
 
 ### 4.10 Programs

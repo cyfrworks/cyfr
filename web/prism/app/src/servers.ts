@@ -38,16 +38,7 @@ const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools
 
 export function servers(ground: Ground, page: Page): void {
   const { kernel } = ground;
-  const shown = el("div", { class: "setting-detail" });
-  let choice = 0;
-  /** Something is chosen to be shown here. What still comes for what was chosen before is neither shown nor said. */
-  const chooses = () => {
-    const mine = ++choice;
-    return {
-      shows: (...what: Node[]) => void (mine === choice && shown.replaceChildren(...what)),
-      says: (sentence: string) => void (mine === choice && page.say(sentence)),
-    };
-  };
+  const { element: shown, chooses } = page.detail();
   const list = page.list(
     async () => {
       const answer = await kernel.call("toolserver.list", {});
