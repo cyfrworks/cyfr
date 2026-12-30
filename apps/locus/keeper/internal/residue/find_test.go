@@ -142,6 +142,63 @@ func TestFindIsNotHeldUpByWhatOthersKeep(t *testing.T) {
 	}
 }
 
+// What a uid left on a writable mount is found whoever owns the folders of the
+// read-only image above it, and where a walk of an outer mount ends before them:
+// only another's folder that a walk comes by leaves out a mount under it.
+func TestFindSearchesAMountUnderWhatNoWalkComesBy(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root to create entries owned by other uids")
+	}
+	const left, other = 20001, 20002
+	lent := func(uid int) bool { return uid == left || uid == other }
+	// <base>/theirs, another's, holds the mount runtime, the keeper's, and a
+	// home the uid left in it.
+	under := func(base string) (theirs, runtime, home string) {
+		theirs = filepath.Join(base, "theirs")
+		runtime = filepath.Join(theirs, "runtime")
+		home = filepath.Join(runtime, "home")
+		if err := os.MkdirAll(home, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for path, uid := range map[string]int{theirs: other, home: left} {
+			if err := os.Chown(path, uid, uid); err != nil {
+				t.Fatal(err)
+			}
+		}
+		return theirs, runtime, home
+	}
+	base := realTempDir(t)
+	_, runtime, home := under(base)
+	for name, c := range map[string]struct {
+		dirs []string
+		want []string
+	}{
+		"under the image's folders":         {[]string{runtime}, []string{home}},
+		"under a folder that a walk leaves": {[]string{base, runtime}, nil},
+	} {
+		found, err := Find(Roots{Dirs: c.dirs, Lent: lent}, left)
+		if err != nil || !reflect.DeepEqual(found.Paths, c.want) || found.Truncated {
+			t.Errorf("%s: found %+v, %v, want %v", name, found, err, c.want)
+		}
+	}
+
+	// Another device begins between the outer mount and the folder.
+	shm, err := os.MkdirTemp("/dev/shm", "residue-")
+	if err != nil {
+		t.Skipf("no other device to make a folder on: %v", err)
+	}
+	t.Cleanup(func() { os.RemoveAll(shm) })
+	var outer, inner syscall.Stat_t
+	if syscall.Lstat("/", &outer) != nil || syscall.Lstat(shm, &inner) != nil || outer.Dev == inner.Dev {
+		t.Skip("/dev/shm is on the root's own device")
+	}
+	_, runtime, _ = under(shm)
+	w := &walker{roots: Roots{Dirs: []string{"/", runtime}, Lent: lent}, uid: left}
+	if w.leftOut(runtime) {
+		t.Error("a mount is left out for a folder that no walk comes by, the outer one having ended at another device")
+	}
+}
+
 func TestFindStopsAtItsBounds(t *testing.T) {
 	root := realTempDir(t)
 	for i := 0; i <= MaxPaths; i++ {

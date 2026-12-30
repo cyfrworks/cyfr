@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 
 	"golang.org/x/sys/unix"
@@ -182,26 +183,63 @@ func (w *walker) dir(fd int, path string, dev uint64, depth int) error {
 // elsewhere is whether the folder at path, which owner owns, is one that no
 // space of the uid's has any part of.
 func (w *walker) elsewhere(path string, owner int) bool {
-	return owner != w.uid && w.roots.Lent != nil && w.roots.Lent(owner) || w.roots.Keepers != nil && w.roots.Keepers(path)
+	return w.anothers(owner) || w.keepers(path)
+}
+
+// anothers is whether owner is another uid that the keeper starts spawns under.
+func (w *walker) anothers(owner int) bool {
+	return owner != w.uid && w.roots.Lent != nil && w.roots.Lent(owner)
+}
+
+// keepers is whether the folder at path is one that the keeper alone writes.
+func (w *walker) keepers(path string) bool {
+	return w.roots.Keepers != nil && w.roots.Keepers(path)
 }
 
 // leftOut is whether the mount at dir is, or is under, a folder that a walk
-// from above leaves out: it has a walk of its own, which would go through it.
+// leaves out: it has a walk of its own, which would go through it. Whose a
+// folder above it is counts only where a walk comes by it (passes): the image's
+// own folders say nothing of what is mounted in them.
 func (w *walker) leftOut(dir string) bool {
 	for path := dir; ; path = filepath.Dir(path) {
-		if path == w.except {
-			return true
-		}
-		// A folder that is not to be seen says nothing: the mount's own walk
-		// finds whether it can be opened.
-		var st unix.Stat_t
-		if unix.Lstat(path, &st) == nil && w.elsewhere(path, int(st.Uid)) {
+		if path == w.except || w.keepers(path) {
 			return true
 		}
 		if path == filepath.Dir(path) {
+			break
+		}
+	}
+	var st unix.Stat_t
+	if unix.Lstat(dir, &st) == nil && w.anothers(int(st.Uid)) {
+		return true
+	}
+	for _, root := range w.roots.Dirs {
+		if within(root, dir) && !w.passes(root, dir) {
+			return true
+		}
+	}
+	return false
+}
+
+// passes is whether the walk of the mount at root leaves out no folder on its
+// way down to dir for its owner. It ends where another device begins (dir), and
+// what is below that is no walk's of root's.
+func (w *walker) passes(root, dir string) bool {
+	var on, st unix.Stat_t
+	if unix.Lstat(root, &on) != nil {
+		return true
+	}
+	path := root
+	for _, name := range strings.Split(strings.Trim(strings.TrimPrefix(dir, root), "/"), "/") {
+		path = filepath.Join(path, name)
+		if unix.Lstat(path, &st) != nil || st.Dev != on.Dev {
+			return true
+		}
+		if w.anothers(int(st.Uid)) {
 			return false
 		}
 	}
+	return true
 }
 
 // readNames lists the directory open as fd, once.
