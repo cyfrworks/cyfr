@@ -61,7 +61,7 @@ fn another() -> EntryId {
 /// Has a source written at whichever revision it is at.
 const NOW: u64 = u64::MAX;
 /// Every entry a test touches.
-const ENTRIES: [&str; 14] = [
+const ENTRIES: [&str; 15] = [
     "r:local.kept",
     "r:local.other",
     "r:local.made",
@@ -72,6 +72,7 @@ const ENTRIES: [&str; 14] = [
     "r:alice.sea",
     "r:alice.weather",
     "t:local.page",
+    "t:local.built",
     "t:local.mine",
     "t:local.yours",
     "s:local.kept",
@@ -101,8 +102,19 @@ fn builds() -> FakeBuilds {
             builds = builds.builds(sources, Ok(outputs));
         }
     }
-    builds
+    let source = BUILT.map(|(path, text)| (path.to_owned(), text.as_bytes().to_vec()));
+    let page = vec![("dist/index.html".to_owned(), b"<p>".to_vec())];
+    builds.builds(FakeBuilds::sources(&source), Ok(page))
 }
+
+/// The source of a tincture that a tool builds.
+const BUILT: [(&str, &str); 2] = [
+    (
+        "cyfr-manifest.json",
+        r#"{"name":"built","publisher":"local","tincture":{"build":{"tool":"vite"},"entry":"dist/index.html"},"version":"1.0.0"}"#,
+    ),
+    ("src/main.ts", "let a: number;"),
+];
 
 /// A person at home, and their Aqua at work in one step of a turn.
 struct Turned {
@@ -1470,6 +1482,84 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
 
 /// What tells one such call from another is on its card, and what a file is
 /// to hold is not. What a model or an outsider wrote is marked as such.
+/// What a copy of a tincture is changed by is the source it was built from, or
+/// its pages once that is another. Which of them is said, and a yes to one is
+/// none to the other.
+#[tokio::test]
+async fn what_is_copied_of_a_built_tincture_is_part_of_what_was_allowed() {
+    let built = async || {
+        let home = Turned::new().await;
+        for (at, (path, text)) in [0, NOW].into_iter().zip(BUILT) {
+            let content = json!({ "text": text });
+            let file =
+                json!({ "entry": "t:local.built", "at": at, "path": path, "content": content });
+            home.does("source.write", file).await;
+        }
+        home.does("build.compile", json!({ "entry": "t:local.built" }))
+            .await;
+        home.home.tasks.settle().await;
+        home
+    };
+    let edits = async |home: &Turned| {
+        let content = json!({ "text": "let b: string;" });
+        let file = json!({ "entry": "t:local.built", "at": NOW, "path": "src/main.ts", "content": content });
+        home.does("source.write", file).await;
+    };
+    let forks = json!({ "entry": "t:local.built:1.0.0", "into": "t:local.mine" });
+    let copied = async |home: &Turned| {
+        home.goes("entry.fork", &forks).await;
+        let inspects = json!({ "entry": "t:local.mine" });
+        let read = home.does("entry.inspect", inspects).await;
+        let files = read["entry"]["source"]["files"].as_array().unwrap().iter();
+        let paths = files.map(|file| file["path"].as_str().unwrap().to_owned());
+        paths.collect::<Vec<_>>()
+    };
+    let (source, pages) = (
+        ["cyfr-manifest.json", "src/main.ts"],
+        ["cyfr-manifest.json", "dist/index.html"],
+    );
+    for (is_edited, says, holds) in [
+        (false, "The source it was built from", source),
+        (true, "Its pages, which nothing builds", pages),
+    ] {
+        let home = built().await;
+        if is_edited {
+            edits(&home).await;
+        }
+        let card = home.asked("entry.fork", &forks).await;
+        let (_, _, facts) = home.shown(card).await;
+        assert!(
+            facts.contains(&("Copies".to_owned(), says.to_owned())),
+            "{facts:?}"
+        );
+        home.says(card, "allow_once").await.unwrap();
+        assert_eq!(copied(&home).await, holds);
+    }
+
+    let home = built().await;
+    let card = home.asked("entry.fork", &forks).await;
+    home.says(card, "allow_once").await.unwrap();
+    edits(&home).await;
+    let anew = home.asked("entry.fork", &forks).await;
+    assert_ne!(anew, card);
+    assert_eq!(home.state(card).await, "settled");
+    home.says(anew, "allow_once").await.unwrap();
+    assert_eq!(copied(&home).await, pages);
+
+    // A copy of a reagent is of its version, whatever its source is by then.
+    let home = Turned::new().await;
+    home.does("build.compile", json!({ "entry": "r:local.made" }))
+        .await;
+    home.home.tasks.settle().await;
+    let forks = json!({ "entry": "r:local.made:1.0.0", "into": "r:local.mine" });
+    let card = home.asked("entry.fork", &forks).await;
+    home.says(card, "allow_once").await.unwrap();
+    let content = json!({ "text": "another" });
+    let file = json!({ "entry": "r:local.made", "at": NOW, "path": "notes", "content": content });
+    home.does("source.write", file).await;
+    home.goes("entry.fork", &forks).await;
+}
+
 #[tokio::test]
 async fn a_card_shows_what_would_be_done() {
     let digest = |home: &Value| home["digest"].as_str().unwrap().to_owned();

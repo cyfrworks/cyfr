@@ -649,10 +649,14 @@ async fn a_home_opens_though_everybody_in_it_is_full() {
     assert_eq!(held.map(|of| rows(&folder, of)), [versions, 4, 0, 0]);
 }
 
-/// What the athanor that stores the most stores in the home in `folder`.
+/// What the athanor that stores the most stores in the home in `folder`: its
+/// blobs, and what the rows of its entries keep beside them.
 fn stored(folder: &Folder) -> u64 {
-    let sql = "SELECT max(stored) FROM (SELECT sum(size) AS stored FROM blobs \
-               WHERE state = 'live' GROUP BY charged_to)";
+    let sql = "SELECT max(stored) FROM (SELECT sum(bytes) AS stored FROM ( \
+               SELECT charged_to AS payer, size AS bytes FROM blobs WHERE state = 'live' \
+               UNION ALL SELECT athanor_id, stored_bytes FROM compendium_versions \
+               UNION ALL SELECT athanor_id, stored_bytes FROM compendium_changes \
+               ) GROUP BY payer)";
     let read = arca::testkit::read_by_hand(&folder.0, sql);
     read[0][0].1.parse().unwrap()
 }

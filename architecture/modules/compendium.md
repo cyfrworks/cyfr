@@ -42,7 +42,7 @@ Compendium lives in the L2 domain layer as a pure-Rust crate linked into `cyfrd`
 | Must not depend on | `opus`, `aqua-core`, `aqua`, `aqua-memory`, `emissary`, `cyfrd`, `teller`, any HTTP server, any WASM engine |
 | Posture | `#![forbid(unsafe_code)]`; no SQLite handle of its own; no socket of its own |
 
-Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. It never executes what it parses and constructs no HTTP client. A pack's settings are read by parsers without unsafe code: JSON by Prima's, TOML by `toml`, and YAML by the events of `saphyr-parser`, which expand no alias.
+Because Compendium parses untrusted bytes, its parsers are total: every size, depth, and count is bounded, every rejection returns a typed refusal, and no input panics. Archives and source trees are opened and written, components validated, scrolls scanned, and what a registry sent hashed on the home's computing threads (`Tasks::computes`), two at a time, so none of them holds up anyone else's call. Four pulls at a time have a version's layers, up to 32 MiB each, from the first byte until they were gone through; a further one waits before it asks for them. It never executes what it parses and constructs no HTTP client. A pack's settings are read by parsers without unsafe code: JSON by Prima's, TOML by `toml`, and YAML by the events of `saphyr-parser`, which expand no alias.
 
 ## 3. Public contracts and owned state
 
@@ -97,9 +97,10 @@ Compendium registers its tables with `arca::domain!` under the `compendium_` pre
 
 | Table | Holds |
 |---|---|
-| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, its changed defaults and the revision its last activation stood at |
-| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance. Immutable after insert |
+| `compendium_entries` | `(athanor_id, kind, namespace, name)`; origin (`seed`, `built`, `pulled`, `forked`); revision; for an entry that is switched off, the revision its last activation stood at |
+| `compendium_versions` | `(athanor_id, entry, version)`; manifest (canonical JSON) and its digest; artifact digest and blob; a reagent's WIT and JSON form; a scroll's file list; provenance; how many bytes these keep beside the artifact, which its person is charged for with it. Immutable after insert |
 | `compendium_activations` | `(athanor_id, entry)` → version; `follows` (`release` or `pinned`); revision |
+| `compendium_changes` | `(athanor_id, entry)` → what its person changed of its defaults, whether a version runs or none does, and how many bytes that is, which they are charged for |
 | `compendium_builds` | One build order: source revision, toolchain, state (`queued`, `running`, `ended`), outcome, artifact digest, log blob |
 | `compendium_sources` | An editable source tree: files as blobs, revision, and the version it was forked from |
 | `compendium_source_revisions` | The last revision the athanor gave a source. It gives none twice, so a source that was removed and made again is at none the one before it was |
@@ -225,11 +226,13 @@ A build order is `(source revision, toolchain)` within one athanor. Compendium v
 
 A scroll, and a tincture that names no build tool, have the toolchain `static`: the source is the artifact, checked and stored in-process, and no order reaches Locus. A source holds at most 512 files and 1 MiB. A larger scroll can be pulled and activated, and cannot be forked or edited here (`scroll_too_large_to_change`).
 
-If the process crashes between the `BuildRunner::run` call and the commit, the order stays `running`; on the next startup, Compendium reruns it and closes the row. Build execution is replay-safe.
+A version of a tincture holds its pages, not all that a build tool made them from. A fork of one this athanor built has the source it was built from, while that is as it was then. Any other fork's source is the pages, with no build tool named, so it is built as it is.
+
+An order that the home's own trouble left open—a crash, a database that could not be read or written—is run again: by one supervised task, as the home starts and half a minute after a build was left. An order whose person was let in no more ends as `abandoned` as soon as they are let in again. Build execution is replay-safe. An order that ends with no version needs no room, so a full disk does not hold it open; one whose version the disk or its person's storage has no room for ends as `storage_depleted` or `storage_quota_reached`, also where the room goes as it is stored, and is not built again for that.
 
 ### 4.9 Seed loading
 
-The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.3, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.0.3, and `openrouter` 2.0.4) and one scroll (`cyfr` 1.0.0), CYFR's own instructions and the reagent guide.
+The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.3, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.0.3, and `openrouter` 2.0.4) and one scroll (`cyfr` 1.0.0), CYFR's own instructions and the reagent guide. The home's image holds these kinds alone. The folder's tinctures are what tests read and what the builder is proven with; no home is given one, and those an athanor stores already stay as they are.
 
 - When a new athanor is created, the `compendium.fill` consumer of `sanctum.athanor.made` runs `Seed::fill`, copying each seed version into the athanor (about 2 MB total) and activating it with `follows = release` in the same transaction that advances its cursor.
 - On startup under a newer release, `sanctum::follow` emits `sanctum.athanor.follow` for existing live athanors; `compendium.fill` stores the newer seed versions (recording `compendium_seeded`) and advances activations that still follow the release, skipping cleanly on quota or low-disk pressure without parking. Bytes are charged until they are collected, so the first athanor of an opening with no room has the store collect what nobody holds, and is staged for once more: what the home let go of as it opened makes room for what the release brings.

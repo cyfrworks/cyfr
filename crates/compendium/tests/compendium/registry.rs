@@ -23,6 +23,7 @@ use prima::teller::{Answer, CredentialKind, Job, Placement};
 use prima::{Class, EntryId, Refusal, RunId};
 use sanctum::testing::{Asked, FakeCustody, athanor_of};
 
+use crate::entries::At;
 use crate::seed::release;
 use crate::support::{Home, done, entry, me};
 
@@ -63,6 +64,11 @@ impl Shelf {
 
     fn tag(&self, tag: &str) -> Digest {
         self.tags[tag]
+    }
+
+    /// From here on it sends other bytes for `part`, as many as there were.
+    pub fn lies(&mut self, part: Digest) {
+        self.held.get_mut(&part).unwrap()[0] ^= 1;
     }
 
     /// Everything a pull of `tag` asks for, in its order.
@@ -107,7 +113,7 @@ pub fn head(status: u16, headers: &[(&str, &dyn std::fmt::Display)]) -> Answer {
     }
 }
 
-async fn settle(home: &Home, namespaces: Vec<Namespace>) -> RegistrySetAnswer {
+pub async fn settle(home: &Home, namespaces: Vec<Namespace>) -> RegistrySetAnswer {
     let args = RegistrySetArgs {
         namespaces: Some(namespaces),
         registries: Some(vec![Registry {
@@ -279,7 +285,7 @@ async fn the_latest_release_is_asked_for_however_it_was_built() {
     }
 }
 
-async fn pull(home: &Home, named: &str) -> Result<EntryPullAnswer, Refusal> {
+pub async fn pull(home: &Home, named: &str) -> Result<EntryPullAnswer, Refusal> {
     let args = EntryPullArgs {
         entry: entry(named),
         registry: None,
@@ -495,7 +501,7 @@ async fn nothing_is_stored_unless_all_of_it_is_what_it_says() {
     // Each part in turn is another's bytes, and so is the image itself.
     for part in std::iter::once(shelf.tag("1.0.0")).chain(parts.iter().copied()) {
         let mut lying = shelf.clone();
-        lying.held.get_mut(&part).unwrap()[0] ^= 1;
+        lying.lies(part);
         let custody = lying.pull(FakeCustody::default(), "1.0.0", &parts);
         assert_eq!(refused(custody).await, "registry_digest_wrong");
     }
@@ -519,11 +525,33 @@ async fn a_version_that_is_stored_is_never_another_ones() {
     let parts = shelf.parts("1.0.0");
     let custody = shelf.pull(FakeCustody::default(), "1.0.0", &parts);
     let custody = shelf.pull(custody, "1.0.0", &parts);
+    let custody = shelf.pull(custody, "1.0.0", &parts);
     let home = Home::with(FakeBuilds::default(), &custody);
     settle(&home, Vec::new()).await;
     pull(&home, "r:alice.weather:1.0.0").await.unwrap();
-    // The same again is the same version.
-    pull(&home, "r:alice.weather:1.0.0").await.unwrap();
+    // The same again is the same version, which takes no more room.
+    let builds = std::sync::Arc::new(FakeBuilds::default());
+    let quota = std::sync::Arc::new(At(1));
+    let full = compendium::Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+    let pulls = async || {
+        let args = EntryPullArgs {
+            entry: entry("r:alice.weather:1.0.0"),
+            registry: None,
+        };
+        let call = home.admit::<EntryPull>(args).await;
+        EntryHandlers::pull(&full, call).await.map(drop)
+    };
+    assert_eq!(pulls().await, Ok(()));
+    let args = compendium::ops::EntryRemoveArgs {
+        entry: entry("r:alice.weather"),
+    };
+    let call = home.admit::<compendium::ops::EntryRemove>(args).await;
+    EntryHandlers::remove(&*home.compendium, call)
+        .await
+        .map(drop)
+        .unwrap();
+    let refused = pulls().await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "storage_quota_reached");
 
     // And one built here under that name is not it.
     let custody = shelf.pull(FakeCustody::default(), "1.0.0", &parts);
