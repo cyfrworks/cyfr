@@ -242,8 +242,10 @@ async function slice() {
   await sleep(GUARD_MS + 50);
   const placed = () => JSON.stringify(document.querySelector("dialog.system").getBoundingClientRect());
   const before = await page.call(KERNEL, placed);
+  // A script sees the card moved before its window is told of its size, which is as the next frame is drawn: nobody presses in between.
+  await page.call(KERNEL, () => addEventListener("resize", () => void (globalThis.resized = true), { once: true }));
   await page.resize(1000, 700);
-  await page.waitFor(KERNEL, "the card moved", (was) => JSON.stringify(document.querySelector("dialog.system").getBoundingClientRect()) !== was, before);
+  await page.waitFor(KERNEL, "the card moved", (was) => globalThis.resized && JSON.stringify(document.querySelector("dialog.system").getBoundingClientRect()) !== was, before);
   await page.call(KERNEL, click, "dialog.system button", "Allow once");
   await sleep(100);
   assert.equal(await page.call(KERNEL, says, CARD, "Send your OpenAI key?"), true, "a click on a card that just moved is not taken");
