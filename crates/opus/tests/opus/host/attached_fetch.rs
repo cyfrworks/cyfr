@@ -4,7 +4,7 @@
 //! What a request that carries a credential may say itself, and what of its
 //! answer is passed on.
 
-use prima::teller::RequestHead;
+use prima::teller::{RequestHead, TellerRefusal};
 
 use super::children::guest;
 use super::*;
@@ -113,4 +113,31 @@ async fn a_guest_says_nothing_where_the_credential_goes() {
     assert!(matches!(sent, Reply::Frames(_)), "{sent:?}");
     let [sent] = heads(&home).try_into().ok().unwrap();
     assert_eq!(sent.url, format!("https://example.com/items{alike}"));
+}
+
+/// Whoever answers in parts unasked, or compressed, is not passed on. The run
+/// is told so, and its request is one that was answered: nobody has to wonder
+/// whether it was sent.
+#[tokio::test]
+async fn a_run_is_told_why_an_answer_is_not_passed_on() {
+    let custody = FakeCustody::default().answers(Ok(Answer::Refused {
+        why: TellerRefusal::Unmaskable,
+        sent: true,
+    }));
+    let (home, mut worker) = home(vec![LineAnswer::Allow], custody).await;
+    holds_sender(&home).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, SENDER, "api#go").await;
+    let sent = request(1, "said", "", &[]);
+    let Reply::Frames(frames) = runner.call(Callback::AttachedFetch, &sent).await else {
+        panic!("it is answered by frames")
+    };
+    let [Frame::Error { kind, message, .. }] = frames.as_slice() else {
+        panic!("one error frame, of {frames:?}")
+    };
+    assert_eq!(kind, "http_error");
+    assert_eq!(
+        message,
+        "The answer came in part or compressed, and is not passed on."
+    );
+    assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
 }

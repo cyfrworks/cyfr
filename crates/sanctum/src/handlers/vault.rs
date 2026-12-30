@@ -487,9 +487,7 @@ fn stored(
         grant: None,
     };
     if let Some(held) = &held {
-        // One used first is so still where it takes no other's place.
-        row.preferred =
-            held.preferred && is_beside(held, &row) && preferred_beside(rows, &row)?.is_empty();
+        row.preferred = stays_first(rows, held, &row)?;
     }
     Ok((held, row))
 }
@@ -748,6 +746,16 @@ impl VaultHandlers for Sanctum {
                 .ok_or(Repeat::<VaultPut>::unanswerable())
         }))
     }
+}
+
+/// Whether `now` is offered first once it takes the place of `held`: that was,
+/// and can stand in for `now`, and `now` takes that from no other.
+pub(crate) fn stays_first(
+    rows: &Rows<'_, '_>,
+    held: &EntryRow,
+    now: &EntryRow,
+) -> Result<bool, Refusal> {
+    Ok(held.preferred && is_beside(held, now) && preferred_beside(rows, now)?.is_empty())
 }
 
 /// The other credentials beside `row` that are offered first.

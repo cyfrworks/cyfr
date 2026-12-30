@@ -423,6 +423,39 @@ fn a_socket_with_an_extension_is_none() {
     });
 }
 
+/// An answer that is a part is none here either, whether it opens a socket or
+/// says that it opens none.
+#[test]
+fn a_platform_that_answers_with_a_part_is_not_heard() {
+    run(async {
+        let authority = Authority::new();
+        let ranged = OPENED.replace("\r\n\r\n", "\r\nContent-Range: bytes 0-9/20\r\n\r\n");
+        for text in [
+            "HTTP/1.1 206 Partial Content\r\ncontent-length: 0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\ncontent-range: bytes 0-9/20\r\ncontent-length: 0\r\n\r\n",
+            &ranged,
+        ] {
+            let text = text.to_owned();
+            let server = upstream(&authority, GATEWAY, move |mut stream| {
+                let text = text.clone();
+                async move {
+                    request(&mut *stream).await;
+                    let _ = stream.write_all(text.as_bytes()).await;
+                    end_of(&mut *stream).await
+                }
+            });
+            let server = server.await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let mut client = rig.connect();
+            client.say(job(&rig).await).await;
+            assert_eq!(
+                client.hear_refusal().await,
+                (TellerRefusal::Unmaskable, true)
+            );
+        }
+    });
+}
+
 /// What is no socket is let go of at once, and an answer that says so is one
 /// like any other.
 #[test]

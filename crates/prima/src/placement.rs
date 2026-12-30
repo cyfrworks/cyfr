@@ -138,6 +138,7 @@ impl Placement {
                 is_header_name(name)
                     && is_lower
                     && !net::is_framing_or_override(name)
+                    && !net::asks_for_a_part(name)
                     && name != THE_TELLERS
                     && is_header_value(&value)
                     && value.trim() == value

@@ -1436,6 +1436,9 @@ const UNCERTAIN: Refusal = Refusal::new(
     Reason::new("send_uncertain"),
     "The request may or may not have been sent.",
 );
+/// The reason of an answer that came and is not passed on, since no credential
+/// would be found in it: it is a part, or compressed.
+pub const UNMASKABLE: &str = "unmaskable";
 /// A leave is used for the request it was given for.
 const NOT_THIS_REQUEST: Refusal = Refusal::new(
     Class::Forbidden,
@@ -1487,10 +1490,11 @@ pub(crate) const MESSAGE_SPENT: Refusal = Refusal::new(
 /// What the teller's refusal is to the call that met it. Once some of the
 /// request may have been `sent`, the rule it was given up by says nothing of
 /// what the other side did with it, except where that is the other side's
-/// own answer: its provider refused the grant.
+/// own answer: its provider refused the grant, or what it answered cannot be
+/// passed on. What came of the request is not known then either.
 pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
     use TellerRefusal as Why;
-    if sent && why != Why::GrantRefused {
+    if sent && !matches!(why, Why::GrantRefused | Why::Unmaskable) {
         return UNCERTAIN;
     }
     let (class, reason, message) = match why {
@@ -1592,9 +1596,9 @@ pub(crate) fn refusal(why: TellerRefusal, sent: bool) -> Refusal {
             "The other side could not show that it is who it should be.",
         ),
         Why::Unmaskable => (
-            Class::Internal,
-            "unmaskable",
-            "The answer came back in a form a credential could hide in.",
+            Class::Uncertain,
+            UNMASKABLE,
+            "The answer came in part or compressed, and is not passed on.",
         ),
         Why::CredentialEchoed => (
             Class::Internal,

@@ -689,17 +689,16 @@ async fn a_teller_that_goes_away_unanswering_leaves_a_send_uncertain_and_is_not_
 
 /// Whatever the rule was, a request that may have gone out is one nobody
 /// can say the end of. One that did not is refused by its rule, and so is
-/// one that was the provider's to refuse: that is its answer.
+/// one that was the provider's to refuse: that is its answer. Of an answer
+/// that is not passed on that much is said, though not what it says came of
+/// the request.
 #[tokio::test]
 async fn a_send_given_up_once_it_may_have_gone_out_is_uncertain() {
     const REFUSED: (Class, &str) = (Class::SetupRequired, "grant_refused");
+    const UNREAD: (Class, &str) = (Class::Uncertain, "unmaskable");
     let (teller, path) = Teller::bind();
     let cases = [
-        (
-            TellerRefusal::Unmaskable,
-            UNCERTAIN,
-            (Class::Internal, "unmaskable"),
-        ),
+        (TellerRefusal::Unmaskable, UNREAD, UNREAD),
         (
             TellerRefusal::TooLarge,
             UNCERTAIN,

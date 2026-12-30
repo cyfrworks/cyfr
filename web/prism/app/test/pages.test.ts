@@ -189,12 +189,12 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
 
 test("a credential that says no place in a request is not said to be sent, and is given again where it is", async () => {
   const of = (entry: string, kind: string, more: Json = {}) => ({ entry, name: entry, kind, hosts: ["api.example"], default: false, disclosable: false, revision: 1, state: "live", ...more });
-  const listed = [of("key", "api_key"), of("account", "oauth"), of("bot", "chat", { placement: "/bot{}" }), of("client", "oauth_client"), of("signs", "signing", { hosts: [] })];
+  const listed = [of("key", "api_key"), of("account", "oauth"), of("bot", "chat", { placement: "/bot{}" }), of("client", "oauth_client"), of("signs", "signing"), of("parts", "bundle", { disclosable: true })];
   const { ground: on, kernel } = await ground({ "vault.list": { entries: { entries: listed, more: false } } });
   const made = await shown(settings(on, "credentials"));
   const rows = made.classed("row") as Page[];
   const says = rows.map((row) => /not sent until you [a-z ]+(?= ·|[A-Z]|$)|sent to api\.example/.exec(row.textContent)?.[0]);
-  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined]);
+  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined, undefined]);
   rows[0]!.button("Replace").click();
   rows[1]!.button("Connect again").click();
   await settle();

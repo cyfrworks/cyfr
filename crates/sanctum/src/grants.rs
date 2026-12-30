@@ -37,7 +37,7 @@ use crate::custody::{
 use crate::deck;
 use crate::entropy;
 use crate::gate::{Basis, Caller};
-use crate::handlers::{BINDING, read};
+use crate::handlers::{BINDING, read, stays_first};
 use crate::instead::{self, STAYS, instead};
 use crate::live::whose;
 use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer, VaultAuthorizeArgs};
@@ -606,7 +606,7 @@ fn taken(
     let Some(held) = held else {
         return Ok(Vec::new());
     };
-    let now = EntryRow {
+    let mut now = EntryRow {
         name: name.to_owned(),
         provider: Some(provider.to_owned()),
         destination: destination.clone(),
@@ -616,6 +616,7 @@ fn taken(
         state: EntryState::Live,
         ..held.clone()
     };
+    now.preferred = stays_first(rows, held, &now)?;
     instead(rows, Some(held), &now, STAYS)
 }
 
@@ -884,7 +885,7 @@ impl Vault {
                 asked.is_instead_of(&rows, there.as_ref())?;
                 vault::free(&rows, athanor, entry, &asked.name)?;
                 vault::make_room(&rows, athanor, entry, &asked.name, now)?;
-                let row = EntryRow {
+                let mut row = EntryRow {
                     id: entry,
                     athanor,
                     name: asked.name,
@@ -893,7 +894,7 @@ impl Vault {
                     destination: binding.destination.clone(),
                     placement: binding.placement.clone(),
                     disclosable: binding.disclosable,
-                    preferred: there.as_ref().is_some_and(|there| there.preferred),
+                    preferred: false,
                     state: EntryState::Live,
                     revision: binding.revision,
                     entered: binding.revision,
@@ -905,6 +906,7 @@ impl Vault {
                 };
                 match &there {
                     Some(held) => {
+                        row.preferred = stays_first(&rows, held, &row)?;
                         rows.set_entry(&row)?;
                         deck::gives_instead(&rows, held, &row)?;
                     }
