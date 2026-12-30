@@ -43,6 +43,14 @@
 #                                      reserved name (RESERVED_NAME) is
 #                                      RESERVED and its lookup
 #                                      HANDLE_NOT_FOUND, as at cyfr.run
+#   POST /v1/tokens/mint, /list, /revoke
+#                                      a signed tokens.mint, tokens.list or
+#                                      tokens.revoke: a key of the one name the
+#                                      identifier holds, whose text is answered
+#                                      this once and kept nowhere, the keys it
+#                                      made that stand, and the end of one. Its
+#                                      keys push nothing: the stand-in has no
+#                                      entries
 #   GET  /account/config.json          the account service's configuration:
 #                                      its directory, its origin as the
 #                                      registry, and its policy, under its
@@ -51,8 +59,8 @@
 #   GET  /account/{name}               with --pages DIR, the account pages
 #                                      of that built bundle
 #                                      (web/account/dist): new, sign, add,
-#                                      recover and devices from their .html
-#                                      files, and sw.js, account.js and
+#                                      recover, devices and publishing from
+#                                      their .html files, and sw.js, account.js and
 #                                      account.css, each with the quoted
 #                                      SHA-256 hex of its bytes as ETag,
 #                                      answered 304 to an If-None-Match
@@ -89,12 +97,13 @@
 # A GET of a route it does not own answers 404, and any other method on
 # one answers 405: nothing is forwarded, and nothing leaves the machine.
 #
-# The state file holds the policy acceptances, the names, the logs and the
-# tombstoned identifiers, written after every write, and the directory URL
+# The state file holds the policy acceptances, the names, the publishing keys
+# without their text, the logs and the tombstoned identifiers, written after every write, and the directory URL
 # the stand-in serves under "directory", recorded when the file is made; a
 # start naming another directory than the file's refuses.
 
 import argparse
+import base64
 import hashlib
 import http.server
 import json
@@ -104,7 +113,9 @@ import signal
 import ssl
 import sys
 import threading
+import time
 import urllib.parse
+import uuid
 
 MAX_BODY = 16_384
 # Each account page served with --pages: its name under /account/, its
@@ -115,6 +126,7 @@ PAGES = [
     ("add", "add.html", "text/html; charset=utf-8"),
     ("recover", "recover.html", "text/html; charset=utf-8"),
     ("devices", "devices.html", "text/html; charset=utf-8"),
+    ("publishing", "publishing.html", "text/html; charset=utf-8"),
     ("sw.js", "sw.js", "text/javascript; charset=utf-8"),
     ("account.js", "account.js", "text/javascript; charset=utf-8"),
     ("account.css", "account.css", "text/css; charset=utf-8"),
@@ -134,6 +146,8 @@ HANDLE_PROTOCOL = "cyfr-handle/v1"
 # match before a final newline.
 IDENTIFIER = re.compile(r"^per_[0-9a-f]{64}$")
 HANDLE = re.compile(r"^[a-z0-9](?:[a-z0-9]|-(?=[a-z0-9])){0,38}$")
+LABEL = re.compile(r"^[\x20-\x7e]{1,64}$")
+TOKEN_ID = re.compile(r"^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$")
 DIGEST = re.compile(r"^sha256:[0-9a-f]{64}$")
 POSITION = re.compile(r"^-?[0-9]{1,10}$")
 ENVELOPE = ["body", "expires_at", "identifier", "nonce", "operation", "protocol", "registry", "sig", "signer"]
@@ -199,7 +213,7 @@ class State:
                     % (path, self.data.get("directory"), directory)
                 )
         else:
-            self.data = {"directory": directory, "accepted": {}, "names": {}, "logs": {}, "gone": []}
+            self.data = {"directory": directory, "accepted": {}, "names": {}, "tokens": [], "logs": {}, "gone": []}
             self.save()
 
     def save(self):
@@ -341,6 +355,49 @@ class StandIn:
             data["names"][handle] = identifier
             self.state.save()
         return (201 if holder is None else 200), jcs({"handle": handle, "identifier": identifier})
+
+    def mint(self, raw):
+        identifier, body = self.signed(raw, "tokens.mint", ["label", "namespace"])
+        label, namespace = body["label"], body["namespace"]
+        if not isinstance(label, str) or not LABEL.fullmatch(label) or not isinstance(namespace, str) or not HANDLE.fullmatch(namespace):
+            raise registry_refusal(400, "REQUEST_MALFORMED")
+        made = {
+            "id": str(uuid.uuid4()),
+            "label": label,
+            "namespace": namespace,
+            "created_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        }
+        with self.state.lock:
+            data = self.state.data
+            if data["accepted"].get(identifier) != POLICY_VERSION:
+                raise registry_refusal(412, "POLICY_ACCEPTANCE_REQUIRED", "accept the policy", required_version=POLICY_VERSION)
+            if data["names"].get(namespace) != identifier:
+                raise registry_refusal(403, "NOT_YOUR_NAMESPACE")
+            data["tokens"].insert(0, dict(made, by=identifier))
+            self.state.save()
+        text = base64.b32encode(os.urandom(32)).decode("ascii").rstrip("=").lower()
+        return 200, jcs(dict(made, token="cyfr_pt_" + text))
+
+    def list_tokens(self, raw):
+        identifier, _ = self.signed(raw, "tokens.list", [])
+        with self.state.lock:
+            data = self.state.data
+            names = [{"namespace": name, "kind": "personal"} for name, held in data["names"].items() if held == identifier]
+            tokens = [{key: value for key, value in token.items() if key != "by"} for token in data["tokens"] if token["by"] == identifier]
+        return 200, jcs({"namespaces": names, "tokens": tokens})
+
+    def revoke(self, raw):
+        identifier, body = self.signed(raw, "tokens.revoke", ["id"])
+        if not isinstance(body["id"], str) or not TOKEN_ID.fullmatch(body["id"]):
+            raise registry_refusal(400, "REQUEST_MALFORMED")
+        with self.state.lock:
+            tokens = self.state.data["tokens"]
+            held = next((token for token in tokens if token["id"] == body["id"] and token["by"] == identifier), None)
+            if held is None:
+                raise registry_refusal(404, "TOKEN_NOT_FOUND")
+            tokens.remove(held)
+            self.state.save()
+        return 200, jcs({"id": body["id"]})
 
     # ---- the directory ------------------------------------------------------
 
@@ -510,6 +567,9 @@ class StandIn:
             ("v1", "legal", "version"): ("GET", lambda: (200, jcs({"policies": [], "policy_version": POLICY_VERSION}))),
             ("v1", "legal", "accept"): ("POST", lambda: self.accept(read_body())),
             ("v1", "namespaces", "personal", "claim"): ("POST", lambda: self.claim(read_body())),
+            ("v1", "tokens", "mint"): ("POST", lambda: self.mint(read_body())),
+            ("v1", "tokens", "list"): ("POST", lambda: self.list_tokens(read_body())),
+            ("v1", "tokens", "revoke"): ("POST", lambda: self.revoke(read_body())),
             ("directory", "v1", "register"): ("POST", lambda: self.register(read_body())),
         }
         owned = routes.get(tuple(parts))

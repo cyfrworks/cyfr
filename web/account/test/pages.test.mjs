@@ -14,11 +14,13 @@ import {adding, readDevice, run as addRun} from "../src/pages/add.js"
 import {here, listing, namedByPasskey} from "../src/pages/common.js"
 import {removal, run as devicesRun} from "../src/pages/devices.js"
 import {Creation, run as createdRun} from "../src/pages/new.js"
+import {run as publishingRun} from "../src/pages/publishing.js"
 import {Recovery, run as recoveryRun} from "../src/pages/recover.js"
 import {describe as describeRequest, readSigned, run as run_sign, sign} from "../src/pages/sign.js"
 import {digest, fragment, named, parseFragment} from "../src/sign_in.js"
 import {ROUTES} from "../src/registry.js"
 import {attempt, words} from "../src/view.js"
+import {verifyAssertion} from "../src/webauthn.js"
 
 const read = (name) => JSON.parse(readFileSync(new URL(`../../../contracts/vectors/${name}`, import.meta.url), "utf8"))
 const signIn = read("sign_in.json")
@@ -144,11 +146,18 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
   async function registryWrite(path, body) {
     const request = JSON.parse(body)
     const {state} = await walk(logs.get(request.identifier))
-    const pub = state.recovery[0]
-    const key = await crypto.subtle.importKey("raw", unb64(pub, 32), {name: "Ed25519"}, false, ["verify"])
     const {sig, ...unsigned} = request
-    if (!(await crypto.subtle.verify("Ed25519", key, unb64(sig, 64), utf8(jcs(unsigned))))) return envelope(401, "BAD_SIGNATURE")
+    if (typeof sig === "string") {
+      const pub = state.recovery[0]
+      const key = await crypto.subtle.importKey("raw", unb64(pub, 32), {name: "Ed25519"}, false, ["verify"])
+      if (!(await crypto.subtle.verify("Ed25519", key, unb64(sig, 64), utf8(jcs(unsigned))))) return envelope(401, "BAD_SIGNATURE")
+    } else {
+      const passkey = state.keys.find((key) => key.kind === "passkey" && key.kid === request.signer)
+      const proof = Object.fromEntries(Object.entries(sig).map(([part, text]) => [part, unb64(text, 1, 16384)]))
+      if (!passkey || (await verifyAssertion(proof, unb64(passkey.pub, 65), await sha256(utf8(jcs(unsigned))), ORIGIN, RP_ID)) !== "ok") return envelope(401, "BAD_SIGNATURE")
+    }
     sent.push(request)
+    if (path.startsWith("/v1/tokens/")) return tokenWrite(request)
     if (path === "/v1/legal/accept") {
       if (request.body.policy_version !== policy.version) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
       accepted.set(request.identifier, request.body.policy_version)
@@ -167,6 +176,32 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     const headers = wait === null ? {} : {"Retry-After": String(wait)}
     if (pathname.startsWith("/directory/")) return json(429, {error: "rate_limited", retry_after: wait}, headers)
     return json(429, {errors: [{code: "RATE_LIMITED", message: "rate limit exceeded"}]}, headers)
+  }
+
+  // The keys the registry holds, each with whose it is and its text's stand-in,
+  // of the namespaces an account may publish under: its name, and publishers it
+  // is a member of.
+  const tokens = []
+  const publishers = new Map()
+  function tokenWrite({operation, identifier, body}) {
+    const own = [
+      ...[...handles].filter(([, holder]) => holder === identifier).map(([namespace]) => ({namespace, kind: "personal"})),
+      ...(publishers.get(identifier) ?? []).map((namespace) => ({namespace, kind: "publisher", role: "member"}))
+    ]
+    const listed = ({by: _by, token: _token, ...token}) => token
+    if (operation === "tokens.list") return json(200, {namespaces: own, tokens: tokens.filter(({by}) => by === identifier).map(listed)})
+    if (operation === "tokens.revoke") {
+      const at = tokens.findIndex(({id, by}) => id === body.id && by === identifier)
+      if (at < 0) return envelope(404, "TOKEN_NOT_FOUND")
+      tokens.splice(at, 1)
+      return json(200, {id: body.id})
+    }
+    if (policy && accepted.get(identifier) !== policy.version) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
+    if (!own.some(({namespace}) => namespace === body.namespace)) return envelope(403, "NOT_YOUR_NAMESPACE")
+    const n = String(tokens.length + 1)
+    const made = {id: `0f8fad5b-d9cb-469f-a165-${n.padStart(12, "0")}`, ...body, created_at: "2026-09-21T14:13:20Z", token: `cyfr_pt_${n.padStart(52, "a").replace(/\d/g, (d) => "bcdefghijk"[d])}`}
+    tokens.unshift({...made, by: identifier})
+    return json(200, made)
   }
 
   async function fetch(url, init = {}) {
@@ -192,7 +227,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     if (init.method === "POST") {
       const answer = pathname.startsWith("/directory/") ? await directoryWrite(pathname, init.body) : await registryWrite(pathname, init.body)
       if (losing.delete(pathname)) throw new TypeError("network")
-      return answer
+      return net.answers ? json(200, net.answers) : answer
     }
     const identifier = pathname.split("/")[3]
     const entries = logs.get(identifier)
@@ -202,7 +237,9 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     return json(200, {identifier, from: after + 1, next: null, head: state.head, length: entries.length, entries: entries.slice(after + 1)})
   }
 
-  return {fetch, logs, handles, sent, lose: (path) => losing.add(path), refuseOnce: (path, wait) => busy.set(path, wait)}
+  // `answers`, while it is set, is what every write is answered with once it is done.
+  const net = {fetch, logs, handles, sent, tokens, publishers, answers: null, lose: (path) => losing.add(path), refuseOnce: (path, wait) => busy.set(path, wait)}
+  return net
 }
 
 function memoryStorage() {
@@ -1362,7 +1399,9 @@ describe("review regressions", () => {
     const bodies = {
       "handle.claim": {handle: "mira"},
       "policy.accept": {policy_version: "2026-11"},
-      "tokens.mint": {label: "laptop token"},
+      "tokens.mint": {label: "laptop token", namespace: "acme-corp.example.com"},
+      "tokens.list": {},
+      "tokens.revoke": {id: "0f8fad5b-d9cb-469f-a165-70867728950e"},
       "appeal.file": {action_type: "takedown", action_ref: "case-123", argument: "This names another entry."},
       "publisher.claim": {slug: "example.com"},
       "publisher.verify": {slug: "example.com", label: "founder token"}
@@ -1493,6 +1532,200 @@ describe("one press at a time", () => {
     await doc.getElementById("use-passkey").click()
     assert.equal(doc.getElementById("use-passkey").hidden, true)
     assert.equal(doc.activeElement, doc.getElementById("ask-error"))
+  })
+})
+
+describe("/account/publishing", () => {
+  // The page of an account named alice, whose passkey answers, and what its
+  // browser keeps.
+  async function publishing({policy = null, publishers = []} = {}) {
+    const net = world({policy})
+    const account = await accountWithPasskey(net)
+    net.publishers.set(account.identifier, publishers)
+    const before = account.passkey.calls.length
+    const prompts = () => account.passkey.calls.length - before
+    const opened = async () => {
+      const doc = documentFor("publishing")
+      const at = (id) => doc.getElementById(id)
+      const addresses = []
+      const env = {...account.env, leaves: null, readdress: (address) => addresses.push(address), leaving: (does) => (env.leaves = does)}
+      await publishingRun(doc, env)
+      const lines = () => at("keys").children.map((row) => row.children[0].textContent)
+      const make = async (label, namespace = "alice") => {
+        at("label").value = label
+        at("namespace").value = namespace
+        await at("make-key").click()
+      }
+      return {doc, at, env, lines, make, addresses}
+    }
+    return {...account, net, prompts, opened, page: await opened()}
+  }
+  const refused = () => Object.assign(new Error("not allowed"), {name: "NotAllowedError"})
+  const shown = (doc) => doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+  const everything = (doc) => {
+    const text = (node) => [node.textContent ?? "", node.value ?? "", ...(node.children ?? []).flatMap(text)]
+    return doc.querySelectorAll().flatMap((section) => text(section)).join(" ") + ["key", "label", "list-error", "copy"].map((id) => text(doc.getElementById(id)).join(" ")).join(" ")
+  }
+
+  test("a key is made for the namespace chosen, shown once, and listed by its name alone from then on", async () => {
+    const {net, prompts, opened, page, env, identifier} = await publishing({publishers: ["acme-corp.example.com"]})
+    const {doc, at, lines, make, addresses} = page
+    await at("open").click()
+    assert.deepEqual([shown(doc), prompts(), lines(), at("no-keys").hidden, at("make").hidden, at("no-name").hidden], [["list"], 2, [], false, false, true])
+    assert.deepEqual(at("namespace").children.map(({value, textContent}) => [value, textContent]), [["alice", "@alice"], ["acme-corp.example.com", "acme-corp.example.com"]])
+    await make("  build machine ", "acme-corp.example.com")
+    const [{token, by}] = net.tokens
+    assert.deepEqual([shown(doc), at("key").textContent, prompts(), by], [["made"], token, 3, identifier])
+    assert.deepEqual(net.sent.at(-1).body, {label: "build machine", namespace: "acme-corp.example.com"})
+    assert.equal(env.storage.length, 0, "the browser keeps nothing of it")
+    assert.deepEqual(addresses, [], "nor does an address")
+    at("saved").click()
+    assert.deepEqual([shown(doc), at("key").textContent, at("copy").onclick], [["list"], "", null])
+    assert.equal(everything(doc).includes(token), false)
+    assert.equal(lines().length, 1)
+    assert.match(lines()[0], /^build machine, for acme-corp\.example\.com, made .*2026.*, never used$/)
+
+    const again = await opened()
+    await again.at("open").click()
+    assert.deepEqual(again.lines(), lines())
+    assert.equal(everything(again.doc).includes(token), false)
+  })
+
+  test("a key on the page is gone once the page is left, also where the browser shows it again as it was", async () => {
+    const {net, page} = await publishing()
+    await page.at("open").click()
+    await page.make("laptop")
+    page.env.leaves()
+    assert.deepEqual([shown(page.doc), page.at("key").textContent, everything(page.doc).includes(net.tokens[0].token)], [["list"], "", false])
+    assert.match(page.lines()[0], /^laptop, for @alice, /)
+  })
+
+  test("a key is ended after a question, and one that has ended already is gone as well", async () => {
+    const {net, prompts, page} = await publishing()
+    const {at, lines, make} = page
+    await at("open").click()
+    for (const name of ["laptop", "phone"]) {
+      await make(name)
+      at("saved").click()
+    }
+    const row = (n) => at("keys").children[n]
+    const asked = prompts()
+    row(0).children[1].click()
+    assert.deepEqual([row(0).children[1].textContent, row(0).children[2].textContent, prompts()], ["End phone? Nothing can be published with it any more. What is published stays.", "End", asked])
+    row(0).children[3].click()
+    assert.equal(net.tokens.length, 2, "Keep ends nothing")
+    row(0).children[1].click()
+    await row(0).children[2].click()
+    assert.deepEqual([net.tokens.map(({label}) => label), lines().length, prompts()], [["laptop"], 1, asked + 1])
+    net.tokens.length = 0
+    row(0).children[1].click()
+    await row(0).children[2].click()
+    assert.deepEqual([lines(), at("list-error").textContent, at("no-keys").hidden], [[], "", false])
+  })
+
+  test("who has no name is sent to get one, and a key without a name, or with one nobody can read, is not asked for", async () => {
+    const {net, page, prompts} = await publishing()
+    await page.at("open").click()
+    const sent = net.sent.length
+    for (const [name, says] of [["  ", "Give the key a name."], ["Café", "Use plain letters, digits and signs for the name, 64 at most."]]) {
+      await page.make(name)
+      assert.deepEqual([page.at("list-error").textContent, net.sent.length, prompts()], [says, sent, 2])
+    }
+    net.handles.clear()
+    await page.make("laptop")
+    assert.equal(page.at("list-error").textContent, "You may not publish under that name any more.")
+    const nameless = await publishing()
+    nameless.net.handles.clear()
+    await nameless.page.at("open").click()
+    assert.deepEqual([nameless.page.at("make").hidden, nameless.page.at("no-name").hidden], [true, false])
+  })
+
+  test("a key whose answer was lost is found by looking again, and can be ended there", async () => {
+    const {net, page} = await publishing()
+    const {at, lines, make} = page
+    await at("open").click()
+    net.lose("/v1/tokens/mint")
+    await make("laptop")
+    assert.deepEqual([shown(page.doc), at("list-error").textContent, at("look").hidden, lines()], [["list"], "CYFR could not be reached. Check your connection and try again.", false, []])
+    await at("look").click()
+    assert.deepEqual([lines().length, at("look").hidden, at("list-error").textContent, everything(page.doc).includes(net.tokens[0].token)], [1, true, "", false])
+    at("keys").children[0].children[1].click()
+    net.lose("/v1/tokens/revoke")
+    await at("keys").children[0].children[2].click()
+    assert.deepEqual([net.tokens.length, lines().length, at("look").hidden], [0, 1, false])
+    await at("look").click()
+    assert.deepEqual(lines(), [])
+  })
+
+  test("an answer that is no key's, as something between may give, makes none on the page, and is looked for again", async () => {
+    const {net, page} = await publishing()
+    const {at, lines, make} = page
+    await at("open").click()
+    for (const answer of ["<html>Sign in to this network</html>", "{}", JSON.stringify({id: "x", token: "cyfr_pt_x"})]) {
+      net.answers = answer
+      await make("laptop")
+      assert.deepEqual([shown(page.doc), at("list-error").textContent, at("look").hidden, at("key").textContent, lines()], [["list"], "CYFR could not be reached. Check your connection and try again.", false, "", []], answer)
+    }
+    net.answers = null
+    await at("look").click()
+    assert.equal(lines().length, 3, "what the registry made is there")
+  })
+
+  test("terms that changed are asked for before the key is made, and again when they change once more", async () => {
+    const policy = {version: "v1", url: `${ORIGIN}/terms`}
+    const {net, page, prompts} = await publishing({policy})
+    const {doc, at, make} = page
+    await at("open").click()
+    policy.version = "v2"
+    await make("laptop")
+    assert.deepEqual([shown(doc), at("policy-again-version").textContent, at("policy-again-submit").disabled, net.tokens.length], [["policy-again"], ", version v2", true, 0])
+    const accepts = async () => {
+      at("accept-again").checked = true
+      at("accept-again").handlers.change()
+      await at("policy-again-submit").click()
+    }
+    policy.version = "v3"
+    await accepts()
+    assert.deepEqual([shown(doc), at("policy-again-version").textContent, at("accept-again").checked, net.tokens.length], [["policy-again"], ", version v3", false, 0])
+    const asked = prompts()
+    await accepts()
+    assert.deepEqual([shown(doc), at("key").textContent, net.tokens[0].label, prompts()], [["made"], net.tokens[0].token, "laptop", asked + 2])
+  })
+
+  test("a passkey refused at the list is not asked twice again, and an answer that comes too late sends nothing", async () => {
+    const {net, passkey, prompts, page, env} = await publishing()
+    const {at} = page
+    const {assert: answers} = passkey
+    let refusals = 0
+    passkey.assert = (options) => (options.allow && refusals++ === 0 ? Promise.reject(refused()) : answers.call(passkey, options))
+    await at("open").click()
+    assert.deepEqual([shown(page.doc), at("ask-error").textContent], [["ask"], "The passkey was not used. Try again."])
+    const asked = prompts()
+    await at("open").click()
+    assert.deepEqual([shown(page.doc), prompts()], [["list"], asked + 1])
+    const sent = net.sent.length
+    passkey.assert = async (options) => {
+      env.clock.now += 120_000
+      return answers.call(passkey, options)
+    }
+    await page.make("laptop")
+    assert.deepEqual([page.at("list-error").textContent, net.sent.length, page.at("look").hidden], ["That took too long. Try again.", sent, true])
+  })
+
+  test("as many keys as the registry makes in an hour says so, and holds the button that long", async (t) => {
+    const {net, page} = await publishing()
+    await page.at("open").click()
+    t.mock.timers.enable({apis: ["setTimeout"]})
+    try {
+      net.refuseOnce("/v1/tokens/mint", 3600)
+      await page.make("laptop")
+      assert.deepEqual([page.at("list-error").textContent, page.at("make-key")["aria-disabled"]], ["Too many tries. Try again in 60 minutes.", "true"])
+      t.mock.timers.tick(3600 * 1000)
+      await page.make("laptop")
+      assert.deepEqual(shown(page.doc), ["made"])
+    } finally {
+      t.mock.timers.reset()
+    }
   })
 })
 
@@ -2182,7 +2415,7 @@ test("the service worker keeps each page under its address alone, whatever its f
   }
   try {
     await import("../src/sw.js")
-    const pages = ["new", "sign", "add", "recover", "devices"]
+    const pages = ["new", "sign", "add", "recover", "devices", "publishing"]
     for (const page of pages) {
       globalThis.fetch = async () => ({ok: true, redirected: false, body: page, clone: () => ({body: page})})
       assert.equal(await asked(`${scope}${page}#attempt=secret`), page)
@@ -2700,7 +2933,7 @@ describe("ways on", () => {
   // A passkey the browser holds may be on no account, and then no page is
   // refused it by the browser: the recovery code waits for no refusal.
   test("each page that asks a passkey shows the recovery code under its button from the start, once, and nothing hides it", () => {
-    for (const page of ["sign", "devices", "add"]) {
+    for (const page of ["sign", "devices", "add", "publishing"]) {
       const ask = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").match(/<section id="ask" hidden>([\s\S]*?)<\/section>/)[1]
       assert.equal(ask.match(/recovery code/g).length, 1, page)
       const before = ask.slice(0, ask.search(/<p>(?:No passkey on this device\? )?<a href="recover"[^>]*>Use your recovery code<\/a>(?: instead)?\.<\/p>/))
@@ -2729,13 +2962,13 @@ describe("ways on", () => {
   // the recovery page, and a device's key by the link the device shows.
   test("no page sends anybody to an app or a box, and the page that adds a device ends with it added", () => {
     const html = (page) => readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8")
-    for (const page of ["new", "sign", "add", "recover", "devices"]) assert.doesNotMatch(html(page), /\bapp\b|\bbox\b|approve/i, page)
+    for (const page of ["new", "sign", "add", "recover", "devices", "publishing"]) assert.doesNotMatch(html(page), /\bapp\b|\bbox\b|approve/i, page)
     assert.ok(html("devices").includes('To remove the passkey you are using, use another one or <a href="recover">your recovery code</a>.'), "nor to a device for what a passkey or the code alone does")
     assert.match(html("add").match(/<section id="added" hidden>([\s\S]*?)<\/section>/)[1], /<h1>Added<\/h1>\s*<p>Your device is on your account\. Go on there\.<\/p>/)
   })
 
   test("the terms and the privacy policy are a link on every page, whatever it shows, in a tab of their own", () => {
-    for (const page of ["new", "sign", "add", "recover", "devices"]) {
+    for (const page of ["new", "sign", "add", "recover", "devices", "publishing"]) {
       const after = readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").split("</main>")[1]
       const links = [...after.matchAll(/<a href="([^"]+)" target="_blank" rel="noopener noreferrer">([^<]+)<\/a>/g)].map(([, to, text]) => [to, text])
       assert.deepEqual(links, [["/legal/terms", "Terms"], ["/legal/privacy", "Privacy"]], page)

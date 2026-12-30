@@ -37,6 +37,11 @@ const WORDS = {
     "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
   already_held: "This device or password manager already has your passkey. Make the new one on another.",
   timed_out: "That took too long. Try again.",
+  label_empty: "Give the key a name.",
+  label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",
+  not_your_namespace: "You may not publish under that name any more.",
+  namespace_reserved: "Nothing can be published under that name now.",
+  banned: "This account may not publish.",
   no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
   rate_limited: "Too many tries. Wait a minute and try again."
 }
@@ -187,9 +192,10 @@ export function focusOn(element) {
 /**
  * A key's row (`listing`), named by its kid: its label and a Remove button
  * that asks first, then calls `remove(button)` from its own Remove; the
- * passkey in use gets no button.
+ * passkey in use gets no button. `says` has the button's word and the question
+ * for a key of another kind.
  */
-export function keyRow(doc, {kid, label, current}, remove) {
+export function keyRow(doc, {kid, label, current}, remove, says = {press: "Remove", question: `Remove ${label}? It stops working at every CYFR.`}) {
   const row = doc.createElement("li")
   row.setAttribute("data-kid", kid)
   const text = doc.createElement("span")
@@ -198,14 +204,14 @@ export function keyRow(doc, {kid, label, current}, remove) {
   if (current) return row
   const ask = doc.createElement("button")
   ask.type = "button"
-  ask.textContent = "Remove"
+  ask.textContent = says.press
   ask.addEventListener("click", () => {
     const question = doc.createElement("span")
-    question.textContent = `Remove ${label}? It stops working at every CYFR.`
+    question.textContent = says.question
     const yes = doc.createElement("button")
     yes.type = "button"
     yes.className = "danger"
-    yes.textContent = "Remove"
+    yes.textContent = says.press
     yes.addEventListener("click", () => remove(yes))
     const keep = doc.createElement("button")
     keep.type = "button"

@@ -5,9 +5,9 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 
-import {unb64} from "../src/encoding.js"
+import {jcs, unb64} from "../src/encoding.js"
 import {ed25519Key} from "../src/identity.js"
-import {REFUSALS, compose, handleAnswer, readToSign, refusal, signWith} from "../src/registry.js"
+import {REFUSALS, compose, handleAnswer, readToSign, refusal, signWith, tokensAnswer} from "../src/registry.js"
 
 const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/registry_wire.json", import.meta.url), "utf8"))
 
@@ -42,6 +42,30 @@ describe("registry_wire.json", () => {
   test("reads each handle answer for the handle and registry asked, or its refusal", () => {
     for (const {name, bytes, handle, registry, result, error} of vectors.answers) {
       assert.deepEqual(handleAnswer(bytes, handle, registry), result ? {answer: result} : {error}, name)
+    }
+  })
+
+  test("reads each answer about tokens for its operation, or its refusal", () => {
+    for (const {name, operation, bytes, result, error} of vectors.tokens) {
+      assert.deepEqual(tokensAnswer(bytes, operation), result ? {answer: result} : {error}, name)
+      if (result) assert.equal(`${jcs(result)}\n`, bytes, name)
+    }
+  })
+
+  test("takes as a token's namespace what is a handle or a publisher, and nothing else", () => {
+    const {signer: _signer, sig: _sig, ...toSign} = vectors.requests.tokens_mint.request
+    const reads = (namespace) => {
+      try {
+        return Boolean(readToSign({...toSign, body: {...toSign.body, namespace}}))
+      } catch (_error) {
+        return false
+      }
+    }
+    const {handles, publishers} = vectors.slugs
+    for (const namespace of [...handles.valid, ...publishers.valid]) assert.equal(reads(namespace), true, namespace)
+    for (const namespace of [...handles.invalid, ...publishers.invalid]) {
+      const other = handles.valid.includes(namespace) || publishers.valid.includes(namespace)
+      assert.equal(reads(namespace), other, namespace)
     }
   })
 

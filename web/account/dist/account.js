@@ -571,79 +571,35 @@
     run: () => run
   });
 
-  // attempts.js
-  var PREFIX = "cyfr-account-attempt:";
-  var LIFETIME_MS = 24 * 60 * 60 * 1e3;
-  function attempts(storage2, now) {
-    const keys2 = () => {
-      try {
-        return Array.from({ length: storage2.length }, (_, i) => storage2.key(i)).filter((key) => key?.startsWith(PREFIX));
-      } catch (_error) {
-        return [];
-      }
-    };
-    const read2 = (key) => {
-      try {
-        return JSON.parse(storage2.getItem(key));
-      } catch (_error) {
-        return null;
-      }
-    };
-    const waitsOf = (identifier2) => read2(PREFIX + identifier2)?.waits ?? {};
-    const drop = (key) => {
-      try {
-        storage2.removeItem(key);
-      } catch (_error) {
-      }
-    };
-    return {
-      /** The attempts still open, oldest first; expired or unreadable ones are removed. */
-      list() {
-        const open = [];
-        for (const key of keys2()) {
-          const attempt2 = read2(key);
-          if (attempt2 && typeof attempt2.created_at === "number" && now() - attempt2.created_at < LIFETIME_MS) open.push(attempt2);
-          else drop(key);
-        }
-        return open.sort((a, b) => a.created_at - b.created_at);
-      },
-      /** When each refused request of the attempt `identifier` may be sent again, as any tab saved it. */
-      waits: waitsOf,
-      save(attempt2) {
-        const waits = { ...waitsOf(attempt2.identifier) };
-        for (const [request, until] of Object.entries(attempt2.waits ?? {})) waits[request] = Math.max(until, waits[request] ?? 0);
-        try {
-          storage2.setItem(PREFIX + attempt2.identifier, JSON.stringify({ ...attempt2, waits }));
-        } catch (_error) {
-        }
-      },
-      remove(identifier2) {
-        drop(PREFIX + identifier2);
-      }
-    };
-  }
-
   // registry.js
   var PROTOCOL2 = "cyfr-registry-request/v2";
   var HANDLE_PROTOCOL = "cyfr-handle/v1";
   var MAX_BYTES = 16384;
   var NONCE_BYTES = 16;
-  var LIFETIME_MS2 = 12e4;
+  var LIFETIME_MS = 12e4;
   var ROUTES = {
     "handle.claim": "/v1/namespaces/personal/claim",
-    "policy.accept": "/v1/legal/accept"
+    "policy.accept": "/v1/legal/accept",
+    "tokens.mint": "/v1/tokens/mint",
+    "tokens.list": "/v1/tokens/list",
+    "tokens.revoke": "/v1/tokens/revoke"
   };
   var ENVELOPE = ["protocol", "registry", "operation", "identifier", "nonce", "expires_at", "body"];
   var PERSONAL = /^[a-z0-9]+(-[a-z0-9]+)*$/;
   var PUBLISHER_LABEL = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$/;
   var LABEL = /^[\x20-\x7E]{1,64}$/;
+  var TOKEN_ID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+  var TOKEN = /^cyfr_pt_[a-z2-7]{52}$/;
+  var TIME = /^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/;
   var BLANK = /^[ \t\r\n]*$/;
   var control = (value) => Array.from(value).some((char) => char.charCodeAt(0) < 32 || char.charCodeAt(0) === 127);
   var text = (max) => (value) => typeof value === "string" && value !== "" && utf8(value).length <= max && !control(value);
   var slug = (value) => typeof value === "string" && value.includes(".") && value.length <= 253 && value.split(".").every((label) => PUBLISHER_LABEL.test(label));
   var BODIES = {
     "handle.claim": ["handle"],
-    "tokens.mint": ["label"],
+    "tokens.mint": ["label", "namespace"],
+    "tokens.list": [],
+    "tokens.revoke": ["id"],
     "policy.accept": ["policy_version"],
     "appeal.file": ["action_type", "action_ref", "argument"],
     "publisher.claim": ["slug"],
@@ -651,7 +607,9 @@
   };
   var VALID = {
     handle: (value) => isHandle(value),
-    label: (value) => typeof value === "string" && LABEL.test(value),
+    id: (value) => typeof value === "string" && TOKEN_ID.test(value),
+    label: isLabel,
+    namespace: (value) => isHandle(value) || slug(value),
     policy_version: text(128),
     action_type: (value) => value === "takedown" || value === "ban",
     action_ref: text(256),
@@ -685,10 +643,15 @@
     DNS_TIMEOUT: "dns_timeout",
     POLICY_ACCEPTANCE_REQUIRED: "policy_required",
     RATE_LIMITED: "rate_limited",
+    NOT_YOUR_NAMESPACE: "not_your_namespace",
+    TOKEN_NOT_FOUND: "token_not_found",
     HANDLE_NOT_FOUND: "handle_not_found"
   };
   function isHandle(value) {
     return typeof value === "string" && value.length <= 39 && PERSONAL.test(value);
+  }
+  function isLabel(value) {
+    return typeof value === "string" && LABEL.test(value);
   }
   function readToSign(map) {
     if (!isObject(map)) throw new Refusal("request_malformed");
@@ -716,7 +679,7 @@
       identifier: identifier2,
       signer,
       nonce: b64(nonce),
-      expires_at: now + LIFETIME_MS2,
+      expires_at: now + LIFETIME_MS,
       body
     };
   }
@@ -763,12 +726,106 @@
     const { protocol: _protocol, ...result } = answer2;
     return { answer: result };
   }
+  var LISTED = ["id", "label", "namespace", "created_at"];
+  var listed2 = (token, more = {}) => {
+    const { last_used_at: used, ...rest } = token;
+    fields(rest, [...LISTED, ...Object.keys(more)]);
+    const time = (value) => typeof value === "string" && TIME.test(value);
+    check(token, "id", VALID.id);
+    check(token, "label", isLabel);
+    check(token, "namespace", VALID.namespace);
+    check(token, "created_at", time);
+    if (used !== void 0) check(token, "last_used_at", time);
+    for (const [key, valid] of Object.entries(more)) check(token, key, valid);
+  };
+  var TOKENS = {
+    "tokens.mint": (answer2) => listed2(answer2, { token: (value) => typeof value === "string" && TOKEN.test(value) }),
+    "tokens.list": (answer2) => {
+      fields(answer2, ["namespaces", "tokens"]);
+      for (const all of [check(answer2, "namespaces", Array.isArray), check(answer2, "tokens", Array.isArray)]) for (const one of all) if (!isObject(one)) throw new Refusal("malformed_answer");
+      for (const { role, ...held } of answer2.namespaces) {
+        fields(held, ["namespace", "kind"]);
+        check(held, "namespace", held.kind === "personal" ? isHandle : slug);
+        if (held.kind === "personal" ? role !== void 0 : held.kind !== "publisher" || !["admin", "member"].includes(role)) throw new Refusal("malformed_answer");
+      }
+      for (const token of answer2.tokens) listed2(token);
+    },
+    "tokens.revoke": (answer2) => {
+      fields(answer2, ["id"]);
+      check(answer2, "id", VALID.id);
+    }
+  };
+  function tokensAnswer(bytes2, operation) {
+    const answer2 = parse(bytes2);
+    if (isObject(answer2) && Object.hasOwn(answer2, "errors")) return { error: refusal(bytes2) };
+    try {
+      if (!isObject(answer2)) throw new Refusal("malformed_answer");
+      jcs(answer2);
+      TOKENS[operation](answer2);
+    } catch (error) {
+      if (error instanceof Refusal) return { error: "malformed_answer" };
+      throw error;
+    }
+    return { answer: answer2 };
+  }
   function parse(bytes2) {
     try {
       return JSON.parse(bytes2);
     } catch (_error) {
       return null;
     }
+  }
+
+  // attempts.js
+  var PREFIX = "cyfr-account-attempt:";
+  var LIFETIME_MS2 = 24 * 60 * 60 * 1e3;
+  function attempts(storage2, now) {
+    const keys2 = () => {
+      try {
+        return Array.from({ length: storage2.length }, (_, i) => storage2.key(i)).filter((key) => key?.startsWith(PREFIX));
+      } catch (_error) {
+        return [];
+      }
+    };
+    const read2 = (key) => {
+      try {
+        return JSON.parse(storage2.getItem(key));
+      } catch (_error) {
+        return null;
+      }
+    };
+    const waitsOf = (identifier2) => read2(PREFIX + identifier2)?.waits ?? {};
+    const drop = (key) => {
+      try {
+        storage2.removeItem(key);
+      } catch (_error) {
+      }
+    };
+    return {
+      /** The attempts still open, oldest first; expired or unreadable ones are removed. */
+      list() {
+        const open = [];
+        for (const key of keys2()) {
+          const attempt2 = read2(key);
+          if (attempt2 && typeof attempt2.created_at === "number" && now() - attempt2.created_at < LIFETIME_MS2) open.push(attempt2);
+          else drop(key);
+        }
+        return open.sort((a, b) => a.created_at - b.created_at);
+      },
+      /** When each refused request of the attempt `identifier` may be sent again, as any tab saved it. */
+      waits: waitsOf,
+      save(attempt2) {
+        const waits = { ...waitsOf(attempt2.identifier) };
+        for (const [request, until] of Object.entries(attempt2.waits ?? {})) waits[request] = Math.max(until, waits[request] ?? 0);
+        try {
+          storage2.setItem(PREFIX + attempt2.identifier, JSON.stringify({ ...attempt2, waits }));
+        } catch (_error) {
+        }
+      },
+      remove(identifier2) {
+        drop(PREFIX + identifier2);
+      }
+    };
   }
 
   // network.js
@@ -817,7 +874,7 @@
       json = null;
     }
     const said = response.headers.get("retry-after") ?? "";
-    const wait = /^[1-9][0-9]*$/.test(said) && Number(said) * 1e3 <= LIFETIME_MS ? Number(said) : void 0;
+    const wait = /^[1-9][0-9]*$/.test(said) && Number(said) * 1e3 <= LIFETIME_MS2 ? Number(said) : void 0;
     return { status: response.status, text: text2, json, wait };
   }
   var refused = (reason, wait, detail = {}) => refuse(reason, reason === "rate_limited" ? { ...detail, wait } : detail);
@@ -899,6 +956,13 @@
         const { status, text: text2, json, wait } = await call(fetchFn, `${origin}${ROUTES[operation]}`, { method: "POST", body: bytes2 });
         if (status >= 200 && status < 300) return json;
         return refused(refusal(text2), wait);
+      },
+      /** Send the bytes of a signed `operation` about tokens: resolves to its answer, throws its refusal, or `Unreachable` for one that does not read, which may have been carried out. */
+      async tokens(operation, bytes2) {
+        const { text: text2, wait } = await call(fetchFn, `${origin}${ROUTES[operation]}`, { method: "POST", body: bytes2 });
+        const found = tokensAnswer(text2, operation);
+        if (found.error === "malformed_answer") throw new Unreachable();
+        return found.answer ?? refused(found.error, wait);
       }
     };
   }
@@ -978,6 +1042,20 @@
     const made = await env2.passkeys.assert({ challenge: await challenge(entry), allow: [session.credentialId] });
     return attach(entry, proofOf(made));
   }
+  async function requestByPasskey(env2, registry2, session, operation, body) {
+    const request = compose({
+      registry: registry2.host,
+      operation,
+      identifier: session.identifier,
+      signer: session.passkey.kid,
+      nonce: env2.random(16),
+      now: env2.now(),
+      body
+    });
+    const made = await env2.passkeys.assert({ challenge: await sha256(signingBytes2(request)), allow: [session.credentialId] });
+    if (env2.now() >= request.expires_at) refuse("timed_out");
+    return sent({ ...request, sig: Object.fromEntries(Object.entries(proofOf(made)).map(([part, bytes2]) => [part, b64(bytes2)])) });
+  }
   var deviceAdded = (env2, session, device) => signedByPasskey(env2, session, next(session.state, "add_key", { key: device }, { at: env2.now(), signer: session.passkey.kid }));
   async function shownName(place, identifier2) {
     const found = await place.registry.nameOf(identifier2);
@@ -1054,6 +1132,11 @@
     made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
     already_held: "This device or password manager already has your passkey. Make the new one on another.",
     timed_out: "That took too long. Try again.",
+    label_empty: "Give the key a name.",
+    label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",
+    not_your_namespace: "You may not publish under that name any more.",
+    namespace_reserved: "Nothing can be published under that name now.",
+    banned: "This account may not publish.",
     no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
     rate_limited: "Too many tries. Wait a minute and try again."
   };
@@ -1146,7 +1229,7 @@
     element2.tabIndex = -1;
     element2.focus();
   }
-  function keyRow(doc, { kid: kid2, label, current: current2 }, remove) {
+  function keyRow(doc, { kid: kid2, label, current: current2 }, remove, says = { press: "Remove", question: `Remove ${label}? It stops working at every CYFR.` }) {
     const row = doc.createElement("li");
     row.setAttribute("data-kid", kid2);
     const text2 = doc.createElement("span");
@@ -1155,14 +1238,14 @@
     if (current2) return row;
     const ask = doc.createElement("button");
     ask.type = "button";
-    ask.textContent = "Remove";
+    ask.textContent = says.press;
     ask.addEventListener("click", () => {
       const question = doc.createElement("span");
-      question.textContent = `Remove ${label}? It stops working at every CYFR.`;
+      question.textContent = says.question;
       const yes = doc.createElement("button");
       yes.type = "button";
       yes.className = "danger";
-      yes.textContent = "Remove";
+      yes.textContent = says.press;
       yes.addEventListener("click", () => remove(yes));
       const keep = doc.createElement("button");
       keep.type = "button";
@@ -1264,8 +1347,8 @@
     return signedByPasskey(env2, session, next(session.state, "remove_key", { kid: kid2 }, { at: env2.now(), signer: session.passkey.kid }));
   }
   async function addition(env2, session, name) {
-    const listed2 = session.state.keys.filter((key) => key.kind === "passkey").map((key) => unb64(key.credential_id, 1, 1023));
-    const own = await newPasskey(env2, session.identifier, name, listed2);
+    const listed3 = session.state.keys.filter((key) => key.kind === "passkey").map((key) => unb64(key.credential_id, 1, 1023));
+    const own = await newPasskey(env2, session.identifier, name, listed3);
     const entry = next(session.state, "add_key", own, { at: env2.now(), signer: session.passkey.kid });
     try {
       return await signedByPasskey(env2, session, entry);
@@ -1540,10 +1623,12 @@
   var OPERATIONS = {
     "handle.claim": ({ handle }, at) => `Claim the name @${handle} at ${at}`,
     "policy.accept": ({ policy_version }, at) => `Accept the terms (version ${policy_version}) at ${at}`,
-    "tokens.mint": ({ label }, at) => `Create a publishing token named \u201C${label}\u201D at ${at}`,
+    "tokens.mint": ({ label, namespace }, at) => `Make a publishing key for ${namespace} named \u201C${label}\u201D at ${at}`,
+    "tokens.list": (_body, at) => `List your publishing keys at ${at}`,
+    "tokens.revoke": ({ id }, at) => `End the publishing key ${id} at ${at}`,
     "appeal.file": ({ action_type, action_ref, argument }, at) => `Appeal the ${action_type} ${action_ref} at ${at}, saying: \u201C${argument}\u201D`,
     "publisher.claim": ({ slug: slug2 }, at) => `Claim the publisher name ${slug2} at ${at}`,
-    "publisher.verify": ({ slug: slug2, label }, at) => `Confirm the publisher name ${slug2} at ${at}, with a publishing token named \u201C${label}\u201D`
+    "publisher.verify": ({ slug: slug2, label }, at) => `Confirm the publisher name ${slug2} at ${at}, with a publishing key named \u201C${label}\u201D`
   };
   function describe(request) {
     if (request.purpose === "sign_in") return `Sign in to ${cyfrAt(request.audience)}`;
@@ -1581,12 +1666,12 @@
     }
     const place = await here(env2);
     const { state } = await place.directory.read(request.registry_request.identifier);
-    const listed2 = state.keys.filter((key) => key.kind === "passkey");
-    if (listed2.length === 0) refuse("no_passkey");
-    let chosen = made?.key ?? listed2[0];
-    if (!made && listed2.length > 1) {
-      const picked = await env2.passkeys.assert({ challenge: env2.random(32), allow: listed2.map((key) => fromB64url(key.credential_id)) });
-      chosen = listed2.find((key) => key.credential_id === b64(picked.credentialId));
+    const listed3 = state.keys.filter((key) => key.kind === "passkey");
+    if (listed3.length === 0) refuse("no_passkey");
+    let chosen = made?.key ?? listed3[0];
+    if (!made && listed3.length > 1) {
+      const picked = await env2.passkeys.assert({ challenge: env2.random(32), allow: listed3.map((key) => fromB64url(key.credential_id)) });
+      chosen = listed3.find((key) => key.credential_id === b64(picked.credentialId));
       if (!chosen) refuse("unknown_passkey");
     }
     const assertion = await env2.passkeys.assert({ challenge: await digest(request, chosen.kid), allow: [fromB64url(chosen.credential_id)] });
@@ -1708,10 +1793,7 @@
     return made;
   }
 
-  // pages/new.js
-  var STEPS = ["register", "append", "name", "done"];
-  var TERMS = { box: "terms", link: "policy-link", version: "policy-version" };
-  var TERMS_AGAIN = { box: "terms-again", link: "policy-again-link", version: "policy-again-version" };
+  // pages/terms.js
   async function showTerms(doc, env2, policy, ids) {
     const link2 = $(doc, ids.link);
     const box = $(doc, ids.box);
@@ -1727,6 +1809,29 @@
     } catch (_error) {
     }
   }
+  function askTerms(doc, env2, accepted) {
+    const box = $(doc, "accept-again");
+    const go = $(doc, "policy-again-submit");
+    const ready = () => go.disabled = !box.checked;
+    let version = null;
+    const empty = () => {
+      box.checked = false;
+      ready();
+    };
+    box.addEventListener("change", ready);
+    empty();
+    go.addEventListener("click", () => attempt(doc, go, "policy-again-error", async () => box.checked ? accepted(version) : void 0));
+    return (policy) => {
+      version = policy.version;
+      showTerms(doc, env2, policy, { box: "terms-again", link: "policy-again-link", version: "policy-again-version" });
+      empty();
+      only(doc, "policy-again");
+    };
+  }
+
+  // pages/new.js
+  var STEPS = ["register", "append", "name", "done"];
+  var TERMS = { box: "terms", link: "policy-link", version: "policy-version" };
   function readName(typed) {
     const name = typed.trim().toLowerCase();
     if (!name) refuse("name_empty");
@@ -1926,15 +2031,10 @@
       showWayBack(doc, request);
       only(doc, "done-late");
     };
-    const acceptAgain = $(doc, "accept-again");
-    const again = $(doc, "policy-again-submit");
-    const readyAgain = () => again.disabled = !acceptAgain.checked;
-    const askAgain = () => {
-      acceptAgain.checked = false;
-      readyAgain();
-    };
-    acceptAgain.addEventListener("change", readyAgain);
-    askAgain();
+    const termsAgain = askTerms(doc, env2, () => {
+      creation.acceptPolicy();
+      return proceed();
+    });
     const retry = $(doc, "retry");
     const proceed = async () => {
       only(doc, "working");
@@ -1950,9 +2050,7 @@
           return;
         }
         if (error instanceof Refusal && error.reason === "policy_changed" && creation.config.policy) {
-          showTerms(doc, env2, creation.config.policy, TERMS_AGAIN);
-          askAgain();
-          only(doc, "policy-again");
+          termsAgain(creation.config.policy);
           return;
         }
         say(doc, "working-error", words(error));
@@ -2007,23 +2105,171 @@
         await proceed();
       })
     );
-    again.addEventListener(
-      "click",
-      () => attempt(doc, again, "policy-again-error", async () => {
-        if (!acceptAgain.checked) return;
-        creation.acceptPolicy();
-        await proceed();
-      })
-    );
     const go = $(doc, "continue");
     go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env2, () => sign(request, env2, creation.made()))));
+  }
+
+  // pages/publishing.js
+  var publishing_exports = {};
+  __export(publishing_exports, {
+    Keys: () => Keys,
+    keyLine: () => keyLine,
+    run: () => run5
+  });
+  var called = (namespace) => namespace.includes(".") ? namespace : `@${namespace}`;
+  var when = (time) => shownTime(Date.parse(time));
+  var keyLine = ({ label, namespace, created_at, last_used_at }) => `${label}, for ${called(namespace)}, made ${when(created_at)}, ${last_used_at ? `last used ${when(last_used_at)}` : "never used"}`;
+  var Keys = class {
+    constructor(env2, place) {
+      Object.assign(this, { env: env2, place, session: null, namespaces: [], tokens: [] });
+    }
+    /** The namespaces the account may publish under and its keys, asked of the registry, once the passkey has named the account. */
+    async open() {
+      this.session ?? (this.session = await namedByPasskey(this.env, this.place.directory));
+      const { namespaces, tokens } = await this.ask("tokens.list", {});
+      Object.assign(this, { namespaces, tokens });
+    }
+    /** A new key of `namespace`, named `label`: resolves to its text, which nothing here keeps. */
+    async make(label, namespace) {
+      const { token, ...listed3 } = await this.ask("tokens.mint", { label, namespace });
+      this.tokens = [listed3, ...this.tokens];
+      return token;
+    }
+    /** End the key `id`; one the registry has not as the account's any more has ended. */
+    async end(id) {
+      try {
+        await this.ask("tokens.revoke", { id });
+      } catch (error) {
+        if (error.reason !== "token_not_found") throw error;
+      }
+      this.tokens = this.tokens.filter((token) => token.id !== id);
+    }
+    accept(version) {
+      return this.ask("policy.accept", { policy_version: version });
+    }
+    async ask(operation, body) {
+      const { registry: registry2 } = this.place;
+      const bytes2 = await requestByPasskey(this.env, registry2, this.session, operation, body);
+      try {
+        return await (operation === "policy.accept" ? registry2.send(operation, bytes2) : registry2.tokens(operation, bytes2));
+      } catch (error) {
+        if (error instanceof Refusal && error.reason === "expired") refuse("timed_out");
+        throw error;
+      }
+    }
+  };
+  async function run5(doc, env2) {
+    let keys2;
+    try {
+      keys2 = new Keys(env2, await here(env2));
+    } catch (error) {
+      tell(doc, "refused-text", error);
+      only(doc, "refused");
+      return;
+    }
+    only(doc, "ask");
+    const label = $(doc, "label");
+    const namespace = $(doc, "namespace");
+    const look = $(doc, "look");
+    const draw = () => {
+      const rows = keys2.tokens.map(
+        (token) => keyRow(doc, { kid: token.id, label: keyLine(token) }, (button) => act(button, () => keys2.end(token.id)), {
+          press: "End",
+          question: `End ${token.label}? Nothing can be published with it any more. What is published stays.`
+        })
+      );
+      $(doc, "keys").replaceChildren(...rows);
+      $(doc, "no-keys").hidden = rows.length > 0;
+      $(doc, "make").hidden = keys2.namespaces.length === 0;
+      $(doc, "no-name").hidden = keys2.namespaces.length > 0;
+      look.hidden = true;
+      only(doc, "list");
+    };
+    const act = (button, action) => attempt(doc, button, "list-error", async () => {
+      try {
+        await action();
+      } catch (error) {
+        if (error instanceof Unreachable) look.hidden = false;
+        throw error;
+      }
+      draw();
+    });
+    const open = $(doc, "open");
+    open.addEventListener(
+      "click",
+      () => attempt(doc, open, "ask-error", async () => {
+        await keys2.open();
+        const chosen = namespace.value;
+        namespace.replaceChildren(
+          ...keys2.namespaces.map((held) => {
+            const option = doc.createElement("option");
+            option.value = held.namespace;
+            option.textContent = called(held.namespace);
+            return option;
+          })
+        );
+        namespace.value = keys2.namespaces.find((held) => held.namespace === chosen)?.namespace ?? keys2.namespaces[0]?.namespace ?? "";
+        draw();
+      })
+    );
+    look.addEventListener("click", () => act(look, () => keys2.open()));
+    const forget = () => {
+      $(doc, "key").textContent = "";
+      $(doc, "copy").onclick = null;
+    };
+    const make = async () => {
+      const name = label.value.trim();
+      if (!name) refuse("label_empty");
+      if (!isLabel(name)) refuse("label_invalid");
+      const key = await keys2.make(name, namespace.value);
+      label.value = "";
+      draw();
+      $(doc, "key").textContent = key;
+      $(doc, "copy").textContent = "Copy";
+      $(doc, "copy").onclick = () => copyCode($(doc, "copy"), key);
+      only(doc, "made");
+    };
+    const termsFirst = async (error) => {
+      const { policy } = error.reason === "policy_required" ? await readConfig(env2.origin, env2.fetch) : {};
+      if (!policy) throw error;
+      terms(policy);
+    };
+    const makeKey = $(doc, "make-key");
+    const press = () => attempt(
+      doc,
+      makeKey,
+      "list-error",
+      () => make().catch((error) => {
+        if (error instanceof Unreachable) look.hidden = false;
+        return termsFirst(error);
+      })
+    );
+    makeKey.addEventListener("click", press);
+    const terms = askTerms(doc, env2, async (version) => {
+      try {
+        await keys2.accept(version);
+      } catch (error) {
+        return termsFirst(error);
+      }
+      only(doc, "list");
+      return press();
+    });
+    $(doc, "saved").addEventListener("click", () => {
+      forget();
+      say(doc, "list-error", "");
+      draw();
+    });
+    env2.leaving(() => {
+      forget();
+      if (!$(doc, "made").hidden) draw();
+    });
   }
 
   // pages/recover.js
   var recover_exports = {};
   __export(recover_exports, {
     Recovery: () => Recovery,
-    run: () => run5
+    run: () => run6
   });
   var Recovery = class _Recovery {
     /** The account a typed code recovers; throws `not_a_code`, `typo` or `code_replaced`. */
@@ -2104,7 +2350,7 @@
       Object.assign(this, read2, { landed: landing.entry, key: landing.key });
     }
   };
-  async function run5(doc, env2) {
+  async function run6(doc, env2) {
     let place;
     let request = null;
     let change = null;
@@ -2221,7 +2467,7 @@
   }
 
   // main.js
-  var PAGES = { new: new_exports, sign: sign_exports, add: add_exports, recover: recover_exports, devices: devices_exports };
+  var PAGES = { new: new_exports, sign: sign_exports, add: add_exports, recover: recover_exports, devices: devices_exports, publishing: publishing_exports };
   function storage() {
     try {
       return window.localStorage;
@@ -2241,7 +2487,9 @@
     // The address alone changes: the page goes on showing what it shows, and
     // loaded again it is the page of its new address.
     readdress: (address) => window.history.replaceState(null, "", address),
-    print: () => window.print()
+    print: () => window.print(),
+    // The page is left, though a browser may show it again as it was.
+    leaving: (does) => window.addEventListener("pagehide", does)
   };
   window.addEventListener("hashchange", () => {
     document.body.hidden = true;

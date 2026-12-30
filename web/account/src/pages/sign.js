@@ -22,10 +22,12 @@ import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
 const OPERATIONS = {
   "handle.claim": ({handle}, at) => `Claim the name @${handle} at ${at}`,
   "policy.accept": ({policy_version}, at) => `Accept the terms (version ${policy_version}) at ${at}`,
-  "tokens.mint": ({label}, at) => `Create a publishing token named “${label}” at ${at}`,
+  "tokens.mint": ({label, namespace}, at) => `Make a publishing key for ${namespace} named “${label}” at ${at}`,
+  "tokens.list": (_body, at) => `List your publishing keys at ${at}`,
+  "tokens.revoke": ({id}, at) => `End the publishing key ${id} at ${at}`,
   "appeal.file": ({action_type, action_ref, argument}, at) => `Appeal the ${action_type} ${action_ref} at ${at}, saying: “${argument}”`,
   "publisher.claim": ({slug}, at) => `Claim the publisher name ${slug} at ${at}`,
-  "publisher.verify": ({slug, label}, at) => `Confirm the publisher name ${slug} at ${at}, with a publishing token named “${label}”`
+  "publisher.verify": ({slug, label}, at) => `Confirm the publisher name ${slug} at ${at}, with a publishing key named “${label}”`
 }
 
 /** What the person is asked to sign, in words. */

@@ -76,6 +76,7 @@ label {
 }
 
 input[type="text"],
+select,
 textarea {
   width: 100%;
   padding: 10px 12px;
@@ -235,6 +236,7 @@ button[aria-disabled="true"] {
 
 .keys li {
   display: flex;
+  flex-wrap: wrap;
   justify-content: space-between;
   align-items: center;
   gap: 12px;
@@ -242,8 +244,18 @@ button[aria-disabled="true"] {
   border-bottom: 1px solid var(--line);
 }
 
-/* An account or a CYFR's address: shown whole at any width, since its end
-   is what tells one from another. */
+/* A key's row: its words take what its buttons leave, or a line of their own. */
+.keys li span {
+  flex: 1 1 12rem;
+  overflow-wrap: anywhere;
+}
+
+.keys li button {
+  flex: none;
+}
+
+/* An account, a CYFR's address or a key's text: shown whole at any width, since
+   its end is what tells one from another. */
 .account {
   overflow-wrap: anywhere;
 }
