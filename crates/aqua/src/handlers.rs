@@ -853,9 +853,10 @@ mod tests {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
                 let of = thread.to_string();
                 let last: Option<TurnRow> = rows.one(LAST_TURN, [("thread", Value::Text(&of))])?;
-                let open = turns::open(&rows, last.unwrap().id)?.unwrap();
+                let turn = last.unwrap();
+                let open = turns::open(&rows, turn.id)?.unwrap();
                 let said = TurnEvent::BrainDone(BrainEnd::Said("Hello.".to_owned()));
-                engine.turns(tx, &rows).land(&open, vec![said])?;
+                engine.turns(tx, &rows).land(turn, &open, vec![said])?;
                 is_there.send(()).unwrap();
                 goes_on.recv().unwrap();
                 if commits {
@@ -975,14 +976,14 @@ mod tests {
                     TurnEvent::BrainToolCall(call),
                     TurnEvent::BrainDone(BrainEnd::Asked),
                 ];
-                turns.land(&open, calls)?;
+                turns.land(turns.turn(turn.id)?, &open, calls)?;
                 let open = turns::open(&rows, turn.id)?.unwrap();
                 let raised = TurnEvent::CardRaised {
                     call: asked(),
                     card,
                     read: ScopeSet::new(),
                 };
-                turns.land(&open, vec![raised])?;
+                turns.land(turns.turn(turn.id)?, &open, vec![raised])?;
                 assert!(turns::open(&rows, turn.id)?.is_none());
                 Ok::<_, Refusal>(Carrying {
                     turn: turn.id,
@@ -1121,7 +1122,9 @@ mod tests {
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
-                turns.land(open, vec![said]).map(drop)
+                turns
+                    .land(turns.turn(open.turn)?, open, vec![said])
+                    .map(drop)
             });
             assert_eq!(answered, None);
             // The turn that answers her next goes on with that session, which
@@ -1237,7 +1240,9 @@ mod tests {
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
-                turns.land(open, vec![said]).map(drop)
+                turns
+                    .land(turns.turn(open.turn)?, open, vec![said])
+                    .map(drop)
             });
             assert_eq!(session, None);
 
@@ -1246,7 +1251,9 @@ mod tests {
             says("Ada lives in Paris").await;
             let (session, ..) = begun!(thread, |turns, open| {
                 let said = TurnEvent::BrainDone(BrainEnd::Said("In Paris, then.".to_owned()));
-                turns.land(open, vec![said]).map(drop)
+                turns
+                    .land(turns.turn(open.turn)?, open, vec![said])
+                    .map(drop)
             });
             assert_eq!(session, None);
 

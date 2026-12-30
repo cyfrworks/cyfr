@@ -495,9 +495,9 @@ await proof(async (keep) => {
     const press = (name) => [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === name).click();
     for (const name of ["Voxel", "Citadel", "Studio"]) press(name);
   });
-  await page.waitFor(APP, "Studio's 3D again", () => contexts.some(({ className }) => className === "cv-gl"));
-  await sleep(300);
-  assert.deepEqual(await page.call(APP, () => [contexts.map(({ className }) => className), studio.getContext("webgl2").isContextLost()]), [["cv-gl"], true], "no context for a world nobody waited for");
+  await page.waitFor(APP, "Studio's new 3D context and the loss of its old one", () =>
+    contexts.some(({ className }) => className === "cv-gl") && studio.getContext("webgl2").isContextLost());
+  assert.deepEqual(await page.call(APP, () => contexts.map(({ className }) => className)), ["cv-gl"], "no context for a world nobody waited for");
   // Where there is no WebGL, a press of the pointer on a view leads on to the way back from it.
   await page.call(APP, () => {
     const { getContext } = HTMLCanvasElement.prototype;

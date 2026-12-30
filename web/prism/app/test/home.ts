@@ -87,6 +87,11 @@ export class FakeKernel {
     this.reading.get(key)?.item(item, String(seq));
   }
 
+  /** Has the home stop a stream, by the same: refused it says why. */
+  stops(key: string, reason: string, message?: string): void {
+    this.reading.get(key)?.end(reason, message);
+  }
+
   async openLink(url: string): Promise<boolean> {
     this.hosted.push(["open_link", url]);
     return true;

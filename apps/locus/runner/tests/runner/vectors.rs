@@ -1556,6 +1556,7 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
 #[test]
 fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
     use cyfr_runner::attempt::End;
+    use prima::locus::host_api::BoundaryRefusal;
 
     let v = fixture("host_api.json");
     let mut ends = Vec::new();
@@ -1572,7 +1573,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
             for end in [
                 End::Completed(outcome["output"].clone()),
                 End::Failed(said()),
-                End::Refused(said()),
+                End::Refused(BoundaryRefusal::InvalidArguments),
                 End::Abandoned(said()),
             ] {
                 let op = end.op();
@@ -1593,7 +1594,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
         let closing = match end {
             "completed" => End::Completed(outcome["output"].clone()),
             "failed" => End::Failed(said()),
-            "refused" => End::Refused(said()),
+            "refused" => End::Refused(BoundaryRefusal::from_name(s(&outcome["reason"])).unwrap()),
             "abandoned" => End::Abandoned(said()),
             other => panic!("no end {other}"),
         };
@@ -1612,7 +1613,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
     // A call that left a post uncertain was no call refused unrun: it
     // closes failed, the post with it.
     let post = serde_json::json!([{"op": "storage", "key": "n_storage"}]);
-    let closed = End::Refused("boom".to_owned()).outcome("att", "exec", 2, &post);
+    let closed = End::Refused(BoundaryRefusal::InvalidArguments).outcome("att", "exec", 2, &post);
     assert_eq!(closed["status"], "failed");
     assert_eq!(closed["uncertain"], post);
 }
@@ -1620,7 +1621,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
 // A child's connection crosses as an optional member of its admit_child
 // args: each case's body is the one the runner writes, sealed and signed
 // as the vector does, and its answer reads as what it carries, the child
-// admitted or CYFR's refusal of the connection or of the reused key.
+// admitted or CYFR's refusal of the connection.
 #[test]
 fn host_every_connection_case_crosses_as_the_vectors_write_it() {
     let v = fixture("host_api.json");
@@ -1653,7 +1654,7 @@ fn host_every_connection_case_crosses_as_the_vectors_write_it() {
         let reading = answered(op, &opened).unwrap_or_else(|why| panic!("{name}: {why:?}"));
         assert_eq!(answer_of(&reading_json(&reading)), answer, "{name}");
     }
-    assert_eq!(names, ["omitted", "named", "entry", "reused"]);
+    assert_eq!(names, ["omitted", "named", "entry"]);
 }
 
 // A question's calls, in the order one attempt asks: each body the one the

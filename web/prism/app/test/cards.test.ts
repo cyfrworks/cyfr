@@ -377,7 +377,7 @@ test("a dismissal names every card that goes with the one it is of before it ask
   kernel.answers["card.list"] = (args: Json) => (args.inside ? pages(args) : alone(args));
   const made = await drawn(new Cards(kernel.as, SHARED), "tcd_1");
   await press(made);
-  // Not all of it is known yet: a second press is asked for by nothing, and does nothing.
+  // Not all of it is known yet: a second press is asked for by nothing, and only reads it anew.
   await press(made);
   assert.deepEqual([armed(made), made.classed("tc-goes")[0]?.textContent, kernel.asked("card.act")], [false, "Reading what is inside this card…", []]);
   second();

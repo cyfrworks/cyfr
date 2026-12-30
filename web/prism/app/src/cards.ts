@@ -288,35 +288,36 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
   let shown: Card | undefined;
   /** What is said under the card, and the question it is said of. What is said of the card itself is of none. */
   let word: { at: HTMLElement; of: string | undefined } | undefined;
-  /** The first press of Dismiss, and the card it was of: the second press sends that one, and no newer. */
-  let pressed: { of: Card } | undefined;
-  const dismiss: HTMLButtonElement = sure(
+  /** Which first press of Dismiss is the last: what an older one read, or one that was let go, is shown nowhere. */
+  let presses = 0;
+  // The second press sends the card that the first was of, and no newer.
+  const dismiss: HTMLButtonElement = sure<Card>(
     "Dismiss",
-    () => {
-      const of = pressed?.of;
+    (of) => {
       release();
-      return of && does(() => cards.dismiss(of), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss);
+      return does(() => cards.dismiss(of), shared ? "Dismissed here for everyone." : "Dismissed. Your Aqua was told.", dismiss);
     },
     async () => {
-      if (shown === undefined) return false;
-      const mine = (pressed = { of: shown });
+      const of = shown;
+      if (of === undefined) return undefined;
+      const mine = ++presses;
       hush();
       goes.replaceChildren("Reading what is inside this card…");
-      const within = await cards.within(mine.of);
-      if (pressed !== mine) return false;
+      const within = await cards.within(of);
+      if (mine !== presses) return undefined;
       if ("trouble" in within) {
         release();
         tell(trouble, within.trouble);
-        return false;
+        return undefined;
       }
       shows(goes, ...(within.cards.length > 0 ? ["Dismissed with it:", el("ul", {}, ...within.cards.map(({ key, title }) => el("li", {}, `${key} · ${title}`)))] : []));
-      return true;
+      return { label: "Dismiss", seen: of };
     },
   );
   dismiss.setAttribute("title", "Drops this card, and what is inside it");
-  /** Lets go of what a first press was of, and of what it showed. */
+  /** Lets go of a first press, and of what it showed. */
   function release(): void {
-    pressed = undefined;
+    presses++;
     goes.replaceChildren();
   }
   dismiss.addEventListener("blur", release);

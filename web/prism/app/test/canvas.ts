@@ -107,7 +107,7 @@ export function clock() {
   return { made, as, pass };
 }
 
-export const facts = (more: Partial<ModelFacts> = {}): ModelFacts => ({ triangles: 12, vertices: 24, geometry_bytes: 1024, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 1 }, ...more });
+export const facts = (more: Partial<ModelFacts> = {}): ModelFacts => ({ drawn: 24, vertices: 24, geometry_bytes: 1024, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 1 }, ...more });
 export const model = (more: Partial<Asset> = {}, of: Partial<ModelFacts> = {}): Asset => ({ asset: "bracket_r4", blob: BLOB, media: "glb", size: 4096, texture_bytes: 0, model: facts(of), ...more });
 
 const TYPES: Record<string, number> = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
