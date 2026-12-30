@@ -1236,7 +1236,9 @@ async fn an_account_is_renewed_once_however_many_ask() {
     assert_eq!(home.grants().len(), 2);
 
     home.clock.advance_ms(1);
-    home.tells(tokens("tokens 2", Some(ends * 2), Some(&["b", "a", "b"])));
+    // What it may do is what it was, however its provider says it.
+    let same = ["mail.send", "mail.read", "mail.send"];
+    home.tells(tokens("tokens 2", Some(ends * 2), Some(&same)));
     let (two, three) = tokio::join!(vault.renewed(two, &pins), vault.renewed(three, &pins));
     let renewed = Held {
         binding: Box::new(home.bound(2)),
