@@ -80,14 +80,16 @@ type Group struct {
 }
 
 // trial is the storage being asked whether it holds a write to its condition,
-// once for all who wait to know.
+// once for all who wait to know. There is one at a time, until what came of it is
+// known: what it has found of the storage already may be yet to be said.
 type trial struct {
 	// over is closed once err is what came of it.
 	over chan struct{}
 	err  error
-	// waits is how many wait for it, which is the group's mu's. ends ends it once
-	// nobody does.
+	// These are the group's mu's: waits is how many wait for it, and given whether it
+	// was given up since nobody did, by ends.
 	waits int
+	given bool
 	ends  context.CancelFunc
 }
 
@@ -95,38 +97,43 @@ type trial struct {
 // so for it. That it does is asked until it was once, for all who wait for it
 // together. Each of them waits as long as it has itself.
 func (g *Group) Ready(ctx context.Context) error {
-	g.mu.Lock()
-	if g.held || g.unheld != nil {
-		defer g.mu.Unlock()
-		return g.unheld
-	}
-	if ctx.Err() != nil {
-		defer g.mu.Unlock()
-		return fmt.Errorf("%w: %w", ErrSilent, context.Cause(ctx))
-	}
-	if g.trial == nil {
-		g.trial = g.tries()
-	}
-	now := g.trial
-	now.waits++
-	g.mu.Unlock()
-	select {
-	case <-now.over:
-		return now.err
-	case <-ctx.Done():
-	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
-	if now.waits--; now.waits == 0 {
-		now.ends()
-		if g.trial == now {
-			g.trial = nil // Whoever asks next has one that goes on.
+	for {
+		g.mu.Lock()
+		if g.held || g.unheld != nil {
+			defer g.mu.Unlock()
+			return g.unheld
 		}
+		if ctx.Err() != nil {
+			defer g.mu.Unlock()
+			return fmt.Errorf("%w: %w", ErrSilent, context.Cause(ctx))
+		}
+		if g.trial == nil {
+			g.trial = g.tries()
+		}
+		now := g.trial
+		now.waits++
+		g.mu.Unlock()
+		over := false
+		select {
+		case <-now.over:
+			over = true
+		case <-ctx.Done():
+		}
+		g.mu.Lock()
+		if now.waits--; now.waits == 0 && !over {
+			now.given = true
+			now.ends()
+		}
+		given := now.given
+		g.mu.Unlock()
+		if over && !(given && errors.Is(now.err, ErrSilent)) {
+			return now.err
+		}
+		// It was given up before this one asked, and says nothing: there is another.
 	}
-	return fmt.Errorf("%w: %w", ErrSilent, context.Cause(ctx))
 }
 
-// tries begins a trial.
+// tries begins a trial. It is called with mu.
 func (g *Group) tries() *trial {
 	ctx, ends := context.WithTimeout(context.Background(), 2*smallWithin)
 	now := &trial{over: make(chan struct{}), ends: ends}
@@ -141,9 +148,7 @@ func (g *Group) tries() *trial {
 		case errors.Is(now.err, ErrUnheld):
 			g.unheld = now.err
 		}
-		if g.trial == now {
-			g.trial = nil
-		}
+		g.trial = nil
 		close(now.over)
 	}()
 	return now
