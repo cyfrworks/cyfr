@@ -30,7 +30,7 @@ use prima::teller::{
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
-    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet,
+    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, Seq,
     SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
@@ -787,7 +787,7 @@ impl Judge for Allow {
         rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
-        since: WallTime,
+        record: Seq,
     ) -> Result<GoOn, Refusal> {
         let is_over = via.is_some_and(|via| {
             let taken = lock(&self.rights.0);
@@ -801,7 +801,7 @@ impl Judge for Allow {
         } else {
             self.whose(rows, person, via)
         };
-        crate::live::go_on(found, rows, person, via, since)
+        crate::live::go_on(found, rows, person, via, record)
     }
 
     /// The one of `people()` who does, and nothing that stands for them.
@@ -969,7 +969,7 @@ impl Judge for Refuse {
         _rows: &Rows<'_, '_>,
         _person: PersonId,
         _via: Option<StandingId>,
-        _since: WallTime,
+        _record: Seq,
     ) -> Result<GoOn, Refusal> {
         Err(self.why.clone())
     }

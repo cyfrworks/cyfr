@@ -13,9 +13,11 @@ use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::FakeBackends;
 use opus::testkit::programs::brain::FakeBrain;
 use prima::ScopeSet;
-use sanctum::testing::{athanor_of, person};
+use sanctum::authority::StandingKind;
+use sanctum::testing::{self, athanor_of, person};
 use serde_json::{Value, json};
 
+use super::assistant::hears;
 use super::turns::{Home, home_with_programs, lines, me, raw, turn};
 
 const COMMAND: &str = "cyfr-claude-code";
@@ -514,6 +516,55 @@ async fn a_program_is_told_what_was_said_since_it_last_spoke() {
     assert_eq!(texts(&posts[1]["content"]), ["What is she called?"]);
     let before = ["Your person said:\nMy sister is called Ada."];
     assert_eq!(texts(&posts[1]["context"]), before);
+}
+
+/// What a chat asked waited for its person's account, and what she asked behind
+/// it was answered. The program is told the chat's once: as what it is asked
+/// once it may be, or, where she stopped it, before what she says next.
+#[tokio::test]
+async fn a_program_is_told_once_what_waited_while_others_were_answered() {
+    for is_stopped in [false, true] {
+        let (home, program, _service) = thinking(|_| None).await;
+        testing::resident(&home.sanctum, me()).await;
+        let made = testing::Made {
+            number: 1,
+            kind: StandingKind::Channel,
+            by_token: true,
+            suspended: None,
+            revoked: false,
+        };
+        let bot = prima::EntryId::mint(1, [1; 10]);
+        let chat = testing::stands(&home.sanctum, me(), bot, made).await;
+        let thread = home.say("k1", "Hi").await;
+        home.carry().await;
+        testing::pauses_from_outside(&home.sanctum, me()).await;
+        let asks = json!({ "body": "Water the plants" });
+        let chat = testing::channel(chat, me());
+        home.send(&chat, "chat", asks).await.unwrap();
+        assert!(home.begun().is_none());
+        home.say("k2", "And tidy up").await;
+        home.carry().await;
+        if is_stopped {
+            home.stop(me(), thread).await.unwrap();
+            home.say("k3", "Go on").await;
+        } else {
+            testing::resumes(&home.sanctum, me()).await;
+            hears(&home, "aqua.next").await;
+        }
+        home.carry().await;
+        let posts = program.heard("post");
+        assert_eq!(posts.len(), 3);
+        let [context, content] = ["context", "content"].map(|it| texts(&posts[2][it]));
+        let told: Vec<_> = context.iter().chain(&content).collect();
+        let once = told.iter().filter(|it| it.contains("Water the plants"));
+        assert_eq!(once.count(), 1, "{is_stopped}: {told:?}");
+        let asked = if is_stopped {
+            "Go on"
+        } else {
+            "Water the plants"
+        };
+        assert_eq!(content, [asked], "{told:?}");
+    }
 }
 
 /// A driver whose program is slow to answer the first it is asked, and has

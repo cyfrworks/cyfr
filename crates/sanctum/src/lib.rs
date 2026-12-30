@@ -63,10 +63,10 @@ mod witness;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WallTime, WriteTx};
+use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
-use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
+use prima::{PersonId, Refusal, RestoreId, Seq, SharedThreadId, StandingId};
 use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
@@ -413,18 +413,19 @@ impl Sanctum {
     }
 
     /// Whether work of `person`'s, started by `standing` if it was by one, may
-    /// begin or go on as `tx` has both. It was asked for, or last taken up,
-    /// `since`: what an account was closed after is over for good.
+    /// begin or go on as `tx` has both. What asked for it has the place `record`
+    /// among the home's (`arca::Delivered::seq`): what an account was closed
+    /// after is over for good.
     pub fn may_go_on(
         &self,
         tx: &WriteTx<'_>,
         person: PersonId,
         standing: Option<StandingId>,
-        since: WallTime,
+        record: Seq,
     ) -> Result<GoOn, Refusal> {
         let core = &self.core;
         core.judge
-            .may_go_on(&core.rows(tx), person, standing, since)
+            .may_go_on(&core.rows(tx), person, standing, record)
     }
 
     /// `person`'s own athanor, for whoever ends the work `claim` or asks

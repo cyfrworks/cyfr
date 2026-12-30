@@ -661,6 +661,7 @@ impl CardHandlers for Aqua {
                             surface: "card",
                             key: &key,
                             read: &done.read,
+                            asked: None,
                         };
                         messages::note(&rows, at, &by, said)?;
                         let next = engine.turns(tx, &rows).begin(thread)?;

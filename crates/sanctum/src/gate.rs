@@ -927,7 +927,7 @@ pub(crate) trait Judge:
         rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
-        since: WallTime,
+        record: Seq,
     ) -> Result<GoOn, Refusal>;
 
     /// Whether whoever was `found` is let ask for what is the home's own
@@ -962,6 +962,13 @@ impl Core {
             let rows = tx.read_athanor(&grant);
             if !self.fences.holds(&rows, execution)? {
                 return Err(NOT_OPEN);
+            }
+            // Whoever does it was cancelled as the account was closed, unless
+            // they had not begun to: the account may be read again by now.
+            if let Some(record) = self.fences.asked_by(&rows, execution)?
+                && crate::live::is_closed_since(&self.rows(tx), found.person, record)?
+            {
+                return Err(ENDED);
             }
         }
         // Counted for whoever answers the call, whichever crate that is: none
