@@ -198,11 +198,16 @@ pub trait Handlers: Send + Sync {
     fn subscribe(&self, subscribe: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>>;
 }
 
-/// Reads account logs from the directory. Sanctum believes nothing of them
-/// that it does not verify.
+/// Reads account logs from the directory, and names from the registry beside
+/// it. Sanctum believes nothing of a log that it does not verify, and decides
+/// nothing by a name.
 pub trait DirectoryTransport: Send + Sync {
     /// `account`'s log, from its entry `from`.
     fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Logged, Refusal>>;
+
+    /// What the registry answers of the one name `account` holds
+    /// (`cyfr-handle/v1`), or none where it says the account holds none.
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>>;
 }
 
 /// What a directory answers of an account it knows.

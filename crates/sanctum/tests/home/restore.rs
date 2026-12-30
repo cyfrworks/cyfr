@@ -35,7 +35,9 @@ pub(super) fn declared() -> RestoreId {
 /// A home with something of every kind in it, closed, and who is in it.
 async fn filled() -> (Folder, Filled) {
     let home = home_in_a_file();
+    home.directory.names(&alice().identifier, "alice");
     home.alice().await;
+    testing::reads_names(&home.sanctum).await;
     let filled = fill(&home.sanctum, &bob()).await;
     (closed(home).await, filled)
 }
@@ -174,6 +176,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         | "sanctum_disclosures"
         | "sanctum_decisions"
         | "sanctum_decision_places"
+        | "sanctum_names"
         | "sanctum_rates"
         | "sanctum_settings"
         | "sanctum_cursors"

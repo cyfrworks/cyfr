@@ -87,6 +87,23 @@ test("it opens on today's thread, which it finds in the list and reads from the 
   assert.doesNotMatch(body.textContent, /switch|workspace|role|owner|member/i);
 });
 
+test("nothing is drawn as anybody's until the home says who its person is: that it did not is shown, and it is asked again once in reach or when the person asks", async () => {
+  const answers: Record<string, unknown> = { "athanor.get": undefined };
+  const { body, heading, home, asked, turns, press } = await opened(1200, answers);
+  const main = body.classed("page")[0] as Page;
+  assert.equal(heading(), undefined);
+  assert.equal(main.classed("trouble")[0]?.textContent, "No athanor.get.");
+  assert.deepEqual([asked("athanor.get").length, asked("thread.list"), asked("shared_thread.list")], [1, [], []]);
+  home("lost");
+  home("live");
+  await turns();
+  assert.deepEqual([asked("athanor.get").length, heading()], [2, undefined]);
+  delete answers["athanor.get"];
+  await press("Try again", main);
+  assert.deepEqual([asked("athanor.get").length, heading()], [3, "Today"]);
+  assert.equal(main.classed("trouble").length, 0);
+});
+
 test("each page is a press away, and what one read is read no more once another is shown", async () => {
   const { body, heading, press, posted } = await opened();
   for (const [label, title] of [["Entries", "Entries"], ["Automation", "Automation"], ["Files", "Files"], ["Settings", "Credentials"], ["Threads", "Today"], ["Move the blog", "Move the blog"]] as const) {
@@ -254,16 +271,19 @@ test("a shared thread that is begun here stands in the one list, beside a person
 
 test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {
   const sits = (nth: number, more: Json) => ({ thread: SHARED.replace(/.$/, String(nth)), kind: "group", archived: false, aqua_listens: true, ...more });
-  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", with: { person: "usr_01a09fee-045b-770b-b745-a62792bb8790", account: "bob.example" } }), sits(3, { title: "Attic", archived: true })];
-  const { body, press, heading, asked } = await opened(1200, { "shared_thread.list": { threads: { threads, more: false } } });
+  const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const threads = [sits(1, { title: "Garden" }), sits(2, { kind: "pair", with: { person: bob, account: "per_bob" } }), sits(3, { title: "Attic", archived: true })];
+  const { body, press, heading, asked } = await opened(1200, { "shared_thread.list": { threads: { threads, more: false } }, "shared_thread.everyone": { everyone: { people: [{ person: bob, name: "bob" }], more: false } } });
   const list = body.classed("threads")[0] as Page;
   const labels = () => list.tagged("button").map(({ textContent }) => textContent);
-  assert.deepEqual(["Garden", "bob.example", "Attic"].map((label) => labels().includes(label)), [true, true, false]);
+  // Whoever a pair is with is called by their name, and never by their account.
+  assert.deepEqual(["Garden", "@bob", "Attic"].map((label) => labels().includes(label)), [true, true, false]);
+  assert.doesNotMatch(list.textContent, /per_bob|usr_/);
   assert.ok(asked("shared_thread.list").every((args) => Object.keys(args).length === 0));
   await press("Garden", list);
   assert.equal(heading(), "Garden");
   await press("Show those put away", list);
-  assert.deepEqual(["bob.example", "Attic"].map((label) => labels().includes(label)), [false, true]);
+  assert.deepEqual(["@bob", "Attic"].map((label) => labels().includes(label)), [false, true]);
 });
 
 test("a person's own threads are listed though those they share cannot be read", async () => {

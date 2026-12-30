@@ -4,7 +4,9 @@
 //! Reading the account directory over HTTP (`directory_wire.json`), at the
 //! one address the home was told. It is believed about the order of a log,
 //! every entry of which Sanctum verifies itself, and about an account being
-//! closed, which nobody signs: that ends access and never gives any.
+//! closed, which nobody signs: that ends access and never gives any. The
+//! registry at the same address is believed about the name an account holds,
+//! which nobody signs either: a name is shown, and decides nothing.
 
 use std::time::Duration;
 
@@ -25,6 +27,8 @@ use crate::outward::{Answer, ask, dial, trusts};
 /// How long one page may take, and the most it spans.
 const WITHIN: Duration = Duration::from_secs(10);
 const MAX_PAGE_BYTES: usize = 256 * 1024;
+/// The most a registry's answer of one name spans.
+const MAX_NAME_BYTES: usize = 4 * 1024;
 
 const UNREAD: Refusal = Refusal::new(
     Class::Unavailable,
@@ -61,19 +65,14 @@ impl PinnedDirectory {
         })
     }
 
-    /// One page of `account`'s log, from its entry `from`.
-    async fn page(&self, account: &str, from: u64) -> Result<Logged, Refusal> {
+    /// What the directory answers whoever gets `path` of it, for an
+    /// `account` it could name.
+    async fn asks(&self, account: &str, path: &str) -> Result<Answer, Refusal> {
         let named = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
         if account.is_empty() || !account.bytes().all(named) {
             return Err(ACCOUNT_UNKNOWN);
         }
-        // The page after the entry before it, and the first after none.
-        let after = match from {
-            0 => "-1".to_owned(),
-            from => (from - 1).to_string(),
-        };
-        let base = self.address.as_str();
-        let url = format!("{base}/directory/v1/{account}?after={after}");
+        let url = format!("{}{path}", self.address.as_str());
         let url: Uri = url.parse().map_err(|_| ACCOUNT_UNKNOWN)?;
         let name = self.tls.as_ref().map(|(tls, name)| (tls, name.clone()));
         let stream = dial((self.host.as_str(), self.port), name).await;
@@ -81,7 +80,18 @@ impl PinnedDirectory {
         let mut request = Request::new(Whole::default());
         let json = HeaderValue::from_static("application/json");
         request.headers_mut().insert(ACCEPT, json);
-        let answer = ask(stream, &url, request).await.map_err(|_| UNREAD)?;
+        ask(stream, &url, request).await.map_err(|_| UNREAD)
+    }
+
+    /// One page of `account`'s log, from its entry `from`.
+    async fn page(&self, account: &str, from: u64) -> Result<Logged, Refusal> {
+        // The page after the entry before it, and the first after none.
+        let after = match from {
+            0 => "-1".to_owned(),
+            from => (from - 1).to_string(),
+        };
+        let path = format!("/directory/v1/{account}?after={after}");
+        let answer = self.asks(account, &path).await?;
         match answer.status {
             StatusCode::OK => {
                 let page = answer.whole(MAX_PAGE_BYTES).await;
@@ -96,6 +106,24 @@ impl PinnedDirectory {
             // It has none by that name.
             StatusCode::NOT_FOUND => Err(ACCOUNT_UNKNOWN),
             // Whatever else it says, and wherever it points, is no log.
+            _ => Err(UNREAD),
+        }
+    }
+
+    /// What the registry beside the directory answers of the name `account`
+    /// holds (`directory_wire.json`, `handles`).
+    async fn named(&self, account: &str) -> Result<Option<Vec<u8>>, Refusal> {
+        let path = format!("/v1/identities/{account}/handle");
+        let answer = self.asks(account, &path).await?;
+        match answer.status {
+            StatusCode::OK => {
+                let named = answer.whole(MAX_NAME_BYTES).await;
+                named.map(Some).map_err(|_| UNREAD)
+            }
+            // The account holds none, or nothing there keeps names.
+            StatusCode::NOT_FOUND => Ok(None),
+            // One that asks too often, or of a registry in trouble, has no
+            // answer yet.
             _ => Err(UNREAD),
         }
     }
@@ -115,6 +143,14 @@ impl DirectoryTransport for PinnedDirectory {
         Box::pin(async move {
             let page = timeout(WITHIN, self.page(&account, from)).await;
             page.unwrap_or(Err(UNREAD))
+        })
+    }
+
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>> {
+        let account = account.to_owned();
+        Box::pin(async move {
+            let named = timeout(WITHIN, self.named(&account)).await;
+            named.unwrap_or(Err(UNREAD))
         })
     }
 }

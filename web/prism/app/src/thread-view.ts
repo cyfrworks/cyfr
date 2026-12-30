@@ -500,10 +500,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
         const after = seated.at(-1);
         const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
         if (mine !== reading) return;
-        for (const one of page.people) {
-          people.learn(one);
-          seated.push(one.person);
-        }
+        for (const one of page.people) seated.push(one.person);
         more = page.more && page.people.length > 0;
       }
       const names = seated.map((person) => people.name(person));

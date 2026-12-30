@@ -104,6 +104,12 @@ impl DirectoryTransport for Logs {
         });
         Box::pin(async { page.ok_or(ABSENT) })
     }
+
+    /// None of them holds a name here: `cyfrd` asks the registry of each
+    /// when it opens the home.
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>> {
+        Box::pin(async { Ok(None) })
+    }
 }
 
 /// What a home does by itself, or for whoever waits for nobody, is never begun

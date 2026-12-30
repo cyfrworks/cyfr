@@ -1249,6 +1249,12 @@ pub async fn follow_all(sanctum: &Sanctum) {
     followed.expect("the accounts are looked for");
 }
 
+/// Reads once the name of everyone it is due for.
+pub async fn reads_names(sanctum: &Sanctum) {
+    let read = crate::names::read_due(&sanctum.core).await;
+    read.expect("the names are looked for");
+}
+
 /// Follows those logs as an open home does, until it is dropped.
 pub async fn follows(sanctum: &Sanctum) {
     let (_open, token) = Token::new();
@@ -1413,6 +1419,10 @@ impl ToolProxy for Nothing {
 
 impl DirectoryTransport for Nothing {
     fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
+        Box::pin(async { Err(ABSENT) })
+    }
+
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>> {
         Box::pin(async { Err(ABSENT) })
     }
 }

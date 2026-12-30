@@ -16,6 +16,12 @@ export interface SharedThreadCreateArgs {
 }
 export type SharedThreadCreateAnswer = { created: { thread: SharedThreadId } };
 
+/** Everyone of this CYFR, each by their name. */
+export interface SharedThreadEveryoneArgs {
+  after?: PersonId;
+}
+export type SharedThreadEveryoneAnswer = { everyone: { more: boolean; people: Array<Named> } };
+
 /** The shared threads you sit in. */
 export interface SharedThreadListArgs {
   after?: string;
@@ -51,6 +57,11 @@ export interface SharedThreadUpdateArgs {
 }
 export type SharedThreadUpdateAnswer = { updated: { thread: SharedThreadId } };
 
+export interface Named {
+  name?: string;
+  person: PersonId;
+}
+
 export interface Person {
   account: string;
   person: PersonId;
@@ -74,6 +85,7 @@ export type Title = string;
 export interface Operations {
   "shared_thread.add": { args: SharedThreadAddArgs; answer: SharedThreadAddAnswer };
   "shared_thread.create": { args: SharedThreadCreateArgs; answer: SharedThreadCreateAnswer };
+  "shared_thread.everyone": { args: SharedThreadEveryoneArgs; answer: SharedThreadEveryoneAnswer };
   "shared_thread.list": { args: SharedThreadListArgs; answer: SharedThreadListAnswer };
   "shared_thread.pair": { args: SharedThreadPairArgs; answer: SharedThreadPairAnswer };
   "shared_thread.people": { args: SharedThreadPeopleArgs; answer: SharedThreadPeopleAnswer };
@@ -103,6 +115,13 @@ export const operations = {
         "title": "Title"
       },
       "title": "New shared thread"
+    }
+  },
+  "shared_thread.everyone": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Everyone here"
     }
   },
   "shared_thread.list": {

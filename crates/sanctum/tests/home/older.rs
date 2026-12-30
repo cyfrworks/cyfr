@@ -17,9 +17,13 @@ fn before() -> DomainSpec {
         name: "sanctum_frames",
         scope: TableScope::Security,
     };
+    // Nobody's name was kept yet, and no statement of today's read one.
+    let tables = now.tables.iter().copied();
+    let tables = tables.filter(|table| table.name != "sanctum_names");
     DomainSpec {
         migrations: &now.migrations[..3],
-        tables: [now.tables, &[frames]].concat().leak(),
+        tables: tables.chain([frames]).collect::<Vec<_>>().leak(),
+        statements: &[],
         ..now
     }
 }

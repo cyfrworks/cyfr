@@ -1392,6 +1392,7 @@ impl People {
         let session = opened.await?;
         core.sessions
             .begin(session.id, WallTime(session.expires_at));
+        core.arrived.arrives(session.person);
         Ok(NewSession {
             token: Secret::new(said),
             expires_at: WallTime(session.expires_at),

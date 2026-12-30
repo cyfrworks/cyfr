@@ -16,7 +16,7 @@ Every security statement here specifies three things: **the rule**, **what enfor
 - Home administrators—strictly for home settings, membership, and door policy, never for reading personal athanors or unseated shared threads.
 - The home's data directory (SQLite database, blobs, and Teller keyring).
 - Each user's passkey and device key, and the device that holds them: its operating system, its WebView engine's process sandbox, its key store, and its own browser, where the account pages run.
-- The account directory (for ordering public-key logs and reporting closed accounts—an unsigned HTTP `410` with JSON `{"error":"gone"}` from the configured directory can end access, never grant it) and its served account pages.
+- The account directory (for ordering public-key logs and reporting closed accounts—an unsigned HTTP `410` with JSON `{"error":"gone"}` from the configured directory can end access, never grant it) and its served account pages. The registry at the same address is believed about the one name an account holds, which nobody signs: a home shows that name to the people it admits and decides nothing by it. Every call names a person by their id.
 
 ### 1.2 Not trusted
 
@@ -87,6 +87,7 @@ Homes have only two membership tiers—members and administrators—and zero rol
 |---|---|---|
 | Person in their own athanor | Full control | Transferring ownership or letting another person act as them |
 | Anyone else toward that athanor | Using explicitly shared items | Discovering whether any unshared item exists |
+| Anyone admitted, toward everyone else admitted | Reading each one's id and the name their account holds (`shared_thread.everyone`), to write to them or seat them | Learning from it anyone's account identifier, whether they administer the home, or anything they keep |
 | Seated member in a shared thread | Read, write, add/remove members, rename, draw on the canvas (all seats equal) | Closing the thread for remaining members |
 | Anyone unseated (including administrators) | Nothing—receives `not_found`, identical to a missing thread | Reading, writing, or listing membership |
 | Home administrator | Door policy, invitations, caps, home settings, denying members, viewing content-free usage totals (by person, kind, and day) | Opening any athanor, reading unseated shared threads, settling another user's cards |

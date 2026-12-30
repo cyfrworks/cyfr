@@ -272,7 +272,7 @@ test("a thread is said in, its cards named, its text copied by the kernel, and w
   kernel.says(SHARED, { message: { id: "m2", body: "**hi**", at: 1, author: { aqua: OTHER_PERSON } } }, 2);
   kernel.says(SHARED, { card: { id: "tcd_1", card_kind: "task", title: "Move", at: 1, author: { aqua: ME } } }, 3);
   const items = () => (made.classed("said")[0] as Page).children as Page[];
-  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "bob**hello** from bob"], ["theirs", "bob’s Aquahi"], ["card", "Your Aqua: taskMove"]]);
+  assert.deepEqual(items().map((item) => [item.getAttribute("class"), item.textContent]), [["peer", "@bob**hello** from bob"], ["theirs", "@bob’s Aquahi"], ["card", "Your Aqua: taskMove"]]);
   const first = items()[0];
   (items()[1] as Page).button("Copy").click();
   await settle();
@@ -299,7 +299,7 @@ test("a thread is said in, its cards named, its text copied by the kernel, and w
   manage.open = true;
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
-  assert.deepEqual(manage.classed("row").map((row) => row.textContent), ["YouLeave", "bobRemove"]);
+  assert.deepEqual(manage.classed("row").map((row) => row.textContent), ["YouLeave", "@bobRemove"]);
   (manage.tagged("input")[0] as Page).value = "New plans";
   manage.button("Rename").click();
   await settle();

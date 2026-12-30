@@ -37,6 +37,7 @@ mod grants;
 mod handlers;
 mod link;
 mod live;
+mod names;
 #[path = "gen.rs"]
 pub mod ops;
 mod people;
@@ -147,6 +148,8 @@ struct Core {
     freshness: Freshness,
     /// The readings of accounts that are under way.
     readings: Arc<readings::Readings>,
+    /// Who signed in since the names were last looked for.
+    arrived: names::Arrived,
     custody: Custody,
     chats: ports::Chats,
     /// The accounts whose tokens are being changed now.
@@ -267,6 +270,7 @@ impl Sanctum {
             directory: ports.directory,
             freshness: ports.freshness,
             readings: Arc::default(),
+            arrived: names::Arrived::default(),
             custody: ports.custody,
             chats: ports.chats,
             renewals: grants::Renewals::default(),
@@ -442,7 +446,7 @@ impl Sanctum {
 
     /// Starts Sanctum's own consumers of the records they are owed. What
     /// nobody reads any more is looked for, and so is what the directory says
-    /// of the accounts that are here. A card, a code and a session each end at
+    /// of the accounts that are here and what its registry calls each. A card, a code and a session each end at
     /// their time when they are next looked at.
     pub fn start(&self) {
         self.consumes(purge::Purge {
@@ -465,6 +469,11 @@ impl Sanctum {
             Box::pin(people::follows(core.clone(), token))
         };
         self.tasks.run("sanctum.directory", Box::new(follows));
+        let core = self.core.clone();
+        let names = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(names::follows(core.clone(), token))
+        };
+        self.tasks.run("sanctum.names", Box::new(names));
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

@@ -346,7 +346,19 @@ pub struct Directory {
     closed: Mutex<BTreeSet<String>>,
     /// The next answers, each on its way until it is let go.
     slow: Mutex<VecDeque<Token>>,
+    /// What its registry answers of the name each account holds.
+    names: Mutex<BTreeMap<String, Vec<u8>>>,
+    /// Whose name was asked for.
+    named: Mutex<Vec<String>>,
+    /// The accounts its registry could not name at all.
+    unnameable: Mutex<BTreeSet<String>>,
 }
+
+const DOWN: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("directory_down"),
+    "The directory cannot be reached.",
+);
 
 impl Directory {
     pub fn holding(accounts: &[&Account]) -> Self {
@@ -385,6 +397,36 @@ impl Directory {
         self.logs.lock().unwrap().insert(account.to_owned(), log);
     }
 
+    /// Has `account` hold `name` at the registry from here on.
+    pub fn names(&self, account: &str, name: &str) {
+        let answer = format!(
+            r#"{{"protocol":"cyfr-handle/v1","registry":"dir.test","handle":"{name}","identifier":"{account}","directory":"https://dir.test"}}"#
+        );
+        self.answers_of_name(account, answer.into_bytes());
+    }
+
+    /// Has the registry answer `answer` of the name `account` holds.
+    pub fn answers_of_name(&self, account: &str, answer: Vec<u8>) {
+        let mut names = self.names.lock().unwrap();
+        names.insert(account.to_owned(), answer);
+    }
+
+    /// Has the registry know no such account as `account`.
+    pub fn cannot_name(&self, account: &str) {
+        let mut unnameable = self.unnameable.lock().unwrap();
+        unnameable.insert(account.to_owned());
+    }
+
+    /// Has `account` hold no name at the registry from here on.
+    pub fn unnames(&self, account: &str) {
+        self.names.lock().unwrap().remove(account);
+    }
+
+    /// Whose name was asked for since this was last called.
+    pub fn named(&self) -> Vec<String> {
+        std::mem::take(&mut self.named.lock().unwrap())
+    }
+
     /// Whose log was asked for since this was last called, page by page.
     pub fn asked(&self) -> Vec<String> {
         std::mem::take(&mut self.asked.lock().unwrap())
@@ -403,11 +445,6 @@ impl Directory {
 
 impl DirectoryTransport for Directory {
     fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
-        const DOWN: Refusal = Refusal::new(
-            Class::Unavailable,
-            Reason::new("directory_down"),
-            "The directory cannot be reached.",
-        );
         self.asked.lock().unwrap().push(account.to_owned());
         let answer = if self.down.load(Ordering::Relaxed) {
             Err(DOWN)
@@ -442,5 +479,17 @@ impl DirectoryTransport for Directory {
             }
             answer
         })
+    }
+
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Option<Vec<u8>>, Refusal>> {
+        self.named.lock().unwrap().push(account.to_owned());
+        let answer = if self.down.load(Ordering::Relaxed) {
+            Err(DOWN)
+        } else if self.unnameable.lock().unwrap().contains(account) {
+            Err(ACCOUNT_UNKNOWN)
+        } else {
+            Ok(self.names.lock().unwrap().get(account).cloned())
+        };
+        Box::pin(async { answer })
     }
 }

@@ -24,13 +24,14 @@ use serde::de::DeserializeOwned;
 
 use crate::authority::StandingKind;
 use crate::events::authority_reduced;
+use crate::names::Name;
 use crate::ops::system::Verdict;
 use crate::rows::{
     AnswerRow, AthanorRow, AthanorState, Audience, Bridged, CardEvent, CardKind, CardRow,
     CardState, Carried, ChannelRow, DecisionRow, DeviceRow, DeviceState, DisclosureRow, Door,
-    DoorRow, EntryRow, EntryState, Kept, LinkPeerRow, Paused, PendingCode, PendingGrant, PersonRow,
-    RateRow, SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse, SharedThreadRow,
-    StandingRow, StandingState, Subject, ThreadKind, ThreadState,
+    DoorRow, EntryRow, EntryState, Kept, LinkPeerRow, NamedRow, Paused, PendingCode, PendingGrant,
+    PersonRow, RateRow, SeatRow, SessionRow, SettingsRow, SetupRow, ShareRow, ShareUse,
+    SharedThreadRow, StandingRow, StandingState, Subject, ThreadKind, ThreadState,
 };
 use crate::witness::takes::{Takes, shuts};
 
@@ -65,6 +66,7 @@ arca::domain! {
         sanctum_settings: Security,
         sanctum_setup: Security,
         sanctum_link_peers: Security,
+        sanctum_names: Security,
         sanctum_cursors: Home,
         sanctum_parked: Home,
     }
@@ -271,6 +273,15 @@ arca::statements! { SanctumTables;
     // The invitations that would let someone in now: each within its time,
     // and given by someone who administers the home still.
     INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1";
+
+    // Whoever the home lets in, each with what it last read of their name.
+    NAMED = query "SELECT p.person_id, p.account, n.name, n.read_at FROM sanctum_people p LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id = :person_id";
+    NAMED_AFTER = query "SELECT p.person_id, p.account, n.name, n.read_at FROM sanctum_people p LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND p.person_id > :after ORDER BY p.person_id LIMIT 101";
+    // Those whose name was never read, and then those it was read of longest
+    // ago.
+    NAMES_DUE = query "SELECT p.person_id, p.account, n.name, n.read_at FROM sanctum_people p LEFT JOIN sanctum_names n ON n.person_id = p.person_id WHERE p.state = 'admitted' AND (n.read_at IS NULL OR n.read_at <= :before) ORDER BY coalesce(n.read_at, -1), p.person_id LIMIT :most";
+    ADD_NAME = insert sanctum_names (person_id, name, read_at);
+    SET_NAME = update sanctum_names set "name = :name, read_at = :read_at" where "person_id = :person_id";
 
     SETTINGS = query "SELECT settings, revision FROM sanctum_settings WHERE id = 1";
     ADD_SETTINGS = insert sanctum_settings (id, settings, revision);
@@ -1202,6 +1213,21 @@ impl Record for SetupRow {
     }
 }
 
+impl Record for NamedRow {
+    fn read(row: &Row<'_>) -> Kept<Self> {
+        let read = Read {
+            row,
+            table: "sanctum_names",
+        };
+        Ok(Self {
+            person: read.parsed("person_id", PersonId::parse)?,
+            account: read.text("account")?.to_owned(),
+            name: read.maybe_parsed("name", |text| Name::parse(text).ok_or(()))?,
+            read_at: read.maybe_number("read_at")?,
+        })
+    }
+}
+
 impl Record for LinkPeerRow {
     fn read(row: &Row<'_>) -> Kept<Self> {
         let read = Read {
@@ -1712,6 +1738,26 @@ impl Rows<'_, '_> {
         self.one(SETUP, Binds(Vec::new()))
     }
 
+    /// `person`, if the home lets them in, with what it last read of their
+    /// name.
+    pub(crate) fn named(&self, person: PersonId) -> Kept<Option<NamedRow>> {
+        self.one(NAMED, Binds(vec![("person_id", text(person))]))
+    }
+
+    /// A page of those the home lets in, in the order of their ids, after
+    /// `after`: one more than a page holds says another follows.
+    pub(crate) fn named_after(&self, after: Option<PersonId>) -> Kept<Vec<NamedRow>> {
+        let after = after.map_or_else(String::new, |after| after.to_string());
+        self.many(NAMED_AFTER, Binds(vec![("after", text(after))]))
+    }
+
+    /// At most `most` of those the home lets in whose name it never read, or
+    /// read at `before` or earlier: the ones it waited for longest first.
+    pub(crate) fn names_due(&self, before: u64, most: u64) -> Kept<Vec<NamedRow>> {
+        let binds = Binds(vec![("before", number(before)), ("most", number(most))]);
+        self.many(NAMES_DUE, binds)
+    }
+
     /// The installation that came through the link by `key`.
     pub(crate) fn link_peer(&self, key: &PeerKey) -> Kept<Option<LinkPeerRow>> {
         self.one(LINK_PEER, Binds(vec![("tunnel_key", text(key))]))
@@ -2148,6 +2194,22 @@ impl RowsMut<'_, '_> {
     pub(crate) fn drop_rates_but(&self, began_at: u64) -> Kept<()> {
         let binds = Binds(vec![("began_at", number(began_at))]);
         self.run(DROP_RATES_BUT, binds)
+    }
+
+    /// Keeps what the home read of `person`'s name at `read_at`, in the
+    /// place of what it had.
+    pub(crate) fn put_name(&self, person: PersonId, name: Option<&Name>, read_at: u64) -> Kept<()> {
+        let binds = || {
+            Binds(vec![
+                ("person_id", text(person)),
+                ("name", maybe(name, text)),
+                ("read_at", number(read_at)),
+            ])
+        };
+        match self.tx.run(SET_NAME, binds())?.0 {
+            0 => self.run(ADD_NAME, binds()),
+            _ => Ok(()),
+        }
     }
 
     /// Keeps `row` as the home's setup token, in the place of any other.

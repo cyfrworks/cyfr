@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What the account directory is asked, and what of its answers is a log.
+//! What the account directory is asked, and what of its answers is a log or
+//! a name.
 
 use std::sync::Arc;
 
@@ -83,6 +84,44 @@ async fn a_page_is_asked_for_by_the_entry_before_it() {
         assert_eq!(refused.class, Class::NotFound);
     }
     assert!(asked.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_name_is_asked_of_the_registry_beside_the_directory_by_the_account() {
+    let (port, mut asked) = directory(PAGE, None).await;
+    let directory = at(&format!("http://127.0.0.1:{port}/at"), &[]);
+    let answer = directory.name(ACCOUNT).await.unwrap();
+    assert_eq!(answer, Some(b"page".to_vec()));
+    let request = asked.recv().await.unwrap();
+    let line = format!("GET /at/v1/identities/{ACCOUNT}/handle HTTP/1.1\r\n");
+    assert!(request.starts_with(&line), "{request}");
+    // An account that would be another path is asked of nobody.
+    for account in ["", "per_1/../x", "per_1?after=0", "per 1"] {
+        let refused = directory.name(account).await.unwrap_err();
+        assert_eq!(refused.class, Class::NotFound);
+    }
+    assert!(asked.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn an_account_without_a_name_has_none_and_a_registry_in_trouble_has_no_answer() {
+    let (port, _asked) = directory("HTTP/1.1 404 No\r\ncontent-length: 0\r\n\r\n", None).await;
+    let nameless = at(&format!("http://127.0.0.1:{port}"), &[]);
+    assert_eq!(nameless.name(ACCOUNT).await, Ok(None));
+    for answer in [
+        "HTTP/1.1 410 No\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1/\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 429 No\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 503 No\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\ncut",
+        "HTTP/1.1 200 OK\r\ncontent-length: 4097\r\n\r\n",
+        "no HTTP",
+        "",
+    ] {
+        let (port, _asked) = directory(answer, None).await;
+        let directory = at(&format!("http://127.0.0.1:{port}"), &[]);
+        assert_eq!(directory.name(ACCOUNT).await, Err(UNREAD), "{answer}");
+    }
 }
 
 #[tokio::test]

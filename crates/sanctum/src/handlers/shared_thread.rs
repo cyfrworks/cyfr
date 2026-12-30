@@ -1,18 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! Shared threads: who sits where.
+//! Shared threads: who sits where, and who there is to sit with.
 
 use arca::Lane;
 use prima::Refusal;
 use prima::task::BoxFuture;
 
+use crate::names::Name;
+use crate::ops::shared_thread::Named;
 use crate::ops::{
     SharedThreadAdd, SharedThreadAddAnswer, SharedThreadCreate, SharedThreadCreateAnswer,
-    SharedThreadHandlers, SharedThreadList, SharedThreadListAnswer, SharedThreadPair,
-    SharedThreadPairAnswer, SharedThreadPeople, SharedThreadPeopleAnswer, SharedThreadRemove,
-    SharedThreadRemoveAnswer, SharedThreadUpdate, SharedThreadUpdateAnswer,
+    SharedThreadEveryone, SharedThreadEveryoneAnswer, SharedThreadHandlers, SharedThreadList,
+    SharedThreadListAnswer, SharedThreadPair, SharedThreadPairAnswer, SharedThreadPeople,
+    SharedThreadPeopleAnswer, SharedThreadRemove, SharedThreadRemoveAnswer, SharedThreadUpdate,
+    SharedThreadUpdateAnswer,
 };
+use crate::rows::NamedRow;
 use crate::shared_threads::Manner;
 use crate::{Admitted, Repeat, Sanctum};
 
@@ -55,6 +59,30 @@ impl SharedThreadHandlers for Sanctum {
             let made = threads.made_under(tx, call.key())?;
             let thread = made.ok_or(Repeat::<SharedThreadCreate>::unanswerable())?;
             Ok(SharedThreadCreateAnswer::Created { thread })
+        }))
+    }
+
+    /// Everyone the home lets in, as the rows the answer is read from have
+    /// them.
+    fn everyone(
+        &self,
+        call: Admitted<SharedThreadEveryone>,
+    ) -> BoxFuture<'_, Result<SharedThreadEveryoneAnswer, Refusal>> {
+        let core = self.core.clone();
+        Box::pin(self.core.store.read(move |tx| {
+            // Whoever is told is of the home still, as this transaction has it.
+            drop(call.enter(tx)?);
+            let mut listed = core.rows(tx).named_after(call.args().after)?;
+            let more = listed.len() > PAGE;
+            listed.truncate(PAGE);
+            let named = |row: NamedRow| Named {
+                name: row.name.map(Name::into_text),
+                person: row.person,
+            };
+            Ok(SharedThreadEveryoneAnswer::Everyone {
+                more,
+                people: listed.into_iter().map(named).collect(),
+            })
         }))
     }
 
