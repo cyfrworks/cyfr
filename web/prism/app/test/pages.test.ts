@@ -706,10 +706,237 @@ test("an entry in use is switched off, and a scroll has no defaults to change an
     await settle();
     assert.deepEqual(kernel.asked("entry.deactivate"), [{ entry: named }]);
     // It is read again, and what is off is switched off no more.
-    assert.equal(kernel.asked("entry.inspect").length, 2);
+    assert.equal(kernel.asked("entry.inspect").filter(({ entry }) => entry === named).length, 2);
     assert.equal(form(made, "Switch this off"), undefined);
     assert.equal(form(made, defaults), undefined);
   }
+});
+
+test("each version of a scroll has its files read, whole and as they are, and none is changed there", async () => {
+  const paths = ["skills/a/SKILL.md", "skills/a/art.bin", "skills/a/notes.txt"];
+  const texts: Record<string, string[]> = { "skills/a/SKILL.md": ["---\nname: a\nhooks: {}\n---\n# How to", " begin\n\nRead **this**."], "skills/a/notes.txt": ["---\nname: plain"] };
+  const versions = ["1.0.0", "1.1.0"].map((version) => ({ version, digest: `sha256:${"a".repeat(64)}`, origin: "seed", stored_at: 1 }));
+  const of = (version: string) => `sha256:${version}`;
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry, file, from, after }: Json) => {
+      const version = entry.split(":")[2] ?? "1.0.0";
+      if (file?.endsWith(".bin")) return { held: { version, digest: of(version), path: file, content: { base64: "/wA=" } } };
+      if (file) return { held: { version, digest: of(version), path: file, content: { text: texts[file]?.[from ? 1 : 0] }, ...(!from && texts[file]?.[1] ? { next: 9 } : {}) } };
+      const files = (after ? paths.slice(1) : paths.slice(0, 1)).map((path) => ({ path, bytes: 10 }));
+      return { entry: { entry: "s:local.cyfr", active: "1.0.0", versions, described: { version, digest: "", manifest: {}, files: { digest: of(version), files, more: !after } } } };
+    },
+  });
+  const view = entry(on, "s:local.cyfr");
+  const made = await shown(view);
+  const titles = () => made.tagged("h2").map(({ textContent }) => textContent);
+  assert.ok(titles().includes("Files of 1.0.0") && !titles().includes("Source"));
+  made.button("More").click();
+  await settle();
+  const listed = () => made.classed("what").map((row) => row.tagged("strong")[0]?.textContent ?? "").filter((name) => name.startsWith("skills/"));
+  assert.deepEqual(listed(), paths);
+  assert.deepEqual(kernel.asked("entry.inspect").at(-1), { entry: "s:local.cyfr:1.0.0", after: "skills/a/SKILL.md", digest: "sha256:1.0.0" });
+
+  const open = async (path: string) => {
+    const row = made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === path) as Page;
+    row.button("Read").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return made.classed("file-preview")[0] as Page;
+  };
+  const read = await open("skills/a/SKILL.md");
+  // What it says of itself stands before the text, as it is written.
+  assert.equal(read.tagged("pre")[0]?.textContent, "name: a\nhooks: {}");
+  assert.equal(read.tagged("h1", "h2", "h3", "h4", "h5").at(-1)?.textContent, "How to begin");
+  assert.equal(read.tagged("strong")[0]?.textContent, "this");
+  assert.deepEqual(read.tagged("textarea"), []);
+  assert.equal((await open("skills/a/notes.txt")).tagged("pre")[0]?.textContent, "---\nname: plain");
+  assert.match((await open("skills/a/art.bin")).textContent, /no text and no picture/);
+
+  // One that is not used is read before it is chosen.
+  const stored = made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === "1.1.0") as Page;
+  stored.button("Its files").click();
+  await settle();
+  assert.ok(titles().includes("Files of 1.1.0") && !titles().includes("Files of 1.0.0"));
+  await open("skills/a/SKILL.md");
+  assert.deepEqual(kernel.asked("entry.inspect").at(-1), { entry: "s:local.cyfr:1.1.0", file: "skills/a/SKILL.md", from: 9, digest: "sha256:1.1.0" });
+  assert.deepEqual(kernel.asked("entry.activate"), []);
+  view.end?.();
+});
+
+/** A scroll of two files whose version is made again when a test says so, and the home's word that it was. */
+function remade() {
+  const state = { at: "one" };
+  const answers = {
+    "entry.inspect": ({ entry, file, from, digest }: Json) => {
+      const version = "1.0.0";
+      if (digest && digest !== state.at) return refusal("version_replaced", "This version was removed and made again.", "stale");
+      if (file) return { held: { version, digest: state.at, path: file, content: { text: `${state.at} ${from ? "end" : "begin"} ` }, ...(from ? {} : { next: 9 }) } };
+      return { entry: { entry: "s:local.pack", active: version, versions: [], described: { version, digest: "", manifest: {}, files: { digest: state.at, files: [{ path: `${state.at}.txt`, bytes: 1 }, { path: "a.txt", bytes: 1 }], more: state.at === "one" } } } };
+    },
+  };
+  return { state, answers };
+}
+
+test("a scroll that is made again while it is read is read from its start, and never a mix of the two", async () => {
+  const { state, answers } = remade();
+  const { ground: on, kernel } = await ground(answers);
+  const inspects = answers["entry.inspect"];
+  const made = await shown(entry(on, "s:local.pack"));
+  const open = async (press: () => void) => {
+    press();
+    for (let turn = 0; turn < 12; turn++) await settle();
+    return made.classed("file-preview")[0] as Page;
+  };
+  const reads = () => (made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === "a.txt") as Page).button("Read").click();
+  // Between two pieces.
+  kernel.answers["entry.inspect"] = (args: Json) => {
+    const answer = inspects(args);
+    if (args.file && !args.from) state.at = "two";
+    return answer;
+  };
+  const file = await open(reads);
+  assert.equal(file.tagged("pre")[0]?.textContent, "two begin two end ");
+  // It is of the very files that are listed now.
+  assert.deepEqual(kernel.asked("entry.inspect").filter(({ file }) => file).slice(-2).map(({ digest }) => digest), ["two", "two"]);
+  assert.match(made.classed("feedback")[0]?.textContent ?? "", /removed and made again/);
+  assert.ok(made.textContent.includes("two.txt") && !made.textContent.includes("one.txt"));
+
+  // Between the list and what is opened of it, and between two pages of it.
+  for (const press of [reads, () => made.button("More").click()]) {
+    state.at = "one";
+    kernel.answers["entry.inspect"] = inspects;
+    const again = await shown(entry(on, "s:local.pack"));
+    made.replaceChildren(...again.children);
+    state.at = "two";
+    await open(press);
+    assert.ok(made.textContent.includes("two.txt") && !made.textContent.includes("one.txt"));
+  }
+});
+
+test("an answer that comes after its person went on to something else changes nothing", async () => {
+  const kept: string[] = [];
+  const { createObjectURL } = URL;
+  URL.createObjectURL = () => (kept.push("blob:a"), "blob:a");
+  try {
+    const versions = ["1.0.0", "1.1.0"].map((version) => ({ version, digest: "sha256:a", origin: "seed", stored_at: 1 }));
+    const late: ((of: unknown) => void)[] = [];
+    const { ground: on } = await ground({
+      "entry.inspect": ({ entry, file, after }: Json) => {
+        const version = entry.split(":")[2] ?? "1.0.0";
+        if (file || after) return new Promise((resolve, reject) => late.push((of) => (of instanceof Error ? reject(of) : resolve(of))));
+        return { entry: { entry: "s:local.pack", active: "1.0.0", versions, described: { version, digest: "", manifest: {}, files: { digest: version, files: [{ path: "a.png", bytes: 1 }], more: true } } } };
+      },
+    });
+    const gone = refusal("version_replaced", "This version was removed and made again.", "stale");
+    const picture = { held: { version: "1.0.0", digest: "1.0.0", path: "a.png", content: { base64: "AAAA" } } };
+    const wait = async () => { for (let turn = 0; turn < 8; turn++) await settle(); };
+    for (const [press, answer] of [["Read", gone], ["Read", picture], ["Read", refusal("unavailable", "Not now.")], ["More", gone]] as [string, unknown][]) {
+      for (const leaves of press === "More" ? ["1.1.0"] : ["1.1.0", "Close"]) {
+        const view = entry(on, "s:local.pack");
+        const made = await shown(view);
+        const row = (name: string) => made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
+        if (leaves === "Close") {
+          // One is open, and another is asked for as it is closed.
+          row("a.png").button("Read").click();
+          await wait();
+          late.shift()?.(picture);
+          await wait();
+        }
+        const shownThen = kept.length;
+        if (press === "More") made.button("More").click();
+        else row("a.png").button("Read").click();
+        await wait();
+        if (leaves === "Close") made.button("Close").click();
+        else row(leaves).button("Its files").click();
+        await wait();
+        const stands = made.textContent;
+        late.shift()?.(answer);
+        await wait();
+        assert.equal(made.textContent, stands, `${press} ${leaves}`);
+        assert.equal(kept.length, shownThen, `${press} ${leaves}`);
+        view.end?.();
+      }
+    }
+  } finally {
+    Object.assign(URL, { createObjectURL });
+  }
+});
+
+test("a picture that is closed, or in whose place another file stands, is let go of", async () => {
+  const kept = new Set<string>();
+  const { createObjectURL, revokeObjectURL } = URL;
+  URL.createObjectURL = () => { const address = `blob:${kept.size}-${Math.random()}`; kept.add(address); return address; };
+  URL.revokeObjectURL = (address) => void kept.delete(address);
+  try {
+    const files = [{ path: "a.png", bytes: 1 }, { path: "b.png", bytes: 1 }];
+    const versions = ["1.0.0", "1.1.0"].map((version) => ({ version, digest: "sha256:a", origin: "seed", stored_at: 1 }));
+    const { ground: on } = await ground({
+      "entry.inspect": ({ entry, file }: Json) => {
+        const version = entry.split(":")[2] ?? "1.0.0";
+        return file ? { held: { version, digest: "d", path: file, content: { base64: "AAAA" } } } : { entry: { entry: "s:local.pack", active: "1.0.0", versions, described: { version, digest: "", manifest: {}, files: { digest: "d", files, more: false } } } };
+      },
+    });
+    const view = entry(on, "s:local.pack");
+    const made = await shown(view);
+    const press = async (path: string, label: string) => {
+      (made.classed("row").find((row) => row.tagged("strong")[0]?.textContent === path) as Page).button(label).click();
+      for (let turn = 0; turn < 5; turn++) await settle();
+    };
+    for (const path of ["a.png", "b.png", "a.png"]) {
+      await press(path, "Read");
+      assert.equal(kept.size, 1, path);
+    }
+    made.button("Close").click();
+    assert.equal(kept.size, 0);
+    await press("a.png", "Read");
+    await press("1.1.0", "Its files");
+    assert.equal(kept.size, 0);
+    await press("a.png", "Read");
+    view.end?.();
+    assert.equal(kept.size, 0);
+  } finally {
+    Object.assign(URL, { createObjectURL, revokeObjectURL });
+  }
+});
+
+test("a source file that changes while it is read is not opened to be edited", async () => {
+  let revision = 3;
+  let moves = true;
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry, file, from }: Json) => {
+      if (file) return { file: { path: file, revision: from && moves ? ++revision : revision, content: { text: from ? "end" : "begin " }, ...(from ? {} : { next: 6 }) } };
+      return { entry: { entry, versions: [], source: { revision, files: [{ path: "a.md", bytes: 9 }], more: false } } };
+    },
+    "source.write": () => ({ written: { revision: revision + 1 } }),
+  });
+  const made = await shown(entry(on, "s:local.mine"));
+  const edit = async () => {
+    made.button("Edit").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  const area = () => made.classed("source")[0] as Page | undefined;
+  await edit();
+  assert.equal(area(), undefined);
+  assert.match(made.textContent, /changed while it was read/);
+  moves = false;
+  await edit();
+  assert.equal(area()?.value, "begin end");
+  made.button("Save").click();
+  await settle();
+  assert.deepEqual(kernel.asked("source.write"), [{ entry: "s:local.mine", path: "a.md", at: 4, content: { text: "begin end" } }]);
+});
+
+test("a source that is saved as it was opened keeps every character, a mark of the encoding too", async () => {
+  const text = "\ufeffone\n\ufefftwo";
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry, file }: Json) => file ? { file: { path: file, revision: 3, content: { text } } } : { entry: { entry, versions: [], source: { revision: 3, files: [{ path: "a.md", bytes: 9 }], more: false } } },
+    "source.write": () => ({ written: { revision: 3 } }),
+  });
+  const made = await shown(entry(on, "s:local.mine"));
+  made.button("Edit").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  made.button("Save").click();
+  await settle();
+  assert.equal(kernel.asked("source.write")[0]?.content.text, text);
 });
 
 test("a form announces its own error and Cancel or Escape returns focus to its summary", async () => {
