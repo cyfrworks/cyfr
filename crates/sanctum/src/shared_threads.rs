@@ -242,6 +242,11 @@ impl SharedThreads {
         judge.how(&rows, seat.thread(), seat.person())
     }
 
+    /// Whether whoever has `seat` has put its thread away, for themselves alone.
+    pub fn is_put_away<'x>(&self, tx: &impl Tx<'x>, seat: &SeatCheck<'x>) -> Result<bool, Refusal> {
+        Ok(self.sitting(tx, seat)?.archived)
+    }
+
     /// Whether whoever has `seat` has their Aqua hear what is said there by
     /// itself. What they ask it beside the thread it is told all the same.
     pub fn aqua_listens<'x>(

@@ -1182,7 +1182,7 @@ pub async fn decided(sanctum: &Sanctum) -> Vec<Written> {
     let read = sanctum.core.store.read(move |tx| {
         let rows = core.rows(tx);
         let mut written = Vec::new();
-        for id in 1..=rows.last_decision()? {
+        for id in 1..=rows.last_decision(None)?.unwrap_or_default() {
             let Some(row) = rows.decision(id)? else {
                 continue;
             };

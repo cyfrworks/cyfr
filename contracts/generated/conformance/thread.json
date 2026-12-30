@@ -267,6 +267,155 @@
         }
       ]
     },
+    "thread.seen": {
+      "answers": {
+        "seen": {
+          "least": {
+            "seen": {}
+          },
+          "most": {
+            "seen": {}
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "seq": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "seq": 9007199254740991,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "seq": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            9007199254740991,
+            "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "seq left out"
+        },
+        {
+          "args": {
+            "seq": null,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "seq null"
+        },
+        {
+          "args": {
+            "seq": 0,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "seq one below its least"
+        },
+        {
+          "args": {
+            "seq": 9007199254740992,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "seq one past its most"
+        },
+        {
+          "args": {
+            "seq": 1.5,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "seq a fraction"
+        },
+        {
+          "args": {
+            "seq": "1",
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "seq a text"
+        },
+        {
+          "args": {
+            "seq": 1
+          },
+          "expect": "refused",
+          "why": "thread left out"
+        },
+        {
+          "args": {
+            "seq": 1,
+            "thread": null
+          },
+          "expect": "refused",
+          "why": "thread null"
+        },
+        {
+          "args": {
+            "seq": 1,
+            "thread": ""
+          },
+          "expect": "refused",
+          "why": "thread empty"
+        },
+        {
+          "args": {
+            "seq": 1,
+            "thread": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "thread one character past its most"
+        },
+        {
+          "args": {
+            "seq": 1,
+            "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798a"
+          },
+          "expect": "refused",
+          "why": "thread its example drawn out past its most"
+        },
+        {
+          "args": {
+            "seq": 1,
+            "thread": "x"
+          },
+          "expect": "refused",
+          "why": "thread of another kind"
+        },
+        {
+          "args": {
+            "seq": 1,
+            "thread": 1
+          },
+          "expect": "refused",
+          "why": "thread a number"
+        }
+      ]
+    },
     "thread.stop": {
       "answers": {
         "idle": {
@@ -366,6 +515,103 @@
           },
           "expect": "refused",
           "why": "thread a number"
+        }
+      ]
+    },
+    "thread.unread": {
+      "answers": {
+        "unread": {
+          "least": {
+            "unread": {
+              "more": false,
+              "threads": []
+            }
+          },
+          "most": {
+            "unread": {
+              "more": true,
+              "threads": {
+                "$repeat": [
+                  [
+                    {
+                      "archived": true,
+                      "seq": 9007199254740991,
+                      "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
+                    }
+                  ],
+                  500
+                ]
+              }
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "accepted",
+          "why": "after left out"
+        },
+        {
+          "args": {
+            "after": null
+          },
+          "expect": "refused",
+          "why": "after null"
+        },
+        {
+          "args": {
+            "after": ""
+          },
+          "expect": "refused",
+          "why": "after empty"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "after one character past its most"
+        },
+        {
+          "args": {
+            "after": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "after at its most"
+        },
+        {
+          "args": {
+            "after": 1
+          },
+          "expect": "refused",
+          "why": "after a number"
         }
       ]
     },

@@ -19,7 +19,7 @@ import { asRead, begun } from "../../shared/src/names.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { type Page, happens, page, settle } from "./page.ts";
+import { type Page, comesToFront, happens, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -55,6 +55,8 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     "shared_thread.create": { created: { thread: SHARED } },
     "shared_thread.list": { threads: { threads: [], more: false } },
     "canvas.read": { canvas: { revision: 0, nodes: [], assets: [] } },
+    "thread.unread": { unread: { threads: [], more: false } },
+    "thread.seen": { seen: {} },
   };
   async function answer(under: number, { t, id, op, args, draft, thread, blob, act, stream }: Json): Promise<void> {
     if (t === "host") return says({ t: "ret", id, ok: act === "pick" && "pick" in answers ? await answers.pick : { state: "closed" } });
@@ -718,7 +720,7 @@ test("what is typed in a thread and not sent is there when its person comes back
 /** A shared thread two people sit in, and the parts of its composer. */
 const garden = { thread: SHARED, kind: "group", title: "Garden", seated: 2, others: [OTHER_PERSON], archived: false, aqua_listens: false };
 const inGarden = (): Record<string, unknown> => ({ "shared_thread.list": { threads: { threads: [garden], more: false } }, "shared_thread.people": { people: { people: [ME, OTHER_PERSON], more: false } } });
-function composer({ body, turns }: Awaited<ReturnType<typeof opened>>) {
+function composer({ body, turns }: Pick<Awaited<ReturnType<typeof opened>>, "body" | "turns">) {
   const box = () => body.classed("composer")[0] as Page;
   const words = () => box().tagged("textarea")[0] as Page;
   const alone = () => box().tagged("input")[0] as Page & { checked: boolean };
@@ -1615,7 +1617,7 @@ test("reading on in one's own threads ends no reading of the shared ones, and ea
   const garden = { thread: SHARED, kind: "group", title: "Garden", seated: 1, others: [], archived: false, aqua_listens: false };
   const held = later<unknown>();
   const older = { threads: { threads: [work(1)], next: name(1) } };
-  const kernel = new FakeKernel({ "thread.list": ({ before }: Json) => (before === name(1) ? { threads: { threads: [] } } : before ? older : { threads: { threads: [work(2)], next: name(2) } }), "shared_thread.list": held.promise });
+  const kernel = new FakeKernel({ "thread.unread": { unread: { threads: [], more: false } }, "thread.list": ({ before }: Json) => (before === name(1) ? { threads: { threads: [] } } : before ? older : { threads: { threads: [work(2)], next: name(2) } }), "shared_thread.list": held.promise });
   page();
   const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => {});
   const list = threads.element as unknown as Page;
@@ -1847,6 +1849,243 @@ test("a list that nobody tells of is read all the same", async () => {
   assert.match(list.textContent, /Too much is open\./);
 });
 
+/** The home of a test in which others write to this page's person, and that keeps how far they have seen it. */
+async function written(t: TestContext, more: Record<string, unknown> = {}, width = 1200) {
+  const [last, seen] = [new Map<string, number>(), new Map<string, number>()];
+  const away = new Set<string>();
+  const answers: Record<string, unknown> = {
+    ...inGarden(),
+    "thread.unread": () => ({ unread: { threads: [...last].filter(([thread, seq]) => seq > (seen.get(thread) ?? 0)).map(([thread, seq]) => ({ thread, seq, archived: away.has(thread) })), more: false } }),
+    "thread.seen": ({ thread, seq }: Json) => (seen.set(thread, Math.max(seen.get(thread) ?? 0, seq)), { seen: {} }),
+    ...more,
+  };
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: day * 86_400_000 + 40_000_000 });
+  const at = await opened(width, answers);
+  const tick = async (ms = 1_000) => (t.mock.timers.tick(ms), at.turns());
+  await tick();
+  const list = at.body.classed("threads")[0] as Page;
+  const of = (thread: string) => at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === thread)?.id;
+  return {
+    ...at, answers, tick, away, seen, list,
+    /** Has the home tell that the lists may be others, and the page read them. */
+    moves: async () => (await at.moves(), tick()),
+    /** Somebody else said it, and whoever reads the thread is sent it. */
+    says(seq: number, thread = SHARED) {
+      last.set(thread, seq);
+      at.says({ t: "ev", id: of(thread), seq: String(seq), data: { message: { id: fixtureId("msg", seq), body: `Word ${seq}`, at: Date.now(), author: { person: OTHER_PERSON } } } });
+    },
+    /** Somebody else said it, and it is on its way still. */
+    wrote: (seq: number, thread = SHARED) => void last.set(thread, seq),
+    marked: () => [...list.classed("thread-link"), ...list.classed("thread-history")].filter((link) => link.classed("news").length === 1 && link.getAttribute("aria-description")?.startsWith("Unread")).map((link) => link.classed("thread-title")[0]?.textContent ?? link.textContent),
+    tab: () => at.posted.filter((message) => message.t === "unread").map((message) => message.unread),
+    told: () => at.asked("thread.seen"),
+  };
+}
+
+test("what others said is marked in the strip and at the tab until it is in view in the window its person is at, and the home is told so once in ten seconds, and as they leave", async (t) => {
+  const at = await written(t);
+  const { open } = composer(at);
+  assert.deepEqual([at.marked(), at.tab()], [[], []]);
+  at.wrote(1);
+  await at.moves();
+  assert.deepEqual([at.marked(), at.tab()], [["Garden"], [true]]);
+  // Opened behind another window it is not seen yet, and is once its person is back at this one.
+  comesToFront(false);
+  await open("Garden");
+  at.says(1);
+  assert.deepEqual([at.marked(), at.told()], [["Garden"], []]);
+  comesToFront(true);
+  await at.turns();
+  assert.deepEqual([at.marked(), at.told(), at.tab()], [[], [{ thread: SHARED, seq: 1 }], [true, false]]);
+  await at.moves();
+
+  // What comes while they look at it is never marked. The home is told of the last of it, and not of each.
+  for (const seq of [2, 3, 4]) {
+    at.says(seq);
+    await at.moves();
+    assert.deepEqual([at.marked(), at.told().length], [[], 1]);
+  }
+  await at.tick(10_000);
+  assert.deepEqual(at.told().slice(1), [{ thread: SHARED, seq: 4 }]);
+  // As they leave it is told what was not told yet, and what comes after that is unread.
+  await at.moves();
+  at.says(5);
+  await at.moves();
+  await open("Move the blog");
+  assert.deepEqual([at.told().slice(2), at.marked()], [[{ thread: SHARED, seq: 5 }], []]);
+  at.wrote(6);
+  await at.moves();
+  assert.deepEqual([at.told().length, at.marked(), at.tab()], [3, ["Garden"], [true, false, true]]);
+  // Nothing is told of a thread in which nothing was unread.
+  at.seen.set(SHARED, 6);
+  await at.moves();
+  await open("Garden");
+  at.says(6);
+  await at.tick(20_000);
+  assert.equal(at.told().length, 3);
+});
+
+test("what is behind the canvas, under the list of threads, or below what their person reads is not seen", async (t) => {
+  const at = await written(t);
+  const { open } = composer(at);
+  at.wrote(1);
+  await at.moves();
+  await open("Garden");
+  await at.press("Hide messages");
+  at.says(1);
+  await at.turns();
+  assert.deepEqual(at.told(), []);
+  const said = at.body.classed("said")[0] as Page;
+  Object.assign(said, { scrollHeight: 900, scrollTop: 0, clientHeight: 300 });
+  await at.press("Show messages");
+  assert.deepEqual(at.told(), []);
+  Object.assign(said, { scrollTop: 600 });
+  said.dispatch("scroll");
+  await at.turns();
+  assert.deepEqual(at.told(), [{ thread: SHARED, seq: 1 }]);
+});
+
+test("in a hand what comes while the list of threads lies over them is unread, until the list is put away", async (t) => {
+  for (const goes of ["puts it away", "goes elsewhere"]) {
+    t.mock.timers.reset();
+    const at = await written(t, {}, 400);
+    const { open } = composer(at);
+    await open("Garden");
+    at.says(1);
+    await at.moves();
+    assert.equal(at.told().length, 1);
+    await at.press("All threads");
+    at.says(2);
+    await at.moves();
+    await at.tick(20_000);
+    assert.deepEqual([at.told().length, at.marked()], [1, ["Garden"]], goes);
+    if (goes === "puts it away") happens("keydown", { key: "Escape" });
+    else await open("Move the blog");
+    await at.turns();
+    assert.equal(at.told().length, 1);
+    await at.tick(500);
+    assert.deepEqual([at.told().length, at.marked()], goes === "puts it away" ? [2, []] : [1, ["Garden"]], goes);
+  }
+});
+
+test("what comes while People and settings lies over the messages is unread, until that is closed and they are before their person's eyes for a moment", async (t) => {
+  for (const goes of ["closes it", "goes elsewhere from it", "beside it"]) {
+    t.mock.timers.reset();
+    const at = await written(t);
+    const { open } = composer(at);
+    await open("Garden");
+    const manage = at.body.classed("manage")[0] as Page & { open: boolean };
+    const [said, panel] = [at.body.classed("said")[0] as Page, manage.classed("form-panel")[0] as Page];
+    said.rect = { x: 0, y: 100, width: 300, height: 400 };
+    panel.rect = { x: goes === "beside it" ? 400 : 20, y: 90, width: 200, height: 300 };
+    const turns = (is: boolean) => ((manage.open = is), manage.dispatch("toggle"));
+    turns(true);
+    at.says(1);
+    await at.moves();
+    await at.tick(20_000);
+    if (goes === "beside it") {
+      assert.deepEqual([at.told().length, at.marked()], [1, []]);
+      continue;
+    }
+    assert.deepEqual([at.told(), at.marked()], [[], ["Garden"]], goes);
+    // It closes under a press that goes elsewhere, before the page is left.
+    turns(false);
+    if (goes === "closes it") {
+      await at.tick(500);
+      assert.deepEqual([at.told(), at.marked()], [[{ thread: SHARED, seq: 1 }], []]);
+      continue;
+    }
+    await at.tick(150);
+    await open("Move the blog");
+    await at.tick(20_000);
+    assert.deepEqual([at.told(), at.marked()], [[], ["Garden"]]);
+  }
+});
+
+test("the home says what is unread: a place seen before, a write that failed and a home that was away take no mark from what came since", async (t) => {
+  const at = await written(t);
+  const { open } = composer(at);
+  // It was read up to 2 on another device, and this page has had it open.
+  at.wrote(2);
+  at.seen.set(SHARED, 2);
+  await open("Garden");
+  at.says(1);
+  at.says(2);
+  await open("Move the blog");
+  at.wrote(3);
+  await at.moves();
+  assert.deepEqual([at.told(), at.marked()], [[], ["Garden"]]);
+  // Of a thread that is said from its start nothing is told before all that is unread was in view.
+  await open("Garden");
+  at.says(1);
+  at.wrote(3);
+  await at.tick(20_000);
+  assert.deepEqual([at.told(), at.marked()], [[], ["Garden"]]);
+  // The home does not take it: it is told again, for as long as it says that it is unread.
+  const takes = at.answers["thread.seen"];
+  at.answers["thread.seen"] = undefined;
+  at.says(2);
+  at.says(3);
+  await at.turns();
+  assert.deepEqual(at.told(), [{ thread: SHARED, seq: 3 }]);
+  at.answers["thread.seen"] = takes;
+  await at.tick(10_000);
+  assert.deepEqual([at.told().length, at.seen.get(SHARED)], [2, 3]);
+  // What it took is of before once it was away: it may have been put back to an earlier day.
+  at.seen.set(SHARED, 0);
+  at.home("lost");
+  at.home("live");
+  await at.tick(10_000);
+  assert.deepEqual([at.told().length, at.seen.get(SHARED), at.marked()], [3, 3, []]);
+});
+
+test("what a send answers says nothing of what others said before it and is on its way still", async (t) => {
+  const at = await written(t, { "message.send": { sent: { message: fixtureId("msg", 3), seq: 3, thread: SHARED } } });
+  const { open, type } = composer(at);
+  await open("Garden");
+  at.says(1);
+  await at.moves();
+  at.wrote(2);
+  type("mine");
+  await at.press("Send");
+  await at.moves();
+  await open("Move the blog");
+  assert.deepEqual([at.told(), at.marked()], [[{ thread: SHARED, seq: 1 }], ["Garden"]]);
+});
+
+test("the mark is at the way that leads to the thread: at the one that is shown, further down, or among the others", async (t) => {
+  let all = [work(9), work(8), work(7), work(3, { archived: true }), work(2, { archived: true }), work(1, { archived: true })];
+  const at = await written(t, { "thread.list": listing(1, () => all) });
+  const marks = async (nth: number) => {
+    const thread = OWN_NAME(nth);
+    for (const old of all) at.seen.set(old.id, 99);
+    if (all.find(({ id }) => id === thread)?.archived) at.away.add(thread);
+    at.seen.delete(thread);
+    at.wrote(1, thread);
+    await at.moves();
+    return at.marked();
+  };
+  assert.deepEqual([await marks(9), await marks(7), await marks(1)], [["Work 9"], ["Older"], ["Show those put away"]]);
+  await at.press("Show those put away", at.list);
+  assert.deepEqual([at.marked(), await marks(3), await marks(7)], [["Older"], ["Work 3"], ["Show those in use"]]);
+});
+
+test("none is left out, however many threads there are with something unread", async (t) => {
+  const many = Array.from({ length: 600 }, (_, nth) => OWN_NAME(nth + 0x100)).sort();
+  // Its id is after those of all the others.
+  const blog = THREAD.replace("8798", "8799");
+  const news = [...many, blog].map((thread) => ({ thread, seq: 1, archived: false }));
+  const at = await written(t, { "thread.unread": ({ after = "" }: Json) => {
+    const from = news.filter(({ thread }) => thread > after);
+    return { unread: { threads: from.slice(0, 500), more: from.length > 500 } };
+  } });
+  assert.ok(at.marked().includes("Move the blog"));
+  await composer(at).open("Move the blog");
+  at.says(1, blog);
+  await at.turns();
+  assert.deepEqual(at.told(), [{ thread: blog, seq: 1 }]);
+});
+
 test("a person's own threads are listed though those they share cannot be read", async () => {
   const { body } = await opened(1200, { "shared_thread.list": undefined });
   const list = body.classed("threads")[0] as Page;
@@ -1896,7 +2135,7 @@ test("the shared threads of a list that was read again since say nothing over th
   for (const late of ["shared_thread.list", "thread.list"]) {
     const waits: ((refusal: Error) => void)[] = [];
     page();
-    const kernel = new FakeKernel({ "thread.list": { threads: { threads: [] } }, "shared_thread.list": { threads: { threads: [], more: false } } });
+    const kernel = new FakeKernel({ "thread.unread": { unread: { threads: [], more: false } }, "thread.list": { threads: { threads: [] } }, "shared_thread.list": { threads: { threads: [], more: false } } });
     const settled = kernel.answers[late];
     kernel.answers[late] = () => new Promise((_, no) => void waits.push(no));
     const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as) } as unknown as Ground, () => {});

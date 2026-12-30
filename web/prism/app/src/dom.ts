@@ -160,6 +160,35 @@ export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unkno
   return made;
 }
 
+/** The folds that are open, whose panels lie over what is beneath. */
+const afloat = new Set<HTMLDetailsElement>();
+/** Whoever waits for something to be uncovered. */
+const waiting = new Set<() => void>();
+
+/** Whether anything of the page's own lies over `element`: the list of threads, which has all that it covers inert, or a panel that floats. */
+export function isCovered(element: Element): boolean {
+  for (let at: Element | null = element; at; at = at.parentElement) if ((at as HTMLElement).inert) return true;
+  const under = element.getBoundingClientRect();
+  // One that went with its page never says that it closed.
+  for (const folded of [...afloat]) if (!folded.isConnected) afloat.delete(folded);
+  return [...afloat].some((folded) => {
+    const over = (folded.children[1] as Element).getBoundingClientRect();
+    // One that is closing is told of a moment later.
+    return !folded.open || (over.left < under.right && over.right > under.left && over.top < under.bottom && over.bottom > under.top);
+  });
+}
+
+/** Something that lay over the page is gone. */
+export function uncovers(): void {
+  for (const hears of [...waiting]) hears();
+}
+
+/** Tells `hears` whenever something is uncovered. Returns what ends the telling. */
+export function uncovered(hears: () => void): () => void {
+  waiting.add(hears);
+  return () => void waiting.delete(hears);
+}
+
 /** A fold whose panel floats over what is beside it: Escape closes it, and so does the focus going on to something else. */
 export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
   folded.addEventListener("keydown", (event) => {
@@ -170,6 +199,10 @@ export function floating(folded: HTMLDetailsElement): HTMLDetailsElement {
   });
   folded.addEventListener("focusout", ({ relatedTarget }) => {
     if (relatedTarget && !folded.contains(relatedTarget as Node)) folded.open = false;
+  });
+  folded.addEventListener("toggle", () => {
+    if (folded.open) return void afloat.add(folded);
+    if (afloat.delete(folded)) uncovers();
   });
   return folded;
 }

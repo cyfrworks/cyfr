@@ -38,7 +38,7 @@ use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, BeganRow,
     DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, EVENTS, FIRST_WAITING, GOING_TURNS, GONE, HAND_OUT,
-    HOLD_MESSAGE, LAST_STEP, LAST_TURN, LATEST_TURN, LIVE_TURN, LIVE_TURNS, LOST_MESSAGES,
+    HOLD_MESSAGE, LAST_STEP, LAST_TURN, LATEST_TURN, LISTED, LIVE_TURN, LIVE_TURNS, LOST_MESSAGES,
     LOST_TURNS, MESSAGES_AFTER, MessageRow, NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN,
     NamedRow, PENDING_STEPS, Pinned, READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAVE_TURN,
     SESSION_NAMED, SESSION_OVER, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD,
@@ -1640,6 +1640,10 @@ impl Turns<'_, '_, '_> {
             shown.clone_into(&mut turn.shown);
         }
         self.save(&turn)?;
+        if was_live && !turn.live {
+            // What it said and put there stands from here on.
+            self.rows.signal(LISTED.within(self.rows.scope()));
+        }
         // Whatever this did to its calls, none may be left that waits.
         self.is_calling()?;
         Ok(turn)
