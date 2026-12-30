@@ -23,6 +23,9 @@ import (
 const (
 	// MaxBodyBytes is the most a host call's body carries.
 	MaxBodyBytes = workerwire.MaxBodyBytes
+	// MaxBodyValues is the most values a host call's body has, which CYFR
+	// reads of one (prima::locus::envelope::MAX_BODY_VALUES).
+	MaxBodyValues = 262_144
 	// MaxAnswerBytes is the most a host call's answer carries.
 	MaxAnswerBytes = 5_242_880
 	// TimeoutMs is how long a caller waits for any callback's answer

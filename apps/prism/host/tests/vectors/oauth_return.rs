@@ -51,7 +51,8 @@ fn a_link_carries_a_state_and_a_code_or_is_none() {
         "refused",
         "exchanges",
     ];
-    vectors.assert_sections(&read, &[]);
+    // How a state begins and what the page does are the home's.
+    vectors.assert_sections(&read, &["states", "pages"]);
     assert_eq!(vectors.section("scheme"), SCHEME);
     assert_eq!(vectors.section("callback_path"), CALLBACK_PATH);
     let begins = format!("{SCHEME}:{}?", text(vectors.section("path")));

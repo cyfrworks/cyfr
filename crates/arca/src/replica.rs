@@ -54,10 +54,11 @@ use crate::open::{self, Terms};
 use crate::store::{LeaseLost, OpenError, WallTime, Workers};
 use base::Copier;
 use bucket::{Bucket, If, Put, blob_place, mark};
-use claim::{Base, Found, Held, Place, Record, Right, Unwritten};
+use claim::{Base, Found, Held, Place, Record, Right, SERVING_BYTES, Unwritten};
 use ship::Shipper;
 use standing::Standing;
 
+pub(crate) use base::REPAIR;
 pub(crate) use journal::Tail;
 pub(crate) use pull::PULLED;
 pub(crate) use ship::Read;
@@ -142,6 +143,24 @@ pub struct Upkeep {
     pub due: WallTime,
 }
 
+/// The size of a home's claim and how recently it named a whole copy.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CopyStatus {
+    /// Bytes of the current claim's canonical JSON.
+    pub claim_bytes: usize,
+    /// The home needs a new copy before serving above this size.
+    pub serving_limit_bytes: usize,
+    /// When the claim's current copy was made.
+    pub last_copy_at: Option<WallTime>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct MadeCopy {
+    base: Base,
+    /// Where a snapshot reaches that the journal did not have to send.
+    at: Option<Place>,
+}
+
 /// What each waits for of the others.
 #[derive(Default)]
 struct Signals {
@@ -157,7 +176,7 @@ struct Signals {
     /// has all of it up to there, and perhaps some that came after.
     folded: Option<Place>,
     /// A copy that is whole, for the record to name.
-    base: Option<Base>,
+    base: Option<MadeCopy>,
     /// Whether a copy is being made, or what is there is being looked through.
     tends: bool,
     /// When what is there is to be looked through again, in Unix milliseconds:
@@ -236,6 +255,15 @@ impl Shared {
 
     fn record(&self) -> Record {
         lock(&self.record).clone()
+    }
+
+    pub(crate) fn copy_status(&self) -> CopyStatus {
+        let record = lock(&self.record);
+        CopyStatus {
+            claim_bytes: record.bytes(),
+            serving_limit_bytes: SERVING_BYTES,
+            last_copy_at: record.base.map(|base| WallTime(base.made_at)),
+        }
     }
 
     /// A mark that nothing was ever put there with, and that is greater than
@@ -565,17 +593,19 @@ fn claims_once(
     );
     let began = settles(terms.pace, || {
         match held.write(next.clone(), terms.machine.boot_ms()) {
-            Ok(began) => Some(Some(began)),
-            Err(Unwritten::Lost) => Some(None),
+            Ok(began) => Some(Ok(Some(began))),
+            Err(Unwritten::Lost) => Some(Ok(None)),
             Err(Unwritten::Unsettled) => None,
+            Err(Unwritten::TooLarge) => Some(Err(OpenError::ClaimTooLarge)),
         }
-    })?;
+    })??;
     let Some(began) = began else {
         return Ok(None);
     };
     drop(disk::file(&place.join(MARK)).map_err(unwritable)?);
     disk::settle(place).map_err(unwritable)?;
 
+    let needs_copy = held.record.bytes() > SERVING_BYTES;
     let shared = Arc::new(Shared {
         standing: Standing::new(began),
         machine: terms.machine.clone(),
@@ -594,8 +624,11 @@ fn claims_once(
     };
     // From here on the claim is written again and again, however long the
     // opening takes.
-    let shipper = Shipper::new(shared, held);
+    let shipper = Shipper::new(shared.clone(), held);
     let ships = spawn("arca-ships", move || shipper.run()).map_err(unwritable)?;
     kept.threads.push(ships);
+    if needs_copy {
+        Copier::new(shared).repair(place, names, terms)?;
+    }
     Ok(Some((kept, generation)))
 }

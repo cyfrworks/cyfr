@@ -551,7 +551,13 @@ test("a scene's sum counts its shapes and the pictures of its materials, before 
   const hand = preflightScene(boxes, (id) => assets.get(id ?? ""), HAND, 16);
   assert.match(hand.refused ?? "", /pictures take more memory than this screen gives one scene/);
   const desk = preflightScene(boxes, (id) => assets.get(id ?? ""), DESK, 16);
-  assert.deepEqual([desk.refused, [...desk.textures.keys()], desk.declared_bytes], [undefined, ["wood_1", "wood_2", "wood_3", "wood_4", "wood_5"], 5 * (12 * 96 + 64)]);
+  assert.deepEqual([desk.refused, [...desk.textures.keys()], desk.declared_bytes], [undefined, [...assets.values()].map(({ blob }) => blob), 5 * (12 * 96 + 64)]);
+  // One file by two names is one picture, held once for each way either of them has it read.
+  const [first, second] = [picture(1), { ...picture(1), asset: "oak" }];
+  const boxed = (node: string, texture: string, blocky: boolean) => view(node, { solid: { form: "cuboid", size: { x: 1, y: 1, z: 1 }, material: { texture, blocky } } });
+  const taken = (...nodes: NodeView[]) => [...preflightScene(nodes, (id) => [first, second].find(({ asset }) => asset === id), DESK, 16).textures].map(([blob, { assets: names, texture_bytes }]) => [blob, names, texture_bytes]);
+  assert.deepEqual(taken(boxed("a", "wood_1", false), boxed("b", "oak", false)), [[first.blob, ["wood_1", "oak"], first.texture_bytes]]);
+  assert.deepEqual(taken(boxed("a", "wood_1", false), boxed("b", "oak", true)), [[first.blob, ["wood_1", "oak"], 2 * first.texture_bytes]]);
   // What its solids and blocks take counts against the scene's shapes, with its models'.
   const crowded = preflightScene([view("m", { model: { asset: "bracket_r4" } }), view("c", { solid: { form: "torus", size: { x: 1, y: 1, z: 1 }, again: { x: 8, y: 8, z: 8, step: { x: 1, y: 1, z: 1 } } } })], () => model({}, { geometry_bytes: 96 * MiB - 100_000 }), { ...DESK, scene_geometry_bytes: 96 * MiB }, 16);
   assert.match(crowded.refused ?? "", /shapes take more memory than this screen gives one scene/);

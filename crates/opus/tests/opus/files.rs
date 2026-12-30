@@ -243,7 +243,7 @@ impl Home {
 
     async fn writes(&self, who: PersonId, path: &str, text: &str) {
         // However often a test does.
-        unhurried(&self.sanctum).await;
+        unhurried(&self.sanctum);
         let args = json!({ "path": path, "content": { "text": text } });
         let wrote = self.ask(who, "write", args).await;
         assert!(wrote.get("written").is_some(), "{wrote}");

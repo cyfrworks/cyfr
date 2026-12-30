@@ -26,8 +26,8 @@ use prima::{Class, Reason, Refusal};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use sanctum::outward::{CUT, ELSEWHERE, TOO_LONG};
-use sanctum::{Addresses, Attached, Items, OutwardHttp, Source, Unattached};
+use sanctum::outward::{CUT, ELSEWHERE};
+use sanctum::{ANSWER_TOO_LARGE, Addresses, Attached, Items, OutwardHttp, Source, Unattached};
 use tokio::net::{TcpStream, ToSocketAddrs, lookup_host};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsConnector;
@@ -199,7 +199,7 @@ impl Items<Result<Vec<u8>, Refusal>> for Bounded {
             let next = match next.unwrap_or(Some(Err(Unanswered::Lost)))? {
                 Err(_) => Err(CUT),
                 Ok(bytes) => match self.left.checked_sub(bytes.len() as u64) {
-                    None => Err(TOO_LONG),
+                    None => Err(ANSWER_TOO_LARGE),
                     Some(left) => {
                         self.left = left;
                         Ok(bytes.to_vec())

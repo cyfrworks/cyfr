@@ -395,6 +395,9 @@ pub(crate) struct AskedGrant {
     pub(crate) scopes: Vec<String>,
     /// Where the provider sends its person back to.
     pub(crate) redirect_uri: String,
+    /// The session that asked, which alone may bring what they come back
+    /// with.
+    pub(crate) session: SessionId,
 }
 
 /// What is known of a credential. Its secret is in its envelopes.
@@ -430,6 +433,13 @@ impl EntryRow {
     /// Whether it may be attached now.
     pub(crate) fn live(&self) -> bool {
         self.state == EntryState::Live
+    }
+
+    /// Whether whoever says `name` means it, in upper case or in lower: a
+    /// manifest names a credential so, and no two of a vault are called the
+    /// same.
+    pub(crate) fn is_called(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
     }
 }
 
@@ -518,15 +528,6 @@ pub(crate) struct DisclosureRow {
     pub(crate) revision: u64,
     pub(crate) field: String,
     pub(crate) at: u64,
-}
-
-/// How often a caller did one kind of thing since `began_at`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct RateRow {
-    pub(crate) caller: String,
-    pub(crate) bucket: String,
-    pub(crate) began_at: u64,
-    pub(crate) count: u64,
 }
 
 /// How the home is set up, as JSON, and how often that changed.
@@ -681,4 +682,8 @@ pub(crate) struct DecisionRow {
     /// The scopes the answer was read from, as JSON: of a call that holds
     /// its key and was answered, for whoever makes it again.
     pub(crate) read_scopes: Option<String>,
+    /// How many more calls of its caller it stands for: those of the same
+    /// name that came after it, by `ended_at`, ended in the same class and
+    /// were only counted (`tally`).
+    pub(crate) more: u64,
 }
