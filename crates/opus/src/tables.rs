@@ -239,14 +239,20 @@ arca::statements! { OpusTables;
     TREE_SAID = update opus_trees set "said = :said" where "root_id = :root_id";
     TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at" where "root_id = :root_id";
     FORGOTTEN = delete opus_trees where "root_id = :root_id";
-    DUE_TREE = query "SELECT t.root_id, t.athanor_id, t.state, a.person_id
-        FROM opus_trees t LEFT JOIN opus_usage_athanors a ON a.athanor_id = t.athanor_id
-        WHERE t.due_at <= :now ORDER BY t.due_at LIMIT 1";
+    // Whose turn it is of those the home knows, after the one before, who has
+    // a tree or some of their history to be looked at.
+    TURN = query "SELECT a.athanor_id, a.person_id,
+            CASE WHEN a.history_at <= :now THEN a.history END AS history
+        FROM opus_usage_athanors a
+        WHERE a.athanor_id > :after AND ((a.history IS NOT NULL AND a.history_at <= :now)
+            OR EXISTS (SELECT 1 FROM opus_trees t WHERE t.athanor_id = a.athanor_id AND t.due_at <= :now))
+        ORDER BY a.athanor_id LIMIT 1";
+    DUE_TREE = query "SELECT t.root_id, t.state FROM opus_trees t
+        WHERE t.athanor_id = :athanor_id AND t.due_at <= :now ORDER BY t.due_at LIMIT 1";
     // So many of the times that a clock which was ahead gave.
-    TREES_AHEAD = update opus_trees set "due_at = :latest" where "rowid IN
-        (SELECT t.rowid FROM opus_trees t WHERE t.due_at > :latest LIMIT :most)";
-    DUE_HISTORY = query "SELECT a.athanor_id, a.person_id, a.history FROM opus_usage_athanors a
-        WHERE a.history IS NOT NULL AND a.history_at <= :now ORDER BY a.history_at LIMIT 1";
+    TREES_AHEAD = update opus_trees set "due_at = :due_at" where "rowid IN
+        (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.due_at > :latest LIMIT :most)";
+    HISTORY_AHEAD = update opus_usage_athanors set "history_at = :due_at" where "history_at > :latest";
     HISTORY_STANDS = update opus_usage_athanors set "history = :history" where "athanor_id = :athanor_id";
     HISTORY_WAITS = update opus_usage_athanors set "history_at = :history_at" where "athanor_id = :athanor_id";
     TENDED = update opus_usage_athanors set "tended_as = :tended_as" where "athanor_id = :athanor_id";
@@ -265,8 +271,10 @@ arca::statements! { OpusTables;
         (SELECT t.bucket FROM own_opus_rates t WHERE t.run_id = :run_id LIMIT :most)";
     DROP_POSTS = delete opus_uncertain where "run_id = :run_id AND (op, post_key) IN
         (SELECT u.op, u.post_key FROM own_opus_uncertain u WHERE u.run_id = :run_id LIMIT :most)";
-    DROP_EVENTS = delete opus_run_events where "run_id = :run_id AND seq IN
-        (SELECT e.seq FROM own_opus_run_events e WHERE e.run_id = :run_id LIMIT :most)";
+    DROP_EVENTS = delete opus_run_events where "run_id = :run_id AND seq <= :upto";
+    // The first events a run still has after one, and how many bytes each is.
+    EVENT_BYTES = query "SELECT e.seq, coalesce(length(CAST(e.event AS BLOB)), 0) AS bytes
+        FROM own_opus_run_events e WHERE e.run_id = :run_id AND e.seq > :after ORDER BY e.seq LIMIT :most";
     DROP_HOLDS = delete opus_holds where "root_id = :root_id";
     DROP_ATTEMPTS = delete opus_attempts where "run_id = :run_id";
     DROP_RUN = delete opus_runs where "run_id = :run_id";

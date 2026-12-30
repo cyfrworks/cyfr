@@ -195,8 +195,11 @@ impl Opus {
         Box::new(move |token| {
             let opus = opus.clone();
             Box::pin(async move {
+                // Whose runs were looked after last.
+                let mut last = None;
                 loop {
-                    for swept in [opus.files().sweep().await, opus.looks_after_runs().await] {
+                    let files = opus.files().sweep().await;
+                    for swept in [files, opus.looks_after_runs(&mut last).await] {
                         // Another process has the home, and sees to it.
                         if swept.is_err_and(|why| why.class == Class::NotOwner) {
                             return Exit::Done;

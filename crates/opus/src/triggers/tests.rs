@@ -158,7 +158,7 @@ impl Home {
     }
 
     /// The same home as another of its people has it.
-    async fn beside(&self) -> Self {
+    pub(crate) async fn beside(&self) -> Self {
         let me = people().seated[1];
         resident(&self.sanctum, me).await;
         let home = self.clone();

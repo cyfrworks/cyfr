@@ -29,6 +29,35 @@ const LEFT: [&str; 5] = [
     "opus_schedule_occurrences",
 ];
 
+/// A run of `person`'s that nobody gives out: one that `root` asked for, or
+/// none did.
+fn admitted(
+    rows: &AthanorTx<'_, '_>,
+    person: PersonId,
+    root: Option<RunId>,
+) -> Result<RunId, Refusal> {
+    let id = RunId::mint(1, [7; 10]);
+    let new = rows::Admits {
+        id,
+        entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
+        manifest: Digest::of(b"it"),
+        function: "api#fetch",
+        input: &json::read(b"{}").unwrap(),
+        origin: Origin::Interactive,
+        person,
+        standing: None,
+        thread: None,
+        under: root.map(|root| (root, root, 1)),
+        key: None,
+        called: None,
+        read_scopes: &ScopeSet::from_iter([rows.scope()]),
+        opening: "op",
+        claim_until: rows.now().0 + CLAIM_MS,
+    };
+    rows::admit(rows, &new)?;
+    Ok(id)
+}
+
 /// A home in a folder, on a clock the test holds, that knows whose its one
 /// athanor is.
 struct Kept {
@@ -94,12 +123,17 @@ impl Kept {
     }
 
     async fn looks(&self) {
-        self.home.opus.looks_after_runs().await.unwrap();
+        self.home.opus.looks_after_runs(&mut None).await.unwrap();
+    }
+
+    /// Does the next piece there is, after whoever had the last.
+    async fn does_next(&self, last: &mut Option<AthanorId>) -> bool {
+        self.home.opus.tends_next(last).await.unwrap()
     }
 
     /// The same for as many rounds as it takes.
     async fn finishes(&self) {
-        while self.home.opus.tends_next().await.unwrap() {}
+        while self.does_next(&mut None).await {}
     }
 
     async fn begins(&self) -> RunId {
@@ -122,28 +156,10 @@ impl Kept {
 
     /// A run that `root` asked for.
     async fn asks(&self, root: RunId) -> RunId {
-        let asked = self.home.among(move |rows| {
-            let id = RunId::mint(1, [7; 10]);
-            let new = rows::Admits {
-                id,
-                entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
-                manifest: Digest::of(b"it"),
-                function: "api#fetch",
-                input: &json::read(b"{}").unwrap(),
-                origin: Origin::Interactive,
-                person: people().seated[0],
-                standing: None,
-                thread: None,
-                under: Some((root, root, 1)),
-                key: None,
-                called: None,
-                read_scopes: &ScopeSet::from_iter([rows.scope()]),
-                opening: "op",
-                claim_until: rows.now().0 + CLAIM_MS,
-            };
-            rows::admit(rows, &new)?;
-            Ok(id)
-        });
+        let person = people().seated[0];
+        let asked = self
+            .home
+            .among(move |rows| admitted(rows, person, Some(root)));
         asked.await
     }
 
@@ -360,22 +376,22 @@ async fn a_large_tree_goes_in_pieces_and_from_where_it_was() {
     kept.heard().await;
     kept.looks().await;
     let events = [
-        kept.events(large, 400, 1_000),
-        kept.events(below, 400, 1_000),
+        kept.events(below, 1_600, 1_000),
+        kept.events(large, 1_600, 1_000),
     ];
     let kept = kept.off_for(KEPT_MS, &events).await;
 
     let mut had = kept.count("opus_run_events", &[large, below]);
-    assert!(had >= 800, "{had}");
+    assert!(had >= 3_200, "{had}");
     // It is out of sight in one commit, and whole until then.
     assert!(kept.is_told(large).await && kept.is_told(below).await);
-    assert!(kept.home.opus.tends_next().await.unwrap());
+    assert!(kept.does_next(&mut None).await);
     assert!(!kept.is_told(large).await && !kept.is_told(below).await);
     assert_eq!(kept.count("opus_run_events", &[large, below]), had);
     for _ in 0..10 {
-        assert!(kept.home.opus.tends_next().await.unwrap());
+        assert!(kept.does_next(&mut None).await);
         let has = kept.count("opus_run_events", &[large, below]);
-        assert_eq!(had - has, EVENTS);
+        assert_eq!(had - has, ROWS);
         had = has;
     }
 
@@ -383,12 +399,66 @@ async fn a_large_tree_goes_in_pieces_and_from_where_it_was() {
     assert_eq!(kept.count("opus_run_events", &[large, below]), had);
     assert!(!kept.is_told(large).await && !kept.is_told(below).await);
     let mut pieces = 0;
-    while kept.home.opus.tends_next().await.unwrap() {
+    while kept.does_next(&mut None).await {
         pieces += 1;
     }
-    assert!((had / EVENTS..200).contains(&pieces), "{pieces}");
+    assert!((had / ROWS..20).contains(&pieces), "{pieces}");
     assert_eq!(kept.has(&LEFT[..4], &[large, below, small]), [false; 4]);
     assert_eq!((kept.stage(large), kept.stage(small)), (None, None));
+}
+
+/// Of events that are large fewer go in one commit: as many as come to so
+/// many bytes, and what is asked for at once beside them.
+#[tokio::test]
+async fn a_piece_of_large_events_has_fewer_of_them() {
+    let kept = Kept::open().await;
+    let root = kept.begins().await;
+    kept.ends(root).await;
+    kept.heard().await;
+    kept.looks().await;
+    let events = kept.events(root, 100, 60_000);
+    let kept = kept.off_for(KEPT_MS, &[events]).await;
+    assert!(kept.does_next(&mut None).await);
+    let had = kept.count("opus_run_events", &[root]);
+    assert!(kept.does_next(&mut None).await);
+    let went = had - kept.count("opus_run_events", &[root]);
+    assert!((SIZED..=2 * SIZED).contains(&went), "{went}");
+    kept.finishes().await;
+    assert_eq!(kept.stage(root), None);
+}
+
+/// However much of one person's is due, another's has its turn after a piece
+/// of it.
+#[tokio::test]
+async fn nobody_waits_behind_all_that_another_ran() {
+    let kept = Kept::open().await;
+    let mut theirs = Vec::new();
+    for _ in 0..3 {
+        theirs.push(kept.begins().await);
+        kept.ends(theirs[theirs.len() - 1]).await;
+    }
+    let other = kept.home.beside().await;
+    let (athanor, person) = (other.athanor(), people().seated[1]);
+    let known = kept.home.store().write(Lane::Normal, move |tx| {
+        crate::usage::counts(&tx.home(), athanor, person)
+    });
+    known.await.unwrap();
+    let one = other.among(move |rows| admitted(rows, person, None)).await;
+    other.ends(one, RunEnd::Stopped).await;
+    kept.heard().await;
+    kept.looks().await;
+    let events: Vec<_> = theirs
+        .iter()
+        .map(|run| kept.events(*run, 1_000, 10))
+        .collect();
+    let kept = kept.off_for(KEPT_MS, &events).await;
+    assert_eq!(kept.stage(one).unwrap().0, "read");
+    let mut last = None;
+    for _ in 0..6 {
+        assert!(kept.does_next(&mut last).await);
+    }
+    assert_eq!(kept.stage(one), None);
+    assert!(kept.count("opus_run_events", &theirs) >= 2_000);
 }
 
 /// What was there before the home had its list is taken up behind whoever
@@ -461,6 +531,21 @@ async fn a_clock_that_is_set_back_makes_no_deadline_later() {
     kept.clock.advance_ms(KEPT_MS);
     kept.looks().await;
     assert!(!kept.is_told(before).await && !kept.is_told(after).await);
+}
+
+/// Nor does one that ended by such a clock keep what it worked with, or wait
+/// to be looked at, until that time has come.
+#[tokio::test]
+async fn a_tree_that_ended_by_a_clock_that_was_ahead_is_looked_at_now() {
+    let kept = Kept::open().await;
+    let root = kept.begins().await;
+    kept.clock.advance_ms(10 * DAY_MS);
+    kept.ends(root).await;
+    kept.heard().await;
+    kept.clock.set_back_ms(10 * DAY_MS);
+    kept.looks().await;
+    let due = kept.clock.now().0 + KEPT_MS;
+    assert_eq!(kept.stage(root), Some(("read".to_owned(), due)));
 }
 
 /// However many trees such a clock gave their time, so many are set right in

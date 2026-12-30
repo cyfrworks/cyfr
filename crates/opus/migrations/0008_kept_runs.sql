@@ -20,8 +20,9 @@ CREATE TABLE opus_trees (
     CHECK ((state = 'open') = (due_at IS NULL))
 ) STRICT;
 
-CREATE INDEX opus_trees_due ON opus_trees (due_at);
-CREATE INDEX opus_trees_of_an_athanor ON opus_trees (athanor_id);
+CREATE INDEX opus_trees_due ON opus_trees (athanor_id, due_at);
+-- For the times that a clock which was ahead gave.
+CREATE INDEX opus_trees_ahead ON opus_trees (state, due_at);
 
 -- `history` is the last run of an athanor that was looked at for a tree the
 -- list above does not have, and none once every one was. A row that is added
