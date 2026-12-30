@@ -326,10 +326,18 @@ impl Opus {
     /// answers those that it still runs. A program the service runs no more takes
     /// its sessions with it.
     async fn renews_leases(&self, boot: String, owners: Vec<Arc<Owner>>) -> Vec<Arc<Owner>> {
-        let locus = self.locus_of(&owners);
-        let Some(Ok(backends)) = locus.as_ref().map(|locus| locus.backends()) else {
+        let Some(locus) = self.locus_of(&owners) else {
             return Vec::new();
         };
+        let Ok(backends) = locus.backends() else {
+            return Vec::new();
+        };
+        // One the home has not greeted yet runs none of them, which the greeting
+        // finds.
+        if self.greeted(&locus).await.is_err() {
+            self.lost_sight(&boot, &owners);
+            return Vec::new();
+        }
         let by = self.controller(&boot);
         let named = owners.iter().map(|owner| epoch_of(&owner.of)).collect();
         let renewal = match backends.renew(&by, LEASE_MS, named).await {

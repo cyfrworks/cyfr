@@ -417,7 +417,9 @@ async fn a_place_in_use_is_asked_for_again_by_itself() {
     group.state().nodes[ONE].0.has(usual(), [7; 32]);
     tokio::time::sleep(Duration::from_secs(40)).await;
     assert_eq!(group.named(), [None, Some(ONE.to_owned())]);
-    // What the node ran by the other secret it runs no more.
+    // What the node ran by the other secret it runs no more. Nothing made room.
+    let why = "What runs your programs started again.".to_owned();
+    assert_eq!(home.stands().await, ("ended".to_owned(), Some(why)));
     let no = home.types("shell", lost, "typed").await.unwrap_err();
     assert_eq!(refused(&no), (Class::Conflict, "session_ended"));
     home.opens("shell").await.unwrap();

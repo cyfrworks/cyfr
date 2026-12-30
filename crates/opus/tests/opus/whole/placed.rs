@@ -425,3 +425,46 @@ async fn a_run_asks_again_for_a_node_that_does_not_know_the_home() {
     assert!(matches!(one.ends(run).await, RunEnd::Completed(_)));
     assert_eq!(node.asked.load(Ordering::Relaxed), 2);
 }
+
+/// What ran on such a node went with the secret, and nobody there says so. It ends
+/// as soon as what runs at a Locus that is gone, whether the home asks for the
+/// place by itself or for another run.
+#[tokio::test(start_paused = true)]
+async fn a_run_ends_soon_where_its_node_does_not_know_the_home() {
+    for is_another_begun in [false, true] {
+        let node = Renews::new(true).await;
+        let (one, _at) = hosted(None, node.clone()).await;
+        node.locus.is_called_by(&one.opus);
+        node.locus.plays(HTTP, |guest| async move {
+            let called = guest.called_with();
+            // It is not over by itself.
+            if json::write(&called).contains("returns") {
+                guest.returns(&called).await.ok();
+            } else {
+                std::future::pending::<()>().await;
+            }
+        });
+        let run = one.starts(json!({ "url": "goes on" })).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        node.locus.homes().has(home(), [7; 32]);
+        if is_another_begun {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let other = one.starts(json!({ "url": "returns" })).await;
+            assert!(matches!(one.ends(other).await, RunEnd::Completed(_)));
+        }
+        let ended = async {
+            loop {
+                if let RunState::Ended(end) = one.stands(run).await {
+                    return end;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(20), ended).await;
+        let RunEnd::Failed(why) = ended.expect("it is over") else {
+            panic!("nobody ended it")
+        };
+        assert_eq!(why.reason.as_str(), "runner_exited");
+        assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+    }
+}
