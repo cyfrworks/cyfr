@@ -89,8 +89,7 @@ func versionCheckPath() (string, error) {
 	return filepath.Join(dir, "version-check.json"), nil
 }
 
-// accountFolder is cyfr's own folder for this account, ~/.cyfr, which also
-// holds this account's device key (shell.DeviceFolder, shell.AppFolder).
+// accountFolder is cyfr's own folder for this account, ~/.cyfr.
 func accountFolder() (string, error) {
 	home, err := os.UserHomeDir()
 	if err != nil {

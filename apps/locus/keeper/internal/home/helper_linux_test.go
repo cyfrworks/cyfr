@@ -121,6 +121,45 @@ func TestMakeAndMeasureAHome(t *testing.T) {
 	}
 }
 
+func TestMakeRestoresAKeptHomesModeAndPreservesItsFiles(t *testing.T) {
+	_, path := diskHome(t, "ath_a", "vlt_a")
+	uid := os.Getuid()
+	if err := Make(path, uid); err != nil {
+		t.Fatal(err)
+	}
+	marker := filepath.Join(path, "sign-in")
+	if err := os.WriteFile(marker, []byte("kept"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []fs.FileMode{0o755, 0o000} {
+		if err := os.Chmod(path, mode); err != nil {
+			t.Fatal(err)
+		}
+		if err := Make(path, uid); err != nil {
+			t.Fatalf("reopen after chmod %04o: %v", mode, err)
+		}
+		if err := CheckKeptHome(path, uid); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.ReadFile(marker); err != nil || string(got) != "kept" {
+			t.Fatalf("the sign-in after reopening: %q, %v", got, err)
+		}
+	}
+	if err := os.Chmod(path, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(filepath.Dir(path), "vlt_link")
+	if err := os.Symlink(path, link); err != nil {
+		t.Fatal(err)
+	}
+	if err := Make(link, uid); !errors.Is(err, ErrNotKeptHome) {
+		t.Fatalf("a link where the home belongs: %v", err)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o755 {
+		t.Fatalf("the home after the link was refused: %v, %v", info, err)
+	}
+}
+
 // A helper's spec names a known op and a home on a disk, never a disk's
 // work folder, a disk itself or a path outside one.
 func TestAHelpersSpecNamesAHomeOnADisk(t *testing.T) {

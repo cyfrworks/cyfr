@@ -11,7 +11,7 @@ var (
 
 	upLong = `Start CYFR from its folder, ~/cyfr or the absolute path CYFR_FOLDER names, as .env there says it is reached. Where that folder holds no CYFR yet, cyfr up sets one up first.
 
-THE FIRST RUN lays down this cyfr's release: docker-compose.yml with every image by its digest, Caddyfile, the seccomp profiles CYFR's services run under and .env.example, all verified. It writes .env, with the keys CYFR and its services know each other by, the id that names this CYFR for good and its tunnel key. It asks nothing of how CYFR is reached: from this computer, and by the CYFR app through its link. It pulls the images (--no-pull leaves that to the start), and then CYFR makes the link that sets up its first person, which is printed once CYFR runs. The link is told that once and kept nowhere; 'cyfr setup-link' makes another. It is the CYFR app's while its link is up, and otherwise one for a browser on this computer, with the ssh command that brings it to yours where you are here over SSH.
+THE FIRST RUN lays down this cyfr's release: docker-compose.yml with every image by its digest, Caddyfile, the seccomp profiles CYFR's services run under and .env.example, all verified. It writes .env, with the keys CYFR and its services know each other by, the id that names this CYFR for good and its tunnel key. It asks nothing of how CYFR is reached: from this computer alone. It pulls the images (--no-pull leaves that to the start), and then CYFR makes the link that sets up its first person, which is printed once CYFR runs. The link is told that once and kept nowhere; 'cyfr setup-link' makes another. It opens in a browser on this computer, and where you are here over SSH it comes with the ssh command that brings it to yours.
 
 One computer holds one CYFR: where Docker holds another's, the first run is refused before it writes anything, naming its folder. On Ubuntu 26.04 it offers to install Docker where it is missing, and loads the AppArmor profile Locus runs under, both through one sudo.
 
@@ -19,7 +19,7 @@ EACH START writes what CYFR is started with, from .env: its description (data/ho
 
 What runs is cyfrd, which is CYFR; teller, which alone reads its keys; locus and locus-guard, where reagents, builds and programs run; link while the link is on; and caddy for a domain or tailscale for a tailnet address. The three folders under data/ belong to those programs' own users.
 
-It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. The first start then waits up to a minute for the CYFR app's link; a later one looks for it a few seconds, since it connects by itself. A start on a damaged database ends as soon as CYFR has said so again and again, naming the snapshots there are to put back. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
+It takes the stack's lock, finishes a change an interrupted command left, and pulls the images this machine lacks. It is done once CYFR says it is open. With CYFR's link on ('cyfr access link'), it then looks for it a few seconds and prints it; one that takes longer connects by itself. A start on a damaged database ends as soon as CYFR has said so again and again, naming the snapshots there are to put back. --force first lays docker-compose.yml, Caddyfile and the seccomp profiles down again from this cyfr's release, and is refused for a CYFR whose database another schema built.
 
 Exit status 3: CYFR started, but on this machine only, because the tailnet machine is not ready to serve it; the message says what to do.`
 
@@ -43,7 +43,7 @@ Exit status 3: the restore is declared and CYFR started, but on this machine onl
 
 	updateLong = `Update this program to the newest release, then CYFR, in CYFR's folder, ~/cyfr or the absolute path CYFR_FOLDER names, to the program's release, in one command.
 
-THE PROGRAM. The newest release is the newest one published that is not a pre-release and, while none is, the newest pre-release; --version names another. A Homebrew install is updated through brew, the CYFR app by its own installer, and any other cyfr replaces its own file. Each download is verified against the release's signed checksums before anything changes. Where a CYFR is set up here, it is asked first whether it can go on to the release; one that cannot leaves the program as it is too.
+THE PROGRAM. The newest release is the newest one published that is not a pre-release and, while none is, the newest pre-release; --version names another. This cyfr replaces its own file, once the download is verified against the release's signed checksums. Where a CYFR is set up here, it is asked first whether it can go on to the release; one that cannot leaves the program as it is too.
 
 CYFR. A release runs only on a database its own schema built. So cyfr asks the running cyfrd, or the stopped one's image, which schema it has (cyfrd admin schema), and refuses another than the signed manifest names before anything stops. It then shows what changes and asks (--yes does not ask; with no terminal and no --yes it changes nothing). A docker-compose.yml you edited is shown, and the release's takes its place: yours is in the snapshot. While CYFR still runs, it fetches and verifies the release's files, pulls its images by their digests and checks that nobody else holds the database (cyfrd admin roster).
 
@@ -95,18 +95,17 @@ const (
 const (
 	linkShowHow = `  show    prints the link, with its QR code at a terminal; cyfr setup-link makes the link that sets up a first person
 `
-	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation of the CYFR app that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
+	linkRotateHow = `  rotate  gives CYFR a new tunnel key (CYFR_LINK_KEY and CYFR_LINK_PUBLIC): its link changes, so every installation that reaches it by its link must be given the new link, and by it is a new installation, which somebody in CYFR has to let in again before it opens; the addresses a browser opens it at stay, on this computer and elsewhere, and so do the sign-ins there; a running CYFR (cyfrd) starts again with it
 `
 )
 
-// linkTakers are who is given a new link: the app on the computer CYFR runs
-// on opens it in its folder, by no link.
-const linkTakers = "every installation of the CYFR app that reaches it by its link"
+// linkTakers are who is given a new link.
+const linkTakers = "every installation that reaches it by its link"
 
 // rotateShown is what a new tunnel key changes and leaves, private among it,
 // the address on this computer. The key an installation is on the device list
-// by is of the address its link names (shell.Homes.Join), so by a new link it
-// has another, which is on no list yet.
+// by is of the address its link names, so by a new link it has another, which
+// is on no list yet.
 func rotateShown(private string) string {
 	return "This gives CYFR a new tunnel key, and with it a new link, so " + linkTakers + " must be given the new link. By it each is a new installation to CYFR, which somebody there has to let in again before it opens. The addresses a browser opens CYFR at stay as they are, " + private + " on this computer among them."
 }
