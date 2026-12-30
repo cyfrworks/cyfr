@@ -35,7 +35,7 @@ use crate::tables::{
     GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE, LET_GO,
     LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST, POSTS,
     RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE, SETTLE,
-    SETTLING, SHOWN, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -605,16 +605,6 @@ pub(crate) fn posted(
     let next = made.map_or(0, |made| made.0) + 1;
     let first = [id, op, key, state, ("n", stored(next))];
     rows.run(ADD_POST, first).map(drop)
-}
-
-/// How many of `run`'s askings for a credential were answered. One that is
-/// still on its way has shown its guest nothing: an asking is answered once
-/// what came of it is written down, and not before. The number never falls,
-/// so two that are the same say that nothing was shown between.
-pub(crate) fn shown(rows: &impl ScopedRead, run: RunId) -> Result<u64, StoreError> {
-    let run = run.to_string();
-    let shown: Option<Count> = rows.one(SHOWN, [("run_id", Value::Text(&run))])?;
-    Ok(shown.map_or(0, |shown| shown.0))
 }
 
 /// A run as its athanor's rows have it.

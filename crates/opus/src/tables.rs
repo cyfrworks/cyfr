@@ -172,10 +172,6 @@ arca::statements! { OpusTables;
     UNSURE = query "SELECT u.op, u.post_key FROM own_opus_uncertain u
         WHERE u.run_id = :run_id AND (u.state = 'unknown' OR (u.state = 'sent' AND :over = 1)) ORDER BY u.n";
     POSTS = query "SELECT count(*) AS n FROM own_opus_uncertain u WHERE u.run_id = :run_id";
-    // How many times a run asked for a credential and what came of it is
-    // known: only then is the asking answered.
-    SHOWN = query "SELECT count(*) AS n FROM own_opus_uncertain u
-        WHERE u.run_id = :run_id AND u.op IN ('secret_get', 'oauth_token') AND u.state = 'known'";
     POST = query "SELECT u.state FROM own_opus_uncertain u
         WHERE u.run_id = :run_id AND u.op = :op AND u.post_key = :post_key";
     ADD_POST = insert opus_uncertain (run_id, op, post_key, state, n);

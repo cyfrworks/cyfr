@@ -9,7 +9,7 @@
 
 use std::sync::{Arc, Mutex, PoisonError};
 
-use arca::{AthanorGrant, AthanorTx, Charge, ScopedRead, StoreError, WriteTx};
+use arca::{AthanorGrant, AthanorTx, Charge, ScopedRead, WriteTx};
 use compendium::Runnable;
 use prima::digest::Digest;
 use prima::json::{Members, Value, object};
@@ -61,14 +61,6 @@ fn joined(whole: &[u8], brought: usize) -> &[u8] {
     let (stood, reach) = (whole.len() - brought, MAX_FORM_BYTES - 1);
     &whole[stood.saturating_sub(reach)..whole.len().min(stood + reach)]
 }
-
-/// The run was shown a credential since what it brings was looked through.
-/// It is looked through again, for that one too.
-const SHOWN_SINCE: Refusal = Refusal::new(
-    Class::Stale,
-    Reason::new("shown_since_looked"),
-    "The run was shown a credential while this was on its way.",
-);
 
 /// The teller could not look through what a file was to have, so nobody can
 /// say what is in it. None of it is stored.
@@ -326,27 +318,30 @@ impl Opus {
     ///
     /// A yes to a write is to the file there was, and with another there its
     /// person is asked again. What is added goes behind the file there is.
+    ///
+    /// The attempt is shown nothing from before what it brings is looked
+    /// through until this is answered (`Turns`), so one look holds for the
+    /// card and for what is stored.
     async fn brought(&self, of: Of, stored: &Arc<Stored>) -> Answer {
+        let _turn = self.turns.writes(&of).await;
         let (tree, act) = (&self.tree, stored.act);
         let contents = stored.contents.clone().unwrap_or_default();
         let bytes = contents.len() as u64;
-        // What the attempt had been shown when what it brings was last
-        // looked through.
-        let mut looked = None;
+        let mut is_looked = false;
         for _ in 0..TRIES {
             let (at, asked, its) = (of.clone(), stored.clone(), tree.clone());
             let undecided = self.step(move |tx| Self::undecided(tx, &at, &asked, &*its));
-            let (path, shown) = match undecided.await {
+            let (path, is_shown) = match undecided.await {
                 Ok(undecided) => undecided,
                 Err(answer) => return answer,
             };
-            let by = self.by(&of, shown.is_some());
+            let by = self.by(&of, is_shown);
             // Nobody is asked about what is not written whatever they say.
-            if path.is_some() && shown.is_some() && looked != shown {
+            if path.is_some() && is_shown && !is_looked {
                 if let Err(why) = self.unshown(&of, &contents).await {
                     return self.not_brought(of, &why).await;
                 }
-                looked = shown;
+                is_looked = true;
             }
             // Whatever it was charged for before is given back by now.
             let room = match &path {
@@ -357,10 +352,8 @@ impl Opus {
                 Ok(room) => room,
                 Err(why) => return self.not_brought(of, &why).await,
             };
-            match self.may_be_put(&of, stored, shown).await {
-                Ok(()) => {}
-                Err(Stopped::Undone(why)) if why == SHOWN_SINCE => continue,
-                Err(stopped) => return stopped.answer(stored.ask_no),
+            if let Err(stopped) = self.may_be_put(&of, stored).await {
+                return stopped.answer(stored.ask_no);
             }
             // It was answered since it was found to need no decision.
             let Some(path) = path else { continue };
@@ -369,7 +362,7 @@ impl Opus {
                 Err(why) if why == KEEPS_CHANGING => continue,
                 Err(why) => return self.not_brought(of, &why).await,
             };
-            match self.puts(&of, stored, shown, Some(puts)).await {
+            match self.puts(&of, stored, Some(puts)).await {
                 Ok(()) => {
                     let done = if act == Act::Append {
                         "appended"
@@ -382,7 +375,7 @@ impl Opus {
                         (done, Value::Bool(true)),
                     ]));
                 }
-                Err(Stopped::Undone(why)) if why == KEEPS_CHANGING || why == SHOWN_SINCE => {}
+                Err(Stopped::Undone(why)) if why == KEEPS_CHANGING => {}
                 Err(stopped) => return self.stopped(of, stored.ask_no, stopped).await,
             }
         }
@@ -392,13 +385,8 @@ impl Opus {
     /// Whether what the run is to bring may be put in its place, as things
     /// stand. Its person is asked where they have to be, and nothing is kept
     /// of it where it may.
-    async fn may_be_put(
-        &self,
-        of: &Of,
-        stored: &Arc<Stored>,
-        shown: Option<u64>,
-    ) -> Result<(), Stopped> {
-        match self.puts(of, stored, shown, None).await {
+    async fn may_be_put(&self, of: &Of, stored: &Arc<Stored>) -> Result<(), Stopped> {
+        match self.puts(of, stored, None).await {
             Err(Stopped::Undone(why)) if why == NOTHING_BROUGHT => Ok(()),
             decided => decided,
         }
@@ -406,25 +394,11 @@ impl Opus {
 
     /// Has what was brought put in its place, in the transaction that decides
     /// that it may be. Without any it comes to `NOTHING_BROUGHT` where it may.
-    ///
-    /// `shown` is what the attempt had been shown when what it brings was
-    /// looked through. Shown more by now, it is `SHOWN_SINCE`, before anybody
-    /// is asked and before anything is put: a credential that came while the
-    /// write was on its way is looked for in it too.
-    async fn puts(
-        &self,
-        of: &Of,
-        stored: &Arc<Stored>,
-        shown: Option<u64>,
-        puts: Option<Puts>,
-    ) -> Result<(), Stopped> {
+    async fn puts(&self, of: &Of, stored: &Arc<Stored>, puts: Option<Puts>) -> Result<(), Stopped> {
         let (at, asked, tree) = (of.clone(), stored.clone(), self.tree.clone());
         let puts = Arc::new(Mutex::new(puts));
         let decided = move |tx: &WriteTx<'_>, looked: &Looked| {
             let live = at.live(tx, false)?;
-            if Self::shown(&live, &at)? != shown {
-                return Err(Halt::Undone(SHOWN_SINCE));
-            }
             let runnable = live.runnable(&at)?;
             let (_, guarded) = Self::question(&live, &runnable, &asked, &*tree)?;
             // Its permission carries nothing, and is used here.
@@ -568,30 +542,20 @@ impl Opus {
     }
 
     /// The path the run asks to write to, where it is still to be decided
-    /// whether it may, and what its attempt was shown. A number that needs no
-    /// decision is answered as it stands, whether or not there is room by
-    /// now.
+    /// whether it may, and whether its attempt was shown a credential. A
+    /// number that needs no decision is answered as it stands, whether or
+    /// not there is room by now.
     fn undecided(
         tx: &WriteTx<'_>,
         of: &Of,
         stored: &Stored,
         tree: &dyn Tree,
-    ) -> Step<(Option<String>, Option<u64>)> {
+    ) -> Step<(Option<String>, bool)> {
         let live = of.live(tx, false)?;
         let (path, guarded) = Self::question(&live, &live.runnable(of)?, stored, tree)?;
         let line = rows::line(&live.rows, of.run, stored.ask_no)?;
         let stands = standing(line.as_ref(), guarded.digest);
-        let shown = Self::shown(&live, of)?;
-        Ok(((stands == Standing::Decide).then_some(path), shown))
-    }
-
-    /// What the attempt was shown, as far as what it brings is looked
-    /// through for it: none before the first credential it asked for was
-    /// answered, and from then on how many askings of its run were. Two
-    /// that are the same say that nothing was shown between them.
-    fn shown(live: &Live<'_, '_>, of: &Of) -> Result<Option<u64>, StoreError> {
-        let answered = rows::shown(&live.rows, of.run)?;
-        Ok((live.holder && answered > 0).then_some(answered))
+        Ok(((stands == Standing::Decide).then_some(path), live.holder))
     }
 
     /// The path that is reached, and what its person is asked about it, if

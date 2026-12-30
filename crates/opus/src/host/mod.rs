@@ -58,6 +58,7 @@ use shown::{Guard, Looked, Unasked};
 pub use aloud::{Aloud, Spoken};
 pub(crate) use events::{MAX_EVENTS, Unsaid};
 pub(crate) use life::deliverable;
+pub(crate) use secrets::Turns;
 
 /// How long a call may take to be decided: what the keeper waits for its
 /// answer (`host_api.json`'s `timeouts_ms`).

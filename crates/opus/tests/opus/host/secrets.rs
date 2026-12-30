@@ -445,28 +445,17 @@ async fn a_shown_secret_is_written_down_as_shown_and_masked_in_all_the_run_says(
     assert_eq!(again.refused().0, "ended");
 }
 
-/// Reads the credential at `ask_no` once `papers` were asked for `asked`
-/// acts, and lets as many of them go on as `let_go` says.
-async fn reads_meanwhile(
-    papers: &opus::testkit::Papers,
-    reader: &mut Runner,
-    ask_no: u64,
-    (asked, let_go): (usize, usize),
-) {
-    while papers.asked().len() < asked {
-        tokio::task::yield_now().await;
-    }
-    read(reader, ask_no).await;
-    for _ in 0..let_go {
-        papers.release();
-    }
-}
+/// How long a call is watched to see that it waits. One that waits is never
+/// answered in it; one that did not would as a rule be, long before.
+const HELD_FOR: std::time::Duration = std::time::Duration::from_millis(300);
 
-/// A credential a run is shown while a write of its is on its way is looked
-/// for in that write too. What holds it is not written, and what holds none
-/// is looked through once more, for that one, before it is.
+/// Of one attempt, what it is shown and what it writes take turns. It is
+/// shown nothing while a write of its is on its way, so that write holds
+/// nothing it was not looked through for. Nothing of its is written while
+/// it is shown something, so what it writes then is looked through for that
+/// too.
 #[tokio::test]
-async fn what_is_shown_while_a_write_is_on_its_way_is_looked_for_in_it() {
+async fn what_an_attempt_is_shown_and_what_it_writes_take_turns() {
     let (mut worker, teller) = (Worker::serve(), Teller::serve());
     let (hosts, custody) = (Hosts::default(), FakeCustody::default());
     let opened = Home::open_with(
@@ -487,6 +476,13 @@ async fn what_is_shown_while_a_write_is_on_its_way_is_looked_for_in_it() {
         let content = prima::b64::encode(contents.as_bytes());
         json!({ "action": "write", "ask_no": ask_no, "content": content, "path": path }).to_string()
     };
+    let disclosures = || {
+        teller
+            .asked()
+            .iter()
+            .filter(|job| **job == "disclose")
+            .count()
+    };
 
     // Its person lets it write for good.
     let first = brings(1, "data/notes.txt", "notes");
@@ -500,38 +496,50 @@ async fn what_is_shown_while_a_write_is_on_its_way_is_looked_for_in_it() {
     papers.release();
     runner.call(Callback::Storage, &first).await.ok();
 
-    // It was shown nothing when it brought this, and the key before any of
-    // it was put in its place.
+    // A write is on its way, and its attempt asks to be shown the key: the
+    // teller is not asked for it before the write is done.
     lets_read(&home, &browser, run, &mut reader, 2).await;
-    let key = brings(3, "data/key.txt", &format!("The key is {SECRET}."));
-    let (answer, ()) = tokio::join!(
-        runner.call(Callback::Storage, &key),
-        reads_meanwhile(&papers, &mut reader, 2, (2, 1)),
-    );
+    let more = brings(3, "data/more.txt", "more");
+    let shown_after = async {
+        while papers.asked().len() < 2 {
+            tokio::task::yield_now().await;
+        }
+        let shown = read(&mut reader, 2);
+        tokio::pin!(shown);
+        let waited = tokio::time::timeout(HELD_FOR, &mut shown).await;
+        assert!(waited.is_err(), "it was shown the key meanwhile");
+        assert_eq!(disclosures(), 0);
+        papers.release();
+        shown.await;
+    };
+    let (written, ()) = tokio::join!(runner.call(Callback::Storage, &more), shown_after);
+    let done = json!({ "path": "data/more.txt", "size": 4, "written": true });
+    assert_eq!(written.ok(), value(&done.to_string()));
+
+    // It is being shown the key, and writes it: nothing is looked through
+    // before the key is sealed for it, and so the write is refused.
+    lets_read(&home, &browser, run, &mut reader, 4).await;
+    teller.keeps_back(true);
+    let key = brings(5, "data/key.txt", &format!("The key is {SECRET}."));
+    let written_after = async {
+        while disclosures() < 2 {
+            tokio::task::yield_now().await;
+        }
+        let looked = teller.looked().len();
+        let written = runner.call(Callback::Storage, &key);
+        tokio::pin!(written);
+        let waited = tokio::time::timeout(HELD_FOR, &mut written).await;
+        assert!(waited.is_err(), "it wrote meanwhile");
+        assert_eq!(teller.looked().len(), looked);
+        teller.keeps_back(false);
+        written.await
+    };
+    let ((), answer) = tokio::join!(read(&mut reader, 4), written_after);
     assert_eq!(guest(answer), "storage_denied");
     assert_eq!(papers.at(home.athanor, "data/key.txt"), None);
     let told = home.events(run).await;
     let denied = value(r#"{"denied":"file_holds_credential"}"#);
     assert_eq!(told.last(), Some(&denied));
-
-    // Shown it once more meanwhile, what was looked through is looked
-    // through again.
-    lets_read(&home, &browser, run, &mut reader, 4).await;
-    let plain = "plain enough to be told from all else that is looked through";
-    let more = brings(5, "data/more.txt", plain);
-    let (answer, ()) = tokio::join!(
-        runner.call(Callback::Storage, &more),
-        reads_meanwhile(&papers, &mut reader, 4, (3, 2)),
-    );
-    let written = json!({ "path": "data/more.txt", "size": plain.len(), "written": true });
-    assert_eq!(answer.ok(), value(&written.to_string()));
-    let looked = teller.looked();
-    let twice = looked.iter().filter(|bytes| **bytes == plain.len());
-    assert_eq!(twice.count(), 2, "{looked:?}");
-    let there = papers
-        .at(home.athanor, "data/more.txt")
-        .map(|(bytes, _)| bytes);
-    assert_eq!(there.as_deref(), Some(plain.as_bytes()));
 }
 
 /// In a home as it opens: once a run has ended, the card it waits at is
