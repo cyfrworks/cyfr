@@ -19,10 +19,9 @@
 import {fromB64url} from "../base64url.js"
 import {b64, refuse} from "../encoding.js"
 import {keyOf, userId} from "../identity.js"
-import {isHandle} from "../registry.js"
-import {here} from "./common.js"
+import {here, readName} from "./common.js"
 import {answer, digest, fragment, named, newPasskey, parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
+import {$, attempt, cyfrAt, factRow, only, say, tell} from "../view.js"
 
 // Each operation in words, naming every field of the body it signs.
 const OPERATIONS = {
@@ -119,13 +118,13 @@ export async function sign(request, env, made = null) {
 }
 
 /**
- * A passkey made in this browser for the account `name` holds, offered to
- * the CYFR that sent the sign-in `request`: resolves to the URL of its
- * `return` with the new passkey in the fragment. Throws `name_invalid` for
- * no name's spelling and `name_unknown` for a name no account holds.
+ * A passkey made in this browser for the account that holds the name
+ * `typed`, offered to the CYFR that sent the sign-in `request`: resolves to
+ * the URL of its `return` with the new passkey in the fragment. Throws as
+ * `readName` does, and `name_unknown` for a name no account holds.
  */
-export async function offer(request, name, env) {
-  if (!isHandle(name)) refuse("name_invalid")
+export async function offer(request, typed, env) {
+  const name = readName(typed)
   const place = await here(env)
   const identifier = (await place.registry.handle(name)).answer?.identifier
   if (!identifier) refuse("name_unknown")
@@ -147,11 +146,16 @@ export async function run(doc, env) {
   }
   $(doc, "recover-link").setAttribute("href", `recover#request=${env.location.hash.slice(1)}`)
   $(doc, "new-link").setAttribute("href", `new#request=${env.location.hash.slice(1)}`)
-  $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"))
-  $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"))
+  // What went wrong before is not said again by coming back to it.
+  const turn = (section, errorId) => {
+    say(doc, errorId, "")
+    only(doc, section)
+  }
+  $(doc, "offer-start").addEventListener("click", () => turn("offer", "offer-error"))
+  $(doc, "offer-back").addEventListener("click", () => turn("ask", "ask-error"))
   const make = $(doc, "offer-make")
   make.addEventListener("click", () =>
-    attempt(doc, make, "offer-error", () => goBack(request, env, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env)))
+    attempt(doc, make, "offer-error", () => goBack(request, env, () => offer(request, $(doc, "offer-name").value, env)))
   )
   for (const way of ["new-way", "offer-way"]) $(doc, way).hidden = request.purpose !== "sign_in"
   only(doc, "ask")

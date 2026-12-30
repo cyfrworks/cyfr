@@ -37,13 +37,13 @@ import {Refusal, refuse} from "../encoding.js"
 import {genesis, identifier as identifierOf, next, passkeyAdded, signWith, userId, walk} from "../identity.js"
 import {attempts} from "../attempts.js"
 import {codeFor, drawRecovery, readCode} from "../recovery.js"
-import {compose, isHandle, signWith as signRequest} from "../registry.js"
-import {here} from "./common.js"
+import {compose, signWith as signRequest} from "../registry.js"
+import {here, readName} from "./common.js"
 import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
 import {readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
-import {$, attempt, copyCode, drawCode, only, say, showWayBack, tell, words} from "../view.js"
+import {$, attempt, copyCode, drawCode, focusOn, only, say, showWayBack, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
 
@@ -91,12 +91,13 @@ export class Creation {
     this.attempt = null
   }
 
-  /** Whether `name` can be claimed: resolves, or throws `name_invalid` or `name_taken`. */
-  async check(name) {
-    if (!isHandle(name)) refuse("name_invalid")
+  /** The name `typed`, which can be claimed: throws as `readName` does, or `name_taken`. */
+  async check(typed) {
+    const name = readName(typed)
     const found = await this.registry.handle(name)
     if (found.answer) refuse("name_taken")
     if (found.error !== "handle_not_found") refuse(found.error)
+    return name
   }
 
   /**
@@ -149,7 +150,6 @@ export class Creation {
 
   /** A new name for an account whose name was taken meanwhile; its claim is signed when sent. */
   rename(name) {
-    if (!isHandle(name)) refuse("name_invalid")
     this.keep({name, claim: null})
   }
 
@@ -293,6 +293,7 @@ export async function run(doc, env) {
       }
       say(doc, "working-error", words(error))
       $(doc, "retry").hidden = false
+      focusOn($(doc, "working-error"))
     }
   }
 
@@ -316,8 +317,7 @@ export async function run(doc, env) {
 
   create.addEventListener("click", () =>
     attempt(doc, create, "choose-error", async () => {
-      const name = nameInput.value.trim().toLowerCase()
-      await creation.check(name)
+      const name = await creation.check(nameInput.value)
       const code = await creation.begin(name)
       drawCode(doc, $(doc, "code"), code)
       $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code)
@@ -338,9 +338,7 @@ export async function run(doc, env) {
   const rename = $(doc, "rename-submit")
   rename.addEventListener("click", () =>
     attempt(doc, rename, "rename-error", async () => {
-      const name = $(doc, "rename-name").value.trim().toLowerCase()
-      await creation.check(name)
-      creation.rename(name)
+      creation.rename(await creation.check($(doc, "rename-name").value))
       await proceed()
     })
   )

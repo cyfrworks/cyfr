@@ -879,9 +879,11 @@
     not_proven: "That passkey could not be checked. Try again.",
     no_passkey: "This account has no passkey. Add one with your recovery code first.",
     name_taken: "That name is taken. Choose another.",
+    name_empty: "Type your @name.",
     name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
     policy_changed: "The terms changed. Accept them to finish.",
     name_unknown: "No one has that @name yet. Check what you typed.",
+    code_empty: "Type your recovery code.",
     not_a_code: "That is not a recovery code. Check what you typed.",
     typo: "That recovery code has a typo. Check each group.",
     code_replaced: "That recovery code no longer works.",
@@ -927,16 +929,25 @@
   }
   var refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError";
   async function attempt(doc, button, errorId, action) {
-    button.disabled = true;
+    if (button.getAttribute("aria-disabled") === "true") return;
+    const others = [...doc.querySelectorAll("main button")].filter((other) => other !== button && !other.disabled);
+    for (const other of others) other.disabled = true;
+    button.setAttribute("aria-disabled", "true");
     say(doc, errorId, "");
     try {
       await action();
     } catch (error) {
       tell(doc, errorId, error);
       button.hidden = Boolean(error.detail?.request);
+      if (button.offsetParent === null) focusOn($(doc, errorId));
     } finally {
-      button.disabled = false;
+      button.removeAttribute("aria-disabled");
+      for (const other of others) other.disabled = false;
     }
+  }
+  function focusOn(element2) {
+    element2.tabIndex = -1;
+    element2.focus();
   }
   function keyRow(doc, { kid: kid2, label, current: current2 }, remove) {
     const row = doc.createElement("li");
@@ -1050,6 +1061,11 @@
     const config = await readConfig(env2.origin, env2.fetch);
     if (new URL(config.directory).origin !== env2.origin) refuse("bad_config");
     return { config, directory: directory(config.directory, env2.fetch), registry: registry(config.registry, env2.fetch) };
+  }
+  function readName(typed) {
+    const name = typed.trim().toLowerCase();
+    if (!name) refuse("name_empty");
+    return isHandle(name) ? name : refuse("name_invalid");
   }
   var proofOf = ({ authenticatorData, clientData: clientData2, signature: signature2 }) => ({ authenticator_data: authenticatorData, client_data: clientData2, signature: signature2 });
   async function namedByPasskey(env2, dir) {
@@ -1197,15 +1213,15 @@
       only(doc, "added");
     };
     const button = $(doc, "add");
-    button.addEventListener(
-      "click",
-      () => attempt(doc, button, "ask-error", async () => {
-        if (await flow.sign() === "listed") return only(doc, "added");
-        only(doc, "sending");
-        await attempt(doc, $(doc, "retry"), "sending-error", send);
-      })
-    );
     const retry = $(doc, "retry");
+    button.addEventListener("click", async () => {
+      let signed3 = null;
+      await attempt(doc, button, "ask-error", async () => signed3 = await flow.sign());
+      if (signed3 === "listed") only(doc, "added");
+      if (signed3 !== "signed") return;
+      only(doc, "sending");
+      await attempt(doc, retry, "sending-error", send);
+    });
     retry.addEventListener("click", () => attempt(doc, retry, "sending-error", send));
   }
 
@@ -1432,8 +1448,9 @@
   }
   var codeFor = (identifier2, secret) => encodeRecoveryCode(identifier2, secret);
   async function readCode(text2) {
+    if (!text2.trim()) refuse("code_empty");
     const read2 = await decodeRecoveryCode(text2);
-    if (read2.error) throw new Refusal(read2.error);
+    if (read2.error) refuse(read2.error);
     return { identifier: read2.identifier, key: await recoveryKey(fromB64url(read2.secret)) };
   }
 
@@ -1597,8 +1614,8 @@
     const identifier2 = assertion.identifier ?? request.registry_request.identifier;
     return `${request.return}#${fragment(answer(request, { ...assertion, identifier: identifier2 }, chosen.kid))}`;
   }
-  async function offer(request, name, env2) {
-    if (!isHandle(name)) refuse("name_invalid");
+  async function offer(request, typed, env2) {
+    const name = readName(typed);
     const place = await here(env2);
     const identifier2 = (await place.registry.handle(name)).answer?.identifier;
     if (!identifier2) refuse("name_unknown");
@@ -1617,12 +1634,16 @@
     }
     $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
     $(doc, "new-link").setAttribute("href", `new#request=${env2.location.hash.slice(1)}`);
-    $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"));
-    $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"));
+    const turn = (section, errorId) => {
+      say(doc, errorId, "");
+      only(doc, section);
+    };
+    $(doc, "offer-start").addEventListener("click", () => turn("offer", "offer-error"));
+    $(doc, "offer-back").addEventListener("click", () => turn("ask", "ask-error"));
     const make = $(doc, "offer-make");
     make.addEventListener(
       "click",
-      () => attempt(doc, make, "offer-error", () => goBack(request, env2, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env2)))
+      () => attempt(doc, make, "offer-error", () => goBack(request, env2, () => offer(request, $(doc, "offer-name").value, env2)))
     );
     for (const way of ["new-way", "offer-way"]) $(doc, way).hidden = request.purpose !== "sign_in";
     only(doc, "ask");
@@ -1760,12 +1781,13 @@
       this.key = null;
       this.attempt = null;
     }
-    /** Whether `name` can be claimed: resolves, or throws `name_invalid` or `name_taken`. */
-    async check(name) {
-      if (!isHandle(name)) refuse("name_invalid");
+    /** The name `typed`, which can be claimed: throws as `readName` does, or `name_taken`. */
+    async check(typed) {
+      const name = readName(typed);
       const found = await this.registry.handle(name);
       if (found.answer) refuse("name_taken");
       if (found.error !== "handle_not_found") refuse(found.error);
+      return name;
     }
     /**
      * "That's me": draw the recovery secret, sign the genesis with
@@ -1814,7 +1836,6 @@
     }
     /** A new name for an account whose name was taken meanwhile; its claim is signed when sent. */
     rename(name) {
-      if (!isHandle(name)) refuse("name_invalid");
       this.keep({ name, claim: null });
     }
     /** The person accepted the policy this page's configuration names now, the registry having asked for it. */
@@ -1943,6 +1964,7 @@
         }
         say(doc, "working-error", words(error));
         $(doc, "retry").hidden = false;
+        focusOn($(doc, "working-error"));
       }
     };
     const kept = creation.attempts.list();
@@ -1965,8 +1987,7 @@
     create.addEventListener(
       "click",
       () => attempt(doc, create, "choose-error", async () => {
-        const name = nameInput.value.trim().toLowerCase();
-        await creation.check(name);
+        const name = await creation.check(nameInput.value);
         const code = await creation.begin(name);
         drawCode(doc, $(doc, "code"), code);
         $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code);
@@ -1988,9 +2009,7 @@
     rename.addEventListener(
       "click",
       () => attempt(doc, rename, "rename-error", async () => {
-        const name = $(doc, "rename-name").value.trim().toLowerCase();
-        await creation.check(name);
-        creation.rename(name);
+        creation.rename(await creation.check($(doc, "rename-name").value));
         await proceed();
       })
     );
@@ -2025,7 +2044,7 @@
       return recovery2;
     }
     constructor(env2, place, identifier2, key) {
-      Object.assign(this, { env: env2, place, identifier: identifier2, key, state: null, entries: null, fresh: null, pending: null, landed: null, called: null });
+      Object.assign(this, { env: env2, place, identifier: identifier2, key, state: null, entries: null, pending: null, landed: null, called: null });
     }
     /** The log as it is now, which must still list this code's key: throws `code_replaced`. */
     async reread() {
@@ -2061,41 +2080,38 @@
       await this.reread();
       if (this.state.keys.some((key) => key.kid === kid2)) await this.submit(await this.sign("remove_key", { kid: kid2 }));
     }
-    /** Draw a new code; it is shown and saved before `addCode` or `replace` names it. */
+    /** A new code and its key: the code is shown and saved before `addCode` or `replace` is given the key. */
     async drawCode() {
-      this.fresh = await drawRecovery(this.env.random);
-      const code = await codeFor(this.identifier, this.fresh.secret);
-      this.fresh.secret.fill(0);
-      return code;
+      const { secret, key } = await drawRecovery(this.env.random);
+      const code = await codeFor(this.identifier, secret);
+      secret.fill(0);
+      return { code, key };
     }
-    async addCode() {
+    async addCode(key) {
       await this.reread();
-      return this.submit(await this.sign("add_recovery", { recovery: [...this.state.recovery, this.fresh.key.pubText] }));
+      return this.submit(await this.sign("add_recovery", { recovery: [...this.state.recovery, key.pubText] }));
     }
-    /** Every key removed and the new code the only one: the account starts again from that code. */
-    async replace() {
+    /** Every key removed and the new code's `key` the only one: the account starts again from that code. */
+    async replace(key) {
       await this.reread();
-      return this.submit(await this.sign("recover", { keys: [], recovery: [this.fresh.key.pubText] }));
+      return this.submit(await this.sign("recover", { keys: [], recovery: [key.pubText] }), key);
     }
     sign(kind, own) {
       return signWith(next(this.state, kind, own, { at: this.env.now(), signer: this.key.signer }), this.key);
     }
     /**
      * Append `entry`, then read the log again; with no entry, retry the one
-     * still pending. An entry stays pending until a read shows it: after a
-     * lost response, or a read that failed (`appendOnce`).
+     * still pending. Once it lands, `key` signs what follows. An entry stays
+     * pending until a read shows it: after a lost response, or a read that
+     * failed (`appendOnce`).
      */
-    async submit(entry) {
+    async submit(entry, key = this.key) {
       const retry = entry === void 0;
-      if (!retry) this.pending = entry;
-      const landed = this.pending;
-      const { kind } = landed;
-      const read2 = await appendOnce(this.place.directory, this.identifier, landed, retry, () => this.pending = null);
+      if (!retry) this.pending = { entry, key };
+      const landing = this.pending;
+      const read2 = await appendOnce(this.place.directory, this.identifier, landing.entry, retry, () => this.pending = null);
       this.pending = null;
-      this.landed = landed;
-      if (kind === "recover") this.key = this.fresh.key;
-      if (kind === "recover" || kind === "add_recovery") this.fresh = null;
-      Object.assign(this, read2);
+      Object.assign(this, read2, { landed: landing.entry, key: landing.key });
     }
   };
   async function run5(doc, env2) {
@@ -2170,18 +2186,18 @@
     });
     const addPasskey = $(doc, "add-passkey");
     addPasskey.addEventListener("click", () => act(addPasskey, () => recovery2.addPasskey()));
-    const showCode = async (then) => {
-      const code = await recovery2.drawCode();
+    const showCode = async (change2) => {
+      const { code, key } = await recovery2.drawCode();
       drawCode(doc, $(doc, "code"), code);
       $(doc, "copy").textContent = "Copy";
       $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code);
-      afterSaved = then;
+      afterSaved = () => change2(key);
       only(doc, "show-code");
     };
     const addCode = $(doc, "add-code");
-    addCode.addEventListener("click", () => attempt(doc, addCode, "account-error", () => showCode(() => recovery2.addCode())));
+    addCode.addEventListener("click", () => attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key))));
     const replace = $(doc, "replace");
-    replace.addEventListener("click", () => attempt(doc, replace, "account-error", () => showCode(() => recovery2.replace())));
+    replace.addEventListener("click", () => attempt(doc, replace, "account-error", () => showCode((key) => recovery2.replace(key))));
     $(doc, "print").addEventListener("click", () => env2.print());
     const saved = $(doc, "saved");
     saved.addEventListener("click", () => {
