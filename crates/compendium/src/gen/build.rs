@@ -100,7 +100,7 @@ pub mod build {
         }
     }
     impl ::prima::op::Keyed for BuildCompile {}
-    /// What this CYFR can build with.
+    /// What this CYFR can build with, where that is known yet. A build waits for no such word.
     pub struct BuildToolchains;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -121,6 +121,8 @@ pub mod build {
     pub enum BuildToolchainsAnswer {
         #[serde(rename = "toolchains")]
         Toolchains { toolchains: Vec<Offered> },
+        #[serde(rename = "unknown")]
+        Unknown {},
     }
     ::prima::object_only!(BuildToolchainsAnswer);
     impl ::std::fmt::Debug for BuildToolchainsAnswer {
@@ -146,7 +148,7 @@ pub mod build {
             recorded: false,
             resource: None,
             labels: &[],
-            summary: "What this CYFR can build with.",
+            summary: "What this CYFR can build with, where that is known yet. A build waits for no such word.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{},\"required\":[],\"type\":\"object\"}",
             ),
@@ -369,7 +371,7 @@ pub mod build {
             &self,
             call: ::sanctum::Repeat<BuildCompile>,
         ) -> ::prima::task::BoxFuture<'_, Result<BuildCompileAnswer, ::prima::Refusal>>;
-        /// What this CYFR can build with.
+        /// What this CYFR can build with, where that is known yet. A build waits for no such word.
         fn toolchains(
             &self,
             call: ::sanctum::Admitted<BuildToolchains>,

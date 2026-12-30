@@ -258,10 +258,14 @@ impl fmt::Debug for BuildRefusal {
 /// Runs build orders on Locus. Opus implements it.
 pub trait BuildRunner: Send + Sync {
     fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>>;
-    /// What it builds the entries of `athanor` with: nothing where the home has
-    /// no builder, and a refusal where it has one that does not say.
-    fn toolchains(&self, athanor: AthanorId)
-    -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>>;
+    /// What it builds the entries of `athanor` with, as far as that is known
+    /// without anything being done for it: nothing where the home has no builder,
+    /// and a refusal where it has one that does not say. None where it is not
+    /// settled yet which one builds for them.
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>>;
 }
 
 /// What a source makes, and with what.
@@ -663,7 +667,10 @@ impl Builds {
         Self { core }
     }
 
-    pub async fn toolchains(&self, athanor: AthanorId) -> Result<Vec<Toolchain>, BuildRefusal> {
+    pub async fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> Result<Option<Vec<Toolchain>>, BuildRefusal> {
         self.core.builds.toolchains(athanor).await
     }
 

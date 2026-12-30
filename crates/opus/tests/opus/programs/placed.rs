@@ -11,6 +11,7 @@ use arca::testkit::read_by_hand;
 use opus::ports::{NoPlace, Placed, Room};
 use opus::testkit::locus::backends::{Code, Operation};
 use opus::testkit::locus::homes::{Homes, home as usual};
+use opus::testkit::programs::brain::FakeBrain;
 
 use tokio::sync::Notify;
 
@@ -434,6 +435,43 @@ async fn a_program_is_opened_where_it_was_made_ready() {
         .unwrap();
     assert_eq!(group.named(), [None, None]);
     assert_eq!(group.at(ONE).running().len(), 2);
+}
+
+/// The same where what is heard last is of the client that is no more: that its
+/// service runs the program, or has its scrolls. The start of the service is the
+/// same, and nothing is ready there by the other secret.
+#[tokio::test]
+async fn a_program_is_made_ready_again_for_whoever_opens_it() {
+    for last in [Operation::Sync, Operation::PacksHold] {
+        let group = Group::new().await;
+        let mut home = group.home();
+        as_the(&mut home, 1);
+        home.creates(&shell()).await.unwrap();
+        as_the(&mut home, 0);
+        let node = group.at(ONE);
+        FakeBrain::plays(&node, "cyfr-claude-code");
+        let thinker = json!({
+            "program": "thinker", "way": "brain", "command": "cyfr-claude-code",
+            "folder": { "kept": { "megabytes": 64 } },
+        });
+        home.creates(&thinker).await.unwrap();
+        home.has_scrolls(&[("s:local.sums:1.0.0", &[packs::SKILL])])
+            .await;
+        let lets_go = node.holds_until(last);
+        let other = person(people().seated[1]);
+        let meanwhile = async {
+            node.until_heard(last).await;
+            group.state().nodes[ONE].0.has(usual(), [7; 32]);
+            let opened = home.acts_as(&other, raw(&opening("shell"))).await;
+            opened.unwrap();
+            lets_go();
+        };
+        let (session, ()) = tokio::join!(home.opens("thinker"), meanwhile);
+        session.unwrap();
+        // The other's and this one, once.
+        assert_eq!(group.at(ONE).running().len(), 2);
+        assert_eq!(group.named(), [None, None]);
+    }
 }
 
 /// What runs on such a node begins nothing that would ask for the place, and its

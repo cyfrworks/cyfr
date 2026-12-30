@@ -291,7 +291,7 @@ async fn a_home_whose_role_is_not_there_builds_nothing() {
     for builds in [client(None), client(Some(locus(None)))] {
         let refused = builds.run(order(EntryKind::Reagent)).await;
         assert_eq!(refused, Err(BuildRefusal::Unavailable));
-        assert_eq!(builds.toolchains(whose()).await, Ok(Vec::new()));
+        assert_eq!(builds.toolchains(whose()).await, Ok(Some(Vec::new())));
     }
     // Nobody listens there.
     let builds = client(Some(locus(Some("127.0.0.1:1".to_owned()))));
@@ -330,7 +330,7 @@ async fn a_home_its_locus_does_not_know_is_told_that_nothing_builds_now() {
         let refused = builds.run(order(EntryKind::Reagent)).await;
         assert_eq!(refused, Err(BuildRefusal::Unavailable));
         // What it builds with is told to anybody.
-        assert_eq!(builds.toolchains(whose()).await.unwrap().len(), 2);
+        assert_eq!(builds.toolchains(whose()).await.unwrap().unwrap().len(), 2);
     };
     let stranger = LocusEndpoint {
         root: Root::new(Secret::new([1; 32])),
@@ -388,13 +388,16 @@ async fn a_build_that_says_nothing_more_is_let_go_after_its_time() {
 async fn a_home_offers_what_its_role_has() {
     let role = BuildsRole::start().await;
     let builds = role.client(home());
-    let both = builds.toolchains(whose()).await.unwrap();
+    let both = builds.toolchains(whose()).await.unwrap().unwrap();
     let names: Vec<_> = both.iter().map(|it| it.name.as_str()).collect();
     assert_eq!(names, vectors("locus_builds").texts("languages"));
     assert_ne!(both[0].digest, both[1].digest);
     // Each is the same for as long as the role says the same of it.
     role.lacks("rust");
-    assert_eq!(builds.toolchains(whose()).await.unwrap(), both[1..]);
+    assert_eq!(
+        builds.toolchains(whose()).await.unwrap().unwrap(),
+        both[1..]
+    );
     let refused = builds.run(order(EntryKind::Reagent)).await;
     assert_eq!(refused, Err(BuildRefusal::Unavailable));
 }
@@ -575,7 +578,9 @@ async fn an_order_goes_from_its_source_to_its_version() {
 
     let call = home.admit::<BuildToolchains>(BuildToolchainsArgs {}).await;
     let offered = BuildHandlers::toolchains(&*home.compendium, call).await;
-    let BuildToolchainsAnswer::Toolchains { toolchains } = offered.unwrap();
+    let BuildToolchainsAnswer::Toolchains { toolchains } = offered.unwrap() else {
+        panic!("it is known")
+    };
     assert_eq!(toolchains.len(), 2);
 }
 

@@ -77,7 +77,10 @@ export function entries(ground: Ground): View {
   });
   kind.addEventListener("change", () => void found.again());
   const toolchains = page.list(
-    async () => ({ items: (await kernel.call("build.toolchains", {})).toolchains.toolchains }),
+    async () => {
+      const said = await kernel.call("build.toolchains", {});
+      return "toolchains" in said ? { items: said.toolchains.toolchains } : { items: [], says: "Known once something of yours was built or run. You can build before that." };
+    },
     ({ name, digest }) => row(name, el("code", { title: digest }, `${digest.slice(0, 19)}…`)),
     "This CYFR has no build toolchains.",
   );

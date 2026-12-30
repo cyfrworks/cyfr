@@ -24,6 +24,7 @@ use super::resume::Resumes;
 use super::server::{Slot, Talks};
 use crate::Opus;
 use crate::core::session::Over;
+use crate::locus::LocusClient;
 use crate::locus::backends::answer::RefusedHost;
 use crate::locus::backends::message::{Process, Size};
 use crate::ops::program::{Key, Way};
@@ -36,9 +37,17 @@ pub(super) fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// A program at one version, as the service runs it for this opening.
 pub(crate) struct Owner {
     pub(crate) of: SessionOwner,
-    /// Set once the service said that it runs it. Whoever comes first asks,
-    /// and the others wait for that answer.
-    pub(super) synced: OnceCell<()>,
+    /// Set once the service said that it runs it, to the client that it said so
+    /// to. Whoever comes first asks, and the others wait for that answer.
+    pub(super) synced: OnceCell<Arc<LocusClient>>,
+}
+
+impl Owner {
+    /// Whether it was made ready at `locus`: at that client, and not at another
+    /// of the same service, which may know the home by another secret.
+    pub(super) fn is_ready_at(&self, locus: &Arc<LocusClient>) -> bool {
+        self.synced.get().is_some_and(|it| Arc::ptr_eq(it, locus))
+    }
 }
 
 /// The process a session's was asked for as.

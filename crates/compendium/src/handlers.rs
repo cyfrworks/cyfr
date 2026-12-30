@@ -668,7 +668,9 @@ impl BuildHandlers for Compendium {
                 .store()
                 .read(move |tx| Ok::<_, Refusal>(call.enter(tx)?.athanor()));
             let found = self.builds().toolchains(whose.await?).await;
-            let toolchains = found.map_err(|_| NOTHING_BUILDS)?;
+            let Some(toolchains) = found.map_err(|_| NOTHING_BUILDS)? else {
+                return Ok(BuildToolchainsAnswer::Unknown {});
+            };
             let offered = |it: crate::Toolchain| build::Offered {
                 digest: it.digest.to_string(),
                 name: it.name,

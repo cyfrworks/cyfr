@@ -86,7 +86,7 @@ Compendium integrates with Sanctum, Opus, Arca, and `cyfrd` through four ports a
 ```rust
 pub trait BuildRunner: Send + Sync {
     fn run(&self, order: BuildOrder) -> prima::task::BoxFuture<'_, Result<BuildOutput, BuildRefusal>>;
-    fn toolchains(&self, athanor: AthanorId) -> prima::task::BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>>;
+    fn toolchains(&self, athanor: AthanorId) -> prima::task::BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>>;
 }
 ```
 

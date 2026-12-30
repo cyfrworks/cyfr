@@ -51,36 +51,37 @@ impl Tasks for Going {
     }
 }
 
-/// The nodes there are, each with room for one athanor, and how much was asked
-/// for of which.
+/// How much of all nodes together one home has a share of: a machine on each.
+const SHARE: u64 = 2 << 30;
+
+/// The nodes there are, each with room for one athanor.
 struct Nodes {
     loci: BTreeMap<String, FakeLocus>,
-    asked: Mutex<Vec<(String, u64)>>,
-}
-
-impl Nodes {
-    /// Those that were asked for the room of a machine, in order.
-    fn placed(&self) -> Vec<String> {
-        let asked = self.asked.lock().unwrap();
-        let placed = asked.iter().filter(|(_, bytes)| *bytes > 1);
-        placed.map(|(node, _)| node.clone()).collect()
-    }
+    /// Which node each place that is held is on, and how much was asked for.
+    held: Mutex<BTreeMap<String, (String, u64)>>,
+    /// How often a place was asked for.
+    asked: AtomicUsize,
 }
 
 impl LocusPlaces for Nodes {
     fn place<'a>(
         &'a self,
-        _handle: &'a str,
+        handle: &'a str,
         room: Room,
         node: Option<&'a str>,
     ) -> BoxFuture<'a, Result<Placed, NoPlace>> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
         Box::pin(async move {
-            let taken = self.placed();
-            let mut free = self.loci.keys().filter(|it| !taken.contains(it));
-            let node = node.map(str::to_owned).or_else(|| free.next().cloned());
+            let mut held = self.held.lock().unwrap();
+            let is_free = |node: &&String| held.values().all(|(it, _)| it != *node);
+            let node = node.map(str::to_owned);
+            let node = node.or_else(|| self.loci.keys().find(is_free).cloned());
             let node = node.ok_or(NoPlace::Full)?;
-            let asked = (node.clone(), room.memory_bytes);
-            self.asked.lock().unwrap().push(asked);
+            let taken: u64 = held.values().map(|(_, bytes)| bytes).sum();
+            if taken + room.memory_bytes > SHARE {
+                return Err(NoPlace::Full);
+            }
+            held.insert(handle.to_owned(), (node.clone(), room.memory_bytes));
             let endpoint = self.loci[&node].endpoint(home());
             Ok(Placed { node, endpoint })
         })
@@ -88,12 +89,12 @@ impl LocusPlaces for Nodes {
 
     fn release<'a>(
         &'a self,
-        _handle: &'a str,
+        handle: &'a str,
         _node: &'a str,
         _memory_bytes: u64,
         _last: bool,
     ) -> BoxFuture<'a, bool> {
-        Box::pin(async { true })
+        Box::pin(async move { self.held.lock().unwrap().remove(handle).is_some() })
     }
 }
 
@@ -114,7 +115,8 @@ async fn placed_by() -> (Home, [FakeLocus; 2], opus::ports::BuildClient, Arc<Nod
     let named = ["1", "2"].map(|n| n.repeat(32));
     let nodes = Arc::new(Nodes {
         loci: named.into_iter().zip(loci.clone()).collect(),
-        asked: Mutex::default(),
+        held: Mutex::default(),
+        asked: AtomicUsize::default(),
     });
     let (home, at) = hosted(None, nodes.clone()).await;
     (home, loci, opus::ports::BuildClient::new(at), nodes)
@@ -220,37 +222,68 @@ async fn runs_and_builds_go_to_the_node_of_their_athanor() {
     assert!(first.told_to_end().is_empty());
 }
 
-/// Two nodes need not build with the same. Whoever asks is told of the one their
-/// own builds go to, also once nothing of theirs is there, and nobody is placed
-/// for having asked.
-#[tokio::test(start_paused = true)]
+/// What `of` is told that their builds are built with, by name. None where that is
+/// not known yet.
+async fn offered(builds: &opus::ports::BuildClient, of: &Home) -> Option<Vec<String>> {
+    let offered = builds.toolchains(athanor_of(of.me)).await.unwrap();
+    offered.map(|all| all.into_iter().map(|it| it.name).collect())
+}
+
+/// Two nodes need not build with the same. Whoever has a place is told of the node
+/// that is on, and whoever has none that it is not known yet, wherever else the home
+/// is.
+#[tokio::test]
 async fn everybody_is_told_what_their_own_node_builds_with() {
     let (one, [first, second], builds, nodes) = placed_by().await;
     let other = one.of_the_other();
-    let offered = async |of: &Home| {
-        let offered = builds.toolchains(athanor_of(of.me)).await.unwrap();
-        let names = offered.into_iter().map(|it| it.name);
-        names.collect::<Vec<_>>()
-    };
-    first.builds().lacks("rust");
-    second.builds().lacks("javascript");
-    assert_eq!(offered(&one).await, Vec::<String>::new());
-    assert_eq!(nodes.placed(), Vec::<String>::new());
-    for (locus, home) in [(&first, &one), (&second, &other)] {
-        locus.is_called_by(&home.opus);
-        locus.plays(HTTP, |guest| async move {
-            let called = guest.called_with();
-            guest.returns(&called).await.ok();
-        });
-        let run = home.starts(json!({})).await;
-        assert!(matches!(home.ends(run).await, RunEnd::Completed(_)));
+    first.builds().lacks("javascript");
+    let told = async || [offered(&builds, &one).await, offered(&builds, &other).await];
+    let of_first = Some(vec!["rust".to_owned()]);
+    let of_second = Some(vec!["rust".to_owned(), "javascript".to_owned()]);
+    assert_eq!(told().await, [None, None]);
+    first.builds().replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    // The other's first build is not theirs to be told of by this one's node.
+    assert_eq!(told().await, [of_first.clone(), None]);
+    assert_eq!(nodes.asked.load(Ordering::Relaxed), 1);
+    second.builds().replies(Reply::built(made()));
+    assert!(builds.run(of_the(&other)).await.is_ok());
+    assert_eq!(told().await, [of_first, of_second]);
+    assert_eq!(nodes.asked.load(Ordering::Relaxed), 2);
+}
+
+/// A build of a reagent of `of`.
+fn of_the(of: &Home) -> compendium::BuildOrder {
+    compendium::BuildOrder {
+        athanor: athanor_of(of.me),
+        ..order(EntryKind::Reagent)
     }
-    let own = async || [offered(&one).await, offered(&other).await];
-    assert_eq!(own().await, [["javascript"], ["rust"]]);
-    // Both places were let go of by now.
-    tokio::time::sleep(Duration::from_secs(200)).await;
-    assert_eq!(own().await, [["javascript"], ["rust"]]);
-    assert_eq!(nodes.placed().len(), 2);
+}
+
+/// Looking keeps no place, and takes nothing of the home's share: as many machines
+/// are had after it as there is room for.
+#[tokio::test(start_paused = true)]
+async fn whoever_looks_what_builds_holds_no_place_for_it() {
+    let (one, loci, builds, nodes) = placed_by().await;
+    let other = one.of_the_other();
+    let all_build = async || {
+        for (locus, of) in loci.iter().zip([&one, &other]) {
+            locus.builds().replies(Reply::built(made()));
+            assert!(builds.run(of_the(of)).await.is_ok());
+        }
+    };
+    all_build().await;
+    assert_eq!(nodes.held.lock().unwrap().len(), 2);
+    // A page with the list is open, and is looked at again and again.
+    for _ in 0..8 {
+        tokio::time::sleep(Duration::from_secs(10)).await;
+        offered(&builds, &one).await;
+        offered(&builds, &other).await;
+    }
+    assert_eq!(nodes.held.lock().unwrap().len(), 0);
+    assert_eq!(offered(&builds, &one).await, None);
+    assert_eq!(nodes.asked.load(Ordering::Relaxed), 2);
+    all_build().await;
 }
 
 /// What the first node says of a run that is on the second is nobody's word: not
@@ -487,6 +520,31 @@ async fn a_build_asks_again_for_a_node_that_cut_the_last_one_short() {
     node.locus.homes().has(home(), [7; 32]);
     role.replies(Reply::built(made()));
     assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+}
+
+/// What such a node would say it builds with is no word of the one the next build
+/// goes to, and whoever looks takes nothing of the doubt away.
+#[tokio::test]
+async fn a_node_in_doubt_says_nothing_of_what_builds() {
+    let node = Renews::new(false).await;
+    let (one, at) = hosted(None, node.clone()).await;
+    let builds = opus::ports::BuildClient::new(at);
+    let role = node.locus.builds();
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    assert_eq!(offered(&builds, &one).await.unwrap().len(), 2);
+    role.replies(Reply::cut());
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_err());
+    node.locus.homes().has(home(), [7; 32]);
+    for _ in 0..2 {
+        assert_eq!(offered(&builds, &one).await, None);
+    }
+    assert_eq!(node.asked.load(Ordering::Relaxed), 1);
+    role.lacks("javascript");
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    assert_eq!(offered(&builds, &one).await.unwrap(), ["rust"]);
     assert_eq!(node.asked.load(Ordering::Relaxed), 2);
 }
 

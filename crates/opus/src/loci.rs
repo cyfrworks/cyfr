@@ -363,20 +363,18 @@ impl Loci {
         self.place(Whom::Athanor(athanor)).await
     }
 
-    /// Where the builds of `athanor` go, for whoever only asks what that builds
-    /// with: no room is had for it. None where it was placed nowhere yet.
-    pub(crate) async fn builds_now(&self, athanor: AthanorId) -> Result<Option<At>, Refusal> {
-        let now = self.runs_now(athanor);
-        let Some(placing) = self.0.placing.as_ref().filter(|_| now.is_none()) else {
-            return Ok(now);
-        };
-        let store = placing.sanctum.store();
-        let kept = store.read(move |tx| rows::kept(&tx.home::<OpusTables>(), athanor));
-        match kept.await? {
-            Kept::There(node) => self.node(&node).await.map(Some),
-            Kept::Here => Err(UNAVAILABLE),
-            Kept::Nowhere => Ok(None),
+    /// Where the builds of `athanor` go as things are, for whoever only looks.
+    /// None where they have no place, or one that is in doubt. A look uses no
+    /// place: one that is held is let go of as soon for it, and none is asked for.
+    pub(crate) fn builds_now(&self, athanor: AthanorId) -> Option<Arc<LocusClient>> {
+        if self.0.own.endpoint().is_ok() || !self.is_placing() {
+            return Some(self.0.own.clone());
         }
+        let mut known = self.known();
+        known.hears_doubts();
+        let held = known.held.get(&Whom::Athanor(athanor));
+        let held = held.filter(|held| !held.is_doubted)?;
+        Some(known.nodes.get(&held.node)?.locus.clone())
     }
 
     /// The node `node`, for whoever looks it over.

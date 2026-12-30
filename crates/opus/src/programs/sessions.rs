@@ -475,16 +475,22 @@ impl Opus {
                 }
                 None => (self.prepares(live).await?, true),
             };
-            let packs = self.holds_packs(live, &asked).await?;
-            // The place may have been asked for anew meanwhile. What is ready is
-            // ready where it is now.
+            let packs = self.holds_packs(live, &asked).await;
+            if matches!(packs, Ok(Ok(_))) {
+                self.may_start(live).await?;
+            }
+            // From here to where it is asked for nothing else comes between.
             let locus = self.loci.programs_now(live.athanor)?;
+            // The place was had anew since, and nothing is ready there. What may
+            // run already is asked for by its name wherever it is.
+            if is_first && !asked.owner.is_ready_at(&locus) {
+                continue;
+            }
             let backends = locus.backends()?;
-            let opened = match packs {
+            let opened = match packs? {
                 Ok(packs) => {
                     let (nonce, name) = (nonce()?, packs.as_ref().map(|given| given.name));
                     *lock(&live.packs) = packs;
-                    self.may_start(live).await?;
                     // From here on it may run, whatever is heard of it.
                     *lock(&live.asked) = Some(asked.clone());
                     let open = Open {

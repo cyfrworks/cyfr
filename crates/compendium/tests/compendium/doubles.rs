@@ -134,5 +134,5 @@ async fn a_fake_build_answers_what_it_was_given() {
     }
     let unknown = builds.run(order(Digest::of(b"new"))).await;
     assert_eq!(unknown, Err(BuildRefusal::Unavailable));
-    assert_eq!(builds.toolchains(whose).await.unwrap().len(), 2);
+    assert_eq!(builds.toolchains(whose).await.unwrap().unwrap().len(), 2);
 }

@@ -48,22 +48,12 @@ impl BuildRunner for BuildClient {
     fn toolchains(
         &self,
         athanor: AthanorId,
-    ) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+    ) -> BoxFuture<'_, Result<Option<Vec<Toolchain>>, BuildRefusal>> {
         Box::pin(async move {
-            let at = self.loci.builds_now(athanor).await;
-            if let Some(at) = at.map_err(|_| BuildRefusal::Unavailable)? {
-                return at.builds_with().await;
-            }
-            // Any node may come to be its own: it is told by whichever the home
-            // is at.
-            let mut said = Ok(Vec::new());
-            for locus in self.loci.all() {
-                said = locus.builds_with().await;
-                if said.as_ref().is_ok_and(|said| !said.is_empty()) {
-                    break;
-                }
-            }
-            said
+            let Some(locus) = self.loci.builds_now(athanor) else {
+                return Ok(None);
+            };
+            locus.builds_with().await.map(Some)
         })
     }
 }

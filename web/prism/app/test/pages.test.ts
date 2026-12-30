@@ -4269,6 +4269,14 @@ test("a chat that is active and silent says why, and what brings it back", async
   assert.match(made.classed("row")[0]?.textContent ?? "", /silent: its token cannot be used\. Replace it under Credentials, or pair the chat again with another/);
 });
 
+test("toolchains that are not known yet are not said to be none", async () => {
+  const { ground: on } = await ground({ "build.toolchains": { unknown: {} } });
+  const made = await shown(entries(on));
+  const toolchains = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Toolchains");
+  assert.match(toolchains?.textContent ?? "", /Known once something of yours was built or run\. You can build before that\./);
+  assert.doesNotMatch(toolchains?.textContent ?? "", /no build toolchains/);
+});
+
 test("a list refusal stays with that list, and Retry reads it again", async () => {
   let available = false;
   const { ground: on, kernel } = await ground({
