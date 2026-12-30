@@ -1187,7 +1187,7 @@ mod tests {
     ) -> (Option<String>, Option<String>, Option<ThreadId>) {
         let all = RunListArgs {
             before: None,
-            entry: None,
+            named: None,
             open: None,
         };
         let list = RawCall::of(&all).unwrap();

@@ -121,7 +121,7 @@ arca::statements! { OpusTables;
         r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
-        WHERE r.run_id < :before AND (:entry IS NULL OR r.entry = :entry OR r.entry LIKE :entry || ':%')
+        WHERE r.run_id < :before AND (:named IS NULL OR instr(lower(r.entry), :named) > 0)
             AND (:open = 0 OR coalesce(r.ended, l.ended) IS NULL)
         ORDER BY r.run_id DESC LIMIT :most";
     // What one was called with, as far as it is kept.

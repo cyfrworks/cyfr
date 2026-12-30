@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a person and their Aqua are told of what a run returned, and of what
-//! it was called with.
+//! it was called with, and how runs are found.
 
 use opus::ops::run::{Answered, Run, RunEvent, State};
 use opus::ops::{
@@ -202,5 +202,37 @@ async fn a_turn_that_stops_a_run_has_read_what_the_run_drew_on() {
         let answered = answered.await.unwrap();
         assert!(answered.get().contains(stopped), "{}", answered.get());
         assert_eq!(answered.read, read);
+    }
+}
+
+#[tokio::test]
+async fn runs_are_found_by_any_part_of_their_reagents_name() {
+    let (home, _worker) = home(vec![], FakeCustody::default()).await;
+    home.holds_version("odd", "1.0.0-RC1", json!({})).await;
+    let odd_version = "r:local.odd:1.0.0-RC1";
+    let mut runs = Vec::new();
+    for entry in [HTTP, OPENAI, odd_version] {
+        runs.push(home.start(entry, "api#go", json!({})).await);
+    }
+    let [http, openai, odd] = runs[..] else {
+        panic!("three were started")
+    };
+    let me = person(home.me);
+    for (named, mut found) in [
+        ("http", vec![http]),
+        ("OpenAI", vec![openai]),
+        ("r:local.http", vec![http]),
+        (odd_version, vec![odd]),
+        ("rc1", vec![odd]),
+        ("local.", vec![http, openai, odd]),
+        ("%", vec![]),
+        ("nobody", vec![]),
+    ] {
+        let list = admits::<RunList>(&home, &me, json!({ "named": named })).await;
+        let RunListAnswer::Runs { runs, .. } = RunHandlers::list(&*home.opus, list).await.unwrap();
+        let mut listed: Vec<_> = runs.iter().map(|run| run.run).collect();
+        listed.sort();
+        found.sort();
+        assert_eq!(listed, found, "{named}");
     }
 }
