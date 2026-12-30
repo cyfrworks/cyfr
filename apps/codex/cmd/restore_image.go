@@ -4,11 +4,8 @@
 package cmd
 
 import (
-	"errors"
 	"fmt"
-	"io/fs"
 	"os"
-	"path/filepath"
 )
 
 // haveImage makes sure the image a restore writes CYFR's folders through is on
@@ -34,13 +31,7 @@ func (r *restorer) haveImage() error {
 // may have made, the topmost first; nothing is changed where something
 // is, or where this person may not look.
 func makeAbsent(p string) ([]string, error) {
-	var made []string
-	for q := p; ; q = filepath.Dir(q) {
-		if _, err := os.Lstat(q); !errors.Is(err, fs.ErrNotExist) || filepath.Dir(q) == q {
-			break
-		}
-		made = append([]string{q}, made...)
-	}
+	made := absentDirs(p)
 	if len(made) == 0 {
 		return nil, nil
 	}

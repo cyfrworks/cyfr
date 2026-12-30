@@ -37,6 +37,7 @@
 import { execFile } from 'node:child_process';
 import { readdir } from 'node:fs/promises';
 import { enableCompileCache } from 'node:module';
+import { Socket } from 'node:net';
 import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pathToFileURL } from 'node:url';
@@ -51,12 +52,39 @@ const sdk = await import(pathToFileURL(process.argv[2]).href);
 // minutes, nor gives it up. TOOL_WAIT_MS is the longest a timer takes.
 process.env.CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS = '0';
 const TOOL_WAIT_MS = 2 ** 31 - 1;
-// How long an interrupted turn is given to end, and Claude Code to end once
-// its input has: a query closed under it kills it, and with it a renewal of
-// its sign-in under way.
 const INTERRUPT_MS = 1500;
 const END_MS = 3000;
-const within = (ms, done) => Promise.race([done, new Promise((resolve) => setTimeout(resolve, ms))]);
+// Descriptor 3 carries the driver's deadline, including during an ordinary
+// query stop. Leave time to close the SDK query and exit after waiting.
+const CLOSE_RETURN_MS = 25;
+let driverDeadline = Infinity;
+const shortened = Symbol('shortened');
+const closePipe = new Socket({ fd: 3, readable: true, writable: false });
+const closeNotice = createInterface({ input: closePipe });
+const deadlineNotice = new Promise((resolve) => {
+  closeNotice.once('line', (line) => {
+    driverDeadline = performance.now() + Number(line) - Date.now() - CLOSE_RETURN_MS;
+    resolve(shortened);
+    closeNotice.close();
+    closePipe.destroy();
+  });
+});
+
+async function within(ms, done) {
+  const until = performance.now() + ms;
+  for (;;) {
+    const left = Math.min(until, driverDeadline) - performance.now();
+    if (left <= 0) return;
+    let timer;
+    try {
+      const elapsed = new Promise((resolve) => { timer = setTimeout(resolve, left); });
+      const wait = driverDeadline === Infinity ? [done, elapsed, deadlineNotice] : [done, elapsed];
+      if (await Promise.race(wait) !== shortened) return;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+}
 
 const dir = process.cwd();
 const say = (event) => process.stdout.write(`${JSON.stringify(event)}\n`);
@@ -321,8 +349,7 @@ async function bind(query, { name, command, args, allow }) {
   }
 }
 
-// The driver's TERM comes two seconds after its input closed: what still runs
-// is closed, and this process ends once it has.
+// The driver's TERM closes a query that is still running.
 process.on('SIGTERM', () => running?.close());
 
 async function* commandsOf(lines) {
@@ -338,4 +365,6 @@ try {
   say({ t: 'failed', words: words(error) });
   status = 1;
 }
+closeNotice.close();
+closePipe.destroy();
 process.stdout.write('', () => process.exit(status));

@@ -12,6 +12,25 @@ pub(super) mod registry {
             .compendium
             .clone();
         table
+            .keyed::<
+                ::compendium::ops::RegistryAdd,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.add(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.add_repeat(call).await })
+                    }
+                },
+            );
+        table
             .operation::<
                 ::compendium::ops::RegistryDefaults,
             >({
@@ -19,6 +38,45 @@ pub(super) mod registry {
                 move |call| {
                     let owner = owner.clone();
                     Box::pin(async move { owner.defaults(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::compendium::ops::RegistryInspect,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.inspect(call).await })
+                }
+            });
+        table
+            .keyed::<
+                ::compendium::ops::RegistryOffer,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.offer(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.offer_repeat(call).await })
+                    }
+                },
+            );
+        table
+            .operation::<
+                ::compendium::ops::RegistrySearch,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.search(call).await })
                 }
             });
         table
@@ -34,7 +92,11 @@ pub(super) mod registry {
     }
     #[cfg(test)]
     pub(super) async fn examples(held: &mut crate::conformance::Examples) {
+        held.operation::<::compendium::ops::RegistryAdd>().await;
         held.operation::<::compendium::ops::RegistryDefaults>().await;
+        held.operation::<::compendium::ops::RegistryInspect>().await;
+        held.operation::<::compendium::ops::RegistryOffer>().await;
+        held.operation::<::compendium::ops::RegistrySearch>().await;
         held.operation::<::compendium::ops::RegistrySet>().await;
     }
 }

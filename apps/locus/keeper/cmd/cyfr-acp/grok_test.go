@@ -19,6 +19,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cyfr/locus/keeper/internal/brainwire"
 	"github.com/cyfr/locus/keeper/internal/toolsock"
@@ -56,6 +57,10 @@ func fakeGrok() int {
 		if os.Getenv("FAKE_CLEAN") == "skip" {
 			fmt.Println("Error: session is open in another grok process")
 			return 1
+		}
+		if wait, err := time.ParseDuration(os.Getenv("FAKE_CLEAN_TAKES")); err == nil {
+			_ = os.WriteFile(filepath.Join(home, "fake-removal-started"), nil, 0o600)
+			time.Sleep(wait) // sleep-ok: the test closes while native removal is running
 		}
 		fakeKeep(home, slices.DeleteFunc(fakeSessions(home), func(s [2]string) bool { return s[0] == args[2] }))
 		fmt.Println("Deleted session " + args[2])

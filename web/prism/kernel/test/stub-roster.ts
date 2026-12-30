@@ -105,16 +105,18 @@ export function reads(op: string, args: Json): Json | undefined {
       return { notes: { notes: [{ note: "n1", at: AT, body: HOSTILE, by: "aqua" }] } };
     case "toolserver.list":
       return args.server ? { tools: { tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
+    case "registry.search":
+      return { published: { registry: "https://registry.example", entries: [{ entry: "r:alice.weather:1.0.0", description: HOSTILE, deprecated: HOSTILE }] } };
+    case "registry.inspect":
+      return { registries: { revision: 0, registries: [], namespaces: [], defaults: { revision: 0, registries: ["https://registry.example"], namespaces: [] } } };
     case "toolserver.inspect":
       return { server: { server: args.server, revision: 1, at: { url: { url: "https://mcp.example/mcp" } } } };
-    case "registry.set":
-      return { registries: { registries: [], namespaces: [], defaults: { registries: ["https://registry.example"], namespaces: [] } } };
     case "usage.read":
       return { usage: { others: [], yours: [{ day: 20_800, kind: "run", amount: 7_200_000 }] } };
     case "settings.get":
       return { settings: { caps: { seats_per_thread: 20 }, revision: 1 } };
     case "decision.list":
-      return { decisions: { decisions: [{ decision: 1, operation: "message.send", actor: "person", admitted: true, at: AT }] } };
+      return { decisions: { decisions: [{ decision: 1, operation: "message.send", title: "Send a message", actor: "person", admitted: true, came_to: "done", at: AT, ended_at: AT }] } };
     case "shared_thread.everyone":
       return { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }] } };
     case "shared_thread.people":

@@ -929,6 +929,14 @@ summary::-webkit-details-marker { display: none; }
 .cv-bar button { min-width: 32px; min-height: 32px; padding: 2px 10px; border-color: transparent; background: transparent; font-size: 13px; }
 .cv-bar button:is(:hover, [aria-expanded="true"]):not(.pane-toggle), .cv-bar .pane-toggle { background: var(--surface-subtle); }
 .cv-bar .pane-toggle { margin-inline-end: var(--space-1); }
+/* The way to put a note of one's own on the board: a small word in the bar, and what it opens floats under it. */
+.cv-add { position: relative; }
+.cv-add > summary { display: flex; align-items: center; min-height: 32px; padding: 2px 10px; border-radius: var(--radius-pill); font-size: 13px; font-weight: var(--weight-medium); cursor: pointer; list-style: none; }
+.cv-add:is(:hover, [open]) > summary { background: var(--surface-subtle); }
+.cv-add > .form-panel { position: absolute; z-index: 4; inset-block-start: 100%; inset-inline-end: 0; width: 18rem; margin-top: var(--space-1); padding: var(--space-3); background: var(--surface-raised); box-shadow: var(--overlay-shadow); }
+.cv-add textarea { width: 100%; }
+/* The one press that sends keeps the look of every such press: the bar's own buttons are plain. */
+.cv-bar .cv-add button.send { padding: 6px var(--space-4); border-color: transparent; background: var(--action-bg); }
 .cv-standing { margin: 0; font-size: 13px; }
 .outline-toggle .glyph { display: none; }
 .cv-follow input { margin: 0; }
@@ -1012,8 +1020,13 @@ summary::-webkit-details-marker { display: none; }
 .cv-status { position: absolute; left: 0; top: 100%; width: max-content; max-width: max(100%, 22rem); margin: 4px 0 0; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); color: var(--ink-secondary); font-size: 12px; }
 .cv-status:empty { display: none; }
 .cv-moving { color: var(--accent); }
-.cv-chart canvas { width: 100%; height: auto; min-height: 0; flex: 1; object-fit: contain; }
+.cv-plot { position: relative; flex: 1 1 auto; min-height: 0; overflow: hidden; }
+.cv-plot > canvas { position: absolute; }
 .cv-read, .unseen, .pane-tools .pane-toggle span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+/* A chart there is no room to draw shows its figures in its place. */
+.cv-full { overflow: auto; }
+.cv-full > canvas { display: none; }
+.cv-full > .cv-read { position: static; width: auto; height: auto; clip-path: none; }
 .cv-placeholder { padding: 8px 10px; border: 1px dashed var(--border-default); border-radius: var(--radius-md); color: var(--ink-secondary); }
 /* Who drew a node and who sees it stand outside what the node says. */
 .cv-strip { position: absolute; left: 0; bottom: 100%; display: flex; align-items: center; gap: 4px 10px; width: max-content; margin-bottom: 4px; padding: 1px 6px; border-radius: var(--radius-sm); background: var(--surface-canvas); font-size: 12px; line-height: 18px; color: var(--ink-secondary); white-space: nowrap; cursor: grab; touch-action: none; z-index: 2; }
@@ -1022,7 +1035,7 @@ summary::-webkit-details-marker { display: none; }
 .cv-node:not(:hover, :focus-within, .cv-picked) > .cv-strip:not(.cv-told) { opacity: 0; pointer-events: none; }
 .cv-cut > .cv-strip, .cv-cut > .cv-status { display: none; }
 .cv-ask { background: var(--accent-soft); color: var(--accent-strong); }
-.cv-poster { position: absolute; inset: 0; width: 100%; height: 100%; }
+.cv-poster { position: absolute; }
 .cv-words { position: absolute; inset: 0; pointer-events: none; }
 .cv-word { position: absolute; transform: translate(-50%, -50%); padding: 1px 6px; border-radius: var(--radius-sm); background: var(--canvas-node-bg); border: 1px solid var(--border-default); font-size: 12px; white-space: nowrap; }
 .cv-scene-note { position: absolute; left: 8px; right: 8px; bottom: 8px; margin: 0; padding: 4px 8px; border-radius: var(--radius-md); background: var(--canvas-node-bg); font-size: 12px; }
@@ -1178,6 +1191,11 @@ summary::-webkit-details-marker { display: none; }
   .cv > :not(.cv-body) { max-width: calc(100% - 2 * var(--space-2)); margin-inline: var(--space-2); }
   .cv-bar { margin-block-start: var(--space-2); }
   .cv-bar button { min-width: 40px; min-height: 44px; }
+  /* In a hand the note is written under the whole bar: under its own word it would reach past the screen. */
+  .cv-bar { position: relative; }
+  .cv-add { position: static; }
+  .cv-add > summary { min-height: 44px; }
+  .cv-add > .form-panel { inset-inline: 0; width: auto; }
   .cv-bar .cv-lens button { min-width: 0; min-height: 40px; }
   .cv-follow { min-height: 44px; }
   /* In a hand the card rises from the foot, and the world stays in sight over it. */

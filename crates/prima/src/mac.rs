@@ -9,6 +9,9 @@
 //! envelope's order, and the body's hash, one per line. Every value is 1 to
 //! 256 bytes of printable ASCII without a space, and every integer at most
 //! 2^53 − 1 in decimal, so no string splits two ways.
+//!
+//! Nothing of a key is left on the stack once a call returns
+//! (`secret::leaving_nothing`).
 
 use hmac::{Hmac, KeyInit as _, Mac as _};
 use sha2::Sha256;
@@ -17,7 +20,7 @@ use zeroize::Zeroizing;
 use crate::b64;
 use crate::digest::{Digest, decode_hex_into, encode_hex};
 use crate::json::MAX_SAFE_INTEGER;
-use crate::secret::{Secret, eq_ct};
+use crate::secret::{Secret, eq_ct, leaving_nothing};
 
 /// A 32-byte key.
 pub type Key = Secret<[u8; 32]>;
@@ -84,21 +87,32 @@ pub(crate) fn lines(label: &str, fields: &[Field<'_>]) -> Result<String, Invalid
     Ok(out)
 }
 
-fn hmac(key: &Key, message: &[u8]) -> [u8; 32] {
-    let mut mac = Hmac::<Sha256>::new_from_slice(key.expose_secret())
-        .expect("HMAC takes a key of any length");
-    mac.update(message);
-    mac.finalize().into_bytes().into()
+/// The HMAC-SHA256 of `message` under `key`, written into `mac`. The library
+/// builds the key padded for each of its two hashes on the stack, and the key
+/// is read back from either.
+fn hmac(key: &Key, message: &[u8], mac: &mut [u8; 32]) {
+    leaving_nothing(|| {
+        let mut state = Hmac::<Sha256>::new_from_slice(key.expose_secret())
+            .expect("HMAC takes a key of any length");
+        state.update(message);
+        mac.copy_from_slice(&state.finalize().into_bytes());
+    });
 }
 
 /// The key `label` and `fields` name under `key`.
 pub fn derive(key: &Key, label: &str, fields: &[Field<'_>]) -> Result<Key, InvalidField> {
-    Ok(Secret::new(hmac(key, lines(label, fields)?.as_bytes())))
+    let message = lines(label, fields)?;
+    Secret::written(|derived: &mut [u8; 32]| {
+        hmac(key, message.as_bytes(), derived);
+        Ok(())
+    })
 }
 
 /// The base64url MAC of `message` under `key`.
 pub(crate) fn tag(key: &Key, message: &[u8]) -> String {
-    b64::encode_url(&hmac(key, message))
+    let mut mac = [0; 32];
+    hmac(key, message, &mut mac);
+    b64::encode_url(&mac)
 }
 
 /// Whether a field is written as text or as an integer.
