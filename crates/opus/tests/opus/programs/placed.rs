@@ -506,7 +506,18 @@ async fn a_program_is_renewed_where_it_was_made_ready() {
     }
     is_written().await;
     // From here it reads what the program is given, and tells the service then.
+    // The writer is at something else until it has asked, so it is not answered
+    // before it waits.
+    let (lets_go, waits) = std::sync::mpsc::channel();
+    let store = home.sanctum.store();
+    let mut keeps = std::pin::pin!(store.write(arca::Lane::Normal, move |_| {
+        waits.recv().unwrap();
+        Ok::<_, Refusal>(())
+    }));
+    assert!(dropped::stops(&mut keeps, 0).await.is_none());
     assert!(dropped::stops(&mut opens, 0).await.is_none());
+    lets_go.send(()).unwrap();
+    keeps.await.unwrap();
     is_written().await;
     group.state().nodes[ONE].0.has(usual(), [7; 32]);
     let other = person(people().seated[1]);
