@@ -33,8 +33,7 @@
       "json_form": ["crates/compendium", "crates/prima"],
       "model_chat": ["crates/aqua-core", "crates/prima"],
       "prose_links": ["crates/aqua-core"],
-      "reagent_features": ["crates/compendium"],
-      "tincture_wire": ["crates/opus"]
+      "reagent_features": ["crates/compendium"]
     }},
     {"pins": "Identity and devices", "awaited_by": ["crates/prima", "crates/sanctum", "web/prism/kernel"], "files": {
       "addresses": [],
