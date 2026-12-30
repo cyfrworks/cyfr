@@ -61,6 +61,36 @@ arca::domain! {
         opus_file_offers.snapshot held_by holder,
         opus_file_receipts.custody held_by holder,
     }
+    sources {
+        opus_runs (function, changes) from read_scopes,
+        opus_schedules (title, starts) from source_scopes,
+        opus_notes (note) from source_scopes,
+        // Its result is its run's, which has its own, and people alone read it.
+        opus_feeds (name, binding) from source_scopes,
+        opus_files (path, folder, digest) from source_scopes,
+        opus_file_offers (name, digest) from source_scopes,
+    }
+    sourceless {
+        opus_attempts: "How far an attempt of a run is.",
+        opus_uncertain: "By which key a run sent something.",
+        opus_lines: "What a run asked for is its own, whose row has them.",
+        opus_pins: "Where a run was let go, which its row says the sources of.",
+        opus_run_events: "What a run said, whose row has them.",
+        opus_rates: "Numbers.",
+        opus_holds: "Numbers.",
+        opus_schedule_occurrences: "When a schedule was due, and which run that began.",
+        opus_fires: "Times.",
+        opus_webhooks: "A person alone sets one.",
+        opus_deliveries: "What was sent from outside, by its id.",
+        opus_armed: "Numbers.",
+        opus_feed_results: "A number.",
+        opus_programs: "A person alone sets one.",
+        opus_sessions: "How far a session of a program is.",
+        opus_tool_servers: "A person alone sets one.",
+        opus_file_trees: "Numbers.",
+        opus_tools: "What a tool server says of itself.",
+        opus_file_receipts: "What a person chose to take, and none of where its sender had it from.",
+    }
 }
 
 arca::statements! { OpusTables;

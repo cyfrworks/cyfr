@@ -45,6 +45,20 @@ arca::domain! {
     blobs {
         aqua_attachments.digest held_by holder,
     }
+    sources {
+        aqua_messages (body, pointing) from source_scopes,
+        aqua_turns (state, brain_session) from read_scopes,
+        aqua_notes (body) from source_scopes,
+        aqua_cards (title, text, asks, choices, params, words) from source_scopes,
+    }
+    sourceless {
+        aqua_threads: "A person names their threads.",
+        aqua_steps: "A step is its turn's, whose row says all it was decided and answered from.",
+        aqua_settled: "Which card was answered, and how.",
+        aqua_crew: "A person names their crew, and a release its own.",
+        aqua_crew_revisions: "A person writes their crew, and a release its own.",
+        aqua_attachments: "What a person sent with a message.",
+    }
 }
 
 arca::statements! { AquaTables;

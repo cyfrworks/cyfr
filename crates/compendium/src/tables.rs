@@ -33,6 +33,19 @@ arca::domain! {
         compendium_builds.log_digest held_by log_holder,
     }
     row_bytes { compendium_changes.stored_bytes }
+    sources {
+        compendium_versions (version, manifest, wit, functions, scroll_files) from source_scopes,
+        compendium_changes (changes) from source_scopes,
+        compendium_sources (files_digest) from source_scopes,
+        compendium_builds (version, sources_digest, libraries) from source_scopes,
+    }
+    sourceless {
+        compendium_entries: "An entry's name is on each of its versions, which have them.",
+        compendium_activations: "Which of its versions runs.",
+        compendium_seeded: "What a release gave.",
+        compendium_source_revisions: "A number.",
+        compendium_registries: "A person alone sets them.",
+    }
 }
 
 arca::statements! { CompendiumTables;

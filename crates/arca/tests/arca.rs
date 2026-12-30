@@ -78,6 +78,13 @@ arca::domain! {
         note_parked: Home,
     }
     blobs { note_items.body_blob held_by holder }
+    sourceless {
+        note_items: "A test's own rows.",
+        note_books: "A test's own rows.",
+        note_tags: "A test's own rows.",
+        note_marks: "A test's own rows.",
+        note_offers: "A test's own rows.",
+    }
     search { note_fts = fts5 over note_items (body) }
 }
 

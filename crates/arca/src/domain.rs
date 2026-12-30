@@ -54,6 +54,24 @@ pub struct RowBytes {
     pub column: &'static str,
 }
 
+/// The columns of a tenant's table that hold what somebody wrote or named, and
+/// the one that says what that was written from: every scope that a turn or a
+/// run which wrote it had read, as a JSON list, and none for what a person wrote
+/// (`SECURITY.md` §7). Every statement that writes one of them writes that too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SourceColumn {
+    pub table: &'static str,
+    pub words: &'static [&'static str],
+    pub column: &'static str,
+}
+
+/// A tenant's table that keeps no sources, and why none are lost by it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Sourceless {
+    pub table: &'static str,
+    pub why: &'static str,
+}
+
 /// A full-text index over one column of a tenant's table.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SearchIndex {
@@ -88,6 +106,9 @@ pub trait Domain: Send + Sync + 'static {
     /// kept for its holder while a row has both its digest and that holder.
     const BLOBS: &'static [BlobColumn] = &[];
     const ROW_BYTES: &'static [RowBytes] = &[];
+    /// Each tenant's table is in one of these two (`testkit::check`).
+    const SOURCES: &'static [SourceColumn] = &[];
+    const SOURCELESS: &'static [Sourceless] = &[];
     const SEARCH: &'static [SearchIndex];
 }
 
@@ -237,6 +258,8 @@ impl DomainSpec {
 ///     exports { aqua_threads (athanor_id, thread_id) }
 ///     blobs { aqua_messages.body_blob held_by message_id }
 ///     row_bytes { aqua_threads.stored_bytes }
+///     sources { aqua_messages (body) from source_scopes }
+///     sourceless { aqua_threads: "A person names their threads." }
 ///     search { aqua_messages_fts = fts5 over aqua_messages (body) }
 /// }
 /// ```
@@ -249,6 +272,8 @@ macro_rules! domain {
         $(exports { $($export:ident ($($key:ident),+ $(,)?)),* $(,)? })?
         $(blobs { $($blob_table:ident.$digest:ident held_by $holder:ident),* $(,)? })?
         $(row_bytes { $($charged_table:ident.$bytes:ident),* $(,)? })?
+        $(sources { $($told:ident ($($words:ident),+ $(,)?) from $kept:ident),* $(,)? })?
+        $(sourceless { $($silent:ident: $why:literal),* $(,)? })?
         $(search { $($index:ident = fts5 over $over:ident ($column:ident)),* $(,)? })?
     ) => {
         impl $crate::Domain for $domain {
@@ -272,6 +297,15 @@ macro_rules! domain {
             const ROW_BYTES: &'static [$crate::RowBytes] = &[$($($crate::RowBytes {
                 table: stringify!($charged_table),
                 column: stringify!($bytes),
+            }),*)?];
+            const SOURCES: &'static [$crate::SourceColumn] = &[$($($crate::SourceColumn {
+                table: stringify!($told),
+                words: &[$(stringify!($words)),+],
+                column: stringify!($kept),
+            }),*)?];
+            const SOURCELESS: &'static [$crate::Sourceless] = &[$($($crate::Sourceless {
+                table: stringify!($silent),
+                why: $why,
             }),*)?];
             const SEARCH: &'static [$crate::SearchIndex] = &[$($($crate::SearchIndex {
                 name: stringify!($index),

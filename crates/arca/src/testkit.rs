@@ -5,6 +5,7 @@
 //! with no file behind them.
 
 mod bench;
+mod sources;
 mod storage;
 
 use std::path::Path;
@@ -440,7 +441,9 @@ pub fn check_consumer<C: Consumer>() {
 /// Every statement `D` declared is run in one scope of a home that has two
 /// athanors and two shared threads, all with the same rows, and again in the
 /// same scope of a home that has no other. Both must come to the same, and
-/// the others' rows stay as they were. Then the scope is purged.
+/// the others' rows stay as they were. Then the scope is purged. And each
+/// tenant's table says what the words in it were written from, or why it need
+/// not (`Domain::SOURCES`).
 pub fn check<D: Statements>() {
     check_above::<D>(&[]);
 }
@@ -448,6 +451,15 @@ pub fn check<D: Statements>() {
 /// The same for a domain whose statements read what domains below it export:
 /// `below` are those, in layer order, and all they come after.
 pub fn check_above<D: Statements>(below: &[DomainSpec]) {
+    let said = sources::Said {
+        tables: D::TABLES,
+        sources: D::SOURCES,
+        sourceless: D::SOURCELESS,
+        statements: D::ALL,
+    };
+    if let Err(why) = sources::are_said(&said) {
+        panic!("{why}");
+    }
     if let Err(why) = bench::compare(below, DomainSpec::of::<D>(), "") {
         panic!("{why}");
     }

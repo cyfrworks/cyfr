@@ -175,6 +175,8 @@ arca::domain! {
         aqua_outbox_cursors: Home,
     }
     blobs { aqua_messages.body_blob }           // columns that keep a blob alive
+    sources { aqua_notes (body) from source_scopes, /* … */ }     // words, and what they were written from
+    sourceless { aqua_threads: "A person names their threads.", /* … */ }
 }
 
 arca::statements! { AquaTables;
@@ -392,6 +394,8 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 - **Object storage.** Blobs are read from local disk alone. For a home that is kept in object storage as well, `stage` also stores the bytes there before it answers (§4.10).
 - **Scope vs. payer.** The scope governs who can read the bytes; the payer (`charged_to`) is the owning athanor for personal scopes, or the contributing member's athanor for shared threads. An offered file snapshot lives in the shared thread's scope and charges the sender; the accepted copy lives in the recipient's athanor and charges the recipient.
 - **Quota accounting.** The writer reads the payer's ceiling from Sanctum's quota policy in the transaction that charges the bytes. The displayed total and the quota each sum declared row bytes, live blob charges, and held stagings. An abandoned staging stops counting in both as soon as its last holder drops it. The writer also counts outstanding blob reservations when admitting growth. Callers that temporarily hold two copies reserve both upfront and receive a single `Charge` token so the second write can spend what it reserved. An absent ceiling means unlimited. A zero ceiling refuses new blob reservations and ordinary charged row writes.
+
+**What words were written from.** A turn or a run may write anything it had read, so what it writes is kept with that ([SECURITY.md](../SECURITY.md) §7). A domain therefore declares each of its tenants' tables in one of two places. `sources { table (words, …) from column }` names the columns that hold what somebody wrote or named, and the one that says from what. `sourceless { table: "why" }` says why a table has none: a person alone writes it, it holds numbers, or its words are another row's to answer for. `testkit::check` fails for a table that is in neither, and for a statement that writes some of those words without that column. It cannot tell a new column of words in a table that is declared already: whoever adds one names it there.
 
 **Bytes in rows.** A domain declares `row_bytes { table.stored_bytes }` for an athanor table. The column declares `INTEGER NOT NULL CHECK (stored_bytes >= 0)` and holds the number of bytes charged for that row. The statement that stores the data also supplies its byte count. The charge belongs to the row's athanor. Deletes, cascades, and purges release the charge in the transaction that removes the row.
 
