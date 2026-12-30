@@ -730,7 +730,7 @@ async fn a_build_the_home_had_no_time_for_is_gone_on_with_by_itself() {
         home.tasks.settle().await;
         assert!(home.heard().await.is_empty(), "{at}");
         let stood = stands(&home, "r:local.made").await.0.unwrap().0;
-        let open = [BuildState::Queued, BuildState::Running][at - 1].clone();
+        let open = [BuildState::Queued, BuildState::Running][at - 1];
         assert!(stood == open, "{at}");
 
         looked(&mut work).await;
@@ -749,8 +749,8 @@ async fn a_build_that_lapsed_ends_as_its_person_is_let_in_again() {
     let of = FakeBuilds::sources(&sources(MANIFEST));
     let made = FakeBuilds::default().builds(of, Ok(output("built")));
     let builds = Arc::new(Counts(Arc::new(made), AtomicUsize::new(0)));
-    let home = Home::live(builds.clone(), Home::parts());
-    testing::known(&home.sanctum, &[&person(me())]).await;
+    let home = Home::of(builds.clone(), Home::parts());
+    testing::resident(&home.sanctum, me()).await;
     let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
     home.write("r:local.made", 0, &files).await.unwrap();
     compile(&home, "r:local.made", &[]).await.unwrap();
