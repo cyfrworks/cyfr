@@ -3018,7 +3018,8 @@
         "refusals": {
           "least": {
             "refusals": {
-              "refusals": []
+              "refusals": [],
+              "revision": 1
             }
           },
           "most": {
@@ -3034,7 +3035,8 @@
                   ],
                   16
                 ]
-              }
+              },
+              "revision": 9007199254740991
             }
           }
         }
@@ -3133,6 +3135,7 @@
           },
           "most": {
             "opened": {
+              "revision": 9007199254740991,
               "session": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
             }
           }

@@ -547,7 +547,7 @@ fn shown(athanor: AthanorId, client: &Through) -> Vec<Also> {
         Also::says("exchange_url", "Its tokens come from", tokens),
         Also::says("set_by", "Who set those two addresses", by),
         Also::says("client_id", "This CYFR is known there as", id),
-        Also::says(BINDING, "Bound as", client.bound()),
+        Also::says(BINDING, "Fingerprint of that client", client.bound()),
     ]
 }
 

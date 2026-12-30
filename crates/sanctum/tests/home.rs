@@ -159,6 +159,7 @@ const fn declared(
         recorded: true,
         resource,
         labels: &[],
+        as_written: &[],
         summary: "",
         args_schema: None,
         title: "Act",
@@ -455,7 +456,8 @@ fn home_of_parts(
             .with::<standings::Administer>()
             .with::<grants_of::Connect>()
             .with::<grants_of::Add>()
-            .with::<grants_of::Issue>(),
+            .with::<grants_of::Issue>()
+            .with::<tally::Forget>(),
         handlers: by_name.clone(),
         directory: directory.clone(),
         // What the teller is asked of is what the home's own rows keep.
@@ -1382,6 +1384,50 @@ async fn a_refusal_told_again_is_told_from_what_it_was_at_first() {
     assert_eq!(asks(&home, &me, None).await, refused);
 }
 
+/// What a refusal was told from is kept with it. Where that does not read by the
+/// time it is asked again, nobody knows what was answered: it is not told as
+/// one that was from nothing. One from before that was kept is told as it was.
+#[tokio::test]
+async fn a_refusal_whose_sources_do_not_read_is_not_told_again() {
+    const SO: Refusal = Refusal::new(Class::Conflict, prima::Reason::new("it_is_so"), "It is so.");
+    let mut home = home_in_a_file();
+    let (mut me, token) = home.signs_in(&alice()).await.unwrap();
+    let lent = ScopeId::Shared(SharedThreadId::mint(1, [4; 10]));
+    let (whole, nothing) = (ScopeSet::from_iter([lent]), ScopeSet::new());
+    for (kept, reason, read) in [
+        (None, "it_is_so", &whole),
+        (Some("'[{'"), "answer_lost", &nothing),
+        (Some("NULL"), "it_is_so", &nothing),
+    ] {
+        if let Some(kept) = kept {
+            let Home { sanctum, file, .. } = home;
+            let (folder, lease) = file.unwrap();
+            drop(sanctum);
+            lease.release().await.unwrap();
+            let sql =
+                format!("UPDATE sanctum_decisions SET read_scopes = {kept} WHERE idem = 'k1'");
+            arca::testkit::by_hand(&folder.0, &sql);
+            home = home_of(Some(folder));
+            let people = home.sanctum.people();
+            let session = people.session(&token, ORIGIN, Ingress::Loopback).await;
+            me = Caller::from(session.unwrap());
+        }
+        let first = |call: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            assert_eq!(kept, None, "it is asked once");
+            call.drew_on(lent);
+            Box::pin(async { Err(SO) })
+        };
+        let repeat = |_: Repeat<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            unreachable!("it was not answered")
+        };
+        let gate = home.sanctum.gate();
+        let refused = gate.answer::<Probe>(&me, keyed("k1", json!({})), first, repeat);
+        let refused = refused.await.unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), reason, "{kept:?}");
+        assert_eq!(refused.read(), read, "{kept:?}");
+    }
+}
+
 #[tokio::test]
 async fn each_step_refuses_what_it_must_and_every_decision_of_somebody_is_written() {
     let home = &home();
@@ -1468,7 +1514,11 @@ async fn a_credential_is_stored_once_its_person_signed_for_it() {
     assert_eq!(facts[at("Name").unwrap()].1, "OpenAI");
     assert_eq!(facts[at("On").unwrap()].1, on);
     assert!(at("Name") < at("On"), "{facts:?}");
-    assert_eq!(at("Bound as"), Some(facts.len() - 1), "{facts:?}");
+    assert_eq!(
+        at("Fingerprint of the limits sealed with this secret"),
+        Some(facts.len() - 1),
+        "{facts:?}"
+    );
     let request = testing::request(raised.signing.as_deref().unwrap());
     assert_eq!(request.audience.as_str(), ORIGIN);
     assert_eq!(request.return_to.as_str(), "https://home.example/login");
@@ -3255,7 +3305,8 @@ async fn a_credentials_card_shows_what_its_secret_is_bound_to() {
     let me = home.alice().await;
     let bound = |card: &Card| {
         let facts = card.facts.iter();
-        let fact = facts.filter(|fact| fact.label == "Bound as");
+        let fact =
+            facts.filter(|fact| fact.label == "Fingerprint of the limits sealed with this secret");
         let said: Vec<_> = fact.map(|fact| fact.value.clone()).collect();
         assert_eq!(said.len(), 1, "{:?}", card.facts);
         said[0].clone()

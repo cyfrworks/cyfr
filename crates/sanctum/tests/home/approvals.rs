@@ -71,7 +71,7 @@ of_turns! {
 }
 
 /// Something done to `on`, of which `exactly` is the whole.
-fn about(on: &str, exactly: &str) -> About {
+pub(super) fn about(on: &str, exactly: &str) -> About {
     About {
         digest: Digest::of(exactly.as_bytes()),
         what: Doing::Operation {
@@ -148,7 +148,7 @@ impl Came {
 
 impl Home {
     /// Whoever acts for `person` in a step of theirs that is open.
-    fn step_of(&self, person: PersonId, nth: u8) -> Caller {
+    pub(super) fn step_of(&self, person: PersonId, nth: u8) -> Caller {
         let turn = TurnId::mint(1, [nth; 10]);
         self.open.turns.lock().unwrap().insert((turn, 1));
         Caller::Turn(TurnClaim::new(turn, Generation::FIRST, person, None))

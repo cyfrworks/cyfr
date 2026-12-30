@@ -81,11 +81,11 @@ export function reads(op: string, args: Json): Json | undefined {
     case "webhook.list":
       return { webhooks: { webhooks: [{ webhook: STANDING, title: "Pushes", path: "/hooks/abc", starts: { reagent: "r:local.http" }, state: "active" }] } };
     case "program.list":
-      return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, revision: 1, sessions: [], ended: [] }] } };
+      return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, hosts: ["github.com"], revision: 1, sessions: [], ended: [] }] } };
     case "program.inspect":
-      return { program: { program: args.program, revision: 1, way: "terminal", command: "bash", environment: [{ name: "LANG", is: { text: "C" } }], keys: [], folder: { scratch: {} } } };
+      return { program: { program: args.program, revision: 1, way: "terminal", command: "bash", environment: [{ name: "LANG", is: { text: "C" } }], keys: [], folder: { scratch: {} }, hosts: ["github.com"] } };
     case "program.refusals":
-      return { refusals: { refusals: [{ host: "raw.githubusercontent.com", reason: "not_named", at: AT }] } };
+      return { refusals: { revision: 1, refusals: [{ host: "raw.githubusercontent.com", reason: "not_named", at: AT }, { host: "ipv6.example", reason: "no_ipv4", at: AT }] } };
     case "share.list":
       return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8791", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8792", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
     case "channel.list":

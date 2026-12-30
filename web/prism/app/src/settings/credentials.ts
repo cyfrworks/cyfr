@@ -20,8 +20,9 @@ const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefi
 /** The kinds that go in requests, each in the one place it says. */
 const PLACED = ["api_key", "oauth", "registry", "chat"];
 
-/** Where a credential goes, in a few words, or nothing for one of a kind that is sent nowhere. One that has to say a place in a request and says none goes with none, until its person gives it again. */
-function goes({ kind, hosts, placement }: { kind: string; hosts: readonly string[]; placement?: string | undefined }): string | false {
+/** Where a credential goes, in a few words, or nothing for one that was ended or is of a kind that is sent nowhere. One that has to say a place in a request and says none goes with none, until its person gives it again. */
+function goes({ kind, hosts, placement, state }: { kind: string; hosts: readonly string[]; placement?: string | undefined; state: string }): string | false {
+  if (state === "revoked") return false;
   if (PLACED.includes(kind) && !placement) return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
   return (PLACED.includes(kind) || kind === "oauth_client") && `sent to ${hosts.join(", ")}`;
 }
@@ -203,7 +204,7 @@ export function credentials(ground: Ground, page: Page): void {
     ({ entry, kind, hosts, placement, state, default: first, disclosable, provider }, again, called) =>
       row(
         called,
-        [kind.replace("_", " "), provider, state !== "live" && state, goes({ kind, hosts, placement }), first && isPicked({ kind, provider }) && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
+        [kind.replace("_", " "), provider, state !== "live" && state, goes({ kind, hosts, placement, state }), first && isPicked({ kind, provider }) && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
         button("Change", () => change(entry, called, again)),
         state !== "revoked" && button(kind === "oauth" ? "Connect again" : "Replace", () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, again),

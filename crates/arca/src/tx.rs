@@ -503,16 +503,18 @@ impl<'x> WriteTx<'x> {
     /// commits: what that writes commits with the rest or not at all, and
     /// where it fails nothing does. It runs once under one `name`, however
     /// often it is asked for, and not for a transaction that comes to nothing
-    /// by its own word.
+    /// by its own word. True where it was not asked for before.
     pub fn before_commit(
         &self,
         name: &'static str,
         last: impl for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError> + 'static,
-    ) {
+    ) -> bool {
         let mut lasts = self.lasts.borrow_mut();
-        if lasts.iter().all(|(other, _)| *other != name) {
+        let is_first = lasts.iter().all(|(other, _)| *other != name);
+        if is_first {
             lasts.push((name, Box::new(last)));
         }
+        is_first
     }
 
     /// Does what is to be done last of all.

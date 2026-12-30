@@ -448,6 +448,27 @@ func TestAStdinTimeoutKeepsAnIndependentCrashReportedAfterTheFault(t *testing.T)
 	}
 }
 
+// An end that the keeper made is no crash of the program, though the service had no cause
+// to end it, and the same end by anyone else is one.
+func TestAnEndTheKeeperMadeIsNoCrash(t *testing.T) {
+	for _, retired := range []bool{true, false} {
+		r := newOwnerRig(t, given{})
+		owner := r.theOwner()
+		r.sync(t, owner, 600_000, program("scratch", nil))
+		sp := r.spawnOf(t, r.open(t, owner, 1, nil))
+		sp.push(t, keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Signal: ptr("SIGKILL"), Retired: retired}},
+			keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID})
+		want := `"restarts":1`
+		if retired {
+			want = `"restarts":0`
+		}
+		got := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
+		if got.Status != 200 || !strings.Contains(got.Raw, want) {
+			t.Fatalf("made by the keeper %t, the end counted %s, want %s", retired, got.Raw, want)
+		}
+	}
+}
+
 func TestAStdinTimeoutAfterTheFirstFrameLeavesTheSendUncertain(t *testing.T) {
 	r := newOwnerRig(t, given{})
 	owner := r.theOwner()

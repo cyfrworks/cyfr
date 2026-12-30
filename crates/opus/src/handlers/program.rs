@@ -17,8 +17,9 @@ use crate::{Acted, Opus, Programs};
 impl From<Acted> for ProgramSessionAnswer {
     fn from(acted: Acted) -> Self {
         match acted {
-            Acted::Opened(session) => Self::Opened {
+            Acted::Opened(session, revision) => Self::Opened {
                 session: session.to_string(),
+                revision,
             },
             Acted::Done(session) => Self::Done {
                 session: session.to_string(),
@@ -125,8 +126,8 @@ impl ProgramHandlers for Opus {
         let opus = self.clone();
         Box::pin(self.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
-            let refusals = opus.programs().refusals(&rows, &call.args().program)?;
-            Ok(ProgramRefusalsAnswer::Refusals { refusals })
+            let (revision, refusals) = opus.programs().refusals(&rows, &call.args().program)?;
+            Ok(ProgramRefusalsAnswer::Refusals { refusals, revision })
         }))
     }
 
@@ -141,10 +142,11 @@ impl ProgramHandlers for Opus {
         &self,
         call: Repeat<ProgramSession>,
     ) -> BoxFuture<'_, Result<ProgramSessionAnswer, Refusal>> {
-        Box::pin(self.sanctum.store().read(move |tx| {
-            let opened = Programs::opened(&call.read(tx)?, &call)?;
-            Ok(Acted::Opened(opened).into())
-        }))
+        Box::pin(
+            self.sanctum
+                .store()
+                .read(move |tx| Ok(Programs::opened(&call.read(tx)?, &call)?.into())),
+        )
     }
 
     fn update(

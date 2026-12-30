@@ -120,6 +120,7 @@ pub mod program {
                 ("program", "Called"),
                 ("way", "Used as"),
             ],
+            as_written: &[],
             summary: "Add a program that runs for you, apart from this CYFR.",
             args_schema: None,
             title: "Add this program",
@@ -190,6 +191,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("program", "Program")],
+            as_written: &[],
             summary: "Remove a program, with the folder it kept.",
             args_schema: None,
             title: "Remove this program",
@@ -261,6 +263,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("program", "Program")],
+            as_written: &[],
             summary: "Empty the folder a program of yours keeps.",
             args_schema: None,
             title: "Empty its folder",
@@ -336,6 +339,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("program", "Program")],
+            as_written: &[],
             summary: "What a server of tools of yours wrote of its errors as it last ended by itself.",
             args_schema: None,
             title: "What it wrote of its errors",
@@ -409,6 +413,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("program", "Program")],
+            as_written: &[],
             summary: "How full the folder is that a program of yours keeps.",
             args_schema: None,
             title: "Its folder",
@@ -486,6 +491,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("program", "Program")],
+            as_written: &[],
             summary: "What a program of yours runs, what it is given and where it may reach.",
             args_schema: None,
             title: "How this program is set up",
@@ -617,6 +623,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("program", "Program")],
+            as_written: &[],
             summary: "Install a program your Aqua thinks with, or bring it up to date.",
             args_schema: None,
             title: "Install or update this program",
@@ -683,6 +690,7 @@ pub mod program {
             recorded: false,
             resource: None,
             labels: &[],
+            as_written: &[],
             summary: "Your programs, and the sessions they have open.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{},\"required\":[],\"type\":\"object\"}",
@@ -719,7 +727,7 @@ pub mod program {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub enum ProgramRefusalsAnswer {
         #[serde(rename = "refusals")]
-        Refusals { refusals: Vec<Refusal> },
+        Refusals { refusals: Vec<Refusal>, revision: u64 },
     }
     ::prima::object_only!(ProgramRefusalsAnswer);
     impl ::std::fmt::Debug for ProgramRefusalsAnswer {
@@ -748,6 +756,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("program", "Program")],
+            as_written: &[],
             summary: "The hosts a program of yours asked for by name and did not reach.",
             args_schema: None,
             title: "What this program was refused",
@@ -786,7 +795,15 @@ pub mod program {
         #[serde(rename = "done")]
         Done { session: String },
         #[serde(rename = "opened")]
-        Opened { session: String },
+        Opened {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            revision: Option<u64>,
+            session: String,
+        },
     }
     ::prima::object_only!(ProgramSessionAnswer);
     impl ::std::fmt::Debug for ProgramSessionAnswer {
@@ -815,6 +832,7 @@ pub mod program {
                 kind: "program",
             }),
             labels: &[("act", "Do"), ("program", "Program")],
+            as_written: &[],
             summary: "Open a program's terminal, type there, or end a session of the program.",
             args_schema: None,
             title: "Program",
@@ -952,6 +970,7 @@ pub mod program {
                 ("keys", "Provider keys"),
                 ("program", "Called"),
             ],
+            as_written: &[],
             summary: "Change what a program of yours runs and what it is given.",
             args_schema: None,
             title: "Change this program",

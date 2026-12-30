@@ -21,7 +21,8 @@ use prima::teller::{CredentialKind, SessionOwner};
 use prima::words::is_unseen;
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, OpDecl,
-    OpName, Operation, PersonId, Reason, Refusal, Revision, SessionId, ShareId, Stage, StandingId,
+    OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, SessionId, ShareId, Stage,
+    StandingId,
 };
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -41,6 +42,7 @@ use crate::flow;
 use crate::gate::{Admission, Basis, Execution, Found, Met, Named};
 use crate::grants;
 use crate::handlers::BINDING;
+use crate::instead;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, SystemSettleArgs, Verdict};
 use crate::people::{Belief, RETURN_PATH};
@@ -582,8 +584,11 @@ fn is_as_shown(rows: &Rows<'_, '_>, row: &CardRow) -> Result<bool, Refusal> {
 }
 
 /// Ends the time in which what was allowed on `row` may be used, however the
-/// clock is set from here on.
+/// clock is set from here on. One that was ended so stays as it is.
 pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
+    if row.deadline == Some(0) {
+        return Ok(());
+    }
     row.deadline = Some(0);
     keep(rows, row)
 }
@@ -592,8 +597,7 @@ pub(crate) fn lapse(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 /// and that nobody made yet. A card they allowed for good says so by the
 /// answer it left, which is not ended by this.
 pub(crate) fn lapse_all(rows: &RowsMut<'_, '_>, athanor: AthanorId) -> Kept<()> {
-    let given = rows.cards_allowed(athanor)?.into_iter();
-    for mut row in given.filter(|row| row.deadline != Some(0)) {
+    for mut row in rows.cards_allowed(athanor)? {
         lapse(rows, &mut row)?;
     }
     Ok(())
@@ -677,6 +681,17 @@ pub(crate) fn current(rows: &RowsMut<'_, '_>, mut row: CardRow, now: u64) -> Kep
         close(rows, &mut row)?;
     }
     Ok(row)
+}
+
+/// Ends the waiting of `row` at `now`, since what it asks about is not to be
+/// had by it any more: it is withdrawn, or has expired already.
+fn withdrawn(rows: &RowsMut<'_, '_>, row: CardRow, now: u64) -> Kept<()> {
+    let mut row = current(rows, row, now)?;
+    if waits(&row) {
+        row.state = CardState::Withdrawn;
+        close(rows, &mut row)?;
+    }
+    Ok(())
 }
 
 fn request_of(row: &CardRow) -> Result<Request, Refusal> {
@@ -1128,8 +1143,54 @@ fn is_signed(row: &CardRow, now: u64) -> bool {
 
 /// Step 8. The card its person signed for this very call lets it on, for as
 /// long as that is for what its card said. Any other call is answered with the
-/// card that waits for it, raised here when none does.
+/// card that waits for it, raised here when none does. Nobody signs for what is
+/// refused by now: a card that waits for that very call ends with it.
 pub(crate) fn fresh(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    change: &Change,
+    asked: Arguments<'_>,
+) -> Result<(), GateRejection> {
+    let confirmed = is_confirmed(core, tx, change, asked);
+    if confirmed.as_ref().is_err_and(is_refused) {
+        let (rows, now) = (core.rows_mut(tx), tx.now().0);
+        let read = |why| GateRejection::from(Refusal::from(why).at(Stage::Fresh));
+        let athanor = change.basis.found.athanor;
+        let call = (&change.decl.name, change.digest);
+        for row in rows.cards_waiting(athanor).map_err(read)? {
+            if is_of_call(&row, athanor, call) {
+                withdrawn(&rows, row, now).map_err(read)?;
+            }
+        }
+    }
+    confirmed
+}
+
+/// Whether `why` says that a change cannot be made as things stand. Trouble of
+/// the home's own says nothing of it, and one that waits for its person is not
+/// refused.
+fn is_refused(why: &GateRejection) -> bool {
+    match why.class() {
+        Class::InvalidArgument
+        | Class::NotFound
+        | Class::Conflict
+        | Class::Stale
+        | Class::Forbidden
+        | Class::SetupRequired => true,
+        Class::ConfirmationRequired
+        | Class::Unauthenticated
+        | Class::RateLimited
+        | Class::NotOwner
+        | Class::Unavailable
+        | Class::Corrupt
+        | Class::Timeout
+        | Class::Cancelled
+        | Class::Uncertain
+        | Class::Internal => false,
+    }
+}
+
+fn is_confirmed(
     core: &Core,
     tx: &WriteTx<'_>,
     change: &Change,
@@ -1176,17 +1237,11 @@ pub(crate) fn fresh(
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
-        let mut row = current(&rows, row, now).map_err(read)?;
-        if waits(&row) {
-            if row.stood == stood {
-                return Err(GateRejection::confirm(row.id));
-            }
-            row.state = CardState::Withdrawn;
-            close(&rows, &mut row).map_err(read)?;
+        if row.stood == stood && !late(&row, now) {
+            return Err(GateRejection::confirm(row.id));
         }
         // What it would have its person sign for is not so any more.
-        row.state = CardState::Withdrawn;
-        close(&rows, &mut row).map_err(read)?;
+        withdrawn(&rows, row, now).map_err(read)?;
     }
     // A change is signed at the address its caller reached the home at: a
     // session's, or the one a device connected to.
@@ -1209,27 +1264,39 @@ pub(crate) fn fresh(
     let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
     called.extend(lent);
-    let asked = Content {
-        args: asked,
-        called: &called,
-        first: defining.said,
-        also,
-    };
-    let preview =
-        preview(home.clone(), athanor.name, decl, asked).map_err(|why| unshowable(&why))?;
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + SIGN_MS;
-    let signing = Signing {
-        card,
-        home,
-        athanor: found.athanor,
-        person: found.person,
-        decl,
-        digest: change.digest,
-        preview,
-        challenge: change.drawn.challenge,
-        expires_at: deadline,
+    let kept = |also: Vec<Also>| {
+        let asked = Content {
+            args: asked,
+            called: &called,
+            first: defining.said.clone(),
+            also,
+        };
+        let preview = preview(home.clone(), athanor.name.clone(), decl, asked);
+        Signing {
+            card,
+            home: home.clone(),
+            athanor: found.athanor,
+            person: found.person,
+            decl,
+            digest: change.digest,
+            preview: preview.map_err(|why| unshowable(&why))?,
+            challenge: change.drawn.challenge,
+            expires_at: deadline,
+        }
+        .kept()
     };
+    let shown = kept(also.clone()).map_err(|why| {
+        // Its person can do something about what has the credential, where a
+        // card could show all the rest.
+        let of_them = also.iter().any(instead::is_of_holders);
+        also.retain(|it| !instead::is_of_holders(it));
+        match of_them && kept(also).is_ok() {
+            true => instead::TOO_MANY.at(Stage::Fresh),
+            false => why,
+        }
+    });
     let mut row = CardRow {
         id: card,
         athanor: found.athanor,
@@ -1241,7 +1308,7 @@ pub(crate) fn fresh(
         line: None,
         entry: None,
         stood,
-        shown: signing.kept()?,
+        shown: shown?,
         thread: None,
         audience_rev: None,
         revision: 0,
@@ -1365,15 +1432,16 @@ pub(crate) fn lost(
 }
 
 /// Ends every confirmation of the thing `name` that `defined` is, which is
-/// removed: one that waits is withdrawn, and one that was signed and is not
-/// used yet lets nothing on.
+/// removed in `tx`: one that waits is withdrawn, and one that was signed and is
+/// not used yet lets nothing on.
 pub(crate) fn undefines(
     core: &Core,
-    rows: &RowsMut<'_, '_>,
+    tx: &WriteTx<'_>,
     athanor: AthanorId,
     defined: Defined<'_>,
     name: &str,
 ) -> Result<(), Refusal> {
+    let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let defines = |row: &CardRow| -> Result<bool, Refusal> {
         let Some(decl) = (row.kind == CardKind::Fresh)
             .then(|| OpName::parse(&row.asker))
@@ -1387,15 +1455,14 @@ pub(crate) fn undefines(
                 == Some(defined.family());
         Ok(of_its && signing(row)?.1.preview.resource.as_deref() == Some(name))
     };
-    for mut row in rows.cards_waiting(athanor)? {
+    for row in rows.cards_waiting(athanor)? {
         if defines(&row)? {
-            row.state = CardState::Withdrawn;
-            close(rows, &mut row)?;
+            withdrawn(&rows, row, now)?;
         }
     }
     for mut row in rows.cards_allowed(athanor)? {
         if defines(&row)? {
-            lapse(rows, &mut row)?;
+            lapse(&rows, &mut row)?;
         }
     }
     Ok(())
@@ -2828,10 +2895,20 @@ pub(crate) fn only_takes_away(
     }
 }
 
+/// The attempt of a run that asked `row`, if one did.
+fn attempt_of(row: &CardRow) -> Option<Execution> {
+    let (run, attempt) = row.asker.strip_prefix(RUN)?.rsplit_once(':')?;
+    Some(Execution::Run {
+        run: RunId::parse(run).ok()?,
+        attempt: Generation::new(attempt.parse().ok()?)?,
+    })
+}
+
 /// Settles a card with a verdict its surface may give. The first answer
 /// wins, and a later one is told what that was. A card that has waited past
-/// its time expires here, in a write that is kept though the answer is
-/// refused. A signature was verified by whoever calls this with `Sign`. An
+/// its time expires here, and one whose run is at work no more is withdrawn,
+/// though nobody has come to that yet: in a write that is kept though the
+/// answer is refused. A signature was verified by whoever calls this with `Sign`. An
 /// answer that has no decision of its own settles nothing, and is told that
 /// there is no room for one.
 pub(crate) fn settle(
@@ -2844,7 +2921,15 @@ pub(crate) fn settle(
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     let own = |row: &CardRow| row.athanor == found.athanor;
     if let Some(row) = rows.card(settlement.card)?.filter(own) {
-        current(&rows, row, now)?;
+        let row = current(&rows, row, now)?;
+        // One that was left for its person outlives whoever asked.
+        let asked_by = attempt_of(&row).filter(|_| row.state == CardState::Open);
+        if let Some(attempt) = asked_by {
+            let own = core.enter(tx, &admission.basis)?;
+            if !core.fences.holds(&tx.read_athanor(&own), attempt)? {
+                withdrawn(&rows, row, now)?;
+            }
+        }
     }
     let mut row = match waiting(core, &rows, found, settlement, now) {
         Ok(row) => row,
@@ -3113,15 +3198,20 @@ fn goes_in(entry: &EntryRow, placement: &Placement) -> bool {
 }
 
 /// The same, or why it is not given to what reads it in `placement`. Where it
-/// goes is as it was sealed: its person has to replace it. Nothing is said
-/// of the credential itself, since code may be what is told.
+/// goes is as it was sealed: its person has to replace it, or to connect the
+/// account again. Nothing more is said of the credential itself, since code may
+/// be what is told.
 fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
     if goes_in(entry, placement) {
         return Ok(());
     }
+    let mends = match entry.kind {
+        CredentialKind::Oauth => "Connect it again",
+        _ => "Replace it",
+    };
     let message = format!(
         "This needs a credential that is sent as {placement}, and the one it has is not. \
-         Replace it under Credentials in Settings, sent so."
+         {mends} under Credentials in Settings, sent so."
     );
     Err(Refusal {
         message: message.into(),

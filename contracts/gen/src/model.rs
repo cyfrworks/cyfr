@@ -289,6 +289,42 @@ impl Family {
     }
 
     /// `kind`, or the type it names.
+    /// The path of whatever a person is shown as JSON writes it, of a call of
+    /// `op`: a document or a text that may be empty, which is an argument that
+    /// has a label, or what one holds.
+    pub fn as_written(&self, op: &Operation) -> Vec<String> {
+        let mut found = Vec::new();
+        let labelled = op.args.fields.iter();
+        for field in labelled.filter(|field| op.words.labels.contains_key(&field.name)) {
+            self.finds_as_written(&field.name, &field.kind, &mut found);
+        }
+        found
+    }
+
+    /// Those within a list are a part of its item, which is shown as it is
+    /// written.
+    fn finds_as_written(&self, path: &str, kind: &Type, found: &mut Vec<String>) {
+        match self.resolved(kind) {
+            Type::Document { .. } | Type::Text { min: 0, .. } => found.push(path.to_owned()),
+            Type::Object(object) => {
+                for field in &object.fields {
+                    self.finds_as_written(&format!("{path}.{}", field.name), &field.kind, found);
+                }
+            }
+            Type::OneOf(cases) => {
+                for (name, kind) in cases {
+                    self.finds_as_written(&format!("{path}.{name}"), kind, found);
+                }
+            }
+            Type::Ref(_)
+            | Type::Text { .. }
+            | Type::Enum(_)
+            | Type::Integer { .. }
+            | Type::Boolean
+            | Type::List { .. } => {}
+        }
+    }
+
     pub fn resolved<'a>(&'a self, kind: &'a Type) -> &'a Type {
         match kind {
             Type::Ref(name) => self.resolved(self.def(name)),

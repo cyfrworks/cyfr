@@ -102,7 +102,7 @@ function partOf({ name, label, like, options, long, pick, of }: Column, row: () 
 export const has = (choices: Choices, chosen: string) => choices.now.some(([of]) => of === chosen);
 
 /** Rows of `columns`, as many as a person adds, which begin as they are in `is`. One that was left empty is none. */
-export function rows(columns: Column[], is: Row[], { adds = "Add another", wrong, none }: Says = {}): Control & { add(): void; follows(): void; readonly size: number } {
+export function rows(columns: Column[], is: Row[], { adds = "Add another", wrong, none }: Says = {}): Control & { add(written?: Row): void; follows(): void; readonly size: number } {
   const held = new Map<() => Row, () => void>();
   const list = el("div", { class: "filled-rows" });
   const more = button(adds, () => add().focus());
@@ -166,7 +166,7 @@ export function rows(columns: Column[], is: Row[], { adds = "Add another", wrong
     element: el("div", { class: "filled" }, list, why, more),
     read: () => [...held.keys()].map((reads) => reads()).filter((row) => Object.keys(row).length > 0),
     clear,
-    add: () => void add(),
+    add: (written) => void add(written),
     /** What the page knows of what fits is another by now. */
     follows,
     get size() {
@@ -186,8 +186,8 @@ export interface NamedWords {
   like: string;
 }
 
-/** The field `name`, filled in as it `is`: every one is a choice of its own, and never what an empty field says. Nothing is chosen for something new. */
-export const named = (name: string, label: string, { all, only, one, like }: NamedWords, is?: Named): Field => ({
+/** The field `name`, filled in as it `is`: every one is a choice of its own, and never what an empty field says. Nothing is chosen for something new. `made` is given what names one more, unless it is named already. */
+export const named = (name: string, label: string, { all, only, one, like }: NamedWords, is?: Named, made: (names: (one: string) => void) => void = () => {}): Field => ({
   name,
   label,
   make() {
@@ -203,6 +203,11 @@ export const named = (name: string, label: string, { all, only, one, like }: Nam
       shows();
     };
     begins();
+    made((name) => {
+      which.value = "only";
+      if (!(names.read() as Row[]).some((row) => row.name === name)) names.add({ name });
+      shows();
+    });
     return {
       element: el("div", {}, which, names.element),
       read() {
