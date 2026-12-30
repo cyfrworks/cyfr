@@ -6,9 +6,11 @@
 // programs they added.
 
 import { type View, button, el } from "./dom.ts";
-import { type Ground, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
+import { Choices, type Field, type Ground, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { runs } from "./runs.ts";
+import { credentialChoices } from "./settings/credentials.ts";
+import { ownChoices } from "./threads.ts";
 
 const json = { kind: "json", value: "{}" } as const;
 /** A cron line says a clock's time, and this is how far this screen's clock is from UTC. */
@@ -28,12 +30,16 @@ export function automation(ground: Ground): View {
   const ran = runs(ground, page);
 
   const starts = (of: { reagent: string } | { thread: string }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
+  const threads = new Choices("You have no thread of your own but the days'. Begin one first.");
+  const secrets = new Choices("You stored no signing secret. Add one under Settings, Credentials.");
+  void threads.offer(ownChoices(ground));
+  void secrets.offer(credentialChoices(ground, "signing"));
   /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in a thread. */
-  const starting = [
+  const starting: Field[] = [
     { name: "entry", label: "Reagent", optional: true, like: "r:local.http" },
     { name: "function", label: "Function", optional: true, like: "api#fetch" },
     { name: "input", label: "With", optional: true, ...json },
-    { name: "thread", label: "Or a note in this thread of yours", optional: true, like: "thr_…" },
+    { name: "thread", label: "Or a note in this thread of yours", optional: true, kind: "pick", choices: threads },
     { name: "note", label: "Which says", optional: true },
   ];
   const started = ({ entry, function: called = "", input = {}, thread = "", note = "" }: Record<string, any>) => (entry ? { reagent: { entry, function: called, input } } : { thread: { thread, note } });
@@ -112,7 +118,7 @@ export function automation(ground: Ground): View {
   );
   const webhook = page.form(
     "webhook.create",
-    [{ name: "title" }, { name: "signed_with", like: "ent_…" }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...starting],
+    [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...starting],
     ({ title, signed_with, header, prefix, delivery, ...rest }) => ({ title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) }),
     () => webhooks.again(),
     "New webhook",

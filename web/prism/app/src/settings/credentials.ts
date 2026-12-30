@@ -6,7 +6,21 @@
 // only what it is called and where it may go.
 
 import { button, el } from "../dom.ts";
-import { type Ground, type Page, asks, part, row, several } from "../parts.ts";
+import type { EntryKind } from "../gen/vault.ts";
+import { type Choice, type Ground, type Page, asks, part, row, several } from "../parts.ts";
+
+/** The credentials of `kind` to choose among, by what they are called: those that are used. */
+export async function credentialChoices({ kernel }: Ground, kind: EntryKind): Promise<Choice[]> {
+  const found: Choice[] = [];
+  for (let after: string | undefined, more = true; more; more = after !== undefined) {
+    const answer = await kernel.call("vault.list", after ? { after } : {});
+    if (!("entries" in answer)) break;
+    const { entries, more: isMore } = answer.entries;
+    found.push(...entries.filter((one) => one.kind === kind && one.state === "live").map(({ entry, name }): Choice => [entry, name]));
+    after = isMore ? entries.at(-1)?.entry : undefined;
+  }
+  return found;
+}
 
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;
