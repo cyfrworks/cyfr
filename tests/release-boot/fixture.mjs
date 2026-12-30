@@ -204,7 +204,7 @@ const commands = {
     const destination = { hosts: ["fixture.test"], scheme: "https", port: 443, methods: ["GET", "POST"], paths: [] };
     const kind = field === "value" ? "api_key" : "bundle";
     const fields = kind === "bundle" ? { [field]: value } : { value };
-    const { entry } = await cell.session(token).stores({ name, kind, fields, destination, disclosable: true });
+    const { entry } = await cell.session(token).stores({ name, kind, fields, ...(kind === "bundle" ? {} : { destination }), disclosable: true });
     return { id: entry, name };
   },
   async key(cell, token, name) {

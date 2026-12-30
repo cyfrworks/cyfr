@@ -39,8 +39,8 @@ env:
 jobs:
   classify:
     name: The lane
-    # On arm64, as every job here that no processor matters to: a machine of
-    # that kind is mostly free at once, and one of the others is waited for.
+    # On arm64, as every job here that no processor matters to: fewer jobs wait
+    # for a machine of that kind.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     outputs:
@@ -67,11 +67,7 @@ jobs:
 
       - &rust
         name: Set up the Rust release rust-toolchain.toml names
-        run: &rust-release |
-          set -euo pipefail
-          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
-          rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
+        uses: ./.github/actions/rust
 
       # The two programs as main built them from these sources, for this
       # processor. They are built from nothing where it has none, in less time
@@ -191,25 +187,15 @@ jobs:
 
       - name: Set up the Rust release rust-toolchain.toml names
         if: needs.classify.outputs.packages != ''
-        run: *rust-release
+        uses: ./.github/actions/rust
 
-      # What the workspace depends on, as main built it of this lockfile with
-      # this release of Rust, or else of another: a change of either builds again
-      # what it changes alone. main takes no other's, since what it leaves would
-      # then hold both.
+      # main takes no other's, since it leaves what it builds.
       - name: Set out Cargo's cache
         id: cache
         if: needs.classify.outputs.packages != ''
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: ./.github/actions/cargo-cache
         with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: v3-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
-          restore-keys: |
-            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock')) || '' }}
-            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-', runner.os) || '' }}
+          exact: ${{ github.ref == 'refs/heads/main' }}
 
       # main's run builds every crate but the runner, which its suite builds by
       # itself (scripts/runner.sh), and so the cache it leaves is of all they
