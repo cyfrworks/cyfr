@@ -335,19 +335,9 @@ impl Record for UncertainPost {
 
 /// The attempt of `run` that is open, or that ended of late, whoever's the
 /// run is.
-pub(crate) fn live(home: &impl HomeRows, run: RunId) -> Result<Option<Live>, StoreError> {
+pub(crate) fn live(home: &impl HomeLooks, run: RunId) -> Result<Option<Live>, StoreError> {
     let run = run.to_string();
-    home.one(LIVE, [("run_id", Value::Text(&run))])
-}
-
-/// Whom `run` answers to, for one whose attempt is open or ended of late.
-pub(crate) fn whose(
-    home: &HomeRead<'_, '_, OpusTables>,
-    run: RunId,
-) -> Result<Option<PersonId>, StoreError> {
-    let run = run.to_string();
-    let live: Option<Live> = home.one(LIVE, [("run_id", Value::Text(&run))])?;
-    Ok(live.map(|live| live.person))
+    home.look(LIVE, [("run_id", Value::Text(&run))])
 }
 
 /// The attempt is given out, to be stopped at `deadline`.
