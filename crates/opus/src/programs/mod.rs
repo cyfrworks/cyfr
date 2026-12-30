@@ -7,9 +7,9 @@
 //! of the home's Locus (`definitions`). A session of one is one process of
 //! it, written down before it is asked for, held by one at a time, and ended
 //! in one place (`sessions`). It is used at its terminal (`terminal`), as a
-//! server of tools (`server`), as what a person's Aqua thinks with (`brain`)
-//! or as the browser it uses (`browser`). What it asks a provider with a key
-//! goes from here, and the program never has the key (`keys`).
+//! server of tools (`server`) or as what a person's Aqua thinks with
+//! (`brain`). What it asks a provider with a key goes from here, and the
+//! program never has the key (`keys`).
 //!
 //! One opening of the home speaks for its programs to the service
 //! (`controller`), which believes nobody else. A program that waits may sleep
@@ -19,7 +19,6 @@
 //! row, and a folder that is to go is one the service has and no row keeps.
 
 mod brain;
-mod browser;
 mod controller;
 mod definitions;
 mod environment;
@@ -27,6 +26,7 @@ mod held;
 mod keys;
 mod output;
 mod packs;
+mod queue;
 mod resume;
 pub(crate) mod rows;
 mod server;
@@ -44,12 +44,9 @@ pub use brain::{
     Brain, BrainAccount, BrainAnswer, BrainAsks, BrainBegan, BrainBlock, BrainCall, BrainChoice,
     BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel, BrainModels,
     BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram, BrainQuestion,
-    BrainRefused, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart, BrainStatus,
-    BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse, BrainWoke,
-};
-pub use browser::{
-    Browser, BrowserAct, BrowserAsk, BrowserFailed, BrowserFile, BrowserHears, BrowserLeft,
-    BrowserOver, BrowserPage, BrowserPerson, BrowserSaid, BrowserTabBy, BrowserTabs,
+    BrainRefused, BrainReplied, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart,
+    BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse,
+    PROGRAM_PERMISSION_DENIED,
 };
 pub(crate) use held::Held;
 pub use sessions::{PROGRAMS_CHANGED, SESSION_ENDED, SESSION_ENDS};

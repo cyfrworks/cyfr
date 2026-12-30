@@ -219,7 +219,7 @@ await proof(async (keep) => {
   await press("Open", ".row button");
   await page.waitFor(APP, "the long file", () => document.querySelector(".row strong")?.textContent === "long.txt");
   await press("Download", ".row button");
-  await barred("Save long.txt, 50 kB?");
+  await barred("Save long.txt, 50.0 kB?");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "header aside button", "Save");
   await until("the file saved", async () => (await readdir(saved)).includes("long.txt"));
@@ -483,7 +483,8 @@ await proof(async (keep) => {
     });
   };
   // From one to the next and back before any is loaded: nothing is made for what nobody waits for. Studio's own context goes with it, and comes back with its scenes.
-  await page.waitFor(APP, "Studio's 3D", () => document.querySelector("canvas.cv-gl") !== null);
+  // Its surface is there before anything draws on it, and has the board's size only once something does.
+  await page.waitFor(APP, "Studio's 3D", () => document.querySelector("canvas.cv-gl")?.width > 300);
   await page.call(APP, () => {
     globalThis.contexts = [];
     globalThis.studio = document.querySelector("canvas.cv-gl");
@@ -497,9 +498,9 @@ await proof(async (keep) => {
     const press = (name) => [...document.querySelectorAll(".cv-lens button")].find((made) => made.textContent === name).click();
     for (const name of ["Voxel", "Citadel", "Studio"]) press(name);
   });
-  await page.waitFor(APP, "Studio's 3D again", () => contexts.some(({ className }) => className === "cv-gl"));
-  await sleep(300);
-  assert.deepEqual(await page.call(APP, () => [contexts.map(({ className }) => className), studio.getContext("webgl2").isContextLost()]), [["cv-gl"], true], "no context for a world nobody waited for");
+  await page.waitFor(APP, "Studio's new 3D context and the loss of its old one", () =>
+    contexts.some(({ className }) => className === "cv-gl") && studio.getContext("webgl2").isContextLost());
+  assert.deepEqual(await page.call(APP, () => contexts.map(({ className }) => className)), ["cv-gl"], "no context for a world nobody waited for");
   // Where there is no WebGL, a press of the pointer on a view leads on to the way back from it.
   await page.call(APP, () => {
     const { getContext } = HTMLCanvasElement.prototype;

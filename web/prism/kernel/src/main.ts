@@ -25,6 +25,11 @@ const directory = document.documentElement.getAttribute("data-account-directory"
 const guard = new Guard(() => performance.now());
 guard.watch(window, () => !document.hasFocus());
 
+// A page the browser kept in its memory shows what was so when it was left: whom it signed in, and which link was not used yet.
+addEventListener("pageshow", ({ persisted }) => {
+  if (persisted) location.reload();
+});
+
 void boot({
   dial(heard) {
     const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/sync`);

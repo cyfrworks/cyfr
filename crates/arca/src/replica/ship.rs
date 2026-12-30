@@ -15,12 +15,13 @@ use prima::Generation;
 use crate::db::failed;
 use crate::engine::Engine;
 use crate::error::StoreError;
+use crate::queue::Slot;
 use crate::replica::bucket::{Got, If, Put, segment_key};
 use crate::replica::claim::{Held, Place, Unwritten};
 use crate::replica::journal::Changes;
 use crate::replica::segment::{PAGES_BYTES, Segment, chained, no_chain};
 use crate::replica::{Home, SETTLES_WITHIN, Shared, Signals};
-use crate::store::{Lane, LeaseLost};
+use crate::store::LeaseLost;
 
 /// How long the journal grows before the writer waits for a moment at which
 /// all of it is acknowledged, where none came by itself.
@@ -109,10 +110,12 @@ impl Shipper {
                 // written, and has no more time by that.
                 came = self.beats().and(came);
             }
-            if came == Err(Unwritten::Lost) {
-                shared.standing.loses(LeaseLost::Claimed);
-                return;
+            match came {
+                Err(Unwritten::Lost) => shared.standing.loses(LeaseLost::Claimed),
+                Err(Unwritten::TooLarge) => shared.standing.loses(LeaseLost::Unshipped),
+                Ok(()) | Err(Unwritten::Unsettled) => continue,
             }
+            return;
         }
     }
 
@@ -135,7 +138,7 @@ impl Shipper {
             && self.pending.is_none()
             && (sends || shared.standing.owes())
         {
-            let read = || home.workers.ask_now(Lane::Control, false, Engine::changes);
+            let read = || home.workers.ask_now(Slot::Ships, false, Engine::changes);
             self.reads(last, read)?;
         }
         if let Some(home) = &home {
@@ -241,9 +244,13 @@ impl Shipper {
     fn acknowledges(&mut self, lets_go: bool) -> Result<(), Unwritten> {
         let shared = &self.shared;
         let base = shared.signals(|signals| signals.base);
-        let at = self.pending.as_ref().map(|pending| pending.at);
+        let at = self
+            .pending
+            .as_ref()
+            .map(|pending| pending.at)
+            .or(base.and_then(|made| made.at));
         let asked = shared.machine.boot_ms();
-        let next = self.held.record.shipped(at, base);
+        let next = self.held.record.shipped(at, base.map(|made| made.base));
         let next = if lets_go { next.closed() } else { next };
         let began = self.held.write(next, asked)?;
         self.beaten = Instant::now();
@@ -271,7 +278,7 @@ impl Shipper {
             engine.fold();
             Ok(())
         };
-        let _ = home.workers.ask_now(Lane::Control, false, folds);
+        let _ = home.workers.ask_now(Slot::Ships, false, folds);
         Ok(())
     }
 
@@ -286,7 +293,7 @@ impl Shipper {
             let _ = is_done.recv_timeout(PRESSED);
             engine.fold();
         };
-        let asked = home.workers.ask(Lane::Control, false, Box::new(job));
+        let asked = home.workers.ask(Slot::Ships, false, Box::new(job));
         asked.map_err(|_| Unwritten::Unsettled)?;
         self.reads(false, || read.recv().unwrap_or(Err(StoreError::NotOwner)))?;
         self.sends(home)?;
@@ -306,6 +313,7 @@ impl Shipper {
                 // That was what was on its way before. The rest is next.
                 Ok(()) => {}
                 Err(Unwritten::Lost) => return Err(LeaseLost::Claimed),
+                Err(Unwritten::TooLarge) => return Err(LeaseLost::Unshipped),
                 Err(Unwritten::Unsettled) if Instant::now() < until => {
                     self.shared.waits(self.shared.pace.again, |_| false);
                 }
@@ -319,7 +327,7 @@ impl Shipper {
                 let folds = engine.db.folds_as_it_closes(true);
                 folds.map_err(|why| failed("journal", &why))
             };
-            let _ = home.workers.ask_now(Lane::Control, false, folds);
+            let _ = home.workers.ask_now(Slot::Ships, false, folds);
         }
         Ok(())
     }

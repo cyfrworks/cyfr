@@ -8,7 +8,6 @@
     {
       "name": "ShellAssets",
       "routes": ["GET /", "GET /login", "GET /setup", "GET /invite", "GET /_k/<hash>.js", "GET /_app/<hash>/*"],
-      "served_by": "emissary",
       "decided_by": "Nothing: the same bytes for everyone. A setup token or an invitation's code stays in the address's fragment, which no request carries.",
       "origin": null,
       "ingress": null
@@ -16,7 +15,6 @@
     {
       "name": "SignIn",
       "routes": ["POST /auth/sign-in"],
-      "served_by": "emissary",
       "decided_by": "An account key's signature over this home's challenge.",
       "origin": "browser",
       "ingress": null
@@ -24,7 +22,6 @@
     {
       "name": "Setup",
       "routes": ["POST /auth/setup"],
-      "served_by": "emissary",
       "decided_by": "This home's one-use setup token, beside an account key's signature over this home's challenge.",
       "origin": "browser",
       "ingress": null
@@ -32,7 +29,6 @@
     {
       "name": "Invite",
       "routes": ["POST /auth/invite"],
-      "served_by": "emissary",
       "decided_by": "A one-use invitation's code, beside an account key's signature over this home's challenge.",
       "origin": "browser",
       "ingress": null
@@ -40,7 +36,6 @@
     {
       "name": "DeviceUnlock",
       "routes": ["POST /auth/device/complete"],
-      "served_by": "emissary",
       "decided_by": "A one-use ticket a device was issued over its channel, good at the address the device reached this home at.",
       "origin": "browser",
       "ingress": null
@@ -48,7 +43,6 @@
     {
       "name": "DeviceChannel",
       "routes": ["GET /device/websocket"],
-      "served_by": "emissary",
       "decided_by": "A device's certificate and its proof of its key for the connection, or a first device's hello: its key, its signature over this home's challenge and what admits its account.",
       "origin": "machine",
       "ingress": null
@@ -56,7 +50,6 @@
     {
       "name": "OAuthCallback",
       "routes": ["GET /auth/oauth/callback", "POST /auth/oauth/callback"],
-      "served_by": "emissary",
       "decided_by": "A one-use state that names one pending grant of the session's own person.",
       "origin": "browser",
       "ingress": null
@@ -64,7 +57,6 @@
     {
       "name": "WebhookSignature",
       "routes": ["POST /hooks/<slug>"],
-      "served_by": "emissary",
       "decided_by": "A shared secret's signature over the raw body, which the teller checks.",
       "origin": "machine",
       "ingress": null
@@ -72,7 +64,6 @@
     {
       "name": "ChatSignature",
       "routes": ["GET /chat/<platform>/<channel_id>", "POST /chat/<platform>/<channel_id>"],
-      "served_by": "emissary",
       "decided_by": "The platform's signature over what it pushes, or the bridge's own authenticated connection to its platform. The GET is how WhatsApp asks whether an address is the chat's before it posts there: it is decided by the chat's own verify token, whose hash the home keeps, and is answered with the challenge it brought. It carries no message, starts nothing and lets nobody in.",
       "origin": "machine",
       "ingress": null
@@ -80,7 +71,6 @@
     {
       "name": "ChannelPairing",
       "routes": [],
-      "served_by": "emissary",
       "decided_by": "A one-use pairing code in a verified chat message.",
       "origin": null,
       "ingress": null
@@ -88,7 +78,6 @@
     {
       "name": "LinkAdmit",
       "routes": ["GET /link/control"],
-      "served_by": "emissary",
       "decided_by": "The link's secret for its control channel, and for every other request by that listener the one peer it names, as that peer stands.",
       "origin": "machine",
       "ingress": ["tunnel"]
@@ -96,7 +85,6 @@
     {
       "name": "Health",
       "routes": ["GET /api/health", "GET /api/health/ready"],
-      "served_by": "emissary",
       "decided_by": "Nothing: whether the home answers, and whether it takes anything new.",
       "origin": null,
       "ingress": null
@@ -104,7 +92,6 @@
     {
       "name": "Telemetry",
       "routes": ["GET /api/health/metrics"],
-      "served_by": "emissary",
       "decided_by": "The listener it came in by. Counts and timings, and nothing that names anyone.",
       "origin": null,
       "ingress": ["loopback"]

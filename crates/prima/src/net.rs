@@ -58,16 +58,21 @@ const fn v6(head: [u16; 3], prefix: u8) -> Ipv6Net {
     )
 }
 
-/// The metadata addresses, each inside a range that would name another
-/// reason. Whatever Locus's guard refuses is refused here too
+/// The metadata addresses, whatever a range around one would say of it.
+/// Whatever Locus's guard refuses is refused here too
 /// (`contracts/vectors/egress_blocks.json`).
-const METADATA_V4: [Ipv4Addr; 4] = [
+const METADATA_V4: [Ipv4Addr; 5] = [
     Ipv4Addr::new(169, 254, 169, 254),
     Ipv4Addr::new(169, 254, 170, 2),
     Ipv4Addr::new(100, 100, 100, 200),
     Ipv4Addr::new(192, 0, 0, 192),
+    // Azure's platform address, which serves its VM agent.
+    Ipv4Addr::new(168, 63, 129, 16),
 ];
-const METADATA_V6: Ipv6Addr = Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254);
+const METADATA_V6: [Ipv6Addr; 2] = [
+    Ipv6Addr::new(0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254),
+    Ipv6Addr::new(0xfd20, 0x00ce, 0, 0, 0, 0, 0, 0x0254),
+];
 
 const BLOCKED_V4: [(Ipv4Net, Blocked); 12] = [
     (v4(0, 0, 0, 0, 8), Blocked::Unspecified),
@@ -153,10 +158,23 @@ pub fn judge(address: IpAddr, reach: Reach<'_>) -> Verdict {
     }
 }
 
+/// Whether what is sent to `address` goes to a private network and to no other:
+/// it is private itself, and so is every address it carries. `judge` calls an
+/// address private for a private one anywhere in it, which is reason to ask the
+/// operator and says nothing of where its packets are routed: by its own
+/// prefix. An IPv4-mapped address is its IPv4 address on every wire.
+pub fn stays_private(address: IpAddr) -> bool {
+    let itself = match address {
+        IpAddr::V6(v6) => v6.to_ipv4_mapped().map_or(address, IpAddr::V4),
+        IpAddr::V4(_) => address,
+    };
+    is_private(&itself) && carried(address).iter().all(is_private)
+}
+
 fn is_metadata(address: &IpAddr) -> bool {
     match address {
         IpAddr::V4(v4) => METADATA_V4.contains(v4),
-        IpAddr::V6(v6) => *v6 == METADATA_V6,
+        IpAddr::V6(v6) => METADATA_V6.contains(v6),
     }
 }
 
@@ -370,7 +388,9 @@ mod tests {
             ("fe80::1", Blocked::LinkLocal),
             ("169.254.169.254", Blocked::Metadata),
             ("192.0.0.192", Blocked::Metadata),
+            ("168.63.129.16", Blocked::Metadata),
             ("fd00:ec2::254", Blocked::Metadata),
+            ("fd20:ce::254", Blocked::Metadata),
             ("224.0.0.1", Blocked::Multicast),
             ("ff02::1", Blocked::Multicast),
             ("255.255.255.255", Blocked::Broadcast),
@@ -658,7 +678,7 @@ mod tests {
             assert!(named.contains(&range.network()), "{range} has no case");
         }
         let metadata = METADATA_V4.map(IpAddr::V4);
-        for address in metadata.into_iter().chain([IpAddr::V6(METADATA_V6)]) {
+        for address in metadata.into_iter().chain(METADATA_V6.map(IpAddr::V6)) {
             assert!(named.contains(&address), "{address} has no case");
         }
     }
@@ -683,6 +703,31 @@ mod tests {
         }
         for address in ["fd00::5efe:808:808", "2606:4700::5efe:a00:1"] {
             assert_eq!(judged(address, true), Verdict::Private, "{address}");
+        }
+    }
+
+    /// A private address inside another says nothing of where that one leads.
+    #[test]
+    fn what_stays_private_is_private_itself_and_in_all_it_carries() {
+        for (address, stays) in [
+            ("10.0.0.7", true),
+            ("100.64.0.7", true),
+            ("::ffff:10.0.0.7", true),
+            ("fd00::7", true),
+            ("fd00::5efe:a00:7", true),
+            ("93.184.216.34", false),
+            ("::ffff:93.184.216.34", false),
+            ("2606:4700::7", false),
+            // Each is routed by its own prefix: over a public network, or to
+            // whoever translates it.
+            ("2606:4700::5efe:a00:7", false),
+            ("2002:a00:7::1", false),
+            ("64:ff9b::a00:7", false),
+            ("2001:0:a00:7::1", false),
+            ("fd00::5efe:808:808", false),
+            ("127.0.0.1", false),
+        ] {
+            assert_eq!(stays_private(address.parse().unwrap()), stays, "{address}");
         }
     }
 

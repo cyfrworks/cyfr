@@ -27,9 +27,9 @@ use super::buffer::{MAX_BUFFER_BYTES, Output, TooLong};
 use super::{Does, Heard, Plays, Start};
 use crate::locus::backends::answer::{
     Attested, Closed, DiskAnswer, DiskState, Ended, EndedBy, Entry, Greeting, Healthy, HomeAnswer,
-    HomeState, KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld, PacksTaken,
-    ProgramReport, ProgramState, ProgramSummary, ReadBy, Reading, Refused, Released, Renewal,
-    Reported, Statuses, Synced, Uids, Written,
+    HomeState, HostReason, KeptHome, KeptHomes, Opened, OwnerReport, OwnerState, PacksHeld,
+    PacksTaken, ProgramReport, ProgramState, ProgramSummary, ReadBy, Reading, Refused, RefusedHost,
+    Released, Renewal, Reported, Statuses, Synced, Uids, Written,
 };
 use crate::locus::backends::message::{
     Close, Control, Environment, Folder, HomeChange, Mode, Open, Owner, OwnerEpoch, Process,
@@ -37,8 +37,8 @@ use crate::locus::backends::message::{
 };
 use crate::locus::backends::{
     BackendsKey, CLOSE_WAIT_MS, CONTROL, Code, ControlHeader, INVOKE, InvokeHeader,
-    LITERAL_ENV_NAMES, MAX_STATUS_ANSWER_BYTES, NO_BOOT, Operation, OwnerVersion,
-    REMOVE_DISK_WAIT_MS, Route, TERMINAL_TYPE,
+    LITERAL_ENV_NAMES, MAX_REFUSED_HOSTS, MAX_STATUS_ANSWER_BYTES, NO_BOOT, Operation,
+    OwnerVersion, REMOVE_DISK_WAIT_MS, Route, TERMINAL_TYPE,
 };
 
 /// The most processes of one owner, running or ended.
@@ -226,7 +226,7 @@ pub(super) fn environment(
     plain: &[u8],
     programs: &[Program],
 ) -> Option<BTreeMap<String, Variables>> {
-    let whole = json::read_carried(plain).ok()?;
+    let whole = json::read_carried(plain, json::MAX_VALUES).ok()?;
     let whole = whole.as_object().filter(|it| it.len() == programs.len())?;
     let variables = |program: &Program| {
         let given = whole.get(&program.name)?.as_object()?;
@@ -320,6 +320,8 @@ struct Running {
     last_used: u64,
     /// Since when its program has waited for its next work.
     rests: Option<u64>,
+    /// The hosts it asked for and was not let reach.
+    refused_hosts: Vec<RefusedHost>,
     /// It wrote a line past its bound.
     too_long: bool,
     /// No message reaches it any more.
@@ -656,6 +658,18 @@ impl State {
                 }
                 Does::Complains(bytes) => {
                     self.running[at].output.complains(&bytes);
+                    continue;
+                }
+                Does::IsRefused(host) => {
+                    // Each once and so many of them, as the keeper says them.
+                    let hosts = &mut self.running[at].refused_hosts;
+                    let is_new = hosts.iter().all(|it| it.host != host);
+                    if is_new && hosts.len() < MAX_REFUSED_HOSTS {
+                        hosts.push(RefusedHost {
+                            host: host.to_owned(),
+                            reason: HostReason::NotNamed,
+                        });
+                    }
                     continue;
                 }
                 Does::Exits(code) => Exit {
@@ -1021,6 +1035,7 @@ impl State {
             told: Vec::new(),
             last_used: now,
             rests: None,
+            refused_hosts: Vec::new(),
             too_long: false,
             forgotten: false,
             start,
@@ -1904,6 +1919,7 @@ impl Service {
         let mut reading = Reading {
             entries: if is_ready { entries } else { Vec::new() },
             dropped,
+            refused_hosts: running.refused_hosts.clone(),
             ended: None,
         };
         // Its end is told with the last of what it wrote, and not before: who is
@@ -2074,6 +2090,7 @@ fn mapped(reading: &Reading<Vec<u8>>, read: impl Fn(&[u8]) -> String) -> Reading
     Reading {
         entries: entries.collect(),
         dropped: reading.dropped,
+        refused_hosts: reading.refused_hosts.clone(),
         ended: reading.ended,
     }
 }

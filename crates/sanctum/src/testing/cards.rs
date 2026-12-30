@@ -69,6 +69,7 @@ impl Asking for Allow {
         Ok(Allowed {
             line: Digest::of(entry.to_string().as_bytes()),
             credential: Some(Box::new(credential)),
+            lent: None,
             disclosure: None,
         })
     }
@@ -83,6 +84,17 @@ impl Asking for Allow {
         _definition: &Definition,
     ) -> Result<(), Refusal> {
         Ok(())
+    }
+
+    /// Nobody takes anything back here.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
     }
 
     /// One bound to where the server is.
@@ -106,6 +118,7 @@ impl Asking for Allow {
         Ok(Allowed {
             line,
             credential: Some(Box::new(credential)),
+            lent: None,
             disclosure: None,
         })
     }
@@ -151,6 +164,7 @@ impl Asking for Allow {
                 Allowed {
                     line: Digest::of(entry.to_string().as_bytes()),
                     credential: None,
+                    lent: None,
                     disclosure: Some(Box::new(Disclosure::unrecorded(held, field.clone(), to))),
                 }
             });
@@ -225,6 +239,17 @@ impl Asking for Refuse {
         _definition: &Definition,
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
+    }
+
+    /// Nothing was given.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
     }
 
     fn tool_server(

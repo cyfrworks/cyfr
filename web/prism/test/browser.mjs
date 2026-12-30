@@ -149,6 +149,8 @@ async function opened(profile, isOver, ends) {
   const troubles = [];
   /** What the page's own sockets carried, in order: which way, and the text. */
   const carried = [];
+  /** What each origin that no server has answers with. */
+  const served = new Map();
   const send = (method, params = {}, sessionId) =>
     new Promise((resolve, reject) => {
       if (lost) throw lost;
@@ -186,6 +188,11 @@ async function opened(profile, isOver, ends) {
     else if (method === "Runtime.executionContextDestroyed") held?.delete(params.executionContextId);
     else if (method === "Runtime.executionContextsCleared") held?.clear();
     else if (method === "Runtime.exceptionThrown") troubles.push(params.exceptionDetails.exception?.description ?? params.exceptionDetails.text);
+    else if (method === "Fetch.requestPaused") {
+      const body = Buffer.from(served.get(new URL(params.request.url).origin) ?? "").toString("base64");
+      const responseHeaders = [{ name: "content-type", value: "text/html; charset=utf-8" }];
+      send("Fetch.fulfillRequest", { requestId: params.requestId, responseCode: 200, responseHeaders, body }, sessionId).catch(() => {});
+    }
     else if (method === "Network.webSocketFrameSent") carried.push({ sent: true, text: params.response.payloadData });
     else if (method === "Network.webSocketFrameReceived") carried.push({ sent: false, text: params.response.payloadData });
     else if (method === "Log.entryAdded" && params.entry.level === "error") troubles.push(`${params.entry.text} ${params.entry.url ?? ""}`);
@@ -225,6 +232,11 @@ async function opened(profile, isOver, ends) {
     carried,
     /** Asks the browser itself something of the page. */
     devtools: (method, params) => send(method, params, page),
+    /** Answers every request of the page's to `origin`, an https one that no server has, with the page `html`. */
+    serve(origin, html) {
+      served.set(origin, html);
+      return send("Fetch.enable", { patterns: [...served.keys()].map((at) => ({ urlPattern: `${at}/*` })) }, page);
+    },
     goto: (url) => send("Page.navigate", { url }, page),
     /** Makes the page's window `width` by `height`. */
     resize: (width, height) => send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile: false }, page),

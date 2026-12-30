@@ -18,9 +18,10 @@ signed as CYFR signs them (harness.py):
   hosts, is refused, and so is what is no TLS; and an unlisted public address
   and the listed host's port 80 are refused at once, counted on its chain's
   rule. IPv6 has no route out of a space. The rules every space is held to stand for it
-  (a metadata address is refused on them), and its names are answered by
-  the guard on its own 127.0.0.11:53 (Docker's resolver's answer for the
-  stack's own service name).
+  (a metadata address is refused on them), and its names are its hosts': the
+  guard answers each on its own 127.0.0.11:53 with the addresses the route
+  sends to its listener, and any other, the stack's own service name among
+  them, is a name there is not.
 - A program whose row names no hosts has a route of the island's rule: it
   reaches the address the first is refused.
 - A withdrawn route leaves no connection in the kernel's table, and a
@@ -75,6 +76,9 @@ UNLISTED_V6 = "[2606:4700:4700::1111]:443"
 METADATA = "169.254.169.254:80"
 # A space has no IPv6 route: its IPv6 connection never leaves it.
 UNROUTED = ("ENETUNREACH",)
+# Every IPv4 address of each name, or the code its lookup ended with.
+LOOKUP = ("const dns = require('dns'); for (const name of process.argv.slice(1)) dns.lookup(name, { all: true, family: 4 }, "
+          "(e, all) => console.log(`${name}=${e ? e.code : all.map((a) => a.address).sort().join()}`))")
 
 # The space's own address on its route, its one IPv4 interface beside the
 # loopback.
@@ -187,9 +191,11 @@ def held_to_list(stack, c, owner, offline, **session):
            and f"-A {chain} -j REJECT --reject-with icmp-admin-prohibited" in rules
            and f"-A CYFR_GUARD_ROUTES -i {iface} -j {chain}" in rules,
            f"{owner['athanor']}'s route passes none of them itself, and refuses the rest", rules)
-    resolved = run_in(c, owner, ["getent", "hosts", SERVICE], **session)
-    expect(resolved["status"] == 0 and SERVICE in resolved["stdout"],
-           f"{owner['athanor']}'s names are answered on its own resolver, Docker's answer for {SERVICE}", resolved)
+    named = fields(run_in(c, owner, ["node", "-e", LOOKUP, LISTED_HOST, BESIDE_HOST, SERVICE], **session)["stdout"])
+    expect(set(named.pop(LISTED_HOST, "").split(",")) == {a.removesuffix("/32") for a in listed},
+           f"{LISTED_HOST} has in {owner['athanor']} the addresses its route sends to its listener", [named, listed])
+    expect(named == {BESIDE_HOST: "ENOTFOUND", SERVICE: "ENOTFOUND"},
+           f"and a name its row does not name is told at once not to be one, {SERVICE} too", named)
     before = stack.guard_counters()
     codes = connect(c, owner, [UNLISTED, METADATA, UNLISTED_V6] + ([] if offline else [f"{LISTED_HOST}:80"]), **session)
     after = stack.guard_counters()

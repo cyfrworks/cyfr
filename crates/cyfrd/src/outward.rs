@@ -25,7 +25,7 @@ use prima::{Class, Reason, Refusal};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use sanctum::{Addresses, Attached, Items, Source};
+use sanctum::{ANSWER_TOO_LARGE, Addresses, Attached, Items, Source};
 use tokio::net::{TcpStream, ToSocketAddrs, lookup_host};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsConnector;
@@ -53,11 +53,6 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("outward_uncertain"),
     "The request may or may not have been sent.",
-);
-const TOO_LONG: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("outward_answer_too_long"),
-    "The server answered more than CYFR reads.",
 );
 const CUT: Refusal = Refusal::new(
     Class::Unavailable,
@@ -212,7 +207,7 @@ impl Items<Result<Vec<u8>, Refusal>> for Bounded {
             let next = match next.unwrap_or(Some(Err(Unanswered::Lost)))? {
                 Err(_) => Err(CUT),
                 Ok(bytes) => match self.left.checked_sub(bytes.len() as u64) {
-                    None => Err(TOO_LONG),
+                    None => Err(ANSWER_TOO_LARGE),
                     Some(left) => {
                         self.left = left;
                         Ok(bytes.to_vec())
@@ -238,14 +233,15 @@ const fn method(method: dest::Method) -> Method {
 }
 
 /// The name whoever is at `address` has to show, if `egress` lets `host` be
-/// there.
+/// there, reached over TLS or not.
 fn may_be_at(
     egress: &EgressPolicy,
+    is_over_tls: bool,
     host: &str,
     address: IpAddr,
 ) -> Result<ServerName<'static>, Refusal> {
     let host = host.trim_start_matches('[').trim_end_matches(']');
-    let may = egress.pick(host, [address]) == Some(address);
+    let may = egress.pick_server(is_over_tls, host, [address]) == Some(address);
     let name = ServerName::try_from(host.to_owned()).ok();
     name.filter(|_| may).ok_or(ELSEWHERE)
 }
@@ -268,6 +264,7 @@ impl Outward {
     fn reaches(&self, url: &Uri, request: &Unattached) -> Result<ServerName<'static>, Refusal> {
         may_be_at(
             &self.egress,
+            url.scheme_str() == Some("https"),
             url.host().unwrap_or_default(),
             request.address.ip(),
         )
@@ -362,7 +359,7 @@ impl Sockets {
         if !takes_sockets(host, address.port()) {
             return Err(ELSEWHERE);
         }
-        may_be_at(&self.egress, host, address.ip())
+        may_be_at(&self.egress, true, host, address.ip())
     }
 
     /// A connection to `address`, once whoever is there showed that they are

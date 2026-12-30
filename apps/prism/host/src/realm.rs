@@ -47,7 +47,7 @@ use crate::system::page::{
 };
 use crate::system::port::{Asks, HomeFace, ToSystem};
 use crate::system::{self, Busy, Place, Settle, Surface, Unopened};
-use crate::teller::{Entered, Entering, Intake, Put, fresh_key};
+use crate::teller::{Entered, Intake, Put, fresh_key};
 use crate::transport::{Errand, Net, Post};
 use crate::wire::Raw;
 
@@ -308,9 +308,8 @@ pub struct Homes {
     tries: Tries,
     generation: u64,
     opened: BTreeMap<u64, Opened>,
-    /// What was typed and is not stored yet, by its page's number, with why
-    /// the home refused it last.
-    entering: BTreeMap<u64, (Entering, Option<GateRejection>)>,
+    /// What was typed and is not sealed yet, by its page's number.
+    entering: BTreeMap<u64, Entered>,
     /// The last number given to a call of the host's own. The cards of each
     /// home are read as none.
     last: u64,
@@ -907,9 +906,9 @@ impl Homes {
             }
             Errands::Intake(page) => self.took_intake(home, page, answer, now, acts),
             Errands::Put(page) => {
-                let Some((entering, refused)) = self.entering.get_mut(&page) else {
+                if !self.opened.contains_key(&page) {
                     return;
-                };
+                }
                 let refusal = match answer {
                     Ok(_) => return self.stored(page, FormEnd::Done, now, acts),
                     Err(refusal) => refusal,
@@ -919,9 +918,6 @@ impl Homes {
                     let owner = Owner::Host(self.last);
                     self.hold(home, card, owner, call, refusal);
                     self.stored(page, FormEnd::Signing, now, acts);
-                } else if entering.asks_again(&refusal) {
-                    *refused = Some(refusal);
-                    self.ask_intake(home, page, now, acts);
                 } else {
                     self.not_stored(page, refusal, now, acts);
                 }
@@ -946,11 +942,7 @@ impl Homes {
             disclosable: form.disclosable,
             typed: form.typed,
         };
-        self.entering.insert(page, (Entering::new(entered), None));
-        self.ask_intake(home, page, now, acts);
-    }
-
-    fn ask_intake(&mut self, home: &Home, page: u64, now: Now, acts: &mut Vec<Act>) {
+        self.entering.insert(page, entered);
         let put = self.fresh(&object([]));
         self.run(home, Errands::Intake(page), (INTAKE, put), now, acts);
     }
@@ -963,18 +955,13 @@ impl Homes {
         now: Now,
         acts: &mut Vec<Act>,
     ) {
-        let Some((entering, refused)) = self.entering.get_mut(&page) else {
+        let Some(entered) = self.entering.remove(&page) else {
             return;
         };
         let corrupt = || crate::sync::frame::unreadable();
         let sealed = answer.and_then(|answer| {
             let intake = Intake::read(&answer.value()).map_err(|_| corrupt())?;
-            entering
-                .seal(&intake, &*self.draw)
-                .map_err(|_| corrupt())?
-                // The key is the one it was sealed to: it was refused for
-                // something else.
-                .ok_or_else(|| refused.take().unwrap_or_else(corrupt))
+            entered.seal(&intake, &*self.draw).map_err(|_| corrupt())
         });
         match sealed {
             Ok(put) => self.run(home, Errands::Put(page), (PUT, put), now, acts),
@@ -982,9 +969,8 @@ impl Homes {
         }
     }
 
-    /// The page closes, and what was typed goes with it.
+    /// The page closes.
     fn stored(&mut self, page: u64, end: FormEnd, now: Now, acts: &mut Vec<Act>) {
-        self.entering.remove(&page);
         if let Some(Opened::Form(asker)) = self.opened.remove(&page) {
             self.reply(asker, &Reply::Form(end), acts);
         }
@@ -993,7 +979,6 @@ impl Homes {
     }
 
     fn not_stored(&mut self, page: u64, why: GateRejection, now: Now, acts: &mut Vec<Act>) {
-        self.entering.remove(&page);
         let shown = self.surface.finish(page, Err(why), now.steady);
         self.surfaced(shown, now, acts);
     }

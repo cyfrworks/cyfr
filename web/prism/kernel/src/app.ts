@@ -47,6 +47,8 @@ const MOST: Record<Open["is"], number> = { call: 56, stream: 60, waits: 128 };
 /** What a request to the kernel itself comes to: an answer, and the bytes in it. */
 type Reply = Outcome & { bytes?: ArrayBuffer[] };
 const cancelled: Reply = { ok: { cancelled: {} } };
+/** How large a file is, as the page that lists it says it. */
+const weighs = (size: number) => (size < 1000 ? `${size} ${size === 1 ? "byte" : "bytes"}` : size < 1_000_000 ? `${(size / 1000).toFixed(1)} kB` : `${(size / 1_000_000).toFixed(1)} MB`);
 
 /** The kernel's end of the port to one page of the application. */
 export class Bridge {
@@ -306,7 +308,7 @@ export class Bridge {
         // A card or a form may have come while it was read.
         const refusal = this.#busy();
         if (refusal) return { refusal };
-        if (!(await this.#asks(["Save ", el("strong", {}, name), `, ${Math.ceil(size / 1000)} kB?`], "Save", called))) return cancelled;
+        if (!(await this.#asks(["Save ", el("strong", {}, name), `, ${weighs(size)}?`], "Save", called))) return cancelled;
       }
       if (revision !== (first ??= revision)) return { refusal: refused("conflict", "file_changed", "That file changed while it was read. Try again.") };
       pieces.push(bytes as string);
