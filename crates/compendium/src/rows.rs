@@ -186,7 +186,8 @@ pub(crate) fn versions(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Vec<L
 /// An entry as a list of them has it.
 pub(crate) struct Found {
     pub(crate) entry: EntryRef,
-    pub(crate) origin: Origin,
+    /// None where it has a source alone.
+    pub(crate) origin: Option<Origin>,
     pub(crate) description: String,
     pub(crate) active: Option<(String, Follows)>,
 }
@@ -194,6 +195,14 @@ pub(crate) struct Found {
 impl Record for Found {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let entry = row.entry("entry")?;
+        let Some(origin) = row.maybe("origin")? else {
+            return Ok(Self {
+                entry,
+                origin: None,
+                description: String::new(),
+                active: None,
+            });
+        };
         let at = versioned(row.text("entry")?, row.text("version")?)?;
         let manifest = Manifest::read(&at, row.text("manifest")?.as_bytes());
         let active = match (row.maybe("active")?, row.maybe("follows")?) {
@@ -204,7 +213,7 @@ impl Record for Found {
         };
         Ok(Self {
             entry,
-            origin: Origin::of(row.text("origin")?).ok_or(CORRUPT)?,
+            origin: Some(Origin::of(&origin).ok_or(CORRUPT)?),
             description: manifest.map_err(|_| CORRUPT)?.description,
             active,
         })
