@@ -20,6 +20,7 @@ arca::domain! {
         opus_attempts: Athanor,
         opus_live: Home,
         opus_trees: Home,
+        opus_kept: Athanor,
         opus_uncertain: Athanor,
         opus_lines: Athanor,
         opus_pins: Athanor,
@@ -61,6 +62,7 @@ arca::domain! {
         opus_file_offers.snapshot held_by holder,
         opus_file_receipts.custody held_by holder,
     }
+    row_bytes { opus_kept.stored_bytes }
 }
 
 arca::statements! { OpusTables;
@@ -242,6 +244,16 @@ arca::statements! { OpusTables;
     TREE_SAID = update opus_trees set "said = :said" where "root_id = :root_id";
     TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at" where "root_id = :root_id";
     FORGOTTEN = delete opus_trees where "root_id = :root_id";
+    COUNTING = query "SELECT t.counted, t.at_run, t.at_seq FROM opus_trees t WHERE t.root_id = :root_id";
+    COUNTS_ON = update opus_trees set "counted = :counted, at_run = :at_run, at_seq = :at_seq"
+        where "root_id = :root_id";
+    // What is kept of a tree is charged by its one row here.
+    KEPT = query "SELECT count(*) AS n FROM own_opus_kept k WHERE k.root_id = :root_id";
+    ADD_KEPT = insert opus_kept (root_id, stored_bytes);
+    DROP_KEPT = delete opus_kept where "root_id = :root_id";
+    RUN_BYTES = query "SELECT coalesce(length(CAST(r.input AS BLOB)), 0)
+            + coalesce(length(CAST(r.output AS BLOB)), 0) AS bytes
+        FROM own_opus_runs r WHERE r.run_id = :run_id";
     // Whose turn it is of those the home knows, after the one before, who has
     // a tree or some of their history to be looked at.
     TURN = query "SELECT a.athanor_id, a.person_id,
@@ -761,7 +773,8 @@ mod tests {
     /// delivery that came, with the times that were fired and with each day
     /// something runs, and how much of an index finds what is one run's, one
     /// tree's or one card's of it, one row of one trigger's, or some days'.
-    const GROWS: [(&str, usize); 11] = [
+    const GROWS: [(&str, usize); 12] = [
+        ("opus_kept", 2),
         ("opus_runs", 2),
         ("opus_attempts", 2),
         ("opus_uncertain", 2),

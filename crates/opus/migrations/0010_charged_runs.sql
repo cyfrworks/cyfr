@@ -1,0 +1,20 @@
+-- SPDX-License-Identifier: Apache-2.0
+-- Copyright 2026 CYFR Works Inc.
+
+-- What is kept of each tree of runs that is over, in bytes: what its runs were
+-- called with, said and returned. It is counted once, charged to whoever's
+-- they are, and given back with the last of the tree. It has a table of its
+-- own, since no column that is charged is added to one that has rows.
+CREATE TABLE opus_kept (
+    athanor_id   TEXT    NOT NULL,
+    root_id      TEXT    NOT NULL,
+    stored_bytes INTEGER NOT NULL CHECK (stored_bytes >= 0),
+    PRIMARY KEY (athanor_id, root_id)
+) STRICT;
+
+-- How far that count is, which takes as many commits as it needs: the bytes so
+-- far, the run it is at, and the last event of that run it has. None is the
+-- whole of that run.
+ALTER TABLE opus_trees ADD COLUMN counted INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE opus_trees ADD COLUMN at_run TEXT;
+ALTER TABLE opus_trees ADD COLUMN at_seq INTEGER;

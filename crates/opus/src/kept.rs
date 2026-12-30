@@ -5,7 +5,8 @@
 //! how it goes: with nobody there, a piece at a time.
 //!
 //! The home's own list has every tree (`opus_trees`), and says when each is
-//! looked at next. One that is over lets go of what it worked with and waits
+//! looked at next. One that is over lets go of what it worked with, has what is
+//! kept of it charged to its person, and waits
 //! until nobody has its end to read any more, however long the home was off
 //! meanwhile. It is kept from then on for its time, and where somebody has it
 //! to read again by the end of that, it waits as before. Then nobody is told of it,
@@ -23,8 +24,8 @@
 use std::time::{Duration, Instant};
 
 use arca::{
-    AthanorRead, AthanorTx, Change, HomeTx, Lane, Record, Row, ScopedRead, ScopedTx, StoreError,
-    Tx, Value, WriteTx,
+    AthanorRead, AthanorTx, Change, HomeTx, Lane, Record, Row, RowQuota, ScopedRead, ScopedTx,
+    StoreError, Tx, Value, WriteTx,
 };
 use prima::json;
 use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, RunId, ScopeId};
@@ -35,10 +36,10 @@ use crate::locus::{now_ms, random};
 use crate::rows::{self, CORRUPT, Count, HomeRows, optional, stored};
 use crate::runs::{Ending, RUN_ENDS, RunEnd, settle, undecided};
 use crate::tables::{
-    ADD_TREE, DROP_ATTEMPTS, DROP_EVENTS, DROP_HOLDS, DROP_ITS_OCCURRENCES, DROP_LINES, DROP_PINS,
-    DROP_POSTS, DROP_RATES, DROP_RUN, DUE_TREE, EVENT_BYTES, FORGOTTEN, HISTORY, HISTORY_AHEAD,
-    HISTORY_STANDS, HISTORY_WAITS, OpusTables, TENDED, TENDS, TREE_ROW, TREE_SAID, TREE_STANDS,
-    TREES_AHEAD, TURN,
+    ADD_KEPT, ADD_TREE, COUNTING, COUNTS_ON, DROP_ATTEMPTS, DROP_EVENTS, DROP_HOLDS,
+    DROP_ITS_OCCURRENCES, DROP_KEPT, DROP_LINES, DROP_PINS, DROP_POSTS, DROP_RATES, DROP_RUN,
+    DUE_TREE, EVENT_BYTES, FORGOTTEN, HISTORY, HISTORY_AHEAD, HISTORY_STANDS, HISTORY_WAITS, KEPT,
+    OpusTables, RUN_BYTES, TENDED, TENDS, TREE_ROW, TREE_SAID, TREE_STANDS, TREES_AHEAD, TURN,
 };
 
 /// How long a tree is kept once nobody has its end to read any more: no
@@ -282,6 +283,101 @@ fn drops(
     Ok(true)
 }
 
+/// How far the count of what is kept of a tree is.
+struct Counting {
+    bytes: u64,
+    /// The run it is at, and the last event of it that is counted: none is all
+    /// of the run.
+    at: Option<(String, Option<u64>)>,
+}
+
+impl Record for Counting {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        let seq = match row.get("at_seq")? {
+            Value::Null => None,
+            _ => Some(rows::natural(row, "at_seq")?),
+        };
+        Ok(Self {
+            bytes: rows::natural(row, "counted")?,
+            at: optional(row, "at_run")?.map(|run| (run, seq)),
+        })
+    }
+}
+
+struct RunBytes(u64);
+
+impl Record for RunBytes {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        rows::natural(row, "bytes").map(Self)
+    }
+}
+
+/// Counts what is kept of the tree under `root`, from where it was and no more
+/// of it than one commit may, and charges it to its person once all of it is
+/// counted. True once it is charged, which it is once: nothing of a tree that
+/// is over changes any more. It is counted whatever its person may store, since
+/// it is there.
+fn charges(
+    (home, rows): (&HomeTx<'_, '_, OpusTables>, &AthanorTx<'_, '_>),
+    root: &str,
+    tree: &[String],
+) -> Result<bool, StoreError> {
+    let named = ("root_id", Value::Text(root));
+    let kept: Option<Count> = ScopedRead::one(rows, KEPT, [named])?;
+    if kept.is_some_and(|kept| kept.0 > 0) {
+        return Ok(true);
+    }
+    let counting: Option<Counting> = home.one(COUNTING, [named])?;
+    let Counting { mut bytes, at } = counting.ok_or(CORRUPT)?;
+    let goes_on = |bytes: u64, run: &str, seq: Option<u64>| {
+        let far = [
+            ("counted", stored(bytes)),
+            ("at_run", Value::Text(run)),
+            ("at_seq", seq.map_or(Value::Null, stored)),
+            named,
+        ];
+        home.run(COUNTS_ON, far).map(|_| false)
+    };
+    let mut tree: Vec<&String> = tree.iter().collect();
+    tree.sort();
+    let (began, mut many) = (bytes, 0);
+    for run in tree {
+        // Before the first there is.
+        let mut after = 0;
+        match &at {
+            Some((at, _)) if run < at => continue,
+            Some((at, seq)) if run == at => match seq {
+                Some(seq) => after = *seq,
+                None => continue,
+            },
+            _ => {}
+        }
+        let of = ("run_id", Value::Text(run));
+        loop {
+            let most = SIZED.min(ROWS - many);
+            let next = [of, ("after", stored(after)), ("most", stored(most))];
+            let next: Vec<EventSize> = ScopedRead::many(rows, EVENT_BYTES, next)?;
+            for EventSize(seq, has) in &next {
+                (after, many, bytes) = (*seq, many + 1, bytes + has);
+            }
+            if (next.len() as u64) < most {
+                break;
+            }
+            if many == ROWS || bytes - began >= BYTES {
+                return goes_on(bytes, run, Some(after));
+            }
+        }
+        let own: Option<RunBytes> = ScopedRead::one(rows, RUN_BYTES, [of])?;
+        (many, bytes) = (many + 1, bytes + own.map_or(0, |own| own.0));
+        if many >= ROWS || bytes - began >= BYTES {
+            return goes_on(bytes, run, None);
+        }
+    }
+    let kept = [named, ("stored_bytes", stored(bytes))];
+    rows.run_charged(ADD_KEPT, kept, RowQuota::Ending)?;
+    Ok(true)
+}
+
 /// Deletes the first events that `tree` still has, no more of them than one
 /// commit may. True when none is left.
 fn drops_events(rows: &AthanorTx<'_, '_>, tree: &[String]) -> Result<bool, StoreError> {
@@ -346,6 +442,9 @@ impl Opus {
                     return Ok(());
                 }
                 ScopedTx::run(rows, DROP_HOLDS, [("root_id", Value::Text(&id))])?;
+                if !charges((home, rows), &id, &runs)? {
+                    return Ok(());
+                }
                 if unread()? {
                     return Ok(stands(home, root, Stage::Over, now + UNREAD_MS)?);
                 }
@@ -372,6 +471,7 @@ impl Opus {
                     ScopedTx::run(rows, DROP_RUN, run)?;
                 }
                 if runs.len() <= 1 {
+                    ScopedTx::run(rows, DROP_KEPT, [("root_id", Value::Text(&id))])?;
                     home.run(FORGOTTEN, [("root_id", Value::Text(&id))])?;
                 }
                 Ok(())

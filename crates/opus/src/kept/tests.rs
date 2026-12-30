@@ -5,9 +5,11 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use arca::testkit::{Clock, by_hand, read_by_hand};
-use arca::{Delivery, LeaseKeeper};
+use arca::{Delivery, LeaseKeeper, Quota, StorageCeiling};
 use prima::digest::Digest;
 use prima::json::Value as Json;
+use prima::limits::CapacityCeiling;
+use prima::task::BoxFuture;
 use prima::{EntryRef, ScopeSet};
 use sanctum::authority::StandingKind;
 use sanctum::testing::{people, work_ended};
@@ -459,6 +461,121 @@ async fn nobody_waits_behind_all_that_another_ran() {
     }
     assert_eq!(kept.stage(one), None);
     assert!(kept.count("opus_run_events", &theirs) >= 2_000);
+}
+
+/// The bytes there are of these runs, as the home's file has them.
+fn bytes_of(kept: &Kept, runs: &[RunId]) -> u64 {
+    let runs: Vec<_> = runs.iter().map(|run| format!("'{run}'")).collect();
+    let runs = runs.join(",");
+    let sum = |column: &str, table: &str| {
+        format!(
+            "(SELECT coalesce(sum(length(CAST({column} AS BLOB))), 0) FROM {table}
+              WHERE run_id IN ({runs}))"
+        )
+    };
+    let all = [
+        sum("input", "opus_runs"),
+        sum("output", "opus_runs"),
+        sum("event", "opus_run_events"),
+    ];
+    kept.asked(&format!("SELECT {}", all.join(" + ")))[0][0]
+        .parse()
+        .unwrap()
+}
+
+/// What each tree is charged for, by its root.
+fn charged(kept: &Kept) -> Vec<(String, u64)> {
+    let rows = kept.asked("SELECT root_id, stored_bytes FROM opus_kept ORDER BY root_id");
+    let row = |row: Vec<String>| (row[0].clone(), row[1].parse().unwrap());
+    rows.into_iter().map(row).collect()
+}
+
+/// A policy that lets each person store so many bytes.
+struct Ceiling(u64);
+
+impl Quota for Ceiling {
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        let ceiling = CapacityCeiling::At(self.0).into();
+        Box::pin(async { Ok(ceiling) })
+    }
+}
+
+/// What is kept of a tree is charged to its person once it is over, however
+/// often it is looked at, and is theirs again once it is gone. It takes from the
+/// room for their files, and is counted though they have none left.
+#[tokio::test]
+async fn what_is_kept_of_a_tree_is_charged_once_and_given_back_with_it() {
+    let kept = Kept::open().await;
+    let root = kept.begins().await;
+    let below = kept.asks(root).await;
+    let events = [kept.events(root, 30, 1_000), kept.events(below, 5, 100)];
+    kept.home
+        .ends(root, RunEnd::Completed(Json::from("it returned this")))
+        .await;
+    let kept = kept.off_for(0, &events).await;
+    assert_eq!(charged(&kept), []);
+
+    let bytes = bytes_of(&kept, &[root, below]);
+    assert!(bytes > 30_000, "{bytes}");
+    let its = [(root.to_string(), bytes)];
+    let fits = async |kept: &Kept, most: u64| {
+        let blobs = kept.home.store().blobs(Arc::new(Ceiling(most)));
+        let charge = blobs.charge(kept.home.athanor(), 10).await;
+        charge
+            .map(drop)
+            .map_err(|why| why.reason.as_str().to_owned())
+    };
+    assert_eq!(fits(&kept, 10).await, Ok(()));
+    // Nobody has heard of its end yet, so that it is looked at again and again.
+    for _ in 0..3 {
+        kept.looks().await;
+        assert_eq!(charged(&kept), its);
+        kept.clock.advance_ms(UNREAD_MS);
+    }
+    let full = Err("storage_quota_reached".to_owned());
+    assert_eq!(fits(&kept, bytes + 9).await, full);
+    assert_eq!(fits(&kept, bytes + 10).await, Ok(()));
+
+    kept.heard().await;
+    kept.looks().await;
+    assert_eq!(charged(&kept), its);
+    kept.clock.advance_ms(KEPT_MS);
+    kept.finishes().await;
+    assert_eq!((kept.stage(root), charged(&kept)), (None, vec![]));
+    assert_eq!(fits(&kept, 10).await, Ok(()));
+}
+
+/// A home that ran things before it kept such rows counts them once it is open,
+/// in as many commits as that takes and from where it was.
+#[tokio::test]
+async fn what_was_kept_before_is_charged_once_the_home_is_open() {
+    let kept = Kept::open().await;
+    let (large, small) = (kept.begins().await, kept.begins().await);
+    let below = kept.asks(large).await;
+    kept.ends(large).await;
+    kept.ends(small).await;
+    kept.heard().await;
+    let before = [
+        kept.events(large, 900, 100),
+        kept.events(below, 60, 60_000),
+        "DELETE FROM opus_trees".to_owned(),
+        "UPDATE opus_usage_athanors SET history = '', history_at = 0".to_owned(),
+    ];
+    let mut kept = kept.off_for(0, &before).await;
+    let mut pieces = 0;
+    while kept.does_next(&mut None).await {
+        pieces += 1;
+        // It is another opening's each time.
+        kept = kept.off_for(0, &[]).await;
+    }
+    // Their history, four pieces of 256 rows and more for those that are large.
+    assert!((6..40).contains(&pieces), "{pieces}");
+    let mut all = [
+        (large.to_string(), bytes_of(&kept, &[large, below])),
+        (small.to_string(), bytes_of(&kept, &[small])),
+    ];
+    all.sort();
+    assert_eq!(charged(&kept), all);
 }
 
 /// What was there before the home had its list is taken up behind whoever
