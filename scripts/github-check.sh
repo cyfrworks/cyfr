@@ -13,12 +13,12 @@
 #   scripts/github-check.sh -- cargo test --locked -p sanctum
 #   scripts/github-check.sh -- bash -c 'cd apps/codex && go test ./...'
 #
-# With -a the machine is an arm64 one. GitHub mostly has one of those free at
-# once, while a check waits ten minutes and more for one of the others. It is
-# for what does not depend on the processor: Prism's tests, the scripts', Go's,
-# the scans. Rust has no cache there and is built from nothing, which for one
-# crate's tests is still the shorter way: `cargo test -p sanctum --lib` took 97
-# seconds from the asking to the answer (2026-12-30).
+# With -a the machine is an arm64 one, for which fewer jobs wait than for the
+# others. Both kinds share the 180 that GitHub runs at once for the account. It
+# is for what does not depend on the processor: Prism's tests, the scripts',
+# Go's, the scans. Rust has no cache there and is built from nothing, which for
+# one crate's tests is still the shorter way: `cargo test -p sanctum --lib` took
+# 97 seconds from the asking to the answer (2026-12-30).
 #
 # The repository is public, and so are the command and all that it says.
 #
