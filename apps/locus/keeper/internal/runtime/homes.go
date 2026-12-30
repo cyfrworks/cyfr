@@ -81,7 +81,7 @@ type home struct {
 	turn chan struct{}
 	// last is the last opening whose hello was taken, which no earlier one
 	// comes back after: nil for none, and again once the home is known here
-	// no more.
+	// no more, or by another key.
 	last *locusstream.Opening
 	// opening is what of it is here, or was last, and ended closes once
 	// nothing of one that has ended is left.
@@ -298,6 +298,23 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	case <-ctx.Done():
 		return nil, "", ctx.Err()
 	}
+	if o := it.opening; o != nil && !o.worker.Equal(known.Key) {
+		// The home is not who had its id before: no opening of theirs, here or
+		// over, says anything of this one's. The key said last is the one it has.
+		now, err := h.keys.Of(ctx, hello.Home)
+		switch {
+		case errors.Is(err, homekeys.ErrUnknown):
+			return nil, locusstream.UnknownHome, nil
+		case err != nil:
+			return nil, "", err
+		case !now.Key.Equal(known.Key):
+			return nil, locusstream.BadMAC, nil
+		}
+		if !o.Ended() {
+			h.endOpening(it, homekeys.Another)
+		}
+		known, it.last = now, nil
+	}
 	next := locusstream.Opening{Generation: hello.Generation, Activation: hello.Activation}
 	fenced := locusstream.Fence(it.last, next)
 	if fenced.Refused != "" {
@@ -308,8 +325,6 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 		switch {
 		case fenced.TakesOver:
 			h.endOpening(it, "a later one is here")
-		case !o.worker.Equal(known.Key):
-			h.endOpening(it, homekeys.Another)
 		case o.hears():
 			return o, "", nil
 		default:

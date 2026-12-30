@@ -772,12 +772,24 @@ pub enum MemoryEnd {
     Either,
 }
 
-/// `runner_exited`: the attempts a runner held when it ended.
+/// Why the keeper refused a runner that a worker service reports ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerRefusal {
+    Capacity,
+    MemoryUnavailable,
+    ExecFailed,
+    GuardUnavailable,
+    HostsUnresolved,
+}
+
+/// `runner_exited`: the attempts a runner held when it ended, and why it did
+/// where its service knows: its keeper refused it, or a memory limit ended it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerExited {
     pub member: String,
     pub runner: String,
     pub attempts: Vec<String>,
+    pub refusal: Option<RunnerRefusal>,
     pub memory: Option<MemoryEnd>,
 }
 
@@ -791,13 +803,26 @@ pub fn read_runner_exited(args: &Members) -> Option<RunnerExited> {
             _ => return None,
         }),
     };
+    let refusal = match args.get("refusal") {
+        None => None,
+        Some(value) => Some(match value.as_text()? {
+            "capacity" => RunnerRefusal::Capacity,
+            "memory_unavailable" => RunnerRefusal::MemoryUnavailable,
+            "exec_failed" => RunnerRefusal::ExecFailed,
+            "guard_unavailable" => RunnerRefusal::GuardUnavailable,
+            "hosts_unresolved" => RunnerRefusal::HostsUnresolved,
+            _ => return None,
+        }),
+    };
     let exited = RunnerExited {
         member: text(args, "member")?,
         runner: text(args, "runner")?,
         attempts: texts(args, "attempts")?,
+        refusal,
         memory,
     };
-    (args.len() == 3 + usize::from(memory.is_some())).then_some(exited)
+    let said = usize::from(refusal.is_some()) + usize::from(memory.is_some());
+    (args.len() == 3 + said).then_some(exited)
 }
 
 /// What an admitted `attached_fetch` is answered with, in this order: one
@@ -1579,8 +1604,25 @@ mod tests {
                 exited.memory.is_some(),
                 std::ptr::eq(case, &report["memory"])
             );
+            assert_eq!(exited.refusal, None);
         }
-        for case in crate::testkit::cases(&report["memory_refusals"]) {
+        // Each code a service's report may carry, and none beside them.
+        let mut carried = Vec::new();
+        for case in crate::testkit::cases(&report["refusals"]) {
+            let args = read_call(Callback::RunnerExited, text(&case["body"]).as_bytes()).unwrap();
+            assert!(read_runner_exited(&args).unwrap().refusal.is_some());
+            carried.push(args.get("refusal").unwrap().as_text().unwrap().to_owned());
+        }
+        let service = crate::testkit::vectors("worker_api");
+        assert_eq!(
+            service.section("report_refusals")["carried"],
+            serde_json::json!(carried)
+        );
+        let refused = ["memory_refusals", "refusal_refusals"];
+        for case in refused
+            .map(|cases| crate::testkit::cases(&report[cases]))
+            .concat()
+        {
             let args = read_call(Callback::RunnerExited, text(&case["body"]).as_bytes()).unwrap();
             assert_eq!(read_runner_exited(&args), None, "{case}");
         }

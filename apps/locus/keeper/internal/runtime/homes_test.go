@@ -516,6 +516,38 @@ func TestAHomeWhoseFileIsTakenAwayHasNothingHere(t *testing.T) {
 	}
 }
 
+// A home whose file says another secret is another, whatever generation it is in:
+// one restored from before is taken though the last opening here was a later one,
+// and is over or still here. By the same secret an earlier one is refused.
+func TestAHomeByAnotherSecretBeginsAnewInAnyGeneration(t *testing.T) {
+	for _, over := range []bool{true, false} {
+		t.Run(fmt.Sprintf("its last opening over %v", over), func(t *testing.T) {
+			var clock testClock
+			r := startServiceFor(t, func() *runtimetest.Host { h := runtimetest.Start(t); h.Generation = 7; return h }(), clock.shapes)
+			if over {
+				r.stream.Close()
+				clock.goes(endsAfter)
+				r.waitUntil("its opening over", func() bool { return r.opening(r.host).Ended() })
+			}
+			earlier := r.host.Again()
+			earlier.Generation = 3
+			if why := r.refusedAs(earlier); why != locusstream.StaleGeneration {
+				t.Fatalf("an earlier opening of the same home was refused %q", why)
+			}
+			restored := runtimetest.Start(t)
+			restored.Home, restored.Generation = r.host.Home, 3
+			restored.Known(r.folder)
+			_, s := r.dials(restored)
+			if status, _ := askOver(t, s, "status", []byte(`{"v":5,"op":"status","args":{}}`)); status != 200 {
+				t.Fatalf("the restored home was answered %d", status)
+			}
+			if why := r.refusedAs(r.host); why != locusstream.BadMAC {
+				t.Fatalf("the home by the secret it had was refused %q", why)
+			}
+		})
+	}
+}
+
 // silent are the kinds of question the keeper does not answer from now on, by
 // how long their asker is left to wait for that.
 func (r *serviceRig) silent(kinds map[string]time.Duration) {
