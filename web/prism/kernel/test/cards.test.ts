@@ -237,9 +237,23 @@ test("a card a browser closes while it is still asked is shown again at once, an
   layer.raise();
   await settle();
   assert.deepEqual([dialog.open, dialog.shows], [true, 5]);
+  // It opened at its top, and closed by its browser or put over a notice it is where its reader was.
+  assert.equal(dialog.scrollTop, 0);
+  dialog.scrollTop = 120;
+  dialog.dispatch("scroll");
+  dialog.close();
+  await settle();
+  assert.deepEqual([dialog.shows, dialog.scrollTop], [6, 120]);
+  dialog.scrollTop = 240;
+  layer.raise();
+  // What its browser scrolls it to a moment after it is shown is not where its reader is.
+  dialog.scrollTop = 4060;
+  dialog.dispatch("scroll");
+  await settle();
+  assert.deepEqual([dialog.shows, dialog.scrollTop], [7, 240]);
   layer.clear();
   await settle();
-  assert.deepEqual([dialog.open, dialog.shows], [false, 5]);
+  assert.deepEqual([dialog.open, dialog.shows], [false, 7]);
 });
 
 test("a card that offers this screen no answer is not asked: nobody is held at a card with no way out", () => {

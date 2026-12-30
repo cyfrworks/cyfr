@@ -178,6 +178,7 @@ export class FakeElement {
   clientWidth = 0;
   clientHeight = 0;
   scrollHeight = 0;
+  scrollTop = 0;
   #value: string | undefined;
   readonly #listeners = new Map<string, { run: Listener; once: boolean }[]>();
   readonly #document: FakeDocument;
@@ -300,9 +301,11 @@ export class FakeElement {
     this.#document.activeElement = this;
   }
 
+  /** Opens it as a browser does a long one: scrolled to its end, where what it gives the focus is. */
   showModal(): void {
     this.shows++;
     this.open = true;
+    this.scrollTop = this.children.length > 0 ? 4060 : 0;
   }
 
   /** Closes it now, and tells of it after, as a browser does: what closed may be open again by then. */
@@ -388,5 +391,6 @@ export function fakeDocument(): FakeDocument {
   const document = new FakeDocument();
   (globalThis as Json).location = { origin: "https://home.example" };
   (globalThis as Json).document = document;
+  (globalThis as Json).requestAnimationFrame = (run: () => void) => setImmediate(run);
   return document;
 }
