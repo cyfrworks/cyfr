@@ -272,7 +272,7 @@ var Events = map[string]Spec{
 	"accepted": {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"later":    {[]string{"t", "id"}, nil, map[string]fieldType{"id": tID}},
 	"refused": {[]string{"t", "id", "reason"}, []string{"why", "account", "program", "version"},
-		map[string]fieldType{"id": tID, "reason": tString, "why": tRefusal, "account": tSignedOut, "program": tProgram, "version": tID}},
+		map[string]fieldType{"id": tID, "reason": tDetail, "why": tRefusal, "account": tSignedOut, "program": tProgram, "version": tID}},
 	"text": {[]string{"t", "gen", "message", "delta"}, []string{"work"},
 		map[string]fieldType{"gen": tCount, "work": tID, "message": tID, "delta": tString}},
 	"said": {[]string{"t", "gen", "message", "text"}, []string{"work"},
@@ -291,7 +291,7 @@ var Events = map[string]Spec{
 	"idle": {[]string{"t", "gen", "answered", "stop"}, []string{"work", "from"},
 		map[string]fieldType{"gen": tCount, "work": tID, "answered": tIDs, "stop": tStop, "from": tFrom}},
 	"error": {[]string{"t", "gen", "type", "message"}, []string{"work"},
-		map[string]fieldType{"gen": tCount, "work": tID, "type": tErrorType, "message": tString}},
+		map[string]fieldType{"gen": tCount, "work": tID, "type": tErrorType, "message": tDetail}},
 	"models": {[]string{"t", "id", "models", "access"}, []string{"default"},
 		map[string]fieldType{"id": tID, "models": tModels, "access": tChoices, "default": tID}},
 	"status": {[]string{"t", "id", "program", "offers"}, []string{"version", "account", "plan", "connections"},
@@ -413,6 +413,23 @@ func reasonWithin(kind string, words []byte, bound int) string {
 	}
 	return lead + text[:cut] + cutMark
 }
+
+// held is a whole `sentence` of a driver's as plain text within
+// MaxDetailBytes, however it was put together: past them it is cut as Reason
+// cuts one, its kind kept, and one of no kind loses its end.
+func held(sentence string) string {
+	sentence = plain(strings.ToValidUTF8(sentence, "\uFFFD"))
+	if len(sentence) <= MaxDetailBytes {
+		return sentence
+	}
+	if kind, words, ok := strings.Cut(sentence, ": "); ok && len(kind) < MaxDetailBytes/2 {
+		return Reason(kind, []byte(words))
+	}
+	return cutAt(sentence, MaxDetailBytes-len(cutMark)) + cutMark
+}
+
+// maskMarker stands where whoever carries a line masked a credential in it.
+const maskMarker = "[REDACTED]"
 
 // cutMark stands in a reason for the words a cut left out.
 const cutMark = "…"
@@ -589,6 +606,12 @@ func updatedOK(members map[string]json.RawMessage) bool {
 	return after == ""
 }
 
+// written is how long s was at the least as its driver wrote it. A credential
+// in it is masked on its way to the holder, which makes a short one longer.
+func written(s string) int {
+	return len(s) - strings.Count(s, maskMarker)*(len(maskMarker)-1)
+}
+
 func ofType(ft fieldType, raw json.RawMessage) bool {
 	switch ft {
 	case tID:
@@ -599,7 +622,7 @@ func ofType(ft fieldType, raw json.RawMessage) bool {
 		return isString(raw) && json.Unmarshal(raw, &s) == nil
 	case tDetail:
 		var s string
-		return isString(raw) && json.Unmarshal(raw, &s) == nil && len(s) <= MaxDetailBytes
+		return isString(raw) && json.Unmarshal(raw, &s) == nil && written(s) <= MaxDetailBytes
 	case tCount:
 		return IsCount(raw)
 	case tBoolean:
@@ -1233,6 +1256,20 @@ func (e *Event) get(name string) any {
 		}
 	}
 	return nil
+}
+
+// explains names the member of an event that says why something was not done
+// or failed, whose words come from many places.
+var explains = map[string]string{"refused": "reason", "error": "message"}
+
+// hold holds what the event explains to its bound.
+func (e *Event) hold() {
+	t, _ := e.get("t").(string)
+	for i, m := range e.members {
+		if said, ok := m.value.(string); ok && m.name == explains[t] {
+			e.members[i].value = held(said)
+		}
+	}
 }
 
 func (e *Event) MarshalJSON() ([]byte, error) {

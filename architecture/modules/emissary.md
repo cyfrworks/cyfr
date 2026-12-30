@@ -134,7 +134,19 @@ accepted connection (ingress tag)
   → Gate::dispatch(caller, name, raw): decode by schema, admit, the owner's handler, encode by declaration
 ```
 
-The ingress tag comes strictly from the listener that accepted the connection, and no header can change it. Self-hosted deployments use `HomeSocket` as the single canonical edge ingress; forwarded-address headers are inspected only on `HomeSocket`, exclusively for rate limiting. HTTP calls, `/sync` `call` frames, and chat commands all enter the same dispatch roster, and every refusal returns a typed `Refusal`, never an empty response.
+The ingress tag comes strictly from the listener that accepted the connection, and no header can change it. Self-hosted deployments use `HomeSocket` as the single canonical edge ingress.
+
+**Who a client is** (`site::client`, `sanctum::Client`) is decided once, for every rate and every count of what one client holds, and for nothing else:
+
+| Ingress | The client is |
+|---|---|
+| `HomeSocket`, `Proxy` | The last address in `X-Forwarded-For`, which the proxy or `cyfr-hostd` at the other end wrote itself. Where it wrote none that reads, whoever is at the other end of the connection: then everyone behind a proxy is one client |
+| `Tunnel` | The peer's tunnel key, which `cyfr-link` names |
+| `Loopback` | The address at the other end of the connection, whatever a header says |
+
+An IPv4 address counts by itself, also when it is written as an IPv6 one, and an IPv6 address by the network of 64 bits it is in.
+
+ HTTP calls, `/sync` `call` frames, and chat commands all enter the same dispatch roster, and every refusal returns a typed `Refusal`, never an empty response.
 
 ### 4.2 `/sync`
 
@@ -223,7 +235,7 @@ A provider grant returns by one protocol for both of Prism's hosts, pinned by `o
 ### 4.9 Device channel and link control
 
 - `GET /device/websocket` carries one `cyfr-device/v1` message per text frame, pinned by `device.json`, `device_cert.json`, and `device_unlock.json`; Prism's native host dials it ([prism.md](prism.md) §4.1), and its pure codecs live in `prima` ([prima.md](prima.md)). A known device connects with its certificate and proof. A first connection has no certificate: its hello sends its public key, its `holder_kind`, and any setup token or invitation code, Sanctum responds with this home's sign-in challenge, the device signs it, and admission issues its first certificate, under which the same connection then proceeds. Over the channel the host calls `session.unlock` and redeems the one-use ticket at `POST /auth/device/complete` (§3.2). Sanctum judges every message, and closing the channel ends all sessions it holds.
-- `GET /link/control` is exposed on the `Tunnel` ingress alone. It negotiates `cyfr-link-control/v1` with `X-Cyfr-Link-Secret` and no `X-Cyfr-Link-Peer`; every other request on that ingress carries exactly one `X-Cyfr-Link-Peer`, which Sanctum admits or refuses. Pinned by `link.json`.
+- `GET /link/control` is exposed on the `Tunnel` ingress alone. It negotiates `cyfr-link-control/v1` with `X-Cyfr-Link-Secret` and no `X-Cyfr-Link-Peer`, and is told how many connections the listener takes of the link service (§4.11); every other request on that ingress carries exactly one `X-Cyfr-Link-Peer`, which Sanctum admits or refuses. Pinned by `link.json`.
 
 ### 4.10 Chat gateway
 
@@ -271,7 +283,7 @@ Rendered buttons are purely a UI convenience; Sanctum rejects any verdict above 
 
 ### 4.11 Bounds
 
-The following **Default** bounds are configured by the home administrator and can never be raised by a caller:
+No caller can raise any of these bounds. The connections of a listener are the administrator's to set ([cyfr-host.md](cyfr-host.md) §4.5), and the shares of them follow; every other number is fixed:
 
 | Bound | Value |
 |---|---|
@@ -279,7 +291,21 @@ The following **Default** bounds are configured by the home administrator and ca
 | `/sync` text frame | 256 KiB |
 | Subscriptions per socket; sockets per session | 64; 8 |
 | Lane 0 frames pending | 32 for a socket; the enqueue of a 33rd closes the socket |
+| Places of clients that have proven nothing, at one listener | Half of what the listener takes of one peer, and an eighth of that half for one client: 256 and 32 by default |
+| Connections `cyfr-link` makes to the home for its peers | All but an eighth of what the tunnel's listener takes, and an eighth for one peer: 448 and 64 by default |
+| An answer of which nothing is taken | The connection ends after 60 s |
 | Rate limits | Unauthenticated: per address and route class; authenticated: per caller and effect class |
+
+**Clients that have proven nothing.** A listener takes so many connections of one peer, and behind a proxy the proxy is that one peer for everyone. Emissary therefore counts what each client (§4.1) holds over them by itself, in shares of the number the listener really has (`places.rs`):
+
+- **What is a place.** One request, from its head until its body has come and its answer has been taken, or one `/sync` socket or device channel. A socket gives its place back once it is counted among its session's or its token's own, and a device channel once its device is let in. A call over the HTTP door has a place only when what it presents is nobody's. Health, metrics, and link control have none, and nor have the kernel document, its script, and any file of the application a connection takes whole (64 KiB): a page that did not begin could not say why.
+- **What happens past it.** The next is refused with `429` `too_many_at_once` before its body is read for what it says and before any upgrade: that reason always means that nothing was heard. A `429` for having asked too often (`rate_limited`) may come after, and says in `Retry-After` when more is heard. Past one client's share no other client is refused. Whichever bound is met, a call that presents a valid session or token is answered from any address, and a socket that has said whose it is stays.
+- **What is left of a refused request.** Up to 8 KiB of it is waited for, for a second at most, so that whoever writes it can read the answer. At most an eighth of what the listener takes of one peer waits so at once; past that a refusal ends its connection at once.
+- **An answer nobody takes.** A connection that takes nothing of an answer for 60 seconds ends, and its place is free. One that goes on taking, however slowly, goes on.
+- **What a person sees.** The page asks a busy door again for half a minute and says so, and a link to set up or join is as good afterwards as before. An application whose files were refused is loaded again ([prism.md](prism.md) §4.4).
+- **Small listeners.** A client may hold up to half of the strangers' share where an eighth would be fewer than four. The shares leave room for another client, and for whoever has proven who they are, from 4 connections of one peer up. A home that is told to take fewer lets one stranger in at a time.
+
+**The tunnel.** `cyfr-link` is one peer of the home's too. The answer that opens link control says how many connections the tunnel's listener takes of it (`x-cyfr-link-connections`), and it shares those out: it closes a peer's connection past that peer's share as it is accepted, and answers `503` to a request that finds none for peers free. What is left is link control's, which always finds a place. A home that comes back and names a smaller number has it at once: what is open over the new shares is closed, what carries no request first. While link control is down nobody has named one, and the service makes a new connection for peers only while they have none.
 
 **The lane-0 boundary.** Lane 0 is first in, first out (§4.2), and takes no credit: its only bound is this count. A socket holds at most 32 lane-0 frames that are waiting to be written, answers and system cards together, and closes when a 33rd is enqueued. The client reconnects and `system.cards` resumes from its cursor, so a card is delayed and never lost. A `/sync` answer is at most one 256 KiB frame, and an operation the catalog gives `door: http` never enters the lane (§4.4).
 
@@ -287,6 +313,7 @@ The following **Default** bounds are configured by the home administrator and ca
 
 - **No forged witnesses or secrets.** Emissary constructs no `Admitted<Op>` and holds no `SecurityCap` or `Secret<T>`; `trybuild` tests enforce each rule.
 - **Strict origin and credential separation.** Any request riding the session cookie is refused unless it carries the home's exact `Origin`; machine ingress is judged solely by its own credential, never by a cookie.
+- **Strangers hold little.** Whoever has proven nothing holds a bounded share of a listener's connections, counted by client and never by the proxy in front of them, and what they leave lying is given up after a minute (§4.11).
 - **Static serving carries no authority.** `/_app/` neither reads nor sets a cookie, the application's document has an opaque origin, and a frame navigation to any other route is refused before a session is read (§4.5).
 - **Doors as declared.** An operation the catalog gives `door: http` is never dispatched from `/sync`, and the list that says so is generated, never written by hand (§4.4).
 - **A callback is transport, not evidence.** `GET /auth/oauth/callback` reads no cookie, and a posted `{state, code}` completes a grant only under the session that asked (§4.8).
@@ -300,7 +327,7 @@ Emissary tests cover pure framing and header rules, in-memory sockets, protocol 
 | Suite | Command | Budget |
 |---|---|---|
 | Rules: frame codec, lanes, credit, the generated `door: http` list, card rendering, headers | `cargo test -p emissary --lib` | under 1 s |
-| Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
+| Crate: in-process sockets, in-memory home, scripted roster; `ready` with `catalog` and `release` on connect and reconnect; `canvas.asset` refused on `/sync` and answered over HTTP; a 33rd pending lane-0 frame closing the socket; silent sockets, bodies that do not come, and answers nobody reads crowding out their own client alone; a grant's return posted by a browser and by a native host, and by a session that did not ask | `cargo test -p emissary` | under 10 s |
 | Vectors: `sync_wire`, `catalog_digest`, `oauth_return`, `device`, `device_cert`, `device_unlock`, `link`, `login_directory`, `frame_policy` | `cargo test -p emissary --test vectors` | under 10 s |
 | Route table against [ARCHITECTURE.md](../ARCHITECTURE.md) §5.3; Origin rules per route | in the crate run | — |
 | Conformance: catalog examples through HTTP and `/sync` `call`, compared | `cargo test -p emissary --test conformance` | under 60 s |

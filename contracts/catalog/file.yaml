@@ -170,6 +170,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { written: done, changed: nothing, asked: asked }
     words:
       title: Write this file
       labels: { path: File, content: Content, seen: Changed from, behind: Behind }
@@ -212,6 +213,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { moved: done, asked: asked }
     words:
       title: Move this
       labels: { path: From, to: To }
@@ -256,6 +258,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deleted: done, asked: asked }
     words:
       title: Delete this
       labels: { path: File, seen: Changed from, whole: All of it }
@@ -302,6 +305,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { offered: done, asked: asked }
     words:
       title: Offer these files
       sentence: They get a copy once they accept. Until then you can take it back.
@@ -375,6 +379,7 @@ operations:
             minItems: 1
             maxItems: 32
             items: { $ref: "#/$defs/Landed" }
+    comes_to: { accepted: done }
     words:
       title: Take these files
       labels: { thread: In, offer: Offer, folder: Into }
@@ -399,6 +404,7 @@ operations:
         offer: { $ref: "#/$defs/OfferId" }
     answers:
       declined: { $ref: "#/$defs/Ended" }
+    comes_to: { declined: done }
     words:
       title: Turn these down
       labels: { thread: In, offer: Offer }
@@ -424,6 +430,7 @@ operations:
         offer: { $ref: "#/$defs/OfferId" }
     answers:
       withdrawn: { $ref: "#/$defs/Ended" }
+    comes_to: { withdrawn: done }
     words:
       title: Take these back
       labels: { thread: In, offer: Offer }

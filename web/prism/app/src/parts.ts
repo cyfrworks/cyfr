@@ -176,6 +176,7 @@ const ENDINGS = 50;
 
 const CHANGED = "This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here.";
 const GONE = "What was here is gone. Nothing was saved, and what you filled in is still here.";
+const OPEN_AGAIN = "Open the page again to see it as it is now.";
 /** Which revision a thing is at, where an answer says that it is another than was seen and that nothing was done. */
 const changed = (answer: object) => ("changed" in answer ? (answer.changed as { revision: number }) : undefined);
 
@@ -247,7 +248,7 @@ export class Page implements View {
       const answer = await this.does(() => this.ground.kernel.call(op, args));
       made.disabled = false;
       if (answer === undefined) return;
-      if (changed(answer)) this.say("This was changed elsewhere since this page read it, and nothing was done. Open the page again to see it as it is now.");
+      if (changed(answer)) this.say(`This was changed elsewhere since this page read it, and nothing was done. ${OPEN_AGAIN}`);
       else then(answer as Done<Name>);
     };
     const made = ENDS.test(op) ? sure(label, run) : button(label, run);
@@ -378,7 +379,7 @@ export class Page implements View {
         if (isOver()) return answered(isChanged ? "It was changed elsewhere first, and nothing was done." : ended(answer as Done<Name>));
         answered();
         if (!isChanged) return answer as Done<Name>;
-        stands(CHANGED);
+        stands(over ? CHANGED : `${CHANGED} ${OPEN_AGAIN}`);
         const there = over && (await look(filled, over).catch(() => undefined));
         if (isOver()) return undefined;
         if (there?.now) stands(there.now.says, there);

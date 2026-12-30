@@ -44,7 +44,7 @@ async fn a_kernel_is_told_which_opening_it_is_of_and_until_when() {
         .await;
     let ready = kernel.hears().await;
     assert_eq!(ready["t"], "ready");
-    assert_eq!(ready["app"], "cbda3d0c2aa0939b");
+    assert_eq!(ready["app"], "d5f8d387d67793f9");
     let activation = house.sanctum.store().activation().to_string();
     assert_eq!(ready["activation"], activation);
     assert_eq!(ready["catalog"], BUILT.catalog);
