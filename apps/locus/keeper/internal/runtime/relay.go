@@ -806,8 +806,7 @@ func (s *relayState) hands(p *poster, home string, reply *stream.Reply) bool {
 		p.reads = nil
 	}
 	reads := p.reads
-	var room *request
-	defer func() { room.gone() }()
+	defer reads.over()
 	part := func(n uint64) bool {
 		left -= n
 		return s.passes(p.ctx, reply.Body, n, func(piece []byte, more uint64) bool {
@@ -816,27 +815,22 @@ func (s *relayState) hands(p *poster, home string, reply *stream.Reply) bool {
 			}
 			w := answerWord{p: p, status: status, piece: piece, left: left + more}
 			status = 0
-			handed := s.hand(w)
-			room.goes(nil)
-			if reads != nil && reads.found {
-				// The relay read it.
-				reads = nil
-				room.gone()
-			}
-			return handed
+			return s.hand(w)
 		}) == nil
 	}
 	if reads != nil && left > pinAnswer {
 		if !part(pinAnswer) {
 			return false
 		}
-		if reads != nil {
+		if reads.goesOn() {
 			// More than every call may keep has room of what its home's runs ask, and gives
-			// way as that does: the call then has no answer.
-			var ok bool
-			if room, ok = s.p.Shared.asks.take(p.ctx, home, admitsHold, func(*request) { p.cancel() }); !ok {
+			// way as that does, whether or not the runner takes what it was handed: the
+			// call then has no answer.
+			room, ok := s.p.Shared.asks.take(p.ctx, home, admitsHold, func(*request) { reads.over(); p.cancel() })
+			if !ok {
 				return false
 			}
+			reads.has(room)
 		}
 	}
 	return part(left)
@@ -847,9 +841,53 @@ func (s *relayState) hands(p *poster, home string, reply *stream.Reply) bool {
 // own before the rest (workerauth.Admits).
 type reading struct {
 	half workerauth.Direction
+
+	mu   sync.Mutex
 	text []byte
-	// found is that all of it came.
+	// found is that all of it came, or that no more of it is wanted, and room what it has
+	// where it is long, until it was read.
 	found bool
+	room  *request
+}
+
+// goesOn is whether more of it is to come.
+func (r *reading) goesOn() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return !r.found
+}
+
+// has gives it its room.
+func (r *reading) has(room *request) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.room = room
+}
+
+// whole is all of it, once, or nil.
+func (r *reading) whole() []byte {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if !r.found {
+		return nil
+	}
+	text := r.text
+	r.text = nil
+	return text
+}
+
+// over is that it was read, or never will be: it holds nothing, and its room is given back.
+func (r *reading) over() {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.text, r.found = nil, true
+	r.room.gone()
 }
 
 // maxAdmits is more than what admits a child spans, sealed, for all that a manifest
@@ -861,26 +899,27 @@ const admitsHold = 2 * maxAdmits
 
 // take takes the next piece of the answer, which left more comes after.
 func (r *reading) take(piece []byte, left uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if r.found {
 		return
 	}
+	r.room.goes(nil)
 	if at := bytes.IndexByte(piece, workerauth.AdmissionDot); at >= 0 && r.half == workerauth.Admits {
 		piece, r.found = piece[:at], true
 	}
 	if r.text = append(r.text, piece...); len(r.text) > maxAdmits || left == 0 && !r.found && r.half == workerauth.Admits {
 		// It admits nobody.
 		r.text, r.found = nil, true
+		r.room.gone()
 	}
 	r.found = r.found || left == 0
 }
 
-// says is what the answer to p grants, or nil for one that refuses, or that was not
-// sealed for the call. It is read once.
-func (s *relayState) says(p *poster) any {
-	text := p.reads.text
-	half := p.reads.half
-	p.reads = nil
-	plain, err := workerauth.OpenCall(s.attempts[p.attempt].sealKey, half, p.fields, string(text))
+// says is what the answer to p grants, as text has it, or nil for one that refuses, or
+// that was not sealed for the call.
+func (s *relayState) says(p *poster, text []byte) any {
+	plain, err := workerauth.OpenCall(s.attempts[p.attempt].sealKey, p.reads.half, p.fields, string(text))
 	if err != nil {
 		return nil
 	}
@@ -917,14 +956,15 @@ func (s *relayState) answer(w *answerWord) (error, bool) {
 	if w.left == 0 {
 		delete(s.calls, w.p)
 	}
-	if r := w.p.reads; r != nil && r.found && len(r.text) > 0 {
+	if text := w.p.reads.whole(); len(text) > 0 {
 		s.p.Shared.reading(func() {
-			if said := s.says(w.p); w.p.asked != nil {
+			if said := s.says(w.p, text); w.p.asked != nil {
 				s.pinned(w.p, said)
 			} else {
 				s.admitted(w.p, said)
 			}
 		})
+		w.p.reads.over()
 	}
 	return s.send(runnerwire.Frame{Kind: runnerwire.KindHostAnswer, Attempt: w.p.attempt, Re: w.p.re,
 		Status: w.status, Left: w.left, Body: w.piece}, w.written)
