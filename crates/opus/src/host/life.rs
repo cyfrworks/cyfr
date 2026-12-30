@@ -287,12 +287,17 @@ impl Opus {
                 rows::posted(&live.rows, of.run, &post, Known::Unknown)?;
             }
             passes_on(&live)?;
+            let answered = match &ended {
+                RunEnd::Completed(returned) => live.case_of(&of, returned)?,
+                _ => None,
+            };
             let how = Ending {
                 closed: match &end {
                     End::Completed { .. } => Closed::Complete,
                     End::Failed { .. } | End::Refused { .. } => Closed::Fail,
                 },
                 kill: false,
+                answered,
             };
             settle(&live.rows, of.run, &ended, how)?;
             rows::close(&live.home, of.run, posted, answer)?;

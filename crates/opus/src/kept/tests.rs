@@ -108,6 +108,7 @@ impl Kept {
             let new = NewRun {
                 person: people().seated[0],
                 standing: None,
+                thread: None,
                 origin: Origin::Interactive,
                 entry: &EntryRef::parse("r:local.http").unwrap(),
                 function: "api#fetch",
@@ -132,6 +133,7 @@ impl Kept {
                 origin: Origin::Interactive,
                 person: people().seated[0],
                 standing: None,
+                thread: None,
                 under: Some((root, root, 1)),
                 key: None,
                 called: None,
