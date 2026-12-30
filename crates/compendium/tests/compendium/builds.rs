@@ -12,8 +12,9 @@ use compendium::ops::source::Content;
 use compendium::ops::{
     BuildCompile, BuildCompileAnswer, BuildCompileArgs, BuildHandlers, BuildToolchains,
     BuildToolchainsAnswer, BuildToolchainsArgs, BuildValidate, BuildValidateAnswer,
-    BuildValidateArgs, EntryHandlers, EntryInspect, EntryInspectAnswer, EntryInspectArgs,
-    SourceHandlers, SourceWrite, SourceWriteAnswer, SourceWriteArgs,
+    BuildValidateArgs, EntryFork, EntryForkAnswer, EntryForkArgs, EntryHandlers, EntryInspect,
+    EntryInspectAnswer, EntryInspectArgs, SourceHandlers, SourceWrite, SourceWriteAnswer,
+    SourceWriteArgs,
 };
 use compendium::ports::Fences;
 use compendium::testkit::FakeBuilds;
@@ -402,6 +403,93 @@ async fn a_tincture_that_nothing_makes_is_its_source() {
     let (state, versions) = stands(&home, "t:local.board").await;
     assert!(state.unwrap().0 == BuildState::Built);
     assert_eq!(versions, 1);
+}
+
+/// Who makes a tincture of their own from one a tool built has the source the
+/// tool builds from while there is that one, and else the pages as they are,
+/// which are built by nothing. Either is built again.
+#[tokio::test]
+async fn a_tincture_made_from_a_built_one_can_be_built() {
+    let manifest = |name: &str, version: &str, tool: &str| {
+        format!(
+            r#"{{"name":"{name}","publisher":"local","tincture":{{{tool}"entry":"dist/index.html"}},"version":"{version}"}}"#
+        )
+    };
+    let tool = r#""build":{"tool":"vite"},"#;
+    let sources = |name: &str, version: &str| {
+        [
+            ("cyfr-manifest.json", manifest(name, version, tool)),
+            ("package.json", "{}".to_owned()),
+            ("src/main.ts", "let a: number;".to_owned()),
+        ]
+        .map(|(path, text)| (path.to_owned(), text.into_bytes()))
+    };
+    let pages = || Ok(vec![("dist/index.html".to_owned(), b"<p>".to_vec())]);
+    let builds = FakeBuilds::default()
+        .builds(FakeBuilds::sources(&sources("board", "0.1.0")), pages())
+        .builds(FakeBuilds::sources(&sources("mine", "0.2.0")), pages());
+    let home = Home::with(builds, &FakeCustody::default());
+    let first = manifest("board", "0.1.0", tool);
+    let files = [
+        ("cyfr-manifest.json", first.as_str()),
+        ("package.json", "{}"),
+        ("src/main.ts", "let a: number;"),
+    ];
+    home.write("t:local.board", 0, &files).await.unwrap();
+    compile(&home, "t:local.board", &[]).await.unwrap();
+    home.tasks.settle().await;
+
+    let forks = async |into: &str| {
+        let args = EntryForkArgs {
+            entry: entry("t:local.board:0.1.0"),
+            into: entry(into),
+        };
+        let call = home.admit::<EntryFork>(args).await;
+        let made = EntryHandlers::fork(&*home.compendium, call).await.unwrap();
+        let EntryForkAnswer::Forked { source, .. } = made else {
+            panic!("it is made")
+        };
+        source.unwrap()
+    };
+    let holds = async |named: &str| {
+        let args = EntryInspectArgs {
+            entry: entry(named),
+            after: None,
+            file: None,
+            from: None,
+            functions: None,
+            log: None,
+        };
+        let call = home.admit::<EntryInspect>(args).await;
+        let answer = EntryHandlers::inspect(&*home.compendium, call).await;
+        let EntryInspectAnswer::Entry { source, .. } = answer.unwrap() else {
+            panic!("an entry")
+        };
+        let files = source.unwrap().files.into_iter();
+        files.map(|file| file.path).collect::<Vec<_>>()
+    };
+    let rebuilds = async |named: &str, at: u64, manifest: String| {
+        let files = [("cyfr-manifest.json", manifest.as_str())];
+        home.write(named, at, &files).await.unwrap();
+        compile(&home, named, &[]).await.unwrap();
+        home.tasks.settle().await;
+        let (state, versions) = stands(&home, named).await;
+        assert!(state.unwrap() == (BuildState::Built, None), "{named}");
+        assert_eq!(versions, 2, "{named}");
+    };
+
+    let at = forks("t:local.mine").await;
+    let whole = ["cyfr-manifest.json", "package.json", "src/main.ts"];
+    assert_eq!(holds("t:local.mine").await, whole);
+    rebuilds("t:local.mine", at, manifest("mine", "0.2.0", tool)).await;
+
+    // What it was built from is there no more.
+    let files = [("src/main.ts", "let b: string;")];
+    home.write("t:local.board", 3, &files).await.unwrap();
+    let at = forks("t:local.pages").await;
+    let pages = ["cyfr-manifest.json", "dist/index.html", "package.json"];
+    assert_eq!(holds("t:local.pages").await, pages);
+    rebuilds("t:local.pages", at, manifest("pages", "0.2.0", "")).await;
 }
 
 #[tokio::test]

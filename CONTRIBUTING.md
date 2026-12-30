@@ -145,7 +145,7 @@ They are committed. Never edit one by hand: `check` fails on it. [`architecture/
 
 ## What ships as seed
 
-`seed/entries/` holds the reagents and the scroll every athanor begins with, and tinctures. `seed/aqua/` holds what Aqua is told.
+`seed/entries/` holds the reagents and the scroll every athanor begins with. Its tinctures are for tests and for proving the builder: no image carries them. `seed/aqua/` holds what Aqua is told.
 
 **A version that shipped never changes.** An athanor holds its bytes, and other people's approvals are for exactly those. To change a reagent or the scroll, the reagent guide in it included, add a new version folder. `scripts/ci/seed-guard.sh` refuses a change inside a shipped one, and a release is held to every release before it: a version that was taken out comes back as it was, or not at all.
 

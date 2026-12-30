@@ -223,11 +223,13 @@ A build order is `(source revision, toolchain)` within one athanor. Compendium v
 
 A scroll, and a tincture that names no build tool, have the toolchain `static`: the source is the artifact, checked and stored in-process, and no order reaches Locus. A source holds at most 512 files and 1 MiB. A larger scroll can be pulled and activated, and cannot be forked or edited here (`scroll_too_large_to_change`).
 
+A version of a tincture holds its pages, not all that a build tool made them from. A fork of one this athanor built has the source it was built from, while that is as it was then. Any other fork's source is the pages, with no build tool named, so it is built as it is.
+
 If the process crashes between the `BuildRunner::run` call and the commit, the order stays `running`; on the next startup, Compendium reruns it and closes the row. Build execution is replay-safe.
 
 ### 4.9 Seed loading
 
-The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.3, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.0.3, and `openrouter` 2.0.4) and one scroll (`cyfr` 1.0.0), CYFR's own instructions and the reagent guide.
+The release loads six entries of `seed/entries/local/`: five reagents (`files` 1.0.3, `github-actions` 1.1.0, `http` 2.0.4, `openai` 2.0.3, and `openrouter` 2.0.4) and one scroll (`cyfr` 1.0.0), CYFR's own instructions and the reagent guide. The home's image holds these kinds alone. The folder's tinctures are what tests read and what the builder is proven with; no home is given one, and those an athanor stores already stay as they are.
 
 - When a new athanor is created, the `compendium.fill` consumer of `sanctum.athanor.made` runs `Seed::fill`, copying each seed version into the athanor (about 2 MB total) and activating it with `follows = release` in the same transaction that advances its cursor.
 - On startup under a newer release, `sanctum::follow` emits `sanctum.athanor.follow` for existing live athanors; `compendium.fill` stores the newer seed versions (recording `compendium_seeded`) and advances activations that still follow the release, skipping cleanly on quota or low-disk pressure without parking. Bytes are charged until they are collected, so the first athanor of an opening with no room has the store collect what nobody holds, and is staged for once more: what the home let go of as it opened makes room for what the release brings.

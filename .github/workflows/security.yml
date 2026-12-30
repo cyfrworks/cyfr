@@ -189,8 +189,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Audit every shipped lockfile
-        # The seed's lockfiles ship in the image (Dockerfile's COPY of
-        # seed/entries) and a tincture build installs from them. A HIGH
+        # A build of the seed's tinctures installs from their lockfiles. A HIGH
         # or CRITICAL advisory in a runtime dependency fails. A shipped
         # version is never edited: a finding is fixed in a new tincture
         # version. Finding no lockfile fails too, so a moved tree is not

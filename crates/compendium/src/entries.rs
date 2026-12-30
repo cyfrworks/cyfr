@@ -26,7 +26,7 @@ use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryP
 use crate::registry::{Published, Pulled};
 use crate::rows::{self, Activated, CORRUPT, Held, Listed, NOT_FOUND, number};
 use crate::scroll::{self, Runs, SCROLL_BOUNDS, ScrollFile};
-use crate::sources::{self, TREE_BOUNDS, Tree};
+use crate::sources::{self, Sources, TREE_BOUNDS, Tree};
 use crate::tables::{DROP_ACTIVATION, DROP_ENTRY, DROP_VERSIONS, FORKS};
 use crate::version::{
     Origin, Provenance, TINCTURE_BOUNDS, Version, VersionId, wit_digest, wit_files,
@@ -348,17 +348,24 @@ impl Entries {
                 let rows = tx.athanor(&op.enter(tx)?);
                 let held = core.held(&rows, &from)?;
                 let blob = held.blob(&rows);
-                Ok::<_, Refusal>((held, blob))
+                let source = built_from(&rows, &held)?;
+                Ok::<_, Refusal>((held, blob, source))
             }
         });
-        let (held, blob) = read.await?;
+        let (held, blob, source) = read.await?;
         let fork = Fork::of(&held, &into, self.core.bytes(&blob).await?)?;
         let tree = match into.kind {
             EntryKind::Reagent => None,
             EntryKind::Tincture => {
-                let mut files = bundle::read(&fork.version.artifact, TINCTURE_BOUNDS)?;
-                let manifest = fork.version.manifest.canonical.clone().into_bytes();
-                files.insert(MANIFEST.to_owned(), manifest);
+                let manifest = &fork.version.manifest.canonical;
+                let (mut files, manifest) = match &source {
+                    Some(source) => (Sources::files(&core, source).await?, manifest.clone()),
+                    None => {
+                        let pages = bundle::read(&fork.version.artifact, TINCTURE_BOUNDS)?;
+                        (pages, unbuilt(manifest)?)
+                    }
+                };
+                files.insert(MANIFEST.to_owned(), manifest.into_bytes());
                 // A tincture larger than a source may be is changed nowhere.
                 TREE_BOUNDS.hold(&files).is_ok().then_some(files)
             }
@@ -693,6 +700,30 @@ impl Fork {
         let facts = vec![Fact::written("Made from", &self.from)];
         about(&made.entry, None, said, facts)
     }
+}
+
+/// The source `held` was built from, while it is as it was then.
+fn built_from(rows: &impl ScopedRead, held: &Held) -> Result<Option<BlobRef>, Refusal> {
+    let Provenance::Built {
+        source_revision, ..
+    } = &held.provenance
+    else {
+        return Ok(None);
+    };
+    let source = sources::find(rows, &held.manifest.entry)?;
+    let source = source.filter(|it| it.revision.0 == *source_revision);
+    Ok(source.map(|it| it.files))
+}
+
+/// The manifest of a tincture whose pages are its source. A version holds its
+/// pages and not all that a tool made them from, so none can make them again.
+fn unbuilt(manifest: &str) -> Result<String, Refusal> {
+    let read = json::read(manifest.as_bytes()).map_err(|_| CORRUPT)?;
+    let mut members = read.as_object().ok_or(CORRUPT)?.clone();
+    if let Some(json::Value::Object(page)) = members.get_mut("tincture") {
+        page.remove("build");
+    }
+    Ok(json::write(&json::Value::Object(members)))
 }
 
 /// `held` under the name `into`, with the same bytes.
