@@ -308,7 +308,7 @@ When a home starts up, each own thread whose turn is non-terminal receives `Reco
 
 ### 4.6 Authority inside a turn
 
-- **Standing lifecycle.** A turn is admitted under its person's standing and records it; a standing change terminates it at its next step, and a scheduled turn does not start once its creator's standing was suspended, also where it was given back since. What waits for its thread to be free, or at a card, keeps the revision of the standing that asked for it: once that was suspended it is not answered, given back since or not, and what was said by different revisions is never answered as one (`sanctum::Sanctum::may_go_on`).
+- **Standing lifecycle.** A turn is admitted under its person's standing and records it; a standing change terminates it at its next step, and a scheduled turn does not start once its creator's standing was suspended, also where it was given back since. What waits for its thread to be free, or at a card, keeps the revision of the standing that asked for it: once that was suspended it is not answered, given back since or not, and what was said by different revisions is never answered as one (`sanctum::Sanctum::may_go_on`). What an older release left waiting names no revision and goes on by the right there is, until `aqua.standing` hears that this one was lost.
 - **Offer vs. admission.** The brain is offered only the tools listed on the crew member's tool list. That list is merely an offer: every `CallTool` passes through `Gate::admit`.
 - **Runs.** A turn lists, reads, and stops any run of its person, one that a schedule or another turn started among them: it acts for that person, and a stop asks nobody. What it is told of a run, by a stop too, brings that run's `read_scopes` into the turn's own.
 
