@@ -5,27 +5,18 @@
 //! provider at the end of a real TLS connection: the key goes from its
 //! person's browser to the provider, and nobody between has it.
 
-#[path = "../../../../../sanctum/tests/live/teller.rs"]
-#[expect(
-    dead_code,
-    unreachable_pub,
-    reason = "it is the teller of every test that has a real one"
-)]
-mod teller;
-
 use std::net::{SocketAddrV4, TcpListener};
 
 use opus::EgressPolicy;
 use prima::Activation;
 use prima::dest::{HostPattern, Scheme};
-use prima::mask::MIN_LAG_BYTES;
 use prima::teller::{Binding, Opening};
 use sanctum::Custody;
 use sanctum::ops::{VaultHandlers, VaultPut};
 use sanctum::testing::recipient::seal_as_a_browser;
 
 use super::*;
-use teller::{Authority, Teller, UPSTREAM, own_address};
+use crate::live_teller::{Authority, Teller, UPSTREAM, own_address};
 
 const SECRET: &str = "sk-ant-canary/0123+456789";
 
@@ -145,14 +136,12 @@ async fn a_key_reaches_its_provider_and_nobody_else() {
 
     // The provider says the key back to whoever asks, in a header and in what
     // it streams, there cut in two, and goes on only once the driver has what
-    // it said first: more than the teller keeps back of an answer that has
-    // not ended.
+    // it said first.
     let (half, rest) = SECRET.split_at(10);
-    let one = format!("event: one\ndata: {}\n\n", "x".repeat(MIN_LAG_BYTES));
     let answer = format!(
         "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nx-echo: {SECRET}\r\n\
          transfer-encoding: chunked\r\n\r\n{}{}",
-        chunk(&one),
+        chunk("event: one\n\n"),
         chunk(&format!("data: you sent {half}")),
     );
     let asked = tokio::task::spawn_blocking(move || {
@@ -173,7 +162,7 @@ async fn a_key_reaches_its_provider_and_nobody_else() {
 
     let first = of.told("body", 1).await;
     let first = b64::decode(first[0]["data"].as_str().unwrap()).unwrap();
-    assert!(first.starts_with(b"event: one\n"));
+    assert!(first.starts_with(b"event: one\n\n"));
     assert!(of.program.heard("over").is_empty(), "it goes on");
     provider.goes_on(&chunk(rest));
     provider.goes_on(&chunk("\n\nevent: two\n\n"));
@@ -189,7 +178,7 @@ async fn a_key_reaches_its_provider_and_nobody_else() {
     let came = String::from_utf8(came.collect::<Vec<_>>().concat()).unwrap();
     assert_eq!(
         came,
-        format!("{one}data: you sent [REDACTED]\n\nevent: two\n\n")
+        "event: one\n\ndata: you sent [REDACTED]\n\nevent: two\n\n"
     );
     // Neither the program's space nor a word it was told has any of it.
     let start = &of.home.backends.running()[0].1;

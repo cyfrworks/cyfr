@@ -207,7 +207,8 @@ Once connected, request and response bodies stream both ways within the job's li
 | Upstream echoes the credential | Masked in response headers and body; any header whose *name* contains the credential is dropped |
 | Credential splits across two chunks | Masked as one. A byte of the body is passed on only once a set number of bytes came behind it, by when every form that begins at it has come whole; what is kept back follows at EOF |
 | Answer ends in the beginning of the credential | Passed on as any other answer of its length. The number of bytes kept back is the least power of two that the credential's longest form fits in, and at least 512: it follows from how long that form is and from nothing the credential says. So how much of an answer has come through tells whoever chose its text nothing of the credential |
-| Upstream answers and does not end its body | The answer's last bytes, as many as are kept back, are passed on once the body ends. Until then the home has the answer short of them, and the job's deadline ends it |
+| Upstream answers in lines and does not end its body | A line feed passes on everything up to it at once, where no form of the credential holds one: a form that begins before it does not go on behind it. Each line, and so each event of an event stream, reaches the home as it ends, whatever it says |
+| Body is not in lines, or the credential holds a line feed | Its last bytes, as many as are kept back, are passed on once the body ends. Until then the home has the answer short of them, and the job's deadline ends a body that does not end |
 | Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
 | `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
 | Upstream never ends | The job's deadline and byte limit terminate it |

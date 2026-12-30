@@ -78,3 +78,26 @@ fn how_much_of_an_answer_came_through_says_nothing_of_the_key() {
         }
     });
 }
+
+/// An event of a stream that its upstream keeps open is heard as it ends,
+/// whatever it says of the key: none of the key holds a line's end.
+#[test]
+fn an_event_of_a_stream_that_stays_open_is_heard_as_it_ends() {
+    run(async {
+        let authority = Authority::new();
+        for guess in [&KEY[..9], "sk-canar?"] {
+            let answer = format!("event: message\ndata: {guess}\n\n");
+            let end = Arc::new(Notify::new());
+            let server = unended(&authority, &answer, &end).await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let mut client = rig.connect();
+            client.say(rig.job().await).await;
+            client.say(Flow::End).await;
+
+            let told = hear_body(&mut client, answer.len()).await;
+            assert_eq!(told, answer.as_bytes(), "{guess}");
+            end.notify_one();
+            assert!(client.hear_rest().await.is_empty(), "{guess}");
+        }
+    });
+}

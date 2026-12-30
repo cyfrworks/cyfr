@@ -145,7 +145,7 @@ proptest! {
     #[test]
     fn no_cut_of_an_output_lets_a_secret_through(
         secret in "[!-~é ]{4,24}",
-        said in vec((any::<prop::sample::Index>(), "[a-z =%\\\\\"]{0,6}"), 1..8),
+        said in vec((any::<prop::sample::Index>(), "[a-z =%\\\\\"\n]{0,6}"), 1..8),
         cuts in cuts(),
     ) {
         let forms = forms(&secret);

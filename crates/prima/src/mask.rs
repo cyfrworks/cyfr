@@ -32,10 +32,11 @@
 //! - `Forms::lagging` has the text piece by piece too, and masks what a
 //!   stream masks. It lets out each byte only once a set number came behind
 //!   it, whatever they are, and the rest at the end. That number is set by
-//!   how long the longest form is and by nothing a form says, so how much
-//!   comes out of a piece tells whoever chose the text nothing of them. It
-//!   is for what an upstream answers to a request a credential was attached
-//!   to.
+//!   how long the longest form is and by nothing a form says. Where no form
+//!   holds a line feed, none runs over a line's end, and a line is let out
+//!   as it ends. So how much comes out of a piece tells whoever chose the
+//!   text nothing of what a form says. It is for what an upstream answers
+//!   to a request a credential was attached to.
 //!
 //! By each a form that is in the text is not in what comes out, and a form
 //! that holds another is masked whole. `whole` parts from the other two only
@@ -394,6 +395,7 @@ impl Forms {
             begun: self.forms().iter().map(|_| Begun::default()).collect(),
             is_begun: false,
             lag,
+            is_in_lines: !self.forms().iter().any(|form| form.contains(&b'\n')),
             came: 0,
             settled: 0,
             kept: Zeroizing::new(vec![0; (lag + 1).next_power_of_two()]),
@@ -589,9 +591,16 @@ impl<'a> Stream<'a> {
 /// behind it, by when every form that begins at it has come whole, and what
 /// is left is let out at the end.
 ///
-/// So what a piece lets out is as long whatever the text ends in, and where
-/// the text has no form whole it is the text itself, as far as it goes. Only
-/// a form that is there whole changes that, by the mask in its place.
+/// A line feed lets out all that came up to it at once, where no form holds
+/// one: a form that begins before it does not go on behind it. So whoever
+/// reads a text line by line, as the events of a stream are read, has each
+/// line as it ends, and waits for the end of the text only for its last
+/// line.
+///
+/// So what a piece lets out is as long whatever a line of the text ends in,
+/// and where the text has no form whole it is the text itself, as far as it
+/// goes. Only a form that is there whole changes that, by the mask in its
+/// place.
 pub struct Lagging<'a> {
     forms: &'a Forms,
     /// Of each form, in their order, and whether the text ends in the
@@ -599,6 +608,8 @@ pub struct Lagging<'a> {
     begun: Vec<Begun>,
     is_begun: bool,
     lag: usize,
+    /// Whether the text is one of lines that no form runs over.
+    is_in_lines: bool,
     /// How many bytes came, and how many of them were let out or masked.
     came: usize,
     settled: usize,
@@ -611,12 +622,14 @@ pub struct Lagging<'a> {
 
 impl Lagging<'_> {
     /// The next piece: what of the text so far is `lag` bytes before its
-    /// end, masked. It may let out nothing.
+    /// end or in a line that ended, masked. It may let out nothing.
     pub fn push(&mut self, piece: &[u8]) -> Vec<u8> {
         let mut out = Vec::with_capacity(piece.len());
         for byte in piece {
             self.take(*byte);
-            self.settle(self.came.saturating_sub(self.lag), &mut out);
+            let ends_a_line = self.is_in_lines && *byte == b'\n';
+            let kept_back = if ends_a_line { 0 } else { self.lag };
+            self.settle(self.came.saturating_sub(kept_back), &mut out);
         }
         out
     }
@@ -929,11 +942,15 @@ mod tests {
     }
 
     /// What the rule says is let out of `text` while it is kept back by
-    /// `lag`: at each byte that more than `lag` came behind, the longest
-    /// form that begins there is masked.
+    /// `lag`: at each byte that more than `lag` came behind, or a line feed
+    /// that no form holds, the longest form that begins there is masked.
     fn by_the_rule_behind(forms: &[Vec<u8>], text: &[u8], lag: usize) -> Vec<u8> {
+        let is_in_lines = !forms.iter().any(|form| form.contains(&b'\n'));
+        let ended = text.iter().rposition(|byte| *byte == b'\n');
+        let in_a_line = ended.filter(|_| is_in_lines).map_or(0, |at| at + 1);
+        let kept_back = lag.min(text.len() - in_a_line);
         let (mut out, mut rest) = (Vec::new(), text);
-        while rest.len() > lag {
+        while rest.len() > kept_back {
             let begins = forms.iter().filter(|form| rest.starts_with(form));
             let masked = begins.map(Vec::len).max();
             out.extend(masked.map_or(&rest[..1], |_| MASK.as_bytes()));
@@ -979,6 +996,35 @@ mod tests {
         assert_eq!((out_of("and sk-c"), out_of("and sk-?")), (4, 8));
     }
 
+    /// A line is let out as it ends, with all before it and whatever it
+    /// says, and what is behind it waits as ever.
+    #[test]
+    fn a_line_is_let_out_as_it_ends_where_no_form_holds_a_line_feed() {
+        let key = "sk-canary-0123456789";
+        let forms = Forms::of_credentials(&[key]);
+        let mut lagging = forms.lagging();
+        for (line, out) in [
+            ("data: sk-canary-01\n", "data: sk-canary-01\n"),
+            ("data: sk-canary-0?\r\n", "data: sk-canary-0?\r\n"),
+            ("\n", "\n"),
+            ("sk-canary-0123456789\n", "[REDACTED]\n"),
+            ("and sk-c", ""),
+            ("anary-0123456789, so\nsk-c", "and [REDACTED], so\n"),
+        ] {
+            let let_out = String::from_utf8(lagging.push(line.as_bytes())).unwrap();
+            assert_eq!(let_out, out, "{line:?}");
+        }
+        assert_eq!(lagging.finish(), b"sk-c");
+
+        // A credential of two lines is masked over its line feed, and
+        // nothing of a text is let out for a line's end.
+        let forms = Forms::of_credentials(&["first line\nsecond"]);
+        let mut lagging = forms.lagging();
+        assert!(lagging.push(b"x\nfirst line\n").is_empty());
+        assert!(lagging.push(b"second\n").is_empty());
+        assert_eq!(lagging.finish(), b"x\n[REDACTED]\n");
+    }
+
     #[test]
     fn a_text_is_kept_back_by_a_power_of_two_that_its_longest_form_is_within() {
         // Hexadecimal is the longest form of these: two bytes for each.
@@ -1002,10 +1048,10 @@ mod tests {
     /// that begins within what was masked is none.
     #[test]
     fn a_text_that_is_kept_back_is_masked_as_a_stream_masks_it() {
-        for credential in [KEY, "aab", "aaaa", "abababac"] {
+        for credential in [KEY, "aab", "aaaa", "abababac", "ab\nab"] {
             let forms = Forms::of_credentials(&[credential]);
             let encoded = b64::encode(credential.as_bytes());
-            let filler = "y aaab abab".repeat(MIN_LAG_BYTES / 8);
+            let filler = "y aaab\nabab".repeat(MIN_LAG_BYTES / 8);
             let body = format!(
                 "x{credential}{credential}{filler}{credential}= {encoded}={} {}",
                 &encoded[..3],
@@ -1030,8 +1076,8 @@ mod tests {
         /// it.
         #[test]
         fn each_piece_lets_out_what_the_rule_says_of_the_text_kept_back(
-            credentials in vec("[ab]{1,3}|[ab]{4,12}", 0..4),
-            pieces in vec("[ab6172 ]{0,9}|[ab]{0,300}", 0..10),
+            credentials in vec("[ab]{1,3}|[ab]{4,12}|[ab]\n[ab]{2}", 0..4),
+            pieces in vec("[ab6172 \n]{0,9}|[ab]{0,300}", 0..10),
         ) {
             let credentials: Vec<_> = credentials.iter().map(String::as_str).collect();
             let forms = Forms::of_credentials(&credentials);
@@ -1052,7 +1098,7 @@ mod tests {
         fn two_credentials_let_out_pieces_as_long_of_one_answer(
             one in "[a-z_-]{4,60}",
             other in "[a-z_-]{4,60}",
-            pieces in vec(("[a-z ]{0,300}", any::<bool>(), any::<prop::sample::Index>()), 1..8),
+            pieces in vec(("[a-z \n]{0,300}", any::<bool>(), any::<prop::sample::Index>()), 1..8),
         ) {
             let pieces: Vec<String> = pieces
                 .iter()

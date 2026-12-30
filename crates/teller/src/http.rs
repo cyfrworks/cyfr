@@ -623,9 +623,10 @@ async fn next_piece(body: &mut Incoming) -> Result<Option<Bytes>, Failed> {
 }
 
 /// Passes `body` on with the credential masked. Whoever asked may have
-/// chosen what it says, and was not given the credential: so each piece is
-/// passed on a set length behind where the body has come to, and how much of
-/// it came through says nothing of what the credential begins with.
+/// chosen what it says, and was not given the credential: so it is passed on
+/// a set length behind where it has come to, or as far as a line of it has
+/// ended, and how much of it came through says nothing of what the credential
+/// begins with.
 async fn relay(
     mut body: Incoming,
     mask: &Forms,

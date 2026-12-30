@@ -1267,7 +1267,7 @@ fn credentials_in_a_text() -> impl Strategy<Value = (Vec<String>, String)> {
             .collect();
         let piece = prop_oneof![
             3 => select(forms),
-            2 => "[a-c0-2 /+_.\"=-]{0,6}",
+            2 => "[a-c0-2 /+_.\"=\n-]{0,6}",
             // The beginning of a form, which is none.
             1 => (select(credentials.clone()), any::<prop::sample::Index>())
                 .prop_map(|(credential, cut)| credential[..cut.index(credential.len())].to_owned()),
