@@ -38,7 +38,7 @@ async function ground(nodes: NodeView[], posture: Posture = "desk", more: Record
   await people.know();
   await people.refresh();
   kernel.calls.length = 0;
-  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, posture: () => posture };
+  const made: Ground = { kernel: kernel.as, people, appearance: new Appearance(kernel.as), asks: { open() {}, copy() {} }, go() {}, handed: () => undefined, posture: () => posture };
   /** The window is made as wide as a desk's, or as narrow as a hand's. */
   const resized = (to: Posture) => {
     posture = to;
