@@ -6,6 +6,7 @@
 package guard
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,7 +45,7 @@ func (i *islandNames) answer(query []byte) []byte {
 	i.mu.Lock()
 	i.was = append(i.was, m.Questions[0].Name.String())
 	i.mu.Unlock()
-	return packed(dnsmessage.Header{ID: m.ID, Response: true}, &m.Questions[0], [][4]byte{{192, 0, 2, 7}}, false)
+	return packed(dnsmessage.Header{ID: m.ID, Response: true}, &m.Questions[0], []netip.Addr{netip.MustParseAddr("192.0.2.7")}, false)
 }
 
 func startIslandNames(t *testing.T) *islandNames {
@@ -163,7 +164,12 @@ func (a asker) says(t *testing.T, network, name string, kind dnsmessage.Type) st
 	}
 	said := []string{strings.TrimPrefix(m.RCode.String(), "RCode")}
 	for _, r := range m.Answers {
-		said = append(said, netip.AddrFrom4(r.Body.(*dnsmessage.AResource).A).String())
+		switch body := r.Body.(type) {
+		case *dnsmessage.AResource:
+			said = append(said, netip.AddrFrom4(body.A).String())
+		case *dnsmessage.AAAAResource:
+			said = append(said, netip.AddrFrom16(body.AAAA).String())
+		}
 	}
 	return strings.Join(said, " ")
 }
@@ -189,10 +195,10 @@ func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 		}{
 			{"api.example.com.", dnsmessage.TypeA, "Success 1.2.3.4 1.2.3.5"},
 			{"API.Example.com.", dnsmessage.TypeA, "Success 1.2.3.4 1.2.3.5"},
-			// A space has no IPv6, and its host nothing else.
-			{"api.example.com.", dnsmessage.TypeAAAA, "Success"},
+			{"api.example.com.", dnsmessage.TypeAAAA, "Success 2606:4700::1111"},
 			{"api.example.com.", dnsmessage.TypeTXT, "Success"},
 			{"six.example.com.", dnsmessage.TypeA, "Success"},
+			{"six.example.com.", dnsmessage.TypeAAAA, "Success 2606:4700::1111"},
 			{"c2VjcmV0.attacker.example.", dnsmessage.TypeA, "NameError"},
 			{"c2VjcmV0.attacker.example.", dnsmessage.TypeTXT, "NameError"},
 			{"c2VjcmV0.api.example.com.", dnsmessage.TypeA, "NameError"},
@@ -207,6 +213,38 @@ func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	}
 	if asked := island.asked(); len(asked) != 0 {
 		t.Fatalf("the island's resolver was asked %q", asked)
+	}
+}
+
+// A person's VM's keeper resolves a session's hosts again, by the VM's guard's
+// answers: each has the addresses it was admitted with there too, one that has
+// an IPv6 address alone among them, so none keeps the session from starting.
+func TestEachAdmittedHostResolvesAgainInAVM(t *testing.T) {
+	ts := startServer(t, "net:[1]")
+	files := four(t)
+	machine := askerOf(t, files[1], files[2])
+	r := dialRaw(t, ts.path)
+	if m := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","machine_uid":30201,"reach":"hosts","hosts":[
+		{"name":"both.example.com","addresses":["1.2.3.4","2606:4700::1111"]},{"name":"six.example.com","addresses":["2606:4700::1111"]}]}`), files...); m.Type != TypeAdmitted {
+		t.Fatalf("the admit answered %+v", m)
+	}
+	resolver := &net.Resolver{PreferGo: true, Dial: func(ctx context.Context, network, _ string) (net.Conn, error) {
+		to := machine.udp
+		if network == "tcp" {
+			to = machine.tcp
+		}
+		return (&net.Dialer{}).DialContext(ctx, network, to)
+	}}
+	for host, want := range map[string][]string{"both.example.com": {"1.2.3.4", "2606:4700::1111"}, "six.example.com": {"2606:4700::1111"}} {
+		addrs, err := resolver.LookupNetIP(t.Context(), "ip", host)
+		var got []string
+		for _, a := range addrs {
+			got = append(got, a.Unmap().String())
+		}
+		slices.Sort(got)
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%s resolves to %q (%v), want %q", host, got, err, want)
+		}
 	}
 }
 

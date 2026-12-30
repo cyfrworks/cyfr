@@ -6,6 +6,7 @@ package guard
 import (
 	"errors"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"golang.org/x/net/dns/dnsmessage"
@@ -13,12 +14,14 @@ import (
 
 // known is what a route's names are answered from: every name, by the
 // island's resolver, or its hosts alone, by the guard itself, each with the
-// IPv4 addresses it was admitted with. A query for one of those goes no
+// addresses it was admitted with. A space reaches no IPv6 address, and is told
+// of a host's all the same: one that has no other is a host it may name, and
+// cannot reach. A query for one of those goes no
 // further than the guard: a name may hold whatever its asker puts in it, and
 // whoever runs its domain reads that.
 type known struct {
 	every bool
-	hosts map[string][][4]byte
+	hosts map[string][]netip.Addr
 }
 
 const (
@@ -35,18 +38,17 @@ const (
 	plainAnswerBytes = 512
 )
 
-// knownOf is what r's reach knows: a space reaches no IPv6 address, so its
-// hosts have none.
+// knownOf is what r's reach knows.
 func knownOf(r *route) known {
 	if r.reach == ReachIsland || r.reach == ReachRole {
 		return known{every: true}
 	}
-	hosts := map[string][][4]byte{}
+	hosts := map[string][]netip.Addr{}
 	for _, h := range r.hosts {
 		hosts[h.Name] = nil
 		for _, a := range h.Addresses {
-			if addr, err := netip.ParseAddr(a); err == nil && addr.Is4() {
-				hosts[h.Name] = append(hosts[h.Name], addr.As4())
+			if addr, err := netip.ParseAddr(a); err == nil {
+				hosts[h.Name] = append(hosts[h.Name], addr)
 			}
 		}
 	}
@@ -80,9 +82,9 @@ func (k known) answer(query []byte, stream bool) (answer []byte, held bool) {
 	if !held {
 		header.RCode = dnsmessage.RCodeNameError
 	}
-	if q.Type != dnsmessage.TypeA || q.Class != dnsmessage.ClassINET {
-		addresses = nil
-	}
+	addresses = slices.DeleteFunc(slices.Clone(addresses), func(a netip.Addr) bool {
+		return q.Class != dnsmessage.ClassINET || q.Type != typeOf(a)
+	})
 	answer = packed(header, &q, addresses, extended)
 	if !stream && len(answer) > room {
 		header.Truncated = true
@@ -122,9 +124,17 @@ func questionOf(p *dnsmessage.Parser) (q dnsmessage.Question, room int, extended
 	}
 }
 
+// typeOf is the type of the record that has a.
+func typeOf(a netip.Addr) dnsmessage.Type {
+	if a.Is4() {
+		return dnsmessage.TypeA
+	}
+	return dnsmessage.TypeAAAA
+}
+
 // packed is the message of header, the question it answers and its addresses,
 // or nil for one that cannot be written.
-func packed(header dnsmessage.Header, q *dnsmessage.Question, addresses [][4]byte, extended bool) []byte {
+func packed(header dnsmessage.Header, q *dnsmessage.Question, addresses []netip.Addr, extended bool) []byte {
 	b := dnsmessage.NewBuilder(nil, header)
 	b.EnableCompression()
 	if q != nil {
@@ -132,7 +142,14 @@ func packed(header dnsmessage.Header, q *dnsmessage.Question, addresses [][4]byt
 			return nil
 		}
 		for _, a := range addresses {
-			if b.AResource(dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: answerSeconds}, dnsmessage.AResource{A: a}) != nil {
+			h := dnsmessage.ResourceHeader{Name: q.Name, Class: dnsmessage.ClassINET, TTL: answerSeconds}
+			var err error
+			if a.Is4() {
+				err = b.AResource(h, dnsmessage.AResource{A: a.As4()})
+			} else {
+				err = b.AAAAResource(h, dnsmessage.AAAAResource{AAAA: a.As16()})
+			}
+			if err != nil {
 				return nil
 			}
 		}
