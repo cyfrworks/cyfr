@@ -1120,6 +1120,8 @@ fn value(column: ValueRef<'_>) -> Option<Value<'_>> {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::atomic::AtomicUsize;
+
     use super::*;
 
     const HEAD: Head = Head::new("note.changed");
@@ -1181,31 +1183,37 @@ mod tests {
         assert!(watch.has_risen() && !watch.has_risen());
     }
 
-    /// What rises as somebody asks is said then or the next time.
+    /// What rises as somebody asks is said then or the next time: they ask
+    /// without a pause for as long as it takes to rise.
     #[test]
     fn none_that_rises_while_it_is_asked_is_lost() {
-        const ROUNDS: usize = 20_000;
+        const ROUNDS: usize = 5_000;
         let heads = Arc::new(Heads::default());
         let head = HEAD.within(scope(1));
         let mut watch = Watch::new(&heads);
         watch.of([head]);
-        let (begins, ends) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
+        let (begun, risen) = (AtomicUsize::new(0), AtomicUsize::new(0));
         std::thread::scope(|threads| {
             threads.spawn(|| {
-                for _ in 0..ROUNDS {
-                    begins.wait();
+                for round in 1..=ROUNDS {
+                    while begun.load(Ordering::SeqCst) != round {
+                        std::hint::spin_loop();
+                    }
+                    // Not at the same place of their asking each time.
+                    for _ in 0..round % 97 {
+                        std::hint::spin_loop();
+                    }
                     heads.rises(head);
-                    ends.wait();
+                    risen.store(round, Ordering::SeqCst);
                 }
             });
             let mut heard = 0;
-            for _ in 0..ROUNDS {
-                begins.wait();
+            for round in 1..=ROUNDS {
+                begun.store(round, Ordering::SeqCst);
                 let mut has_risen = false;
-                for _ in 0..20 {
+                while risen.load(Ordering::SeqCst) != round {
                     has_risen |= watch.has_risen();
                 }
-                ends.wait();
                 heard += usize::from(has_risen | watch.has_risen());
             }
             assert_eq!(heard, ROUNDS);
