@@ -45,7 +45,7 @@ pub use brain::{
     BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel, BrainModels,
     BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram, BrainQuestion,
     BrainRefused, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart, BrainStatus,
-    BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse, BrainWoke,
+    BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse,
 };
 pub use browser::{
     Browser, BrowserAct, BrowserAsk, BrowserFailed, BrowserFile, BrowserHears, BrowserLeft,

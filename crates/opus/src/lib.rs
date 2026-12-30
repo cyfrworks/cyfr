@@ -68,10 +68,10 @@ pub use programs::{
     BrainChoice, BrainCounts, BrainFailure, BrainField, BrainFormat, BrainLeft, BrainModel,
     BrainModels, BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram,
     BrainQuestion, BrainRefused, BrainReply, BrainRun, BrainSaid, BrainSession, BrainStart,
-    BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse,
-    BrainWoke, Browser, BrowserAct, BrowserAsk, BrowserFailed, BrowserFile, BrowserHears,
-    BrowserLeft, BrowserOver, BrowserPage, BrowserPerson, BrowserSaid, BrowserTabBy, BrowserTabs,
-    PROGRAMS_CHANGED, ProgramUser, Programs, SESSION_ENDED, SESSION_ENDS,
+    BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated, BrainUse, Browser,
+    BrowserAct, BrowserAsk, BrowserFailed, BrowserFile, BrowserHears, BrowserLeft, BrowserOver,
+    BrowserPage, BrowserPerson, BrowserSaid, BrowserTabBy, BrowserTabs, PROGRAMS_CHANGED,
+    ProgramUser, Programs, SESSION_ENDED, SESSION_ENDS,
 };
 pub use runs::{
     Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded, RunEvent, RunState,

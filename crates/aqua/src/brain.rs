@@ -426,6 +426,11 @@ const BRAIN_OVER: Refusal = Refusal::new(
     Reason::new("program_brain_ended"),
     "The program ended before it answered.",
 );
+const SAID_TOO_MUCH: Refusal = Refusal::new(
+    Class::Unavailable,
+    Reason::new("program_said_too_much"),
+    "The program said more than one answer holds.",
+);
 const SAID_NOTHING: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_said_nothing"),
@@ -470,6 +475,10 @@ pub(crate) fn failed(kind: BrainFailure) -> Refusal {
     Refusal::new(class, Reason::new(reason), message)
 }
 
+/// The most bytes of what a program says before it calls something or rests:
+/// as much as a model's answer may have, which is one run's output.
+const MAX_SAID_BYTES: usize = 1024 * 1024;
+
 /// What a program has said so far of the answer it is giving to one turn.
 ///
 /// A program that goes on with its session may answer first what an earlier
@@ -507,6 +516,9 @@ impl Hearing {
         let own = |post: &String| self.posts.contains(post);
         match said {
             BrainSaid::Said { text, .. } => {
+                if self.said.len() + text.len() > MAX_SAID_BYTES {
+                    return done(BrainEnd::Failed(SAID_TOO_MUCH));
+                }
                 if !self.said.is_empty() {
                     self.said.push_str("\n\n");
                 }
@@ -939,6 +951,35 @@ mod tests {
         assert_eq!(since, unheard);
         // One whose turn has told it all of that is told none of it again.
         assert!(before(&telling(&asked, None), Past::Unheard).is_empty());
+    }
+
+    /// However a program divides what it says, it says no more in one answer
+    /// than an answer holds. What it said before it called something is no
+    /// part of what it says after.
+    #[test]
+    fn a_program_that_never_stops_saying_something_has_failed() {
+        let says = |text: &str| BrainSaid::Said {
+            message: "m".to_owned(),
+            text: text.to_owned(),
+        };
+        let calls = || {
+            BrainSaid::Calls(opus::BrainCall {
+                call: "c".to_owned(),
+                tool: "files".to_owned(),
+                arguments: prima::json::Members::new(),
+            })
+        };
+        for piece in ["x".repeat(1_000), "x".to_owned()] {
+            let mut hearing = Hearing::of(Vec::new(), None);
+            for _ in 0..2 {
+                assert!(hearing.hears(says(&"x".repeat(MAX_SAID_BYTES))).is_none());
+                assert!(hearing.hears(calls()).is_some());
+            }
+            let mut said = (1..=MAX_SAID_BYTES).map(|_| hearing.hears(says(&piece)));
+            let ended = said.find_map(|said| said).unwrap();
+            let failed = BrainEnd::Failed(SAID_TOO_MUCH);
+            assert_eq!(ended, [TurnEvent::BrainDone(failed)]);
+        }
     }
 
     /// A program that goes on with its session answers first what an

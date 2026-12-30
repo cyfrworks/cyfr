@@ -83,10 +83,12 @@ const RETRY_EVERY: Duration = Duration::from_secs(1);
 const FOUND_WITHIN: Duration = Duration::from_secs(10);
 /// The most bytes of an answer that wait here for the driver to take them.
 const MAX_WAITING_BYTES: usize = 256 << 10;
-/// The most bytes of what a program says itself that are kept while nobody
-/// asks for it. Past them no more is read, of its requests either, until
-/// somebody does.
+/// The most bytes that what a program says itself is kept in while nobody
+/// asks for it, and what keeping a line takes beside its own bytes and its
+/// place. Past them no more is read, of its requests either, until somebody
+/// does.
 const MAX_KEPT_BYTES: usize = 8 << 20;
+const LINE_BYTES: usize = 32;
 
 /// The room the bodies of requests have at once: the home's, and each
 /// person's share of it.
@@ -138,11 +140,35 @@ pub(super) struct Kept {
 
 #[derive(Default)]
 struct Lines {
-    next: VecDeque<Vec<u8>>,
-    bytes: usize,
+    /// Each in no more than its own bytes take.
+    next: VecDeque<Box<[u8]>>,
+    /// What they are kept in beside their places.
+    beside: usize,
     over: Option<Over>,
     /// Whether somebody reads for whoever has the session.
     is_read: bool,
+}
+
+impl Lines {
+    /// What they are kept in, with the places nothing is in.
+    fn held_bytes(&self) -> usize {
+        self.next.capacity() * size_of::<Box<[u8]>>() + self.beside
+    }
+
+    fn keeps(&mut self, line: Vec<u8>) {
+        self.beside += line.len() + LINE_BYTES;
+        self.next.push_back(line.into());
+    }
+
+    fn takes(&mut self) -> Option<Vec<u8>> {
+        let line = self.next.pop_front()?;
+        self.beside -= line.len() + LINE_BYTES;
+        // The places go with the last that was in one.
+        if self.next.is_empty() {
+            self.next = VecDeque::new();
+        }
+        Some(line.into())
+    }
 }
 
 impl Kept {
@@ -153,8 +179,7 @@ impl Kept {
             let more = self.more.notified();
             {
                 let mut lines = lock(&self.lines);
-                if let Some(line) = lines.next.pop_front() {
-                    lines.bytes -= line.len();
+                if let Some(line) = lines.takes() {
                     self.taken.notify_one();
                     return Line::Said(line);
                 }
@@ -169,10 +194,7 @@ impl Kept {
     fn keeps(&self, line: Line) {
         let mut lines = lock(&self.lines);
         match line {
-            Line::Said(line) => {
-                lines.bytes += line.len();
-                lines.next.push_back(line);
-            }
+            Line::Said(line) => lines.keeps(line),
             Line::Over(over) => {
                 lines.over.get_or_insert(over);
             }
@@ -184,7 +206,7 @@ impl Kept {
     async fn has_room(&self) {
         loop {
             let taken = self.taken.notified();
-            if lock(&self.lines).bytes <= MAX_KEPT_BYTES {
+            if lock(&self.lines).held_bytes() <= MAX_KEPT_BYTES {
                 return;
             }
             taken.await;
@@ -738,4 +760,40 @@ async fn any(each: &mut Vec<BoxFuture<'static, Id>>) -> Id {
         Poll::Pending
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Whether `kept` has room for more just now.
+    async fn has_room(kept: &Kept) -> bool {
+        tokio::select! {
+            biased;
+            () = kept.has_room() => true,
+            () = std::future::ready(()) => false,
+        }
+    }
+
+    /// Lines that say nothing are kept in as much as any, so nobody has more
+    /// than there is room for of them either.
+    #[tokio::test]
+    async fn a_line_that_says_nothing_takes_room_all_the_same() {
+        for bytes in [0, 100, 1 << 20] {
+            let kept = Kept::default();
+            let mut lines = 0;
+            while has_room(&kept).await {
+                kept.keeps(Line::Said(vec![b'x'; bytes]));
+                lines += 1;
+                // The last of them may go past it.
+                assert!((lines - 1) * (bytes + 32) <= MAX_KEPT_BYTES, "{lines}");
+            }
+            // Once somebody read them there is all of it again.
+            for _ in 0..lines {
+                assert!(matches!(kept.line().await, Line::Said(_)));
+            }
+            assert!(has_room(&kept).await);
+            assert_eq!(lock(&kept.lines).held_bytes(), 0);
+        }
+    }
 }

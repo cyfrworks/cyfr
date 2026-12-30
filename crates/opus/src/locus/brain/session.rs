@@ -22,6 +22,12 @@ use super::question::{Question, Unfit};
 use super::value::Id;
 use super::{Unread, VERSION};
 
+/// The most calls, questions and runs of its own tools that a program has
+/// open at once. A question among them is held whole, and can be as long as a
+/// line is.
+const MAX_OPEN: usize = 1_024;
+const MAX_QUESTIONS: usize = 16;
+
 /// How a driver's process ended for whoever held it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum End {
@@ -34,6 +40,8 @@ pub(crate) enum End {
     /// A line of its read, and was none the wire allows there: the two no
     /// longer agree on what was asked and what was answered.
     OutOfTurn,
+    /// Its program has more open at once than any may.
+    TooMuch,
     /// A line of its was lost before it was read.
     Dropped,
     /// It speaks an older wire than this home, so Locus is of an earlier
@@ -51,6 +59,7 @@ impl End {
             Self::Exited => "exited",
             Self::Unread(why) => why.word(),
             Self::OutOfTurn => "out_of_turn",
+            Self::TooMuch => Unread::TooLarge.word(),
             Self::Dropped => "dropped",
             Self::OldDriver => "old_driver",
             Self::NewDriver => "new_driver",
@@ -489,7 +498,12 @@ impl Session {
             // Whoever passes those on takes them before the session reads.
             | Event::Relay(_) => false,
         };
-        in_turn.then_some(()).ok_or(End::OutOfTurn)
+        if !in_turn {
+            return Err(End::OutOfTurn);
+        }
+        let open = self.asks.len() + self.questions.len() + self.own.len();
+        let is_within = open <= MAX_OPEN && self.questions.len() <= MAX_QUESTIONS;
+        is_within.then_some(()).ok_or(End::TooMuch)
     }
 
     /// A start that goes on with a session is answered with that one, and
@@ -825,6 +839,12 @@ mod tests {
         })
     }
 
+    fn of_the_work(mut line: Value) -> Value {
+        line["gen"] = json!(3);
+        line["work"] = json!("trn");
+        line
+    }
+
     /// A session, and the time it is told.
     struct Held {
         session: Session,
@@ -863,10 +883,13 @@ mod tests {
         }
 
         /// A native event of the work.
-        fn native(&mut self, mut line: Value) {
-            line["gen"] = json!(3);
-            line["work"] = json!("trn");
-            self.says(line);
+        fn native(&mut self, line: Value) {
+            self.says(of_the_work(line));
+        }
+
+        /// How such an event ends the session.
+        fn ends(&mut self, line: Value) -> End {
+            self.reads(of_the_work(line)).unwrap_err()
         }
 
         fn idles(&mut self, answered: &[&str]) {
@@ -955,6 +978,44 @@ mod tests {
         held.says(json!({"t": "accepted", "id": "w"}));
         assert!(!held.session.woke());
         assert_eq!(held.session.over(), None);
+    }
+
+    /// What a program has open is held until it ends, so there is only so
+    /// much of it, whichever it is of.
+    #[test]
+    fn a_program_has_only_so_much_open_at_once() {
+        let runs = |at: usize, phase: &str| {
+            json!({"t": "own", "call": format!("c{at}"), "name": "Bash", "kind": "run",
+                "phase": phase})
+        };
+        let asks = |at: usize| json!({"t": "ask", "ask": format!("k{at}"), "name": "files", "arguments": {}});
+        let questions = |at: usize| {
+            let mut form = form();
+            form["question"] = format!("q{at}").into();
+            form
+        };
+        // What is ended is open no more, however much there was of it.
+        let mut held = Held::at_work();
+        held.posts("p");
+        for at in 0..2 * MAX_OPEN {
+            held.native(runs(at, "start"));
+            held.native(runs(at, "end"));
+        }
+        for at in 0..MAX_OPEN {
+            held.native(runs(at, "start"));
+        }
+        assert_eq!(held.ends(asks(0)), End::TooMuch);
+
+        let mut held = Held::at_work();
+        held.posts("p");
+        (0..MAX_OPEN).for_each(|at| held.native(asks(at)));
+        assert_eq!(held.ends(asks(MAX_OPEN)), End::TooMuch);
+
+        let mut held = Held::at_work();
+        held.posts("p");
+        (0..MAX_QUESTIONS).for_each(|at| held.native(questions(at)));
+        assert_eq!(held.ends(questions(MAX_QUESTIONS)), End::TooMuch);
+        assert_eq!(End::TooMuch.word(), "too_large");
     }
 
     /// What a program that waits says is what it used and what it goes on

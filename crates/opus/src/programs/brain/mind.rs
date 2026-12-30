@@ -247,11 +247,6 @@ impl Mind {
         on.map(|it| it.as_str().to_owned()).collect()
     }
 
-    /// Whether the program began something by itself that no turn has yet.
-    pub(super) fn has_woken(&self) -> bool {
-        self.session.woke()
-    }
-
     /// Whether it is at something though no turn has it: something of its
     /// own runs, it began something by itself, or it said something nobody
     /// has read. What runs is told by what it says last of that, so none of
