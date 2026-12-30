@@ -26,6 +26,7 @@ export type EntryForkAnswer = { asked: { card: CardId } } | { forked: { entry: E
 /** One reagent, tincture or scroll, its versions, its source and its last build. */
 export interface EntryInspectArgs {
   after?: Path;
+  digest?: Digest;
   entry: Entry;
   file?: Path;
   from?: number;
@@ -33,7 +34,7 @@ export interface EntryInspectArgs {
   log?: BuildId;
   webhook?: string;
 }
-export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { webhook: { fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; others: Array<string> } };
+export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { webhook: { fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; others: Array<string> } };
 
 /** Make a version you built public in a registry. */
 export interface EntryPublishArgs {
@@ -83,6 +84,7 @@ export type Content = { text: string } | { base64: string };
 
 export interface Described {
   digest: Digest;
+  files?: Files;
   manifest: Record<string, unknown>;
   version: Version;
 }
@@ -94,6 +96,12 @@ export type Entry = string;
 export interface File {
   bytes: number;
   path: Path;
+}
+
+export interface Files {
+  digest: Digest;
+  files: Array<File>;
+  more: boolean;
 }
 
 export type Follows = "release" | "pinned";
@@ -181,6 +189,7 @@ export const operations = {
     "words": {
       "labels": {
         "after": "After",
+        "digest": "Digest",
         "entry": "Entry",
         "file": "File",
         "from": "From",

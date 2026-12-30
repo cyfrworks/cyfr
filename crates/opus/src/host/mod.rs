@@ -48,10 +48,12 @@ use crate::locus::host::{Answer, Call};
 use crate::locus::{LocusClient, read_attempt_id};
 use crate::places::{BUSY, CALL_WAITS, Place, Use};
 use crate::runs::{
-    EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere, undecided,
+    Answered, EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere,
+    undecided,
 };
 use crate::tables::OpusTables;
 use crate::{Opus, rows};
+use compendium::described;
 
 use shown::{Guard, Looked, Unasked};
 
@@ -175,6 +177,17 @@ impl Live<'_, '_> {
         of.compendium
             .entries()
             .runnable(&self.rows, &self.run.entry)
+    }
+
+    /// Which case its function `returned`, as the version that ran declares
+    /// what it returns. None of one that declares no `result`.
+    fn case_of(&self, of: &Of, returned: &Value) -> Result<Option<Answered>, Refusal> {
+        let entries = of.compendium.entries();
+        let functions = entries.inspect(&self.rows, &self.run.entry)?.functions;
+        let function = functions.as_ref();
+        let function = function.and_then(|all| described(all, &self.run.function));
+        let returns = function.and_then(|function| function.get("result"));
+        Ok(returns.and_then(|returns| Answered::of(returned, returns)))
     }
 }
 

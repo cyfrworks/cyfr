@@ -606,6 +606,7 @@ impl<'t, 'x> Acts<'t, 'x> {
             let new = NewRun {
                 person: self.live.person(),
                 standing: Some(self.id),
+                thread: None,
                 origin,
                 entry,
                 function,

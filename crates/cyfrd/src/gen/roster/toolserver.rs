@@ -59,6 +59,16 @@ pub(super) mod toolserver {
             });
         table
             .operation::<
+                ::opus::ops::ToolserverInspect,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.inspect(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::opus::ops::ToolserverList,
             >({
                 let owner = owner.clone();
@@ -92,6 +102,7 @@ pub(super) mod toolserver {
         held.operation::<::opus::ops::ToolserverCall>().await;
         held.operation::<::opus::ops::ToolserverCreate>().await;
         held.operation::<::opus::ops::ToolserverDelete>().await;
+        held.operation::<::opus::ops::ToolserverInspect>().await;
         held.operation::<::opus::ops::ToolserverList>().await;
         held.operation::<::opus::ops::ToolserverUpdate>().await;
     }

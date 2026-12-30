@@ -4,6 +4,7 @@
 package backends
 
 import (
+	"slices"
 	"sync"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -24,23 +25,28 @@ import (
 // It takes no other lock and does no I/O: the table may read it under its
 // own lock, never the other way round.
 type buffers struct {
-	mu    sync.Mutex
-	bound uint64
-	total uint64
-	outs  map[*output]uint64 // each session's holding as last charged
+	mu         sync.Mutex
+	bound      uint64
+	total      uint64
+	outs       map[*output]uint64 // each session's holding as last charged
+	maskStderr func(lb.StderrSnapshot, []string) string
 }
 
-// output is one session's output as the role holds it, guarded by its
-// buffers' lock: its buffer, its framer (a run session's lines) or masker
-// (a terminal's bytes), its process's end as the answers tell it, and the
-// channel its readers wait on, closed and replaced at each change.
+// output is one session's output as the role holds it. The session's event
+// goroutine alone uses its framer or masker. The buffers lock guards the
+// published buffer, the process's end, and the channel readers wait on,
+// closed and replaced at each change.
 type output struct {
 	home    string // whose session's it is
 	id      string
 	secrets []string
 	buf     *lb.Buffer
 	lines   *lb.Lines
-	masker  *lb.Masker
+	masker  terminalMasker
+
+	// refusedHosts are the hosts its process asked for by name and did not
+	// reach, as the keeper said them.
+	refusedHosts []protocol.RefusedHost
 
 	ended    bool
 	exitCode *int
@@ -49,8 +55,14 @@ type output struct {
 	gone     bool // forgotten: never charged to the count again
 }
 
+// terminalMasker is the stream of masked bytes for one terminal.
+type terminalMasker interface {
+	Chunk([]byte) []byte
+	End() []byte
+}
+
 func newBuffers(bound uint64) *buffers {
-	return &buffers{bound: bound, outs: map[*output]uint64{}}
+	return &buffers{bound: bound, outs: map[*output]uint64{}, maskStderr: lb.StderrSnapshot.Tail}
 }
 
 // open is the output of a session of home's, masking with its owner's secrets,
@@ -90,16 +102,21 @@ func (b *buffers) forget(o *output) {
 // stdout buffers what the process wrote to its stdout, framed and masked,
 // and answers whether a line past its bound must kill it.
 func (b *buffers) stdout(o *output, data []byte) (killed bool) {
+	var lines []string
+	if o.lines != nil {
+		lines, killed = o.lines.Write(data)
+	} else {
+		data = o.masker.Chunk(data)
+	}
+
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if o.lines != nil {
-		var lines []string
-		lines, killed = o.lines.Write(data)
 		for _, line := range lines {
 			o.buf.Append([]byte(line))
 		}
 	} else {
-		o.buf.Append(o.masker.Chunk(data))
+		o.buf.Append(data)
 	}
 	b.changedLocked(o)
 	return killed
@@ -113,24 +130,42 @@ func (b *buffers) stderr(o *output, data []byte) {
 	b.changedLocked(o)
 }
 
+// refused is a host the process asked for by name and did not reach. One that
+// spells a value it was shown is not kept.
+func (b *buffers) refused(o *output, host protocol.RefusedHost) {
+	if lb.Spells(host.Host, o.secrets) {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(o.refusedHosts) < lb.MaxRefusedHosts {
+		o.refusedHosts = append(o.refusedHosts, host)
+	}
+}
+
 // end is the process's end: what the framer or masker still holds is
 // buffered, and every later answer says it ended, with its exit code and
 // what ended it for memory where its own end was known (byService false).
 // It answers whether the last line was past its bound.
 func (b *buffers) end(o *output, exit protocol.Exited, byService bool) (killed bool) {
+	var last []byte
+	if o.lines != nil {
+		var line string
+		var ok bool
+		if line, ok, killed = o.lines.Flush(); ok {
+			last = []byte(line)
+		}
+	} else {
+		last = o.masker.End()
+	}
+
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if o.ended {
 		return false
 	}
-	if o.lines != nil {
-		var line string
-		var ok bool
-		if line, ok, killed = o.lines.Flush(); ok {
-			o.buf.Append([]byte(line))
-		}
-	} else if rest := o.masker.End(); len(rest) > 0 {
-		o.buf.Append(rest)
+	if last != nil {
+		o.buf.Append(last)
 	}
 	o.ended = true
 	if !byService {
@@ -223,14 +258,15 @@ func (o *output) wakeLocked() {
 }
 
 // reading is what a recv or an output answers at one instant: some of the
-// entries, their cost to the answer, how many before them were dropped, and the
-// session's end. The end is told with the last entry and not before, since a
+// entries, their cost to the answer, how many before them were dropped, the
+// hosts its process was refused so far, and the session's end. The end is told with the last entry and not before, since a
 // reader that is told of it reads no more: a session that ended with entries its
 // reader has not been given runs on, as its reader sees it.
 type reading struct {
 	entries  []lb.Entry
 	cost     uint64
 	dropped  uint64
+	refused  []protocol.RefusedHost
 	running  bool
 	exitCode *int
 	endedBy  string
@@ -246,6 +282,7 @@ func (b *buffers) read(o *output, after, bound uint64) (r reading, ready bool, w
 	if r.entries, r.cost, r.dropped = o.buf.Take(after, bound); len(r.entries) > 0 {
 		after = r.entries[len(r.entries)-1].Seq
 	}
+	r.refused = slices.Clone(o.refusedHosts)
 	if r.running = !o.ended || o.buf.Past(after); !r.running {
 		r.exitCode, r.endedBy = o.exitCode, o.endedBy
 	}
@@ -259,6 +296,7 @@ func (b *buffers) stands(o *output, after uint64) (r reading) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	_, _, r.dropped = o.buf.Take(after, 0)
+	r.refused = slices.Clone(o.refusedHosts)
 	if r.running = !o.ended || o.buf.Past(after); !r.running {
 		r.exitCode, r.endedBy = o.exitCode, o.endedBy
 	}
@@ -273,13 +311,13 @@ func (b *buffers) state(o *output) (ended bool, endedBy string) {
 	return o.ended, o.endedBy
 }
 
-// stderrReport is a status's stderr of o: a scratch program's masked tail,
-// or a kept one's count of bytes.
-func (b *buffers) stderrReport(o *output, kept bool) (tail string, bytes uint64) {
+// stderrSnapshot takes a scratch program's stderr for a status, or just the
+// byte count for a kept program.
+func (b *buffers) stderrSnapshot(o *output, kept bool) (lb.StderrSnapshot, uint64) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if kept {
-		return "", o.buf.StderrBytes()
+		return lb.StderrSnapshot{}, o.buf.StderrBytes()
 	}
-	return o.buf.StderrTail(o.secrets), 0
+	return o.buf.StderrSnapshot(), 0
 }

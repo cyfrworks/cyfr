@@ -35,6 +35,12 @@ fn text<'v>(of: &'v Value, name: &str) -> Option<&'v str> {
     of.get(name).and_then(Value::as_text)
 }
 
+/// The function `name`, as a reagent's functions document describes it.
+pub fn described<'f>(functions: &'f Value, name: &str) -> Option<&'f Value> {
+    let mut functions = functions.as_list().unwrap_or_default().iter();
+    functions.find(|function| text(function, "name") == Some(name))
+}
+
 fn is_callable(function: &Value) -> bool {
     function.get("json").and_then(Value::as_bool) == Some(true)
 }
@@ -78,9 +84,10 @@ impl Entries {
         let Some((entry, functions)) = self.startable(rows, entry)? else {
             return Ok(Start::Unused);
         };
-        let mut found = functions.into_iter();
-        let found = found.find(|it| text(it, "name") == Some(function) && is_callable(it));
-        Ok(found.map_or(Start::Unknown, |found| Start::Function(entry, found)))
+        let found = described(&functions, function).filter(|found| is_callable(found));
+        Ok(found.map_or(Start::Unknown, |found| {
+            Start::Function(entry, found.clone())
+        }))
     }
 
     /// The names of the functions of `entry` a webhook may start, `most` of
@@ -91,19 +98,21 @@ impl Entries {
         entry: &EntryRef,
         most: usize,
     ) -> Result<Vec<String>, Refusal> {
-        let functions = self.startable(rows, entry)?.map(|(_, functions)| functions);
-        let functions = functions.unwrap_or_default().into_iter();
-        let names = functions.filter(takes_delivery);
-        let names = names.filter_map(|it| text(&it, "name").map(str::to_owned));
+        let Some((_, functions)) = self.startable(rows, entry)? else {
+            return Ok(Vec::new());
+        };
+        let functions = functions.as_list().unwrap_or_default().iter();
+        let names = functions.filter(|it| takes_delivery(it));
+        let names = names.filter_map(|it| text(it, "name").map(str::to_owned));
         Ok(names.take(most).collect())
     }
 
-    /// Every function of `entry` and its version, while it is used.
+    /// The functions document of `entry` and its version, while it is used.
     fn startable(
         &self,
         rows: &impl ScopedRead,
         entry: &EntryRef,
-    ) -> Result<Option<(EntryRef, Vec<Value>)>, Refusal> {
+    ) -> Result<Option<(EntryRef, Value)>, Refusal> {
         let held = match self.inspect(rows, entry) {
             Err(why) if why.class == Class::NotFound && entry.version().is_none() => {
                 return if self.has_entry(rows, entry)? {
@@ -117,7 +126,6 @@ impl Entries {
         if !self.is_used(rows, entry)? {
             return Ok(None);
         }
-        let functions = held.functions.as_ref().and_then(Value::as_list);
-        Ok(Some((held.entry, functions.unwrap_or_default().to_vec())))
+        Ok(Some((held.entry, held.functions.unwrap_or(Value::Null))))
     }
 }

@@ -48,7 +48,7 @@ func (s *server) startRole(r *role) (*client, error) {
 		_ = unix.Close(fds[1])
 		return nil, fmt.Errorf("its channel: %w", err)
 	}
-	c := &client{role: r, id: randomHex(16), channel: os.NewFile(uintptr(fds[0]), "channel-"+r.spec.Name), places: map[string]*place{}, wake: make(chan struct{}, 1)}
+	c := &client{role: r, id: randomHex(16), channel: os.NewFile(uintptr(fds[0]), "channel-"+r.spec.Name), places: map[string]*place{}, wake: make(chan struct{}, 1), gone: make(chan struct{})}
 	theirs := os.NewFile(uintptr(fds[1]), "role-channel-"+r.spec.Name)
 	s.mu.Lock()
 	r.starting = c
@@ -239,7 +239,7 @@ func (s *server) publishRole(r *role, c *client) (ending bool) {
 // what is left.
 func (s *server) endClient(c *client) {
 	s.mu.Lock()
-	c.ended = true
+	c.endBegins()
 	if c.role.client == c {
 		c.role.client = nil
 	}
