@@ -100,7 +100,7 @@ pub(crate) enum Place {
 }
 
 impl Place {
-    fn scope(self) -> Option<ScopeId> {
+    pub(crate) fn scope(self) -> Option<ScopeId> {
         match self {
             Self::Athanor(scope) | Self::Shared(scope, _) => Some(scope),
             Self::Home | Self::Security => None,
@@ -162,6 +162,12 @@ pub(crate) struct Engine {
     /// as it was opened. None of one that has the home aside, and counts none.
     pub(crate) reduced_before: Option<u64>,
     pub(crate) faults: Faults,
+}
+
+/// A part of the open transaction, as it began.
+pub(crate) struct Part {
+    /// How many rows were changed before it.
+    changed: u64,
 }
 
 /// A statement by its domain and its name. Two domains may each have one of a
@@ -525,6 +531,40 @@ impl Engine {
         why
     }
 
+    /// Begins a part of the open transaction.
+    pub(crate) fn part(&self) -> Result<Part, StoreError> {
+        self.apart("SAVEPOINT apart")?;
+        Ok(Part {
+            changed: self.db.changed() - self.had_changed.get(),
+        })
+    }
+
+    /// Has what was done since the last part began be the transaction's own.
+    pub(crate) fn keeps(&self) -> Result<(), StoreError> {
+        self.apart("RELEASE apart")
+    }
+
+    /// Undoes all that was done since `part` began.
+    pub(crate) fn undoes(&self, part: &Part) -> Result<(), StoreError> {
+        // What broke it was too many bytes of rows that are undone here.
+        let quota = |why: &mut StoreError| *why == StoreError::StorageQuota;
+        self.broken.borrow_mut().take_if(quota);
+        self.apart("ROLLBACK TO apart")?;
+        self.apart("RELEASE apart")?;
+        self.had_changed.set(self.db.changed() - part.changed);
+        Ok(())
+    }
+
+    /// Where a part cannot be begun or ended nothing of the transaction is good
+    /// any more. It is no statement that a panic is counted at.
+    fn apart(&self, how: &'static str) -> Result<(), StoreError> {
+        self.going()?;
+        let done = self.db.batch(how).map_err(|why| self.broke("apart", &why));
+        done.inspect_err(|why| {
+            self.broken.replace(Some(why.clone()));
+        })
+    }
+
     /// One of Arca's own statements, inside a transaction.
     pub(crate) fn own<T>(
         &self,
@@ -630,6 +670,16 @@ impl Engine {
             )?;
             Ok(Seq(db.last_rowid().unsigned_abs()))
         })
+    }
+
+    /// The place of the last record there was, kept still or not. The table
+    /// itself says so of none that is gone: SQLite keeps it beside.
+    pub(crate) fn last_record(&self) -> Result<Seq, StoreError> {
+        let last = self.own("outbox", |db| {
+            let sql = "SELECT seq FROM sqlite_sequence WHERE name = 'outbox'";
+            db.row(sql, [], |row| unsigned(row, 0))
+        })?;
+        Ok(Seq(last.unwrap_or(0)))
     }
 
     /// Whether it is time to delete records again, and nobody was told so yet.

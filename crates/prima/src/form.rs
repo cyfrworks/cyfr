@@ -544,7 +544,7 @@ mod tests {
     #[test]
     fn model_chat_calls_are_of_the_shipped_reagents_types() {
         let reagents = reagents(&own_vectors("reagent_functions"));
-        let functions = &reagents["r:local.openai:2.0.3"];
+        let functions = &reagents["r:local.openai:2.1.0"];
         let chat = vectors("model_chat");
         for (section, member) in [("calls", "args"), ("results", "result")] {
             for case in chat.raw_cases(section) {

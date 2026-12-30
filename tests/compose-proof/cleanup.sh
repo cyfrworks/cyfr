@@ -75,6 +75,8 @@ cleanup() {
     cleanup_step "docker rm --force $id (a join container)" docker rm --force "$id" || failed=1
   done
   cleanup_step "docker compose down --volumes" compose down --volumes --remove-orphans --timeout 30 || failed=1
+  # What says whose folder the project is of is cyfr's own, outside the file.
+  cleanup_step "docker volume rm ${RUN}_cyfr-folder" docker volume rm --force "${RUN}_cyfr-folder" || failed=1
   cleanup_step "docker network rm ${RUN}_tailnet-join" network_gone "${RUN}_tailnet-join" || failed=1
   if [ -n "${STANDIN_IMAGE:-}" ]; then
     cleanup_step "docker image rm $STANDIN_IMAGE" docker image rm --force "$STANDIN_IMAGE" || failed=1

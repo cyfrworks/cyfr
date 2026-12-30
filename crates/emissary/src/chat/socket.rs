@@ -136,9 +136,16 @@ impl Wire {
     }
 }
 
+/// The most that waits for the message with the token to go first: some
+/// answers to a platform that asks early whether anybody is there.
+const MAX_HELD_BYTES: usize = 4 * 1024;
+
 /// An open socket.
 pub(super) struct Open {
     wire: Wire,
+    /// What was written before the message with the token went, which nothing
+    /// goes before. None once it went, and where there is none.
+    held: Option<Vec<u8>>,
     reader: Reader,
     beat: Option<Interval>,
     /// When something came last, and whether the platform was asked since
@@ -150,6 +157,7 @@ pub(super) struct Open {
 impl Open {
     fn new(wire: Wire) -> Self {
         Self {
+            held: matches!(wire, Wire::Relayed(_)).then(Vec::new),
             wire,
             reader: Reader::default(),
             beat: None,
@@ -229,11 +237,18 @@ impl Open {
 
     async fn writes(&mut self, kind: Kind, payload: &[u8]) -> Result<(), BridgeError> {
         let frame = frame(kind, payload, drawn()?);
-        self.wire.send(frame).await
+        let Some(held) = &mut self.held else {
+            return self.wire.send(frame).await;
+        };
+        if held.len() + frame.len() > MAX_HELD_BYTES {
+            return Err(BridgeError::Unavailable);
+        }
+        held.extend(frame);
+        Ok(())
     }
 
     /// Closes it, with leave to come back to where it was.
-    async fn leaves(&mut self) {
+    pub(super) async fn leaves(&mut self) {
         let _ = self.writes(Kind::Close, &COMES_BACK.to_be_bytes()).await;
     }
 
@@ -298,7 +313,11 @@ impl Socket for Open {
             match &mut self.wire {
                 Wire::Relayed(relayed) => {
                     let injected = relayed.inject().await;
-                    injected.map_err(|_| BridgeError::Unavailable)
+                    injected.map_err(|_| BridgeError::Unavailable)?;
+                    match self.held.take().filter(|held| !held.is_empty()) {
+                        Some(held) => self.wire.send(held).await,
+                        None => Ok(()),
+                    }
                 }
                 // Nothing of a token's is anywhere near it.
                 Wire::Own(_) => Err(BridgeError::Malformed),

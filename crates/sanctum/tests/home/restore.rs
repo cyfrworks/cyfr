@@ -35,7 +35,9 @@ pub(super) fn declared() -> RestoreId {
 /// A home with something of every kind in it, closed, and who is in it.
 async fn filled() -> (Folder, Filled) {
     let home = home_in_a_file();
+    home.directory.names(&alice().identifier, "alice");
     home.alice().await;
+    testing::reads_names(&home.sanctum).await;
     let filled = fill(&home.sanctum, &bob()).await;
     (closed(home).await, filled)
 }
@@ -121,9 +123,12 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         "sanctum_answers" if row["verdict"] == "allow" => return None,
         "sanctum_sessions" => set(&mut row, "ended", "1"),
         "sanctum_devices" => {
+            // One that was let in or waited then is let back in with a passkey.
+            if row["state"] != "removed" {
+                set(&mut row, "put_out", "1");
+            }
             set(&mut row, "state", "removed");
             set(&mut row, "certificate", "NULL");
-            set(&mut row, "signing_kid", "NULL");
         }
         "sanctum_standings" => {
             raised(&mut row, "security_rev");
@@ -149,16 +154,22 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         }
         "sanctum_shares" => {
             let state = moved(Machine::Share, &row["state"], "revoke");
+            if row["state"] != state {
+                raised(&mut row, "revision");
+            }
             set(&mut row, "state", &state);
         }
-        // An installation is its person's way back, but for one of a
-        // device that was let in no more: that one is listed no more.
+        // An installation is its device's way back. One of a device that was
+        // let in no more, and one that none came through, is listed no more.
         "sanctum_link_peers" => {
             let removed = prima::digest::Digest::of(b"device 3").to_string();
-            if row["state"] == "standing" && row["device_kid"] == removed {
+            let is_out = row["state"] == "standing" && row["device_kid"] == removed;
+            if is_out || row["device_kid"] == "NULL" {
                 return None;
             }
             set(&mut row, "state", "suspended");
+            // It is good for nothing until its person's account was read again.
+            set(&mut row, "unread", "1");
         }
         // A token nobody opened is spent, at the time of the restore.
         "sanctum_setup" if row["spent_at"] == "NULL" => {
@@ -174,6 +185,7 @@ fn after(table: &str, mut row: Row) -> Option<Row> {
         | "sanctum_disclosures"
         | "sanctum_decisions"
         | "sanctum_decision_places"
+        | "sanctum_names"
         | "sanctum_settings"
         | "sanctum_cursors"
         | "sanctum_parked" => {}
@@ -664,7 +676,7 @@ async fn a_home_opened_on_a_full_disk_is_restored_all_the_same() {
 
 /// The first `count` cards that wait for `caller`, in a home whose rows
 /// another thread reads.
-async fn waiting<const COUNT: usize>(home: &Home, caller: &Caller) -> [Card; COUNT] {
+pub(super) async fn waiting<const COUNT: usize>(home: &Home, caller: &Caller) -> [Card; COUNT] {
     let mut cards = home.cards(caller).await;
     let mut waiting = Vec::new();
     while waiting.len() < COUNT {
@@ -712,6 +724,9 @@ async fn each_checklist_is_its_persons_alone_and_is_dismissed_in_the_kernel_alon
                 "Mail, OpenAI, Put away, Telegram bot",
                 false
             ),
+            // The one the home let in until then, and one that an earlier
+            // restore put out, each through its installation.
+            a_fact("Suspended devices", "Phone 2, Phone 4", true),
             a_fact(
                 "Suspended chats",
                 "Chat app 1, Chat app 2, Telegram chat-7",
@@ -839,7 +854,7 @@ async fn an_administrator_with_nothing_suspended_is_shown_who_else_is_let_in() {
     by_hand(
         &folder.0,
         "INSERT INTO sanctum_people SELECT 'usr_01a09fee-045b-770b-b745-a62792bb8798', \
-         'per_else', 0, 'admitted', 1, '{}', 0, 0; \
+         'per_else', 0, 'admitted', 1, '{}', 0, 0, 0; \
          INSERT INTO sanctum_athanors SELECT 'ath_01a09fee-045b-770b-b745-a62792bb8798', \
          'usr_01a09fee-045b-770b-b745-a62792bb8798', 'Athanor', 'live', 1, NULL",
     );
@@ -913,6 +928,7 @@ fn uses(run: RunId, person: PersonId, number: u64) -> Line {
         kind: LineKind::Credential {
             need: "OpenAI".to_owned(),
             destination,
+            placement: Placement::declared("authorization: Bearer {}"),
             to,
         },
         ..http(run, person, number, "a manifest")

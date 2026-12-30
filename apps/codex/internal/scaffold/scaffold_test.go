@@ -440,4 +440,18 @@ func TestParseKeepsManagedSlashPathsOnEveryPlatform(t *testing.T) {
 	if _, err := os.Lstat(`wit\backslash.wit`); err == nil {
 		t.Error("Write created a file from an entry containing a backslash")
 	}
+
+	// Where there is none, an update leaves it to its switch, and a first run
+	// lays it.
+	for _, update := range []bool{true, false} {
+		if err := os.RemoveAll("Caddyfile"); err != nil {
+			t.Fatal(err)
+		}
+		if err := r.Write(update); err != nil {
+			t.Fatalf("Write(%t): %v", update, err)
+		}
+		if _, err := os.Lstat("Caddyfile"); (err == nil) == update {
+			t.Errorf("Write(%t) laid Caddyfile: %t", update, err == nil)
+		}
+	}
 }

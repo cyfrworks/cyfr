@@ -16,35 +16,37 @@
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
+use std::time::Duration;
 
 use arca::{
-    BlobRef, Charge, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError, Tx,
-    Value, WriteTx,
+    AthanorTx, BlobRef, Charge, Head, HolderId, Lane, Record, Row, ScopedRead, ScopedTx,
+    StagedBlob, StoreError, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::entry::EntryKind;
-use prima::task::BoxFuture;
+use prima::task::{BoxFuture, Exit, Token};
 use prima::{
     Actor, AthanorId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId,
-    ScopeId, StandingId,
+    ScopeId, Seq, StandingId,
 };
 use sanctum::asking::{About, Leave};
 use sanctum::cards::Fact;
-use sanctum::{Admitted, Execution, Repeat};
+use sanctum::{Admitted, Execution, Repeat, STANDING_CHANGED};
+use tokio::time::sleep;
 
 use crate::asking::{Acted, about};
-use crate::bundle::{Bounds, Files, is_path};
+use crate::bundle::{self, Bounds, Files, is_path};
 use crate::component::WIT_BOUNDS;
 use crate::events::{BUILD_ENDED, BuildEnded, owe, random};
 use crate::manifest::{MANIFEST, Manifest};
 use crate::ops::BuildCompile;
 use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
 use crate::scroll;
-use crate::sources::{self, Sources, TREE_BOUNDS, Tree};
+use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{
-    ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
-    ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS, RUN_BUILD,
-    SET_ORDER,
+    ADD_BUILD, ADD_ORDER, ASKED_BY, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER,
+    END_BUILD, ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS,
+    RUN_BUILD, SET_ORDER,
 };
 use crate::version::{Content, Embedded, Provenance, Version, page_files, wit_files};
 use crate::{Core, Put, lock};
@@ -60,6 +62,8 @@ const MAX_LIBRARIES: usize = 2;
 const MAX_LOG_BYTES: usize = 1024 * 1024;
 /// The builds of one athanor that may be open at once.
 const MAX_OPEN: usize = 4;
+/// How long after a build was left unended it is gone on with.
+const AGAIN: Duration = Duration::from_secs(30);
 /// The builds of one entry whose logs are kept once they ended.
 const KEPT: usize = 5;
 
@@ -111,7 +115,7 @@ const SOURCE_CHANGED: Refusal = Refusal::new(
     Reason::new("source_changed"),
     "The source changed meanwhile. Build it again.",
 );
-const VERSION_STORED: Refusal = Refusal::new(
+pub(crate) const VERSION_STORED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("version_exists"),
     "This version is already stored. Give the source's manifest a new one.",
@@ -317,6 +321,7 @@ pub struct BuildView {
     pub state: BuildState,
 }
 
+#[derive(Clone)]
 pub(crate) struct BuildRow {
     pub(crate) view: BuildView,
     pub(crate) log: Option<BlobRef>,
@@ -409,6 +414,13 @@ pub(crate) fn is_open(
     Ok(open.is_some_and(|open| open.0 > 0))
 }
 
+/// The place among the home's records of what ordered `build`, which is open.
+pub(crate) fn asked_by(rows: &impl ScopedRead, build: RunId) -> Result<Option<Seq>, Refusal> {
+    let build = build.to_string();
+    let record: Option<Count> = rows.one(ASKED_BY, [("build", Value::Text(&build))])?;
+    Ok(record.map(|record| Seq(record.0)))
+}
+
 fn sources_holder(build: RunId) -> HolderId {
     HolderId(format!("build:{build}:sources"))
 }
@@ -441,12 +453,8 @@ fn forget_ended(rows: &impl ScopedTx, entry: &EntryRef, keep: usize) -> Result<(
 
 /// Fails while a build of `entry` still runs: the version it makes would
 /// bring back an entry that is removed.
-pub(crate) fn none_runs(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedRead,
-    entry: &EntryRef,
-) -> Result<(), Refusal> {
-    let (open, _) = unended(tx, rows)?;
+pub(crate) fn none_runs(rows: &impl ScopedRead, entry: &EntryRef) -> Result<(), Refusal> {
+    let open = unended(rows)?;
     let of_it = |row: &BuildRow| row.view.entry.unversioned() == *entry;
     (!open.iter().any(of_it))
         .then_some(())
@@ -454,42 +462,35 @@ pub(crate) fn none_runs(
 }
 
 /// Deletes every build of an entry that is removed, of which `none_runs`.
-pub(crate) fn forget(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedTx,
-    entry: &EntryRef,
-) -> Result<(), Refusal> {
-    end_lapsed(tx, rows)?;
+pub(crate) fn forget(rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
     forget_ended(rows, entry, 0)
 }
 
-/// The builds of `rows` that have not ended: those somebody runs, and those
-/// whose order lapsed, which nobody does.
-fn unended(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedRead,
-) -> Result<(Vec<BuildRow>, Vec<BuildRow>), Refusal> {
-    let home = tx.home::<CompendiumTables>();
+/// The builds of `rows` that have not ended. Those that nobody goes on with are
+/// ended first (`end_over`).
+fn unended(rows: &impl ScopedRead) -> Result<Vec<BuildRow>, Refusal> {
     let found: Vec<Unplaced> = rows.many(OPEN_BUILDS, ())?;
-    let (mut open, mut lapsed) = (Vec::new(), Vec::new());
-    for Unplaced(row, _) in found {
-        let build = row.view.build.to_string();
-        let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&build))])?;
-        let runs = order.is_some_and(|order| !order.lapsed);
-        if runs { &mut open } else { &mut lapsed }.push(row);
-    }
-    Ok((open, lapsed))
+    Ok(found.into_iter().map(|it| it.0).collect())
 }
 
-/// Ends the builds of `rows` whose order lapsed: their person was let in no
-/// more, and is again.
-fn end_lapsed(tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<(), Refusal> {
-    let (_, lapsed) = unended(tx, rows)?;
-    for row in lapsed {
-        abandon(rows, &row)?;
+/// Ends the builds of `rows` that nobody has the right to go on with any more:
+/// whose order lapsed while their person was let in no more, and is again, and
+/// those from before their account was closed, whoever comes to them later.
+pub(crate) fn end_over(core: &Core, tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<(), Refusal> {
+    let home = tx.home::<CompendiumTables>();
+    for row in unended(rows)? {
         let build = row.view.build.to_string();
-        let home = tx.home::<CompendiumTables>();
-        home.run(DROP_ORDER, [("build", Value::Text(&build))])?;
+        let build = ("build", Value::Text(&build));
+        match home.one::<Order>(ORDER, [build])?.filter(|it| !it.lapsed) {
+            None => {
+                abandon(rows, &row)?;
+                home.run(DROP_ORDER, [build])?;
+            }
+            Some(order) => match order.enter(core, tx) {
+                Err(why) if !passes(&why) => order.lapse(core, tx)?,
+                _ => {}
+            },
+        }
     }
     Ok(())
 }
@@ -579,25 +580,24 @@ impl Order {
     /// The rows of whoever ordered it, if they may still be there and it is
     /// open.
     fn enter<'x>(&self, core: &Core, tx: &impl Tx<'x>) -> Result<arca::AthanorGrant<'x>, Refusal> {
-        let claim = Execution::Run {
+        core.sanctum
+            .enter_execution(tx, self.person, self.claim(), self.standing)
+    }
+
+    const fn claim(&self) -> Execution {
+        Execution::Run {
             run: self.build,
             attempt: self.generation,
-        };
-        core.sanctum
-            .enter_execution(tx, self.person, claim, self.standing)
+        }
     }
 
     /// Ends an order whose right to go on ended, and its build with it, in
     /// the rows of its own person: they may be here still though the chat they
-    /// ordered it from is not. Nothing it made is kept. Where they are not
-    /// either, the order stays, lapsed, for the first who finds them let in
-    /// again: the next opening, or `end_lapsed`.
+    /// ordered it from is not, or though their account was closed since. Nothing
+    /// it made is kept. Where they are not either, the order stays, lapsed, for
+    /// the first who finds them let in again: `Builds::start`, or `end_over`.
     fn lapse(&self, core: &Core, tx: &WriteTx<'_>) -> Result<(), Refusal> {
-        let theirs = Self {
-            standing: None,
-            ..*self
-        };
-        match theirs.enter(core, tx) {
+        match core.sanctum.looks_after(tx, self.person, self.claim()) {
             Ok(grant) => {
                 let rows = tx.athanor(&grant);
                 if let Some(row) = build(&rows, self.build)? {
@@ -605,7 +605,7 @@ impl Order {
                 }
                 Ok(self.drop(tx)?)
             }
-            Err(why) if why.class == Class::Unavailable => Err(why),
+            Err(why) if passes(&why) => Err(why),
             Err(_) => {
                 let build = self.build.to_string();
                 let home = tx.home::<CompendiumTables>();
@@ -640,6 +640,14 @@ enum Came {
     Nothing(String, String),
 }
 
+impl Came {
+    /// The last of what the build said, as much as is kept of it.
+    fn log(&self) -> String {
+        let (Self::Version(_, _, log) | Self::Nothing(_, log)) = self;
+        tail(log).to_owned()
+    }
+}
+
 pub struct Builds {
     core: Arc<Core>,
 }
@@ -656,7 +664,9 @@ impl Builds {
     /// Whether the source of `entry` can be built, as far as reading it
     /// tells, by a caller who is shown its `tree`.
     pub(crate) async fn validate(&self, entry: &EntryRef, tree: &BlobRef) -> Result<Plan, Refusal> {
-        plan(entry, &Sources::files(&self.core, tree).await?)
+        let entry = entry.clone();
+        let planned = move |archive: Vec<u8>| plan(&entry, &bundle::read(&archive, TREE_BOUNDS)?);
+        self.core.opens(tree, planned).await
     }
 
     /// Orders a build of an entry's source as it stands, and answers before
@@ -677,13 +687,16 @@ impl Builds {
             }
         });
         let (tree, libraries) = read.await?;
-        let files = Sources::files(&self.core, &tree.files).await?;
-        let plan = plan(&entry, &files)?;
+        // The build's own copy of the source is the source as it is.
+        let planned = self.core.opens(&tree.files, {
+            let entry = entry.clone();
+            move |copy| Ok((plan(&entry, &bundle::read(&copy, TREE_BOUNDS)?)?, copy))
+        });
+        let (plan, copy) = planned.await?;
         if entry.kind != EntryKind::Reagent && !libraries.is_empty() {
             return Err(LIBRARY_INVALID);
         }
         let scope = tree.files.scope;
-        let copy = crate::bundle::write(&files);
         let copy = core.stage(scope, sources::payer(scope)?, copy).await?;
         let planned = Planned {
             plan,
@@ -705,11 +718,11 @@ impl Builds {
         };
         let queued = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            planned.stands(tx, &rows)?;
+            end_over(&core, tx, &rows)?;
+            planned.stands(&rows)?;
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, planned.about()?)? {
                 return Ok(Acted::Asked(card));
             }
-            end_lapsed(tx, &rows)?;
             queue(&rows, tx, &order, &op, &planned, copy)?;
             Ok::<_, Refusal>(Acted::Done(view))
         });
@@ -733,22 +746,57 @@ impl Builds {
         Ok(found.view)
     }
 
-    /// Runs again every order the last opening did not end.
-    pub(crate) fn recover(&self) {
+    /// Goes on with every order that nobody is at work on: those the last
+    /// opening did not end, after a while those this one could not, and those
+    /// that lapsed as soon as somebody's place in the home is another. A home
+    /// that cannot be read is a fault, and is looked at anew as this is begun
+    /// again.
+    pub(crate) fn start(&self) {
         let core = self.core.clone();
-        let recovers = async move {
-            let orders = core
-                .store()
-                .read(|tx| tx.home::<CompendiumTables>().many::<Order>(ORDERS, ()));
-            // A home that cannot be read runs nothing, and its next opening
-            // finds the same orders.
-            for order in orders.await.unwrap_or_default() {
-                carry(&core, order.build);
-            }
+        let work = move |token: Token| -> BoxFuture<'static, Exit> {
+            let core = core.clone();
+            Box::pin(async move {
+                let mut places = core.store().signal(Head::of(STANDING_CHANGED));
+                loop {
+                    places.borrow_and_update();
+                    let looked = goes_on(&core).await;
+                    let waits = async {
+                        if looked.is_ok() {
+                            core.left.notified().await;
+                        }
+                        sleep(AGAIN).await;
+                    };
+                    tokio::select! {
+                        () = token.cancelled() => return Exit::Done,
+                        () = waits => {}
+                        Ok(()) = places.changed(), if looked.is_ok() => {}
+                    }
+                    if let Err(why) = looked {
+                        return Exit::Fault(why.reason);
+                    }
+                }
+            })
         };
         let tasks = self.core.sanctum.tasks();
-        tasks.effect("compendium.recover", Box::pin(recovers));
+        tasks.run("compendium.builds", Box::new(work));
     }
+}
+
+/// Whether what stopped a build passes by itself: a home that could not be read
+/// or written just then, or not in time.
+const fn passes(why: &Refusal) -> bool {
+    matches!(why.class, Class::Unavailable | Class::Timeout)
+}
+
+/// Carries every order that is open.
+async fn goes_on(core: &Arc<Core>) -> Result<(), Refusal> {
+    let orders = core
+        .store()
+        .read(|tx| tx.home::<CompendiumTables>().many::<Order>(ORDERS, ()));
+    for order in orders.await? {
+        carry(core, order.build);
+    }
+    Ok(())
 }
 
 /// A build that is to be ordered, as its source and its libraries were read.
@@ -761,7 +809,7 @@ struct Planned {
 impl Planned {
     /// Fails where it cannot be ordered as `rows` have things now. What is
     /// built is the source its person reads as they order it.
-    fn stands(&self, tx: &WriteTx<'_>, rows: &impl ScopedRead) -> Result<(), Refusal> {
+    fn stands(&self, rows: &impl ScopedRead) -> Result<(), Refusal> {
         let entry = self.plan.entry();
         if sources::needed(rows, entry)? != self.tree {
             return Err(SOURCE_CHANGED);
@@ -769,8 +817,9 @@ impl Planned {
         if rows::find(rows, entry)?.is_some() {
             return Err(VERSION_STORED);
         }
-        let (open, _) = unended(tx, rows)?;
-        (open.len() < MAX_OPEN).then_some(()).ok_or(TOO_MANY)
+        (unended(rows)?.len() < MAX_OPEN)
+            .then_some(())
+            .ok_or(TOO_MANY)
     }
 
     /// What a turn's person is asked before it is ordered.
@@ -812,7 +861,7 @@ fn libraries(
 }
 
 fn queue(
-    rows: &impl ScopedTx,
+    rows: &AthanorTx<'_, '_>,
     tx: &WriteTx<'_>,
     order: &Order,
     op: &Admitted<BuildCompile>,
@@ -862,6 +911,7 @@ fn queue(
             ("standing", text_or_null(standing.as_deref())),
             ("generation", Value::Integer(generation)),
             ("scope", Value::Text(&scope)),
+            ("record", Value::Integer(number(rows.last_record()?.0)?)),
         ],
     )?;
     Ok(())
@@ -873,8 +923,12 @@ fn carry(core: &Arc<Core>, build: RunId) {
         let core = core.clone();
         async move {
             // What stops it here is the home's own trouble: its row stays
-            // open, and the next opening runs it again.
-            let _ = carried(&core, build).await;
+            // open. Where that may pass it is gone on with in a while, and
+            // else by the next opening.
+            let left = carried(&core, build).await;
+            if left.is_err_and(|why| passes(&why)) {
+                core.left.notify_one();
+            }
         }
     };
     let tasks = core.sanctum.tasks();
@@ -889,10 +943,22 @@ async fn carried(core: &Arc<Core>, build: RunId) -> Result<(), Refusal> {
         Ok(came) => came,
         // What the build answered is refused as a stranger's bytes are, and
         // a home that could not read its own is no answer at all.
-        Err(why) if matches!(why.class, Class::Unavailable | Class::NotOwner) => return Err(why),
+        Err(why) if passes(&why) || why.class == Class::NotOwner => return Err(why),
         Err(why) => Came::Nothing(why.reason.as_str().to_owned(), why.message.to_string()),
     };
-    end(core, begun, came).await
+    let no_room =
+        [StoreError::Depleted, StoreError::StorageQuota].map(|it| Refusal::from(it).reason);
+    let said = came.log();
+    match end(core, &begun, came).await {
+        // The disk, or what its person may store, filled up once there was
+        // room for it, and nothing of it is stored. It is not built again for
+        // that.
+        Err(why) if no_room.contains(&why.reason) => {
+            let nothing = Came::Nothing(why.reason.as_str().to_owned(), said);
+            end(core, &begun, nothing).await
+        }
+        ended => ended,
+    }
 }
 
 /// A build this opening is at work on. It is no longer once this goes.
@@ -917,34 +983,49 @@ impl Drop for Claim {
     }
 }
 
-/// Takes the order up in this opening, or lets go of it: one whose right
-/// ended, whether it does now or did before. It is taken up as its row has it
-/// now, and by one at a time: what an opening finds as it starts may be
-/// ordered, taken up or over by the time it comes to it.
+/// The order of `build` as its row has it now, claimed, and the rows of its
+/// person, where it is to go on. It is taken up by one at a time: what an
+/// opening finds as it starts may be ordered, taken up or over by the time it
+/// comes to it. One whose right ended, whether it does now or did before, is
+/// let go of here.
+fn stands<'x>(
+    core: &Arc<Core>,
+    tx: &WriteTx<'x>,
+    build: RunId,
+) -> Result<Option<(Claim, Order, arca::AthanorGrant<'x>)>, Refusal> {
+    let named = build.to_string();
+    let home = tx.home::<CompendiumTables>();
+    let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&named))])?;
+    let Some(order) = order else {
+        return Ok(None);
+    };
+    // Nobody runs it any more, also while whoever did still has it claimed.
+    if order.lapsed {
+        order.lapse(core, tx)?;
+        return Ok(None);
+    }
+    let Some(claim) = Claim::of(core, build) else {
+        return Ok(None);
+    };
+    match order.enter(core, tx) {
+        Ok(grant) => Ok(Some((claim, order, grant))),
+        Err(why) if passes(&why) => Err(why),
+        Err(_) => {
+            order.lapse(core, tx)?;
+            Ok(None)
+        }
+    }
+}
+
+/// Takes the order up in this opening, or lets go of it. There may be no room
+/// to begin it: one that is over takes none, and does not wait for any.
 async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal> {
     let (this, of) = (core.store().generation(), core.clone());
     let begun = core.store().write(Lane::Normal, move |tx| {
-        let Some(claim) = Claim::of(&of, build) else {
+        let Some((claim, order, grant)) = stands(&of, tx, build)? else {
             return Ok(None);
         };
-        let named = build.to_string();
-        let home = tx.home::<CompendiumTables>();
-        let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&named))])?;
-        let Some(order) = order else {
-            return Ok(None);
-        };
-        if order.lapsed {
-            order.lapse(&of, tx)?;
-            return Ok(None);
-        }
-        let grant = match order.enter(&of, tx) {
-            Ok(grant) => grant,
-            Err(why) if why.class == Class::Unavailable => return Err(why),
-            Err(_) => {
-                order.lapse(&of, tx)?;
-                return Ok(None);
-            }
-        };
+        let (named, home) = (build.to_string(), tx.home::<CompendiumTables>());
         let rows = tx.athanor(&grant);
         let now = [
             ("build", Value::Text(&named)),
@@ -973,7 +1054,16 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
             libraries,
         }))
     });
-    begun.await
+    let begun: Result<Option<Begun>, Refusal> = begun.await;
+    let full = Refusal::from(StoreError::Depleted).reason;
+    if begun.as_ref().is_err_and(|why| why.reason == full) {
+        let of = core.clone();
+        let ends = core
+            .store()
+            .write(Lane::Control, move |tx| stands(&of, tx, build).map(drop));
+        ends.await?;
+    }
+    begun
 }
 
 /// Has the order run, and checks what came of it as anything else that is
@@ -988,16 +1078,23 @@ async fn made(core: &Core, begun: &Begun) -> Result<Came, Refusal> {
         digest: row.sources.0,
         size: row.sources.1,
     };
-    let files = Sources::files(core, &sources).await?;
     let entry = &row.view.entry;
-    let planned = plan(&entry.unversioned(), &files)?;
+    let planned = core.opens(&sources, {
+        let entry = entry.unversioned();
+        move |archive| {
+            let files = bundle::read(&archive, TREE_BOUNDS)?;
+            Ok((plan(&entry, &files)?, files))
+        }
+    });
+    let (planned, files) = planned.await?;
     if planned.toolchain == STATIC {
         let content = match entry.kind {
             EntryKind::Scroll => Content::Scroll(files),
             _ => Content::Tincture(files),
         };
-        let version = Version::of(planned.manifest, content)?;
-        return Ok(Came::Version(Box::new(version), None, String::new()));
+        let version = core.computes(move || Version::of(planned.manifest, content));
+        let version = Box::new(version.await?);
+        return Ok(Came::Version(version, None, String::new()));
     }
     let mut libraries = Vec::new();
     for (embedded, blob, wit) in &begun.libraries {
@@ -1022,9 +1119,14 @@ async fn made(core: &Core, begun: &Begun) -> Result<Came, Refusal> {
         Err(why) => Ok(Came::Nothing(why.word().to_owned(), String::new())),
         Ok(output) => {
             let (toolchain, log) = (output.toolchain, output.log.clone());
-            let content = content(entry.kind, files, output, &row.libraries);
-            match content.and_then(|content| Version::of(planned.manifest, content)) {
+            let (kind, libraries) = (entry.kind, row.libraries.clone());
+            let checked = core.computes(move || {
+                let content = content(kind, files, output, &libraries)?;
+                Version::of(planned.manifest, content)
+            });
+            match checked.await {
                 Ok(version) => Ok(Came::Version(Box::new(version), toolchain, log)),
+                Err(why) if why.class == Class::Unavailable => Err(why),
                 Err(why) => Ok(Came::Nothing(why.reason.as_str().to_owned(), log)),
             }
         }
@@ -1093,24 +1195,30 @@ fn tail(log: &str) -> &str {
 
 /// Writes what the order came to, with its version where it made one, and
 /// owes word of it.
-async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> {
-    let Begun {
-        order,
-        athanor,
-        row,
-        ..
-    } = begun;
+async fn end(core: &Arc<Core>, begun: &Begun, came: Came) -> Result<(), Refusal> {
+    let (order, athanor, row) = (begun.order, begun.athanor, begun.row.clone());
     let scope = ScopeId::Athanor(athanor);
     let (version, log, why) = match came {
         Came::Version(version, toolchain, log) => (Some((version, toolchain)), log, None),
         Came::Nothing(why, log) => (None, log, Some(why)),
     };
     let staged = match &version {
-        Some((version, _)) => {
-            let staged = core.stage(scope, athanor, version.artifact.clone());
-            Some(staged.await)
+        Some((version, toolchain)) => {
+            let provenance = Provenance::Built {
+                build: order.build,
+                source_revision: row.source_revision,
+                toolchain: row.toolchain.clone(),
+                toolchain_digest: *toolchain,
+                libraries: row.libraries.clone(),
+            };
+            Some(core.stage_version(athanor, version, provenance).await)
         }
         None => None,
+    };
+    // An end that keeps no version gives a place back and takes no room.
+    let lane = match staged {
+        Some(Ok(_)) => Lane::Normal,
+        _ => Lane::Control,
     };
     let log = match tail(&log) {
         "" => None,
@@ -1120,37 +1228,34 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
             .await
             .ok(),
     };
-    let of = core.clone();
-    let ended = core.store().write(Lane::Normal, move |tx| {
+    let (of, full) = (core.clone(), Refusal::from(StoreError::Depleted).reason);
+    let ended = core.store().write(lane, move |tx| {
         let grant = match order.enter(&of, tx) {
             Ok(grant) => grant,
-            Err(why) if why.class == Class::Unavailable => return Err(why),
+            Err(why) if passes(&why) => return Err(why),
             // Whoever ordered it may not be here any more, and neither may
             // what it made: an entry that went stays gone.
             Err(_) => return order.lapse(&of, tx),
         };
         let rows = tx.athanor(&grant);
         let stored = match (version, staged) {
-            (Some((version, toolchain)), Some(Ok(staged))) => {
-                let provenance = Provenance::Built {
-                    build: order.build,
-                    source_revision: row.source_revision,
-                    toolchain: row.toolchain.clone(),
-                    toolchain_digest: toolchain,
-                    libraries: row.libraries.clone(),
-                };
-                // Refused before anything of it is written.
-                rows::holds(&rows, &version)
-                    .and_then(|_| rows::store(&rows, &version, staged, &provenance))
-                    .map(|()| version.digest)
-            }
-            (_, Some(Err(why))) => Err(why),
+            // One that is there already, as another build of the same source
+            // leaves it, takes no room. Another of its name refuses it before
+            // anything of it is written.
+            (Some((version, _)), Some(staged)) => match rows::holds(&rows, &version) {
+                Ok(true) => Ok(version.digest),
+                Ok(false) => staged
+                    .and_then(|staged| rows::store(&rows, &version, staged))
+                    .map(|()| version.digest),
+                Err(why) => Err(why),
+            },
             _ => Err(NOT_FOUND),
         };
         let (outcome, artifact) = match (stored, why) {
             (Ok(artifact), _) => (BUILT.to_owned(), Some(artifact)),
             (Err(_), Some(why)) => (why, None),
-            (Err(why), None) if why.class == Class::Unavailable => return Err(why),
+            // A disk with no room for what it made is why there is none.
+            (Err(why), None) if passes(&why) && why.reason != full => return Err(why),
             (Err(why), None) => (why.reason.as_str().to_owned(), None),
         };
         order.drop(tx)?;
@@ -1166,9 +1271,23 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
+    use prima::Operation;
     use prima::testkit::vectors;
+    use sanctum::testing::{self, Inline, LiveGate, NoQuota, Outside, Parts, people, person};
+    use sanctum::{Caller, RawCall, Sanctum};
+    use serde::Serialize;
 
     use super::*;
+    use crate::Compendium;
+    use crate::ops::source::Content as Written;
+    use crate::ops::{
+        BuildCompileAnswer, BuildCompileArgs, BuildHandlers, EntryHandlers, EntryInspect,
+        SourceHandlers, SourceWrite, SourceWriteArgs,
+    };
+    use crate::ports::{Facts, Fences};
+    use crate::testkit::FakeBuilds;
 
     fn entry(text: &str) -> EntryRef {
         EntryRef::parse(text).unwrap()
@@ -1177,6 +1296,98 @@ mod tests {
     fn tree(files: &[(&str, &str)]) -> Files {
         let file = |(path, text): &(&str, &str)| ((*path).to_owned(), text.as_bytes().to_vec());
         files.iter().map(file).collect()
+    }
+
+    async fn admits<O: Operation<Args: Serialize>>(
+        sanctum: &Sanctum,
+        me: &Caller,
+        args: O::Args,
+    ) -> Admitted<O> {
+        let raw = RawCall::of(&args).unwrap();
+        sanctum.gate().admit(me, raw).await.unwrap()
+    }
+
+    /// Whoever is let in again hears what became of a build that lapsed as it
+    /// ended, though the work that ended it has not let go of it yet, and
+    /// though the disk is full by then: nothing else has it looked at.
+    #[tokio::test]
+    async fn a_build_that_lapsed_ends_while_it_is_still_claimed() {
+        for is_full in [false, true] {
+            lapses_as_it_ends(is_full).await;
+        }
+    }
+
+    async fn lapses_as_it_ends(is_full: bool) {
+        const MADE: &str = r#"{"name":"made","publisher":"local","version":"1.0.0"}"#;
+        let tasks = Arc::new(Inline::default());
+        let parts = Parts {
+            catalog: crate::ops::declare(Parts::default().catalog),
+            entries: Arc::new(Facts),
+            fences: Arc::new(Fences),
+            tasks: tasks.clone(),
+            ..Parts::default()
+        };
+        let clock = parts.clock.clone();
+        let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[crate::DOMAIN])));
+        let builds = Arc::new(FakeBuilds::default());
+        let home = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            Arc::new(NoQuota),
+            Vec::new(),
+        );
+        let whose = people().seated[0];
+        let me = person(whose);
+        testing::known(&sanctum, &[&me]).await;
+        let write = SourceWriteArgs {
+            at: 0,
+            content: Some(Written::Text(MADE.to_owned())),
+            entry: entry("r:local.made"),
+            path: MANIFEST.to_owned(),
+            remove: None,
+        };
+        let write = admits::<SourceWrite>(&sanctum, &me, write).await;
+        SourceHandlers::write(&home, write).await.unwrap();
+        let order = BuildCompileArgs {
+            entry: entry("r:local.made"),
+            libraries: None,
+        };
+        let order = admits::<BuildCompile>(&sanctum, &me, order).await;
+        let BuildCompileAnswer::Build(ordered) =
+            BuildHandlers::compile(&home, order).await.unwrap()
+        else {
+            panic!("nobody is asked")
+        };
+
+        let core = &home.core;
+        let begun = begin(core, ordered.build).await.unwrap().unwrap();
+        testing::deny(&sanctum, whose).await;
+        let came = Came::Nothing("failed".to_owned(), String::new());
+        end(core, &begun, came).await.unwrap();
+        testing::readmit(&sanctum, whose).await;
+        if is_full {
+            clock.leave_free(0);
+            arca::testkit::look_at_disk(core.store());
+        }
+        goes_on(core).await.unwrap();
+        tasks.settle().await;
+
+        let asks = serde_json::from_str(r#"{"entry":"r:local.made"}"#).unwrap();
+        let asks = admits::<EntryInspect>(&sanctum, &me, asks).await;
+        let answer = EntryHandlers::inspect(&home, asks).await.unwrap();
+        let answer = serde_json::to_value(answer).unwrap();
+        let build = &answer["entry"]["build"];
+        assert_eq!(
+            (&build["state"], &build["reason"]),
+            (&"refused".into(), &"abandoned".into())
+        );
+        // It lets go of nothing that is there still.
+        drop(begun);
+        let orders = core
+            .store()
+            .read(|tx| tx.home::<CompendiumTables>().many::<Order>(ORDERS, ()));
+        assert!(orders.await.unwrap().is_empty());
     }
 
     #[test]
@@ -1227,6 +1438,64 @@ mod tests {
         }
         assert_eq!(statuses.len(), 9);
         assert_eq!(BuildRefusal::of("built"), None);
+    }
+
+    /// Whoever is shown why a build made nothing is told what to do about it:
+    /// each reason that these files can end one by is one everybody knows, or
+    /// is said here to end none.
+    #[test]
+    fn why_a_build_made_nothing_is_one_of_the_reasons_everybody_is_told() {
+        let known = |why: &str| {
+            let named = serde_json::Value::from(why);
+            let (one, other) = (named.clone(), named);
+            serde_json::from_value::<crate::ops::build::Why>(one).is_ok()
+                && serde_json::from_value::<crate::ops::entry::Why>(other).is_ok()
+        };
+        // They are refused before anything is ordered, or are of something else.
+        let ends_none = [
+            "archive_invalid",
+            "archive_unwritten",
+            "builds_open",
+            "default_unknown",
+            "entry_building",
+            "entry_kind_wrong",
+            "limit_past_ceiling",
+            "manifest_invalid",
+            "manifest_misnamed",
+            "manifest_missing",
+            "manifest_too_large",
+            "scroll_too_large_to_change",
+            "scrolls_too_large",
+            "source_changed",
+            "source_versioned",
+            "version_exists",
+        ];
+        let files = [
+            include_str!("builds.rs"),
+            include_str!("bundle.rs"),
+            include_str!("component.rs"),
+            include_str!("manifest.rs"),
+            include_str!("scroll.rs"),
+            include_str!("version.rs"),
+        ];
+        let named = |text: &'static str| {
+            let after = text.split("Reason::new(\"").skip(1);
+            after.map(|it| it.split('"').next().unwrap())
+        };
+        let found: BTreeSet<&str> = files.into_iter().flat_map(named).collect();
+        assert!(found.len() > 20, "{found:?}");
+        for why in &found {
+            assert_ne!(known(why), ends_none.contains(why), "{why}");
+        }
+        let builders = vectors("locus_builds");
+        let builders = builders.section("statuses").as_object().unwrap();
+        for why in builders.keys().map(String::as_str).chain([ABANDONED]) {
+            assert!(known(why), "{why}");
+        }
+        let kept = [StoreError::Depleted, StoreError::StorageQuota];
+        let kept = kept.map(|why| Refusal::from(why).reason);
+        assert!(kept.iter().all(|why| known(why.as_str())));
+        assert!(known(crate::rows::CHANGED.reason.as_str()) && !known("another"));
     }
 
     #[test]

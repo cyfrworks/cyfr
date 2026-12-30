@@ -35,8 +35,14 @@ mod follow;
 mod gate;
 mod grants;
 mod handlers;
+mod instead;
 mod link;
 mod live;
+mod names;
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an answer is made once and written out, and never kept in number"
+)]
 #[path = "gen.rs"]
 pub mod ops;
 pub mod outward;
@@ -69,7 +75,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
-use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
+use prima::{PersonId, Refusal, RestoreId, Seq, SharedThreadId, StandingId};
 use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
@@ -79,19 +85,19 @@ pub use consumers::{
     TURN_ENDED, TurnEnded,
 };
 pub use custody::{
-    ANSWER_TOO_LARGE, Attach, Attached, Custody, Disclosed, Floor, GrantCode, GrantStep, MacScheme,
-    Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
+    ANSWER_TOO_LARGE, ANSWER_UNMASKABLE, Attach, Attached, Custody, Disclosed, Floor, GrantCode,
+    GrantStep, MacScheme, Masked, PresentedMac, Raw, Reader, Recipient, Relayed, Upgrade, Verified,
 };
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
 pub use events::{
-    ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, SEAT_CHANGED, SHARED_THREAD_PURGING,
-    STANDING_CHANGED, SeatChanged, StandingChange, StandingChanged,
+    ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, PERSON_RESUMED, SEAT_CHANGED,
+    SHARED_THREAD_PURGING, STANDING_CHANGED, SeatChanged, StandingChange, StandingChanged,
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use follow::{Bringing, Followed, Following, Unfollowed};
 pub use gate::{
-    Admitted, Answered, CallKey, Caller, CameBy, Ends, Execution, Gate, Grant,
+    Admitted, Answered, CallKey, Caller, CameBy, Ends, Execution, Gate, GoOn, Grant,
     IDEMPOTENCY_RETENTION_MS, Outcome, PersonCaller, RawCall, RawSubject, Repeat, RunClaim,
     Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
 };
@@ -99,11 +105,12 @@ pub use grants::{Addresses, CameBack};
 pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};
 pub use outward::{OutwardHttp, Unattached, Unheard};
 pub use people::{
-    ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken, SignInAnswer,
+    ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken,
+    SignInAnswer, is_paused,
 };
 pub use ports::{
     ACCOUNT_UNKNOWN, BegunBy, Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts,
-    ExecutionFences, Handlers, Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    ExecutionFences, Handlers, Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 pub use prima::GateRejection;
 pub use prima::flow::Widening;
@@ -111,10 +118,10 @@ pub use projection::{Picture, Telling, projects};
 pub use rates::{Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
-pub use shares::{SHARE_USED_UP, SharedUse, Shares};
+pub use shares::SHARE_USED_UP;
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
-pub use vault::{Vault, VaultEntry};
+pub use vault::{VAULT, Vault, VaultEntry};
 pub use witness::{Notice, Witness};
 
 /// Sanctum's tables, the records its commits owe and its own consumer of
@@ -128,6 +135,7 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
         SHARED_THREAD_PURGING,
         STANDING_CHANGED,
         SEAT_CHANGED,
+        PERSON_RESUMED,
         AUTHORITY_REDUCED,
     ])
     .consuming(&[
@@ -152,6 +160,8 @@ struct Core {
     freshness: Freshness,
     /// The readings of accounts that are under way.
     readings: Arc<readings::Readings>,
+    /// Whose name is asked for, and when the registry was last asked.
+    asking: names::Asking,
     custody: Custody,
     chats: ports::Chats,
     /// The accounts whose tokens are being changed now.
@@ -276,6 +286,7 @@ impl Sanctum {
             directory: ports.directory,
             freshness: ports.freshness,
             readings: Arc::default(),
+            asking: names::Asking::default(),
             custody: ports.custody,
             chats: ports.chats,
             renewals: grants::Renewals::default(),
@@ -375,10 +386,6 @@ impl Sanctum {
         SharedThreads::new(self.core.clone())
     }
 
-    pub fn shares(&self) -> Shares {
-        Shares::new(self.core.clone())
-    }
-
     pub fn standings(&self) -> Standings {
         Standings::new(self.core.clone())
     }
@@ -420,6 +427,34 @@ impl Sanctum {
         self.core.seat(tx, &basis, thread)
     }
 
+    /// Whether work of `person`'s, started by `standing` if it was by one, may
+    /// begin or go on as `tx` has both. What asked for it has the place `record`
+    /// among the home's (`arca::Delivered::seq`): what an account was closed
+    /// after is over for good.
+    pub fn may_go_on(
+        &self,
+        tx: &WriteTx<'_>,
+        person: PersonId,
+        standing: Option<StandingId>,
+        record: Seq,
+    ) -> Result<GoOn, Refusal> {
+        let core = &self.core;
+        core.judge
+            .may_go_on(&core.rows(tx), person, standing, record)
+    }
+
+    /// `person`'s own athanor, for whoever ends the work `claim` or asks
+    /// whether it may go on, while it is open: also where what started it acts
+    /// no more, and while their account cannot be read.
+    pub fn looks_after<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        person: PersonId,
+        claim: Execution,
+    ) -> Result<AthanorGrant<'x>, Refusal> {
+        self.core.looks_after(tx, person, claim)
+    }
+
     /// What is cancelled once an attempt or a step of `person`'s that
     /// `standing` started, or they themselves, may go on no more: the home
     /// lets them in no more, their athanor is archived, or that standing no
@@ -453,8 +488,9 @@ impl Sanctum {
 
     /// Starts Sanctum's own consumers of the records they are owed. What
     /// nobody reads any more is looked for, and so is what the directory says
-    /// of the accounts that are here. A card, a code and a session each end at
-    /// their time when they are next looked at.
+    /// of the accounts that are here and what its registry calls each. A
+    /// card, a code and a session each end at their time when they are next
+    /// looked at.
     pub fn start(&self) {
         self.consumes(purge::Purge {
             core: self.core.clone(),
@@ -476,6 +512,11 @@ impl Sanctum {
             Box::pin(people::follows(core.clone(), token))
         };
         self.tasks.run("sanctum.directory", Box::new(follows));
+        let core = self.core.clone();
+        let names = move |token| -> BoxFuture<'static, Exit> {
+            Box::pin(names::follows(core.clone(), token))
+        };
+        self.tasks.run("sanctum.names", Box::new(names));
     }
 
     /// Hands `consumer` the records it is owed for as long as the home is

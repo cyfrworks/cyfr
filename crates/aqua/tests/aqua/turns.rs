@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 
 use aqua::Aqua;
-use aqua::ops::thread::{Author, ThreadEvent, TurnChange};
+use aqua::ops::thread::{Author, ThreadEvent, TurnChange, Unanswered};
 use aqua::ops::{
     MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
     ThreadStopAnswer,
@@ -78,6 +78,7 @@ pub(crate) struct Asked {
     pub(crate) name: String,
     pub(crate) args: serde_json::Value,
     pub(crate) idem: Option<String>,
+    pub(crate) first_at: Option<arca::WallTime>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -93,6 +94,7 @@ impl Handlers for Owners {
                 name: call.name.to_string(),
                 args: serde_json::from_str(call.raw.args.get()).unwrap(),
                 idem: call.raw.idem.clone(),
+                first_at: call.raw.first_at,
             });
             let first = self.answering.lock().unwrap().pop_front();
             let aqua = self.aqua.get().and_then(std::sync::Weak::upgrade);
@@ -104,6 +106,16 @@ impl Handlers for Owners {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
                 return Box::pin(async move {
                     let outcome = writes(sanctum, call).await;
+                    if let Some(first) = first {
+                        first().await;
+                    }
+                    outcome
+                });
+            }
+            if call.name.as_str() == "file.offer" {
+                let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
+                return Box::pin(async move {
+                    let outcome = offers(sanctum, call).await;
                     if let Some(first) = first {
                         first().await;
                     }
@@ -181,6 +193,22 @@ async fn lists(sanctum: &Sanctum, aqua: &Arc<Aqua>, call: Dispatch) -> Outcome {
     listed.await
 }
 
+/// A file a turn offers to somebody, whom the Gate lets it reach or not.
+async fn offers(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
+    use opus::ops::{FileOffer, FileOfferAnswer};
+    let offers = |_| -> BoxFuture<'static, _> {
+        Box::pin(async {
+            Ok(FileOfferAnswer::Offered {
+                offer: prima::OfferId::mint(1, [9; 10]),
+                expires_at: 1_000,
+            })
+        })
+    };
+    let gate = sanctum.gate();
+    let offered = gate.answer::<FileOffer>(&call.caller, call.raw, offers, sanctum::unrepeatable);
+    offered.await
+}
+
 /// The picture a turn looks at, as whoever keeps its person's files answers.
 async fn looks(sanctum: &Sanctum, opus: Arc<Opus>, call: Dispatch) -> Outcome {
     use opus::ops::{FileHandlers, FileLook};
@@ -221,6 +249,7 @@ async fn writes(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
                 Leave::Given => FileWriteAnswer::Written {
                     revision: 1,
                     size: 4,
+                    already: None,
                 },
             })
         })
@@ -284,6 +313,17 @@ impl ExecutionFences for Steps {
             Execution::Turn { turn, fence } => aqua::ports::Fences.holds(rows, turn, fence),
             // What a program is opened by is an attempt of Opus's own.
             Execution::Run { run, attempt } => opus::ports::Fences.holds(rows, run, attempt),
+        }
+    }
+
+    fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.asked_by(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
         }
     }
 
@@ -419,6 +459,7 @@ pub(crate) fn home_with_programs(at: String) -> Home {
             egress,
             outward,
             Arc::new(NoQuota),
+            Arc::new(aqua::ports::Readers),
         )
     };
     let parts = Parts {
@@ -429,6 +470,8 @@ pub(crate) fn home_with_programs(at: String) -> Home {
     let home = home_built(Scripted::default(), parts, open, None, opus);
     // What a program's service starts beside the turn goes on by itself.
     home.tasks.1.store(true, Ordering::Relaxed);
+    let speaks = opus::testkit::speaks(&home.opus);
+    home.tasks.run("opus.programs", speaks);
     home
 }
 
@@ -551,7 +594,7 @@ impl Home {
         who: PersonId,
         thread: ThreadId,
     ) -> Result<ThreadStopAnswer, Refusal> {
-        let call = raw(&json!({ "thread": thread }), "stop");
+        let call = raw(&json!({ "thread": thread }), &format!("stop:{thread}"));
         let gate = self.sanctum.gate();
         let call = gate.admit::<ThreadStop>(&person(who), call).await;
         self.aqua.stop(call.unwrap()).await
@@ -856,7 +899,7 @@ async fn a_message_is_answered_with_what_a_tool_found() {
         .iter()
         .map(|run| (run.entry.to_string(), run.function.as_str()))
         .collect();
-    let brain = ("r:local.openai:2.0.3".to_owned(), prima::model::CHAT);
+    let brain = ("r:local.openai".to_owned(), prima::model::CHAT);
     let http = ("r:local.http:2.0.4".to_owned(), "api#read");
     assert_eq!(named, [brain.clone(), http, brain]);
     // The brain is told what it said, what it asked for and what that found.
@@ -886,6 +929,23 @@ pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
     loop {
         if let ThreadEvent::Turn(turn) = events.next().await.unwrap().data {
             return turn.id;
+        }
+    }
+}
+
+/// Why the last turn of `thread` gave no answer, as `me` is told.
+pub(crate) async fn unanswered(home: &Home, thread: ThreadId) -> Option<Unanswered> {
+    let mut events = home.events(&person(me()), thread, None).await.unwrap();
+    let mut last = None;
+    loop {
+        let mut next: BoxFuture<'_, _> = Box::pin(events.next());
+        match until_it_waits(&mut next).await {
+            Some(Some(event)) => {
+                if let ThreadEvent::Turn(turn) = event.data {
+                    last = turn.why;
+                }
+            }
+            Some(None) | None => return last,
         }
     }
 }
@@ -988,6 +1048,32 @@ async fn a_stop_ends_the_run_its_turn_waits_for() {
     assert_eq!(page.state, RunState::Ended(RunEnd::Stopped));
     assert_eq!(carried.await, Exit::Done);
     assert_eq!(home.runs.started().len(), 2);
+}
+
+/// Whoever looks after what is kept of runs asks which of them a turn has
+/// still to read.
+#[tokio::test]
+async fn a_run_is_waited_for_while_its_turn_goes_on_and_no_longer() {
+    let script = Scripted::default()
+        .then(ended(&reads_a_page()))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    let thread = home.say("k1", "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waits = async |at: usize| {
+        let run = home.run(at);
+        let read = home.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            opus::ports::RunReaders::waits(&aqua::ports::Readers, &tx.athanor(&grant), run)
+        });
+        read.await.unwrap()
+    };
+    // The brain's own run is over and read, and the page's is not.
+    assert_eq!((waits(0).await, waits(1).await), (false, true));
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!((waits(0).await, waits(1).await), (false, false));
+    assert_eq!(carried.await, Exit::Done);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1110,6 +1196,129 @@ async fn what_is_said_while_a_turn_goes_on_is_answered_after_it() {
     let told = json::write(told);
     let order = ["First", "One.", "Second"].map(|said| told.find(said).unwrap());
     assert!(order.is_sorted(), "{told}");
+}
+
+#[tokio::test]
+async fn pending_messages_over_the_model_limit_are_answered_in_order() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&says("First group.")))
+        .then(ended(&says("Next group.")));
+    let home = home(script);
+    let thread = home.say("first", "Begin.").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    for n in 1..=9 {
+        let body = format!("Pending {n}: {}", "a".repeat(29_980));
+        assert_eq!(home.say(&format!("pending-{n}"), &body).await, thread);
+    }
+    home.answers(0, &says("Begun.")).await;
+    assert_eq!(carried.await, Exit::Done);
+    home.carry().await;
+
+    let started = home.runs.started();
+    assert_eq!(started.len(), 3);
+    let first = json::write(&started[1].input);
+    let rest = json::write(&started[2].input);
+    let order = (1..=8).map(|n| first.find(&format!("Pending {n}:")).unwrap());
+    assert!(order.is_sorted());
+    assert!(!first.contains("Pending 9:"));
+    assert!(rest.contains("Pending 9:"));
+}
+
+const HISTORY_NOTICE: &str = "aqua: I left out some of your earlier messages to fit this request.";
+
+fn history_answers() -> Scripted {
+    (0..8).fold(Scripted::default(), |script, _| {
+        script.then(ended(&says("Noted.")))
+    })
+}
+
+async fn long_history(home: &Home) -> ThreadId {
+    let body = "a".repeat(30_000);
+    let mut thread = home.say("history-0", &body).await;
+    home.carry().await;
+    for n in 1..8 {
+        thread = home.say(&format!("history-{n}"), &body).await;
+        home.carry().await;
+    }
+    assert!(
+        !home
+            .read(me(), thread)
+            .await
+            .iter()
+            .any(|(_, body)| body == HISTORY_NOTICE)
+    );
+    thread
+}
+
+#[tokio::test]
+async fn no_history_notice_is_said_when_the_key_is_refused() {
+    let home = home(history_answers().then(Ok(RunState::Running)));
+    let thread = long_history(&home).await;
+    assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waiting = home.read(me(), thread).await;
+    home.answers(
+        8,
+        &json!({ "err": { "kind": "secret-denied", "message": "No key." } }),
+    )
+    .await;
+    assert_eq!(carried.await, Exit::Done);
+
+    let read = home.read(me(), thread).await;
+    assert!(
+        !waiting
+            .iter()
+            .chain(&read)
+            .any(|(_, body)| body == HISTORY_NOTICE)
+    );
+    assert_eq!(read.last().unwrap().1, "Failed");
+    assert_eq!(
+        unanswered(&home, thread).await,
+        Some(Unanswered::KeyMissing)
+    );
+}
+
+#[tokio::test]
+async fn a_turn_says_once_when_older_person_messages_are_left_out() {
+    let script = history_answers()
+        .then(ended(&reads_a_page()))
+        .then(ended(&json!({ "ok": "A page" })))
+        .then(Ok(RunState::Running));
+    let home = home(script);
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    let thread = long_history(&home).await;
+    assert_eq!(home.say("current", &"b".repeat(30_000)).await, thread);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    let waiting = home.read(me(), thread).await;
+    assert!(!waiting.iter().any(|(_, body)| body == HISTORY_NOTICE));
+
+    let id = *turns_of(&home, thread).await.last().unwrap();
+    assert_eq!(home.fence(me(), id).await, Some(1));
+    drop(carried);
+    aqua::testkit::recovers(&home.aqua).await;
+    assert_eq!(home.fence(me(), id).await, Some(2));
+    home.answers(10, &says("Checked.")).await;
+    home.carry().await;
+
+    let read = home.read(me(), thread).await;
+    assert_eq!(
+        read.iter()
+            .filter(|(_, body)| body == HISTORY_NOTICE)
+            .count(),
+        1
+    );
+    let end: Vec<_> = read
+        .iter()
+        .rev()
+        .take(3)
+        .map(|(_, body)| body.as_str())
+        .collect();
+    assert_eq!(end, ["Answered", "aqua: Checked.", HISTORY_NOTICE]);
+    assert_eq!(home.runs.started().len(), 11);
 }
 
 #[tokio::test]
@@ -1432,8 +1641,10 @@ async fn a_turn_that_cannot_be_written_ends_and_faults_nothing() {
     let tried = began.elapsed();
     assert!(tried > std::time::Duration::from_secs(20), "{tried:?}");
     assert!(tried < std::time::Duration::from_secs(60), "{tried:?}");
-    let read = lines([(1, "person: Hi"), (3, "Stopped")]);
+    // Nobody stopped it, and its person is told what keeps it from answering.
+    let read = lines([(1, "person: Hi"), (3, "Failed")]);
     assert_eq!(home.read(me(), thread).await, read);
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::NoRoom));
     // Once there is room, whatever is said next is answered.
     clock.leave_free(1 << 40);
     arca::testkit::look_at_disk(home.sanctum.store());
@@ -1558,21 +1769,106 @@ async fn a_turn_does_nothing_more_once_the_home_let_its_person_go() {
 
 #[tokio::test]
 async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
-    const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
-    let declined = json!({ "err": { "kind": "rate-limited", "message": "sk-secret" } });
+    let refused = |class, reason| Refusal::new(class, Reason::new(reason), "sk-secret");
+    let failed = |class, reason| Ok(RunState::Ended(RunEnd::Failed(refused(class, reason))));
+    let declined = |kind: &str| {
+        let declined = json!({ "err": { "kind": kind, "message": "sk-secret" } });
+        ended(&declined)
+    };
     let failures = [
-        ended(&declined),
-        Ok(RunState::Ended(RunEnd::Failed(WHY))),
-        Ok(RunState::Ended(RunEnd::Lapsed)),
-        Err(WHY),
+        (declined("secret-denied"), Unanswered::KeyMissing),
+        (declined("authentication"), Unanswered::KeyRefused),
+        (declined("unknown-model"), Unanswered::ModelUnknown),
+        (declined("invalid-request"), Unanswered::NotTaken),
+        (declined("rate-limited"), Unanswered::ToldToWait),
+        (declined("overloaded"), Unanswered::ProviderSilent),
+        (declined("no such kind"), Unanswered::NothingSaid),
+        (ended(&says(" ")), Unanswered::NothingSaid),
+        (
+            Ok(RunState::Ended(RunEnd::Lapsed)),
+            Unanswered::NobodyAllowed,
+        ),
+        (Ok(RunState::Ended(RunEnd::Stopped)), Unanswered::RunStopped),
+        // The request may have gone through, and nobody is told to repeat it.
+        (
+            Ok(RunState::Ended(RunEnd::Uncertain)),
+            Unanswered::ModelUnsure,
+        ),
+        (
+            Err(refused(Class::Uncertain, "answer_lost")),
+            Unanswered::ModelUnsure,
+        ),
+        (
+            Err(refused(Class::InvalidArgument, "model_key_elsewhere")),
+            Unanswered::KeyElsewhere,
+        ),
+        (failed(Class::Unavailable, "test"), Unanswered::NothingRuns),
+        (failed(Class::Internal, "test"), Unanswered::Fault),
+        (
+            Err(refused(Class::NotFound, "entry_not_found")),
+            Unanswered::ReagentMissing,
+        ),
+        (
+            Err(refused(Class::NotFound, "entry_not_active")),
+            Unanswered::ReagentOff,
+        ),
     ];
-    for failure in failures {
+    for (failure, why) in failures {
         let home = home(Scripted::default().then(failure));
         let thread = home.say("k1", "Hi").await;
         home.carry().await;
         let read = lines([(1, "person: Hi"), (3, "Failed")]);
-        assert_eq!(home.read(me(), thread).await, read);
+        assert_eq!(home.read(me(), thread).await, read, "{why:?}");
+        assert_eq!(unanswered(&home, thread).await, Some(why));
     }
+}
+
+/// One answer takes so many steps and so long, and no more: its person is
+/// told which it was. Of a turn that answered no reason is told.
+#[tokio::test]
+async fn a_turn_that_is_spent_or_takes_too_long_says_so() {
+    let mut script = Scripted::default();
+    for _ in 0..16 {
+        script = script.then(ended(&calls("rm-rf", "{}")));
+    }
+    let home = home(script.then(ended(&says("Hello."))));
+    let thread = home.say("k1", "Hi").await;
+    home.carry().await;
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::Spent));
+    home.say("k2", "Go on").await;
+    home.carry().await;
+    assert_eq!(unanswered(&home, thread).await, None);
+
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(Scripted::default(), parts, None);
+    let thread = home.say("k1", "Hi").await;
+    clock.advance_ms(61 * 60 * 1_000);
+    home.carry().await;
+    // Their session is over by then as well, and they read it in this one.
+    clock.set_back_ms(61 * 60 * 1_000);
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::TooLong));
+}
+
+/// What was looked at for one question goes with it, and none of it can be left
+/// out: once that is more than a model takes, its person is told to ask for
+/// less at once.
+#[tokio::test]
+async fn a_question_that_cannot_be_made_to_fit_says_so() {
+    let mut script = Scripted::default();
+    for _ in 0..12 {
+        script = script.then(ended(&calls("note-list", "{}")));
+    }
+    let home = home(script);
+    for _ in 0..12 {
+        home.tool_says(&json!({ "read": "a".repeat(32_000) }), ScopeSet::new());
+    }
+    let thread = home.say("k1", "Read it all").await;
+    home.carry().await;
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::TooMuch));
 }
 
 #[tokio::test]

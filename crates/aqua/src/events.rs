@@ -32,9 +32,10 @@ use crate::ops::thread::{
 };
 use crate::tables::{
     ATTACHED_AFTER, AttachmentRow, CARDS_BY, CHANGES_AFTER, CHANGES_OF, CardRow, ChangeRow, EVENTS,
-    MESSAGES_AFTER, MESSAGES_OF, MessageRow, integer,
+    MESSAGES_AFTER, MESSAGES_OF, MessageRow, TURN, TurnRow, integer,
 };
 use crate::threads::{self, Threads};
+use crate::unanswered;
 
 /// How many are read at once.
 const PAGE: u64 = 100;
@@ -184,7 +185,7 @@ fn page(
         events.push(message(row, with));
     }
     for turn in changed {
-        events.push(change(&turn)?);
+        events.push(change(rows, &turn)?);
     }
     for card in placed {
         events.push(self::card(card));
@@ -236,7 +237,8 @@ fn card(row: CardRow) -> Event<ThreadEvent> {
     }
 }
 
-fn change(row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {
+/// Where a turn is now, and why it gave no answer where it failed.
+fn change(rows: &EitherRead<'_, '_>, row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {
     let state = match row.shown.as_str() {
         "working" => TurnChangeState::Working,
         "waiting" => TurnChangeState::Waiting,
@@ -245,11 +247,21 @@ fn change(row: &ChangeRow) -> Result<Event<ThreadEvent>, StoreError> {
         "failed" => TurnChangeState::Failed,
         _ => return Err(StoreError::Corrupt { statement: "shown" }),
     };
+    let why = match state {
+        TurnChangeState::Failed => {
+            let id = row.turn.to_string();
+            let turn: Option<TurnRow> = rows.one(TURN, [("turn", Value::Text(&id))])?;
+            turn.and_then(|turn| unanswered::why(&turn.state.phase))
+        }
+        _ => None,
+    };
     Ok(Event {
         seq: row.seq,
         data: ThreadEvent::Turn(TurnChange {
             id: row.turn,
+            member: row.member.clone(),
             state,
+            why,
         }),
     })
 }

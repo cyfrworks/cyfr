@@ -10,6 +10,7 @@ use prima::chat::{
     BridgeCx, BridgeError, ChatBridge, Delivered, Inbound, InboundSink, Need, Outbound, Platform,
     Pushed, RawPush, Said, Transport,
 };
+use prima::placement::Placement;
 use prima::teller::CredentialKind;
 use sanctum::VaultEntry;
 use sanctum::testing::store;
@@ -104,10 +105,10 @@ impl ChatBridge for App {
         &'a self,
         _cx: &'a BridgeCx,
         out: Outbound,
+        _taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         self.shows.send(out).unwrap();
-        let message = "shown".to_owned();
-        Box::pin(async { Ok(Delivered { message }) })
+        Box::pin(async { Delivered::of(vec!["shown".to_owned()], None) })
     }
 }
 
@@ -171,6 +172,7 @@ impl Chat {
                 "methods": ["POST"], "paths": [],
             }))
             .unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             live: true,
             entered: 1,

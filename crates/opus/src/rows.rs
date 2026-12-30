@@ -15,6 +15,7 @@ use arca::{
     AthanorTx, Change, Changed, Head, HomeRead, HomeTx, Params, Query, Record, Row, ScopedRead,
     ScopedTx, StoreError, Value,
 };
+use compendium::{Began, Entries, Runnable};
 use prima::digest::Digest;
 use prima::json;
 use prima::locus::authority::{Limits, parse_duration};
@@ -28,14 +29,15 @@ use crate::core::budget::{self, Kind, Taken};
 use crate::core::question::{self, Window};
 use crate::core::run::{Attempt, Node};
 use crate::core::{Asked, Line, Url};
+use crate::kept;
 use crate::runs::{Answered, EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
-    ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END,
-    GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE,
-    LET_GO, LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN, POST,
-    POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST, SET_RATE,
-    SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    ASKED_BY, ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS,
+    FIRST_END, GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT, LAST_GIVEN,
+    LAST_LINE, LET_GO, LINE, LIVE, OPEN_RUNS, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED,
+    PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST,
+    SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -188,13 +190,13 @@ pub(crate) fn optional(row: &Row<'_>, name: &str) -> Result<Option<String>, Stor
     }
 }
 
-fn natural(row: &Row<'_>, name: &str) -> Result<u64, StoreError> {
+pub(crate) fn natural(row: &Row<'_>, name: &str) -> Result<u64, StoreError> {
     u64::try_from(row.integer(name)?).map_err(|_| CORRUPT)
 }
 
 /// What is stored of a number: every one here is far below the most a row
 /// holds.
-fn stored(number: u64) -> Value<'static> {
+pub(crate) fn stored(number: u64) -> Value<'static> {
     Value::Integer(i64::try_from(number).unwrap_or(i64::MAX))
 }
 
@@ -304,7 +306,7 @@ impl Record for Live {
     }
 }
 
-struct Count(u64);
+pub(crate) struct Count(pub(crate) u64);
 
 impl Record for Count {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
@@ -335,19 +337,9 @@ impl Record for UncertainPost {
 
 /// The attempt of `run` that is open, or that ended of late, whoever's the
 /// run is.
-pub(crate) fn live(home: &impl HomeRows, run: RunId) -> Result<Option<Live>, StoreError> {
+pub(crate) fn live(home: &impl HomeLooks, run: RunId) -> Result<Option<Live>, StoreError> {
     let run = run.to_string();
-    home.one(LIVE, [("run_id", Value::Text(&run))])
-}
-
-/// Whom `run` answers to, for one whose attempt is open or ended of late.
-pub(crate) fn whose(
-    home: &HomeRead<'_, '_, OpusTables>,
-    run: RunId,
-) -> Result<Option<PersonId>, StoreError> {
-    let run = run.to_string();
-    let live: Option<Live> = home.one(LIVE, [("run_id", Value::Text(&run))])?;
-    Ok(live.map(|live| live.person))
+    home.look(LIVE, [("run_id", Value::Text(&run))])
 }
 
 /// The attempt is given out, to be stopped at `deadline`.
@@ -626,6 +618,13 @@ pub(crate) struct Run {
     pub(crate) id: RunId,
     /// What it runs, at its version.
     pub(crate) entry: EntryRef,
+    /// Which build of that it began with: of its manifest, and of its bytes.
+    pub(crate) manifest: Digest,
+    pub(crate) artifact: Option<Digest>,
+    /// What its person had changed of the entry's defaults as it began.
+    pub(crate) changes: Option<String>,
+    /// The most bytes it may return.
+    pub(crate) most_output: Option<u64>,
     pub(crate) function: String,
     pub(crate) origin: Origin,
     pub(crate) standing: Option<StandingId>,
@@ -685,6 +684,12 @@ impl Record for Run {
         Ok(Self {
             id: run(row.text("run_id")?)?,
             entry: EntryRef::parse(row.text("entry")?).map_err(|_| CORRUPT)?,
+            manifest: Digest::parse(row.text("manifest")?).map_err(|_| CORRUPT)?,
+            artifact: optional(row, "artifact")?
+                .map(|digest| Digest::parse(&digest).map_err(|_| CORRUPT))
+                .transpose()?,
+            changes: optional(row, "changes")?,
+            most_output: number(row, "most_output")?,
             function: row.text("function")?.to_owned(),
             origin: Origin::from_name(row.text("origin")?).ok_or(CORRUPT)?,
             standing: standing_id(row)?,
@@ -701,6 +706,24 @@ impl Record for Run {
             end,
             held,
         })
+    }
+}
+
+impl Run {
+    /// What it runs, as it began: a version is never changed, and what its
+    /// person changes of the defaults from then on is of later runs.
+    pub(crate) fn runnable(
+        &self,
+        entries: &Entries,
+        rows: &impl ScopedRead,
+    ) -> Result<Runnable, Refusal> {
+        let began = Began {
+            manifest: self.manifest,
+            artifact: self.artifact.ok_or(CORRUPT)?,
+            changes: self.changes.clone(),
+            sources: self.read_scopes.clone(),
+        };
+        entries.began(rows, &self.entry, began)
     }
 }
 
@@ -762,6 +785,7 @@ fn seen(rows: &impl ScopedRead, run: Run) -> Result<RunView, StoreError> {
         id: run.id,
         entry: run.entry,
         function: run.function,
+        changes: run.changes,
         state,
         answered: run.answered,
         origin: run.origin,
@@ -811,6 +835,9 @@ pub(crate) struct Admits<'a> {
     pub(crate) id: RunId,
     pub(crate) entry: &'a EntryRef,
     pub(crate) manifest: Digest,
+    pub(crate) artifact: Digest,
+    pub(crate) most_output: u64,
+    pub(crate) changes: Option<&'a str>,
     pub(crate) function: &'a str,
     /// The function's arguments by name.
     pub(crate) input: &'a json::Value,
@@ -841,6 +868,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         new.person.to_string(),
     );
     let (athanor, manifest) = (rows.scope().to_string(), new.manifest.to_string());
+    let artifact = new.artifact.to_string();
     let standing = new.standing.map(|standing| standing.to_string());
     let (parent, root, depth) = match new.under {
         Some((parent, root, depth)) => (Some(parent.to_string()), root.to_string(), depth),
@@ -858,6 +886,9 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("run_id", Value::Text(&run)),
         ("entry", Value::Text(&entry)),
         ("manifest", Value::Text(&manifest)),
+        ("artifact", Value::Text(&artifact)),
+        ("changes", new.changes.map_or(Value::Null, Value::Text)),
+        ("most_output", stored(new.most_output)),
         ("function", Value::Text(new.function)),
         ("origin", Value::Text(new.origin.name())),
         ("standing_id", text(&standing)),
@@ -877,6 +908,9 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("answered", Value::Null),
     ];
     ScopedTx::run(rows, ADD_RUN, row)?;
+    if new.under.is_none() {
+        kept::begins(rows, new.id)?;
+    }
     let attempt = [
         ("run_id", Value::Text(&run)),
         ("generation", first),
@@ -904,8 +938,17 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("closed_answer", Value::Null),
         ("kill_owed", Value::Integer(0)),
         ("kept_until", Value::Integer(0)),
+        ("record", stored(rows.last_record()?.0)),
     ];
     HomeRows::run(rows, ADD_LIVE, live).map(drop)
+}
+
+/// The place among the home's records of what asked for `run`, which is open: a
+/// run, or a session of a program.
+pub(crate) fn asked_by(rows: &impl ScopedRead, run: RunId) -> Result<Option<Seq>, StoreError> {
+    let run = run.to_string();
+    let record: Option<Count> = rows.one(ASKED_BY, [("run_id", Value::Text(&run))])?;
+    Ok(record.map(|record| Seq(record.0)))
 }
 
 /// Writes down in its athanor how a run ended, and which case it returned,

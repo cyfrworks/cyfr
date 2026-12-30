@@ -138,6 +138,44 @@ $defs:
     properties:
       name: { $ref: "#/$defs/Toolchain" }
       digest: { type: string, minLength: 71, maxLength: 71 }
+  # Why a build made no version. Whoever is shown one is told what they can do
+  # about it.
+  Why:
+    type: string
+    enum:
+      # The source does not build. The log says why.
+      - failed
+      # What it made, or the source as it is, is not what an entry may be.
+      - reagent_invalid
+      - reagent_feature_refused
+      - reagent_import_refused
+      - wit_invalid
+      - wit_mismatch
+      - tincture_invalid
+      - scroll_empty
+      - scroll_path_invalid
+      - scroll_name_reserved
+      - entry_too_large
+      # Such a version is stored already, or a library is there no more.
+      - version_immutable
+      - library_invalid
+      # There is no room for what it made.
+      - storage_depleted
+      - storage_quota_reached
+      # The builder did not build it.
+      - capacity
+      - timeout
+      - memory
+      - no_memory
+      - unavailable
+      - unauthorized
+      - malformed
+      - protocol_mismatch
+      - output_invalid
+      # Whoever ordered it may not be here any more.
+      - abandoned
+      # Anything else.
+      - other
   Build:
     type: object
     additionalProperties: false
@@ -147,5 +185,5 @@ $defs:
       # The version it makes.
       entry: { $ref: "#/$defs/Entry" }
       state: { type: string, enum: [queued, running, built, refused] }
-      # Why there is no version, by its name.
-      reason: { type: string, minLength: 1, maxLength: 64 }
+      # Why there is no version.
+      reason: { $ref: "#/$defs/Why" }

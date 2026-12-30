@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:17acfbe46723a5cdddd8fd991bd45e7e39b5b2a6a51a49425a3bc9ffbd03ce2b";
+    "sha256:8e1f0f3107afb1992d56348a20d303f9b909aa0b952076b38157c6c5a21f5aa7";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -119,6 +119,12 @@ pub const OPERATIONS: &[Operation] = &[
     Operation {
         name: "channel.update",
         kernel_only: true,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "crew.inspect",
+        kernel_only: false,
         http: false,
         replay: Replay::Safe,
     },
@@ -393,6 +399,36 @@ pub const OPERATIONS: &[Operation] = &[
         replay: Replay::Safe,
     },
     Operation {
+        name: "program.empty",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.errors",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.folder",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.inspect",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.install",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Keyed,
+    },
+    Operation {
         name: "program.list",
         kernel_only: false,
         http: false,
@@ -567,6 +603,12 @@ pub const OPERATIONS: &[Operation] = &[
         replay: Replay::Keyed,
     },
     Operation {
+        name: "shared_thread.everyone",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
         name: "shared_thread.list",
         kernel_only: false,
         http: false,
@@ -667,6 +709,12 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Keyed,
+    },
+    Operation {
+        name: "toolserver.check",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
     },
     Operation {
         name: "toolserver.create",

@@ -67,6 +67,8 @@ cyfr up
 
 The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys, pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever directory you type it in. One computer holds one CYFR.
 
+You can move or rename the folder while CYFR is stopped: run `cyfr up` in its new place with `CYFR_FOLDER` set to it. A copy of the folder is refused by every command that would touch the stack, since both have one name for Docker (`COMPOSE_PROJECT_NAME` in `.env`). The refusal names the other folder, and says how the copy gets a name of its own. Where Docker holds a stack and nothing says whose it is, no command touches it: the refusal says how you tell it that the stack is this folder's.
+
 On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing and loads CYFR's AppArmor profile. It shows the commands and runs them through `sudo`. On another Linux that uses AppArmor, load the profile once yourself: `cyfr apparmor-profile --help` prints the command.
 
 ### 3. Set up its first person
@@ -101,7 +103,7 @@ CYFR does not bundle a free model; Aqua calls a model provider or coding program
 
 - **OpenAI (`r:local.openai`, paid):** billed per token by OpenAI through your API key for `api.openai.com`.
 - **OpenRouter (`r:local.openrouter`, paid and free-tier models):** billed by OpenRouter through your API key for `openrouter.ai`; OpenRouter also offers [free-tier `:free` models](https://openrouter.ai/docs/guides/routing/model-variants/free) subject to provider rate limits and terms.
-- **A coding program you already have a subscription or account for:** add it under **Automation → Programs** (below, with use **What your Aqua thinks with** and a kept folder), press **Install or update** on its row and then **Sign in** to sign in at its terminal (or, for Claude Code, Codex, OpenCode, or Grok, add a key row under **Provider keys, which the program never sees**; Antigravity takes no vault key and signs in at its terminal alone), then in **Settings → Your Aqua** (**Add one to your crew**) name that program in **Or with a program of yours** and talk to it under **With your crew**.
+- **A coding program you already have a subscription or account for:** add it under **Automation → Programs** (below, with use **What your Aqua thinks with** and a kept folder), press **Install or update** on its row and then **Sign in** (or, for Claude Code, Codex, OpenCode, or Grok, add a key row under **Provider keys, which the program never sees**; Antigravity takes no vault key and uses **Sign in** alone), then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**) set **Thinks with** to **A program of yours** and enter its name in **For a program: its name**. For a crew member, talk to it under **With your crew**.
 
 Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs your key for it:
 
@@ -109,9 +111,11 @@ Aqua begins on an OpenAI model, through the reagent `r:local.openai`, and needs 
 2. Give it a name, choose **API key**, paste the key, and name the host it may be sent to: `api.openai.com`.
 3. CYFR asks you to sign for it with your passkey. You come back to the same tab.
 
+When the provider gives you a new key, press **Replace** beside the old one there. The card you sign names each tool server and program that goes on with the new one. Whatever else you had allowed with the old one, a card asks once more.
+
 Now write to Aqua in **Today**. The first time, a card asks whether the key may be used. **Always allow** ends the question for that use.
 
-For another provider's models—including OpenRouter's free-tier `:free` models—first add your OpenRouter key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Add one to your crew**), fill **both** **Thinks with a model, by** (`r:local.openrouter`) **and** **Which model** with a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0) (leaving **Which model** blank falls back to the default paid OpenAI model). Open that member under **With your crew** in the left strip to talk to it.
+For another provider's models—including OpenRouter's free-tier `:free` models—first add your OpenRouter key in **Settings → Credentials** for `openrouter.ai`. Then in **Settings → Your Aqua** (**Change** on your Aqua, or **Add one to your crew**), set **Thinks with** to **A model** and fill **both** **For a model: the reagent that asks it** (`r:local.openrouter`) **and** **Which model** with a full model ID ending in `:free` from [OpenRouter's free models](https://openrouter.ai/models?max_price=0) (leaving either blank is refused). For a crew member, open it under **With your crew** in the left strip to talk to it.
 
 ## In Prism
 
@@ -126,20 +130,20 @@ Prism is one page at CYFR's address. The strip on its left holds your threads, a
 
 **Pages**
 
-- **Entries** holds your reagents, tinctures and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
+- **Entries** holds your reagents and scrolls. You look one up, choose the version you use or switch it off, get one from a registry, or write and build your own. A reagent's functions are read and run there, and each file of a scroll is read there.
 - **Automation** shows every run and what it returned. Below it are schedules, feeds, webhooks and programs.
 - **Files** holds your files. You can offer a copy to someone you share a thread with.
 - **Settings** holds how Prism looks, credentials, shares, paired chats, devices, your Aqua with its crew, memory and notes, tool servers, registries and usage. An administrator also has **People** and the limits of this CYFR.
 
 **Cards.** CYFR asks on a card before a run reaches a new host, uses a credential, touches a file, or does what its reagent says needs a yes. You answer no, once, or always. **Security**, in the bar at the top, lists what you answered for good, and takes it back. A run that nobody watches, from a schedule or a webhook, stops at a question it has no answer for, and leaves its card for you.
 
-**Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it and never see it.
+**Credentials.** You type a secret into CYFR's own form, with the hosts it may be sent to and the one place in a request where it goes. It is sealed in your browser and opened only by the part of CYFR that keeps the keys. Nobody can read it back. You can share the use of one with a person, a thread or everyone here. They can use it and never see it.
 
 **Paired chats.** **Pair a chat** lets you talk to your Aqua from Telegram, Slack, Discord or WhatsApp, through a bot of yours. That chat app can read what you and Aqua write there. A chat can say no to a card. It can say yes once only where you allowed that, and never always.
 
 **A script of yours.** In **Pair a chat**, choose *A script or app of your own*. You get a token, shown once. A script that holds it writes as you, to your Aqua and in any thread you sit in. Of what is said there, it reads only what it wrote and what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in **Security**, and never always. End it in **Settings → Chats**.
 
-What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. It needs Node 22 or later:
+What it writes goes to your Daily thread of today, and your Aqua answers there. The answer also comes over `/sync`. This script asks, waits, and prints what your Aqua says. Where something waits for your answer first, it says so. Where no answer comes, it says why and ends with a code of 1. It needs Node 22 or later:
 
 ```js
 // ask.mjs
@@ -152,9 +156,25 @@ const { thread, seq } = (await answer.json()).sent;
 
 const sync = new WebSocket(`${CYFR.replace("http", "ws")}/sync`, { headers });
 const say = (frame) => sync.send(JSON.stringify(frame));
+let silence;
+const end = (why) => {
+  clearTimeout(silence);
+  sync.onmessage = sync.onclose = null;
+  if (why) console.error(why);
+  process.stdout.write("", () => process.exit(why ? 1 : 0));
+};
+const cut = () => end("The connection was cut.");
+// CYFR says something every 5 seconds.
+const heard = () => {
+  clearTimeout(silence);
+  silence = setTimeout(cut, 20_000);
+};
+heard();
 sync.onopen = () => say({ t: "hello", v: 1 });
+sync.onclose = cut;
 sync.onmessage = ({ data }) => {
-  const { t, data: { message, turn, state, title } = {} } = JSON.parse(data);
+  heard();
+  const { t, reason, data: { message, turn, state, title } = {} } = JSON.parse(data);
   if (t === "ping") say({ t: "pong" });
   if (t === "ready") {
     say({ t: "sub", id: 1, stream: "thread.events", args: { thread }, cursor: seq, credit: 100 });
@@ -162,7 +182,9 @@ sync.onmessage = ({ data }) => {
   }
   if (message?.author.aqua) console.log(message.body);
   if (state === "open") console.error(`Waits for your answer in CYFR: ${title}`);
-  if (["answered", "stopped", "failed"].includes(turn?.state)) sync.close();
+  if (turn?.state === "answered") end();
+  if (turn?.state === "stopped" || turn?.state === "failed") end(`No answer: your Aqua's turn ${turn.state}.`);
+  if (t === "end" || t === "revoke") end(`CYFR ended this: ${reason}.`);
 };
 ```
 
@@ -180,19 +202,19 @@ A program is a command of yours that Locus runs, each session in a sandbox of it
 | **A server of tools** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
 | **What your Aqua thinks with** | A coding program as a brain. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
 
-Set **Megabytes of a folder it keeps, or 0** for how much its folder keeps (0 for a folder that goes when the session ends). A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: press **Install or update** on yours once it is added, which runs its maker's own installer in its folder, and then press **Sign in** to sign in at its terminal. Its maker's hosts have to be among those it may reach. Under **May reach**, choose **Every public host** or **Only these hosts**. Never put a credential into the command: everything the program starts can read it there.
+Set **Megabytes of a folder it keeps, or 0** for how much its folder keeps (0 for a folder that goes when the session ends: a kept one that is set to 0 is erased with all that is in it). **Its folder** says how full it is while the program runs, and empties it. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: press **Install or update** on yours once it is added, which runs its maker's own installer in its folder and with nothing else of yours, and then **Sign in**. Both need a kept folder. Its maker's hosts have to be among those it may reach. Under **May reach**, choose **Every public host** or **Only these hosts**. Never put a credential into the command: everything the program starts can read it there.
 
-Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your vault; Antigravity takes no vault key and signs in at its terminal alone. For the supported drivers, keep the key in your vault, where it need never be shown to code, and under **Provider keys, which the program never sees** press **Add a key**, choose the **Provider**, enter its **Credential** entry ID (`ent_…`), and leave **Its address** blank for the provider's own address: `anthropic` with `ent_…` for Claude Code, `openai` with `ent_…` for Codex, any of `anthropic`, `openai` and `xai` with `ent_…` for OpenCode, and `xai` with `ent_…` for Grok. CYFR attaches the key as each request leaves, so the program never has it.
+Claude Code, Codex, OpenCode, and Grok can use either an existing subscription or account sign-in in their kept folder, or a pay-as-you-go API key from your vault; Antigravity takes no vault key and uses **Sign in** alone. For the supported drivers, keep the key in your vault, where it need never be shown to code, then press **Add a key** under **Provider keys, which the program never sees**, choose the **Provider**, enter its **Credential** entry ID (`ent_…`), and leave **Its address** empty unless you ask that provider through a gateway: `anthropic` for Claude Code, `openai` for Codex, `xai` for Grok, and any of the three for OpenCode. CYFR attaches the key as each request leaves, so the program never has it.
 
-A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
+Each open session of a program reserves at least 390 MiB (384 MiB plus 6 MiB for its relay) from Locus's work pool outside its 46 MiB warm floor (plus 340 MiB when a person's first session boots their VM where virtual machines run), bounded at half the work pool (at least 384 MiB) and 2 processors, with up to 16 open sessions per program. On the program's row under **Automation → Programs**, end a terminal session by opening **Watch \<session\>** and pressing **Close this terminal** (**Stop watching** leaves it running), or end a brain or tool-server session with **End \<session\>**. A program that Aqua thinks with also has its own tools. CYFR's cards do not cover those: the sandbox is what bounds them.
 
 ### Reagents
 
-A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md) is the full guide.
+A CYFR ships five: `r:local.http` reads the web, `r:local.files` works with your files, `r:local.github-actions` says how a build on GitHub stands, and `r:local.openai` and `r:local.openrouter` ask models. Aqua can build you others: ask for one in a thread. [The reagent guide](seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md) is the full guide.
 
 ### Tool servers
 
-**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
+**Settings → Tool servers** adds an MCP server at an address, or a program of yours that is one. Disconnecting the last server that is such a program stops what runs of it as one, and leaves it and its folder under **Automation → Programs**. Where it ended by itself, **What it wrote as it ended** shows the end of its errors there, unless it keeps a folder. A server at a private address is refused, unless `CYFR_PRIVATE_EGRESS_TARGETS` in `.env` names it.
 
 ## Reaching it from other devices
 
@@ -294,10 +316,11 @@ Settings are lines of `.env` in CYFR's folder. Each start reads them, so change 
 - a `CYFR_` line in `.env` that nothing reads, such as a misspelt one;
 - a keyring in `.env` (`CYFR_CRYPTO_KEYRING`): the keys are in `data/teller` and nowhere else;
 - no `CYFR_INSTANCE_ID`, the id of this CYFR, without which its database does not open. Each snapshot's `.env` has it;
-- a `COMPOSE_` line in `.env`, or a changed `docker-compose.yml` that publishes CYFR somewhere else;
+- a folder that is a copy of another CYFR's, a stack in Docker that nothing says the folder of, or a `COMPOSE_PROJECT_NAME` in `.env` that is no name Docker takes;
+- any other `COMPOSE_` line in `.env`, or a changed `docker-compose.yml` that publishes CYFR somewhere else;
 - a port that is no port, or a trust in more than one proxy;
 - an AppArmor profile this machine has not loaded, or a device in `.env` that it does not have. `cyfr update` corrects the devices;
-- a restore that was cut short. Run the same `cyfr restore` again;
+- a restore that was cut short (`CYFR_RESTORE_INCOMPLETE` in `.cyfr/restore.env`, and in `.env` while the restore ran). Run the same `cyfr restore` again;
 - a damaged database. [Restore a snapshot](#backup-and-restore).
 
 `cyfr` ends with status 0 when it is done and 1 when it failed. Status 3 is for a CYFR that started, but on this machine alone, because Tailscale is not ready. Status 130 means you interrupted a question.
@@ -322,16 +345,16 @@ cyfr restore                       # lists the snapshots
 cyfr restore 20261016T120000Z      # puts one back
 ```
 
-A restore replaces everything CYFR holds now, on the release the snapshot was taken on. At a terminal it asks you to type the name of CYFR's folder first. Afterwards nothing acts for anybody by itself:
+A restore replaces everything CYFR holds now, on the release the snapshot was taken on. First it stages a copy of the snapshot under `.cyfr/` (needing as much free disk space again, and removing that copy when done) and checks it before touching anything; if CYFR's folder holds a `Caddyfile`, `.env.locus`, or Compose override that the snapshot lacks, the restore is refused until you move that file (except an untouched `Caddyfile` that `cyfr update` added and recorded in `laid.json` beside that snapshot, which the restore removes again). At a terminal it asks you to type the name of CYFR's folder first, then bars CYFR from starting (`CYFR_RESTORE_INCOMPLETE` in `.cyfr/restore.env`, and in `.env` for older releases) until the restore is declared, clearing both on completion (if cut short, `.cyfr/restore.env` remains until you finish the same restore). Afterwards nothing acts for anybody by itself:
 
-- everyone signs in again, and devices, shares and answers of "always" are gone;
+- everyone signs in again, and devices, shares and answers of "always" are gone. Let a device of yours back in under **Security**;
 - credentials, paired chats, schedules, webhooks and feeds are suspended until each person turns their own on again. **Security** has the credentials and the chats;
 - someone you removed after the snapshot was taken can sign in again. Remove them again;
 - a program's sign-in works as it did in the snapshot.
 
 **A damaged database.** Restore a snapshot over it in the same way. The damaged files are not deleted: they are moved to `data/home.damaged-<UTC time>`. A damaged database cannot say whether another server still uses it, so `cyfr restore` asks you whether to go on. Without a terminal, `--force` says so. A restore is refused where another process on this machine has the database.
 
-**On a new machine.** Install `cyfr`, run `cyfr up`, copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` with its name. For a tailnet address, run `cyfr access browser tailnet` afterwards.
+**On a new machine.** Install `cyfr`, run `cyfr up`, copy the snapshot into `backups/` in CYFR's folder, and run `cyfr restore` with its name. A folder that holds no CYFR takes one too: give the snapshot's full path. Where this computer already has a CYFR in another folder, that is refused. What is put back is always this folder's own stack, never the one the snapshot was taken of. For a tailnet address, run `cyfr access browser tailnet` afterwards.
 
 ### Updating
 
@@ -339,11 +362,11 @@ A restore replaces everything CYFR holds now, on the release the snapshot was ta
 cyfr update
 ```
 
-It updates `cyfr` to the newest release, then your CYFR to the same one. It shows what changes and asks. `--yes` confirms an ordinary update without asking (and without a terminal nothing changes unless you pass it), except that an edited `docker-compose.yml` or `Caddyfile` is still asked about even with `--yes` and is refused without a terminal. It verifies the release's signature, pulls the images while CYFR still runs, stops CYFR, takes a snapshot and starts the new release. `--version <version>` chooses a release.
+It updates `cyfr` to the newest release, then your CYFR to the same one. It shows what changes and asks. `--yes` does not ask, and without a terminal it changes nothing unless you give it. A `docker-compose.yml` or a `Caddyfile` you have edited is asked about even with `--yes`, and without a terminal the update is refused. It verifies the release's signature, pulls the images while CYFR still runs, stops CYFR, takes a snapshot and starts the new release. `--version <version>` chooses a release.
 
 At the switch, `cyfr update` removes settings declared by the old release's verified `.env.example` and omitted by the new one. It lists the names it removes and keeps the original `.env` in the snapshot. Use the old release's `cyfr` to restore a snapshot with settings the new release does not read. An unknown `CYFR_*` name with no verified retirement still causes a refusal.
 
-A release runs only on a database that its own version of the database's layout made. Where the new release has another layout, `cyfr update` says so and refuses before anything stops. `docker-compose.yml` and `Caddyfile` are replaced by the release's (asking at a terminal before replacing edited ones, even with `--yes`, and refusing without a terminal); yours are in the snapshot. If the new release does not start, the command says how to put the snapshot back.
+A release runs only on a database that its own version of the database's layout made. Where the new release has another layout, `cyfr update` says so and refuses before anything stops. `docker-compose.yml` and `Caddyfile` are replaced by the release's; yours are in the snapshot (and if an update adds the release's `Caddyfile` where there was none, it records that in `laid.json` beside the snapshot so restoring that snapshot removes it again while untouched). If the new release does not start, the command says how to put the snapshot back.
 
 ### Uninstalling
 
@@ -398,14 +421,14 @@ The commands, on the same machine as root:
 | `apps/prism/` | Prism's native client, in Rust. No release ships it |
 | `web/prism/`, `web/account/` | Prism in the browser, and the account pages |
 | `contracts/`, `wit/` | What the parts say to each other, written once, and what CYFR offers a reagent |
-| `seed/` | What ships with CYFR: reagents, tinctures, a scroll, and what Aqua is told |
+| `seed/` | What ships with CYFR: reagents, a scroll, and what Aqua is told. The tinctures in it are for tests |
 | `enterprise/` | The hosting daemon. Fair Source |
 | `scripts/`, `tests/` | The checks, the release, and the proofs on real containers |
 | `architecture/` | How CYFR is built, and why |
 
 | Document | For |
 |---|---|
-| [The reagent guide](seed/entries/local/s/cyfr/1.0.0/skills/builder/references/reagent-guide.md) | Building a reagent |
+| [The reagent guide](seed/entries/local/s/cyfr/1.1.0/skills/builder/references/reagent-guide.md) | Building a reagent |
 | [architecture/README.md](architecture/README.md) | The design: what each part owns, how the parts talk, and what is not built yet |
 | [architecture/SECURITY.md](architecture/SECURITY.md) | What CYFR protects, how, and what it does not |
 | [CONTRIBUTING.md](CONTRIBUTING.md) | Working on CYFR: building it, checking it, sending a change |

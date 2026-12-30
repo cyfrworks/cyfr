@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! However a text is cut, a stream lets out the same bytes, and so in the
-//! end does one that is kept back behind its end. Neither they nor the
-//! whole text masked form by form leave a credential as it was given.
+//! However a text is cut, a stream lets out the same bytes, and so does one
+//! that is kept back behind its end. Neither they nor the whole text masked
+//! form by form leave a credential as it was given.
 //!
 //! The input is lines: the first is where the text is cut, the last the
 //! text, and those between are the credentials.
@@ -63,7 +63,8 @@ fuzz_target!(|bytes: &[u8]| {
     ] {
         let in_one = streamed(&forms, &[], text, None);
         assert_eq!(streamed(&forms, cuts, text, Some(&in_one)), in_one);
-        assert_eq!(lagged(&forms, cuts, text), in_one);
+        let kept_back = lagged(&forms, &[], text);
+        assert_eq!(lagged(&forms, cuts, text), kept_back);
         // A credential that shares no byte with the mask is found in what
         // was masked only if it was let through, by either rule.
         let whole = forms.whole(text);
@@ -74,6 +75,7 @@ fuzz_target!(|bytes: &[u8]| {
             if is_apart && credential.len() >= least {
                 assert!(!contains(&whole, credential.as_bytes()));
                 assert!(!contains(&in_one, credential.as_bytes()));
+                assert!(!contains(&kept_back, credential.as_bytes()));
             }
         }
     }

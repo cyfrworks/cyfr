@@ -8,10 +8,12 @@
 // where its person has to sign.
 
 import type { Guard } from "./cards.ts";
-import { type Asked, type Confirmations, NOT_KEPT } from "./confirm.ts";
+import { type Asked, type Confirmations, NOT_KEPT, cardOf } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
-import { type Credential, destinationOf, documentOf, list, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
+import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
+import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
+import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
@@ -66,7 +68,7 @@ const LETS = "It writes as you, to your Aqua and in any thread you sit in, and r
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
-type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
+type Control = HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement | HTMLButtonElement;
 const field = (label: string, control: HTMLElement) => el("label", {}, el("span", {}, label), control);
 /** A field for one line of text, which nothing but its person fills in. */
 const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
@@ -91,17 +93,29 @@ export class Forms {
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", () => this.end());
-    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, button")].filter(({ disabled }) => !disabled));
+    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, textarea, button")].filter(({ disabled }) => !disabled));
   }
 
-  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. */
-  secret(called?: AbortSignal): Promise<Filled> {
+  /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. With `entry`, for what that credential of theirs holds instead: it stays the one it is for whatever names it. */
+  async secret(called?: AbortSignal, entry?: string): Promise<Filled> {
+    let held: Held | undefined;
+    if (entry !== undefined) {
+      const before = this.#open;
+      const answer = await this.#confirmations.call("vault.list", { entry });
+      // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
+      if (called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
+      const said = "ok" in answer && isObject(answer.ok) && isObject(answer.ok.entry) ? answer.ok.entry.entry : undefined;
+      if (!isObject(said)) return this.ask("That cannot be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, called);
+      held = said as Held;
+    }
     const name = line({ required: "", maxlength: "80" });
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
     const secret = hidden();
     const hosts = line({ required: "", placeholder: "api.openai.com" });
-    const paths = line({ placeholder: "/v1" });
+    const paths = el("textarea", { rows: "2", placeholder: "/v1", spellcheck: "false" });
     const methods = line({ required: "" });
+    const placement = line({ required: "", autocapitalize: "none", spellcheck: "false" });
+    const place = el("p", { role: "status" });
     const provider = line({ maxlength: "80", placeholder: "openai.com" });
     const seen = el("input", { type: "checkbox" });
     const [id, page, exchange] = [line({ required: "", maxlength: "255" }), line({ required: "", type: "url", maxlength: "512" }), line({ required: "", type: "url", maxlength: "512" })];
@@ -109,7 +123,7 @@ export class Forms {
     const at = choice([]);
     const note = el("p");
     let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
-    const goes = () => [field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods)];
+    const goes = () => [field("Hosts it may be sent to", hosts), field("Paths, one on each line", paths), field("Methods", methods), field("Sent as, with {} for the secret", placement), place];
     const whose = () => field("Provider (optional)", provider);
     /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
@@ -128,13 +142,23 @@ export class Forms {
     };
     const more = button("Add another", another);
     const rest = el("div");
-    const chosen = () => kind.value as keyof typeof KINDS;
+    const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
     const says = () => void (note.textContent = becomes(chosen(), seen.checked));
+    /** Why what is typed is no place for it in a request, or nothing. */
+    const noPlace = () => (isPlaced(chosen()) ? misplaced(placementOf(placement.value), chosen()) : undefined);
+    /** The place that fits what is typed so far, until its person says one: then why that is none, as they type it. */
+    let isTheirs = false;
+    const offer = () => {
+      if (isTheirs) return void (place.textContent = noPlace() ?? "");
+      const fits = placeAt(chosen(), destinationOf(hosts.value, "", "").hosts);
+      [placement.value, place.textContent] = [fits.placement, fits.says];
+    };
     const asks = () => {
       const of = chosen();
       // What is asked for no more is kept nowhere.
-      for (const left of rest.querySelectorAll("input")) if (left !== hosts && left !== paths) left.value = "";
-      [bundled, seen.checked, methods.value] = [[], false, KINDS[of][1] ?? ""];
+      for (const left of rest.querySelectorAll("input")) if (left !== hosts) left.value = "";
+      [bundled, seen.checked, methods.value, isTheirs] = [[], false, KINDS[of][1] ?? "", false];
+      offer();
       provider.required = of === "oauth_client";
       this.status.textContent = "";
       says();
@@ -144,49 +168,75 @@ export class Forms {
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
         registry: () => [field("Secret", secret), ...goes()],
-        oauth: () => [field("Provider", at), ...goes(), field("What to ask it for (scopes)", scopes)],
+        oauth: () => [field("Provider", at), ...goes(), field("What to ask it for (scopes, with a space between)", scopes)],
         oauth_client: () => [field("Provider", provider), field("Client ID", id), field("Secret", secret), field("Its sign-in page", page), field("Where it trades a code for tokens", exchange)],
       };
       rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
-      if (of === "oauth") void this.#providers(at, () => chosen() === "oauth");
+      if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
+    };
+    const shows = (to: Destination) => void ([hosts.value, paths.value, methods.value] = [byWords.shown(to.hosts), byLines.shown(to.paths), byWords.shown(to.methods)]);
+    /** Has the form say what is so of a credential that is there: all of it but what it holds. */
+    const opens = ({ destination, placement: there, client, ...its }: Held) => {
+      [name.value, provider.value, seen.checked] = [its.name, its.provider ?? "", its.disclosable];
+      if (destination) shows(destination);
+      [id.value, page.value, exchange.value] = [client?.id ?? "", client?.sign_in_url ?? "", client?.exchange_url ?? ""];
+      scopes.value = bySpaces.shown(its.scopes ?? []);
+      at.replaceChildren(el("option", { value: provider.value }, provider.value));
+      if (there) [placement.value, isTheirs] = [there, true];
+      offer();
+      says();
     };
     seen.addEventListener("change", says);
     kind.addEventListener("change", asks);
-    /** The destination as it is bound: the form says it so, and what is sealed or signed is what is shown. */
+    hosts.addEventListener("input", offer);
+    placement.addEventListener("input", () => {
+      isTheirs = true;
+      offer();
+    });
+    /** Where it goes, and where in a request, as it is bound: the form says it so, and what is sealed or signed is what is shown. */
     const said = () => {
-      const destination = destinationOf(hosts.value, paths.value, methods.value);
-      hosts.value = destination.hosts.join(", ");
-      paths.value = destination.paths.join(", ");
-      methods.value = destination.methods.join(", ");
-      return destination;
+      const { scheme, port } = held?.destination ?? { scheme: "https", port: 443 };
+      const destination = { ...destinationOf(hosts.value, paths.value, methods.value, held?.destination), scheme, port };
+      shows(destination);
+      placement.value = placementOf(placement.value);
+      return { destination, placement: placement.value };
     };
+    /** What is in `control`, and exactly what `was` there where its person left that alone. */
+    const kept = (control: HTMLInputElement, was = "") => (control.value === was ? was : control.value.trim());
+    const as = held ? { entry: held.entry, revision: held.revision + 1 } : { entry: newEntry(), revision: 1 };
     const filled = this.ask(
-      "Add a credential",
-      "It is sealed here, before it leaves this page.",
-      [field("Name", name), field("Kind", kind), rest],
+      !held ? "Add a credential" : held.kind === "oauth" ? `Connect ${held.name} again` : `Replace ${held.name}`,
+      held
+        ? `${held.kind === "oauth" ? "It stays as it is until you have signed in." : "What it holds now is gone once this is done."} Tool servers and programs that have it go on with the new one where it may be used as they use it. The card names each. What you allowed on a card asks you again.`
+        : "It is sealed here, before it leaves this page.",
+      [field("Name", name), ...(held ? [] : [field("Kind", kind)]), rest],
       async (live) => {
         const of = chosen();
-        const named = name.value.trim();
+        const named = kept(name, held?.name);
+        // Said before anything is sealed or signed. What is read here is what is sent: the form stands still until it is answered.
+        const wrong = noPlace();
+        if (wrong) return { refusal: refused("invalid_argument", "placement_unread", wrong) };
         if (of === "oauth") {
           if (!at.value) return { refusal: refused("setup_required", "oauth_client_required", NO_PROVIDER) };
-          const asked = list(scopes.value);
-          return this.#confirmations.call("vault.authorize", { entry: newEntry(), revision: 1, name: named, provider: at.value, destination: said(), returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
+          const asked = bySpaces.read(scopes.value, held?.scopes);
+          return this.#confirmations.call("vault.authorize", { ...as, name: named, provider: at.value, ...said(), returns: "browser", ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
-        const client = of === "oauth_client" ? { id: id.value.trim(), sign_in_url: page.value.trim(), exchange_url: exchange.value.trim() } : undefined;
-        const destination = client ? tradedAt(client.exchange_url) : KINDS[of][1] ? said() : undefined;
-        if (client && !destination) return { refusal: refused("invalid_argument", "client_addresses_refused", "Say where it trades a code for tokens as an https address.") };
+        const client = of === "oauth_client" ? { id: kept(id, held?.client?.id), sign_in_url: kept(page, held?.client?.sign_in_url), exchange_url: kept(exchange, held?.client?.exchange_url) } : undefined;
+        const trades = client && (client.exchange_url === held?.client?.exchange_url ? held.destination : tradedAt(client.exchange_url));
+        if (client && !trades) return { refusal: refused("invalid_argument", "client_addresses_refused", "Say where it trades a code for tokens as an https address.") };
         const names = bundled.map(({ key }) => key.value.trim());
         if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
         const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
+        const to = trades ? { destination: trades } : KINDS[of][1] ? said() : {};
         const why = unfit(of, document);
         if (why) return { refusal: refused("invalid_argument", "secret_unfit", why) };
-        const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: provider.value.trim(), ...(destination ? { destination } : {}), ...(client ? { client } : {}) };
+        const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: kept(provider, held?.provider), ...to, ...(client ? { client } : {}) };
         const answer = await this.#confirmations.call("vault.intake", {});
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
         if (!intake) return { refusal: unreadable() };
-        const args = await sealedPut(intake, typed, document);
+        const args = await sealedPut(intake, typed, document, as);
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
         return this.#confirmations.call("vault.put", args);
@@ -194,6 +244,7 @@ export class Forms {
       called,
     );
     asks();
+    if (held) opens(held);
     return filled;
   }
 
@@ -267,13 +318,16 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says what became of a call that was made again once its card was signed. */
+  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it. */
   done(asked: Asked | undefined, outcome: Outcome): void {
+    // Another card is asked for it, which says that something changed since.
+    const card = cardOf(outcome);
+    if (card !== undefined && this.#confirmations.holds(card)) return;
     if ("refusal" in outcome) {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
       const isLost = outcome.refusal.class === "uncertain";
       const first = isLost && asked?.op === "channel.create" ? [el("p", {}, `${asked.args.label} may stand in Settings → Chats already, with a token that nobody was shown. If it does, end it there before you start again.`)] : [];
-      const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret() }[asked?.op ?? ""];
+      const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
       return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, undefined, isLost && anew ? ["Start again", anew] : undefined);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
@@ -331,7 +385,7 @@ export class Forms {
       if (!submit || send.disabled) return;
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const at = document.activeElement as Partial<HTMLElement> | null;
-      const held = [...form.querySelectorAll<Control>("input, select, button")].filter((it) => it !== close && !it.disabled);
+      const held = [...form.querySelectorAll<Control>("input, select, textarea, button")].filter((it) => it !== close && !it.disabled);
       for (const it of held) it.disabled = true;
       void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
         // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
@@ -358,7 +412,7 @@ export class Forms {
     this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
-    for (const field of this.dialog.querySelectorAll("input")) field.value = "";
+    for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
     this.dialog.replaceChildren();
     if (shut && this.dialog.open) this.dialog.close();
   }

@@ -21,6 +21,12 @@ pub(super) struct Stood {
     rev: u64,
 }
 
+impl Stood {
+    pub(super) fn is_over(&self) -> bool {
+        self.state != StandingState::Active
+    }
+}
+
 impl Rights {
     /// Has `standing` act for `person` as one of `kind`: `Standings::hold`
     /// finds it live for as long as the home lets them in, and until a
@@ -46,7 +52,9 @@ impl Rights {
 
     /// `standing` acts no more.
     pub fn end_standing(&self, standing: StandingId) {
-        lock(&self.0).standings.remove(&standing);
+        if let Some(held) = lock(&self.0).standings.get_mut(&standing) {
+            held.state = StandingState::Revoked;
+        }
     }
 }
 
@@ -251,7 +259,9 @@ pub async fn stores(
     let stored = sanctum.core.store.write(Lane::Normal, move |tx| {
         let rows = core.rows_mut(tx);
         let athanor = rows.athanor_of(person)?.ok_or(NONE_OF_THEIRS)?.id;
-        let binding = attachable(&core, athanor, entry, kind, None).binding;
+        let placement = Placement::declared("authorization: Bearer {}");
+        let placement = Some(placement).filter(|placement| placement.takes(kind));
+        let binding = attachable(&core, athanor, entry, kind, None, placement).binding;
         rows.add_entry(&EntryRow {
             id: entry,
             athanor,
@@ -259,6 +269,7 @@ pub async fn stores(
             kind,
             provider: None,
             destination: binding.destination,
+            placement: binding.placement,
             disclosable: false,
             preferred: false,
             state: if live {

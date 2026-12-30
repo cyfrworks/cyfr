@@ -62,7 +62,7 @@ fn text(body: &str) -> Outbound {
 /// comes what `name` has.
 fn carries(name: &str) -> (Vec<Inbound>, Result<(), BridgeError>) {
     let played = transcript("connect-and-hello").then(transcript(name).without(is_message));
-    let played = played.plays();
+    let played = played.plays(&bridge());
     let ended = played.carries(&bridge(), None);
     played.is_over();
     assert!(played.kept.lock().unwrap().is_empty(), "{name}");
@@ -70,7 +70,7 @@ fn carries(name: &str) -> (Vec<Inbound>, Result<(), BridgeError>) {
 }
 
 fn sends(name: &str, out: Outbound) -> Result<Delivered, BridgeError> {
-    let played = transcript(name).of(is_message).plays();
+    let played = transcript(name).of(is_message).plays(&bridge());
     let sent = played.sends(&bridge(), out);
     played.is_over();
     sent
@@ -142,7 +142,7 @@ fn incoming() -> Vec<(&'static str, Vec<Inbound>, BridgeError)> {
 /// What each transcript of something the bot says sends, and what comes of
 /// it.
 fn outgoing() -> Vec<(&'static str, Outbound, Result<&'static str, BridgeError>)> {
-    use BridgeError::{Malformed, Unauthorized, Unavailable};
+    use BridgeError::{Refused, Unauthorized, Unavailable};
     let card = Outbound {
         buttons: vec![
             button("Deny", ChatVerdict::Deny),
@@ -174,12 +174,12 @@ fn outgoing() -> Vec<(&'static str, Outbound, Result<&'static str, BridgeError>)
         (
             "refused-malformed",
             first_text("refused-malformed"),
-            Err(Malformed),
+            Err(Refused),
         ),
         (
             "refused-no-such-chat",
             first_text("refused-no-such-chat"),
-            Err(Malformed),
+            Err(Refused),
         ),
         (
             "refused-rate-limited",
@@ -247,7 +247,7 @@ fn what_is_not_taken_is_not_told_to_be_heard_and_comes_again() {
     };
     let one = |event: &serde_json::Value| serde_json::json!([{ "by": "platform", "frame": event }]);
     let refused = transcript("connect-and-hello").then(Transcript::of_steps("first", &one(first)));
-    let refused = refused.plays();
+    let refused = refused.plays(&bridge());
     *refused.refuses.lock().unwrap() = Some("1798365730.000100".to_owned());
     // Nothing is said to Slack: `is_over` holds the bridge to that.
     let ended = refused.carries(&bridge(), None);
@@ -259,7 +259,7 @@ fn what_is_not_taken_is_not_told_to_be_heard_and_comes_again() {
         { "by": "bridge", "frame": heard },
     ]);
     let taken = transcript("connect-and-hello").then(Transcript::of_steps("again", &steps));
-    let taken = taken.plays();
+    let taken = taken.plays(&bridge());
     let ended = taken.carries(&bridge(), None);
     assert_eq!(ended, Err(BridgeError::Ended));
     taken.is_over();
@@ -272,11 +272,14 @@ fn what_is_not_taken_is_not_told_to_be_heard_and_comes_again() {
 #[test]
 fn what_the_bot_says_is_sent_as_it_is_and_what_is_refused_is_told_apart() {
     for (name, out, wanted) in outgoing() {
-        let sent = sends(name, out).map(|sent| sent.message);
-        assert_eq!(sent, wanted.map(str::to_owned), "{name}");
+        let wanted = wanted.map(|id| Delivered {
+            messages: vec![id.to_owned()],
+            missing: None,
+        });
+        assert_eq!(sends(name, out), wanted, "{name}");
     }
     // A token Slack does not know opens no socket.
-    let played = transcript("refused-bad-token").plays();
+    let played = transcript("refused-bad-token").plays(&bridge());
     let ended = played.carries(&bridge(), None);
     assert_eq!(ended, Err(BridgeError::Unauthorized));
     played.is_over();
@@ -302,7 +305,9 @@ fn a_socket_that_was_no_use_is_not_followed_by_another_at_once() {
             } },
             first,
         ]);
-        let played = asks.then(Transcript::of_steps("no use", &connects)).plays();
+        let played = asks
+            .then(Transcript::of_steps("no use", &connects))
+            .plays(&bridge());
         let ended = played.carries(&bridge(), None);
         assert_eq!(ended, Err(BridgeError::Unavailable));
         played.is_over();
@@ -380,13 +385,33 @@ fn one_too_long_goes_in_pieces_and_the_last_has_the_buttons() {
             .iter()
             .all(|it| it["text"].as_str().unwrap().len() <= 4_000)
     );
-    let played = Transcript::of_steps("long", &steps(&bodies)).plays();
+    let played = Transcript::of_steps("long", &steps(&bodies)).plays(&bridge());
     let out = Outbound {
         chat: "D1".to_owned(),
         ..text(&long)
     };
-    let last = played.sends(&bridge(), out.clone()).unwrap();
-    assert_eq!(last.message, (texts.len() - 1).to_string());
+    let sent = played.sends(&bridge(), out.clone()).unwrap();
+    let all: Vec<_> = (0..texts.len()).map(|nth| nth.to_string()).collect();
+    assert_eq!((sent.messages, sent.missing), (all, None));
+    played.is_over();
+    let whole = steps(&bodies);
+    let rest = serde_json::json!(whole.as_array().unwrap()[2..]);
+    let played = Transcript::of_steps("the rest", &rest).plays(&bridge());
+    let sent = played.sends_after(1, &bridge(), out.clone()).unwrap();
+    assert_eq!((sent.messages.len(), sent.missing), (texts.len() - 1, None));
+    played.is_over();
+    // What stops the second leaves the first where it is, and says why.
+    let mut stopped = steps(&bodies[..2]);
+    stopped[3]["http"] = serde_json::json!({
+        "status": 200, "body": { "ok": false, "error": "is_archived" },
+    });
+    let played = Transcript::of_steps("stopped", &stopped).plays(&bridge());
+    let sent = played.sends(&bridge(), out.clone()).unwrap();
+    let refused = Some(BridgeError::Refused);
+    assert_eq!(
+        (sent.messages, sent.missing),
+        (vec!["0".to_owned()], refused)
+    );
     played.is_over();
 
     let card = Outbound {
@@ -398,15 +423,40 @@ fn one_too_long_goes_in_pieces_and_the_last_has_the_buttons() {
     let last = wire::message("D1", texts.last().unwrap(), Some(&card));
     *bodies.last_mut().unwrap() = serde_json::from_str(&json::write(&last)).unwrap();
     assert!(bodies.last().unwrap()["blocks"].is_array());
-    let played = Transcript::of_steps("long card", &steps(&bodies)).plays();
+    let played = Transcript::of_steps("long card", &steps(&bodies)).plays(&bridge());
     played.sends(&bridge(), card).unwrap();
     played.is_over();
     // One with nothing in it is none.
-    let nothing = Transcript::of_steps("nothing", &steps(&[])).plays();
+    let nothing = Transcript::of_steps("nothing", &steps(&[])).plays(&bridge());
     assert_eq!(
         nothing.sends(&bridge(), text("")),
-        Err(BridgeError::Malformed)
+        Err(BridgeError::Refused)
     );
+}
+
+/// Slack says that it did not do a thing. What it says nothing of may have
+/// been done.
+#[test]
+fn a_refusal_is_told_apart_from_an_answer_that_says_nothing() {
+    use BridgeError::{Malformed, Refused};
+    let read = |status, body: &str| {
+        let body = body.as_bytes().to_vec();
+        wire::result(&prima::chat::BridgeResponse { status, body }).map(drop)
+    };
+    for (status, body, why) in [
+        (200, r#"{"ok":false,"error":"is_archived"}"#, Refused),
+        (200, r#"{"ok":false}"#, Refused),
+        (302, "", Refused),
+        (404, "<html>", Refused),
+        (200, "", Malformed),
+        (200, "<html>", Malformed),
+        (200, r#"{"ts":"1"}"#, Malformed),
+        (201, r#"{"ok":true,"ts":"1"}"#, Malformed),
+        (202, "", Malformed),
+        (204, "", Malformed),
+    ] {
+        assert_eq!(read(status, body), Err(why), "{status} {body}");
+    }
 }
 
 #[test]
@@ -421,7 +471,13 @@ fn it_is_a_bridge_the_gateway_can_hold() {
 #[test]
 fn it_needs_each_token_where_it_sends_that() {
     let needs = bridge().needs();
-    let needs = needs.iter().map(|Need { with, to }| {
+    let needs = needs.iter().map(|need| {
+        let Need {
+            with,
+            to,
+            placement,
+        } = need;
+        assert_eq!(placement.as_str(), "authorization: Bearer {}");
         let to = serde_json::to_value(to).unwrap();
         (
             *with,

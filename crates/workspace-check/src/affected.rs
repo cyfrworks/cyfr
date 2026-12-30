@@ -59,7 +59,11 @@ const WIRES: [&str; 2] = ["crates/prima/", "wit/"];
 /// a file, a folder where it ends in `/`, or, where it ends in `*`, whatever
 /// begins so.
 const SUITES: [(&str, bool, &[&str]); 27] = [
-    ("prism-kernel", true, &["web/prism/kernel/"]),
+    (
+        "prism-kernel",
+        true,
+        &["web/prism/kernel/", "web/prism/shared/"],
+    ),
     (
         "prism-rings",
         false,
@@ -68,10 +72,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "web/prism/kernel/src/",
             "web/prism/kernel/static/",
             "web/prism/kernel/test/",
+            "web/prism/shared/",
             "scripts/rings.sh",
         ],
     ),
-    ("prism-app", false, &["web/prism/app/"]),
+    ("prism-app", false, &["web/prism/app/", "web/prism/shared/"]),
     // The native client, of a workspace apart. Its host is built of Prima and
     // reads the vectors; the rest is what its own table is written from, and
     // what its workspace is held to the home's in.
@@ -259,6 +264,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/cyfrd/",
             // The teller's wire, and what it masks by.
             "crates/prima/src/mask.rs",
+            "crates/prima/src/placement.rs",
             "crates/prima/src/teller.rs",
             "crates/teller/",
             ".env.example",
@@ -286,6 +292,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "tests/wasm/probe/",
             "crates/teller/",
             "crates/prima/src/teller.rs",
+            "crates/prima/src/placement.rs",
             "crates/prima/src/mask.rs",
             "crates/compendium/src/registry/",
             "crates/opus/src/host/",
@@ -1127,7 +1134,7 @@ mod tests {
                 "consent hosting seed stack",
             ),
             (
-                "seed/entries/local/r/openai/2.0.3/reagent.wasm",
+                "seed/entries/local/r/openai/2.1.0/reagent.wasm",
                 "consent hosting runner seed stack",
             ),
             ("crates/sanctum/src/people.rs", "account consent"),
@@ -1144,6 +1151,10 @@ mod tests {
             (
                 "crates/teller/src/process.rs",
                 "compose hosting stack teller",
+            ),
+            (
+                "crates/prima/src/placement.rs",
+                "account codex harness keeper locus prism-kernel prism-native runner stack teller",
             ),
             (
                 "crates/prima/src/teller.rs",

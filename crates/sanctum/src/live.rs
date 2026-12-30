@@ -11,7 +11,7 @@ use arca::{Lane, ReadTx, StandingRev, StoreError, WriteTx};
 use prima::op::{CallerClass, CameTo, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, SharedThreadId, Stage,
+    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, Seq, SharedThreadId, Stage,
     StandingId, StreamDecl,
 };
 
@@ -22,8 +22,8 @@ use crate::channels::CHANNELS;
 use crate::deck;
 use crate::devices::{self, Connection};
 use crate::gate::{
-    Basis, Caller, ENDED, Ended, Footing, Found, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met,
-    NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    Basis, Caller, ENDED, Ended, Footing, Found, GoOn, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN,
+    Met, NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
 use crate::people;
 use crate::rates::Counted;
@@ -403,32 +403,71 @@ pub(crate) fn holder(
     })
 }
 
-/// Once, and written down as let in if it is `recorded`, in the one write.
+/// Once, and `met` written down as let in if it is one that is, in the one
+/// write.
 /// What it answers within is decided, and what it fails with is that nothing
 /// was.
 fn once(
     core: &Core,
     tx: &WriteTx<'_>,
     mut row: DecisionRow,
-    (once, recorded): (bool, bool),
+    met: &Met,
 ) -> Result<Result<Recorded, Refusal>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     row.at = now;
-    if once && let Some(idem) = &row.idem {
+    if met.once
+        && let Some(idem) = &row.idem
+    {
         match holder(core, &rows, row.person, idem, now)? {
+            Holder::Nobody | Holder::Over(_) if met.is_forgotten(tx.now()) => {
+                return Ok(Err(NOT_KNOWN));
+            }
             Holder::Nobody => {}
             Holder::Over(earlier) => rows.drop_decision(earlier)?,
             Holder::By(earlier) => return Ok(again(core, &earlier, &row)),
         }
     }
-    if !recorded {
+    if !met.recorded {
         return Ok(Ok(Recorded::First(None)));
     }
-    row.keyed = once;
+    row.keyed = met.once;
     rows.add_decision(&mut row)?;
     // At work before anyone else can read the row.
     let working = core.at_work.begin(RecordId(row.id));
     Ok(Ok(Recorded::First(Some(working))))
+}
+
+/// Whether `person`'s account was closed since what `record` recorded was
+/// asked for.
+pub(crate) fn is_closed_since(
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    record: Seq,
+) -> Result<bool, Refusal> {
+    let row = rows.person(person)?;
+    Ok(row.is_some_and(|row| row.closed_since(record)))
+}
+
+/// What `found` comes to for work of `person`'s, started by `via` if it was
+/// by something that acts for them: a right that is gone is gone for it, and
+/// what waits for their account to be read waits. What was asked for by
+/// `record`, and the account closed after, is over for good.
+pub(crate) fn go_on(
+    found: Result<Found, Refusal>,
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    via: Option<StandingId>,
+    record: Seq,
+) -> Result<GoOn, Refusal> {
+    if is_closed_since(rows, person, record)? {
+        return Ok(GoOn::Never);
+    }
+    match found.and_then(|_| people::unpaused(rows, person, via)) {
+        Ok(()) => Ok(GoOn::Now),
+        Err(why) if people::is_paused(&why) => Ok(GoOn::Later),
+        Err(why) if why.class == Class::Unauthenticated => Ok(GoOn::Never),
+        Err(why) => Err(why),
+    }
 }
 
 impl Judge for Live {
@@ -522,11 +561,10 @@ impl Judge for Live {
                 return again(core, earlier, &row);
             }
             if !met.reduces {
-                let held = core.clone();
-                let flags = (met.once, met.recorded);
+                let (held, of) = (core.clone(), met.clone());
                 let decided = core
                     .store
-                    .write(Lane::Audit, move |tx| once(&held, tx, row, flags));
+                    .write(Lane::Audit, move |tx| once(&held, tx, row, &of));
                 return match decided.await {
                     // A home without room lets it in, and takes nothing on for
                     // it: neither does its row.
@@ -535,6 +573,9 @@ impl Judge for Live {
                     }
                     decided => decided?,
                 };
+            }
+            if met.is_forgotten(core.store.now()) {
+                return Err(NOT_KNOWN);
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
@@ -627,7 +668,21 @@ impl Judge for Live {
         person: PersonId,
         via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
-        whose(rows, person, via).map_err(|_| ENDED)
+        // One that could not be read is no right that ended.
+        whose(rows, person, via).map_err(|why| match why.class {
+            Class::Unauthenticated => ENDED,
+            _ => why,
+        })
+    }
+
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+        record: Seq,
+    ) -> Result<GoOn, Refusal> {
+        go_on(whose(rows, person, via), rows, person, via, record)
     }
 
     fn administers(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {

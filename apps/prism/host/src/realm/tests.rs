@@ -692,7 +692,7 @@ fn a_call_that_waits_for_a_card_ends_with_its_session() {
 /// The page to enter a credential on, sent as a person fills it in.
 fn enters(app: &mut App) {
     app.app(&host(1, "secret_form"));
-    assert_eq!(app.did(), ["compose Secret"]);
+    assert_eq!(app.did(), ["compose Secret(None)"]);
     let asker = Asker {
         generation: app.homes.generation,
         id: 1,
@@ -706,6 +706,7 @@ fn enters(app: &mut App) {
     app.submits(
         &json!({"page": "secret", "name": "A key", "kind": "api_key",
         "hosts": ["api.example.com"], "paths": [], "methods": ["GET"], "disclosable": false,
+        "placement": "authorization: Bearer {}",
         "fields": [{"key": "value", "value": "sk-secret"}]}),
     );
 }
@@ -751,6 +752,47 @@ fn a_credential_is_sealed_stored_and_signed_for() {
         (&put["args"], &put["idem"])
     );
     assert_eq!(again["confirmation"], card_id(1).to_string());
+}
+
+/// What was signed for may stand otherwise as the call is made again. The
+/// card it is answered with then is signed as the first was, for a call of the
+/// host's own and for one of the application's, which is told once.
+#[test]
+fn a_call_that_another_card_is_asked_for_is_made_again_once_that_is_signed() {
+    for op_name in ["vault.put", "message.send"] {
+        let mut app = App::live();
+        if op_name == "vault.put" {
+            enters(&mut app);
+            app.answers("alice", "vault.intake", &intake("one"));
+        } else {
+            app.app(&op(1, op_name));
+        }
+        let first = app.answers("alice", op_name, &needs(1));
+        for (signed, answer) in [(1, needs(2)), (2, json!({"ok": {"done": {}}}))] {
+            app.card("alice", &confirmation("alice", signed));
+            app.verdict("sign");
+            app.attends();
+            app.answers("alice", "system.settle", &json!({"ok": {}}));
+            let again = app.answers("alice", op_name, &answer);
+            assert_eq!(again["confirmation"], card_id(signed).to_string());
+            assert_eq!(
+                (&again["args"], &again["idem"]),
+                (&first["args"], &first["idem"])
+            );
+        }
+        // Each was answered above, and none is made after the last.
+        assert!(app.sent["alice"].iter().all(|it| it["op"] != op_name));
+        let told = app.told();
+        let rets = told.iter().filter(|it| it["msg"]["t"] == "ret");
+        // The application is told once: how its call ended, or that its form
+        // was filled in and waits for a signature.
+        let rets: Vec<_> = rets.map(|it| &it["msg"]["ok"]).collect();
+        let ended = match op_name {
+            "vault.put" => json!({"state": "signing"}),
+            _ => json!({"done": {}}),
+        };
+        assert_eq!(rets, [&ended]);
+    }
 }
 
 #[test]

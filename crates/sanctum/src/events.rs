@@ -8,6 +8,7 @@
 //! signal: nobody owes a reaction to it.
 
 use arca::{OutboxRecord, RecordKind, StoreError};
+use prima::digest::encode_hex;
 use prima::{AthanorId, Mark, PersonId, Revision, SharedThreadId, StandingId};
 use serde::{Deserialize, Serialize};
 
@@ -39,6 +40,10 @@ pub const SEAT_CHANGED: RecordKind = RecordKind::new("sanctum.seat.changed");
 /// Owed by every commit that takes authority away, in the home's own scope: how
 /// far the home came with it.
 pub const AUTHORITY_REDUCED: RecordKind = RecordKind::new("sanctum.authority.reduced");
+
+/// A person's account is read again, in their athanor's scope: what waited
+/// while the home could not believe what it had of it goes on.
+pub const PERSON_RESUMED: RecordKind = RecordKind::new("sanctum.person.resumed");
 
 /// What became of a right to act.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -84,6 +89,24 @@ pub(crate) fn standing_changed(
         source_id: source.unwrap_or_else(|| changed.person.to_string()),
         source_revision: Revision(rev),
         payload: serde_json::to_value(changed).map_err(|_| StoreError::Internal)?,
+    };
+    rows.emit(athanor, record)
+}
+
+/// Owes the record that what waits of `person`'s goes on, in the commit that
+/// has it do so. Each pause that ends is one record, however soon after another
+/// it does: `nth` tells them apart.
+pub(crate) fn person_resumed(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    person: PersonId,
+    nth: [u8; 10],
+) -> Kept<()> {
+    let record = OutboxRecord {
+        kind: PERSON_RESUMED,
+        source_id: format!("{person}:{}", encode_hex(&nth)),
+        source_revision: Revision(1),
+        payload: serde_json::Value::Object(serde_json::Map::new()),
     };
     rows.emit(athanor, record)
 }

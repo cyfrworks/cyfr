@@ -36,7 +36,7 @@ const GROUPS: readonly [title: string, areas: readonly Section[]][] = [
   ["Personal", ["appearance"]],
   ["Access", ["credentials", "shares", "chats", "devices"]],
   ["Tools", ["aqua", "servers", "registries"]],
-  ["Home", ["usage", "people", "home"]],
+  ["CYFR", ["usage", "people", "home"]],
 ];
 
 /** What each section shows, and what ends with it. */
@@ -88,5 +88,5 @@ export function settings(ground: Ground, section: Section): View {
     toggle.focus();
   });
   const end = SHOWS[section](ground, page);
-  return { element: el("div", { class: "settings" }, navigation, page.element), ...(end ? { end } : {}) };
+  return { element: el("div", { class: "settings" }, navigation, page.element), reach: (live, restarted) => page.reach(live, restarted), ...(end ? { end } : {}) };
 }

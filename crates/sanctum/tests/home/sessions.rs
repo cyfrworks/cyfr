@@ -4,6 +4,7 @@
 //! Sessions and devices in a home: how a device is let in, what it unlocks
 //! and locks, and what ends with it.
 
+use prima::SessionId;
 use prima::device::Id;
 use prima::device::cert::Certificate;
 use prima::device::proof::{Binding, Challenge, Proof};
@@ -265,8 +266,13 @@ impl Home {
         self.probe(caller, raw(json!({}))).await.is_ok()
     }
 
-    async fn listed(&self, caller: &Caller) -> Value {
-        let args = raw(json!({}));
+    pub(super) async fn listed(&self, caller: &Caller) -> Value {
+        self.listed_from(caller, json!({})).await
+    }
+
+    /// One page of it.
+    pub(super) async fn listed_from(&self, caller: &Caller, args: Value) -> Value {
+        let args = raw(args);
         let listed = call!(self, caller, SessionList, SessionHandlers::list, args);
         answer(listed)["listed"].clone()
     }
@@ -287,7 +293,7 @@ impl Home {
         )
     }
 
-    async fn asks_return(&self, me: &Caller, args: RawCall) -> Outcome {
+    pub(super) async fn asks_return(&self, me: &Caller, args: RawCall) -> Outcome {
         call!(
             self,
             me,
@@ -686,8 +692,12 @@ async fn a_device_calls_itself_nothing_that_cannot_be_shown() {
     // One in another script is a name as any is.
     let greeted = home.says_hello_as(&alice, "المحمول").await;
     assert!(matches!(greeted, Ok(Greeted::LetIn(_))));
-    let listed = home.listed(&me).await;
-    assert_eq!(listed["devices"][0]["name"], "المحمول");
+    // Its person knows it by the one they let it in by, and is told both.
+    let device = home.listed(&me).await["devices"][0].clone();
+    assert_eq!(
+        (&device["name"], &device["calls_itself"]),
+        (&json!(LAPTOP), &json!("المحمول"))
+    );
 }
 
 /// Whoever has a person's device cannot keep them from removing it, by the
@@ -1310,6 +1320,7 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     let device = json!({ "at": now, "device": kid, "name": LAPTOP, "state": "admitted" });
     let listed = json!({
         "devices": [device],
+        "more": false,
         "sessions": [
             by_device,
             said(&other, now - MINUTE_MS, false),
@@ -1330,20 +1341,33 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     assert!(here.clone().count() == 3 && here.clone().all(|it| it["here"] == false));
 
     // Signing out ends that session, and no other.
-    let ends = async |caller: &Caller| {
-        let args = raw(json!({}));
+    let own = |caller: &Caller| caller.session().unwrap().id();
+    let ends = async |caller: &Caller, session: SessionId| {
+        let args = raw(json!({ "session": session }));
         call!(home, caller, SessionEnd, SessionHandlers::end, args)
     };
-    assert_eq!(answer(ends(&me).await), json!({ "ended": {} }));
+    // It is named, and nobody ends one of somebody else's.
+    let none = at(Class::Conflict, "no_session", Stage::Handler);
+    assert_eq!(why(ends(&bob_here, own(&me)).await), none);
+    assert!(home.acts(&me).await);
+    assert_eq!(answer(ends(&me, own(&me)).await), json!({ "ended": {} }));
     assert!(me.session().unwrap().revoked().is_cancelled());
     assert!(home.finds(&token).await.is_err() && !home.acts(&me).await);
-    assert_eq!(why(ends(&me).await).0, Class::Unauthenticated);
+    assert_eq!(why(ends(&me, own(&me)).await).0, Class::Unauthenticated);
     assert!(home.acts(&other).await && home.acts(&unlocked.caller).await);
     let left = home.listed(&other).await;
     assert_eq!(left["sessions"].as_array().unwrap().len(), 2);
     // A device is in no session to end.
-    let none = at(Class::Conflict, "no_session", Stage::Handler);
-    assert_eq!(why(ends(&device_of(&let_in)).await), none);
+    let device = device_of(&let_in);
+    assert_eq!(why(ends(&device, own(&other)).await), none);
+    // Whoever is in one ends another of theirs, and goes on.
+    let another = home.alice().await;
+    assert_eq!(
+        answer(ends(&another, own(&other)).await),
+        json!({ "ended": {} })
+    );
+    assert!(home.acts(&another).await && !home.acts(&other).await);
+    let other = another;
     // One whose time has come is not listed.
     home.clock.advance_ms(SESSION_LIFETIME_MS);
     let left = home.listed(&other).await;
@@ -1475,7 +1499,7 @@ async fn a_depleted_home_still_ends_a_session_and_a_device() {
     assert!(!home.acts(&unlocked.caller).await);
     home.removes_device(&me, &alice).await;
     assert!(!home.acts(&device).await);
-    let args = raw(json!({}));
+    let args = raw(json!({ "session": me.session().unwrap().id() }));
     answer(call!(home, &me, SessionEnd, SessionHandlers::end, args));
     assert!(!home.acts(&me).await);
 }

@@ -82,7 +82,8 @@ pub(super) struct World {
     _program: (FakeBackends, FakeBrain),
 }
 
-/// Serves the logs of `accounts` as an account directory does.
+/// Serves the logs of `accounts` as an account directory does, and no name
+/// of any.
 async fn directory(accounts: &[&Account]) -> PinnedDirectory {
     let logs = Arc::new(Directory::holding(accounts));
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -99,7 +100,12 @@ async fn directory(accounts: &[&Account]) -> PinnedDirectory {
             }
             let asked = String::from_utf8(asked).unwrap();
             let path = asked.split(' ').nth(1).unwrap();
-            let (account, after) = path.split_once("?after=").unwrap();
+            // None of them holds a name at its registry.
+            let Some((account, after)) = path.split_once("?after=") else {
+                let none = b"HTTP/1.1 404 Not Found\r\ncontent-length: 0\r\n\r\n";
+                let _ = stream.write_all(none).await;
+                continue;
+            };
             let account = account.rsplit('/').next().unwrap();
             let from = after.parse::<i64>().unwrap() + 1;
             let sanctum::Logged::Page(page) = logs.log(account, from.unsigned_abs()).await.unwrap()
@@ -318,7 +324,11 @@ impl Page<'_> {
             "folder": { "kept": { "megabytes": 64 } },
         });
         self.signs("program.create", thinker).await;
-        let with = json!({ "name": "aqua", "brain": { "program": { "name": "thinker" } } });
+        let aqua = self.does("crew.inspect", json!({ "name": "aqua" })).await;
+        let with = json!({
+            "name": "aqua", "seen": aqua["crew"]["crew"]["revision"],
+            "brain": { "program": { "name": "thinker" } },
+        });
         assert!(self.does("crew.set", with).await["set"].is_object());
     }
 

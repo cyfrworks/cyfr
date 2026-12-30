@@ -61,6 +61,19 @@ pub trait ExecutionFences: Send + Sync {
     /// taken over, or is another person's is not.
     fn holds(&self, rows: &AthanorRead<'_, '_>, execution: Execution) -> Result<bool, Refusal>;
 
+    /// The place among the home's records (`arca::Delivered::seq`) of what last
+    /// asked for `execution`, while `rows` hold it open as `holds` says. One
+    /// whose person's account was closed after that is refused, whoever read
+    /// the account since. None for one they do not, for what is neither a step
+    /// of a turn nor an attempt of a run, and of an owner that has neither.
+    fn asked_by(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        Ok(None)
+    }
+
     /// Everything `execution` has drawn on so far, while `rows` hold it open
     /// as `holds` says: what it writes was written from these. None for one
     /// they do not, and of an owner that keeps no account of it: nothing is
@@ -220,11 +233,26 @@ pub trait Handlers: Send + Sync {
     fn subscribe(&self, subscribe: Subscribe) -> BoxFuture<'_, Result<Subscription, Refusal>>;
 }
 
-/// Reads account logs from the directory. Sanctum believes nothing of them
-/// that it does not verify.
+/// Reads account logs from the directory, and names from the registry beside
+/// it. Sanctum believes nothing of a log that it does not verify, and decides
+/// nothing by a name.
 pub trait DirectoryTransport: Send + Sync {
     /// `account`'s log, from its entry `from`.
     fn log(&self, account: &str, from: u64) -> BoxFuture<'_, Result<Logged, Refusal>>;
+
+    /// What the registry says of the one name `account` holds. Whatever is
+    /// neither of the two it may say is no answer.
+    fn name(&self, account: &str) -> BoxFuture<'_, Result<Naming, Refusal>>;
+}
+
+/// What a registry says of the name an account holds.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Naming {
+    /// The bytes of its answer (`cyfr-handle/v1`), and the host that was
+    /// asked, which is the registry the answer has to name.
+    Answer { registry: String, answer: Vec<u8> },
+    /// It says in its own words that the account holds none.
+    Nameless,
 }
 
 /// What a directory answers of an account it knows.

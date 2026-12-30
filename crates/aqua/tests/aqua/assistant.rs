@@ -23,12 +23,12 @@ use prima::{
     CardId, Class, MessageId, Operation, PersonId, Refusal, Revision, ScopeId, ScopeSet,
     SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
-use sanctum::testing::{self, NoQuota, alice, athanor_of, bob, people, person};
+use sanctum::testing::{self, NoQuota, Parts, alice, athanor_of, bob, people, person};
 use sanctum::{Admitted, Caller, RawCall, StandingChange, StandingChanged};
 use serde_json::{Value, json};
 
 use super::live::{live, signs_in};
-use super::turns::{Home, calls, ended, home, lines, me, raw, says, turn};
+use super::turns::{Home, calls, ended, home, home_with, lines, me, raw, says, turn};
 
 /// The call `O` of `args` as `who`, under `key`, as the Gate lets it in.
 pub(super) async fn admitted<O: Operation>(
@@ -165,36 +165,36 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
         ("aqua", 0, true)
     );
 
-    let model = json!({ "model": { "reagent": "r:local.openrouter:2.0.4", "model": "m-1" } });
+    let model = json!({ "model": { "reagent": "r:local.openrouter", "model": "m-1" } });
     let ada = json!({
         "name": "ada", "seen": 0, "text": "You are Ada. You count.", "tools": ["note.add"],
-        "brain": model,
+        "brain": model.clone(),
     });
-    let CrewSetAnswer::Set { member } = op!(&home, CrewHandlers::set, CrewSet, "s1", ada.clone())
-    else {
-        panic!("she is new")
-    };
-    assert_eq!((member.revision, member.tools.len()), (1, 1));
+    let set = op!(&home, CrewHandlers::set, CrewSet, "s1", ada.clone());
+    assert_eq!(set, CrewSetAnswer::Set { revision: 1 });
+    assert_eq!(crew(&home).await[1].tools, ["note.add"]);
     // Whoever changes what another changed first is told so.
     let stale = op!(&home, CrewHandlers::set, CrewSet, "s2", ada);
     assert!(matches!(stale, CrewSetAnswer::Changed { revision: 1 }));
-    let told = json!({ "name": "ada", "seen": 1, "text": "You are Ada. You count twice." });
-    let CrewSetAnswer::Set { member } = op!(&home, CrewHandlers::set, CrewSet, "s3", told) else {
-        panic!("it was seen")
-    };
-    // What was left out stays as it was.
-    assert_eq!(
-        (member.revision, member.tools.as_slice()),
-        (2, &["note.add".to_owned()][..])
-    );
+    // She is changed whole: what is left out is chosen by nobody any more.
+    let told = json!({
+        "name": "ada", "seen": 1, "text": "You are Ada. You count twice.", "brain": model,
+    });
+    let set = op!(&home, CrewHandlers::set, CrewSet, "s3", told.clone());
+    assert_eq!(set, CrewSetAnswer::Set { revision: 2 });
+    assert!(crew(&home).await[1].tools.len() > 1);
+    let mut hers = told;
+    (hers["seen"], hers["tools"]) = (json!(2), json!(["note.add"]));
+    let set = op!(&home, CrewHandlers::set, CrewSet, "s4", hers);
+    assert_eq!(set, CrewSetAnswer::Set { revision: 3 });
     let names: Vec<_> = crew(&home).await.into_iter().map(|it| it.name).collect();
     assert_eq!(names, ["aqua", "ada"]);
     for bad in [
-        json!({ "name": "Ada B", "text": "x" }),
-        json!({ "name": "rules", "text": "x" }),
-        json!({ "name": "bob" }),
-        json!({ "name": "aqua", "retired": true }),
-        json!({ "name": "bob", "text": "x", "brain": { "model": { "reagent": "nope", "model": "m" } } }),
+        json!({ "name": "Ada B", "seen": 0, "text": "x" }),
+        json!({ "name": "rules", "seen": 0, "text": "x", "tools": [] }),
+        json!({ "name": "bob", "seen": 0 }),
+        json!({ "name": "aqua", "seen": 0, "retired": true }),
+        json!({ "name": "bob", "seen": 0, "text": "x", "brain": { "model": { "reagent": "nope", "model": "m" } } }),
     ] {
         let refused = refused!(&home, me(), CrewHandlers::set, CrewSet, bad);
         assert_eq!(refused, Class::InvalidArgument, "{bad}");
@@ -208,7 +208,7 @@ async fn every_change_of_the_crew_is_a_revision_and_a_turn_is_answered_by_who_it
     home.send(&caller, "k1", said).await.unwrap();
     home.carry().await;
     let asked = &home.runs.started()[0];
-    assert_eq!(asked.entry.to_string(), "r:local.openrouter:2.0.4");
+    assert_eq!(asked.entry.to_string(), "r:local.openrouter");
     let told = prima::json::write(&asked.input);
     assert!(
         told.contains("You count twice.") && told.contains(r#""model":"m-1""#),
@@ -381,6 +381,49 @@ async fn what_is_attached_is_kept_with_its_message_and_told_of() {
     let said = json!({ "body": "And this", "attachments": [bad] });
     let refused = home.send(&person(me()), "k2", said).await.unwrap_err();
     assert_eq!(refused.class(), Class::InvalidArgument);
+}
+
+#[tokio::test]
+async fn a_message_needs_words_or_an_attachment() {
+    let home = home(Scripted::default().then(ended(&says("I got it."))));
+    let caller = person(me());
+    for (key, args) in [
+        ("empty", json!({ "body": "" })),
+        ("blank", json!({ "body": " \n\t", "attachments": [] })),
+        ("invisible", json!({ "body": "\u{feff}\u{85}\u{200b}" })),
+    ] {
+        let why = home.send(&caller, key, args).await.unwrap_err();
+        assert_eq!(why.refusal().reason.as_str(), "message_empty");
+        assert_eq!(why.stage(), prima::Stage::Shaped);
+    }
+    assert!(home.begun().is_none());
+
+    let png = include_bytes!("../../../../tests/fixtures/canvas_assets/orange.png");
+    let attachment = json!({ "name": "orange.png", "media_type": "image/png", "base64": prima::b64::encode(png) });
+    let invisible = "\u{feff}\u{85}";
+    let args = json!({ "body": invisible, "attachments": [attachment] });
+    let MessageSendAnswer::Sent {
+        thread, message, ..
+    } = home.send(&caller, "picture", args).await.unwrap();
+    let mut events = home.events(&caller, thread, None).await.unwrap();
+    let aqua::ops::thread::ThreadEvent::Message(posted) = events.next().await.unwrap().data else {
+        panic!("a message")
+    };
+    assert_eq!(posted.body, invisible);
+    assert_eq!(posted.attachments.unwrap()[0].name, "orange.png");
+    assert_eq!(
+        pieces(&home, &caller, (thread, message, 0)).await[0]
+            .0
+            .as_slice(),
+        png.as_slice()
+    );
+
+    home.carry().await;
+    let asked = home.asked_for(prima::model::CHAT);
+    assert_eq!(
+        asked[0]["request"]["messages"][0]["content"][0]["text"],
+        "Attached file: \"orange.png\"."
+    );
 }
 
 /// As many bytes as one attached file has at most.
@@ -770,7 +813,7 @@ async fn everything_of_an_athanor_that_is_erased_is_deleted_and_nothing_of_anoth
         "n1",
         json!({ "body": "Milk" })
     );
-    let ada = json!({ "name": "ada", "text": "You are Ada." });
+    let ada = json!({ "name": "ada", "seen": 0, "text": "You are Ada." });
     op!(&home, CrewHandlers::set, CrewSet, "s1", ada);
     // A turn of theirs goes on as they are erased.
     let thread = home.say("k2", "And?").await;
@@ -933,6 +976,261 @@ async fn a_run_that_ended_while_nobody_carried_its_turn_has_the_turn_carried_on(
     );
 }
 
+/// A home that was closed for longer than the Gate keeps a key knows the run
+/// it had started by its own name: it waits for that one, and starts no other.
+#[tokio::test]
+async fn a_run_a_home_was_closed_on_is_waited_for_however_long_that_was_ago() {
+    let script = Scripted::default()
+        .then(ended(&super::turns::reads_a_page()))
+        .then(Ok(RunState::Running))
+        .then(ended(&says("It says hello.")));
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(script, parts, None);
+    testing::resident(&home.sanctum, me()).await;
+    let thread = home.say("k1", "What does example.com say?").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    drop(carried);
+
+    clock.advance_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
+    let run = home.runs.started()[1].run;
+    let page = json!({ "ok": { "title": "Example", "content": "Hello" } });
+    let page = prima::json::read(page.to_string().as_bytes()).unwrap();
+    home.runs.ends(run, opus::RunEnd::Completed(page));
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    let asked = home.runs.started();
+    assert_eq!(asked.len(), 3);
+    let told = prima::json::write(&asked[2].input);
+    assert!(told.contains("Example"), "{told}");
+    // Their session is over by then as well, and they read it in this one.
+    clock.set_back_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
+    let read = home.read(me(), thread).await;
+    assert_eq!(read.last().unwrap().1, "Answered");
+}
+
+/// Such a home was closed before it knew that the run was started. Within the
+/// time the Gate keeps the call it is the same run. After, it may have been
+/// done, and is not done again: not where that time ran out before the home
+/// took the turn up, nor between that and the call, nor while the call was on
+/// its way. Her brain is told that nobody knows, and so is she, whatever it
+/// says of it.
+#[tokio::test]
+async fn a_call_is_not_made_again_once_nobody_knows_whether_it_was() {
+    const KEPT: u64 = sanctum::IDEMPOTENCY_RETENTION_MS;
+    const UNSURE: &str =
+        "aqua: It is not known whether “Run” was done. Look before you ask for it again.";
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Runs {
+        BeforeItOpens,
+        BeforeItAsks,
+        OnItsWay,
+        Not,
+    }
+    for out in [
+        Runs::Not,
+        Runs::BeforeItOpens,
+        Runs::BeforeItAsks,
+        Runs::OnItsWay,
+    ] {
+        let page = json!({ "ok": { "title": "Example", "content": "Hello" } });
+        let script = Scripted::default()
+            .then(ended(&super::turns::reads_a_page()))
+            .then(ended(&page))
+            .then(ended(&says("Done.")))
+            .then(ended(&says("Done.")));
+        let clock = arca::testkit::clock();
+        let parts = Parts {
+            clock: clock.clone(),
+            ..Parts::default()
+        };
+        let home = home_with(script, parts, None);
+        testing::resident(&home.sanctum, me()).await;
+        let thread = home.say("k1", "Read the page").await;
+        // Whoever carries the turn is gone before it hears of the run.
+        let lost: super::turns::Meanwhile = Box::new(|| Box::pin(std::future::pending()));
+        home.meanwhile([None, Some(lost)]);
+        let mut carried = home.carried().unwrap();
+        assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+        drop(carried);
+
+        let opens_at = KEPT - u64::from(out != Runs::BeforeItOpens);
+        clock.advance_ms(opens_at);
+        aqua::testkit::recovers(&home.aqua).await;
+        match out {
+            Runs::BeforeItAsks => clock.advance_ms(1),
+            Runs::OnItsWay => {
+                let clock = clock.clone();
+                let runs_out: super::turns::Meanwhile =
+                    Box::new(move || Box::pin(async move { clock.advance_ms(1) }));
+                home.before([Some(runs_out)]);
+            }
+            Runs::BeforeItOpens | Runs::Not => {}
+        }
+        home.carry().await;
+        let started = home.runs.started();
+        let read = started.iter().filter(|run| run.function == "api#read");
+        assert_eq!(read.count(), 1, "{out:?}");
+        let told = prima::json::write(&started.last().unwrap().input);
+        let is_unsure = out != Runs::Not;
+        let unsure = told.contains("not known whether this happened");
+        assert_eq!(unsure, is_unsure, "{out:?}: {told}");
+        clock.set_back_ms(KEPT);
+        let said = home.read(me(), thread).await.into_iter();
+        let said: Vec<_> = said.map(|(_, said)| said).collect();
+        let notice: &[&str] = if is_unsure { &[UNSURE] } else { &[] };
+        let expected = [
+            &["person: Read the page"],
+            notice,
+            &["aqua: Done.", "Answered"],
+        ];
+        assert_eq!(said, expected.concat(), "{out:?}");
+    }
+}
+
+/// What keeps her Aqua from hearing what came of an offer that it made.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Unheard {
+    /// The home closes, and opens so much later.
+    Closed(u64),
+    /// The home closes, and its clock is put back before it opens.
+    PutBack,
+    /// The answer cannot be written down just then, and the same turn asks
+    /// again.
+    NotWritten,
+    /// Nothing does.
+    Nothing,
+}
+
+/// Her Aqua offers a file to somebody in a shared thread, does not hear what came
+/// of it, and asks again. She may have left that thread by then, and the Gate
+/// says no more than that there is none: what became of her own offer is not
+/// known, and that is what she and her brain are told, whatever the clock says.
+/// The first time a call is refused, nothing was done.
+#[tokio::test(start_paused = true)]
+async fn a_call_that_may_have_been_made_is_not_said_to_be_refused() {
+    const KEPT: u64 = sanctum::IDEMPOTENCY_RETENTION_MS;
+    const BACK: u64 = 120_000;
+    for (unheard, leaves) in [
+        (Unheard::Closed(KEPT), true),
+        (Unheard::Closed(KEPT), false),
+        (Unheard::Closed(1), true),
+        (Unheard::Closed(0), true),
+        (Unheard::PutBack, true),
+        (Unheard::NotWritten, true),
+        (Unheard::Nothing, true),
+    ] {
+        let on = format!("{unheard:?}, leaves: {leaves}");
+        let there = people().thread;
+        let offer = json!({
+            "thread": there, "to": people().seated[1], "files": ["data/page.txt"],
+        });
+        let script = Scripted::default()
+            .then(ended(&calls("file-offer", &offer.to_string())))
+            .then(ended(&says("Done.")));
+        let clock = arca::testkit::clock();
+        let parts = Parts {
+            clock: clock.clone(),
+            ..Parts::default()
+        };
+        let home = home_with(script, parts, None);
+        testing::resident(&home.sanctum, me()).await;
+        let thread = home.say("k1", "Offer the page").await;
+        let (store, full) = (home.sanctum.store().clone(), clock.clone());
+        match unheard {
+            Unheard::Closed(_) | Unheard::PutBack => {
+                home.before_the_answer(Box::new(|| Box::pin(std::future::pending())));
+            }
+            Unheard::NotWritten => home.before_the_answer(Box::new(move || {
+                Box::pin(async move {
+                    full.leave_free(0);
+                    arca::testkit::look_at_disk(&store);
+                })
+            })),
+            Unheard::Nothing => {}
+        }
+        let is_first = unheard == Unheard::Nothing;
+        let mut carried = home.carried().unwrap();
+        if !is_first {
+            assert_eq!(
+                super::turns::until_it_waits(&mut carried).await,
+                None,
+                "{on}"
+            );
+            assert_eq!(home.calls_made().len(), 1, "{on}");
+        }
+        if leaves {
+            home.rights.unseat(me(), there);
+        }
+        match unheard {
+            Unheard::Closed(_) | Unheard::PutBack => {
+                drop(carried);
+                match unheard {
+                    Unheard::Closed(away) => clock.advance_ms(away),
+                    _ => clock.set_back_ms(BACK),
+                }
+                aqua::testkit::recovers(&home.aqua).await;
+                home.carry().await;
+            }
+            Unheard::NotWritten => {
+                clock.leave_free(1 << 40);
+                arca::testkit::look_at_disk(home.sanctum.store());
+                assert_eq!(carried.await, prima::task::Exit::Done);
+            }
+            Unheard::Nothing => assert_eq!(carried.await, prima::task::Exit::Done),
+        }
+        match unheard {
+            Unheard::Closed(away) => clock.set_back_ms(away),
+            Unheard::PutBack => clock.advance_ms(BACK),
+            Unheard::NotWritten | Unheard::Nothing => {}
+        }
+        let made = home.calls_made();
+        assert_eq!(made.len(), if is_first { 1 } else { 2 }, "{on}");
+        assert!(made.iter().all(|it| *it == made[0]), "{on}: {made:?}");
+        let told = prima::json::write(&home.runs.started().last().unwrap().input);
+        let is_unsure = told.contains("not known whether this happened");
+        assert_eq!(is_unsure, !is_first, "{on}: {told}");
+        let said = home.read(me(), thread).await;
+        let notices = said
+            .iter()
+            .filter(|(_, it)| it.contains("not known whether"));
+        assert_eq!(notices.count(), usize::from(!is_first), "{on}: {said:?}");
+    }
+}
+
+/// Her model may have been asked before the home closed. Once nobody can say,
+/// it is not asked again, and she is told so.
+#[tokio::test]
+async fn a_model_is_not_asked_again_once_nobody_knows_whether_it_was() {
+    let script = Scripted::default()
+        .then(ended(&says("First.")))
+        .then(ended(&says("Second.")));
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(script, parts, None);
+    testing::resident(&home.sanctum, me()).await;
+    let thread = home.say("k1", "Tell me something").await;
+    let lost: super::turns::Meanwhile = Box::new(|| Box::pin(std::future::pending()));
+    home.meanwhile([Some(lost)]);
+    let mut carried = home.carried().unwrap();
+    assert_eq!(super::turns::until_it_waits(&mut carried).await, None);
+    drop(carried);
+    clock.advance_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    assert_eq!(home.runs.started().len(), 1);
+    clock.set_back_ms(sanctum::IDEMPOTENCY_RETENTION_MS);
+    let why = super::turns::unanswered(&home, thread).await;
+    assert_eq!(why, Some(aqua::ops::thread::Unanswered::ModelUnsure));
+}
+
 #[tokio::test]
 async fn a_build_that_ended_is_said_in_the_thread_of_the_turn_that_ordered_it() {
     let script = Scripted::default()
@@ -1002,7 +1300,7 @@ async fn what_a_card_was_written_from_is_read_by_whoever_answers_what_is_done_wi
     home.send(&person(me()), "k1", asks).await.unwrap();
     home.carry().await;
     let card = super::cards::list(&home, thread, json!({})).await.remove(0);
-    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "card": card.card } }] });
+    let drops = json!({ "thread": thread, "acts": [{ "dismiss": { "card": card.card, "seen": card.revision, "holds": card.holds } }] });
     let acted = op!(&home, CardHandlers::act, CardAct, "a1", drops);
     assert!(matches!(acted, CardActAnswer::Acted { .. }));
     let sources = written_from(&home, thread).await;

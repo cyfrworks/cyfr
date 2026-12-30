@@ -182,13 +182,13 @@ Pre-merge CI routes every PR to either the fast lane or the fortress lane based 
 | Lane | Workflow | Covered paths | Target time |
 |---|---|---|---|
 | **Fast** | `fast-product.yml` | `crates/aqua-core`, `crates/aqua`, `crates/aqua-memory`, `crates/canvas`, `crates/bridges`, `web/prism/app`, `seed/`, the Aqua, Memory, and `canvas` catalog families and all fragments generated from them, wording, and docs | < 5 min |
-| **Fortress** | `kernel-fortress.yml` | All other `contracts/`, `wit/`, `crates/{prima,arca,sanctum,teller,compendium,opus,emissary,cyfrd}`, `apps/prism`, `web/prism/kernel`, `enterprise/`, `docker-compose.yml`, `Dockerfile`, `apps/locus`, `apps/codex`, and workflows | Path-gated proofs |
+| **Fortress** | `kernel-fortress.yml` | All other `contracts/`, `wit/`, `crates/{prima,arca,sanctum,teller,compendium,opus,emissary,cyfrd}`, `apps/prism`, `web/prism/{kernel,shared}`, `enterprise/`, `docker-compose.yml`, `Dockerfile`, `apps/locus`, `apps/codex`, and workflows | Path-gated proofs |
 
 A PR touching both sets runs both lanes. Any unrecognized path defaults to the fortress lane. `crates/canvas` and the `canvas` family are in the fast lane under the same escalations as Aqua (§6.3).
 
 **Classifying generated fragments by owning family.** Editing an Aqua or `canvas` catalog family regenerates fragments inside fortress directories (`crates/cyfrd/src/gen/roster/`, `web/prism/kernel/src/gen/allow/`, and `apps/prism/host/src/gen/`). A dedicated lane classifier program handles this safely rather than relying on fragile path globs:
 
-1. **Identify generated files.** A file counts as generated only if it matches one of the six per-family generator output patterns, or is the catalog digest constant ([contracts.md](modules/contracts.md) §4.2):
+1. **Identify generated files.** A file counts as generated only if it matches one of the six per-family generator output patterns or is an output shared by every family ([contracts.md](modules/contracts.md) §4.2):
 
    | Output | Path pattern |
    |---|---|
@@ -199,7 +199,7 @@ A PR touching both sets runs both lanes. Any unrecognized path defaults to the f
    | Native host lists | `apps/prism/host/src/gen/<family>.rs` |
    | Conformance examples | `contracts/generated/conformance/<family>.json` |
 
-   Generated fragments inherit their family owner's lane. Both hosts' fragments hold what that family adds to the `kernel_only` and `door: http` lists. The catalog digest is one constant over every family, written into `cyfrd`, `apps/prism/host/src/gen/`, `web/prism/kernel/src/gen/`, and `web/prism/app/src/gen/`; it takes the lane of the family whose change moved it. Because every output derives its index at build time (each Rust crate's `build.rs` sorts `src/gen/*.rs` into `OUT_DIR`, included by a static `src/gen.rs`), there are no checked-in module index files to classify.
+   Generated fragments inherit their family owner's lane. Both hosts' fragments hold what that family adds to the `kernel_only` and `door: http` lists. The catalog digest and Prism test argument schemas (`web/prism/test/generated/call-arguments.json`) are shared outputs. The changes to the catalog that regenerate them determine the lane. Each Rust crate's `build.rs` sorts `src/gen/*.rs` into `OUT_DIR`, included by a static `src/gen.rs`. There are no checked-in module index files to classify.
 2. **Verify generator fidelity.** Run `contracts-gen check` first; any hand-edited fragment inside a fortress directory fails immediately rather than sneaking through as generated output.
 3. **Check authority impact.** Run `contracts-gen diff main`; if any authority field changed, any operation crossed the `kernel_only` boundary, or any operation gained or lost `door: http`, escalate to the fortress lane regardless of family.
 
@@ -224,7 +224,7 @@ This keeps Aqua and Canvas edits fast without opening any bypass into either hos
 | `emissary` | Cross-caller conformance; route, chat, and link proofs |
 | `cyfrd` | `release-boot`, `compose-proof`, `slice` |
 | `apps/prism/` | `prism-native` (`cargo fmt`, `cargo clippy --locked --workspace --all-targets`, `cargo test --locked --workspace`—including `host_bridge.json`, `system_port.json`, and `shell/build.rs` checking command registration against `Command::ALL`—and `cargo deny`), plus workspace and enterprise checks in the fortress lane |
-| `web/prism/kernel/` | `scripts/prism.sh` (including `host_bridge.json` replay and bundle/ring tests), `scripts/rings.sh` in Chromium, Firefox, and WebKit (on `src/`, `static/`, and `test/`, excluding `src/gen/`), `multi-home-smoke`, `update-proof`, `harness` when `bytes.ts` or `hpke.ts` changes, and `codex` when `static/index.html` changes |
+| `web/prism/{kernel,shared}/` | `scripts/prism.sh` (including `host_bridge.json` replay and bundle/ring tests), `scripts/rings.sh` in Chromium, Firefox, and WebKit (on `src/`, `static/`, and `test/`, excluding `src/gen/`), `multi-home-smoke`, `update-proof`, `harness` when `bytes.ts` or `hpke.ts` changes, and `codex` when `static/index.html` changes |
 | `crates/canvas` or the `canvas` family, once escalated (§6.3) | `crates/canvas` and its direct dependents; `card-proof` and `prism-native` on catalog changes (plus wire-reader suites on authority escalation); `update-proof` on migrations; `slice-proof` in post-merge `full.yml`; multi-user canvas proof *(Not built yet)* |
 | `apps/locus` | Keeper and runner suites, image and VM suites, arm64 build |
 | `apps/codex` | CLI and `cyfr-link` suites (`compose-proof`, `link-proof`, `update-proof`) |

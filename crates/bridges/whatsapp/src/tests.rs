@@ -48,6 +48,10 @@ fn wrote(whom: &str, message: u32, text: &str) -> Pushed {
     said(whom, message, Said::Text(text.to_owned()))
 }
 
+fn arrived(message: u32) -> Pushed {
+    Pushed::Arrived(format!("wamid.MADEUP{message:023}"))
+}
+
 /// What each transcript that has a delivery hands on, of all of them.
 fn posted() -> Vec<(&'static str, Vec<Pushed>)> {
     let water = || wrote(ROBIN, 5, "Remind me to water the plants");
@@ -72,6 +76,7 @@ fn posted() -> Vec<(&'static str, Vec<Pushed>)> {
                 wrote(ROBIN, 9, "First this"),
                 wrote(ROBIN, 10, "and then this"),
                 wrote(KIM, 12, "Is the café open? ☕"),
+                arrived(103),
             ],
         ),
         ("signed-push", vec![wrote(ROBIN, 14, "Meet at 5")]),
@@ -79,8 +84,11 @@ fn posted() -> Vec<(&'static str, Vec<Pushed>)> {
             "refused-outside-the-service-window-later",
             vec![Pushed::Undelivered(format!("wamid.MADEUP{:023}", 131))],
         ),
-        ("refused-undeliverable", vec![]),
-        ("only-delivery-statuses", vec![]),
+        (
+            "refused-undeliverable",
+            vec![Pushed::Refused(format!("wamid.MADEUP{:023}", 130))],
+        ),
+        ("only-delivery-statuses", vec![arrived(103), arrived(103)]),
         ("ignored-another-field", vec![]),
         ("ignored-changed-number", vec![]),
         ("ignored-deleted-message", vec![]),
@@ -98,7 +106,7 @@ fn posted() -> Vec<(&'static str, Vec<Pushed>)> {
 /// Whom each transcript of something the bot says writes to, what comes of
 /// it, and its buttons.
 fn outgoing() -> Vec<(&'static str, &'static str, Result<u32, BridgeError>)> {
-    use BridgeError::{CannotWriteNow, Malformed, Unauthorized, Unavailable};
+    use BridgeError::{CannotWriteNow, Refused, Unauthorized, Unavailable};
     vec![
         ("pair-with-code", ROBIN, Ok(101)),
         ("pair-from-a-person-with-no-number", NAMELESS, Ok(102)),
@@ -113,7 +121,7 @@ fn outgoing() -> Vec<(&'static str, &'static str, Result<u32, BridgeError>)> {
             Err(CannotWriteNow),
         ),
         ("refused-bad-token", ROBIN, Err(Unauthorized)),
-        ("refused-malformed", ROBIN, Err(Malformed)),
+        ("refused-malformed", ROBIN, Err(Refused)),
         ("refused-rate-limited", ROBIN, Err(Unavailable)),
         ("refused-too-many-to-one-person", ROBIN, Err(Unavailable)),
         ("refused-server-error", ROBIN, Err(Unavailable)),
@@ -220,9 +228,12 @@ fn what_the_bot_says_is_sent_as_it_is_and_what_is_refused_is_told_apart() {
                 .collect(),
             link,
         };
-        let played = played.plays();
-        let sent = played.sends(&bridge(), out).map(|sent| sent.message);
-        let wanted = wanted.map(|id| format!("wamid.MADEUP{id:023}"));
+        let played = played.plays(&bridge());
+        let sent = played.sends(&bridge(), out);
+        let wanted = wanted.map(|id| Delivered {
+            messages: vec![format!("wamid.MADEUP{id:023}")],
+            missing: None,
+        });
         assert_eq!(sent, wanted, "{name}");
         played.is_over();
     }
@@ -272,7 +283,7 @@ fn a_chat_is_named_by_a_number_of_the_business_and_a_person() {
 /// Numbers Meta gives for a failure go before the status it comes with.
 #[test]
 fn a_failure_is_told_apart_by_its_number() {
-    use BridgeError::{CannotWriteNow, Malformed, Unauthorized, Unavailable};
+    use BridgeError::{CannotWriteNow, Malformed, Refused, Unauthorized, Unavailable};
     let sent = |status, body: &str| {
         let body = body.as_bytes().to_vec();
         wire::sent(&prima::chat::BridgeResponse { status, body })
@@ -286,8 +297,8 @@ fn a_failure_is_told_apart_by_its_number() {
         (299, Unauthorized),
         (4, Unavailable),
         (131_048, Unavailable),
-        (100, Malformed),
-        (131_026, Malformed),
+        (100, Refused),
+        (131_026, Refused),
     ] {
         for status in [400, 403] {
             assert_eq!(sent(status, &failed(code)), Err(why), "{code} {status}");
@@ -297,11 +308,99 @@ fn a_failure_is_told_apart_by_its_number() {
         (401, "", Unauthorized),
         (429, "", Unavailable),
         (503, "<html>", Unavailable),
-        (302, "", Malformed),
+        (302, "", Refused),
         (200, "", Malformed),
         (200, r#"{"messages":[]}"#, Malformed),
+        (201, r#"{"messages":[{"id":"w"}]}"#, Malformed),
+        (202, "", Malformed),
+        (204, "", Malformed),
     ] {
         assert_eq!(sent(status, body), Err(why), "{status}");
+    }
+}
+
+/// Whatever Meta says it failed for, it failed: its person is told, or gets it
+/// once they write. One that was delivered or read arrived.
+#[test]
+fn a_failure_that_is_told_later_is_told_apart_as_well() {
+    let read = |status: &str| {
+        let body = format!(
+            r#"{{"object":"whatsapp_business_account","entry":[{{"changes":[{{
+                "field":"messages","value":{{"statuses":[{status}]}}}}]}}]}}"#
+        );
+        let body = body.into_bytes();
+        bridge().parse_push(&RawPush { body }).unwrap()
+    };
+    let (arrived, undelivered, refused) = (
+        vec![Pushed::Arrived("w".to_owned())],
+        vec![Pushed::Undelivered("w".to_owned())],
+        vec![Pushed::Refused("w".to_owned())],
+    );
+    for (status, wanted) in [
+        (
+            r#"{"id":"w","status":"failed","errors":[{"code":131047}]}"#,
+            &undelivered,
+        ),
+        (
+            r#"{"id":"w","status":"failed","errors":[{"code":131026}]}"#,
+            &refused,
+        ),
+        (
+            r#"{"id":"w","status":"failed","errors":[{"code":131049}]}"#,
+            &refused,
+        ),
+        (r#"{"id":"w","status":"failed","errors":[]}"#, &refused),
+        (r#"{"id":"w","status":"failed"}"#, &refused),
+        (r#"{"id":"w","status":"delivered"}"#, &arrived),
+        (r#"{"id":"w","status":"read"}"#, &arrived),
+        (r#"{"id":"w","status":"sent"}"#, &vec![]),
+        (r#"{"status":"failed"}"#, &vec![]),
+    ] {
+        assert_eq!(&read(status), wanted, "{status}");
+    }
+}
+
+/// Meta says of each part by itself what became of it, so each one's id is
+/// kept.
+#[test]
+fn one_too_long_goes_in_parts_that_are_each_known() {
+    let long = "word ".repeat(1_000);
+    let texts = pieces(&long, wire::MAX_MESSAGE_CHARS, |_| 1);
+    assert_eq!(texts.len(), 2);
+    let sent = |nth: usize, answer: serde_json::Value| {
+        let body = json::write(&wire::message(ROBIN, texts[nth], &[]));
+        let body: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let url = format!("{API}{VERSION}/100000000000002/messages");
+        [
+            serde_json::json!({ "by": "bridge", "http": {
+                "method": "POST", "url": url,
+                "headers": { "authorization": "Bearer {}", "content-type": "application/json" },
+                "body": body,
+            } }),
+            serde_json::json!({ "by": "platform", "http": answer }),
+        ]
+    };
+    let taken =
+        |id: &str| serde_json::json!({ "status": 200, "body": { "messages": [{ "id": id }] } });
+    let refused = serde_json::json!({ "status": 400, "body": { "error": { "code": 131_026 } } });
+    for (had, second, messages, missing) in [
+        (0, taken("w2"), &["w1", "w2"][..], None),
+        (0, refused, &["w1"], Some(BridgeError::Refused)),
+        (1, taken("w2"), &["w2"], None),
+    ] {
+        let steps = [sent(0, taken("w1")), sent(1, second)].concat();
+        let steps = &steps[had * 2..];
+        let played = Transcript::of_steps("long", &serde_json::json!(steps)).plays(&bridge());
+        let out = Outbound {
+            chat: format!("100000000000002:{ROBIN}"),
+            body: long.clone(),
+            buttons: Vec::new(),
+            link: None,
+        };
+        let sent = played.sends_after(had, &bridge(), out).unwrap();
+        assert_eq!(sent.messages, messages);
+        assert_eq!(sent.missing, missing);
+        played.is_over();
     }
 }
 
@@ -309,7 +408,7 @@ fn a_failure_is_told_apart_by_its_number() {
 fn it_is_a_bridge_the_gateway_can_hold_and_is_asked_for_nothing() {
     let bridge: Box<dyn ChatBridge> = Box::new(bridge());
     assert_eq!(bridge.platform(), Platform::WhatsApp);
-    let played = Transcript::of_steps("nothing", &serde_json::json!([])).plays();
+    let played = Transcript::of_steps("nothing", &serde_json::json!([])).plays(&*bridge);
     assert_eq!(played.carries(&*bridge, None), Err(BridgeError::Malformed));
     assert_eq!(done(async { 1 }), 1);
 }
@@ -318,10 +417,19 @@ fn it_is_a_bridge_the_gateway_can_hold_and_is_asked_for_nothing() {
 /// a token that may go to one number alone is not one for every other.
 #[test]
 fn it_needs_a_token_that_may_go_where_it_sends_any_number_s_messages() {
-    let [Need { with, to }] = &bridge().needs()[..] else {
+    let needs = bridge().needs();
+    let [
+        Need {
+            with,
+            to,
+            placement,
+        },
+    ] = &needs[..]
+    else {
         panic!("it has one token")
     };
     assert_eq!(*with, Credential::Bot);
+    assert_eq!(placement.as_str(), "authorization: Bearer {}");
     let mut to_value = serde_json::to_value(to).unwrap();
     assert_eq!(to_value["hosts"], serde_json::json!(["graph.facebook.com"]));
     assert_eq!(to_value["methods"], serde_json::json!(["POST"]));

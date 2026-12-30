@@ -203,26 +203,31 @@ impl Document {
         found.map(|(_, text)| text.as_str())
     }
 
-    /// Whether this is what a browser may seal: a client's attempt is the
-    /// teller's own to draw a verifier for.
+    /// Whether this is what a browser may seal. An account's tokens are what
+    /// the teller redeemed itself, and a client's attempt is its own to draw a
+    /// verifier for.
     pub(crate) fn is_a_persons(&self) -> bool {
-        self.kind != CredentialKind::OauthClient || self.field(CODE_VERIFIER).is_none()
+        match self.kind {
+            CredentialKind::Oauth => false,
+            CredentialKind::OauthClient => self.field(CODE_VERIFIER).is_none(),
+            CredentialKind::ApiKey
+            | CredentialKind::Bundle
+            | CredentialKind::Registry
+            | CredentialKind::Chat
+            | CredentialKind::Signing => true,
+        }
     }
 
-    /// The text a request is given: the one a kind has, or the field of a
-    /// bundle that `name` is.
-    pub(crate) fn attached(&self, name: Option<&str>) -> Option<&str> {
-        match (self.kind, name) {
-            (CredentialKind::Bundle, Some(name)) => self.field(name),
-            (CredentialKind::Oauth, None) => self.field(ACCESS_TOKEN),
-            (
-                CredentialKind::ApiKey
-                | CredentialKind::Registry
-                | CredentialKind::Chat
-                | CredentialKind::Signing,
-                None,
-            ) => self.field(VALUE),
-            _ => None,
+    /// The one text that a request is given or checked with. A bundle has
+    /// none: nothing it is sealed for says which of its fields that is.
+    pub(crate) fn attached(&self) -> Option<&str> {
+        match self.kind {
+            CredentialKind::Oauth => self.field(ACCESS_TOKEN),
+            CredentialKind::ApiKey
+            | CredentialKind::Registry
+            | CredentialKind::Chat
+            | CredentialKind::Signing => self.field(VALUE),
+            CredentialKind::Bundle | CredentialKind::OauthClient => None,
         }
     }
 
@@ -375,9 +380,12 @@ mod tests {
         assert!(fields(&document, 2_000, |name| name != "f1999").is_none());
     }
 
-    /// The name is a client's attempt's, and any other's own to use.
+    /// An account's tokens are redeemed here. The verifier's name is a
+    /// client's attempt's, and any other's own to use.
     #[test]
-    fn a_verifier_is_drawn_here_for_a_client_alone() {
+    fn an_account_and_a_client_s_verifier_are_nothing_a_person_seals() {
+        let account = read(CredentialKind::Oauth, r#"{"access_token":"ya29.a"}"#);
+        assert!(!account.unwrap().is_a_persons());
         let document = r#"{"code_verifier":"sample"}"#;
         assert!(
             read(CredentialKind::Bundle, document)
@@ -417,18 +425,17 @@ mod tests {
             r#"{"access_token":"ya29.a","refresh_token":"1//0g"}"#,
         )
         .unwrap();
-        assert_eq!(account.attached(None), Some("ya29.a"));
+        assert_eq!(account.attached(), Some("ya29.a"));
         assert_eq!(account.disclosed("access_token"), Some("ya29.a"));
         assert_eq!(account.disclosed("refresh_token"), None);
         let masked = disclosed_forms(&[account]).whole(b"ya29.a 1//0g");
         assert_eq!(masked, b"[REDACTED] 1//0g");
         let bundle = read(CredentialKind::Bundle, r#"{"id":"AKIA","key":"s3"}"#).unwrap();
-        assert_eq!(bundle.attached(Some("key")), Some("s3"));
-        assert_eq!(bundle.attached(Some("no")).or(bundle.attached(None)), None);
+        assert_eq!(bundle.attached(), None);
         assert_eq!(bundle.disclosed("id"), Some("AKIA"));
         let bot = read(CredentialKind::Chat, r#"{"value":"1:a"}"#).unwrap();
         assert_eq!(
-            (bot.attached(None), bot.disclosed("value")),
+            (bot.attached(), bot.disclosed("value")),
             (Some("1:a"), None)
         );
     }

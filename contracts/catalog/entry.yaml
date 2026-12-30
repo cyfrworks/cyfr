@@ -44,9 +44,10 @@ operations:
 
   # Without a version, the active one is described. With `file`, one file: of
   # the source its person writes, or, of a scroll at its version, one that
-  # version holds. With `log`, what a build said; and with `functions`, what a
-  # reagent does. An answer is within one frame of the kernel's socket, so what
-  # may be longer comes in pieces.
+  # version holds. With `log`, what a build said; with `functions`, what a
+  # reagent does; and with `webhook`, whether a webhook may start that function
+  # of it, by the rule `webhook.create` holds it to. An answer is within one
+  # frame of the kernel's socket, so what may be longer comes in pieces.
   entry.inspect:
     summary: One reagent, tincture or scroll, its versions, its source and its last build.
     effect: read
@@ -78,6 +79,7 @@ operations:
         # version is another by now, nothing is read.
         digest: { $ref: "#/$defs/Digest" }
         functions: { type: boolean }
+        webhook: { type: string, minLength: 1, maxLength: 200 }
     answers:
       entry:
         type: object
@@ -92,6 +94,11 @@ operations:
           offered: { $ref: "#/$defs/Version" }
           # What its person changed of its defaults.
           changes: { x-document: { maxBytes: 65536 } }
+          # What of that the active version makes nothing of.
+          unused:
+            type: array
+            maxItems: 64
+            items: { $ref: "#/$defs/Unused" }
           described: { $ref: "#/$defs/Described" }
           # The latest of them, the latest first.
           versions:
@@ -129,6 +136,26 @@ operations:
           version: { $ref: "#/$defs/Version" }
           # `functions` of the document.
           document: { x-document: { maxBytes: 229376 } }
+      webhook:
+        type: object
+        additionalProperties: false
+        required: [is, fills, others]
+        properties:
+          # `unused` where no version of the entry is, and `unknown` where it
+          # has no function of that name to call.
+          is: { type: string, enum: [unused, unknown, takes_none, takes] }
+          # Of all that was looked at, where a version is in use: that version,
+          # what it says of itself and what it runs. A version that was removed
+          # and made again under its name is another.
+          digest: { $ref: "#/$defs/Digest" }
+          # The argument it is given the delivery in, which the webhook's own
+          # input leaves out.
+          fills: { type: string, maxLength: 200 }
+          # Some of those a webhook may start, by a name it can be asked for by.
+          others:
+            type: array
+            maxItems: 8
+            items: { type: string, maxLength: 200 }
       log:
         type: object
         additionalProperties: false
@@ -147,6 +174,7 @@ operations:
         digest: Digest
         after: After
         functions: Functions
+        webhook: Webhook
 
   # Asks a registry, with the credential its person keeps for it. Nothing is
   # stored unless everything that came is what it says it is. A turn has its
@@ -370,7 +398,7 @@ operations:
     comes_to: { deactivated: done, asked: asked }
     words:
       title: Switch this off
-      sentence: It is not used until you choose a version again. Every version stays.
+      sentence: It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.
       labels: { entry: Entry }
 
   entry.remove:
@@ -488,9 +516,10 @@ $defs:
   Found:
     type: object
     additionalProperties: false
-    required: [entry, origin, description]
+    required: [entry, description]
     properties:
       entry: { $ref: "#/$defs/Entry" }
+      # None where it has a source alone, and was never built.
       origin: { $ref: "#/$defs/Origin" }
       description: { type: string, maxLength: 2048 }
       active: { $ref: "#/$defs/Version" }
@@ -518,6 +547,16 @@ $defs:
         maxItems: 64
         items: { $ref: "#/$defs/File" }
       more: { type: boolean }
+  Unused:
+    type: object
+    additionalProperties: false
+    required: [default, address]
+    properties:
+      default: { type: string, maxLength: 64 }
+      # Whether the version has it, and sends to an address of its own instead.
+      address: { type: boolean }
+      # The latest that uses it, if there is one.
+      version: { $ref: "#/$defs/Version" }
   Stored:
     type: object
     additionalProperties: false
@@ -545,6 +584,44 @@ $defs:
     properties:
       path: { $ref: "#/$defs/Path" }
       bytes: { type: integer, minimum: 0, maximum: 1048576 }
+  # Why a build made no version. Whoever is shown one is told what they can do
+  # about it.
+  Why:
+    type: string
+    enum:
+      # The source does not build. The log says why.
+      - failed
+      # What it made, or the source as it is, is not what an entry may be.
+      - reagent_invalid
+      - reagent_feature_refused
+      - reagent_import_refused
+      - wit_invalid
+      - wit_mismatch
+      - tincture_invalid
+      - scroll_empty
+      - scroll_path_invalid
+      - scroll_name_reserved
+      - entry_too_large
+      # Such a version is stored already, or a library is there no more.
+      - version_immutable
+      - library_invalid
+      # There is no room for what it made.
+      - storage_depleted
+      - storage_quota_reached
+      # The builder did not build it.
+      - capacity
+      - timeout
+      - memory
+      - no_memory
+      - unavailable
+      - unauthorized
+      - malformed
+      - protocol_mismatch
+      - output_invalid
+      # Whoever ordered it may not be here any more.
+      - abandoned
+      # Anything else.
+      - other
   Build:
     type: object
     additionalProperties: false
@@ -554,8 +631,8 @@ $defs:
       # The version it makes.
       entry: { $ref: "#/$defs/Entry" }
       state: { type: string, enum: [queued, running, built, refused] }
-      # Why there is no version, by its name.
-      reason: { type: string, minLength: 1, maxLength: 64 }
+      # Why there is no version.
+      reason: { $ref: "#/$defs/Why" }
   # Where the piece after this one begins, when there is one.
   Next: { type: integer, minimum: 1, maximum: 1048576 }
   # A piece of a file's, as text where the file is text.

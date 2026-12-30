@@ -6,6 +6,7 @@
 //
 //   node build.mjs && node --test "test/*.test.ts"
 
+import { fixtureId } from "./fixture-names.ts";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { after, before, test } from "node:test";
@@ -25,6 +26,7 @@ import { Sync } from "../kernel/src/sync.ts";
 import { type FakeElement, FakeStore, type Json, fakeDocument, until } from "../kernel/test/fakes.ts";
 import { families } from "../kernel/test/gathered.ts";
 import { type StubHome, stubHome } from "../kernel/test/stub-home.ts";
+import { OTHER_PERSON } from "../kernel/test/stub-roster.ts";
 
 const at = (path: string) => fileURLToPath(new URL(path, import.meta.url));
 const { FRAME_POLICY, applicationPolicy, deploymentPath } = await import(at("./frame-policy.mjs"));
@@ -80,7 +82,7 @@ function rings(store = new FakeStore()) {
     },
     clock,
   );
-  const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url));
+  const confirmations = new Confirmations(sync, store, home.accounts, (url) => void left.push(url), (card) => layer.anew(card));
   let now = 0;
   const guard = new Guard(() => now);
   const forms = new Forms(confirmations, () => layer.open, guard);
@@ -91,6 +93,7 @@ function rings(store = new FakeStore()) {
       confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
       return undefined;
     },
+    isAgain: ({ card }) => confirmations.isAgain(card),
     state: (open, waiting) => kernelEnd.postMessage({ t: "sys_state", open, waiting }),
     guard,
   });
@@ -109,7 +112,7 @@ function rings(store = new FakeStore()) {
   sync.sub("system.cards", {}, {
     ev(_seq, item) {
       const card = layer.take(item);
-      if (card) void confirmations.heard(card);
+      if (card) confirmations.heard(card);
     },
     end: () => confirmations.unheard(),
   });
@@ -182,8 +185,10 @@ async function stored(kind: "api_key" | "chat" | "signing", named: string, host:
   const [name, secret, hosts] = form.querySelectorAll("input") as [FakeElement, FakeElement, FakeElement | undefined];
   name.value = named;
   secret.value = typed;
-  // A signing secret is sent nowhere, and is asked for no address.
+  // A signing secret is sent nowhere, and is asked for no address. Where in a
+  // request any other goes the form fills in, as the hosts are typed.
   if (hosts) hosts.value = host;
+  hosts?.dispatch("input");
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
 
@@ -219,6 +224,7 @@ test("the kernel seals and stores a secret under a signature", async () => {
         revision: 1,
         kind: "api_key",
         destination: { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: [] },
+        placement: "authorization: Bearer {}",
         disclosable: false,
       },
       fields: { value: SECRET },
@@ -241,7 +247,7 @@ test("a chat is paired with a stored chat credential, under a signature of its o
   // The bot's token is stored through the same form, as a credential of its own kind.
   const bot = await stored("chat", "Telegram bot", "api.telegram.org", TOKEN);
   assert.deepEqual(home.opened.at(-1)?.fields, { value: TOKEN });
-  assert.equal(home.opened.at(-1)?.binding.kind, "chat");
+  assert.deepEqual([home.opened.at(-1)?.binding.kind, home.opened.at(-1)?.binding.placement], ["chat", "/bot{}"]);
 
   // The form offers that bot, and no other credential.
   const first = rings(bot.store);
@@ -302,14 +308,14 @@ test("a chat app that posts what is written to it is paired with what it signs w
   second.end();
 });
 
-test("a share is made in the kernel's form, with the audience its person chose, under a signature", async () => {
+test("a share is made in the kernel's form, with the audience its person chose, under a signature", { timeout: 5000 }, async () => {
   const first = rings();
   const filled = first.app.form("share_form");
   const form = first.forms.dialog as unknown as FakeElement;
   await until(() => form.open);
   const [what, who] = form.querySelectorAll("input") as [FakeElement, FakeElement];
-  what.value = "t:local.weather-lookup:0.5.0";
-  who.value = "sam";
+  what.value = fixtureId("ent", 1);
+  who.value = OTHER_PERSON;
   form.querySelectorAll("form")[0]?.dispatch("submit");
   assert.deepEqual(await filled, { state: "signing" });
   await first.answer("Share this", "Sign");
@@ -319,7 +325,7 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   const second = rings(first.store);
   const { card, revision } = second.confirmations.returned() as { card: string; revision: number };
   const { asked, outcome } = await second.confirmations.signed(card, revision, signedBy(first.left[0] as string));
-  assert.deepEqual(asked?.args, { subject: "t:local.weather-lookup:0.5.0", audience: { person: "sam" } });
+  assert.deepEqual(asked?.args, { subject: fixtureId("ent", 1), audience: { person: OTHER_PERSON } });
   assert.match(((outcome as Json).ok.shared.share as string) ?? "", /^shr_/);
   second.forms.done(asked, outcome);
   assert.equal((second.forms.dialog as unknown as FakeElement).querySelectorAll("h2")[0]?.textContent, "Shared");

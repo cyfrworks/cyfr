@@ -34,7 +34,11 @@
 # source and carries a source of its own, and one whose wit/ is missing or
 # is not the source crate's .wit files.
 #
-# Exit 0 when built or checked, 1 when the check fails, 2 on usage.
+# A build keeps nothing of where it was made: what would hold a path below
+# the builder's HOME is refused and not laid.
+#
+# Exit 0 when built or checked, 1 when the check fails or the build is
+# refused, 2 on usage.
 #
 # Requires Rust with wasm32-wasip2 to build:
 #   rustup target add wasm32-wasip2
@@ -181,8 +185,21 @@ build() {
     exit 2
   fi
   echo "building $label from $crate${feature:+ with $feature}"
-  (cd "$crate" && cargo build --release --target wasm32-wasip2 --quiet ${feature:+--features "$feature"})
+  # The paths rustc embeds are named apart from where they are here: the
+  # crate, the Cargo home, and std's sources, which are its commit's.
+  local cargo_home rust_src rust_commit unit=$'\x1f'
+  cargo_home="$(cd "${CARGO_HOME:-$HOME/.cargo}" && pwd -P)"
+  rust_src="$(cd "$crate" && rustc --print sysroot)/lib/rustlib/src/rust"
+  rust_commit="$(cd "$crate" && rustc -vV | sed -n 's/^commit-hash: //p')"
+  # Each is one argument, whatever is in the path.
+  (cd "$crate" && env -u RUSTFLAGS CARGO_ENCODED_RUSTFLAGS="--remap-path-prefix=$(pwd -P)=/reagent$unit--remap-path-prefix=$cargo_home=/cargo$unit--remap-path-prefix=$rust_src=/rustc/$rust_commit" \
+    cargo build --release --target wasm32-wasip2 --quiet ${feature:+--features "$feature"})
   built="$(ls "$crate"/target/wasm32-wasip2/release/*.wasm | head -1)"
+  # Everybody gets these bytes, and none of them says who built them.
+  if LC_ALL=C grep -qaF -- "$HOME/" "$built"; then
+    (cd "$crate" && cargo clean --quiet)
+    fail "$label's build holds a path below $HOME: map it out of what rustc embeds"
+  fi
   cp "$built" "$shipped"
   lay_wit "$crate"
   mkdir -p "$dir/src"

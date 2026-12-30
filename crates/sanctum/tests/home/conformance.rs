@@ -18,9 +18,9 @@
 
 use prima::confirm::{Record, Reference};
 use prima::identity::sign_in::Purpose;
-use prima::op::{Lane as StreamLane, StreamDecl, StreamKind};
+use prima::op::{Lane as StreamLane, StreamDecl, StreamKind, TurnApproval};
 use prima::teller::CredentialKind;
-use prima::{RestoreId, ShareId, SharedThreadId, StreamName};
+use prima::{RestoreId, SessionId, ShareId, SharedThreadId, StreamName, ThreadId};
 use sanctum::Greeted;
 use sanctum::authority::{self, StandingKind};
 use sanctum::cards::Withdrawal;
@@ -31,10 +31,10 @@ use sanctum::ops::{
     PairingReadmit, PairingRemove, PairingSettle, PairingWaiting, SessionEnd, SessionHandlers,
     SessionList, SessionLock, SessionUnlock, SettingsGet, SettingsHandlers, SettingsUpdate,
     ShareAudience, ShareCreate, ShareHandlers, ShareList, ShareRevoke, SharedThreadAdd,
-    SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
-    SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers, SystemBroaden,
-    SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList, VaultProviders,
-    VaultRevoke, VaultUpdate,
+    SharedThreadCreate, SharedThreadEveryone, SharedThreadHandlers, SharedThreadList,
+    SharedThreadPair, SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate, SystemAnswers,
+    SystemBroaden, SystemCard, SystemForget, SystemReenable, VaultAuthorize, VaultList,
+    VaultProviders, VaultRevoke, VaultUpdate,
 };
 use sanctum::testing::{
     CODE, Decision, Made, card_state, decisions, known, last_decision, lodger, numbered, signed_in,
@@ -366,6 +366,7 @@ fn answered() -> Vec<Bound> {
         ShareRevoke: ShareHandlers::revoke;
         SharedThreadAdd: SharedThreadHandlers::add;
         SharedThreadCreate: SharedThreadHandlers::create / create_repeat;
+        SharedThreadEveryone: SharedThreadHandlers::everyone;
         SharedThreadPair: SharedThreadHandlers::pair / pair_repeat;
         SharedThreadList: SharedThreadHandlers::list;
         SharedThreadPeople: SharedThreadHandlers::people;
@@ -440,9 +441,21 @@ fn args(name: &str, of: &Things) -> Value {
     let entry = |id: EntryId, name: String| a_key(&name, "api_key", &id.to_string(), 1);
     match name {
         "athanor.erase" => json!({ "account": of.gone }),
-        "athanor.get" | "channel.list" | "pairing.waiting" | "session.end" | "session.list"
-        | "session.unlock" | "settings.get" | "share.list" | "shared_thread.list"
-        | "system.answers" | "vault.intake" | "vault.list" | "vault.providers" => json!({}),
+        // Nobody's: whoever ends one says which it is (`asker`).
+        "session.end" => json!({ "session": SessionId::mint(1, [9; 10]) }),
+        "athanor.get"
+        | "channel.list"
+        | "pairing.waiting"
+        | "session.list"
+        | "session.unlock"
+        | "settings.get"
+        | "share.list"
+        | "shared_thread.everyone"
+        | "shared_thread.list"
+        | "system.answers"
+        | "vault.intake"
+        | "vault.list"
+        | "vault.providers" => json!({}),
         "channel.create" => json!({ "label": format!("Chat app {number}") }),
         "channel.pair" => json!({ "platform": "telegram", "bot": of.bot }),
         "channel.revoke" => json!({ "channel": of.channel }),
@@ -497,57 +510,94 @@ fn args(name: &str, of: &Things) -> Value {
     }
 }
 
-/// An operation or a stream of another crate's, declared as its catalog file
-/// says: what a ceiling names and a plane offers that Sanctum owns none of.
+/// An operation of another crate's, declared as its catalog file says: what a
+/// ceiling names and a plane offers that Sanctum owns none of. Each says what
+/// it is that `declared` is not.
 macro_rules! elsewhere {
-    ($($op:ident = $name:literal, $effect:ident, $scope:ident, $class:ident,
-        [$($plane:ident),+], $resource:expr;)+) => {$(
+    ($($op:ident = $name:literal, $args:ident, $effect:ident, $scope:ident, $class:ident,
+        [$($plane:ident),+] $(, $member:ident: $is:expr)*;)+) => {$(
         struct $op;
 
         impl Operation for $op {
             const NAME: OpName = OpName::declared($name);
             const DECL: &'static OpDecl = &{
                 let planes = &[$(Plane::$plane),+];
-                let mut decl = declared(Self::NAME, Effect::$effect, planes, $resource);
+                let mut decl = declared(Self::NAME, Effect::$effect, planes, None);
                 decl.scope = ScopeClass::$scope;
                 decl.caller = CallerClass::$class;
+                $(decl.$member = $is;)*
                 decl
             };
-            type Args = Somewhere;
+            type Args = $args;
             type Answer = ();
 
-            fn thread(args: &Somewhere) -> Option<ThreadRef> {
-                args.thread
+            fn thread(args: &$args) -> Option<ThreadRef> {
+                args.reaches()
             }
         }
     )+};
 }
 elsewhere! {
-    Send = "message.send", Write, Thread, Any, [External], None;
-    Stop = "thread.stop", Write, Athanor, Any, [External], None;
-    Run = "run.start", Execute, Athanor, Person, [External, Turn], ENTRY;
-    Act = "canvas.act", Write, Thread, Person, [External], None;
+    Send = "message.send", Says, Write, Thread, Any, [External];
+    Stop = "thread.stop", OfOwn, Write, Athanor, Any, [External],
+        replay: Replay::Safe, reduces_authority: Reduces::Yes, resource: of("thread");
+    Run = "run.start", Runs, Execute, Athanor, Person, [External, Turn],
+        turn_approval: Some(TurnApproval::None), resource: of("entry");
+    Act = "canvas.act", Acts, Write, Thread, Person, [External], resource: of("node");
 }
 
-const ENTRY: Option<Resource> = Some(Resource {
-    arg: "entry",
-    kind: "entry",
-});
-
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Somewhere {
-    #[serde(default)]
-    thread: Option<ThreadRef>,
-    #[serde(default)]
-    #[allow(dead_code, reason = "the Gate reads it from the call as it came")]
-    entry: Option<String>,
+/// What a call names by the argument `kind`, as each of these does.
+const fn of(kind: &'static str) -> Option<Resource> {
+    Some(Resource { arg: kind, kind })
 }
 
-impl Bounded for Somewhere {
-    fn check(&self) -> Result<(), OutOfBounds> {
-        Ok(())
-    }
+/// The arguments of each, as far as a call is let in by them: which there are
+/// and which it cannot leave out. A walk calls with what the catalog's own
+/// examples say (`example`).
+macro_rules! arguments {
+    ($($args:ident { $($member:ident: $is:ty),+ } reaches $reaches:expr;)+) => {$(
+        #[derive(serde::Deserialize)]
+        #[serde(deny_unknown_fields)]
+        #[allow(dead_code, reason = "the Gate reads them from the call as it came")]
+        struct $args {
+            $($member: $is,)+
+        }
+
+        impl $args {
+            fn reaches(&self) -> Option<ThreadRef> {
+                let reaches: fn(&Self) -> Option<ThreadRef> = $reaches;
+                reaches(self)
+            }
+        }
+
+        impl Bounded for $args {
+            fn check(&self) -> Result<(), OutOfBounds> {
+                Ok(())
+            }
+        }
+    )+};
+}
+arguments! {
+    Says { body: String, thread: Option<ThreadRef> } reaches |it| it.thread;
+    OfOwn { thread: ThreadId } reaches |it| Some(ThreadRef::Own(it.thread));
+    Runs { entry: String, function: String, input: Value } reaches |_| None;
+    Acts { thread: ThreadRef, node: String, seen: String, did: Value } reaches |it| Some(it.thread);
+    Somewhere { thread: Option<ThreadRef> } reaches |it| it.thread;
+}
+
+/// The arguments of a call of `name` that the catalog has for well formed. An
+/// operation of a test's own takes none.
+fn example(name: &str) -> Value {
+    let (family, _) = name.split_once('.').unwrap();
+    let file = format!("../../contracts/generated/conformance/{family}.json");
+    let file = Path::new(env!("CARGO_MANIFEST_DIR")).join(file);
+    let Ok(file) = std::fs::read_to_string(file) else {
+        return json!({});
+    };
+    let file: Value = serde_json::from_str(&file).unwrap();
+    let mut calls = file["operations"][name]["calls"].as_array().unwrap().iter();
+    let well = calls.find(|call| call["why"] == "well formed").unwrap();
+    well["args"].clone()
 }
 
 /// What is said in a thread, as its owner streams it.
@@ -570,7 +620,7 @@ impl Stream for Told {
     type Item = ();
 
     fn thread(subject: &Somewhere) -> Option<ThreadRef> {
-        subject.thread
+        subject.reaches()
     }
 }
 
@@ -639,6 +689,22 @@ fn filed(file: &'static str, name: &str) -> BTreeMap<&'static str, &'static str>
     members.filter(|(name, _)| !name.starts_with(' ')).collect()
 }
 
+/// A stop is of a thread of its person's own, and of one they name.
+#[tokio::test]
+async fn a_stop_without_a_thread_of_its_own_is_no_call() {
+    let home = a_home();
+    let me = home.alice().await;
+    let stop = async |args: Value| {
+        let stopped = home.sanctum.gate().admit::<Stop>(&me, raw(args)).await;
+        stopped.err().map(|why| (why.class(), why.stage()))
+    };
+    let malformed = Some((Class::InvalidArgument, Stage::Shaped));
+    assert_eq!(stop(example("thread.stop")).await, None);
+    assert_eq!(stop(json!({})).await, malformed);
+    let shared = SharedThreadId::mint(1, numbered(9_000));
+    assert_eq!(stop(json!({ "thread": shared })).await, malformed);
+}
+
 /// What stands here for another crate's is what its catalog file declares.
 #[test]
 fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
@@ -647,25 +713,40 @@ fn what_is_of_another_crate_is_asked_as_its_catalog_file_declares_it() {
     let run = include_str!("../../../../contracts/catalog/run.yaml");
     let canvas = include_str!("../../../../contracts/catalog/canvas.yaml");
     let operation = |file, decl: &OpDecl| {
-        let filed = filed(file, decl.name.as_str());
-        let decl = Declared::operation(decl);
-        let planes = format!("[{}]", decl.planes.join(", "));
-        for (member, said) in [
-            ("effect", &decl.effect),
-            ("planes", &planes),
-            ("caller", &decl.class),
-            ("scope", &decl.scope),
-            ("replay", &"keyed".to_owned()),
-        ] {
-            // A stop may be asked for again as often as anyone likes.
-            let stop = decl.name == "thread.stop" && member == "replay";
-            let said = if stop { "safe" } else { said };
-            assert_eq!(filed.get(member), Some(&said), "{} {member}", decl.name);
-        }
-        let of = filed.get("resource") == Some(&"{ arg: entry, kind: entry }");
-        assert_eq!(of, decl.name == "run.start");
-        assert_eq!(filed.get("fresh"), None, "{}", decl.name);
-        assert_eq!(filed.get("recorded"), Some(&"true"), "{}", decl.name);
+        let mut filed = filed(file, decl.name.as_str());
+        filed.remove("summary");
+        // It is of the answers, and what stands here has none of theirs.
+        filed.remove("comes_to");
+        let of = |it: Resource| format!("{{ arg: {}, kind: {} }}", it.arg, it.kind);
+        let planes: Vec<_> = decl.planes.iter().map(word_of).collect();
+        let said = [
+            ("effect", Some(word_of(decl.effect))),
+            ("planes", Some(format!("[{}]", planes.join(", ")))),
+            ("turn_approval", decl.turn_approval.map(word_of)),
+            ("caller", Some(word_of(decl.caller))),
+            ("scope", Some(word_of(decl.scope))),
+            ("kernel_only", Some(decl.kernel_only.to_string())),
+            (
+                "door",
+                (decl.door != Door::Sync).then(|| word_of(decl.door)),
+            ),
+            ("fresh", decl.fresh.map(word_of)),
+            ("replay", Some(word_of(decl.replay))),
+            (
+                "reduces_authority",
+                Some(match decl.reduces_authority {
+                    Reduces::Yes => "true".to_owned(),
+                    Reduces::No => "false".to_owned(),
+                    by => word_of(by),
+                }),
+            ),
+            ("recorded", Some(decl.recorded.to_string())),
+            ("resource", decl.resource.map(of)),
+        ];
+        let said = said.into_iter().filter_map(|(name, is)| Some((name, is?)));
+        let filed = filed.into_iter().map(|(name, is)| (name, is.to_owned()));
+        let (said, filed) = (BTreeMap::from_iter(said), BTreeMap::from_iter(filed));
+        assert_eq!(said, filed, "{}", decl.name);
     };
     operation(message, Send::DECL);
     operation(thread, Stop::DECL);
@@ -771,7 +852,7 @@ impl Home {
         testing::seat(home, thread, person).await;
         testing::seat(home, thread, mate).await;
         let everyone = json!({ "everyone": {} });
-        let share = self.lends(person, WEATHER, everyone).await;
+        let share = self.lends(person, everyone).await;
 
         let run = RunId::mint(1, numbered(number));
         let code = format!("code {number}");
@@ -860,7 +941,11 @@ impl Home {
     async fn asker(&self, me: &Caller, name: &str, things: &Things) -> (Caller, Value) {
         let args = args(name, things);
         match name {
-            "session.end" => (self.signs_in(&alice()).await.unwrap().0, args),
+            "session.end" => {
+                let hers = self.signs_in(&alice()).await.unwrap().0;
+                let args = json!({ "session": hers.session().unwrap().id() });
+                (hers, args)
+            }
             "session.lock" | "session.unlock" => {
                 testing::unhurried(&self.sanctum);
                 let hers = self.adds_device(alice(), "alice-recovery");
@@ -1280,14 +1365,11 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 }
                 let person = who.caller.person().filter(|it| own.contains_key(it));
                 let things = &own[&person.unwrap_or(of_the_member)];
-                let asked_of = match (&asks, &*decl.name) {
-                    (_, "run.start") => json!({ "entry": REAGENT }),
-                    (Asks::Call(_), name)
-                        if !beside().iter().any(|it| it.name.as_str() == name) =>
-                    {
-                        args(name, things)
-                    }
-                    _ => json!({}),
+                let is_beside = |name: &str| beside().iter().any(|it| it.name.as_str() == name);
+                let asked_of = match &asks {
+                    Asks::Call(_) if is_beside(&decl.name) => example(&decl.name),
+                    Asks::Call(_) => args(&decl.name, things),
+                    Asks::Open(_) => json!({}),
                 };
                 let on = match of {
                     Of::None => None,
@@ -1881,7 +1963,7 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
         .ends_by(&me, Way::Unseated, Send::NAME.as_str(), 1_000)
         .await;
     let gate = sanctum.gate();
-    let named = json!({ "thread": things.thread });
+    let named = naming(&example(Send::NAME.as_str()), Some(things.thread));
     let call = gate.admit::<Send>(&caller, raw(named)).await.unwrap();
     let call = Arc::new(call);
     let seats = async || {
@@ -2004,13 +2086,13 @@ impl Bobs {
             let_on!(home, caller, PairingSettle, PairingHandlers::settle, admit),
             let_on!(home, caller, PairingSettle, PairingHandlers::settle, refuse),
         ];
-        if caller.session().is_some() {
+        if let Some(session) = caller.session() {
             all.push(let_on!(
                 home,
                 caller,
                 SessionEnd,
                 SessionHandlers::end,
-                raw(json!({}))
+                raw(json!({ "session": session.id() }))
             ));
         }
         all
@@ -2498,7 +2580,7 @@ async fn a_share_moves_as_its_machine_says_and_no_other_way() {
         let things = home.things(&me, &me, number).await;
         let everyone = json!({ "everyone": {} });
         let entry = things.entry.to_string();
-        let share = home.lends(person_of(&me), &entry, everyone).await;
+        let share = home.lends_key(person_of(&me), &entry, everyone).await;
         assert_eq!(is(&me, share).await, "live", "{way}");
         // Another audience is no end of it, and is signed for.
         let audience = args(
@@ -2530,16 +2612,14 @@ async fn a_share_moves_as_its_machine_says_and_no_other_way() {
         assert_eq!(is(&me, share).await, ends, "{way}");
         made.push((share, things));
     }
-    // Neither its end again nor another audience brings one back.
-    let over = at(Class::Conflict, "share_ended", Stage::Handler);
+    // Neither its end again nor another audience brings one back, and nobody
+    // is asked to sign for that.
+    let over = at(Class::Conflict, "share_ended", Stage::Fresh);
     for (share, things) in made {
         let args = raw(json!({ "share": share }));
         answer(home.asks(&me, "share.revoke", args).await);
         let audience = self::args("share.audience", &Things { share, ..things });
-        let card = home
-            .signed_for(&signer, &me, "share.audience", &audience)
-            .await;
-        let call = with(card.unwrap(), audience);
+        let call = raw(audience);
         assert_eq!(why(home.asks(&me, "share.audience", call).await), over);
         assert_eq!(is(&me, share).await, ends);
     }

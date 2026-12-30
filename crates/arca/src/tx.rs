@@ -144,18 +144,18 @@
 use std::cell::{Cell, RefCell};
 use std::marker::PhantomData;
 
-use prima::{AthanorId, Mark, PersonId, RestoreId, ScopeId, Seq};
+use prima::{AthanorId, Mark, PersonId, RestoreId, ScopeId, Seq, SharedThreadId};
 
 use crate::blob::{BlobRef, Charge, HolderId, StagedBlob};
 use crate::db::defect;
-use crate::domain::{Change, Domain, Query};
+use crate::domain::{Change, Domain, End, Query};
 use crate::engine::{Engine, Place};
 use crate::error::StoreError;
 use crate::event::{Head, OutboxRecord};
 use crate::holding::Row as Claimed;
 use crate::storage::RowQuota;
 use crate::store::{Lane, OpeningId, WallTime};
-use crate::witness::{AthanorGrant, Brand, PurgeCap, SeatCheck, SecurityCap};
+use crate::witness::{AthanorGrant, Brand, EndingCap, PurgeCap, SeatCheck, SecurityCap};
 
 /// A value bound to a statement or read from a column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -233,6 +233,9 @@ pub(crate) mod sealed {
     /// Which opening a transaction is of.
     pub trait Opened {
         fn opening(&self) -> crate::store::OpeningId;
+
+        /// The same as it reads.
+        fn reads(&self) -> super::ReadTx<'_>;
     }
 }
 use sealed::{Opened, Sealed};
@@ -331,6 +334,10 @@ impl<'x> WriteTx<'x> {
 }
 
 impl<'x> ReadTx<'x> {
+    pub(crate) fn engine(&self) -> &'x Engine {
+        self.engine
+    }
+
     pub(crate) fn begin(engine: &'x Engine) -> Self {
         Self {
             engine,
@@ -356,6 +363,47 @@ impl<'x> WriteTx<'x> {
             scope: ScopeId::Shared(seat.thread()),
             person: seat.person(),
         }
+    }
+
+    /// Ends the one thing `cap` is for, as its domain declares that it ends
+    /// with nobody there, and lets go of what its rows held.
+    pub fn end<D: Domain>(&self, cap: EndingCap<'x, D>) -> Result<(), StoreError> {
+        let whose = Place::Shared(ScopeId::Shared(cap.thread()), cap.person());
+        let end = cap.end();
+        self.ends_one(end, whose, cap.thing(), end.over()).map(drop)
+    }
+
+    /// Ends `thing` of `whose` so that it is `state`, if `end` finds it open, and
+    /// lets go of what its rows held.
+    fn ends_one<D: Domain>(
+        &self,
+        end: &End<D>,
+        whose: Place,
+        thing: &str,
+        state: &str,
+    ) -> Result<Changed, StoreError> {
+        let at = (self.engine, whose);
+        let thing = ("thing", Value::Text(thing));
+        let held: Vec<Held> = many(at, end.holds(), &[thing])?;
+        let ended = run(at, end.ends(), &[thing, ("state", Value::Text(state))])?;
+        if ended.0 > 0 {
+            for Held(holder) in &held {
+                self.let_go(whose.scope().ok_or(StoreError::Internal)?, holder)?;
+            }
+        }
+        Ok(ended)
+    }
+
+    /// Whether `query` finds anything in `thread`, asked as `person`.
+    pub(crate) fn finds<D: Domain>(
+        &self,
+        query: &Query<D>,
+        (thread, person): (SharedThreadId, PersonId),
+        params: &dyn Params,
+    ) -> Result<bool, StoreError> {
+        let at = Place::Shared(ScopeId::Shared(thread), person);
+        let found: Vec<Found> = many((self.engine, at), query, params)?;
+        Ok(!found.is_empty())
     }
 
     /// `D`'s own rows of the home: a cursor, a chat platform's offset. They
@@ -405,7 +453,48 @@ impl<'x> WriteTx<'x> {
         self.told.borrow_mut().push(Box::new(tell));
     }
 
-    /// Whether it changed any row so far.
+    /// Does `work` as a part of this that stands or falls by itself: where it
+    /// fails, what it wrote, owed, claimed and asked for is undone, and all that was
+    /// done before stays to be committed. One may be done inside another. What
+    /// it holds in memory is its own to let go of.
+    ///
+    /// Nothing is saved of a transaction that has ended meanwhile, as for its
+    /// time: this says why it did, whatever `work` said, and it does not commit,
+    /// whatever its caller makes of that. A refusal for the room there is ends
+    /// the part alone, whose rows were all that was too much.
+    ///
+    /// Nothing that lets anybody in, a grant or a seat, is taken out of a part
+    /// that failed: what it stood on may be undone.
+    pub fn apart<T, E: From<StoreError>>(
+        &self,
+        work: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        let had = [
+            self.told.borrow().len(),
+            self.raised.borrow().len(),
+            self.lasts.borrow().len(),
+            self.claimed.borrow().len(),
+        ];
+        let reduced = self.reduced.get();
+        let part = self.engine.part()?;
+        let done = work();
+        // One that made nothing of a refusal for its room is refused all the same.
+        let done = done.and_then(|done| self.engine.keeps().map(|()| done).map_err(E::from));
+        if done.is_ok() {
+            return done;
+        }
+        // Where the transaction has ended, that is what there is to say.
+        self.engine.undoes(&part)?;
+        let [told, raised, lasts, claimed] = had;
+        self.told.borrow_mut().truncate(told);
+        self.raised.borrow_mut().truncate(raised);
+        self.lasts.borrow_mut().truncate(lasts);
+        self.claimed.borrow_mut().truncate(claimed);
+        self.reduced.set(reduced);
+        done
+    }
+
+    /// Whether it changed any row so far that is not undone (`apart`).
     pub fn has_changed(&self) -> bool {
         self.engine.has_changed()
     }
@@ -505,11 +594,27 @@ impl Opened for WriteTx<'_> {
     fn opening(&self) -> OpeningId {
         self.engine.opening
     }
+
+    fn reads(&self) -> ReadTx<'_> {
+        ReadTx {
+            engine: self.engine,
+            now: self.now,
+            _brand: PhantomData,
+        }
+    }
 }
 
 impl Opened for ReadTx<'_> {
     fn opening(&self) -> OpeningId {
         self.engine.opening
+    }
+
+    fn reads(&self) -> ReadTx<'_> {
+        ReadTx {
+            engine: self.engine,
+            now: self.now,
+            _brand: PhantomData,
+        }
     }
 }
 
@@ -640,6 +745,13 @@ impl<'t, 'x> AthanorRead<'t, 'x> {
 }
 
 impl AthanorTx<'_, '_> {
+    /// The place of the last record the home was given, as
+    /// `SecurityTx::last_record` has it: that of whatever is asked for in this
+    /// transaction.
+    pub fn last_record(&self) -> Result<Seq, StoreError> {
+        self.tx.engine.last_record()
+    }
+
     /// Writes a row whose table declares its charged byte column. The statement
     /// sets that column along with the data it accounts for.
     pub fn run_charged<D: Domain>(
@@ -755,6 +867,19 @@ impl<'x> SharedTx<'_, 'x> {
         self.tx.security(cap)
     }
 
+    /// Ends `thing`, if whoever has the seat is one of those whose it is and it
+    /// is open, as `state`, which is another than that, and lets go of what its
+    /// rows held. It says of how many rows that was.
+    pub fn end<D: Domain>(
+        &self,
+        end: &'static End<D>,
+        thing: &str,
+        state: &str,
+    ) -> Result<Changed, StoreError> {
+        let whose = Place::Shared(self.scope, self.person);
+        self.tx.ends_one(end, whose, thing, state)
+    }
+
     fn began(&self) -> WallTime {
         self.tx.now
     }
@@ -776,6 +901,24 @@ impl SharedRead<'_, '_> {
 
     fn place(&self) -> (&Engine, Place) {
         (self.engine, Place::Shared(self.scope, self.person))
+    }
+}
+
+/// That there is a row, whatever it says.
+struct Found;
+
+impl Record for Found {
+    fn read(_: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self)
+    }
+}
+
+/// Who holds what a row refers to.
+struct Held(HolderId);
+
+impl Record for Held {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(HolderId(row.text("holder")?.to_owned())))
     }
 }
 
@@ -961,6 +1104,13 @@ impl<'t, 'x> SecurityTx<'t, 'x> {
     /// Owes a reaction in `scope`, or in the home itself.
     pub fn emit(&self, scope: Option<ScopeId>, record: OutboxRecord) -> Result<Seq, StoreError> {
         self.tx.emit(scope, &record)
+    }
+
+    /// The place of the last record the home was given, by this transaction
+    /// or an earlier one, whether or not it is kept still. Whatever is
+    /// recorded after this has a later one, whatever the clock says.
+    pub fn last_record(&self) -> Result<Seq, StoreError> {
+        self.tx.engine.last_record()
     }
 
     pub fn signal(&self, head: Head) {

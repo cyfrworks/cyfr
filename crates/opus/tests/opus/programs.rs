@@ -52,8 +52,9 @@ use arca::testkit::{Clock, opening_in};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
-    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramRefusals,
-    ProgramSession, ProgramUpdate, program::Written,
+    ProgramCreate, ProgramDelete, ProgramEmpty, ProgramFolder, ProgramHandlers, ProgramInspect,
+    ProgramInstall, ProgramList, ProgramOutput, ProgramRefusals, ProgramSession, ProgramUpdate,
+    program::Written,
 };
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
@@ -75,7 +76,7 @@ use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 use self::teller::Teller;
-use crate::support::{Runtime, SERVICE, signed_in, signs};
+use crate::support::{Runtime, SERVICE, raised, signed_in, signs};
 
 /// How the last session opened of `program` stands, as it is listed.
 fn stands(program: &Value) -> (String, Option<String>) {
@@ -122,6 +123,17 @@ impl ExecutionFences for Open {
             Execution::Turn { turn, fence } => {
                 Ok(self.0.0.lock().unwrap().get(&turn) == Some(&fence))
             }
+        }
+    }
+
+    fn asked_by(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<prima::Seq>, Refusal> {
+        match execution {
+            Execution::Run { run, attempt } => opus::ports::Fences.asked_by(rows, run, attempt),
+            Execution::Turn { .. } => Ok(None),
         }
     }
 }
@@ -295,6 +307,7 @@ impl Home {
             custody,
             fences: Arc::new(Open(turns.clone())),
             tools: Arc::new(opus::ports::ToolTable),
+            definitions: Arc::new(opus::ports::DefinitionTable),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };
@@ -319,6 +332,7 @@ impl Home {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
+            Arc::new(opus::testkit::NobodyWaits),
         );
         let me = people().seated[0];
         Self {
@@ -387,6 +401,41 @@ impl Home {
             &self.who,
             raw(&json!({ "program": name })),
             |call| Box::pin(async move { ProgramHandlers::delete(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    /// Empties the folder `seen` of the program `name`.
+    async fn empties(&self, name: &str, seen: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramEmpty>(
+            &self.who,
+            raw(&json!({ "program": name, "seen": seen })),
+            |call| Box::pin(async move { ProgramHandlers::empty(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    /// How full the folder is that the program `name` keeps.
+    async fn keeps(&self, name: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramFolder>(
+            &self.who,
+            raw(&json!({ "program": name })),
+            |call| Box::pin(async move { ProgramHandlers::folder(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    async fn inspects(&self, name: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramInspect>(
+            &self.who,
+            raw(&json!({ "program": name })),
+            |call| Box::pin(async move { ProgramHandlers::inspect(&*first, call).await }),
             sanctum::unrepeatable,
         );
         Ok(read(answered.await?.get()))

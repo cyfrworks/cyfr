@@ -9,7 +9,7 @@ type Json = Record<string, any>;
 
 export const ME = "usr_01a09fee-045b-770b-b745-a62792bb8701";
 export const OTHER_PERSON = "usr_01a09fee-045b-770b-b745-a62792bb8702";
-const RUN = "run_01a09fee-045b-770b-b745-a62792bb8798";
+export const RUN = "exec_01a09fee-045b-770b-b745-a62792bb8798";
 const STANDING = "std_01a09fee-045b-770b-b745-a62792bb8798";
 const SHARE = "shr_01a09fee-045b-770b-b745-a62792bb8798";
 const DIGEST = `sha256:${"ab".repeat(32)}`;
@@ -32,7 +32,7 @@ const ENTRY: Json = {
   follows: "release",
   offered: "0.6.0",
   versions: [{ version: "0.5.0", digest: DIGEST, origin: "seed", stored_at: AT }],
-  described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE } },
+  described: { version: "0.5.0", digest: DIGEST, manifest: { title: "Weather Lookup", about: HOSTILE, defaults: { days: 3 } } },
   source: { revision: 3, more: false, files: [{ path: "index.html", bytes: 120 }] },
 };
 const RUNNING = { run: RUN, entry: "r:local.http:2.0.4", function: "api#fetch", origin: "schedule", started_at: AT, ended_at: AT + 900, state: "completed", input: `{"url":"${HOSTILE.replaceAll('"', "'")}"}` };
@@ -81,21 +81,25 @@ export function reads(op: string, args: Json): Json | undefined {
     case "webhook.list":
       return { webhooks: { webhooks: [{ webhook: STANDING, title: "Pushes", path: "/hooks/abc", starts: { reagent: "r:local.http" }, state: "active" }] } };
     case "program.list":
-      return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, hosts: [], revision: 1, sessions: [], ended: [] }] } };
+      return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, revision: 1, sessions: [], ended: [] }] } };
+    case "program.inspect":
+      return { program: { program: args.program, revision: 1, way: "terminal", command: "bash", environment: [{ name: "LANG", is: { text: "C" } }], keys: [], folder: { scratch: {} } } };
     case "program.refusals":
       return { refusals: { refusals: [{ host: "raw.githubusercontent.com", reason: "not_named", at: AT }] } };
     case "share.list":
-      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "t:local.board", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "r:local.http", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
+      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8791", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8792", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
     case "channel.list":
       return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
     case "session.list":
-      return { listed: { devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "home.example", here: true, opened_at: AT, expires_at: AT }] } };
+      return { listed: { more: false, devices: [{ device: "k1", name: "Laptop", state: "admitted", at: AT }], sessions: [{ session: "s", address: "home.example", here: true, opened_at: AT, expires_at: AT }] } };
     case "pairing.waiting":
       return { waiting: { devices: [] } };
     case "system.answers":
       return { answers: { answers: [], more: false } };
     case "crew.list":
       return { crew: { members: [{ name: "Ada", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, retired: false, revision: 1, shipped: true, text: "You write.", tools: [] }] } };
+    case "crew.inspect":
+      return { crew: { crew: { name: args.name, revision: 1, retired: false, offered: false, release: args.name === "rules" ? { text: "Be kind." } : { brain: { model: { reagent: "r:local.openai", model: "gpt-5.2" } }, tools: [] }, ...(args.name === "Ada" ? { text: "You write." } : {}) } } };
     case "memory.list":
     case "memory.recall": {
       const memories = [{ memory: "m1", at: AT, kind: "aqua", text: args.about ? `About ${args.about}` : HOSTILE }];
@@ -104,7 +108,9 @@ export function reads(op: string, args: Json): Json | undefined {
     case "note.list":
       return { notes: { notes: [{ note: "n1", at: AT, body: HOSTILE, by: "aqua" }] } };
     case "toolserver.list":
-      return args.server ? { tools: { tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
+      return args.server ? { tools: { state: "connected", count: 1, tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
+    case "toolserver.check":
+      return { checked: { server: args.server, state: "connected" } };
     case "registry.search":
       return { published: { registry: "https://registry.example", entries: [{ entry: "r:alice.weather:1.0.0", description: HOSTILE, deprecated: HOSTILE }] } };
     case "registry.inspect":
@@ -117,8 +123,10 @@ export function reads(op: string, args: Json): Json | undefined {
       return { settings: { caps: { seats_per_thread: 20 }, revision: 1 } };
     case "decision.list":
       return { decisions: { decisions: [{ decision: 1, operation: "message.send", title: "Send a message", actor: "person", admitted: true, came_to: "done", at: AT, ended_at: AT }] } };
+    case "shared_thread.everyone":
+      return { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }] } };
     case "shared_thread.people":
-      return { people: { more: false, people: [{ person: ME, account: "me" }, { person: OTHER_PERSON, account: "bob" }] } };
+      return { people: { more: false, people: [ME, OTHER_PERSON] } };
     default:
       return undefined;
   }

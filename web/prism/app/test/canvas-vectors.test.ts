@@ -21,8 +21,10 @@ import { readTags } from "../src/canvas/sculta.ts";
 import { CanvasStore, type Notice, whyNot } from "../src/canvas/store.ts";
 import type { Asset, By, CanvasApplyAnswer, Change, Newer, NodeId, NodeView, Op, Part, Placed, Pointing, Present, Revision, Where } from "../src/canvas/types.ts";
 import { KINDS, kindOf } from "../src/canvas/types.ts";
+import { Cards } from "../src/cards.ts";
 import { Refused } from "../src/kernel.ts";
 import { FakeHome, THREAD, clock, later, page as paged, settle } from "./canvas.ts";
+import { EDGE } from "./card.ts";
 import { Page, page } from "./page.ts";
 
 /** A shared vector, from the repository's root. */
@@ -104,9 +106,10 @@ async function drawn(revision: Revision, nodes: NodeView[], assets: Asset[]) {
   page();
   const home = new FakeHome({ "canvas.read": paged(revision, nodes, { assets }) });
   // A picture stays on its way: nothing here waits for one.
-  home.asset = () => new Promise(() => {});
+  home.assetAnswer = () => new Promise(() => {});
   const made = canvasView({
     port: home,
+    cards: new Cards(home, THREAD),
     thread: THREAD,
     shared: true,
     name: (person) => person,
@@ -305,7 +308,7 @@ for (const { name, steps } of ops.cases) {
 
 for (const { file, parts, surfaces } of picks.files) {
   test(`the parts a pick can name are those the home finds in ${file.split("/").at(-1)}`, () => {
-    const read = inspectGlb(new Uint8Array(readFileSync(new URL(`../../../../${file}`, import.meta.url))), DESK, 16);
+    const read = inspectGlb(new Uint8Array(readFileSync(new URL(`../../../../${file}`, import.meta.url))), DESK, 16, EDGE);
     assert.ok("ok" in read, "refused" in read ? read.refused : "");
     const found = (read.ok.json.nodes ?? []).flatMap(({ mesh, name }, node_index) => (mesh === undefined ? [] : [{ node_index, ...(name === undefined || name === "" || [...name].length > 128 ? {} : { part_name: name }) }]));
     assert.deepEqual([found, read.ok.tags !== undefined], [parts, surfaces]);

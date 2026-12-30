@@ -5,30 +5,33 @@
 //! wait. What the Aqua says to anything its person asked elsewhere is in no
 //! stream a chat reads: whoever owns the thread leaves it out.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use prima::chat::{BridgeError, Outbound};
+use prima::digest::Digest;
 use prima::task::{Canceller, Token};
 use prima::{CardId, Class, Seq, StreamName, ThreadRef};
 use sanctum::{Caller, Event, Paired, RawSubject, Subscription};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
-use tokio::time::sleep;
+use tokio::sync::mpsc;
+use tokio::time::{sleep, timeout};
 
 use super::card::Card;
-use super::voice::{Voice, Went, text};
+use super::unanswered;
+use super::voice::{NOT_TAKEN, Rest, Voice, Went, text};
 use super::{Backoff, FIRST_RETRY, lock, may_pass, read};
 use crate::Home;
-use crate::tables::{self, FOLLOWED, Told};
+use crate::tables::{self, FOLLOWED, Heard, Owed, Sent, Told, What, Word};
 
 /// One item of `thread.events`, as far as a chat is told of it.
 #[derive(Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Happened {
     Message { author: Author, body: String },
-    Turn { state: String },
+    Turn { state: String, why: Option<String> },
 }
 
 #[derive(Deserialize)]
@@ -38,40 +41,33 @@ enum Author {
     Aqua(serde::de::IgnoredAny),
 }
 
-/// What a chat is told of `item`: what the Aqua said, and that it was
-/// stopped or could not. What its person wrote there they know.
+/// What a chat is told of `item`: what the Aqua said, that it was stopped, or
+/// why it could not answer. What its person wrote there they know.
 fn told(item: &RawValue) -> Option<String> {
     match read(item)? {
         Happened::Message {
             author: Author::Aqua(_),
             body,
         } => Some(body),
-        Happened::Turn { state } if state == "stopped" => Some("Stopped.".to_owned()),
-        Happened::Turn { state } if state == "failed" => {
-            Some("Your Aqua could not answer.".to_owned())
+        Happened::Turn { state, .. } if state == "stopped" => Some("Stopped.".to_owned()),
+        Happened::Turn { state, why } if state == "failed" => {
+            let says = why.as_deref().and_then(unanswered::says);
+            let failed = "Your Aqua could not answer.";
+            Some(says.map_or_else(|| failed.to_owned(), |says| format!("{failed} {says}")))
         }
         Happened::Message { .. } | Happened::Turn { .. } => None,
     }
 }
 
-/// How many of the last messages of a chat are kept in mind, by the
-/// platform's own ids.
-const MAX_SENT: usize = 32;
+/// How long an item that is there is waited for.
+const READ_WITHIN: Duration = Duration::from_secs(30);
 
-/// What a message said.
-#[derive(Clone, Copy)]
-enum What {
-    /// An item of a thread.
-    Item(Told),
-    Card(CardId),
-}
-
-/// A message the platform took.
-struct Sent {
-    message: String,
-    said: What,
-    /// How often the chat's person had written by then.
-    wrote: u64,
+/// What is left to do of what a chat is told.
+enum Next {
+    Done,
+    /// What it is owed, once its person writes again.
+    Later(Owed),
+    Over,
 }
 
 /// One chat that is paired, while it is told what its person's Aqua says.
@@ -83,9 +79,8 @@ pub(super) struct Chat {
     ends: Canceller,
     /// Ends one round of reading, and begins the next from what is kept.
     round: Mutex<Canceller>,
-    sent: Mutex<VecDeque<Sent>>,
-    /// The cards that wait and that went out to it.
-    shown: Mutex<BTreeSet<CardId>>,
+    /// One more for each message on its way.
+    sends: Arc<()>,
 }
 
 impl Chat {
@@ -95,8 +90,7 @@ impl Chat {
             voice,
             ends,
             round: Mutex::new(Token::new().0),
-            sent: Mutex::default(),
-            shown: Mutex::default(),
+            sends: Arc::default(),
         }
     }
 
@@ -105,58 +99,53 @@ impl Chat {
         while !self.voice.over.is_cancelled() {
             let (over, until) = Token::new();
             *lock(&self.round) = over;
+            let (there, mut gone) = mpsc::channel(1);
             let round = Round {
                 chat: self.clone(),
                 voice: self.voice.until(&until),
+                _there: there,
             };
             round.goes().await;
+            // What was on its way is known to have come to something before
+            // anything more is said.
+            gone.recv().await;
         }
     }
 
-    /// The platform says that it did not deliver `message` after all, since
-    /// the chat's person wrote too long ago. It is said again once they
-    /// write: how far the chat was told goes back to before it. False where
-    /// this chat was sent no such message, or that of it is said anew
-    /// already: a platform may say so twice, and late.
-    pub(super) async fn unsent(&self, message: &str) -> Result<bool, arca::StoreError> {
-        let channel = self.paired.channel;
-        let (said, wrote) = {
-            let sent = lock(&self.sent);
-            let Some(sent) = sent.iter().find(|it| it.message == message) else {
-                return Ok(false);
-            };
-            (sent.said, sent.wrote)
-        };
-        match said {
-            What::Item(Told { thread, seq }) => {
-                let store = self.voice.home.sanctum.store();
-                let before = Seq(seq.0.saturating_sub(1));
-                let on = Told {
-                    thread,
-                    seq: before,
-                };
-                tables::untells(store, channel, on).await?;
+    /// Whether a message is on its way there, whose id nobody knows yet.
+    pub(super) fn sends(&self) -> bool {
+        Arc::strong_count(&self.sends) > 1
+    }
+
+    /// Hears the `word` its platform says of `message`. What is lost is owed
+    /// to the chat from here on. False where it was sent no such message.
+    pub(super) async fn hears(&self, message: &str, word: Word) -> Result<bool, arca::StoreError> {
+        let (store, channel) = (self.voice.home.sanctum.store(), self.paired.channel);
+        match tables::hears(store, channel, message.to_owned(), word).await? {
+            Heard::NotIts => return Ok(false),
+            Heard::Nothing => {}
+            Heard::Lost { is_notice, wrote } => {
+                // Whoever does not get even the notice gets nothing there now.
+                if word == Word::Failed || is_notice {
+                    self.voice.windows.shuts(channel, wrote);
+                }
+                lock(&self.round).cancel();
             }
-            What::Card(card) => drop(lock(&self.shown).remove(&card)),
         }
-        // All from there on is said anew, each under another id: what is
-        // heard later of these says nothing of that.
-        let is_anew = |it: &Sent| match (it.said, said) {
-            (What::Item(one), What::Item(from)) => one.thread == from.thread && one.seq >= from.seq,
-            _ => it.message == message,
-        };
-        lock(&self.sent).retain(|it| !is_anew(it));
-        self.voice.windows.shuts(channel, wrote);
-        lock(&self.round).cancel();
         Ok(true)
     }
 
-    fn remembers(&self, sent: Sent) {
-        let mut all = lock(&self.sent);
-        if all.len() == MAX_SENT {
-            all.pop_front();
+    /// Keeps that the chat was told of `said`, but for what it is `owed`, and
+    /// what of it went out. It is tried until it is kept, or `voice` is over:
+    /// it would be said again otherwise.
+    async fn settles(&self, voice: &Voice, said: What, owed: Option<Owed>, sent: Option<Sent>) {
+        let store = self.voice.home.sanctum.store();
+        let keeps = || tables::tells(store, self.paired.channel, said, owed, sent.clone());
+        while keeps().await.is_err() {
+            if !voice.waits().await {
+                return;
+            }
         }
-        all.push_back(sent);
     }
 }
 
@@ -166,6 +155,8 @@ struct Round {
     chat: Arc<Chat>,
     /// Over with the round, or the chat.
     voice: Voice,
+    /// Gone once nothing goes on of it.
+    _there: mpsc::Sender<()>,
 }
 
 impl Round {
@@ -181,6 +172,7 @@ impl Round {
         // the one before is read too.
         let (mut before, mut last) = (None::<Canceller>, None::<Canceller>);
         let (mut followed, mut read) = (store.signal(FOLLOWED), None);
+        let mut owes = true;
         loop {
             // Marked as seen before the row is read.
             followed.borrow_and_update();
@@ -193,8 +185,19 @@ impl Round {
                 if let Some(oldest) = std::mem::replace(&mut before, last.replace(over)) {
                     oldest.cancel();
                 }
-                let tells = self.clone().tells_thread(told, ended);
+                let owes = std::mem::take(&mut owes);
+                let tells = self.clone().tells_thread(told, owes, ended);
                 tasks.effect("chat.thread", Box::pin(tells));
+            }
+            // One that nothing was written in since it was given back follows
+            // no thread, and is owed what it was.
+            if told == Ok(None) && std::mem::take(&mut owes) {
+                let this = self.clone();
+                let tells = async move {
+                    let _one = this.voice.home.opened();
+                    this.tells_owed(&this.voice).await;
+                };
+                tasks.effect("chat.owed", Box::pin(tells));
             }
             let unread = told.is_err();
             tokio::select! {
@@ -205,37 +208,44 @@ impl Round {
         }
     }
 
-    async fn tells_thread(self, on: Told, passed: Token) {
-        #[derive(Serialize)]
-        struct Subject {
-            thread: ThreadRef,
-        }
+    /// Tells the chat what is said in the thread of `on` after that, and
+    /// first what it `owes` it.
+    async fn tells_thread(self, on: Told, owes: bool, passed: Token) {
         let (home, thread) = (&self.voice.home, on.thread);
         let voice = self.voice.until(&passed);
         let _one = home.opened();
-        let mut reading = self.reads("thread.events", &Subject { thread }, voice.over.clone());
-        reading.after = Some(on.seq);
-        let mut kept = on.seq;
-        while let Some(Event { seq, data }) = reading.next().await {
-            let at = Told { thread, seq };
-            if let Some(body) = told(&data) {
-                let out = text(self.chat.paired.chat.clone(), body);
-                match voice.says(&out).await {
-                    Went::Out { message, wrote } => self.chat.remembers(Sent {
-                        message,
-                        said: What::Item(at),
-                        wrote,
-                    }),
-                    Went::Nowhere => {}
-                    // `says` waits where a message goes later.
-                    Went::Later | Went::Over => break,
-                }
+        // Whether something may be owed of what cannot be read any more: what
+        // came while its person did not write.
+        let mut is_behind = false;
+        if owes {
+            match self.tells_owed(&voice).await {
+                Some(was_behind) => is_behind = was_behind,
+                None => return,
             }
-            // Said and then kept: an item is said twice rather than never.
-            // One that is not kept is said again after the next opening.
-            let store = home.sanctum.store();
-            if tables::tells(store, voice.channel, at, kept).await.is_ok() {
-                kept = seq;
+        }
+        let (mut reading, mut last) = (self.reads_thread(on, &voice), on);
+        while let Some(read) = reading.next().await {
+            let waited = match read {
+                Read::Item(Event { seq, data }) => {
+                    last = Told { thread, seq };
+                    match told(&data) {
+                        Some(body) => self.says(&voice, last, body, Owed::Whole).await,
+                        None => {
+                            let said = What::Item(last);
+                            self.chat.settles(&voice, said, None, None).await;
+                            Some(false)
+                        }
+                    }
+                }
+                Read::Gap if std::mem::take(&mut is_behind) => {
+                    last.seq.0 += 1;
+                    self.owes_notice(&voice, last).await
+                }
+                Read::Gap => Some(false),
+            };
+            match waited {
+                Some(waited) => is_behind |= waited,
+                None => break,
             }
         }
         if !voice.over.is_cancelled() {
@@ -243,59 +253,301 @@ impl Round {
         }
     }
 
+    /// The thread of `after`, from the item after that on.
+    fn reads_thread(&self, after: Told, voice: &Voice) -> Reading {
+        #[derive(Serialize)]
+        struct Subject {
+            thread: ThreadRef,
+        }
+        let thread = after.thread;
+        let mut reading = self.reads("thread.events", &Subject { thread }, voice.over.clone());
+        reading.after = Some(after.seq);
+        reading
+    }
+
+    /// Tells the chat what it is owed of the items it was told of before, and
+    /// whether there was any that could be read. None once `voice` is over.
+    async fn tells_owed(&self, voice: &Voice) -> Option<bool> {
+        let store = self.voice.home.sanctum.store();
+        let owed = loop {
+            match tables::owed(store, voice.channel).await {
+                Ok(owed) => break owed,
+                Err(_) => voice.waits().await.then_some(())?,
+            }
+        };
+        let mut is_behind = false;
+        for (said, owed) in owed {
+            let (What::Item(at), Some(owed)) = (said, owed) else {
+                continue;
+            };
+            if owed != Owed::Whole {
+                self.says(voice, at, String::new(), Owed::Notice).await?;
+                continue;
+            }
+            match self.reads_again(at, voice).await {
+                Again::Said(body) => {
+                    self.says(voice, at, body, owed).await?;
+                    is_behind = true;
+                }
+                // It is in CYFR still, or nobody can say what it was.
+                Again::Gone => drop(self.owes_notice(voice, at).await?),
+                Again::Unknown => {}
+            }
+        }
+        (!voice.over.is_cancelled()).then_some(is_behind)
+    }
+
+    /// What the chat was told of the item `at`, which has been there: it is
+    /// not waited for where it is no more.
+    async fn reads_again(&self, at: Told, voice: &Voice) -> Again {
+        let before = Told {
+            seq: Seq(at.seq.0.saturating_sub(1)),
+            ..at
+        };
+        let mut reading = self.reads_thread(before, voice);
+        match reading.opens().await {
+            Some(Opened::At(opened)) => reading.opened = Some(opened),
+            Some(Opened::Gap) => return Again::Gone,
+            None => return Again::Unknown,
+        }
+        match timeout(READ_WITHIN, reading.next()).await {
+            Ok(Some(Read::Item(Event { seq, data }))) if seq == at.seq => {
+                told(&data).map_or(Again::Gone, Again::Said)
+            }
+            Ok(Some(_)) | Err(_) => Again::Gone,
+            Ok(None) => Again::Unknown,
+        }
+    }
+
+    /// Tells the chat in the place of the item `at` that there is something,
+    /// which is all it is owed from here on. It answers as `says` does.
+    async fn owes_notice(&self, voice: &Voice, at: Told) -> Option<bool> {
+        let owed = Some(Owed::Notice);
+        self.chat.settles(voice, What::Item(at), owed, None).await;
+        self.says(voice, at, String::new(), Owed::Notice).await
+    }
+
+    /// Tells the chat what is `owed` of the item `at`, whose text is `body`,
+    /// however long it is until the platform may take it, and whether that
+    /// had to wait until its person wrote. None once `voice` is over.
+    async fn says(&self, voice: &Voice, at: Told, body: String, mut owed: Owed) -> Option<bool> {
+        let (said, out) = (What::Item(at), text(self.chat.paired.chat.clone(), body));
+        let mut waited = false;
+        while voice.may_write().await {
+            match self.tells(voice, said, &out, owed).await {
+                Next::Done => return Some(waited),
+                Next::Later(then) => {
+                    // The next opening has to know as well.
+                    if !waited && then == Owed::Whole {
+                        self.chat.settles(voice, said, Some(then), None).await;
+                    }
+                    (owed, waited) = (then, true);
+                }
+                Next::Over => return None,
+            }
+        }
+        None
+    }
+
+    /// Tells the chat what is `owed` of `said`, which is `out`: that, or, where
+    /// its platform does not take it, that there is something. What went out
+    /// is never sent again. Once a part of an answer did, the notice is all
+    /// that is owed of it; of a card the rest is, which its buttons are in,
+    /// for as long as the platform may take that. A platform that takes not
+    /// even the notice takes nothing there, as one does whose person has
+    /// blocked the bot: what is owed waits until they write.
+    async fn tells(&self, voice: &Voice, said: What, out: &Outbound, mut owed: Owed) -> Next {
+        let (_one, before) = (self.chat.sends.clone(), owed);
+        let platform = self.voice.bridge.platform();
+        let digest = Digest::of(platform.text(&out.body, out.link.as_deref()).as_bytes());
+        let until = || {
+            let now = self.voice.home.sanctum.store().now().0;
+            let within = self.voice.bridge.reports_within()?;
+            Some(now.saturating_add(within.as_millis() as u64))
+        };
+        let sent = |taken, messages, wrote| Sent {
+            taken,
+            messages,
+            is_unsure: false,
+            is_notice: false,
+            wrote,
+            until: until(),
+        };
+        loop {
+            let taken = match owed {
+                Owed::Whole => 0,
+                Owed::Rest { taken, text } if text == digest => taken,
+                Owed::Rest { .. } | Owed::Notice => break,
+            };
+            match voice.delivers(out, taken).await {
+                Went::Out {
+                    messages,
+                    rest: Rest::Missing(why),
+                    wrote,
+                } if matches!(said, What::Card(_)) && why != BridgeError::Refused => {
+                    owed = Owed::Rest {
+                        taken: taken + messages.len(),
+                        text: digest,
+                    };
+                    let sent = Some(sent(taken, messages, wrote));
+                    self.chat.settles(voice, said, Some(owed), sent).await;
+                    if voice.is_shut() {
+                        return Next::Later(owed);
+                    }
+                }
+                Went::Out {
+                    rest: Rest::Missing(_),
+                    ..
+                } => owed = Owed::Notice,
+                Went::Out {
+                    messages,
+                    rest,
+                    wrote,
+                } => {
+                    let sent = Sent {
+                        is_unsure: rest == Rest::Unknown,
+                        ..sent(taken, messages, wrote)
+                    };
+                    self.chat.settles(voice, said, None, Some(sent)).await;
+                    return Next::Done;
+                }
+                Went::Unknown => {
+                    let wrote = voice.windows.of(voice.channel).wrote;
+                    let sent = Sent {
+                        is_unsure: true,
+                        ..sent(taken, Vec::new(), wrote)
+                    };
+                    self.chat.settles(voice, said, None, Some(sent)).await;
+                    return Next::Done;
+                }
+                Went::Refused { .. } if taken > 0 => owed = Owed::Notice,
+                Went::Refused { .. } => break,
+                Went::Later => return Next::Later(owed),
+                Went::Over => return Next::Over,
+            }
+        }
+        if owed != Owed::Whole && before != Owed::Notice {
+            // Kept before the notice goes: that may be a long time yet.
+            owed = Owed::Notice;
+            self.chat.settles(voice, said, Some(owed), None).await;
+        }
+        if voice.is_shut() {
+            return Next::Later(owed);
+        }
+        let notice = text(out.chat.clone(), NOT_TAKEN);
+        let sent = match voice.delivers(&notice, 0).await {
+            Went::Out {
+                messages, wrote, ..
+            } => Some(Sent {
+                is_notice: true,
+                ..sent(0, messages, wrote)
+            }),
+            Went::Unknown => None,
+            Went::Refused { wrote } => {
+                voice.windows.shuts(voice.channel, wrote);
+                return Next::Later(owed);
+            }
+            Went::Later => return Next::Later(owed),
+            Went::Over => return Next::Over,
+        };
+        self.chat.settles(voice, said, None, sent).await;
+        Next::Done
+    }
+
+    /// The cards that wait and that the chat was told of, and what it is still
+    /// owed of each. None once the round is over.
+    async fn shown(&self) -> Option<BTreeMap<CardId, Option<Owed>>> {
+        let (sanctum, channel) = (&self.voice.home.sanctum, self.voice.channel);
+        let cards = sanctum.cards();
+        loop {
+            let read = async {
+                let owed = tables::owed(sanctum.store(), channel).await.ok()?;
+                let mut shown: BTreeMap<_, _> = owed
+                    .into_iter()
+                    .filter_map(|(said, owed)| match said {
+                        What::Card(card) => Some((card, owed)),
+                        What::Item(_) => None,
+                    })
+                    .collect();
+                // Those that were answered while nobody read are listed no
+                // more.
+                let over = cards.over(shown.keys().copied().collect());
+                let over = over.await.ok()?;
+                shown.retain(|card, _| !over.contains(card));
+                let forgets = tables::forget_cards(sanctum.store(), channel, over);
+                forgets.await.ok().map(|()| shown)
+            };
+            if let Some(shown) = read.await {
+                return Some(shown);
+            }
+            self.voice.waits().await.then_some(())?;
+        }
+    }
+
+    /// Forgets `card`, which was answered or waits no more.
+    async fn forgets(&self, card: CardId) {
+        let (store, channel) = (self.voice.home.sanctum.store(), self.voice.channel);
+        // One that is not forgotten now is by the next round.
+        let _ = tables::forget_cards(store, channel, vec![card]).await;
+    }
+
     async fn tells_cards(self) {
         #[derive(Serialize)]
         struct Subject {}
         let _one = self.voice.home.opened();
         let mut reading = self.reads("system.cards", &Subject {}, self.voice.over.clone());
-        let chat = &self.chat;
-        while let Some(Event { data, .. }) = reading.next().await {
+        let Some(mut shown) = self.shown().await else {
+            return;
+        };
+        while let Some(item) = reading.next().await {
+            let Read::Item(Event { data, .. }) = item else {
+                continue;
+            };
             let Some(card) = read::<Card>(&data) else {
                 continue;
             };
             if !card.is_for_a_chat() {
-                lock(&chat.shown).remove(&card.card);
+                if shown.remove(&card.card).is_some() {
+                    self.forgets(card.card).await;
+                }
                 continue;
             }
             // Each is shown once, however often it changes while it waits. It
-            // counts once it went out: what the round before has on its way
-            // may not, and is shown twice rather than never.
-            if lock(&chat.shown).contains(&card.card) {
-                continue;
-            }
-            let shown = card.shown(self.voice.channel, chat.paired.chat.clone());
-            match self.shows(&shown).await {
-                Went::Out { message, wrote } => {
-                    lock(&chat.shown).insert(card.card);
-                    chat.remembers(Sent {
-                        message,
-                        said: What::Card(card.card),
-                        wrote,
-                    });
-                }
-                Went::Nowhere => drop(lock(&chat.shown).insert(card.card)),
+            // counts once it went out: what the round before had on its way
+            // may not.
+            let owed = match shown.get(&card.card) {
+                None => Owed::Whole,
+                Some(Some(owed)) => *owed,
+                Some(None) => continue,
+            };
+            let next = if self.voice.is_shut() {
+                Next::Later(owed)
+            } else {
+                let chat = self.chat.paired.chat.clone();
+                let platform = self.voice.bridge.platform();
+                let out = card.shown(platform, self.voice.channel, chat);
+                let said = What::Card(card.card);
+                self.tells(&self.voice, said, &out, owed).await
+            };
+            match next {
+                Next::Done => drop(shown.insert(card.card, None)),
                 // What waited then may be answered by the time its person
                 // writes: those that wait still are read anew.
-                Went::Later => {
+                Next::Later(then) => {
+                    if then != Owed::Whole {
+                        shown.insert(card.card, Some(then));
+                    }
                     if !self.voice.may_write().await {
                         break;
                     }
                     reading.begins_anew();
                 }
-                Went::Over => break,
+                Next::Over => break,
             }
         }
         if !self.voice.over.is_cancelled() {
             self.chat.ends.cancel();
         }
-    }
-
-    /// Shows a card, if its platform lets the bot write there now.
-    async fn shows(&self, card: &Outbound) -> Went {
-        if self.voice.windows.of(self.voice.channel).is_shut {
-            return Went::Later;
-        }
-        self.voice.delivers(card).await
     }
 
     fn reads(&self, name: &'static str, subject: &impl Serialize, over: Token) -> Reading {
@@ -309,6 +561,29 @@ impl Round {
             over,
         }
     }
+}
+
+/// What a chat was told of an item, as it is looked for again.
+enum Again {
+    Said(String),
+    /// It is further back than its thread is read, or is there no more.
+    Gone,
+    /// The chat may not read it now.
+    Unknown,
+}
+
+/// What comes next of a stream.
+enum Read {
+    Item(Event<Arc<RawValue>>),
+    /// More has happened since than is sent again: what comes next is from as
+    /// far back as it goes.
+    Gap,
+}
+
+/// A stream as it was opened from its place.
+enum Opened {
+    At(Subscription),
+    Gap,
 }
 
 /// A stream a chat reads for its person, opened again whenever it breaks
@@ -332,7 +607,7 @@ impl Reading {
 
     /// The next item in order. None once the chat is over or its right has
     /// ended: nothing is handed out after.
-    async fn next(&mut self) -> Option<Event<Arc<RawValue>>> {
+    async fn next(&mut self) -> Option<Read> {
         let mut wait = Duration::ZERO;
         loop {
             if self.opened.is_none() {
@@ -340,7 +615,13 @@ impl Reading {
                     () = self.over.cancelled() => return None,
                     () = sleep(wait) => {}
                 }
-                self.opened = Some(self.opens().await?);
+                match self.opens().await? {
+                    Opened::At(opened) => self.opened = Some(opened),
+                    Opened::Gap => {
+                        self.after = None;
+                        return Some(Read::Gap);
+                    }
+                }
             }
             let opened = self.opened.as_mut()?;
             let item = tokio::select! {
@@ -352,7 +633,7 @@ impl Reading {
             match item {
                 Some(item) if self.after.is_none_or(|after| item.seq > after) => {
                     self.after = Some(item.seq);
-                    return Some(item);
+                    return Some(Read::Item(item));
                 }
                 // Read before it broke off.
                 Some(_) => {}
@@ -364,9 +645,9 @@ impl Reading {
     /// Opens the stream from after the last item that was read, trying again
     /// while the home cannot say. None once the chat is over, or may not
     /// read it.
-    async fn opens(&mut self) -> Option<Subscription> {
+    async fn opens(&mut self) -> Option<Opened> {
         let gate = self.home.sanctum.gate();
-        let (mut after, mut backoff) = (self.after, Backoff::new());
+        let (after, mut backoff) = (self.after, Backoff::new());
         loop {
             let subject = RawSubject(self.subject.clone()?);
             let name = StreamName::declared(self.name);
@@ -375,12 +656,9 @@ impl Reading {
                 opened = gate.subscribe(&self.caller, name, subject, after) => opened,
             };
             let wait = match opened {
-                Ok(opened) => return Some(opened),
-                // More has happened since than is sent again: from as far
-                // back as it goes.
+                Ok(opened) => return Some(Opened::At(opened)),
                 Err(why) if why.class == Class::Stale && after.is_some() => {
-                    after = None;
-                    continue;
+                    return Some(Opened::Gap);
                 }
                 Err(why) if may_pass(why.class) => backoff.after(BridgeError::Unavailable),
                 Err(_) => return None,

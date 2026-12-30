@@ -833,6 +833,33 @@ fn the_runner_sends_its_engine_event_and_its_storage_events_on_its_control_chann
 }
 
 #[test]
+fn a_guests_environment_is_the_defaults_its_call_came_with_and_nothing_else() {
+    let given = r#"{"at":"https://gw.example","n":[1,"}"]}"#;
+    for (defaults, held) in [
+        (
+            format!(r#","defaults":{given}"#),
+            json!([format!("CYFR_DEFAULTS={given}")]),
+        ),
+        (String::new(), json!([])),
+    ] {
+        let call = format!(
+            r#"{{"args":{{"ops":["environment"]}}{defaults},"function":"test:probe/api@0.1.0#in-turn"}}"#
+        );
+        let mut service = Service::start();
+        service.assign(&Job::new(PROBE, &call), Box::new(standard));
+        service.frame(SOON);
+        let output = output(&service);
+        assert_eq!(
+            output["results"],
+            json!([{"ok": {"paths": held}}]),
+            "{output}"
+        );
+        service.close_control();
+        let _ = service.exit(SOON);
+    }
+}
+
+#[test]
 fn a_denial_report_whose_answer_is_lost_is_sent_once_and_the_run_goes_on() {
     // record_denial is never asked again: its lost answer leaves it
     // uncertain, and the reagent is told it was refused all the same. The
@@ -1334,7 +1361,7 @@ async fn a_refused_frames_close_is_written_before_anything_hears_the_relay_close
     assert_eq!(frames[0]["kind"], "host_call", "{frames:?}");
     assert_eq!(
         frames[1],
-        json!({"v": 1, "attempt": attempt, "seq": 1, "kind": "close", "reason": code})
+        json!({"v": cyfr_runner::relay::VERSION, "attempt": attempt, "seq": 1, "kind": "close", "reason": code})
     );
     assert!(wire.is_empty(), "{} bytes after the close", wire.len());
     drop(held);

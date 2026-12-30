@@ -20,6 +20,7 @@ mod kernel;
 mod link;
 mod outbox;
 mod places;
+mod right;
 pub mod routes;
 mod serve;
 mod shell;
@@ -31,23 +32,21 @@ mod telemetry;
 #[cfg(feature = "testkit")]
 pub mod testkit;
 
-use std::collections::BTreeMap;
 use std::pin::pin;
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use opus::Opus;
 use prima::chat::ChatBridge;
-use prima::op::Door;
+use prima::op::{Door, Reduces};
 use prima::task::{Canceller, Tasks, Token};
 use prima::{AcceptedIngress, OpName};
 use sanctum::Sanctum;
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::watch;
 
-use asking::Holder;
 pub use places::{Place, Places};
 pub use shell::{InvalidBundle, ShellBundle};
 pub use site::{Dials, Site};
@@ -89,8 +88,8 @@ struct Home {
     closing: (Canceller, Token),
     /// How many connections and sockets are open, and chats carried.
     open: watch::Sender<usize>,
-    /// The sockets each session has, and each chat.
-    sockets: Mutex<BTreeMap<Holder, Vec<Weak<kernel::Socket>>>>,
+    /// What each session holds, each chat and each device.
+    holders: places::Holders,
     /// Who holds something of the home's and has proven nothing.
     strangers: places::Strangers,
     /// How much was asked, and how long it took.
@@ -116,6 +115,16 @@ impl Home {
         declared.is_none_or(|decl| decl.door != Door::Http)
     }
 
+    /// Whether a call of `name` may be one that only takes authority away,
+    /// which its operation declares. Whether this very one does is asked once
+    /// it is there (`Gate::only_takes_away`). None that does is refused for
+    /// want of an ordinary place: whoever holds all there are of a session
+    /// would keep it so.
+    fn may_take_away(&self, name: &OpName) -> bool {
+        let declared = self.sanctum.gate().catalog().operation(name);
+        declared.is_some_and(|decl| decl.reduces_authority != Reduces::No)
+    }
+
     fn closing(&self) -> Token {
         self.closing.1.clone()
     }
@@ -123,10 +132,6 @@ impl Home {
     fn opened(self: &Arc<Self>) -> Opened {
         self.open.send_modify(|open| *open += 1);
         Opened(self.clone())
-    }
-
-    fn sockets(&self) -> MutexGuard<'_, BTreeMap<Holder, Vec<Weak<kernel::Socket>>>> {
-        self.sockets.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -144,7 +149,7 @@ impl Emissary {
         site: Site,
         release: Release,
     ) -> Self {
-        let strangers = places::Strangers::of(site.of_a_peer);
+        let of_a_peer = site.of_a_peer;
         let home = Arc::new(Home {
             release,
             sanctum,
@@ -153,8 +158,8 @@ impl Emissary {
             tasks,
             closing: Token::new(),
             open: watch::Sender::new(0),
-            sockets: Mutex::default(),
-            strangers,
+            holders: places::Holders::of(of_a_peer),
+            strangers: places::Strangers::of(of_a_peer),
             counts: telemetry::Counts::default(),
         });
         let chat = Arc::new(chat::Gateway::new(home.clone(), bridges));

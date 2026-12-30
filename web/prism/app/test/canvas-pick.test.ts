@@ -9,25 +9,29 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { type BufferGeometry, CompressedTexture, Mesh, Raycaster, type Skeleton, SkinnedMesh, Vector3 } from "three";
+import { type Bone, type BufferAttribute, type BufferGeometry, CompressedTexture, Frustum, type Intersection, Line, Matrix4, Mesh, PerspectiveCamera, Points, Raycaster, type Skeleton, SkinnedMesh, Sphere, Vector3, Vector4 } from "three";
 
+import type { Extensions } from "../src/canvas/extensions.ts";
 import { inspectGlb } from "../src/canvas/glb.ts";
 import { buildModel, textureOf } from "../src/canvas/gltf3d.ts";
 import { chosen, pickOf, pointing } from "../src/canvas/pick.ts";
 import { DESK } from "../src/canvas/preflight.ts";
 import { buildScene, castRay } from "../src/canvas/scene3d.ts";
 import type { NodeView, Pick } from "../src/canvas/types.ts";
+import type { Staging } from "../src/canvas/viewport3d.ts";
 import { BLOB, GlbFile, SQUARE, view } from "./canvas.ts";
+import { Card, EDGE } from "./card.ts";
+import { Page } from "./page.ts";
 
 const SCENE = view("yard", { scene: { ground: "grid", unit: "m" } }, { rect: { x: 0, y: 0, w: 640, h: 400 } });
 const within = (node: string, is: NodeView["is"], more: Partial<NodeView> = {}) => view(node, is, { inside: "yard", ...more });
 
 /** A scene of `nodes`, the model among them made from `file`. */
-async function scene(nodes: NodeView[], file?: Uint8Array, whole = true) {
-  const read = file ? inspectGlb(file, DESK, 16) : undefined;
+async function scene(nodes: NodeView[], file?: Uint8Array, whole = true, avatar?: Extensions["avatar"]) {
+  const read = file ? inspectGlb(file, DESK, 16, EDGE) : undefined;
   if (read && "refused" in read) throw new Error(read.refused);
   const model = read ? await buildModel(read.ok) : undefined;
-  const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, file: read.ok, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), pictures: new Map() });
+  const built = buildScene({ scene: SCENE, nodes, skipped: new Set(), budget: DESK, colour: (colour) => (colour?.startsWith("#") ? colour : "#888888"), model: () => (model && read ? { model, file: read.ok, blob: BLOB, tags: whole ? read.ok.tags : undefined } : undefined), pictures: new Map(), ...(avatar ? { avatar } : {}) });
   /** What a ray from `from`, looking down -Z, picks. */
   const pick = (from: [number, number, number]): { node: string; pick: Pick } | undefined => {
     const met = castRay(built, new Raycaster(new Vector3(...from), new Vector3(0, 0, -1)), () => whole);
@@ -75,6 +79,357 @@ test("on a skinned part a pick says where in the scene it was met, and no place 
   });
   const { pick } = await scene([bracket()], skinned);
   assert.deepEqual(pick([2.75, 0.25, 5])?.pick, { asset: BLOB, node_index: 0, part_name: "plate", surface: { index: 2, form: "cylinder" }, world: { x: 2_750_000, y: 250_000, z: 0 } });
+});
+
+/** Hangs the plate of a file wholly on one bone, which "Carry" takes four metres along X in a second. */
+function carry(file: GlbFile): void {
+  const points = file.json.accessors[file.json.meshes[0].primitives[0].attributes.POSITION].count;
+  file.json.nodes.push({ name: "bone" });
+  file.json.scenes[0].nodes = [0, 1];
+  file.json.skins = [{ joints: [1] }];
+  file.json.nodes[0].skin = 0;
+  Object.assign(file.json.meshes[0].primitives[0].attributes, { JOINTS_0: file.list(new Uint8Array(points * 4), "VEC4"), WEIGHTS_0: file.list(Float32Array.from({ length: points * 4 }, (_, nth) => (nth % 4 === 0 ? 1 : 0)), "VEC4") });
+  file.json.animations = [{ name: "Carry", channels: [{ sampler: 0, target: { node: 1, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array([0, 0, 0, 4, 0, 0]), "VEC3") }] }];
+}
+type Built = Awaited<ReturnType<typeof scene>>["built"];
+/** Lets what plays in a scene play on, as a frame does. */
+function play(built: Built, seconds: number): void {
+  for (const mixer of built.mixers) mixer.update(seconds);
+  built.scene.updateMatrixWorld(true);
+}
+function skinnedIn(built: Built): SkinnedMesh[] {
+  const found: SkinnedMesh[] = [];
+  built.scene.traverse((object) => object instanceof SkinnedMesh && found.push(object));
+  return found;
+}
+
+test("a skinned part that its bones have carried away is met where it is drawn, and no longer where it stood", async () => {
+  const { built, pick } = await scene([bracket({ plays: "Carry" })], plate(carry));
+  // The model stands two metres along X, and the plate is met there before anything moves.
+  assert.equal(pick([2.75, 0.25, 5])?.node, "bracket");
+  play(built, 0.5);
+  // Half a second in, its bone has carried it two metres on: a press where it is drawn meets it, and one where it stood meets nothing.
+  assert.deepEqual([pick([4.75, 0.25, 5])?.pick.world, pick([2.75, 0.25, 5])], [{ x: 4_750_000, y: 250_000, z: 0 }, undefined]);
+});
+
+/** The parts of the models of a scene, whichever way they are drawn. */
+function partsIn(built: Built): (Mesh | Line | Points)[] {
+  const found: (Mesh | Line | Points)[] = [];
+  built.scene.traverse((object) => object.userData.part && found.push(object as Mesh | Line | Points));
+  return found;
+}
+
+/** Whether the renderer draws each part of the models of a scene for a camera close on the plate where it stands with its left edge at `x`. */
+function drawnAt(built: Built, x: number): boolean[] {
+  const camera = new PerspectiveCamera(25, 1, 0.05, 20);
+  camera.position.set(x + 0.5, 0.5, 4);
+  camera.updateMatrixWorld(true);
+  const seen = new Frustum().setFromProjectionMatrix(new Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse));
+  return partsIn(built).map((part) => !part.frustumCulled || part.intersectsFrustum(seen));
+}
+
+test("a skinned part that is carried into the picture is drawn there, whatever moves it and wherever it was pressed for before", async () => {
+  /** Hangs the bone from an arm, which "Carry" moves in its place. */
+  const arm = (file: GlbFile) => {
+    carry(file);
+    file.json.nodes.push({ name: "arm", children: [1] });
+    file.json.scenes[0].nodes = [0, 2];
+    file.json.animations[0].channels[0].target.node = 2;
+  };
+  for (const [by, change] of Object.entries({ "its bone": carry, "what its bone hangs from": arm })) {
+    const { built, pick } = await scene([bracket({ plays: "Carry" })], plate(change));
+    // The first frame is drawn with the plate at two metres, off to the side of a camera that looks at five.
+    drawnAt(built, 5);
+    play(built, 0.75);
+    assert.deepEqual([drawnAt(built, 5), pick([2.75, 0.25, 5]), pick([5.75, 0.25, 5])?.node], [[true], undefined, "bracket"], `carried by ${by}`);
+    // And it is drawn where it began, once it is back there.
+    play(built, 0.25);
+    assert.deepEqual([drawnAt(built, 2), pick([2.75, 0.25, 5])?.node], [[true], "bracket"], `carried by ${by}`);
+  }
+
+  // So is an avatar's, whose bones its own runtime moves.
+  const { built } = await scene([bracket()], plate(carry), true, (_, { nodes }) => ({ update: () => void nodes[1]?.position.setX(3), dispose: () => {} }));
+  drawnAt(built, 5);
+  built.avatars[0]?.update(0.75);
+  built.scene.updateMatrixWorld(true);
+  assert.deepEqual(drawnAt(built, 5), [true]);
+});
+
+test("a press meets a skinned part where it is drawn, and what stands behind it where it is not", async () => {
+  // A crate stands three metres along X, in the picture. The plate begins at the scene's middle, out of it, and is carried three metres to stand before the crate.
+  const crate = within("crate", { solid: { form: "cuboid", size: { x: 1_000_000, y: 1_000_000, z: 1_000_000 }, pose: { at: { x: 3_500_000, y: 500_000, z: -1_000_000 } } } });
+  const model = (more: object) => within("bracket", { model: { asset: "bracket_r4", ...more } });
+  const ways = {
+    "a movement": () => scene([crate, model({ plays: "Carry" })], plate(carry)),
+    "an avatar's own runtime": () => {
+      let past = 0;
+      return scene([crate, model({})], plate(carry), true, (_, { nodes }) => ({ update: (seconds) => void nodes[1]?.position.setX((4 * (past += seconds)) % 4), dispose: () => {} }));
+    },
+  };
+  for (const [by, make] of Object.entries(ways)) {
+    for (const first of ["drawn", "pressed"]) {
+      const { built, pick } = await make();
+      const seen = () => {
+        const press = () => pick([3.75, 0.25, 5])?.node;
+        if (first === "drawn") return { drawn: drawnAt(built, 3), met: press() };
+        const met = press();
+        return { drawn: drawnAt(built, 3), met };
+      };
+      const on = (seconds: number) => {
+        for (const avatar of built.avatars) avatar.update(seconds);
+        play(built, seconds);
+        return seen();
+      };
+      const [away, before] = [{ drawn: [false], met: "crate" }, { drawn: [true], met: "bracket" }];
+      assert.deepEqual([seen(), on(0.75), on(0.25), on(0.75)], [away, before, away, before], `carried by ${by}, ${first} first`);
+    }
+  }
+
+  // One that nothing moves is drawn and met where it stands, and so is the crate where the plate does not stand before it.
+  for (const [at, expected] of [[0, { drawn: [false], met: "crate" }], [3_000_000, { drawn: [true], met: "bracket" }]] as const) {
+    const { built, pick } = await scene([crate, model({ pose: { at: { x: at, y: 0, z: 0 } } })], plate(carry));
+    assert.deepEqual({ met: pick([3.75, 0.25, 5])?.node, drawn: drawnAt(built, 3) }, expected);
+  }
+});
+
+test("a skinned part that nothing moves is drawn in the picture, and skipped out of it", async () => {
+  const still = await scene([bracket()], plate(carry));
+  assert.deepEqual([drawnAt(still.built, 2), drawnAt(still.built, 5)], [[true], [false]]);
+
+  // What plays beside it, and moves none of its bones, changes nothing of that.
+  const beside = await scene([bracket({ plays: "Carry" })], plate((file) => {
+    carry(file);
+    file.json.nodes.push({ name: "lamp" });
+    file.json.scenes[0].nodes = [0, 1, 2];
+    file.json.animations[0].channels[0].target.node = 2;
+  }));
+  play(beside.built, 0.75);
+  assert.deepEqual([beside.built.mixers.length, drawnAt(beside.built, 2), drawnAt(beside.built, 5)], [1, [true], [false]]);
+});
+
+/** A sheet a metre each way, of a hundred squares each way: 20,000 triangles, named in no order that helps. Each is next to one from far across the sheet. */
+function sheet(): { positions: number[]; order: number[] } {
+  const [positions, order]: [number[], number[]] = [[], []];
+  for (let y = 0; y <= 100; y++) for (let x = 0; x <= 100; x++) positions.push(x / 100, y / 100, 0);
+  for (let y = 0; y < 100; y++) for (let x = 0; x < 100; x++) order.push(...[0, 1, 102, 0, 102, 101].map((corner) => y * 101 + x + corner));
+  return { positions, order: Array.from({ length: 20_000 }, (_, nth) => (nth * 7_919) % 20_000).flatMap((nth) => order.slice(nth * 3, nth * 3 + 3)) };
+}
+
+test("a press on a large skinned model looks at the few points near the ray, and at none of a part that is hidden or far off", async () => {
+  const { positions, order } = sheet();
+  const file = new GlbFile();
+  file.mesh(positions, order, { name: "sheet" });
+  carry(file);
+  const { built, pick } = await scene([bracket({ plays: "Carry" }), within("twin", { model: { asset: "bracket_r4", pose: { at: { x: 0, y: 3_000_000, z: 0 } }, plays: "Carry" } })], file.done());
+  const parts = skinnedIn(built);
+  const points = parts[0]?.geometry.getAttribute("position");
+  assert.ok(points && parts.length === 2 && parts.every(({ geometry }) => geometry.getAttribute("position") === points));
+  let looked = 0;
+  const read = points.getX.bind(points);
+  points.getX = (nth) => (looked++, read(nth));
+  /** What a press met, and how many points it looked at for it. */
+  const press = (x: number, y = 0.255) => ((looked = 0), { met: pick([x, y, 5])?.node, looked });
+
+  const nothing = { met: undefined, looked: 0 };
+  assert.deepEqual([press(9), press(9)], [nothing, nothing]);
+  const still = press(2.755);
+  assert.deepEqual([still.met, still.looked > 0 && still.looked < 1000], ["bracket", true], `${still.looked} points looked at`);
+  // Its bones move, and it costs no more: where it stood, off to its side, or on it.
+  play(built, 0.5);
+  assert.deepEqual([press(2.755), press(9)], [nothing, nothing]);
+  const moved = press(4.755);
+  assert.deepEqual([moved.met, moved.looked], ["bracket", still.looked]);
+  for (const part of parts) part.visible = false;
+  assert.deepEqual(press(4.755), nothing);
+});
+
+/** Holds rays against a part, and against `whole`, which three.js has the same triangles of, one by one, where they are drawn: one at each corner of each triangle, a little inside it, down each way of the scene and aslant. Answers how many triangles were met. */
+function metAlike(part: Mesh, whole: Mesh, order: readonly number[], as: string): number {
+  const said = (hits: Intersection[]): unknown[] => hits.map(({ faceIndex, distance, face }) => [faceIndex, distance.toFixed(6), face?.normal.toArray().map((along) => along.toFixed(4))]);
+  let met = 0;
+  for (let nth = 0; nth < order.length; nth++) {
+    const [near, ...far] = [0, 1, 2].map((on) => whole.getVertexPosition(order[nth - (nth % 3) + ((nth + on) % 3)] as number, new Vector3()).applyMatrix4(whole.matrixWorld)) as [Vector3, Vector3, Vector3];
+    const at = near.clone().multiplyScalar(0.98).addScaledVector(far[0], 0.01).addScaledVector(far[1], 0.01);
+    for (const along of [[1, 0, 0], [0, 1, 0], [0, 0, 1], [0.6, -0.5, -0.6]] as const) {
+      const way = new Vector3(...along).normalize();
+      const ray = new Raycaster(at.clone().addScaledVector(way, -9), way);
+      const ours = said(ray.intersectObject(part, false));
+      assert.deepEqual(ours, said(ray.intersectObject(whole, false)), `${as}, at corner ${nth}, along ${along}`);
+      met += ours.length;
+    }
+  }
+  return met;
+}
+
+/** A skinned part whose points three.js has where the graphics card draws them: step for step the sum its shader works out (`skinning_vertex`), in figures of four. */
+class AsDrawn extends SkinnedMesh {
+  override applyBoneTransform<Of extends Vector3 | Vector4>(nth: number, point: Of): Of {
+    const figures = (name: string) => new Vector4().fromBufferAttribute(this.geometry.getAttribute(name) as BufferAttribute, nth).toArray();
+    const weights = figures("skinWeight");
+    const from = new Vector4(point.x, point.y, point.z, 1).applyMatrix4(this.bindMatrix);
+    const sum = new Vector4(0, 0, 0, 0);
+    for (const [which, joint] of figures("skinIndex").entries()) sum.addScaledVector(from.clone().applyMatrix4(new Matrix4().multiplyMatrices((this.skeleton.bones[joint] as Bone).matrixWorld, this.skeleton.boneInverses[joint] as Matrix4)), weights[which] as number);
+    const { x, y, z } = sum.applyMatrix4(this.bindMatrixInverse);
+    return Object.assign(point, { x, y, z });
+  }
+}
+
+test("a ray meets of a bent, morphed and unevenly weighted part just the triangles it goes through", async () => {
+  // A strip a metre wide and four high, on two bones: its lower half on one, its upper half on the other, and between them on both.
+  const file = new GlbFile();
+  const [rows, positions, order]: [number, number[], number[]] = [81, [], []];
+  for (let row = 0; row < rows; row++) positions.push(0, row / 20, 0, 1, row / 20, Math.sin(row / 9) / 4);
+  for (let row = 0; row < rows - 1; row++) order.push(...[0, 1, 2, 1, 3, 2].map((corner) => row * 2 + corner));
+  file.mesh(positions, order, { name: "strip" });
+  const height = (nth: number) => Math.floor(nth / 2) / (rows - 1);
+  const [mesh] = file.json.meshes;
+  // The weights of a point come to anything from 0.8 to 1.2, and a joint may push a point away as well as pull it.
+  const weights = Float32Array.from({ length: rows * 2 * 4 }, (_, nth) => {
+    const up = Math.min(1, Math.max(0, height(nth >> 2) * 3 - 1));
+    return [1 - up + 0.2 * Math.sin(nth), 1.6 * up, -0.6 * up, 0][nth % 4] as number;
+  });
+  Object.assign(mesh.primitives[0].attributes, { JOINTS_0: file.list(Uint8Array.from({ length: rows * 2 * 4 }, (_, nth) => [0, 1, 0, 0][nth % 4] as number), "VEC4"), WEIGHTS_0: file.list(weights, "VEC4") });
+  mesh.primitives[0].targets = [{ POSITION: file.list(Float32Array.from({ length: rows * 2 * 3 }, (_, nth) => (1 + Math.sin(nth)) / 3), "VEC3") }];
+  file.json.nodes.push({ name: "hip", children: [2] }, { name: "knee", translation: [0, 2, 0] });
+  file.json.scenes[0].nodes = [0, 1];
+  const under = new Matrix4().makeTranslation(0, -2, 0);
+  file.json.skins = [{ joints: [1, 2], inverseBindMatrices: file.list(new Float32Array([...new Matrix4().elements, ...under.elements]), "MAT4") }];
+  file.json.nodes[0].skin = 0;
+  const { built } = await scene([within("bracket", { model: { asset: "bracket_r4", pose: { at: { x: 500_000, y: 0, z: 0 }, turn: { x: 10_000, y: 20_000, z: 5_000 }, scale: 1200 } } })], file.done());
+  const [strip] = skinnedIn(built);
+  assert.ok(strip);
+  let met = 0;
+  for (const [bend, much] of [[0, 0], [0.6, -0.7], [-1.4, 0], [0.3, 0.5]] as const) {
+    strip.morphTargetInfluences = [much];
+    strip.skeleton.bones[0]?.rotation.set(0.1, bend / 2, 0.2);
+    strip.skeleton.bones[1]?.rotation.set(bend, 0, bend);
+    strip.skeleton.bones[1]?.scale.set(1, 1.5, -1);
+    built.scene.updateMatrixWorld(true);
+    const whole = new AsDrawn(strip.geometry, strip.material);
+    whole.bind(strip.skeleton, strip.bindMatrix);
+    whole.morphTargetInfluences = [much];
+    strip.matrixWorld.decompose(whole.position, whole.quaternion, whole.scale);
+    whole.updateMatrixWorld(true);
+    met += metAlike(strip, whole, order, `bent by ${bend} and morphed by ${much}`);
+  }
+  assert.ok(met > 1000, `${met} met`);
+});
+
+test("a ray meets of a part that its morphs alone have moved just the triangles it goes through, however much of each there is", async () => {
+  // A strip a metre wide and four high, which one morph draws out and another bends.
+  const file = new GlbFile();
+  const [rows, positions, order]: [number, number[], number[]] = [81, [], []];
+  for (let row = 0; row < rows; row++) positions.push(0, row / 20, 0, 1, row / 20, Math.sin(row / 9) / 4);
+  for (let row = 0; row < rows - 1; row++) order.push(...[0, 1, 2, 1, 3, 2].map((corner) => row * 2 + corner));
+  file.mesh(positions, order, { name: "strip" });
+  const to = (moves: (x: number, y: number) => number[]) => ({ POSITION: file.list(Float32Array.from(Array.from({ length: rows * 2 }, (_, nth) => moves(positions[nth * 3] as number, positions[nth * 3 + 1] as number)).flat()), "VEC3") });
+  file.json.meshes[0].primitives[0].targets = [to((x, y) => [x - 0.5, y, 0]), to((_, y) => [0, 0, Math.sin(y)])];
+  const { built } = await scene([within("bracket", { model: { asset: "bracket_r4", pose: { at: { x: 500_000, y: 0, z: 0 }, turn: { x: 10_000, y: 20_000, z: 5_000 }, scale: 1200 } } })], file.done());
+  const [strip] = partsIn(built);
+  assert.ok(strip instanceof Mesh);
+  let met = 0;
+  for (const much of [[0, 0], [0.5, 1], [3, -2.5], [-2, 4]]) {
+    strip.morphTargetInfluences = much;
+    // three.js would first ask bounds that hold the part for no more than the whole of each morph: these leave out none of it.
+    const whole = new Mesh(strip.geometry.clone(), strip.material);
+    whole.geometry.boundingBox = null;
+    whole.geometry.boundingSphere = new Sphere(new Vector3(), 1000);
+    whole.morphTargetInfluences = much;
+    whole.matrixWorld.copy(strip.matrixWorld);
+    met += metAlike(strip, whole, order, `morphed by ${much}`);
+  }
+  assert.ok(met > 1000, `${met} met`);
+});
+
+test("a part that more than the whole of a morph, or less than none of it, has moved is drawn and met where it is, and not where it stood", async () => {
+  /** The plate two metres along X, drawn in the way `mode` says, with a morph that takes it a metre further. */
+  const file = (mode: number, change: (file: GlbFile) => void) => plate((file) => {
+    Object.assign(file.json.meshes[0].primitives[0], { mode, targets: [{ POSITION: file.list(new Float32Array([1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0]), "VEC3") }] });
+    if (mode < 4) delete file.json.meshes[0].primitives[0].extras;
+    change(file);
+  });
+  for (const [as, mode] of Object.entries({ triangles: 4, dots: 0, "separate lines": 1, "a closed line": 2, "a line": 3 })) {
+    for (const much of [4, -4]) {
+      const seen = ({ built, pick }: Awaited<ReturnType<typeof scene>>) => [2, 2 + much].map((x) => ({ drawn: drawnAt(built, x), met: pick([x + 0.75, 0.25, 5])?.node }));
+      const [there, away] = [{ drawn: [true], met: "bracket" }, { drawn: [false], met: undefined }];
+      // Its file has it so.
+      const rests = await scene([bracket()], file(mode, (file) => (file.json.meshes[0].weights = [much])));
+      assert.deepEqual(seen(rests), [away, there], `${as}, at rest at ${much}`);
+      // A movement brings it there, from where it stood and was seen and pressed first.
+      const moves = await scene([bracket({ plays: "Grow" })], file(mode, (file) => (file.json.animations = [{ name: "Grow", channels: [{ sampler: 0, target: { node: 0, path: "weights" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array([0, much * 2]), "SCALAR") }] }])));
+      assert.deepEqual(seen(moves), [there, away], `${as}, before it moves to ${much}`);
+      play(moves.built, 0.5);
+      assert.deepEqual(seen(moves), [away, there], `${as}, moved to ${much}`);
+    }
+  }
+});
+
+test("a skinned part whose weights do not add up to one is met where it is drawn", async () => {
+  // The plate stands two metres along X, on a bone that has not moved. The graphics card draws each point of it as far from the part's own origin as its weights come to, times how far the point is.
+  for (const [sum, inside, outside] of [[0.5, [2.4, 0.4], [1.4, 0.4]], [2, [3.75, 1.75], [5.75, 1.75]], [1, [2.75, 0.75], [3.25, 0.75]]] as const) {
+    const { built, pick } = await scene([bracket()], plate((file) => {
+      carry(file);
+      file.json.meshes[0].primitives[0].attributes.WEIGHTS_0 = file.list(new Float32Array([sum, 0, 0, 0, sum, 0, 0, 0, sum, 0, 0, 0, sum, 0, 0, 0]), "VEC4");
+    }));
+    const press = ([x, y]: readonly [number, number]) => pick([x, y, 5])?.pick.world;
+    assert.deepEqual([press(inside), press(outside)], [{ x: inside[0] * 1_000_000, y: inside[1] * 1_000_000, z: 0 }, undefined], `weights of ${sum}`);
+    assert.deepEqual([drawnAt(built, 2), drawnAt(built, 5)], [[true], [false]], `weights of ${sum}`);
+  }
+});
+
+test("a skinned part with a morph that turns only its normals is drawn and met where it stands, and nothing of it is looked at elsewhere", async () => {
+  /** The plate two metres along X, on a bone that has not moved, with `targets` made for it. */
+  const file = (targets: (file: GlbFile) => object[], weights: number[]) => plate((file) => {
+    carry(file);
+    const [mesh] = file.json.meshes;
+    mesh.primitives[0].attributes.NORMAL = file.list(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), "VEC3");
+    Object.assign(mesh.primitives[0], { targets: targets(file) });
+    mesh.weights = weights;
+  });
+  const turns = (file: GlbFile) => ({ NORMAL: file.list(new Float32Array([0, 0.25, 0, 0, 0.25, 0, 0, 0.25, 0, 0, 0.25, 0]), "VEC3") });
+  const moves = (file: GlbFile) => ({ POSITION: file.list(new Float32Array([1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0]), "VEC3") });
+  for (const [as, stands, bytes] of [
+    ["turned", 2, file((file) => [turns(file)], [-2])],
+    // Beside it, a morph that moves its points counts as much as it is named to, in the order the file has them.
+    ["turned, and then moved", 6, file((file) => [turns(file), moves(file)], [-2, 4])],
+    ["moved, and then turned", 6, file((file) => [moves(file), turns(file)], [4, -2])],
+  ] as const) {
+    const { built, pick } = await scene([bracket()], bytes);
+    const points = skinnedIn(built)[0]?.geometry.getAttribute("position");
+    assert.ok(points);
+    let looked = 0;
+    const read = points.getX.bind(points);
+    points.getX = (nth) => (looked++, read(nth));
+    const press = (x: number) => ((looked = 0), { met: pick([x, 0.25, 5])?.node, looked: looked > 0 });
+    assert.deepEqual([drawnAt(built, stands), press(stands + 0.75)], [[true], { met: "bracket", looked: true }], as);
+    assert.deepEqual([drawnAt(built, stands + 20), press(stands + 20.75)], [[false], { met: undefined, looked: false }], as);
+  }
+});
+
+test("a press on a large morphed model looks at the few points near the ray, and drawing it looks at none", async () => {
+  // Two morphs: one spreads the sheet out to every side, and one bows it.
+  const { positions, order } = sheet();
+  const file = new GlbFile();
+  file.mesh(positions, order, { name: "sheet" });
+  const to = (moves: (x: number, y: number) => number[]) => ({ POSITION: file.list(Float32Array.from(Array.from({ length: positions.length / 3 }, (_, nth) => moves(positions[nth * 3] as number, positions[nth * 3 + 1] as number)).flat()), "VEC3") });
+  file.json.meshes[0].primitives[0].targets = [to((x, y) => [x, y, 0]), to((x) => [0, 0, x * x])];
+  const { built, pick } = await scene([bracket()], file.done());
+  const [part] = partsIn(built);
+  const points = part?.geometry.getAttribute("position");
+  assert.ok(part && points);
+  let looked = 0;
+  const read = points.getX.bind(points);
+  points.getX = (nth) => (looked++, read(nth));
+  const press = ([x, y]: readonly [number, number]) => ((looked = 0), { met: pick([x, y, 5])?.node, looked });
+  for (const [much, inside, outside] of [[[0, 0], [2.755, 0.255], [3.755, 0.255]], [[3, -2], [5.755, 3.255], [6.755, 0.255]], [[-3, 2], [0.505, -1.755], [2.755, 0.255]]] as const) {
+    part.morphTargetInfluences = [...much];
+    looked = 0;
+    drawnAt(built, 2);
+    assert.equal(looked, 0);
+    const met = press(inside);
+    assert.deepEqual([met.met, met.looked > 0 && met.looked < 1000], ["bracket", true], `${met.looked} points looked at, morphed by ${much}`);
+    assert.deepEqual(press(outside), { met: undefined, looked: 0 }, `morphed by ${much}`);
+  }
 });
 
 test("on a morphed part, and on one that a movement moves, a pick has the scene's place alone", async () => {
@@ -143,36 +498,82 @@ test("which way a face looks is told by the inverse transpose of what moves its 
   assert.deepEqual([met?.normal, met?.point], [{ x: -447_214, y: 0, z: 894_427 }, { x: 500_000, y: 250_000, z: 250_000 }]);
 });
 
-/** A file made ready, what its header says a screen makes of it and is charged for, what its home counts, and the geometry of each of its parts. */
-async function ready(bytes: Uint8Array) {
-  const read = inspectGlb(bytes, DESK, 16);
+/** A file drawn once by a graphics card whose textures are up to `edge` texels an edge: what the card was given of its geometry, how much of that as textures, what its header says a screen makes of it and is charged for, what its home counts, and the geometry of each of its parts. */
+async function ready(bytes: Uint8Array, edge = EDGE) {
+  const card = new Card(edge);
+  const stage = (await card.load(new Page("canvas") as never, {}, () => true)) as Staging;
+  const read = inspectGlb(bytes, DESK, stage.block, stage.edge);
   if ("refused" in read) throw new Error(read.refused);
-  const model = await buildModel(read.ok);
+  const model = await stage.model(read.ok, new AbortController().signal);
+  const { around } = stage.set("yard", { scene: view("yard", { scene: { ground: "none" } }), nodes: [bracket()], skipped: new Set(), budget: DESK, colour: () => "#888888", model: () => ({ model, file: read.ok, blob: BLOB, tags: undefined }), pictures: new Map() });
+  assert.equal(stage.frame([{ scene: "yard", rect: { x: 0, y: 0, w: 320, h: 200 }, look: around }], 0).failed, undefined);
   const geometries: BufferGeometry[] = [];
   model.instance().root.traverse((object) => object instanceof Mesh && geometries.push(object.geometry));
-  return { made: model.geometry_bytes, charged: read.ok.upload_bytes, counted: read.ok.geometry_bytes, geometries };
+  const packed = card.layered.reduce((sum, taken) => sum + taken, 0);
+  return { given: card.buffers.reduce((sum, taken) => sum + taken, packed), packed, charged: read.ok.upload_bytes, counted: read.ok.geometry_bytes, geometries };
 }
 
-test("what is made of a file for drawing is exactly what its header was charged for", async () => {
+test("what a graphics card is given of a file's geometry is exactly what its header was charged for", async () => {
   const flat = await ready(plate());
   // A square without normals: its points and their order, and no normals made for it.
-  assert.deepEqual([flat.made, flat.charged, flat.geometries.map((geometry) => Object.keys(geometry.attributes))], [4 * 12 + 6 * 2, 4 * 12 + 6 * 2, [["position"]]]);
+  assert.deepEqual([flat.given, flat.charged, flat.geometries.map((geometry) => Object.keys(geometry.attributes))], [4 * 12 + 6 * 2, 4 * 12 + 6 * 2, [["position"]]]);
 
   const morphed = await ready(plate((file) => {
     file.json.meshes[0].primitives[0].attributes.NORMAL = file.list(new Float32Array(12), "VEC3");
     file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }, { NORMAL: file.list(new Float32Array(12), "VEC3") }];
   }));
-  // Two shapes, each with a place and a direction for every point, whichever of them it says.
-  assert.deepEqual([morphed.made, morphed.charged], [2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 12, 2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 12]);
+  // Two shapes, each with a place and a direction for every point, whichever of them it says: a texel of 16 bytes for each.
+  assert.deepEqual([morphed.given, morphed.charged], [2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 16, 2 * 4 * 12 + 6 * 2 + 2 * 2 * 4 * 16]);
+});
+
+test("the shapes a part morphs to are charged as the texture they are packed into, whose rows are filled up where one does not hold them", async () => {
+  const shaped = (...shapes: string[][]) => plate((file) => {
+    const [mesh] = file.json.meshes;
+    mesh.primitives[0].attributes.NORMAL = file.list(new Float32Array(12), "VEC3");
+    mesh.primitives[0].targets = shapes.map((names) => Object.fromEntries(names.map((name) => [name, file.list(new Float32Array(12), "VEC3")])));
+  });
+  const plain = 2 * 4 * 12 + 6 * 2;
+  for (const [what, file, edge, texels] of [
+    ["a place for each point", shaped(["POSITION"]), 16, 4],
+    ["a place and a direction for each", shaped(["POSITION", "NORMAL"]), 16, 8],
+    ["a direction for each, and a place of zeros beside it", shaped(["NORMAL"]), 16, 8],
+    ["one row, full", shaped(["NORMAL"]), 8, 8],
+    ["two rows for each of two shapes, the second of them nearly empty", shaped(["POSITION", "NORMAL"], ["POSITION"]), 7, 2 * 14],
+    ["three rows", shaped(["NORMAL"]), 3, 9],
+  ] as const) {
+    const { given, packed, charged } = await ready(file, edge);
+    assert.deepEqual([packed, given, charged], [texels * 16, plain + texels * 16, plain + texels * 16], what);
+  }
+  // A screen that has room for what its home counts and not for what is packed of it draws none of it.
+  const { charged, counted } = await ready(shaped(["NORMAL"]));
+  const fits = (most: number) => "ok" in inspectGlb(shaped(["NORMAL"]), { ...DESK, asset_geometry_bytes: most }, 16, EDGE);
+  assert.deepEqual([counted, fits(charged), fits(charged - 1)], [plain + 4 * 12, true, false]);
+});
+
+test("a part whose morph turns only its normals is drawn and pressed where it stands, and what its morph is packed into is charged for", async () => {
+  const turned = plate((file) => {
+    const [mesh] = file.json.meshes;
+    mesh.primitives[0].attributes.NORMAL = file.list(new Float32Array([0, 0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1]), "VEC3");
+    mesh.primitives[0].targets = [{ NORMAL: file.list(new Float32Array([0.5, 0, 0, 0.5, 0, 0, 0.5, 0, 0, 0.5, 0, 0]), "VEC3") }];
+    mesh.weights = [1];
+  });
+  const { given, charged, counted, geometries } = await ready(turned);
+  // three.js draws a morph by its places, and throws where it has none: it is given one for every point, and none of them moves it.
+  assert.deepEqual(geometries.map(({ morphAttributes: { position } }) => position?.map(({ array }) => [...array])), [[Array(12).fill(0)]]);
+  // Its home counts the three numbers of each point's direction, and a screen a texel for it and one for its place.
+  const held = 2 * 4 * 12 + 6 * 2;
+  assert.deepEqual([given, charged, counted], [held + 2 * 4 * 16, held + 2 * 4 * 16, held + 4 * 12]);
+  const { built, pick } = await scene([bracket()], turned);
+  assert.deepEqual([drawnAt(built, 2), drawnAt(built, 22), pick([2.75, 0.25, 5])?.pick.world, pick([4.75, 0.25, 5])], [[true], [false], { x: 2_750_000, y: 250_000, z: 0 }, undefined]);
 });
 
 test("two parts that name the same lists of a file are drawn from one buffer of each", async () => {
-  const { made, charged, geometries } = await ready(plate((file) => {
+  const { given, charged, geometries } = await ready(plate((file) => {
     const [mesh] = file.json.meshes;
     mesh.primitives[0].attributes.NORMAL = file.list(new Float32Array(12), "VEC3");
     mesh.primitives.push({ attributes: { ...mesh.primitives[0].attributes }, indices: mesh.primitives[0].indices });
   }));
-  assert.deepEqual([made, charged, geometries.length], [2 * 4 * 12 + 6 * 2, 2 * 4 * 12 + 6 * 2, 2]);
+  assert.deepEqual([given, charged, geometries.length], [2 * 4 * 12 + 6 * 2, 2 * 4 * 12 + 6 * 2, 2]);
   const [one, other] = geometries as [BufferGeometry, BufferGeometry];
   assert.ok(one !== other && one.index !== null);
   assert.ok(one.getAttribute("position") === other.getAttribute("position") && one.getAttribute("normal") === other.getAttribute("normal") && one.index === other.index);
@@ -187,12 +588,12 @@ test("a strip or a fan is made with its triangles written out, and is charged fo
   delete fan.json.meshes[0].primitives[0].indices;
   for (const [what, file, own, order] of [["a strip", strip, 4 * 2, [0, 1, 3, 3, 1, 2]], ["a fan", fan, 0, [0, 1, 2, 0, 2, 3]]] as const) {
     const bytes = file.done();
-    const { made, charged, counted, geometries } = await ready(bytes);
+    const { given, charged, counted, geometries } = await ready(bytes);
     // Its home counts its points and the order its file has. A screen holds the points and two triangles of three places each.
-    assert.deepEqual([counted, charged, made], [4 * 12 + own, 4 * 12 + 2 * 3 * 2, 4 * 12 + 2 * 3 * 2], what);
+    assert.deepEqual([counted, charged, given], [4 * 12 + own, 4 * 12 + 2 * 3 * 2, 4 * 12 + 2 * 3 * 2], what);
     assert.deepEqual([...(geometries[0]?.index?.array ?? [])], order, what);
     // A screen that has room for what its home counts and not for what is made of it draws none of it.
-    const fits = (most: number) => "ok" in inspectGlb(bytes, { ...DESK, asset_geometry_bytes: most }, 16);
+    const fits = (most: number) => "ok" in inspectGlb(bytes, { ...DESK, asset_geometry_bytes: most }, 16, EDGE);
     assert.deepEqual([fits(charged), fits(charged - 1), counted < charged], [true, false, true], what);
   }
 });
@@ -229,7 +630,7 @@ test("an avatar is played by what a host's build gives for it, with the face and
   const file = new GlbFile();
   file.mesh(SQUARE.positions, SQUARE.indices, { name: "body" });
   file.json.extensionsUsed = ["VRMC_vrm"];
-  const read = inspectGlb(file.done(), DESK, 16);
+  const read = inspectGlb(file.done(), DESK, 16, EDGE);
   assert.ok("ok" in read);
   const model = await buildModel(read.ok);
   const did: unknown[] = [];

@@ -10,6 +10,7 @@ use prima::ScopeId;
 use sanctum::testing::{NoQuota, athanor_of, people};
 
 use super::*;
+use crate::keep::Keep;
 use crate::rows;
 use crate::seed::Shipped;
 use crate::tables::{
@@ -144,14 +145,15 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
     let mut artifacts = Vec::new();
     for of in [gone, stays] {
         for Shipped(version) in shipped.clone() {
-            let bytes = version.artifact.clone();
-            let charge = blobs.charge(of, bytes.len() as u64).await.unwrap();
+            let keep = Keep::of(&blobs, of, &version, Provenance::Seed {});
+            let (charge, keep) = keep.await.unwrap();
             let scope = ScopeId::Athanor(of);
+            let bytes = version.artifact.clone();
             let staged = blobs.stage(scope, &charge, bytes).await.unwrap();
             artifacts.push((of, staged.blob()));
             let stored = store.write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&athanor(tx, of));
-                rows::store(&rows, &version, (staged, charge), &Provenance::Seed {})?;
+                rows::store(&rows, &version, ((staged, charge), keep))?;
                 rows::seeds(&rows, &tx.home(), &version)?;
                 let named = &version.manifest.entry;
                 let entry = named.unversioned().to_string();
@@ -159,7 +161,6 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                     ("entry", Value::Text(&entry)),
                     ("version", Value::Text(named.version().unwrap())),
                     ("follows", Value::Text("release")),
-                    ("changes", Value::Null),
                     ("revision", Value::Integer(1)),
                 ];
                 rows.run(ADD_ACTIVATION, runs)?;
@@ -170,6 +171,7 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                     ("standing", Value::Null),
                     ("generation", Value::Integer(1)),
                     ("scope", Value::Text(&scope)),
+                    ("record", Value::Integer(0)),
                 ];
                 tx.home::<CompendiumTables>().run(ADD_ORDER, order)?;
                 Ok::<_, Refusal>(())

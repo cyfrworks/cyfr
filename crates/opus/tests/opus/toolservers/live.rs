@@ -37,13 +37,14 @@ impl Home {
             revision: 1,
             kind: CredentialKind::ApiKey,
             destination: to.clone(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             oauth: None,
         };
         let document = json!({ "value": SECRET }).to_string();
         let args = json!({
             "entry": self.key, "revision": 1, "name": "Tools", "kind": "api_key",
-            "disclosable": false, "destination": to,
+            "disclosable": false, "destination": to, "placement": binding.placement,
             "sealed": seal_as_a_browser(&greeted.intake, &binding, &document),
         });
         let puts = async |raw| {

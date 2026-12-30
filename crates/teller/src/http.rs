@@ -19,11 +19,11 @@ use std::{collections::VecDeque, convert::Infallible};
 
 use hyper::body::{Body, Bytes, Frame, Incoming, SizeHint};
 use hyper::client::conn::http1;
-use hyper::header::{CONTENT_ENCODING, HeaderValue, TRANSFER_ENCODING, UPGRADE};
+use hyper::header::{CONTENT_ENCODING, HeaderName, HeaderValue, TRANSFER_ENCODING, UPGRADE};
 use hyper::{HeaderMap, Request, Response, StatusCode};
 use prima::Secret;
 use prima::mask::Forms;
-use prima::net::FRAMING_HEADERS;
+use prima::net::{self, FRAMING_HEADERS};
 use prima::teller::{MAX_DATA_BYTES, MAX_FRAME_BYTES, TellerRefusal};
 use rustls::ClientConfig;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -274,6 +274,7 @@ impl<F: Fn() -> Result<(), TellerRefusal>> Sending<'_, F> {
             .map_err(|_| Failed::Cut)?;
 
         let (head, body) = Response::into_parts(response);
+        comes_whole(head.status, &head.headers)?;
         let told = answer(self.mask, head.status, &head.headers);
         if head.status == StatusCode::SWITCHING_PROTOCOLS {
             // What follows is no body, and nobody asked for it.
@@ -353,6 +354,7 @@ pub(crate) async fn fetch(
         .await
         .map_err(|_| Failed::Cut)?;
     let (head, mut body) = Response::into_parts(response);
+    comes_whole(head.status, &head.headers)?;
     if is_encoded(&head.headers) {
         return Err(TellerRefusal::Unmaskable.into());
     }
@@ -400,6 +402,7 @@ pub(crate) async fn upgrade(
         }
     };
     let head = response.map_err(|_| Failed::Cut)?;
+    comes_whole(head.status(), head.headers())?;
     let told = answer(mask, head.status(), head.headers());
     if head.status() != StatusCode::SWITCHING_PROTOCOLS {
         // It has all it was asked, which had no body.
@@ -572,6 +575,16 @@ async fn said(tell: &mpsc::Sender<Said>, said: Said) -> Result<(), Failed> {
     tell.send(said).await.map_err(|_| Failed::Cut)
 }
 
+/// Fails for an answer that is a part, whatever it answers: of a credential
+/// that is echoed in two, neither half is found.
+fn comes_whole(status: StatusCode, headers: &HeaderMap) -> Result<(), TellerRefusal> {
+    let names = headers.keys().map(HeaderName::as_str);
+    if net::is_a_part(status.as_u16(), names) {
+        return Err(TellerRefusal::Unmaskable);
+    }
+    Ok(())
+}
+
 /// Whether the body is in any form but its own.
 fn is_encoded(headers: &HeaderMap) -> bool {
     let other_than = |name, plain: &str| {
@@ -582,15 +595,13 @@ fn is_encoded(headers: &HeaderMap) -> bool {
     other_than(CONTENT_ENCODING, "identity") || other_than(TRANSFER_ENCODING, "chunked")
 }
 
-/// A header's value with the credential masked as the body's bytes are: in
-/// one pass, the form that begins first. Of two forms that overlap, a text
-/// searched form by form would leave the beginning of the first one. A value
-/// is whole, and none of it is told before all of it is: nothing is kept
-/// back for anybody to see.
+/// A header's value with the credential masked as the body's bytes are:
+/// every byte that a form of it covers. A value is whole, and none of it is
+/// told before all of it is: nothing is kept back for anybody to see.
 fn masked(mask: &Forms, value: &[u8]) -> Vec<u8> {
-    let mut stream = mask.stream();
-    let mut masked = stream.push(value);
-    masked.extend(stream.finish());
+    let mut lagging = mask.lagging();
+    let mut masked = lagging.push(value);
+    masked.extend(lagging.finish());
     masked
 }
 

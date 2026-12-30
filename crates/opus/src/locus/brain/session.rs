@@ -143,8 +143,8 @@ enum Program {
 /// The command the driver has not answered.
 enum Out {
     Start {
-        /// Whether it goes on with a session.
-        resumes: bool,
+        /// The session it goes on with, or none for a new one.
+        resumes: Option<Id>,
     },
     Work {
         id: Id,
@@ -346,7 +346,7 @@ impl Session {
                 | Command::Relay(_),
             ) => return Err(NotWritten::Elsewhere),
             (Program::Down, Command::Start(start)) => {
-                let resumes = start.session.is_some();
+                let resumes = start.session.clone();
                 return Ok(Out::Start { resumes });
             }
             (Program::Starting(_) | Program::Up { .. }, Command::Start(_)) => {
@@ -528,7 +528,11 @@ impl Session {
         else {
             return false;
         };
-        if *resumes == started.fresh {
+        let is_asked_for = match resumes {
+            Some(session) => !started.fresh && *session == started.session,
+            None => started.fresh,
+        };
+        if !is_asked_for {
             return false;
         }
         self.program = Program::Up {
@@ -542,7 +546,7 @@ impl Session {
     }
 
     fn gone(&mut self) -> bool {
-        if !matches!(self.out, Some(Out::Start { resumes: true })) {
+        if !matches!(self.out, Some(Out::Start { resumes: Some(_) })) {
             return false;
         }
         self.program = Program::Down;
@@ -1223,11 +1227,16 @@ mod tests {
         held.writes(&start(None, &[]));
         // Only the program's own word of a session it was asked for is one.
         assert_eq!(held.breaks(json!({"t": "gone"})), End::OutOfTurn);
-        for (session, fresh) in [(Some("s"), true), (None, false)] {
+        // One by another name is another session, whatever it says of itself.
+        for (session, named, fresh) in [
+            (Some("s"), "s", true),
+            (Some("s"), "other", false),
+            (None, "s", false),
+        ] {
             let mut held = Held::greeted();
             held.writes(&start(session, &[]));
-            let line = json!({"t": "started", "session": "s", "fresh": fresh, "held": []});
-            assert_eq!(held.breaks(line), End::OutOfTurn);
+            let line = json!({"t": "started", "session": named, "fresh": fresh, "held": []});
+            assert_eq!(held.breaks(line), End::OutOfTurn, "{named}");
         }
     }
 

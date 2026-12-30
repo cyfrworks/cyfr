@@ -60,7 +60,6 @@ It needs Go beside what every consent proof needs.
 
 - **That a count begins anew the next day.** That is
   `crates/sanctum/tests/home/shares.rs`, which moves the clock.
-- **A shared reagent.** What is shared here is a key.
 - **Aqua's use of a share.** No turn is run, and no brain is asked.
 - **A real provider, how a page looks, and what Locus's own image keeps a run
   from.** The same as for

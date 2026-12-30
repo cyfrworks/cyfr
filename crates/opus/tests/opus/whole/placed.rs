@@ -9,7 +9,7 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use compendium::BuildRunner;
+use compendium::{BuildRefusal, BuildRunner};
 use opus::ops::{ProgramCreate, ProgramHandlers, ProgramSession};
 use opus::ports::{LocusPlaces, NoPlace, Placed, Room};
 use opus::testkit::locus::backends::Heard;
@@ -22,6 +22,7 @@ use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 
 use super::*;
 use crate::builds::{made, order};
+use crate::support::Runtime;
 
 /// What a home starts goes on by itself.
 struct Going;
@@ -100,7 +101,7 @@ async fn hosted(own: Option<LocusEndpoint>, nodes: Arc<dyn LocusPlaces>) -> (Hom
         tasks: Arc::new(Going),
         catalog: opus::ops::declare(sanctum::ops::declare(Catalog::default())),
         entries: Arc::new(compendium::ports::Facts),
-        fences: Arc::new(RunFences),
+        fences: Arc::new(RunFences::default()),
         ..Parts::default()
     };
     let parts = parts.with_domains(&[compendium::DOMAIN, opus::DOMAIN]);
@@ -130,6 +131,7 @@ async fn hosted(own: Option<LocusEndpoint>, nodes: Arc<dyn LocusPlaces>) -> (Hom
         EgressPolicy::default(),
         Arc::new(Outside::default()),
         quota,
+        Arc::new(opus::testkit::NobodyWaits),
     ));
     opus.start();
     let home = Home {
@@ -338,4 +340,131 @@ async fn a_home_that_is_placed_at_home_stays_on_its_own_locus() {
     runs().await;
     tokio::time::sleep(Duration::from_secs(120)).await;
     runs().await;
+}
+
+/// One node, which may come to know the home by another secret.
+struct Renews {
+    locus: FakeLocus,
+    /// Whether its runtime is to be reached.
+    has_runtime: bool,
+    asked: AtomicUsize,
+}
+
+impl Renews {
+    async fn new(has_runtime: bool) -> Arc<Self> {
+        let locus = FakeLocus::of(Homes::of([(home(), [3; 32])]), Default::default()).await;
+        let asked = AtomicUsize::default();
+        Arc::new(Self {
+            locus,
+            has_runtime,
+            asked,
+        })
+    }
+}
+
+impl LocusPlaces for Renews {
+    fn place<'a>(
+        &'a self,
+        _handle: &'a str,
+        _room: Room,
+        _node: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Placed, NoPlace>> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        let mut endpoint = self.locus.endpoint(home());
+        if !self.has_runtime {
+            endpoint.dial = Arc::new(Runtime::nowhere());
+        }
+        let node = "1".repeat(32);
+        Box::pin(async move { Ok(Placed { node, endpoint }) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _handle: &'a str,
+        _node: &'a str,
+        _memory_bytes: u64,
+        _last: bool,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+}
+
+/// A build that such a node refuses has its place asked for again before the next.
+#[tokio::test]
+async fn a_build_asks_again_for_a_node_that_does_not_know_the_home() {
+    let node = Renews::new(false).await;
+    let (_one, at) = hosted(None, node.clone()).await;
+    let builds = opus::ports::BuildClient::new(at);
+    let role = node.locus.builds();
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    node.locus.homes().has(home(), [7; 32]);
+    let refused = builds.run(order(EntryKind::Reagent)).await;
+    assert_eq!(refused.unwrap_err(), BuildRefusal::Unavailable);
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+}
+
+/// And so has a stream that it does not welcome, before the next run.
+#[tokio::test(start_paused = true)]
+async fn a_run_asks_again_for_a_node_that_does_not_know_the_home() {
+    let node = Renews::new(true).await;
+    let (one, _at) = hosted(None, node.clone()).await;
+    node.locus.is_called_by(&one.opus);
+    node.locus.plays(HTTP, |guest| async move {
+        let called = guest.called_with();
+        guest.returns(&called).await.ok();
+    });
+    let run = one.starts(json!({})).await;
+    assert!(matches!(one.ends(run).await, RunEnd::Completed(_)));
+    node.locus.homes().has(home(), [7; 32]);
+    // Its stream is over, and it is dialed again.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let run = one.starts(json!({})).await;
+    assert!(matches!(one.ends(run).await, RunEnd::Completed(_)));
+    assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+}
+
+/// What ran on such a node went with the secret, and nobody there says so. It ends
+/// as soon as what runs at a Locus that is gone, whether the home asks for the
+/// place by itself or for another run.
+#[tokio::test(start_paused = true)]
+async fn a_run_ends_soon_where_its_node_does_not_know_the_home() {
+    for is_another_begun in [false, true] {
+        let node = Renews::new(true).await;
+        let (one, _at) = hosted(None, node.clone()).await;
+        node.locus.is_called_by(&one.opus);
+        node.locus.plays(HTTP, |guest| async move {
+            let called = guest.called_with();
+            // It is not over by itself.
+            if json::write(&called).contains("returns") {
+                guest.returns(&called).await.ok();
+            } else {
+                std::future::pending::<()>().await;
+            }
+        });
+        let run = one.starts(json!({ "url": "goes on" })).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        node.locus.homes().has(home(), [7; 32]);
+        if is_another_begun {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let other = one.starts(json!({ "url": "returns" })).await;
+            assert!(matches!(one.ends(other).await, RunEnd::Completed(_)));
+        }
+        let ended = async {
+            loop {
+                if let RunState::Ended(end) = one.stands(run).await {
+                    return end;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(20), ended).await;
+        let RunEnd::Failed(why) = ended.expect("it is over") else {
+            panic!("nobody ended it")
+        };
+        assert_eq!(why.reason.as_str(), "runner_exited");
+        assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+    }
 }

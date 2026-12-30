@@ -42,9 +42,11 @@ use crate::authority::StandingKind;
 use crate::deck;
 use crate::devices;
 use crate::entropy;
+use crate::events;
 use crate::gate::{Going, NOBODY, PersonCaller, Session};
 use crate::link;
 use crate::live::whose;
+use crate::names;
 use crate::ports::{ACCOUNT_UNKNOWN, DirectoryTransport, Logged};
 use crate::rates::{Client, Kind, Tried};
 use crate::readings::Began;
@@ -158,6 +160,11 @@ const REFUSED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("signature_refused"),
     "That did not sign you in. Try again.",
+);
+const PASSKEY_ALONE: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("passkey_needed"),
+    "This is confirmed with your passkey alone. A device's key does not do.",
 );
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -553,6 +560,7 @@ pub(crate) async fn arrives(
         state,
         taken: taken(&entries)?,
         at: at.0,
+        answered: true,
         more: true,
     };
     Ok(kept(core, person, reading).await?.state.seq)
@@ -588,6 +596,8 @@ pub(crate) struct Reading {
     taken: Vec<(u64, Taken)>,
     /// When its directory last answered.
     at: u64,
+    /// Whether that was for this reading.
+    answered: bool,
     /// Whether its log says more than the home had of it.
     more: bool,
     /// What tells whether the account was closed since it began.
@@ -604,6 +614,7 @@ async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result
         state,
         taken,
         at,
+        answered: true,
         more,
         began: began.clone(),
     })
@@ -633,6 +644,7 @@ async fn read_again(
                 state: held_of(person)?,
                 taken: Vec::new(),
                 at: person.read_at,
+                answered: false,
                 more: false,
                 began: began.clone(),
             })
@@ -679,6 +691,7 @@ pub(crate) async fn reading(
                 state,
                 taken,
                 at: core.store.now().0,
+                answered: true,
                 more: false,
                 began,
             }),
@@ -729,10 +742,14 @@ pub(crate) fn keep(
     // One that came slower and says the same was not the last to be read.
     row.read_at = row.read_at.max(reading.at);
     row.log = json::write(&state.to_json());
-    if !core.freshness.is_over(&row, tx.now().0) {
-        row.paused = Paused::No;
+    if core.freshness.is_over(&row, tx.now().0) {
+        rows.set_person(&row)?;
+    } else {
+        resume(&rows, row)?;
     }
-    rows.set_person(&row)?;
+    if reading.answered {
+        rows.read_since(person)?;
+    }
     // What the home had read of the log by then ended what it was to end.
     let since = || reading.taken.iter().filter(|(seq, _)| *seq > held.seq);
     let is_gone = |kid: &Digest| {
@@ -792,7 +809,7 @@ pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result
     let Some(mut row) = known.filter(|row| !row.is_closed()) else {
         return Ok(());
     };
-    row.close();
+    row.close(rows.last_record()?);
     rows.set_person(&row)?;
     end_all(core, tx, row.id)
 }
@@ -887,6 +904,12 @@ pub(crate) fn unpaused(
     Ok(())
 }
 
+/// Whether `why` refuses what waits until its person's account is read again
+/// (`unpaused`): nothing of it has failed.
+pub fn is_paused(why: &Refusal) -> bool {
+    why.reason == DIRECTORY_UNREAD.reason
+}
+
 /// How much of `person`'s waits once their account cannot be believed: all
 /// of it where a session of theirs that goes on at `now`, or a device, is
 /// at an address others reach, and else what they are reached by, if
@@ -915,6 +938,19 @@ fn reached(rows: &Rows<'_, '_>, person: PersonId, now: u64) -> Result<Paused, Re
     } else {
         Paused::No
     })
+}
+
+/// Writes `row`, whose account was just read and is believed: whoever was
+/// paused goes on, and what waited of theirs is told so.
+pub(crate) fn resume(rows: &RowsMut<'_, '_>, mut row: PersonRow) -> Result<(), Refusal> {
+    let was = std::mem::replace(&mut row.paused, Paused::No);
+    rows.set_person(&row)?;
+    if was != Paused::No
+        && let Some(athanor) = rows.athanor_of(row.id)?
+    {
+        events::person_resumed(rows, athanor.id, row.id, entropy::bytes()?)?;
+    }
+    Ok(())
 }
 
 /// Pauses `person`, whose account was last read too long ago to be believed,
@@ -996,17 +1032,30 @@ pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
     }
 }
 
+/// Which of their account's keys a person may sign for something with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SignedWith {
+    AnyKey,
+    /// No device's key does.
+    Passkey,
+}
+
 /// The key of `person`'s account that signed `request` at `home`: a
-/// passkey's answer from the account's pages, or a device's own. A device
-/// that waits here, or that its person removed, signs nothing.
+/// passkey's answer from the account's pages, or a device's own where `by`
+/// lets one. A device that waits here, or that its person removed, signs
+/// nothing.
 pub(crate) async fn signed_by(
     core: &Arc<Core>,
     person: PersonId,
     home: &Home,
     request: &Request,
-    signed: &str,
+    (signed, by): (&str, SignedWith),
 ) -> Result<Digest, Refusal> {
     let answer = parse_fragment(signed).map_err(|_| REFUSED)?;
+    let is_devices = answer.get("kid").is_some();
+    if is_devices && by == SignedWith::Passkey {
+        return Err(PASSKEY_ALONE);
+    }
     let held = core.clone();
     let row = core
         .store
@@ -1015,7 +1064,7 @@ pub(crate) async fn signed_by(
     let reading = reading(core, &row.account, home).await?;
     let state = &reading.state;
     let now = core.store.now().0;
-    let key = if answer.get("kid").is_some() {
+    let key = if is_devices {
         let answer = DeviceAnswer::read(&answer).map_err(|_| REFUSED)?;
         answer.verify(request, state, home, now, &Curves)
     } else {
@@ -1181,6 +1230,7 @@ impl Arrival {
                     log: json::write(&self.reading.state.to_json()),
                     read_at: self.reading.at,
                     paused: Paused::No,
+                    closed_after: None,
                 };
                 rows.add_person(&row)?;
                 make_athanor(&rows, row.id, now, athanor)?;
@@ -1196,6 +1246,7 @@ impl Arrival {
         if let Some(peer) = self.peer.filter(|_| begins || self.setup.is_some()) {
             link::came_through(core, tx, &peer, id, None)?;
         }
+        names::arrives(core, tx, id)?;
         Ok((id, begins))
     }
 
