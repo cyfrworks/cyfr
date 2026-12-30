@@ -440,6 +440,10 @@ func (c *Client) route(reply any) {
 		default:
 			c.log.Warn("the keeper asked a place this role does not follow to give way")
 		}
+	case protocol.HostRefused:
+		if sp := c.spawnOf(r.SpawnID); sp != nil {
+			sp.push(Event{Kind: EventHostRefused, SpawnID: r.SpawnID, Host: r.Host})
+		}
 	case protocol.Exited:
 		if sp := c.spawnOf(r.SpawnID); sp != nil {
 			sp.exited(r)

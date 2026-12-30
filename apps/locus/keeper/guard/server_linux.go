@@ -277,6 +277,9 @@ type route struct {
 	// machine's under every reach (listens).
 	splice     *splice
 	listenPort int
+	// refusedNames is what its space asked for by name and its hosts are
+	// not, told its keeper as it is met.
+	refusedNames *refusedNames
 	// port and private are a role's: the port forwarded into its space,
 	// which no other route holds while this one stands.
 	port    int
@@ -358,7 +361,7 @@ func (k kernelRoutes) pair(r *route) error {
 	if !r.listens() {
 		return nil
 	}
-	s, err := spliceRoute(r, hostSetOf(r, k.st), k.guarded)
+	s, err := spliceRoute(r, hostSetOf(r, k.st), k.guarded, r.refusedNames.add)
 	if err != nil {
 		return fmt.Errorf("listening on %s: %w", outerName(r.slot), err)
 	}
@@ -544,7 +547,7 @@ func (s *server) serve(conn *net.UnixConn) {
 		for i, fd := range fds {
 			files[i] = os.NewFile(uintptr(fd), "descriptor")
 		}
-		reply := s.answer(id, packet, files)
+		reply := s.answer(id, conn, packet, files)
 		out, err := Encode(reply)
 		if err == nil {
 			_, err = conn.Write(out)
@@ -558,7 +561,7 @@ func (s *server) serve(conn *net.UnixConn) {
 // answer applies one request and names its outcome. The descriptors it
 // came with are the route's from an admit that is admitted, and are closed
 // otherwise.
-func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
+func (s *server) answer(id uint64, conn *net.UnixConn, packet []byte, files []*os.File) Message {
 	keep := false
 	defer func() {
 		if !keep {
@@ -586,7 +589,7 @@ func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
 		if req.MachineUID != nil && s.machines != "" {
 			return refuse(s.machines)
 		}
-		r, err := s.admit(id, req, files)
+		r, err := s.admit(id, conn, req, files)
 		if err != nil {
 			s.log.Error("control: connection %d: refused the route of spawn %s: %v", id, req.SpawnID, err)
 			return refuse("the guard could not make the route: " + err.Error())
@@ -647,9 +650,18 @@ func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
 	}
 }
 
+// unnamed tells the keeper on conn that spawnID's space was refused name: one
+// packet, whole beside the answers whichever is written first. A keeper that is
+// gone is told nothing.
+func (s *server) unnamed(conn *net.UnixConn, spawnID, name string) {
+	if packet, err := Encode(Message{Type: TypeUnnamed, SpawnID: spawnID, Name: name}); err == nil {
+		_, _ = conn.Write(packet)
+	}
+}
+
 // admit makes a route: a free slot, its pair, its rules and its names, or
 // nothing that stays.
-func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error) {
+func (s *server) admit(id uint64, conn *net.UnixConn, req Message, files []*os.File) (*route, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	slot := -1
@@ -687,6 +699,7 @@ func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error)
 	if req.MachineUID != nil {
 		r.machine, r.uid, r.nl = true, *req.MachineUID, files[3]
 	}
+	r.refusedNames = &refusedNames{tell: func(name string) { s.unnamed(conn, r.spawnID, name) }}
 	s.taken[slot] = true
 	s.sockets[sockets[0]], s.sockets[sockets[1]] = true, true
 	if port != 0 {
@@ -704,7 +717,7 @@ func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error)
 	if err := s.maker.rules(r); err != nil {
 		return fail(fmt.Errorf("its rules: %w", err))
 	}
-	n, err := serveNames(r.udp, r.tcp, knownOf(r), s.upstream)
+	n, err := serveNames(r.udp, r.tcp, knownOf(r), s.upstream, r.refusedNames.add)
 	if err != nil {
 		return fail(fmt.Errorf("its names: %w", err))
 	}

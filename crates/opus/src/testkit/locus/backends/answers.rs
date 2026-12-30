@@ -222,6 +222,10 @@ fn reading<T>(
         ("dropped", reading.dropped.into()),
         ("running", Value::Bool(reading.ended.is_none())),
     ];
+    if !reading.refused_hosts.is_empty() {
+        let hosts = list(&reading.refused_hosts, |host| host.as_str().into());
+        members.push(("refused_hosts", hosts));
+    }
     if let Some(Ended {
         exit_code,
         ended_by,

@@ -52,6 +52,7 @@ const (
 	kSecret
 	kSignature
 	kAttestedVM
+	kHost
 )
 
 // replyMember is one member of a reply: its name, its kind, whether null
@@ -71,9 +72,10 @@ var replyMembers = map[string][]replyMember{
 	TypeSpawned:  {{name: "id", kind: kID}, {name: "spawn_id", kind: kSpawnID}, {name: "uid", kind: kCount}, {name: "pid", kind: kCount}},
 	TypeError: {{name: "id", kind: kID, nullable: true, optional: true}, {name: "spawn_id", kind: kSpawnID, nullable: true, optional: true},
 		{name: "code", kind: kCode}, {name: "held", kind: kHeld, optional: true}},
-	TypeGiveWay:  {{name: "place", kind: kID}},
-	TypeExited:   {{name: "spawn_id", kind: kSpawnID}, {name: "code", kind: kInteger, nullable: true}, {name: "signal", kind: kSignal, nullable: true}, {name: "memory", kind: kMemoryEnd, nullable: true}},
-	TypeReleased: {{name: "spawn_id", kind: kSpawnID}},
+	TypeGiveWay:     {{name: "place", kind: kID}},
+	TypeHostRefused: {{name: "spawn_id", kind: kSpawnID}, {name: "host", kind: kHost}},
+	TypeExited:      {{name: "spawn_id", kind: kSpawnID}, {name: "code", kind: kInteger, nullable: true}, {name: "signal", kind: kSignal, nullable: true}, {name: "memory", kind: kMemoryEnd, nullable: true}},
+	TypeReleased:    {{name: "spawn_id", kind: kSpawnID}},
 	TypeMeasured: {{name: "id", kind: kID}, {name: "kind", kind: kKind}, {name: "athanor", kind: kAthanor, optional: true}, {name: "subject", kind: kID, optional: true},
 		{name: "bytes", kind: kUsedBytes}, {name: "lesser", kind: kBool}, {name: "cpu_us", kind: kMeasuredBytes}, {name: "age_ms", kind: kMeasuredBytes}},
 	TypePool:         {{name: "id", kind: kID}, {name: "pool", kind: kPool}, {name: "size", kind: kCount}, {name: "free", kind: kCount}, {name: "quarantined", kind: kCount}},
@@ -113,7 +115,7 @@ var errReply = errors.New("not a reply of this protocol")
 
 // ParseReply reads one line the keeper sent a client into the reply its
 // type names, as a value: Spawned, ErrorReply, Placed, Assigned, GiveWay,
-// Exited, Measured, Released, PoolReply, HomeMade, HomeMeasured,
+// HostRefused, Exited, Measured, Released, PoolReply, HomeMade, HomeMeasured,
 // HomeRetired, Homes, Reported, PacksReply, DiskReply, Identified, HomeKeyed,
 // Vouched or Attested. Every line Prima's reader
 // refuses is refused, and the error names neither the line nor a value of
@@ -240,6 +242,9 @@ func readValue(kind valueKind, v any) (any, bool) {
 		return readHeld(v)
 	case kAttestedVM:
 		return readAttested(v)
+	case kHost:
+		host, isText := v.(string)
+		return host, isText && ValidHost(host)
 	}
 	return nil, false
 }
@@ -366,6 +371,8 @@ func reply(typ string, read map[string]any) (any, error) {
 		return r, nil
 	case TypeGiveWay:
 		return NewGiveWay(text("place")), nil
+	case TypeHostRefused:
+		return NewHostRefused(text("spawn_id"), text("host")), nil
 	case TypeExited:
 		code, hasCode := read["code"].(int)
 		signal, hasSignal := read["signal"].(string)

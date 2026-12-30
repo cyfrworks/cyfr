@@ -7,7 +7,7 @@
 //! outlives the opening, and nothing waits while it is locked.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use prima::digest::Digest;
@@ -81,6 +81,9 @@ pub(crate) struct Live {
     pub(super) generation: AtomicU64,
     /// Its last use, in Unix milliseconds by the store's clock.
     pub(super) used_at: AtomicU64,
+    /// How many of the hosts its process was refused were heard of. Each answer
+    /// says all of them, in the order they were asked for.
+    refused: AtomicUsize,
     /// How it ended, once somebody found that it did. What its rows say is
     /// written after.
     over: OnceLock<Over>,
@@ -142,6 +145,7 @@ impl Live {
             named: OnceCell::new(),
             generation: AtomicU64::new(Generation::FIRST.get()),
             used_at: AtomicU64::new(new.now),
+            refused: AtomicUsize::new(0),
             over: OnceLock::new(),
             ends,
             ended,
@@ -318,6 +322,24 @@ impl std::ops::Deref for Holds {
     }
 }
 
+/// A host a program asked for by name and was not let reach.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct RefusedHost {
+    pub(super) host: String,
+    /// When the home first heard of it, in Unix milliseconds by the store's
+    /// clock.
+    pub(super) at: u64,
+}
+
+/// What a program at one version was refused, the last first.
+struct RefusedAt {
+    epoch: u64,
+    hosts: Vec<RefusedHost>,
+}
+
+/// The most hosts a program is said to have been refused.
+pub(super) const MAX_REFUSED: usize = 16;
+
 struct Known {
     /// Whether a later opening of the home speaks for its programs now. This
     /// one says nothing more.
@@ -328,6 +350,10 @@ struct Known {
     /// not know of: whatever it keeps may be another since, whom it is signed
     /// in as among it.
     marks: BTreeMap<String, u64>,
+    /// The hosts each program was refused at its last version that was refused
+    /// any, whichever of its sessions asked. Another version may be let reach
+    /// others.
+    refused: BTreeMap<String, RefusedAt>,
     /// The athanors that were erased here and whose disks the service was
     /// not heard to have removed.
     erased: BTreeSet<AthanorId>,
@@ -369,6 +395,7 @@ impl Default for Held {
             owners: BTreeMap::new(),
             live: BTreeMap::new(),
             marks: BTreeMap::new(),
+            refused: BTreeMap::new(),
             erased: BTreeSet::new(),
             // What an earlier opening left is looked over once.
             sweeps: true,
@@ -521,6 +548,47 @@ impl Held {
         Changes(self, server)
     }
 
+    /// The process of `live` was refused `hosts` so far, as was heard at `now`.
+    pub(super) fn refuses(&self, live: &Live, hosts: Vec<String>, now: u64) {
+        let mut known = self.known();
+        let heard = live.refused.fetch_max(hosts.len(), Ordering::Relaxed);
+        if hosts.len() <= heard {
+            return;
+        }
+        let at = known.refused.entry(live.server.clone());
+        let at = at.or_insert_with(|| RefusedAt {
+            epoch: live.epoch,
+            hosts: Vec::new(),
+        });
+        if at.epoch != live.epoch {
+            // What a version said that is over by now is no news of this one.
+            if at.epoch > live.epoch {
+                return;
+            }
+            at.epoch = live.epoch;
+            at.hosts.clear();
+        }
+        for host in hosts.into_iter().skip(heard) {
+            if at.hosts.iter().all(|it| it.host != host) {
+                at.hosts.insert(0, RefusedHost { host, at: now });
+            }
+        }
+        at.hosts.truncate(MAX_REFUSED);
+    }
+
+    /// The hosts the program `server` was refused at its version `epoch`, the
+    /// last first.
+    pub(super) fn refused(&self, server: &str, epoch: u64) -> Vec<RefusedHost> {
+        let known = self.known();
+        let at = known.refused.get(server).filter(|at| at.epoch == epoch);
+        at.map(|at| at.hosts.clone()).unwrap_or_default()
+    }
+
+    /// The program `server` is gone, and what it was refused.
+    pub(super) fn forgets(&self, server: &str) {
+        self.known().refused.remove(server);
+    }
+
     pub(crate) fn live(&self, id: RunId) -> Option<Arc<Live>> {
         self.known().live.get(&id).cloned()
     }
@@ -656,6 +724,31 @@ pub(super) mod tests {
         pub(in crate::programs) fn was_read(&self, written: Written) {
             *self.reader.try_lock().unwrap() = Some(written);
         }
+    }
+
+    /// Two sessions that were refused more hosts together than are kept do not
+    /// bring back what was let go of, however often each says its own.
+    #[test]
+    fn a_refused_host_is_heard_of_once() {
+        let held = Held::default();
+        let said = |live: &Live, n: usize| -> Vec<String> {
+            let named = |at| format!("h{at}.{}.example", live.id);
+            (0..n).map(named).collect()
+        };
+        let one = live(1, person(1), Way::Mcp, false);
+        let mut other = live(2, person(1), Way::Terminal, false);
+        Arc::get_mut(&mut other).unwrap().server = one.server.clone();
+        for (at, (live, n)) in [(&one, 10), (&other, 9), (&one, 10), (&other, 10)]
+            .into_iter()
+            .enumerate()
+        {
+            held.refuses(live, said(live, n), at as u64);
+        }
+        let kept = held.refused(&one.server, 1);
+        assert_eq!(kept.len(), MAX_REFUSED);
+        assert_eq!((&kept[0].host, kept[0].at), (&said(&other, 10)[9], 3));
+        assert_eq!(kept[9].host, said(&other, 1)[0]);
+        assert_eq!(kept[10].host, said(&one, 10)[9]);
     }
 
     /// The writer may be done with a session before or after whoever asked

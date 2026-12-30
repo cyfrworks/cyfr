@@ -631,7 +631,7 @@ func (p *spliceProof) space() error {
 			srv.serve(conn)
 		}
 	}()
-	client := NewClient(sock, "net:[test]", nil)
+	client := NewClient(sock, "net:[test]", nil, nil)
 	space, files, err := startPeer(spliceSpaceMode)
 	if err != nil {
 		return err
@@ -774,7 +774,7 @@ func (p *spliceProof) machine() error {
 		return err
 	}
 	r.machine, r.uid = true, vmmUID
-	if r.splice, err = spliceRoute(r, hostSetOf(r, p.st), p.k.guarded); err != nil {
+	if r.splice, err = spliceRoute(r, hostSetOf(r, p.st), p.k.guarded, func(string) {}); err != nil {
 		return err
 	}
 	r.listenPort = r.splice.port()

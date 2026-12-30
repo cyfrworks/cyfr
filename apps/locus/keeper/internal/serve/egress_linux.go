@@ -267,6 +267,50 @@ func (s *server) retryClears() {
 	}
 }
 
+// hostRefused is the guard client's word that the space of spawnID asked for
+// host and was refused it. A route of no spawn's, a role's or a VM's, is not
+// held to hosts of its own.
+func (s *server) hostRefused(spawnID, host string) {
+	s.mu.Lock()
+	sp := s.routing[spawnID]
+	s.mu.Unlock()
+	if sp != nil {
+		s.refusedHost(sp, host)
+	}
+}
+
+// refusedHost records host as refused to sp, by the guard or by its guest's
+// keeper, which is trusted for no more than the guard says: a hostname, each
+// once, guard.MaxUnnamed at most.
+func (s *server) refusedHost(sp *spawn, host string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !protocol.ValidHost(host) || len(sp.refusedHosts) == guard.MaxUnnamed || slices.Contains(sp.refusedHosts, host) {
+		return
+	}
+	sp.refusedHosts = append(sp.refusedHosts, host)
+	s.tellRefusedLocked(sp)
+}
+
+// tellRefused has sp's role told of every host refused to it from here on, and
+// of those met before its spawned was sent, which names it.
+func (s *server) tellRefused(sp *spawn) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	sp.hostsTold = true
+	s.tellRefusedLocked(sp)
+}
+
+func (s *server) tellRefusedLocked(sp *spawn) {
+	if !sp.hostsTold {
+		return
+	}
+	for _, host := range sp.refusedHosts[sp.toldHosts:] {
+		sp.client.queue(protocol.NewHostRefused(sp.id, host))
+	}
+	sp.toldHosts = len(sp.refusedHosts)
+}
+
 // guardLost is the guard client's word that connection conn has ended: the
 // guard withdraws every route made over it, or has lost them with its
 // namespace, and every space routed over it is killed here, before the

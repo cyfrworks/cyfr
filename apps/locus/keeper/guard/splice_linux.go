@@ -116,6 +116,9 @@ type splice struct {
 	closed bool
 	// halfClosed is halfClosedBound, which tests shorten.
 	halfClosed time.Duration
+	// unnamed takes each name a connection asks for and no host of the
+	// route's has.
+	unnamed func(name string)
 	// passed and refused count its connections, which the route's
 	// withdrawal logs: how many, never where to.
 	passed, refused atomic.Uint64
@@ -135,7 +138,7 @@ type spliced struct {
 
 // spliceRoute listens for r's connections on its guard's end, on a port the
 // kernel picks, which r's rules then name.
-func spliceRoute(r *route, hosts hostSet, guarded chan struct{}) (*splice, error) {
+func spliceRoute(r *route, hosts hostSet, guarded chan struct{}, unnamed func(name string)) (*splice, error) {
 	config := net.ListenConfig{Control: func(_, _ string, raw syscall.RawConn) error {
 		return onDescriptor(raw, func(fd int) error {
 			if err := unix.BindToDevice(fd, outerName(r.slot)); err != nil {
@@ -148,14 +151,14 @@ func spliceRoute(r *route, hosts hostSet, guarded chan struct{}) (*splice, error
 	if err != nil {
 		return nil, err
 	}
-	return startSplice(l.(*net.TCPListener), r.inner, hosts, guarded, dialledAddress, dialServer), nil
+	return startSplice(l.(*net.TCPListener), r.inner, hosts, guarded, unnamed, dialledAddress, dialServer), nil
 }
 
 // startSplice passes the connections l takes until stopped; l is the
 // splice's to close.
-func startSplice(l *net.TCPListener, inner netip.Addr, hosts hostSet, guarded chan struct{},
+func startSplice(l *net.TCPListener, inner netip.Addr, hosts hostSet, guarded chan struct{}, unnamed func(name string),
 	dialled func(*net.TCPConn) (netip.AddrPort, error), dial func(context.Context, netip.AddrPort) (*net.TCPConn, error)) *splice {
-	s := &splice{listener: l, inner: inner, hosts: hosts, guarded: guarded, dialled: dialled, dial: dial, open: map[*spliced]bool{}, halfClosed: halfClosedBound}
+	s := &splice{listener: l, inner: inner, hosts: hosts, guarded: guarded, unnamed: unnamed, dialled: dialled, dial: dial, open: map[*spliced]bool{}, halfClosed: halfClosedBound}
 	s.ctx, s.end = context.WithCancel(context.Background())
 	s.wg.Add(1)
 	go s.accept()
@@ -335,6 +338,9 @@ func (s *splice) serve(client *net.TCPConn) {
 	}
 	if err != nil || !s.holds(c, hello.name, to.Addr()) {
 		s.refused.Add(1)
+		if err == nil && !s.names(hello.name) {
+			s.unnamed(hello.name)
+		}
 		_, _ = client.Write(unrecognizedName)
 		_ = client.Close()
 		return
@@ -386,6 +392,14 @@ func (s *splice) holds(c *spliced, name string, to netip.Addr) bool {
 	}
 	c.name, c.to = name, to
 	return true
+}
+
+// names is whether the route's hosts have name at any address.
+func (s *splice) names(name string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, held := s.hosts.named[name]
+	return held || s.hosts.every
 }
 
 // joined records server as c's, or resets it where c was ended as it was

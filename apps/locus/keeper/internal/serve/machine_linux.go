@@ -1090,6 +1090,7 @@ func (s *server) startMachineSpawn(c *client, req *protocol.Request, at keptAt, 
 	s.log.Info("spawn %s: in the VM of kept uid %d, its spawn %s there", sp.id, at.uid, logx.Untrusted(sp.guest))
 	s.send(c, protocol.NewSpawned(req.ID, sp.id, at.uid, sp.guestPID))
 	close(sp.announced)
+	s.tellRefused(sp)
 	return sp, ""
 }
 
@@ -1851,6 +1852,7 @@ type guestAnswer struct {
 	Raw     json.RawMessage `json:"code"`
 	PID     int             `json:"pid"`
 	Place   string          `json:"place"`
+	Host    string          `json:"host"`
 	State   string          `json:"state"`
 	Bytes   uint64          `json:"bytes"`
 	Lesser  bool            `json:"lesser"`
@@ -2050,6 +2052,8 @@ func (l *guestLink) dispatch(line []byte) bool {
 		return true
 	case a.Type == protocol.TypeGiveWay:
 		l.s.guestGivesWay(l, a.Place)
+	case sp != nil && a.Type == protocol.TypeHostRefused:
+		l.s.refusedHost(sp, a.Host)
 	case sp != nil && (a.Type == "exited" || a.Type == "released"):
 		select {
 		case sp.guestEvents <- bytes.Clone(line):

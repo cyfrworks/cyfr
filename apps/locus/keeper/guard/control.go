@@ -15,22 +15,23 @@
 // island's service mounts read-only: only root reaches it, and in the
 // service that is the keeper alone. Each route is made in the IPv4 /16 the
 // guard's static rules chose for routes. Each message is one packet
-// holding one JSON object, carrying `"v": 5` and a `type`:
+// holding one JSON object, carrying `"v": 6` and a `type`:
 //
-//	{"v":5,"type":"hello","netns":"net:[…]"}                                    guard, on connect
-//	{"v":5,"type":"hello","netns":"net:[…]","machines":…}                       guard, on connect, routing no machine
-//	{"v":5,"type":"admit","spawn_id":…,"reach":"island"}                        keeper, with three descriptors
-//	{"v":5,"type":"admit","spawn_id":…,"reach":"hosts","hosts":[…]}             keeper, with three descriptors
-//	{"v":5,"type":"admit","spawn_id":…,"reach":"role","port":…,"private":…}     keeper, with three descriptors
-//	{"v":5,"type":"admit","spawn_id":…,"machine_uid":…,"reach":…}               keeper, with four descriptors
-//	{"v":5,"type":"change","spawn_id":…,"reach":…,"hosts":[…]}                  keeper
-//	{"v":5,"type":"clear","spawn_id":…}                                         keeper
-//	{"v":5,"type":"admitted","spawn_id":…}                                      guard
-//	{"v":5,"type":"admitted","spawn_id":…,"inner":…,"gateway":…}                guard, to a machine's admit
-//	{"v":5,"type":"changed","spawn_id":…}                                       guard
-//	{"v":5,"type":"cleared","spawn_id":…}                                       guard
-//	{"v":5,"type":"refused","spawn_id":…,"reason":…}                            guard
-//	{"v":5,"type":"refused","spawn_id":…,"reason":…,"withdrawn":true}           guard, to a change
+//	{"v":6,"type":"hello","netns":"net:[…]"}                                    guard, on connect
+//	{"v":6,"type":"hello","netns":"net:[…]","machines":…}                       guard, on connect, routing no machine
+//	{"v":6,"type":"admit","spawn_id":…,"reach":"island"}                        keeper, with three descriptors
+//	{"v":6,"type":"admit","spawn_id":…,"reach":"hosts","hosts":[…]}             keeper, with three descriptors
+//	{"v":6,"type":"admit","spawn_id":…,"reach":"role","port":…,"private":…}     keeper, with three descriptors
+//	{"v":6,"type":"admit","spawn_id":…,"machine_uid":…,"reach":…}               keeper, with four descriptors
+//	{"v":6,"type":"change","spawn_id":…,"reach":…,"hosts":[…]}                  keeper
+//	{"v":6,"type":"clear","spawn_id":…}                                         keeper
+//	{"v":6,"type":"admitted","spawn_id":…}                                      guard
+//	{"v":6,"type":"admitted","spawn_id":…,"inner":…,"gateway":…}                guard, to a machine's admit
+//	{"v":6,"type":"changed","spawn_id":…}                                       guard
+//	{"v":6,"type":"cleared","spawn_id":…}                                       guard
+//	{"v":6,"type":"refused","spawn_id":…,"reason":…}                            guard
+//	{"v":6,"type":"refused","spawn_id":…,"reason":…,"withdrawn":true}           guard, to a change
+//	{"v":6,"type":"unnamed","spawn_id":…,"name":…}                              guard, by itself
 //
 // The hello names the network namespace the guard's rules judge, as
 // /proc/self/ns/net links to it; a keeper whose own differs is not behind
@@ -97,6 +98,14 @@
 // not be removed. Requests are answered one at a time, in the order they
 // arrive.
 //
+// An `unnamed` answers no request: it says that the space of a route held to
+// its hosts asked for `name`, a hostname that is none of them, in a query or
+// in a TLS connection, and was refused it. It is said once for each name, for
+// the first MaxUnnamed of a route, and before the space is answered, so it
+// comes before whatever the space makes of that. A name below one already
+// said is a resolver's next try, under a search domain of its own, and is not
+// said.
+//
 // A connection that ends withdraws every route made over it and not
 // cleared since, established connections with them: the keeper that spoke
 // over it is gone, or will kill every routed space before it dials again
@@ -112,6 +121,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"reflect"
 	"regexp"
 
 	"github.com/cyfr/locus/keeper/internal/pool"
@@ -119,7 +129,7 @@ import (
 )
 
 // Version is the version every message carries as `v`.
-const Version = 5
+const Version = 6
 
 // Message types.
 const (
@@ -131,6 +141,7 @@ const (
 	TypeChanged  = "changed"
 	TypeCleared  = "cleared"
 	TypeRefused  = "refused"
+	TypeUnnamed  = "unnamed"
 )
 
 // An admit's reach.
@@ -165,6 +176,8 @@ const (
 	// have together.
 	MaxHosts     = 256
 	MaxAddresses = 1024
+	// MaxUnnamed is the most names of one route the guard says it refused.
+	MaxUnnamed = 16
 	// MaxMessageBytes is the largest message either side reads: an admit
 	// of MaxHosts of the longest names with MaxAddresses IPv6 addresses
 	// fits.
@@ -207,6 +220,8 @@ type Message struct {
 	Inner   string `json:"inner,omitempty"`
 	Gateway string `json:"gateway,omitempty"`
 	Reason  string `json:"reason,omitempty"`
+	// Name is an unnamed's: the hostname the route does not hold.
+	Name string `json:"name,omitempty"`
 	// Withdrawn is a refused change's: the route is withdrawn, its rules in
 	// no known state, where without it the old reach stands.
 	Withdrawn bool `json:"withdrawn,omitempty"`
@@ -254,7 +269,7 @@ func ParseRequest(packet []byte, descriptors int) (Message, error) {
 	if !spawnIDPattern.MatchString(m.SpawnID) {
 		return Message{}, errors.New("spawn_id must be 32 lowercase hexadecimal digits")
 	}
-	if m.Netns != "" || m.Reason != "" || m.Inner != "" || m.Gateway != "" || m.Withdrawn || m.Machines != "" {
+	if m.Netns != "" || m.Reason != "" || m.Inner != "" || m.Gateway != "" || m.Withdrawn || m.Machines != "" || m.Name != "" {
 		return Message{}, errors.New("a request carries only spawn_id and, for an admit, its reach and what the reach names")
 	}
 	switch m.Type {
@@ -381,7 +396,7 @@ func ParseAnswer(packet []byte, asked, spawnID string) (Message, error) {
 	if err != nil {
 		return Message{}, err
 	}
-	if m.SpawnID != spawnID || m.Netns != "" || m.Reach != "" || m.Hosts != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil || m.Machines != "" {
+	if m.SpawnID != spawnID || m.Netns != "" || m.Reach != "" || m.Hosts != nil || m.Port != nil || m.Private != nil || m.MachineUID != nil || m.Machines != "" || m.Name != "" {
 		return Message{}, fmt.Errorf("an answer naming spawn %q, not %q, or carrying more than it may", m.SpawnID, spawnID)
 	}
 	if (m.Inner != "") != (m.Gateway != "") || (m.Inner != "" && m.Type != TypeAdmitted) {
@@ -404,6 +419,18 @@ func ParseAnswer(packet []byte, asked, spawnID string) (Message, error) {
 		return Message{}, fmt.Errorf("%s does not answer a %s", m.Type, asked)
 	}
 	return m, nil
+}
+
+// checkUnnamed checks what the guard says by itself: a spawn and a hostname,
+// and nothing else.
+func checkUnnamed(m Message) error {
+	if !reflect.DeepEqual(m, Message{V: Version, Type: TypeUnnamed, SpawnID: m.SpawnID, Name: m.Name}) {
+		return errors.New("an unnamed names a spawn_id and a name alone")
+	}
+	if !spawnIDPattern.MatchString(m.SpawnID) || !protocol.ValidHost(m.Name) {
+		return errors.New("an unnamed's spawn_id or name is none")
+	}
+	return nil
 }
 
 // CanonicalAddress parses an address the guard installs: an IP address

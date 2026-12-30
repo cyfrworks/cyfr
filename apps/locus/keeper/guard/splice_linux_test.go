@@ -128,6 +128,8 @@ var firstAddress, secondAddress = netip.MustParseAddr("203.0.113.50"), netip.Mus
 // and which, once dialling is set, closes it and never reaches a server.
 type splicing struct {
 	*splice
+	// unnamed are the names it refused as none of its hosts.
+	unnamed  chan string
 	to       atomic.Pointer[netip.AddrPort]
 	dialling atomic.Pointer[chan struct{}]
 }
@@ -151,10 +153,10 @@ func spliceFrom(t *testing.T, s *hosting, inner netip.Addr, hosts hostSet) *spli
 	if err != nil {
 		t.Fatal(err)
 	}
-	out := &splicing{}
+	out := &splicing{unnamed: make(chan string, 64)}
 	at := netip.AddrPortFrom(firstAddress, tlsPort)
 	out.to.Store(&at)
-	out.splice = startSplice(l.(*net.TCPListener), inner, hosts, s.guarded,
+	out.splice = startSplice(l.(*net.TCPListener), inner, hosts, s.guarded, func(name string) { out.unnamed <- name },
 		func(*net.TCPConn) (netip.AddrPort, error) { return *out.to.Load(), nil },
 		func(ctx context.Context, _ netip.AddrPort) (*net.TCPConn, error) {
 			if dialling := out.dialling.Load(); dialling != nil {
@@ -247,6 +249,11 @@ func TestAConnectionIsPassedByTheNameItAsksFor(t *testing.T) {
 		}
 		if rest, err := io.ReadAll(c); err != nil || string(rest) != "goodbye" {
 			t.Errorf("version %x: after the client's end the server's last words are %q (%v)", version, rest, err)
+		}
+	}
+	for range 2 {
+		if name := <-s.unnamed; name == "" || name == "allowed.test" {
+			t.Errorf("the name refused is told as %q", name)
 		}
 	}
 	if s.passed.Load() != 2 || s.refused.Load() != 2 {

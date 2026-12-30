@@ -320,6 +320,8 @@ struct Running {
     last_used: u64,
     /// Since when its program has waited for its next work.
     rests: Option<u64>,
+    /// The hosts it asked for and was not let reach.
+    refused_hosts: Vec<String>,
     /// It wrote a line past its bound.
     too_long: bool,
     /// No message reaches it any more.
@@ -656,6 +658,10 @@ impl State {
                 }
                 Does::Complains(bytes) => {
                     self.running[at].output.complains(&bytes);
+                    continue;
+                }
+                Does::IsRefused(host) => {
+                    self.running[at].refused_hosts.push(host.to_owned());
                     continue;
                 }
                 Does::Exits(code) => Exit {
@@ -1021,6 +1027,7 @@ impl State {
             told: Vec::new(),
             last_used: now,
             rests: None,
+            refused_hosts: Vec::new(),
             too_long: false,
             forgotten: false,
             start,
@@ -1904,6 +1911,7 @@ impl Service {
         let mut reading = Reading {
             entries: if is_ready { entries } else { Vec::new() },
             dropped,
+            refused_hosts: running.refused_hosts.clone(),
             ended: None,
         };
         // Its end is told with the last of what it wrote, and not before: who is
@@ -2074,6 +2082,7 @@ fn mapped(reading: &Reading<Vec<u8>>, read: impl Fn(&[u8]) -> String) -> Reading
     Reading {
         entries: entries.collect(),
         dropped: reading.dropped,
+        refused_hosts: reading.refused_hosts.clone(),
         ended: reading.ended,
     }
 }

@@ -650,7 +650,7 @@ func TestBootProvesTheGuard(t *testing.T) {
 	}
 	missing := filepath.Join(t.TempDir(), "absent.sock")
 	k.s.cfg.Guard = missing
-	k.s.guard = guard.NewClient(missing, "net:[x]", nil)
+	k.s.guard = guard.NewClient(missing, "net:[x]", nil, nil)
 	err := k.s.proveGuard(spec)
 	if err == nil || !strings.Contains(err.Error(), missing) {
 		t.Fatalf("a missing guard: %v", err)
@@ -687,5 +687,53 @@ func TestAGivenResolverIsAskedTheHosts(t *testing.T) {
 		}
 	default:
 		t.Fatal("the given resolver was asked nothing")
+	}
+}
+
+// A host the guard refuses a spawn reaches its role once, after the spawned
+// that names the spawn however early the guard said it, and none of a route
+// the keeper runs no spawn on.
+func TestARefusedHostIsToldTheRoleAfterItsSpawn(t *testing.T) {
+	k := routedKeeper(t)
+	var early string
+	k.guard.before = func(spawnID string) {
+		early = spawnID
+		k.s.hostRefused(spawnID, "early.example.com")
+	}
+	req := spawnRequest(t, k.attach, "r1", "sleep 30", nil, false, 64<<20)
+	k.handleSpawn(t, req)
+	spawned := k.reply(t)
+	if spawned["type"] != protocol.TypeSpawned || spawned["spawn_id"] != early {
+		t.Fatalf("answered %v before its spawned", spawned)
+	}
+	k.s.hostRefused("ffffffffffffffffffffffffffffffff", "nobody.example.com")
+	for _, host := range []string{"early.example.com", "late.example.com", "late.example.com", "not a host", "last.example.com"} {
+		k.s.hostRefused(early, host)
+	}
+	for _, want := range []string{"early.example.com", "late.example.com", "last.example.com"} {
+		if got := k.reply(t); got["type"] != protocol.TypeHostRefused || got["spawn_id"] != early || got["host"] != want {
+			t.Errorf("told %v, want %s refused", got, want)
+		}
+	}
+}
+
+// What a person's VM's guest says was refused to a session is told its role as
+// the session's own, and held to what the guard says of one.
+func TestAGuestSaysOfItsSessionsNoMoreThanAGuard(t *testing.T) {
+	c := &client{wake: make(chan struct{}, 1)}
+	sp := &spawn{id: "aa", client: c, hostsTold: true}
+	l := &guestLink{s: &server{}, spawns: map[string]*spawn{"00112233445566778899aabbccddeeff": sp}}
+	say := func(host string) {
+		line, _ := json.Marshal(protocol.NewHostRefused("00112233445566778899aabbccddeeff", host))
+		if l.dispatch(line) {
+			t.Fatal("a refused host answers a request")
+		}
+	}
+	say("Not a host")
+	for i := range 2 * guard.MaxUnnamed {
+		say(fmt.Sprintf("h%d.example.com", i))
+	}
+	if len(c.out) != guard.MaxUnnamed || c.out[0] != any(protocol.NewHostRefused("aa", "h0.example.com")) {
+		t.Fatalf("the role is told %v", c.out)
 	}
 }

@@ -205,6 +205,8 @@ impl Programs<'_> {
             opus.programs().leaves(tx, program.folder.as_deref())?;
             ToolServers::asks_anew(tx, &rows, &program.name)?;
             rows.signal(PROGRAMS_CHANGED);
+            let (held, server) = (opus.held.clone(), program.server);
+            tx.after_commit(move || held.forgets(&server));
             Ok(program.name)
         });
         gone.await
@@ -245,6 +247,23 @@ impl Programs<'_> {
             })
         });
         listed.collect()
+    }
+
+    /// The hosts the program `name` of `rows` asked for by name, as it is now,
+    /// and was not let reach: those this opening of the home heard of.
+    pub(crate) fn refusals(
+        &self,
+        rows: &impl ScopedRead,
+        name: &str,
+    ) -> Result<Vec<program::Refusal>, Refusal> {
+        let program = rows::program(rows, name)?.ok_or(NO_PROGRAM)?;
+        let refused = self.opus.held.refused(&program.server, program.epoch);
+        let told = refused.into_iter().map(|it| program::Refusal {
+            host: it.host,
+            reason: program::RefusalReason::NotNamed,
+            at: it.at,
+        });
+        Ok(told.collect())
     }
 
     /// Has the program that is as `program` says from here on be given the

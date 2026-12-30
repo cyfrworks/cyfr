@@ -4,6 +4,8 @@
 package backends
 
 import (
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -41,6 +43,10 @@ type output struct {
 	buf     *lb.Buffer
 	lines   *lb.Lines
 	masker  *lb.Masker
+
+	// refusedHosts are the hosts its process asked for and was not let
+	// reach, as the keeper said them.
+	refusedHosts []string
 
 	ended    bool
 	exitCode *int
@@ -111,6 +117,22 @@ func (b *buffers) stderr(o *output, data []byte) {
 	defer b.mu.Unlock()
 	o.buf.Stderr(data)
 	b.changedLocked(o)
+}
+
+// refused is a host the process asked for and was not let reach. One that
+// spells a masked value is not kept: a name is lowercase, so the value is
+// looked for in that too.
+func (b *buffers) refused(o *output, host string) {
+	for _, value := range lb.Masked(o.secrets) {
+		if strings.Contains(host, strings.ToLower(value)) {
+			return
+		}
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if len(o.refusedHosts) < lb.MaxRefusedHosts {
+		o.refusedHosts = append(o.refusedHosts, host)
+	}
 }
 
 // end is the process's end: what the framer or masker still holds is
@@ -223,14 +245,15 @@ func (o *output) wakeLocked() {
 }
 
 // reading is what a recv or an output answers at one instant: some of the
-// entries, their cost to the answer, how many before them were dropped, and the
-// session's end. The end is told with the last entry and not before, since a
+// entries, their cost to the answer, how many before them were dropped, the
+// hosts its process was refused so far, and the session's end. The end is told with the last entry and not before, since a
 // reader that is told of it reads no more: a session that ended with entries its
 // reader has not been given runs on, as its reader sees it.
 type reading struct {
 	entries  []lb.Entry
 	cost     uint64
 	dropped  uint64
+	refused  []string
 	running  bool
 	exitCode *int
 	endedBy  string
@@ -246,6 +269,7 @@ func (b *buffers) read(o *output, after, bound uint64) (r reading, ready bool, w
 	if r.entries, r.cost, r.dropped = o.buf.Take(after, bound); len(r.entries) > 0 {
 		after = r.entries[len(r.entries)-1].Seq
 	}
+	r.refused = slices.Clone(o.refusedHosts)
 	if r.running = !o.ended || o.buf.Past(after); !r.running {
 		r.exitCode, r.endedBy = o.exitCode, o.endedBy
 	}
@@ -259,6 +283,7 @@ func (b *buffers) stands(o *output, after uint64) (r reading) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	_, _, r.dropped = o.buf.Take(after, 0)
+	r.refused = slices.Clone(o.refusedHosts)
 	if r.running = !o.ended || o.buf.Past(after); !r.running {
 		r.exitCode, r.endedBy = o.exitCode, o.endedBy
 	}

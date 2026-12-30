@@ -45,8 +45,10 @@ type names struct {
 	tcp      net.Listener
 	upstream string
 	known    atomic.Pointer[known]
-	wg       sync.WaitGroup
-	once     sync.Once
+	// unnamed takes each name a query is refused for, before it is answered.
+	unnamed func(name string)
+	wg      sync.WaitGroup
+	once    sync.Once
 	// open holds every connection being answered, which stop closes.
 	mu     sync.Mutex
 	open   map[io.Closer]bool
@@ -77,9 +79,9 @@ func (n *names) release(c io.Closer) {
 }
 
 // serveNames starts answering the queries a space sends to its sockets from
-// what its route knows, asking upstream where that is every name. Each socket
-// is the guard's to close.
-func serveNames(udp, tcp *os.File, knows known, upstream string) (*names, error) {
+// what its route knows, asking upstream where that is every name, and tells
+// unnamed each name it refuses. Each socket is the guard's to close.
+func serveNames(udp, tcp *os.File, knows known, upstream string, unnamed func(name string)) (*names, error) {
 	pc, err := net.FilePacketConn(udp)
 	if err != nil {
 		return nil, err
@@ -89,7 +91,7 @@ func serveNames(udp, tcp *os.File, knows known, upstream string) (*names, error)
 		pc.Close()
 		return nil, err
 	}
-	n := &names{udp: pc, tcp: ln, upstream: upstream, open: map[io.Closer]bool{}}
+	n := &names{udp: pc, tcp: ln, upstream: upstream, unnamed: unnamed, open: map[io.Closer]bool{}}
 	n.know(knows)
 	n.wg.Add(2)
 	go n.datagrams()
@@ -189,8 +191,11 @@ func (n *names) stream(c net.Conn, by time.Time) {
 func (n *names) answer(network string, query []byte, by time.Time) ([]byte, bool) {
 	knows := n.known.Load()
 	if !knows.every {
-		answer, held := knows.answer(query, network == "tcp")
-		return answer, !held
+		answer, name := knows.answer(query, network == "tcp")
+		if name != "" {
+			n.unnamed(name)
+		}
+		return answer, name != ""
 	}
 	up, err := net.DialTimeout(network, n.upstream, queryTimeout)
 	if err != nil || !n.hold(up) {

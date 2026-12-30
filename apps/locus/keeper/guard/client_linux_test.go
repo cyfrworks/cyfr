@@ -136,7 +136,7 @@ func (l *lostRecorder) wait(t *testing.T) uint64 {
 func TestTheKeeperSendsTheVectors(t *testing.T) {
 	v := loadVectors(t)
 	g := startScripted(t, "net:[7]")
-	c := NewClient(g.path, "net:[7]", nil)
+	c := NewClient(g.path, "net:[7]", nil, nil)
 	netns, udp, tcp := descriptors(t)
 	type call func() error
 	calls := []call{
@@ -210,7 +210,7 @@ func machine(m Machine, err error) error {
 // cannot address, and takes no word it did not ask for.
 func TestAnAdmitAnsweredWithTheWrongAddressesIsRefused(t *testing.T) {
 	g := startScripted(t, "net:[7]")
-	c := NewClient(g.path, "net:[7]", nil)
+	c := NewClient(g.path, "net:[7]", nil, nil)
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
 	go func() {
@@ -283,7 +283,7 @@ func TestWhatIsHandedOverIsOpenUntilItIs(t *testing.T) {
 		},
 	} {
 		// It is sent, and its answer is none: the connection ends.
-		if err := admit(NewClient(path, "net:[1]", nil)); err == nil || strings.Contains(err.Error(), "sending") {
+		if err := admit(NewClient(path, "net:[1]", nil, nil)); err == nil || strings.Contains(err.Error(), "sending") {
 			t.Errorf("an admit of %d files: %v", want, err)
 		}
 		if got := <-had; got != want {
@@ -297,7 +297,7 @@ func TestWhatIsHandedOverIsOpenUntilItIs(t *testing.T) {
 func TestAConnectionsEndIsHandledBeforeAnyRedial(t *testing.T) {
 	g := startScripted(t, "net:[7]")
 	lost := newLost()
-	c := NewClient(g.path, "net:[7]", lost.report)
+	c := NewClient(g.path, "net:[7]", lost.report, nil)
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
 	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
@@ -346,7 +346,7 @@ func TestAConnectionsEndIsHandledBeforeAnyRedial(t *testing.T) {
 func TestAnAdmitWhoseConnectionEndsIsRefusedAfterTheEndIsHandled(t *testing.T) {
 	g := startScripted(t, "net:[7]")
 	lost := newLost()
-	c := NewClient(g.path, "net:[7]", lost.report)
+	c := NewClient(g.path, "net:[7]", lost.report, nil)
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
 	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
@@ -371,7 +371,7 @@ func TestAnAdmitWhoseConnectionEndsIsRefusedAfterTheEndIsHandled(t *testing.T) {
 func TestAnAnswerNotAskedForEndsTheConnection(t *testing.T) {
 	g := startScripted(t, "net:[7]")
 	lost := newLost()
-	c := NewClient(g.path, "net:[7]", lost.report)
+	c := NewClient(g.path, "net:[7]", lost.report, nil)
 	netns, udp, tcp := descriptors(t)
 	done := make(chan error, 1)
 	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
@@ -407,12 +407,12 @@ func TestAnAnswerNotAskedForEndsTheConnection(t *testing.T) {
 // A guard whose hello names another namespace is no guard of this keeper.
 func TestAGuardOfAnotherNamespaceIsRefused(t *testing.T) {
 	g := startScripted(t, "net:[8]")
-	c := NewClient(g.path, "net:[7]", nil)
+	c := NewClient(g.path, "net:[7]", nil, nil)
 	netns, udp, tcp := descriptors(t)
 	if _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); err == nil {
 		t.Fatal("a guard of another namespace admitted")
 	}
-	if _, err := NewClient(filepath.Join(t.TempDir(), "none.sock"), "net:[7]", nil).Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); err == nil {
+	if _, err := NewClient(filepath.Join(t.TempDir(), "none.sock"), "net:[7]", nil, nil).Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); err == nil {
 		t.Fatal("no guard admitted")
 	}
 }
@@ -422,7 +422,7 @@ func TestAGuardOfAnotherNamespaceIsRefused(t *testing.T) {
 // waiting unread.
 func TestAnAdmittedJustBeforeTheEndIsNotLive(t *testing.T) {
 	g := startScripted(t, "net:[7]")
-	c := NewClient(g.path, "net:[7]", nil)
+	c := NewClient(g.path, "net:[7]", nil, nil)
 	hold := make(chan struct{})
 	c.answered = func() { <-hold }
 	netns, udp, tcp := descriptors(t)
@@ -476,7 +476,7 @@ func settled(t *testing.T, c *Client) {
 // gone; any other refusal leaves the old reach, and is not.
 func TestAChangeRefusedWithItsRouteWithdrawnIsToldApart(t *testing.T) {
 	g := startScripted(t, "net:[7]")
-	c := NewClient(g.path, "net:[7]", nil)
+	c := NewClient(g.path, "net:[7]", nil, nil)
 	netns, udp, tcp := descriptors(t)
 	admitted := make(chan Machine, 1)
 	go func() {
@@ -547,4 +547,43 @@ func TestGreetsAnswersTheGreetingGuardsNamespace(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("the cancel did not end Greets' wait")
 	}
+}
+
+// What the guard says by itself comes to its keeper between a request and its
+// answer and while none waits; what is no such word ends the connection.
+func TestTheKeeperIsToldEachNameTheGuardRefuses(t *testing.T) {
+	v := loadVectors(t)
+	g := startScripted(t, "net:[7]")
+	lost, told := newLost(), make(chan string, 4)
+	c := NewClient(g.path, "net:[7]", lost.report, func(spawnID, name string) { told <- spawnID + " " + name })
+	netns, udp, tcp := descriptors(t)
+	done := make(chan error, 1)
+	go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
+	conn := g.accept(t)
+	request(t, conn)
+	write := func(packet []byte) {
+		t.Helper()
+		if _, err := conn.Write(packet); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(v.Unnamed)
+	answer(t, conn, Message{Type: TypeAdmitted, SpawnID: testSpawn})
+	if err := <-done; err != nil {
+		t.Fatalf("the admit after an unnamed: %v", err)
+	}
+	write(v.Unnamed)
+	for range 2 {
+		if got := <-told; got != testSpawn+" raw.githubusercontent.com" {
+			t.Errorf("the keeper is told %q", got)
+		}
+	}
+	for _, n := range v.NotUnnamed {
+		m, err := Decode(n.Message)
+		if err != nil || checkUnnamed(m) == nil {
+			t.Errorf("%s is taken as an unnamed (%v)", n.Why, err)
+		}
+	}
+	write(v.NotUnnamed[0].Message)
+	lost.wait(t)
 }

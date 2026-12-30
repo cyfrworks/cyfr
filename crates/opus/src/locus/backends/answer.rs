@@ -16,11 +16,11 @@ use prima::locus::recipient::Vouched;
 
 use super::message::{
     CONTROL, Fields, Owner, OwnerEpoch, SESSION, STATUS_ANSWER, Unread, Why, digest, document,
-    drawn, each, home_id, named, positive, program_name, session_name, signed, text,
+    drawn, each, exact_hosts, home_id, named, positive, program_name, session_name, signed, text,
 };
 use super::{
-    Code, MAX_CHUNK_BYTES, MAX_CONTROL_BYTES, MAX_LINE_BYTES, MAX_PROGRAMS, MAX_SESSION_BYTES,
-    MAX_STATUS_ANSWER_BYTES, MAX_STATUS_OWNERS, OwnerVersion,
+    Code, MAX_CHUNK_BYTES, MAX_CONTROL_BYTES, MAX_LINE_BYTES, MAX_PROGRAMS, MAX_REFUSED_HOSTS,
+    MAX_SESSION_BYTES, MAX_STATUS_ANSWER_BYTES, MAX_STATUS_OWNERS, OwnerVersion,
 };
 
 type Read<T> = Result<T, Unread>;
@@ -583,6 +583,8 @@ pub struct Reading<T> {
     /// How many between where its reader was and the first of these are
     /// gone.
     pub dropped: u64,
+    /// The hosts its process asked for by name so far and was not let reach.
+    pub refused_hosts: Vec<String>,
     /// How its process ended, where it did.
     pub ended: Option<Ended>,
 }
@@ -613,6 +615,7 @@ impl<T> Reading<T> {
             })
         })?;
         let dropped = fields.field("dropped", Value::as_integer)?;
+        let refused_hosts = refused_hosts(fields)?;
         let is_running = fields.field("running", Value::as_bool)?;
         let exit_code = fields.may("exit_code", |code| {
             let code = u8::try_from(code.as_integer()?).ok();
@@ -622,6 +625,7 @@ impl<T> Reading<T> {
         Ok(Self {
             entries,
             dropped,
+            refused_hosts,
             ended: (!is_running).then_some(Ended {
                 exit_code,
                 ended_by,
@@ -630,10 +634,23 @@ impl<T> Reading<T> {
     }
 }
 
+/// The hosts an answer says a process was refused, none where it says none.
+fn refused_hosts(fields: Fields<'_>) -> Read<Vec<String>> {
+    const NAME: &str = "refused_hosts";
+    let hosts = fields.may(NAME, Value::as_list)?.unwrap_or_default();
+    if hosts.len() > MAX_REFUSED_HOSTS {
+        return Err(Unread::new(Why::TooMany, NAME));
+    }
+    if hosts.is_empty() && !fields.has(NAME) {
+        return Ok(Vec::new());
+    }
+    exact_hosts(hosts).ok_or(Unread::new(Why::InvalidField, NAME))
+}
+
 impl Answer for Reading<String> {
     const KIND: Kind = Kind::Session;
     const NAMES: &'static [&'static str] = &["lines", "dropped", "running"];
-    const OPTIONAL: &'static [&'static str] = &["exit_code", "ended_by"];
+    const OPTIONAL: &'static [&'static str] = &["refused_hosts", "exit_code", "ended_by"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
         let line = |line: &Value| text(line).filter(|line| line.len() <= MAX_LINE_BYTES);
@@ -644,7 +661,7 @@ impl Answer for Reading<String> {
 impl Answer for Reading<Vec<u8>> {
     const KIND: Kind = Kind::Session;
     const NAMES: &'static [&'static str] = &["chunks", "dropped", "running"];
-    const OPTIONAL: &'static [&'static str] = &["exit_code", "ended_by"];
+    const OPTIONAL: &'static [&'static str] = &["refused_hosts", "exit_code", "ended_by"];
 
     fn of(fields: Fields<'_>) -> Read<Self> {
         let chunk = |chunk: &Value| {

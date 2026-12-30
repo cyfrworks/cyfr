@@ -169,14 +169,16 @@ func (a asker) says(t *testing.T, network, name string, kind dnsmessage.Type) st
 }
 
 // A route held to its hosts names them alone: each has the addresses the
-// route was admitted with, any other is a name there is not, and no query,
-// whatever its name holds, reaches the island's resolver.
+// route was admitted with, any other is a name there is not, which its keeper
+// is told once, and no query, whatever its name holds, reaches the island's
+// resolver.
 func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	island := startIslandNames(t)
 	ts := startServer(t, "net:[1]", func(s *server) { s.upstream = island.addr })
 	netns, udp, tcp := descriptors(t)
 	space := askerOf(t, udp, tcp)
-	admitted := dialRaw(t, ts.path).send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":[
+	keeper := dialRaw(t, ts.path)
+	admitted := keeper.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":[
 		{"name":"api.example.com","addresses":["1.2.3.4","1.2.3.5","2606:4700::1111"]},{"name":"six.example.com","addresses":["2606:4700::1111"]}]}`), netns, udp, tcp)
 	if admitted.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", admitted)
@@ -208,6 +210,33 @@ func TestARouteHeldToItsHostsAsksNobodyForAName(t *testing.T) {
 	if asked := island.asked(); len(asked) != 0 {
 		t.Fatalf("the island's resolver was asked %q", asked)
 	}
+	for _, name := range []string{"c2vjcmv0.attacker.example", "c2vjcmv0.api.example.com", "example.com", "cyfrd"} {
+		if m := keeper.read(t); m.Type != TypeUnnamed || m.SpawnID != testSpawn || m.Name != name {
+			t.Errorf("the keeper is told %+v, want %s refused to the spawn", m, name)
+		}
+	}
+	if m := keeper.send(t, []byte(`{"v":6,"type":"clear","spawn_id":"`+testSpawn+`"}`)); m.Type != TypeCleared {
+		t.Errorf("a name was told twice: %+v", m)
+	}
+}
+
+// What a resolver tries next, the same name below its search domains, is not
+// told, nor an address asked for backwards, and no more than MaxUnnamed are.
+func TestARefusedNameIsToldOnceAndNoMoreThanItsBound(t *testing.T) {
+	var told []string
+	r := &refusedNames{tell: func(name string) { told = append(told, name) }}
+	for _, name := range []string{"a.example", "a.example", "a.example.corp.internal", "a.examples", "4.3.2.1.in-addr.arpa", "1.2.3.4", "_sip._tcp", "x y"} {
+		r.add(name)
+	}
+	if want := []string{"a.example", "a.examples"}; !slices.Equal(told[:2], want) || slices.ContainsFunc(told, func(n string) bool { return strings.Contains(n, " ") || strings.HasSuffix(n, "arpa") || n == "1.2.3.4" }) {
+		t.Fatalf("told %q", told)
+	}
+	for i := range 2 * MaxUnnamed {
+		r.add(fmt.Sprintf("h%d.example", i))
+	}
+	if len(told) != MaxUnnamed {
+		t.Errorf("%d names are told, not %d", len(told), MaxUnnamed)
+	}
 }
 
 // A route of the island's rule has every name, of the island's resolver.
@@ -216,7 +245,7 @@ func TestARouteOfTheIslandsRuleAsksItsResolver(t *testing.T) {
 	ts := startServer(t, "net:[1]", func(s *server) { s.upstream = island.addr })
 	netns, udp, tcp := descriptors(t)
 	space := askerOf(t, udp, tcp)
-	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), netns, udp, tcp); m.Type != TypeAdmitted {
+	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"island"}`), netns, udp, tcp); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
 	for _, network := range []string{"udp", "tcp"} {
@@ -241,7 +270,7 @@ func TestAMachinesNamesFollowItsReach(t *testing.T) {
 	files := four(t)
 	machine := askerOf(t, files[1], files[2])
 	r := dialRaw(t, ts.path)
-	if m := r.send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), files...); m.Type != TypeAdmitted {
+	if m := r.send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"none","machine_uid":30201}`), files...); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
 	says := func(want string) {
@@ -251,13 +280,16 @@ func TestAMachinesNamesFollowItsReach(t *testing.T) {
 		}
 	}
 	says("NameError")
+	if m := r.read(t); m.Type != TypeUnnamed {
+		t.Fatalf("the refused name is told as %+v", m)
+	}
 	for _, c := range []struct{ reach, want string }{
 		{`"hosts","hosts":[{"name":"api.example.com","addresses":["1.2.3.4"]}]`, "Success 1.2.3.4"},
 		{`"hosts","hosts":[{"name":"other.example.com","addresses":["1.2.3.4"]}]`, "NameError"},
 		{`"island"`, "Success 192.0.2.7"},
 		{`"none"`, "NameError"},
 	} {
-		if m := r.send(t, []byte(`{"v":5,"type":"change","spawn_id":"`+testSpawn+`","reach":`+c.reach+`}`)); m.Type != TypeChanged {
+		if m := r.send(t, []byte(`{"v":6,"type":"change","spawn_id":"`+testSpawn+`","reach":`+c.reach+`}`)); m.Type != TypeChanged {
 			t.Fatalf("the change to %s answered %+v", c.reach, m)
 		}
 		says(c.want)
@@ -278,7 +310,7 @@ func TestAnAnswerTooLongForUDPIsWholeOverTCP(t *testing.T) {
 	ts := startServer(t, "net:[1]")
 	netns, udp, tcp := descriptors(t)
 	space := askerOf(t, udp, tcp)
-	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":5,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":`+string(hosts)+`}`), netns, udp, tcp); m.Type != TypeAdmitted {
+	if m := dialRaw(t, ts.path).send(t, []byte(`{"v":6,"type":"admit","spawn_id":"`+testSpawn+`","reach":"hosts","hosts":`+string(hosts)+`}`), netns, udp, tcp); m.Type != TypeAdmitted {
 		t.Fatalf("the admit answered %+v", m)
 	}
 	for _, edns := range []bool{false, true} {
@@ -315,11 +347,11 @@ func TestWhatIsNoQueryIsNotAnsweredAsOne(t *testing.T) {
 		"two questions":  {two, dnsmessage.RCodeFormatError, false},
 		"another opcode": {status, dnsmessage.RCodeNotImplemented, false},
 	} {
-		got, held := k.answer(c.query, false)
+		got, unnamed := k.answer(c.query, false)
 		var m dnsmessage.Message
 		err := m.Unpack(got)
-		if held || c.none != (got == nil) || !c.none && (err != nil || m.RCode != c.want || len(m.Answers) != 0) {
-			t.Errorf("%s is answered %+v, held %v (%v)", name, m, held, err)
+		if unnamed != "" || c.none != (got == nil) || !c.none && (err != nil || m.RCode != c.want || len(m.Answers) != 0) {
+			t.Errorf("%s is answered %+v, refusing %q (%v)", name, m, unnamed, err)
 		}
 	}
 }

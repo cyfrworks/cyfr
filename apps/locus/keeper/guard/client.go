@@ -51,6 +51,10 @@ type Client struct {
 	path  string
 	netns string
 	lost  func(conn uint64)
+	// unnamed takes what the guard says by itself: a name spawnID's space
+	// asked for that its route does not hold. The reader calls it, so it
+	// waits for nothing.
+	unnamed func(spawnID, name string)
 
 	mu   sync.Mutex
 	link *link
@@ -87,9 +91,9 @@ func (c *Client) Machines() string {
 
 // NewClient is a client of the guard serving path, for a keeper in the
 // network namespace netns (what /proc/self/ns/net links to), calling lost
-// at each connection's end.
-func NewClient(path, netns string, lost func(conn uint64)) *Client {
-	return &Client{path: path, netns: netns, lost: lost}
+// at each connection's end and unnamed for each name a space is refused.
+func NewClient(path, netns string, lost func(conn uint64), unnamed func(spawnID, name string)) *Client {
+	return &Client{path: path, netns: netns, lost: lost, unnamed: unnamed}
 }
 
 // Admit asks the guard for a space's route: its reach (ReachIsland, or
@@ -387,7 +391,8 @@ func Greets(ctx context.Context, path string) (string, error) {
 }
 
 // read holds l from its hello to its end, passing each answer to the
-// request awaiting it. Any other packet, a read that fails and the guard's
+// request awaiting it and what the guard says by itself to unnamed. Any other
+// packet, a read that fails and the guard's
 // end of the socket end the connection; lost is called, and only then is
 // the end seen by anything that would dial again.
 func (c *Client) read(l *link) {
@@ -403,6 +408,13 @@ func (c *Client) read(l *link) {
 		packet, err := readPacket(l.conn, nil)
 		if err != nil {
 			return
+		}
+		if m, err := Decode(packet); err == nil && m.Type == TypeUnnamed {
+			if checkUnnamed(m) != nil {
+				return
+			}
+			c.unnamed(m.SpawnID, m.Name)
+			continue
 		}
 		l.mu.Lock()
 		waiting := l.waiting

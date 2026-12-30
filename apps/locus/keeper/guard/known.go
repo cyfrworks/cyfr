@@ -53,32 +53,33 @@ func knownOf(r *route) known {
 	return known{hosts: hosts}
 }
 
-// answer is the answer to query, and whether it names a host k holds: a
+// answer is the answer to query, and the name it refuses, "" for none: a
 // host's addresses, nothing where it is asked for anything else, and NXDOMAIN
 // for every other name, which a program reads at once as a name there is
 // not (a refusal has some ask again until they give up). Over UDP it is no
 // longer than the query takes, and says that it was cut short; over a stream
 // it is whole. What is no query has no answer, nil.
-func (k known) answer(query []byte, stream bool) (answer []byte, held bool) {
+func (k known) answer(query []byte, stream bool) (answer []byte, unnamed string) {
 	var p dnsmessage.Parser
 	asked, err := p.Start(query)
 	if err != nil || asked.Response {
-		return nil, false
+		return nil, ""
 	}
 	header := dnsmessage.Header{ID: asked.ID, Response: true, OpCode: asked.OpCode,
 		RecursionDesired: asked.RecursionDesired, RecursionAvailable: true}
 	if asked.OpCode != 0 {
 		header.RCode = dnsmessage.RCodeNotImplemented
-		return packed(header, nil, nil, false), false
+		return packed(header, nil, nil, false), ""
 	}
 	q, room, extended, err := questionOf(&p)
 	if err != nil {
 		header.RCode = dnsmessage.RCodeFormatError
-		return packed(header, nil, nil, false), false
+		return packed(header, nil, nil, false), ""
 	}
-	addresses, held := k.hosts[strings.ToLower(strings.TrimSuffix(q.Name.String(), "."))]
+	name := strings.ToLower(strings.TrimSuffix(q.Name.String(), "."))
+	addresses, held := k.hosts[name]
 	if !held {
-		header.RCode = dnsmessage.RCodeNameError
+		header.RCode, unnamed = dnsmessage.RCodeNameError, name
 	}
 	if q.Type != dnsmessage.TypeA || q.Class != dnsmessage.ClassINET {
 		addresses = nil
@@ -88,7 +89,7 @@ func (k known) answer(query []byte, stream bool) (answer []byte, held bool) {
 		header.Truncated = true
 		answer = packed(header, &q, nil, extended)
 	}
-	return answer, held
+	return answer, unnamed
 }
 
 // questionOf is the one question p is at, how long an answer over UDP may be

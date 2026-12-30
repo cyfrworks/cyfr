@@ -287,7 +287,7 @@ func Main(args []string) int {
 		log.Error("refusing to start: reading this network namespace: %v", err)
 		return ExitConfig
 	}
-	s.guard = guard.NewClient(cfg.Guard, netns, s.guardLost)
+	s.guard = guard.NewClient(cfg.Guard, netns, s.guardLost, s.hostRefused)
 	for _, spec := range cfg.Pools {
 		if spec.Routed() {
 			if err := s.proveGuard(spec); err != nil {
@@ -791,6 +791,12 @@ type spawn struct {
 	guest      string
 	guestPlace string
 	guestPID   int
+	// refusedHosts are the hosts it asked for and was refused, of which its
+	// role was told the first toldHosts; hostsTold says that its spawned is
+	// sent, and each is told as it is met. s.mu guards the three.
+	refusedHosts []string
+	toldHosts    int
+	hostsTold    bool
 	// roomHeld is what holds the VM where its guest refused its place for
 	// room (guestRoom), sent with its refusal; its start alone, on one
 	// goroutine, writes and reads it.
@@ -1782,6 +1788,7 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 	}
 	s.log.Info("spawn %s: uid %d, leader pid %d", sp.id, uid, sp.leader.pid)
 	s.send(c, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
+	s.tellRefused(sp)
 	go s.watchLeader(sp)
 	return sp, ""
 }
