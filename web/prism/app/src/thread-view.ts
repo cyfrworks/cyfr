@@ -459,8 +459,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (desk.asked) {
       const draws = (item: Item, of: string) => {
         if ("card" in item) return el("li", { class: "card" }, `A card: ${item.card.title}`);
-        const { element, dates } = drawSaid(item.said, item.member, of);
-        dates?.(false);
+        const { element, said } = drawSaid(item.said, item.member, of);
+        said?.begins(false);
         return element;
       };
       asking = { ...beside(ground, desk.asked, live, draws, leads, () => desk.unasks()), of: desk.asked };
