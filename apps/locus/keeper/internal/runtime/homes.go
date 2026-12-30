@@ -82,8 +82,7 @@ type home struct {
 	turn chan struct{}
 	// last is the last opening whose hello was taken, welcomed since or not, and
 	// by the key it was held to: no earlier one by that key comes back after it.
-	// It is nil for none, and again once the home is known here by that key no
-	// more.
+	// It is nil for none, and again once the home is known here no more.
 	last *locusstream.Opening
 	by   macenvelope.Key
 	// opening is what of it is here, or was last, and ended closes once
@@ -343,7 +342,7 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	}
 	// The home may have been given another key while this waited.
 	known, why, err := h.still(ctx, hello.Home, known)
-	if why != "" {
+	if why == locusstream.UnknownHome {
 		it.last = nil
 	}
 	if why != "" || err != nil {
@@ -464,6 +463,6 @@ func (h *Homes) listens(it *home, o *Opening) {
 // (homekeys.Keys.Until), and itself with o.
 func (h *Homes) knows(it *home, o *Opening, known homekeys.Known) {
 	if why := h.keys.Until(o.ctx, o.Home, known); why != "" {
-		h.ends(it, o, why, true)
+		h.ends(it, o, why, why == homekeys.Gone)
 	}
 }

@@ -643,7 +643,7 @@ func (r *serviceRig) askedAfter(home *runtimetest.Host) {
 // being heard, and one it says again is known for as long once more.
 func TestAHomeNobodyCanSayIsKnownIsHereForSoLongAndNoLonger(t *testing.T) {
 	var clock testClock
-	r := startService(t, clock.asking(20*time.Millisecond))
+	r := startServiceFor(t, func() *runtimetest.Host { h := runtimetest.Start(t); h.Generation = 7; return h }(), clock.asking(20*time.Millisecond))
 	h := r.running(r.attempt(reagent(t, "echo.wasm")))
 	// goes is so much later, the home heard all along.
 	goes := func(d time.Duration) {
@@ -684,6 +684,12 @@ func TestAHomeNobodyCanSayIsKnownIsHereForSoLongAndNoLonger(t *testing.T) {
 	r.waitUntil("its runner gone", func() bool { return r.stateOf(h) == "" })
 	equal(t, "the releases", r.keeper.released(), []string{h.ID() + " 0"})
 	r.silent(nil)
+	// It is the home it was, whose last opening nobody forgot.
+	earlier := r.host.Again()
+	earlier.Generation = r.host.Generation - 1
+	if why := r.refusedAs(earlier); why != locusstream.StaleGeneration {
+		t.Fatalf("an earlier opening of the same home was refused %q", why)
+	}
 	if welcome, _ := r.dials(r.host); len(welcome.Attempts) != 0 {
 		t.Fatalf("the home is back with %v", welcome.Attempts)
 	}
