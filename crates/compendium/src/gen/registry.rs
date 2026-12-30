@@ -69,7 +69,7 @@ pub mod registry {
             args_schema: None,
             title: "Use a registry",
             sentence: Some(
-                "What you get and publish goes to this address. Your first registry is where every namespace you placed nowhere comes from, in place of the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.",
+                "What you get and publish goes to this address. Your first registry is where every namespace comes from that neither you nor this CYFR placed, before the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.",
             ),
         };
         type Args = RegistryAddArgs;

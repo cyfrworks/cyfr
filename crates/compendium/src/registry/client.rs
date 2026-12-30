@@ -63,7 +63,7 @@ const NO_ADDRESS: Refusal = Refusal::new(
 const ADDRESS_REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("registry_address_refused"),
-    "This CYFR may not reach the registry's address. Whoever runs this CYFR can allow it.",
+    "This CYFR does not reach the registry's address. Check it, or ask whoever runs this CYFR which are allowed.",
 );
 const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::SetupRequired,

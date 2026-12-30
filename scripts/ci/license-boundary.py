@@ -70,7 +70,6 @@ CHECKED_TYPES = (".go", ".py", ".mjs", ".js", ".wit", ".rs", ".ts")
 # CYFR's own source of the checked types that carries no header yet, and
 # third parties' code; each path must still hold a checked file without one.
 NOT_CHECKED = {
-    "apps/codex/internal/desktop/assets/": "the desktop's page scripts, written without headers",
     "seed/entries/": "the seed tinctures' scripts and built bundles, written without headers",
     "tests/wasm/json_form/": "the json_form guest's WIT, written without headers",
 }

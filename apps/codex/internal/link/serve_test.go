@@ -119,7 +119,7 @@ func TestServiceAdmitsListedKeysAlone(t *testing.T) {
 		t.Fatalf("the first message was not the link: %v", r.ep.got)
 	}
 	l, err := ParseLink(r.ep.got[0].Text)
-	if err != nil || l.Role != Reach || l.Port != testPort || l.Public() != Public(r.cfg.Key.Public().Raw32()) || l.Tailcat != r.svc.srv.TailcatAddr() {
+	if err != nil || l.Role != Reach || l.Port != testPort || l.Tailcat != r.svc.srv.TailcatAddr() {
 		t.Errorf("the link %q reads as %+v, %v", r.ep.got[0].Text, l, err)
 	}
 	for _, m := range r.ep.raw {

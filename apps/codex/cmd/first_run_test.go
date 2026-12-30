@@ -20,7 +20,6 @@ import (
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/apparmor"
-	"github.com/cyfr/codex/internal/link"
 	"github.com/cyfr/codex/internal/release"
 	"github.com/cyfr/codex/internal/scaffold"
 )
@@ -61,7 +60,7 @@ func accessOf(t *testing.T) string {
 // cyfr.example.com, with acmeEmail, by cyfr access: the engine's switch of
 // its stopped stack.
 func initThenPublic(ctx context.Context, acmeEmail string, out io.Writer) error {
-	if err := initProject(ctx, initOptions{noPull: true}, nil, out, out); err != nil {
+	if err := initProject(ctx, initOptions{noPull: true}, out, out); err != nil {
 		return err
 	}
 	return runAccess(ctx, access.BrowserDomain, accessOptions{domain: "cyfr.example.com", acmeEmail: acmeEmail}, true, out)
@@ -144,13 +143,6 @@ func firstUp(t *testing.T, terminal bool, answers ...string) (string, error) {
 	personAtTerminal = askTerminal
 	askInput = typed(t, answers...)
 	return runCommand(t, t.Context(), "up", "--no-pull")
-}
-
-// firstSetupLine is the line a first start whose link is ready gives the setup
-// link of the CYFR at address on, with the setup token this run made.
-func firstSetupLine(t *testing.T, address string) string {
-	t.Helper()
-	return "Open " + address + "/setup#" + setupTokenOf(t) + " to set up its first person.\n"
 }
 
 // typed is a terminal where the person types lines, each ended by Enter:
@@ -492,47 +484,58 @@ func TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker(t *testing.T) {
 	}
 }
 
-// A first run's CYFR has no browser address, and its ending says CYFR is
-// running, then the next step: making its first person in the CYFR app,
-// with the setup link and its code; then, on this machine's own terminal
-// alone, its address on this computer and the setup link there, which
-// over SSH open nothing where the person sits. Last it asks whether they
-// want another way in, and Enter ends it there. So on a machine with a
-// display or none.
-func TestTheFirstRunEndsOnTheAppThenAsksForAnotherWayIn(t *testing.T) {
+// A first run's CYFR is reached from this computer alone: its link is off, and
+// nothing of the link or of an app is said. It ends on the setup link as a
+// browser opens it, over SSH with the command that brings its address to the
+// person's own computer. Last, at a terminal alone, it asks whether they want
+// another way in, and Enter ends it there. So on a machine with a display or
+// none.
+func TestTheFirstRunEndsOnTheSetupLinkInABrowser(t *testing.T) {
+	const question = "\nDo you want another way in?\n" +
+		"  1. No, leave it as it is (`cyfr access` asks again, any time)\n" +
+		"  2. Tailscale, for your own devices\n" +
+		"  3. A domain, for anyone who signs in, on this machine's ports 80 and 443\n" +
+		"  4. My own proxy, such as nginx, which serves a domain\n" +
+		"Tailscale, a domain or a proxy restarts CYFR.\n" +
+		"Choose [1]: "
 	for _, display := range []bool{true, false} {
 		for _, remote := range []bool{false, true} {
-			t.Run(fmt.Sprintf("display %v, over SSH %v", display, remote), func(t *testing.T) {
-				s := newFirstRunScenario(t)
-				l := serverLink(t)
-				s.answer("rpc.out", linkText(l))
-				stubLauncher(t, display, nil)
-				saved := machine.remote
-				t.Cleanup(func() { machine.remote = saved })
-				machine.remote = func() bool { return remote }
-				out, err := firstUp(t, true, "")
-				if err != nil {
-					t.Fatalf("cyfr up: %v\n%s", err, out)
-				}
-				l.Role, l.Secret = link.Setup, setupTokenOf(t)
-				want := "CYFR is running.\n" +
-					"\nNext: make yourself its first person\n" +
-					"  1. On your own computer, get the CYFR app from https://github.com/cyfrworks/cyfr/releases\n" +
-					"  2. " + linkSaid(t, linkLine, l.String())
-				if !remote {
-					want += "\n  Prism on this computer: " + projectPrivate(t) + "/\n" + firstSetupLine(t, projectPrivate(t))
-				}
-				want += "\nDo you want another way in?\n" +
-					"  1. No, the app is enough (`cyfr access` asks again, any time)\n" +
-					"  2. Tailscale, for your own devices\n" +
-					"  3. A domain, for anyone who signs in, on this machine's ports 80 and 443\n" +
-					"  4. My own proxy, such as nginx, which serves a domain\n" +
-					"Tailscale, a domain or a proxy restarts CYFR; the CYFR app's link stays good.\n" +
-					"Choose [1]: \nYour journey awaits in the CYFR app.\n"
-				if !strings.HasSuffix(out, want) || remote && strings.Contains(out, ".localhost:") {
-					t.Errorf("the first run ended:\n%s\nwant it to end:\n%s", out, want)
-				}
-			})
+			for _, terminal := range []bool{true, false} {
+				t.Run(fmt.Sprintf("display %v, over SSH %v, terminal %v", display, remote, terminal), func(t *testing.T) {
+					s := newFirstRunScenario(t)
+					stubLauncher(t, display, nil)
+					saved := machine.remote
+					t.Cleanup(func() { machine.remote = saved })
+					machine.remote = func() bool { return remote }
+					overSSH(t)
+					answers := []string{""}
+					if !terminal {
+						answers = nil
+					}
+					out, err := firstUp(t, terminal, answers...)
+					if err != nil {
+						t.Fatalf("cyfr up: %v\n%s", err, out)
+					}
+					want := "CYFR is running.\n"
+					if remote {
+						want += tunnelledTo(projectPrivate(t), setupTokenOf(t))
+					} else {
+						want += "\n  Prism on this computer: " + projectPrivate(t) + "/\n" + setHere(projectPrivate(t), setupTokenOf(t))
+					}
+					if terminal {
+						want += question
+					}
+					if !strings.HasSuffix(out, want) || strings.Contains(out, "CYFR app") || strings.Contains(out, "cyfr://") {
+						t.Errorf("the first run printed:\n%s\nwant it to end, and to say nothing of an app:\n%s", out, want)
+					}
+					if on, set := projectEnv(t).value("CYFR_LINK"); set && on != "" {
+						t.Errorf("the first run wrote CYFR_LINK=%s", on)
+					}
+					if s.hasCall(linkReadLine) {
+						t.Errorf("the first run asked for a link:\n%s", strings.Join(s.log(), "\n"))
+					}
+				})
+			}
 		}
 	}
 }
@@ -778,4 +781,45 @@ func TestAFirstRunBesideAnotherCYFRWritesNothing(t *testing.T) {
 			})
 		}
 	}
+}
+
+// CYFR is set up in no folder whose .cyfr is the account's own, reached by its
+// own path or by a link, and with no Docker but this computer's: each is
+// refused before anything is written, the folder as it was.
+func TestTheFirstRunRefusesTheAccountsFolderAndADockerElsewhere(t *testing.T) {
+	t.Run("the account's own folder", func(t *testing.T) {
+		newFirstRunScenario(t)
+		link := filepath.Join(t.TempDir(), "home")
+		own, _ := os.Getwd()
+		if err := os.Symlink(own, link); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv("HOME", own)
+		t.Setenv("USERPROFILE", own)
+		for _, dir := range []string{own, link} {
+			before, _ := os.ReadDir(own)
+			err := firstRun(t.Context(), dir, initOptions{}, io.Discard, io.Discard)
+			want := "CYFR cannot be set up in " + dir + " itself, because your account keeps its own CYFR files there. Nothing was changed. Set CYFR_FOLDER to a folder inside it, or remove it to use the folder " + filepath.Join(own, "cyfr")
+			if err == nil || err.Error() != want {
+				t.Errorf("the first run in %s answered %v, want %q", dir, err, want)
+			}
+			if after, _ := os.ReadDir(own); len(after) != len(before) {
+				t.Errorf("the refused first run changed the folder from %v to %v", before, after)
+			}
+		}
+	})
+	t.Run("a Docker elsewhere", func(t *testing.T) {
+		s := newFirstRunScenario(t)
+		saved := machine
+		t.Cleanup(func() { machine = saved })
+		machine.dockerHere = func(context.Context) (bool, error) { return false, nil }
+		dir := filepath.Join(t.TempDir(), "cyfr")
+		err := firstRun(t.Context(), dir, initOptions{}, io.Discard, io.Discard)
+		if want := "Docker here runs containers on another computer, so CYFR cannot be set up on this one with it. Nothing was written"; err == nil || err.Error() != want {
+			t.Errorf("the first run answered %v, want %q", err, want)
+		}
+		if _, err := os.Lstat(dir); !errors.Is(err, fs.ErrNotExist) || s.hasCall("ENGINE start") {
+			t.Errorf("the refused first run made its folder (%v) or started CYFR", err)
+		}
+	})
 }

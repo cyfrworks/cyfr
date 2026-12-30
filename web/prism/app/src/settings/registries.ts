@@ -41,7 +41,7 @@ export function registries(ground: Ground, page: Page): void {
       const { address, credential } = registry;
       const others = registries.filter((one) => one !== registry);
       const left = [...new Set([...yours.filter((one) => one !== address), ...defaults.registries])];
-      const placed = left.includes(address) ? [] : namespaces.filter((one) => one.registry === address);
+      const placed = namespaces.filter((one) => one.registry === address);
       return el("div", {},
         row(
           address,
@@ -50,7 +50,7 @@ export function registries(ground: Ground, page: Page): void {
           placed.length === 0 && page.act("registry.set", own({ registries: others }), read, "Remove"),
         ),
         choose(address, credential),
-        placed.length > 0 && page.form("registry.set", [elsewhere(left)], ({ to }) => own({ registries: others, namespaces: moved(namespaces, address, to) }), read, "Remove", comesFrom(placed)),
+        placed.length > 0 && page.form("registry.set", [elsewhere(left, address)], ({ to }) => own({ registries: others, namespaces: moved(namespaces, address, to) }), read, "Remove", comesFrom(placed)),
       );
     });
     const add = page.form(
@@ -108,7 +108,7 @@ export function registries(ground: Ground, page: Page): void {
         rows.length > 0 ? el("div", { class: "rows" }, ...rows) : empty(defaultRows.length > 0 ? "You have chosen none, so the default ones below are used." : "You have chosen none."),
         add,
         el("h3", {}, "Namespaces"),
-        places.length > 0 ? el("div", { class: "rows" }, ...places) : empty("You have placed none. Each comes from the first registry."),
+        places.length > 0 ? el("div", { class: "rows" }, ...places) : empty("You have placed none. Each comes from where this CYFR places it, or else from the first registry."),
         known.length > 0 && place,
       ),
       part("Default registries",
@@ -132,8 +132,8 @@ function put(all: Namespace[], one: Namespace): Namespace[] {
 /** What still comes from a registry that is to go. */
 const comesFrom = (placed: Namespace[]) => `${placed.map(({ namespace }) => namespace).join(", ")} ${placed.length === 1 ? "comes" : "come"} from here. Say where from once it is gone.`;
 
-/** Where that comes from then: one of `left`, or nowhere it is held to. */
-const elsewhere = (left: string[]): Field => ({ name: "to", kind: "choice", optional: true, label: "From then on", options: [...left.map((address): [string, string] => [address, address]), ["", LET_GO]] });
+/** Where that comes from then: one of `left`, which may be the same one as this CYFR has it for everyone, or nowhere it is held to. */
+const elsewhere = (left: string[], gone?: string): Field => ({ name: "to", kind: "choice", optional: true, label: "From then on", options: [...left.map((address): [string, string] => [address, address === gone ? `${address}, as everyone here uses it` : address]), ["", LET_GO]] });
 
 /** `all` once what came from `gone` comes from `to`, held to the same key, or is let go of. */
 const moved = (all: Namespace[], gone: string, to?: string): Namespace[] =>
