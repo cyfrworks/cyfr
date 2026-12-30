@@ -77,6 +77,24 @@ test("on a skinned part a pick says where in the scene it was met, and no place 
   assert.deepEqual(pick([2.75, 0.25, 5])?.pick, { asset: BLOB, node_index: 0, part_name: "plate", surface: { index: 2, form: "cylinder" }, world: { x: 2_750_000, y: 250_000, z: 0 } });
 });
 
+test("a skinned part that its bones have carried away is met where it is drawn, and no longer where it stood", async () => {
+  const carried = plate((file) => {
+    file.json.nodes.push({ name: "bone" });
+    file.json.scenes[0].nodes = [0, 1];
+    file.json.skins = [{ joints: [1] }];
+    file.json.nodes[0].skin = 0;
+    Object.assign(file.json.meshes[0].primitives[0].attributes, { JOINTS_0: file.list(new Uint8Array(16), "VEC4"), WEIGHTS_0: file.list(new Float32Array([1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0]), "VEC4") });
+    file.json.animations = [{ name: "Carry", channels: [{ sampler: 0, target: { node: 1, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array([0, 0, 0, 4, 0, 0]), "VEC3") }] }];
+  });
+  const { built, pick } = await scene([bracket({ plays: "Carry" })], carried);
+  // The model stands two metres along X, and the plate is met there before anything moves.
+  assert.equal(pick([2.75, 0.25, 5])?.node, "bracket");
+  built.mixers[0]?.update(1);
+  built.scene.updateMatrixWorld(true);
+  // Its bone has carried it four metres on: a press where it is drawn meets it, and one where it stood meets nothing.
+  assert.deepEqual([pick([6.75, 0.25, 5])?.pick.world, pick([2.75, 0.25, 5])], [{ x: 6_750_000, y: 250_000, z: 0 }, undefined]);
+});
+
 test("on a morphed part, and on one that a movement moves, a pick has the scene's place alone", async () => {
   const morphed = await scene([bracket()], plate((file) => (file.json.meshes[0].primitives[0].targets = [{ POSITION: file.list(new Float32Array(12), "VEC3") }])));
   assert.deepEqual(Object.keys(morphed.pick([2.75, 0.25, 5])?.pick ?? {}).sort(), ["asset", "node_index", "part_name", "surface", "world"]);

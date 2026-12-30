@@ -434,8 +434,13 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
 
 /** What a ray met first in a scene: the node it belongs to, and the hit. Nothing where it met nothing of the document's. */
 export function castRay(built: BuiltScene, ray: Raycaster, surfaces: (owner: NodeId) => boolean): { node: NodeId; hit: Hit } | undefined {
-  // A skinned part is met where its bones have it now.
-  built.scene.traverse((object) => object instanceof SkinnedMesh && object.skeleton.update());
+  // A skinned part is met where its bones have it now: what a ray is first held against is where its points stand now, and not where they stood when it was last asked.
+  built.scene.traverse((object) => {
+    if (!(object instanceof SkinnedMesh)) return;
+    object.skeleton.update();
+    object.computeBoundingBox();
+    object.computeBoundingSphere();
+  });
   for (const met of ray.intersectObjects(built.scene.children, true)) {
     const owner = met.object.userData.owner as Owned | undefined;
     if (!owner || !met.object.visible) continue;
