@@ -22,7 +22,7 @@ aside { flex-basis: 100%; display: flex; align-items: flex-start; gap: 12px; }
 aside p { order: 1; min-width: 0; padding: 7px 0; color: var(--ink); }
 aside a { padding: 7px 10px; border-radius: 8px; text-decoration: none; }
 aside q { display: block; max-height: 9rem; overflow: auto; }
-aside p, aside q, .row p, dd, pre { overflow-wrap: anywhere; }
+aside p, aside q, .row p, dialog p, dd, pre { overflow-wrap: anywhere; }
 aside q, dd, pre { white-space: pre-wrap; }
 .own { display: flex; gap: 8px; }
 .row { gap: 8px; padding: 6px 0; }

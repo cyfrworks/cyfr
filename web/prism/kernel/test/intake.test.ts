@@ -229,6 +229,9 @@ test("a script of its person's own is given a token, with no bot, and the token 
   app.value = "external";
   app.dispatch("change");
   assert.deepEqual(dialog.querySelectorAll("label").map((label) => label.querySelectorAll("span")[0]?.textContent), ["Chat app", "Name"]);
+  // What it is let to is said before anything is asked, and again with the token.
+  const lets = ["writes as you", "in any thread you sit in", "stop your Aqua", "refuse whatever waits for your answer", "allow something once only where you let it in Security"];
+  for (const can of lets) assert.ok(dialog.textContent.includes(can), can);
   (dialog.querySelectorAll("input")[0] as FakeElement).value = " Backup script ";
   dialog.querySelectorAll("form")[0]?.dispatch("submit");
   await settle();
@@ -238,13 +241,19 @@ test("a script of its person's own is given a token, with no bot, and the token 
   const token = "t".repeat(43);
   forms.done({ op, args, idem: "k" }, { ok: { created: { channel: "std_1", token } } });
   assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 2).map((said) => said.textContent), ["Give this token to Backup script. It is shown once", token]);
-  assert.deepEqual(dialog.querySelectorAll("dd").map((said) => said.textContent), ["https://home.example/api/v2/call/message.send", '{"body": "Hello"}']);
+  assert.deepEqual(dialog.querySelectorAll("dd").map((said) => said.textContent), ["https://home.example/api/v2/call/message.send", "wss://home.example/sync"]);
+  for (const can of [...lets, "Daily thread of today"]) assert.ok(dialog.textContent.includes(can), can);
   forms.end();
   assert.deepEqual(dialog.children, []);
 
-  // One whose answer was lost is not sent again: its person may start another.
+  // One whose answer was lost may stand all the same: it is not sent again, and its person is told where to end it before they start another.
   forms.done({ op, args, idem: "k" }, { refusal: { class: "uncertain", reason: "answer_lost", message: "Your CYFR's answer was lost.", stage: "surface" } });
   assert.deepEqual(dialog.querySelectorAll("button").map((made) => made.textContent), ["Close", "Start again"]);
+  assert.deepEqual(dialog.querySelectorAll("h2, p").slice(0, 3).map((said) => said.textContent), [
+    "That may have been done",
+    "Your CYFR's answer was lost.",
+    "Backup script may stand in Settings → Chats already, with a token that nobody was shown. If it does, end it there before you start again.",
+  ]);
 });
 
 test("a refusal is said in the form, and a pairing's code is shown by the kernel alone", async () => {
@@ -272,6 +281,11 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   dialog.querySelectorAll("form")[0]?.dispatch("submit");
   await settle();
   assert.deepEqual([home.sent.length, dialog.open, dialog.querySelectorAll("p").at(-1)?.textContent], [before, true, "Add your bot's token as a credential first."]);
+  // What was said of one app is gone once another is chosen.
+  const app = dialog.querySelectorAll("select")[0] as FakeElement;
+  app.value = "external";
+  app.dispatch("change");
+  assert.equal(dialog.textContent.includes("Add your bot's token"), false);
 
   forms.done({ op: "channel.pair", args: {}, idem: "k" }, { ok: { unpaired: { channel: "std_1", code: "PAIR-4729", expires_at: 1 } } });
   assert.deepEqual(dialog.querySelectorAll("p")[0]?.children, ["PAIR-4729"]);

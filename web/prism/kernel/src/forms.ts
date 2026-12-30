@@ -26,6 +26,8 @@ export const CHATS: Record<string, [name: string, beside?: [arg: string, label: 
 /** A chat app this CYFR has no bridge to, as `channel.list` calls it: its person's own script or app, which calls with a token. */
 const OWN = "external";
 const NO_BOT = "Add your bot's token as a credential first.";
+/** What a token of one's own is let to: what any paired chat is. */
+const LETS = "It writes as you, to your Aqua and in any thread you sit in, and reads what comes of that. It can stop your Aqua, and refuse whatever waits for your answer. It can allow something once only where you let it in Security.";
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -117,10 +119,12 @@ export class Forms {
     /** The other credential the chosen app needs, as `channel.pair` takes it. */
     let beside = (): Record<string, string> => ({});
     const chosen = () => {
+      // What was said of the one chosen before is not of this one.
+      this.status.textContent = "";
       const [, [arg, label, kind] = []] = CHATS[platform.value] ?? [];
       const held = kind && live(kind);
       beside = () => (arg && held?.value ? { [arg]: held.value } : {});
-      if (platform.value === OWN) needs.replaceChildren(field("Name", name));
+      if (platform.value === OWN) needs.replaceChildren(field("Name", name), el("p", {}, LETS));
       else if (!bot.value) needs.replaceChildren(el("p", {}, NO_BOT));
       else needs.replaceChildren(field("Bot", bot), ...(label && held ? [field(label, held)] : []));
     };
@@ -147,9 +151,12 @@ export class Forms {
   /** Says what became of a call that was made again once its card was signed. */
   done(asked: Asked | undefined, outcome: Outcome): void {
     if ("refusal" in outcome) {
-      // A pairing whose answer was lost is not asked for twice: its person starts one again.
-      const again = outcome.refusal.class === "uncertain" && (asked?.op === "channel.pair" || asked?.op === "channel.create");
-      return void this.ask("That was not done", outcome.refusal.message, [], undefined, undefined, again ? () => void this.pair() : undefined);
+      // One whose answer was lost may be done. It is not asked for twice: a chat's person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
+      const isLost = outcome.refusal.class === "uncertain";
+      const isToken = asked?.op === "channel.create";
+      const first = isLost && isToken ? [el("p", {}, `${asked.args.label} may stand in Settings → Chats already, with a token that nobody was shown. If it does, end it there before you start again.`)] : [];
+      const again = isLost && (isToken || asked?.op === "channel.pair") ? () => void this.pair() : undefined;
+      return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, undefined, again);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
     const said: Record<string, [title: string, what: unknown]> = {
@@ -169,8 +176,9 @@ export class Forms {
         ]
       : token
         ? [
-            el("p", {}, "It talks to your Aqua by posting to this address, with the token as its bearer token. It reaches nothing else here."),
-            el("dl", {}, el("dt", {}, "Address"), el("dd", {}, `${location.origin}/api/v2/call/message.send`), el("dt", {}, "Body"), el("dd", {}, '{"body": "Hello"}')),
+            el("p", {}, LETS),
+            el("p", {}, "What it writes, and your Aqua's answer, stand in your Daily thread of today. CYFR's README has a script that asks and hears the answer, under “A script of yours”."),
+            el("dl", {}, el("dt", {}, "Writes to"), el("dd", {}, `${location.origin}/api/v2/call/message.send`), el("dt", {}, "Hears at"), el("dd", {}, `${location.origin.replace("http", "ws")}/sync`)),
           ]
         : [];
     if (title && what) void this.ask(title, String(what), posts);
