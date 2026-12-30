@@ -96,24 +96,28 @@ func installedParts(system string, there func(path string) bool) []installedPart
 // newDevice is what becomes of this computer without a key it was let in by.
 const newDevice = "this computer is a new device to %s, and to each CYFR that let it in by that key, where somebody has to let it in again"
 
+// keyRecord is the file that holds a key, in a folder of its own. What is beside
+// it is not the key's: the list of the CYFRs opened there, which outlives a key
+// that was taken off its account.
+const keyRecord = "holder.json"
+
 // accountKeys are the keys that this account's folder own, ~/.cyfr, holds,
-// each by the folder that holds it and nothing else: this machine's CYFR
-// screen's, the CYFR app's for each account that signed in there, and the one
-// of an account it was adding. there is whether a path is.
+// each by its record: this machine's CYFR screen's, the CYFR app's for each
+// account that has one there, and the one of an account it was adding. there
+// is whether a path is.
 func accountKeys(own string, there func(path string) bool) []installedPart {
 	var keys []installedPart
 	key := func(folder, whose, without string) {
-		if there(folder) {
-			keys = append(keys, installedPart{what: whose + ", in " + folder, without: without, command: removal(folder, false)})
+		record := filepath.Join(folder, keyRecord)
+		if info, err := os.Lstat(record); err == nil && !info.IsDir() && there(record) {
+			keys = append(keys, installedPart{what: whose + ", " + record, without: without, command: fileRemoval(record)})
 		}
 	}
 	key(filepath.Join(own, "device"), "the key of this machine's CYFR screen", fmt.Sprintf(newDevice, "the account signed in on that screen"))
 	accounts := filepath.Join(own, "app", "accounts")
-	if there(accounts) {
-		entries, _ := os.ReadDir(accounts)
-		for _, e := range entries {
-			key(filepath.Join(accounts, e.Name()), "the CYFR app's key of the account "+e.Name(), fmt.Sprintf(newDevice, "that account"))
-		}
+	entries, _ := os.ReadDir(accounts)
+	for _, e := range entries {
+		key(filepath.Join(accounts, e.Name()), "the CYFR app's key of the account "+e.Name(), fmt.Sprintf(newDevice, "that account"))
 	}
 	key(filepath.Join(own, "app", "new"), "the CYFR app's key of an account it was making or adding", "an account that has no other key yet cannot be signed in to")
 	return keys

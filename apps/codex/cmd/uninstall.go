@@ -98,8 +98,8 @@ type uninstallPlan struct {
 	// "" when there is none or the folder holds it.
 	cache string
 	// own is this program's folder for this account, ~/.cyfr, where it
-	// holds what is neither the cache nor a key (accountKeys): it stays, and
-	// nothing is said of removing what cyfr cannot name. "" when there is none
+	// holds anything besides the cache: it stays, and of what is in it the
+	// keys alone (accountKeys) are said with their removal. "" when there is none
 	// or the folder holds it, as one that resolves into the folder is the
 	// folder's.
 	own string
@@ -219,14 +219,11 @@ func (p *uninstallPlan) readOwn(own string) {
 		}
 		return
 	}
-	if slices.ContainsFunc(entries, func(e os.DirEntry) bool {
-		return filepath.Join(own, e.Name()) != p.cache && e.Name() != "device" && e.Name() != "app"
-	}) {
-		p.own = own
-	}
+	p.own = own
 }
 
-// ownWords say what of this program's folder for this account stays unnamed.
+// ownWords say what of this program's folder for this account is named by no
+// part.
 func (p *uninstallPlan) ownWords() string { return "whatever else is in " + p.own }
 
 // bundledWords say whose the cyfr inside an app is.
@@ -254,6 +251,15 @@ func removal(path string, root bool) string {
 		command = "sudo " + command
 	}
 	return command
+}
+
+// fileRemoval is the command, in this system's own shell, that removes the one
+// file at path.
+func fileRemoval(path string) string {
+	if machine.system() == "windows" {
+		return "Remove-Item -LiteralPath " + powerShellQuote(path) + " -Force"
+	}
+	return "rm -f -- " + shellQuote([]string{path})
 }
 
 // powerShellPlain is a word PowerShell hands a program as it is.
