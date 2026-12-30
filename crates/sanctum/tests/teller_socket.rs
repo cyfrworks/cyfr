@@ -1139,19 +1139,18 @@ async fn an_accounts_grant_is_begun_and_traded_and_renewed() {
     let Job::Exchange { client, grant, .. } = job else {
         panic!("{job:?}")
     };
-    assert_eq!((client, grant), (kept.client, Grant::Begin));
+    assert_eq!((client, grant), (kept.client.clone(), Grant::Begin));
 
     let granted = Answer::Granted {
         envelope: Envelope("the tokens".to_owned()),
         expires_at: Some(17),
         scopes: Some(vec!["mail.read".to_owned()]),
     };
-    let code = GrantStep::Code {
-        code: GrantCode("4/0A".to_owned()),
-        state: "a state".to_owned(),
-        address,
-    };
-    let (came_to, job) = step(code, granted.clone()).await;
+    let (path, served) = answering(granted.clone());
+    let (custody, _) = keeping(&path);
+    let code = GrantCode("4/0A".to_owned());
+    let came_to = jobs::trade(&custody, &kept, code, address).await;
+    let job = served.await.unwrap();
     let account = *kept.account.binding.clone();
     assert_eq!(came_to, Ok((granted.clone(), Some(account.clone()))));
     let Job::Exchange { grant, .. } = job else {

@@ -6,6 +6,7 @@
 
 use std::net::SocketAddr;
 
+use arca::testkit::by_hand;
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
 use prima::testkit::{integer, own_vectors, text};
 use sanctum::ops::VaultAuthorize;
@@ -454,6 +455,120 @@ async fn a_grants_state_says_which_host_its_person_comes_back_to() {
         seen.push(returns);
     }
     assert_eq!(seen, ["browser", "native"]);
+}
+
+/// Whoever brought a grant signs out while the provider's host is being found.
+struct SignsOut<'a>(&'a Home, &'a SessionToken);
+
+impl Addresses for SignsOut<'_> {
+    fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        Box::pin(async {
+            let people = self.0.sanctum.people();
+            people.sign_out(self.1, ORIGIN).await.unwrap();
+            Ok(address())
+        })
+    }
+}
+
+/// A session that ends once its grant was found, and before that is spent,
+/// spends nothing: the provider is asked for nothing, and the account is as it
+/// was.
+#[tokio::test]
+async fn a_session_that_ended_meanwhile_spends_no_grant() {
+    let home = home();
+    home.connected(None).await;
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    let before = home.whole(&me, ACCOUNT).await;
+    let state = home.sent(&me, an_account(ACCOUNT, 2)).await;
+    let asked = home.grants().len();
+    home.tells(tokens("tokens 2", None, None));
+    let came = CameBack {
+        state,
+        code: GrantCode(CODE.to_owned()),
+    };
+    let vault = home.sanctum.vault();
+    let refused = vault.connect(&me, came, &SignsOut(&home, &token)).await;
+    assert_eq!(refused.unwrap_err().class, Class::Unauthenticated);
+    assert_eq!(home.grants().len(), asked);
+    let again = home.alice().await;
+    assert_eq!(home.whole(&again, ACCOUNT).await, before);
+}
+
+/// Its person may ask for an account again, in another session, while the
+/// provider is trading what they brought in the first. What the first comes to
+/// is dropped, and the second stands: it is spent once, for an account that was
+/// there and for one that was not.
+#[tokio::test]
+async fn an_older_return_leaves_what_was_asked_for_since() {
+    for was_there in [false, true] {
+        let home = Arc::new(home());
+        let me = if was_there {
+            home.connected(None).await
+        } else {
+            let me = home.alice().await;
+            home.stores(&me, a_client(1)).await;
+            me
+        };
+        let next = if was_there { 2 } else { 1 };
+        let first = home.sent(&me, an_account(ACCOUNT, next)).await;
+        let again = home.alice().await;
+        let (tells, told) = std::sync::mpsc::channel();
+        let (at_home, asks) = (home.clone(), again.clone());
+        let asks_again = move |_: &Job| {
+            let sent = std::thread::spawn(move || {
+                let mut runtime = tokio::runtime::Builder::new_current_thread();
+                let runtime = runtime.enable_all().build().unwrap();
+                runtime.block_on(at_home.sent(&asks, an_account(ACCOUNT, next)))
+            });
+            tells.send(sent.join().unwrap()).unwrap();
+            tokens("tokens of the first", None, None)
+        };
+        let _ = home.teller.clone().goes_by(asks_again, Vec::new());
+        assert_eq!(home.back(&me, &first).await, Err(no_grant()));
+        assert_eq!(home.known(&me, ACCOUNT).await.1.is_some(), was_there);
+        let second = told.recv().unwrap();
+        assert_eq!(home.back(&me, &second).await, Err(no_grant()));
+        home.tells(tokens("tokens of the second", None, None));
+        let connected = home.back(&again, &second).await.unwrap();
+        assert_eq!(connected.revision, next);
+        assert_eq!(home.back(&again, &second).await, Err(no_grant()));
+        let held = home.sends(home.attaches(&again, 1).await).await;
+        assert_eq!(held.envelope.0, "tokens of the second");
+    }
+}
+
+/// A home from before a grant said which session asked may hold one that waits,
+/// or that nobody came back for, beside an account and in the place of one
+/// that is not there yet. Opened as it is now its person's vault is read
+/// whole, each of the two may be asked for again, and what was brought back is
+/// good for nothing.
+#[tokio::test]
+async fn a_home_that_holds_a_grant_of_no_session_is_read_and_forgets_it() {
+    let home = home_in_a_file();
+    let me = home.connected(None).await;
+    let waits = home.sent(&me, an_account(ACCOUNT, 2)).await;
+    let mut other = an_account(SECOND, 1);
+    other["name"] = json!("Second");
+    home.sent(&me, other.clone()).await;
+    let listed = answer(home.vault_list(&me, json!({})).await);
+    let folder = restore::closed(home).await;
+    // As it was before its last migration.
+    by_hand(
+        &folder.0,
+        "UPDATE sanctum_vault_entries SET grant_asked = json_remove(grant_asked, '$.session')
+             WHERE grant_asked IS NOT NULL;
+         DELETE FROM migrations WHERE domain = 'sanctum' AND number = 5;",
+    );
+
+    let home = home_of(Some(folder));
+    let me = home.alice().await;
+    assert_eq!(answer(home.vault_list(&me, json!({})).await), listed);
+    assert_eq!(home.back(&me, &waits).await, Err(no_grant()));
+    for (args, revision) in [(an_account(ACCOUNT, 2), 2), (other, 1)] {
+        let state = home.sent(&me, args).await;
+        home.tells(tokens("tokens", None, None));
+        assert_eq!(home.back(&me, &state).await.unwrap().revision, revision);
+    }
 }
 
 /// Two that come back with one grant at once are one: the other finds

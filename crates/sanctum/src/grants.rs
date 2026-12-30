@@ -18,10 +18,11 @@ use prima::b64;
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
-use prima::secret::eq_ct;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, GrantCode, Held, OauthBinding};
-use prima::{AthanorId, Class, EntryId, Generation, Reason, Refusal, SessionId, StandingId};
+use prima::{
+    AthanorId, Class, EntryId, Generation, HomeId, Reason, Refusal, SessionId, StandingId,
+};
 use tokio::sync::Mutex as Turns;
 
 use crate::authority::StandingKind;
@@ -403,58 +404,6 @@ impl Kept for KeptRows {
         })
     }
 
-    fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>> {
-        let cap = self.cap.clone();
-        let home = self.store.home();
-        Box::pin(self.store.write(Lane::Normal, move |tx| {
-            let rows = RowsMut::of(tx.security(&cap));
-            let mut row = rows.entry(of)?.ok_or(NO_GRANT)?;
-            let grant = row.grant.take().ok_or(NO_GRANT)?;
-            let hash = Digest::of(state.as_bytes());
-            let brought = eq_ct(grant.hash.as_bytes(), hash.as_bytes());
-            if !brought || tx.now().0 >= grant.expires_at {
-                return Err(NO_GRANT);
-            }
-            // The attempt opens under the binding its client had.
-            let asked = grant.asked;
-            let same = |row: &EntryRow| {
-                row.id == asked.client
-                    && row.revision == asked.client_revision
-                    && row.oauth.as_ref() == Some(&asked.oauth)
-            };
-            let client = client(&rows, same).map_err(|why| {
-                if why == NO_CLIENT {
-                    CLIENT_CHANGED
-                } else {
-                    why
-                }
-            })?;
-            let client = held(&rows, &client)?;
-            // An account that is not there yet is made of its tokens, or
-            // nothing is.
-            if row.state == EntryState::Authorizing {
-                rows.drop_entry(row.id)?;
-            } else {
-                rows.set_entry(&row)?;
-            }
-            Ok(Attempt {
-                client,
-                envelope: grant.attempt,
-                redirect_uri: asked.redirect_uri,
-                account: Box::new(Binding {
-                    home,
-                    athanor: row.athanor,
-                    entry: row.id,
-                    revision: asked.revision,
-                    kind: CredentialKind::Oauth,
-                    destination: asked.destination,
-                    disclosable: false,
-                    oauth: Some(asked.oauth),
-                }),
-            })
-        }))
-    }
-
     fn account(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Held, Refusal>> {
         self.read(move |rows| held(rows, &same(rows, of, revision)?))
     }
@@ -601,6 +550,48 @@ pub(crate) async fn begin(
     begun.await
 }
 
+/// Spends the grant that the account `entry` waits for, which `waiting` found
+/// in the same transaction, and answers the attempt it was. An account that
+/// is not there yet is made of its tokens, or nothing is.
+fn spend(rows: &RowsMut<'_, '_>, home: HomeId, entry: EntryId) -> Result<Attempt, Refusal> {
+    let mut row = rows.entry(entry)?.ok_or(NO_GRANT)?;
+    let PendingGrant { attempt, asked, .. } = row.grant.take().ok_or(NO_GRANT)?;
+    // The attempt opens under the binding its client had.
+    let same = |row: &EntryRow| {
+        row.id == asked.client
+            && row.revision == asked.client_revision
+            && row.oauth.as_ref() == Some(&asked.oauth)
+    };
+    let client = client(rows, same).map_err(|why| {
+        if why == NO_CLIENT {
+            CLIENT_CHANGED
+        } else {
+            why
+        }
+    })?;
+    let client = held(rows, &client)?;
+    if row.state == EntryState::Authorizing {
+        rows.drop_entry(row.id)?;
+    } else {
+        rows.set_entry(&row)?;
+    }
+    Ok(Attempt {
+        client,
+        envelope: attempt,
+        redirect_uri: asked.redirect_uri,
+        account: Box::new(Binding {
+            home,
+            athanor: row.athanor,
+            entry: row.id,
+            revision: asked.revision,
+            kind: CredentialKind::Oauth,
+            destination: asked.destination,
+            disclosable: false,
+            oauth: Some(asked.oauth),
+        }),
+    })
+}
+
 /// The address `oauth`'s tokens are asked for at.
 async fn dial(oauth: &OauthBinding, addresses: &dyn Addresses) -> Result<SocketAddr, Refusal> {
     let (_, host, port, _) = endpoint(&oauth.token_endpoint).ok_or(CLIENT_ADDRESSES)?;
@@ -614,15 +605,20 @@ fn each_once(scopes: Vec<String>) -> Vec<String> {
     each_once.into_iter().collect()
 }
 
-/// The tokens of a step that hands some over.
-fn tokens(came_to: Exchanged) -> Result<Granted, Refusal> {
-    let Exchanged::Granted(granted) = came_to else {
-        return Err(NOT_ITS_ANSWER);
-    };
-    // A provider that says it granted nothing says nothing.
+/// `granted` with its scopes as they are kept. A provider that says it granted
+/// nothing says nothing.
+fn as_kept(granted: Granted) -> Granted {
     let scopes = granted.scopes.map(each_once);
     let scopes = scopes.filter(|scopes| !scopes.is_empty());
-    Ok(Granted { scopes, ..granted })
+    Granted { scopes, ..granted }
+}
+
+/// The tokens of a step that hands some over.
+fn tokens(came_to: Exchanged) -> Result<Granted, Refusal> {
+    match came_to {
+        Exchanged::Granted(granted) => Ok(as_kept(granted)),
+        Exchanged::Begun(_) => Err(NOT_ITS_ANSWER),
+    }
 }
 
 impl Vault {
@@ -631,8 +627,9 @@ impl Vault {
     /// spent in the session that asked for it, and by nobody that its person
     /// or anyone else handed it to. It is spent before the provider is
     /// asked, so that what came of it is never asked twice; where the
-    /// provider then hands over nothing, an account that was there is as it
-    /// was, and one that was not is not.
+    /// provider then hands over nothing, or its person asked for the account
+    /// again meanwhile, an account that was there is as it was, and one that
+    /// was not is not.
     pub async fn connect(
         &self,
         caller: &Caller,
@@ -644,14 +641,13 @@ impl Vault {
             return Err(NO_GRANT);
         };
         let session = caller.session().cloned().ok_or(NO_GRANT)?;
-        let person = caller.person();
+        let (person, asks) = (caller.person(), session.id());
         let device = caller.device().cloned();
         let hash = Digest::of(came.state.as_bytes());
         let looked = core.store.read({
             let core = core.clone();
             move |tx| {
                 let rows = core.rows(tx);
-                let asks = session.id();
                 let basis = Basis {
                     found: core.judge.whose(&rows, person, None)?,
                     session: Some(session),
@@ -660,32 +656,44 @@ impl Vault {
                     reduces: false,
                 };
                 let athanor = core.enter(tx, &basis)?.athanor();
-                let waits = core
-                    .judge
-                    .waiting(&rows, athanor, asks, &hash, tx.now().0)?;
-                Ok::<_, Refusal>((basis, waits))
+                let now = tx.now().0;
+                let waits = core.judge.waiting(&rows, athanor, asks, &hash, now)?;
+                Ok::<_, Refusal>((Arc::new(basis), waits))
             }
         });
         let (basis, (entry, asked)) = looked.await?;
         let turn = core.renewals.of(entry);
         let _turn = turn.lock().await;
         let address = dial(&asked.oauth, addresses).await?;
-        let step = GrantStep::Code {
-            code: came.code,
-            state: came.state,
-            address,
-        };
+        // The wait and the lookup took their time: the grant is spent, and the
+        // provider asked, for who a transaction of the writer finds signed in
+        // still, and for what waits for them there.
+        let attempt = core.store.write(Lane::Normal, {
+            let (core, basis) = (core.clone(), basis.clone());
+            move |tx| {
+                let athanor = core.enter(tx, &basis)?.athanor();
+                let (rows, now) = (core.rows_mut(tx), tx.now().0);
+                let (entry, _) = core.judge.waiting(&rows, athanor, asks, &hash, now)?;
+                spend(&rows, core.store.home(), entry)
+            }
+        });
+        let traded = core.custody.trade(attempt.await?, came.code, address);
         let Granted {
             account,
             expires_at,
             scopes,
-        } = tokens(finished(core.custody.exchange(entry, step).await)?)?;
+        } = as_kept(finished(traded.await)?);
         let connected = core.store.write(Lane::Normal, {
             let core = core.clone();
             move |tx| {
                 let athanor = core.enter(tx, &basis)?.athanor();
                 let (rows, now) = (core.rows_mut(tx), tx.now().0);
                 let there = rows.entry(entry)?;
+                // This one was spent, so what waits there was asked for since:
+                // that stands, and what this came to is dropped.
+                if there.as_ref().is_some_and(|there| there.grant.is_some()) {
+                    return Err(NO_GRANT);
+                }
                 let binding = &account.binding;
                 vault::next(there.as_ref(), athanor, binding.revision)?;
                 vault::free(&rows, athanor, entry, &asked.name)?;
