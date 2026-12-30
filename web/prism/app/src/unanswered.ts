@@ -14,17 +14,17 @@ interface Told {
   way?: [label: string, to: Place | "credential"];
 }
 
-const YOUR_AQUA: Told["way"] = ["Open Your Aqua", { page: "settings", section: "aqua" }];
+const THE_CREW: Told["way"] = ["Open Your Aqua", { page: "settings", section: "aqua" }];
 const PROGRAMS: Told["way"] = ["Open your programs", { page: "automation" }];
 
 export const UNANSWERED: Record<Unanswered, Told> = {
   key_missing: { says: "There is no key here for its model. Add one from the model’s provider, then ask again.", way: ["Add a credential", "credential"] },
   key_refused: { says: "The model’s provider did not take the key. Replace it with one that works, then ask again.", way: ["Open Credentials", { page: "settings", section: "credentials" }] },
-  model_unknown: { says: "The model chosen for it does not exist where it was asked for. Choose another.", way: YOUR_AQUA },
-  not_taken: { says: "Its model did not take what it was asked. Ask in fewer words or without a file, or choose another model.", way: YOUR_AQUA },
+  model_unknown: { says: "The model chosen for it does not exist where it was asked for. Choose another.", way: THE_CREW },
+  not_taken: { says: "Its model did not take what it was asked. Ask in fewer words or without a file, or choose another model.", way: THE_CREW },
   told_to_wait: { says: "The model’s provider asks to wait: too much was asked of it, or a plan is used up. Ask again later." },
   provider_silent: { says: "The model’s provider did not answer. Ask again in a few minutes." },
-  nothing_said: { says: "Its model gave no answer that could be read. Ask again, or choose another model.", way: YOUR_AQUA },
+  nothing_said: { says: "Its model gave no answer that could be read. Ask again, or choose another model.", way: THE_CREW },
   reagent_missing: { says: "The reagent that asks its model is not here, or is switched off. Switch it on, or choose another.", way: ["Open Entries", { page: "entries" }] },
   program_missing: { says: "There is no program here that it can think with under the name chosen. Add that program, or choose another.", way: PROGRAMS },
   program_not_ready: { says: "The program it thinks with is not installed, or needs an update. Do that at its terminal, then ask again.", way: PROGRAMS },
