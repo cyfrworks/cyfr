@@ -192,6 +192,8 @@ func (f *fakeDocker) owners(args []string) (answer fakeAnswer, own bool) {
 			ct := f.st.Containers[name]
 			switch {
 			case ct.Join:
+			case filters[labelProject] == f.of(ct) && strings.Contains(joined, "{{json .State}}"):
+				line(ct.Folder, ct.State)
 			case filters[labelProject] == f.of(ct):
 				line(ct.Folder)
 			case filters[labelService] != "" && filters[labelService] == ct.Service:

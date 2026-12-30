@@ -72,7 +72,9 @@ cyfr up
 
 The first `cyfr up` sets CYFR up in its folder, `~/cyfr`, or the full path that `CYFR_FOLDER` names. It lays down the release's files, writes `.env` with new keys, pulls the images and starts CYFR. After that, `cyfr up` starts the CYFR that is there. Every `cyfr` command acts on that folder, whichever directory you type it in. One computer holds one CYFR.
 
-You can move or rename the folder while CYFR is stopped: run `cyfr up` in its new place with `CYFR_FOLDER` set to it. A copy of the folder is refused by every command that would touch the stack, since both have one name for Docker (`COMPOSE_PROJECT_NAME` in `.env`). The refusal names the other folder, and says how the copy gets a name of its own. Where Docker holds a stack and nothing says whose it is, no command touches it: the refusal says how you tell it that the stack is this folder's.
+You can move or rename the folder while CYFR is stopped: run `cyfr up` in its new place with `CYFR_FOLDER` set to it. On the same disk that is all. On another disk the folder is a new one, which cannot be told from a copy, so `cyfr up` asks whether CYFR was moved there. Answer no while the old folder is only away, as on a disk that is not plugged in: after a yes, that one is refused when it comes back. Without a terminal, the refusal says what to type instead. While CYFR runs from a folder that is not there, no other folder is given it: bring the folder back, or stop CYFR as the refusal says.
+
+A copy of the folder is refused by every command that would touch the stack, since both have one name for Docker (`COMPOSE_PROJECT_NAME` in `.env`). The refusal names the other folder, and says how the copy gets a name of its own. Where Docker holds a stack and nothing says whose it is, no command touches it: the refusal says how you tell it that the stack is this folder's.
 
 On Ubuntu 26.04 LTS at a terminal, `cyfr up` installs Docker where it is missing and loads CYFR's AppArmor profile. It shows the commands and runs them through `sudo`. On another Linux that uses AppArmor, load the profile once yourself: `cyfr apparmor-profile --help` prints the command.
 

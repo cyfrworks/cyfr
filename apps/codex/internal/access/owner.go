@@ -87,8 +87,8 @@ func (e *Engine) take(ctx context.Context, write bool) (err error) {
 	if err := e.still(); err != nil {
 		return err
 	}
-	if n.folder == "" || !e.isOwn(n.folder) {
-		if err := e.writeJSON(e.path(claimFile), claim{Project: n.name, Folder: placeOf(e.dir)}); err != nil {
+	if itself := directoryOf(e.dir); n.folder == "" || !e.isOwn(n.folder) || n.directory != itself {
+		if err := e.writeJSON(e.path(claimFile), claim{Project: n.name, Folder: placeOf(e.dir), Directory: itself}); err != nil {
 			return err
 		}
 	}
@@ -242,13 +242,20 @@ func (e *Engine) marks(ctx context.Context, project string) ([]folderMark, error
 type owned struct{ own, marked bool }
 
 // ownerOf asks Docker whose the project is that this folder says it has, n. A
-// fresh one is nobody's yet. It
-// is refused where it is another folder's (rivalOf): by its mark, by the folder
-// Compose started its containers from, and by the folder this one was when it
-// took it. Where none of them is another's and nothing says that it is this
-// folder's, it is refused too (errWhose), and nobody's to take: containers of a
-// folder that is gone, where this one does not say the name itself, and
-// networks and volumes that neither a mark nor a container is beside.
+// fresh one is nobody's yet.
+//
+// It is refused while another folder has it (rivalOf): by its mark, by the folder
+// Compose started its containers from, and by the folder this one was when it took
+// it. Of a folder that is not there, or has nothing in it, it cannot be seen whether
+// it was moved here or is only away, as one on a disk that is not plugged in. This
+// folder has the project by itself only where it is that very directory, moved
+// (directoryOf). Otherwise nobody has it while it runs from there (errRuns), and
+// once it does not a person has to say that it was moved (Moved).
+//
+// Where no folder is another's and nothing says that it is this folder's, it is
+// refused too (errWhose), and nobody's to take: a stack whose folder has given it
+// up, where this one does not say the name itself, and networks and volumes that
+// neither a mark nor a container is beside.
 func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 	if n.fresh {
 		return owned{}, nil
@@ -257,70 +264,107 @@ func (e *Engine) ownerOf(ctx context.Context, n naming) (owned, error) {
 	if err != nil {
 		return owned{}, err
 	}
+	owner := owned{marked: len(marks) > 0}
 	var from []string
 	for _, m := range marks {
 		if e.isOwn(m.folder) {
-			return owned{own: true, marked: true}, nil
+			owner.own = true
+		} else {
+			from = append(from, m.folder)
 		}
-		from = append(from, m.folder)
 	}
-	started, err := e.labels(ctx, []string{labelWorkingDir}, "ps", "-a", "--no-trunc", "--filter", "label="+labelProject+"="+n.name)
+	itself := n.directory != "" && n.directory == directoryOf(e.dir)
+	if owner.own && itself {
+		return owner, nil
+	}
+	started, err := e.listed(ctx, append(labelFields(labelWorkingDir), ".State"), "ps", "-a", "--no-trunc", "--filter", "label="+labelProject+"="+n.name)
 	if err != nil {
 		return owned{}, err
 	}
 	// A folder that says no name has the one its spelling ends in, so each spelling
 	// is asked for itself, of one folder too.
 	here := false
+	var runs []string
 	for _, c := range started {
 		switch {
 		case c[0] == "":
+			continue
 		case e.isOwn(c[0]):
 			here = true
+			continue
 		case !slices.Contains(from, c[0]):
 			from = append(from, c[0])
 		}
-	}
-	var gone []string
-	for _, dir := range from {
-		if !slices.ContainsFunc(gone, func(g string) bool { return sameFolder(g, dir) }) {
-			gone = append(gone, dir)
+		if running(c[1]) {
+			runs = append(runs, c[0])
 		}
 	}
+	held := oncePerFolder(from)
 	if n.folder != "" && !e.isOwn(n.folder) && !slices.Contains(from, n.folder) {
 		from = append(from, n.folder)
 	}
 	// A spelling that has the name counts before one that says nothing.
 	var untold error
+	var away []string
 	for _, dir := range from {
-		err := rivalOf(e.dir, dir, n.name)
-		if errors.As(err, new(errWhose)) {
+		notThere, err := rivalOf(e.dir, dir, n.name)
+		switch {
+		case notThere:
+			away = append(away, dir)
+		case owner.own:
+		case errors.As(err, new(errWhose)):
 			untold = cmp.Or(untold, err)
-		} else if err != nil {
+		case err != nil:
 			return owned{}, err
 		}
 	}
 	if untold != nil {
 		return owned{}, untold
 	}
-	owner := owned{marked: len(marks) > 0}
-	switch {
-	case n.folder != "" || here:
+	if !itself {
+		for _, dir := range runs {
+			if slices.Contains(away, dir) {
+				return owned{}, errRuns{dir: e.dir, from: dir, name: n.name}
+			}
+		}
+	}
+	if owner.own || here || itself {
 		return owner, nil
-	case len(gone) > 0:
-		if n.said {
+	}
+	var left []string
+	if len(held) == 0 {
+		if left, err = e.left(ctx, n.name); err != nil || len(left) == 0 {
+			return owner, err
+		}
+	}
+	switch away = oncePerFolder(away); {
+	case len(away) > 0:
+		m := &Moved{Project: n.name, From: strings.Join(away, " and "), Dir: e.dir, said: n.said, marked: owner.marked, mark: markArgs(n.name, placeOf(e.dir))}
+		if e.moved != nil && e.moved.Project == m.Project && e.moved.From == m.From {
 			return owner, nil
 		}
-		return owned{}, errWhose{dir: e.dir, what: "Docker holds " + n.name + " as of the CYFR in " + strings.Join(gone, " and ") + ", which is gone or has given it up, and nothing in " + e.dir + " says that it is that one, moved", how: "put the line " + ProjectVar + "=" + n.name + " into its .env"}
-	}
-	left, err := e.left(ctx, n.name)
-	if err != nil || len(left) == 0 {
-		return owner, err
+		return owned{}, m
+	case n.folder != "" || len(held) > 0 && n.said:
+		return owner, nil
+	case len(held) > 0:
+		return owned{}, errWhose{dir: e.dir, what: "Docker holds " + n.name + " as of the CYFR in " + strings.Join(held, " and ") + ", which has given it up, and nothing in " + e.dir + " says that it is this one's", how: "put the line " + ProjectVar + "=" + n.name + " into its .env"}
 	}
 	how := "run `docker " + strings.Join(quoted(runtime.GOOS, markArgs(n.name, placeOf(e.dir))), " ") + "`"
 	if !n.stated {
 		how = "put the line " + ProjectVar + "=" + n.name + " into its .env and " + how
 	}
 	return owned{}, errWhose{dir: e.dir, what: "Docker holds " + strings.Join(left, ", ") + ", and nothing says which folder's CYFR made them", how: how}
+}
+
+// oncePerFolder are dirs with each folder once, by its first spelling.
+func oncePerFolder(dirs []string) []string {
+	var once []string
+	for _, dir := range dirs {
+		if !slices.ContainsFunc(once, func(o string) bool { return sameFolder(o, dir) }) {
+			once = append(once, dir)
+		}
+	}
+	return once
 }
 
 // left are the networks and volumes Docker holds of the project named name, each
@@ -390,31 +434,69 @@ func nothingDone(err error) error {
 	return err
 }
 
+// errRuns is the refusal of the folder dir while the project named name runs from
+// the folder from, which is not there.
+type errRuns struct{ dir, from, name string }
+
+func (e errRuns) Error() string {
+	return fmt.Sprintf("What Docker holds as %s runs from the CYFR in %s, and that folder is not there now, so no other folder is given it. Nothing was started or changed. "+
+		"Bring that folder back, as by plugging its disk in. If it was moved to %s, or is gone for good, stop what runs with `docker compose -p %s stop` and run this again", e.name, e.from, e.dir, e.name)
+}
+
+// Moved is the refusal of the folder Dir where Docker holds Project as of the CYFR
+// in From, which is not there now: whether that was moved here is a person's to say
+// (Engine.SayMoved), whom cyfr up asks at a terminal.
+type Moved struct {
+	Project, From, Dir string
+	// said is whether this folder says the project's name, marked whether Docker
+	// marks the project, and mark the docker arguments that mark it as this
+	// folder's: the same word, typed.
+	said, marked bool
+	mark         []string
+}
+
+func (m *Moved) Error() string {
+	typed := "`docker " + strings.Join(quoted(runtime.GOOS, m.mark), " ") + "`"
+	if m.marked {
+		typed = "`docker volume rm " + markOf(m.Project) + "` and then " + typed
+	}
+	if !m.said {
+		typed = "put the line " + ProjectVar + "=" + m.Project + " into the .env of " + m.Dir + ", and type " + typed
+	} else {
+		typed = "type " + typed
+	}
+	return fmt.Sprintf("What Docker holds as %s is of the CYFR in %s, and that folder is not there now. Whether it was moved to %s cannot be told. Nothing was started or changed. "+
+		"If it was, say so: `cyfr up` asks at a terminal, or %s. If it is only away, as on a disk that is not plugged in, this folder is a copy: put the line %s=%s into its .env, which makes it a CYFR of its own", m.Project, m.From, m.Dir, typed, ProjectVar, newName())
+}
+
 // rivalOf refuses the project named name to the folder dir while the folder other,
-// which Docker or this folder's record says it is of, has not given it up. Given up
-// it has where it is gone, where nothing of a CYFR is in it any more, and where it
-// states another project itself. One that says the project's name has it, so one of
-// the two is a copy of the other (errCopy), and so may one that cannot be looked
-// into. One that says no name at all, and whose own is another, may be the stack's
-// or another CYFR that was put there: that cannot be told (errWhose).
-func rivalOf(dir, other, name string) error {
+// which Docker or this folder's record says it is of, has it. One that says the
+// project's name has it, so one of the two is a copy of the other (errCopy), and so
+// may one that cannot be looked into. One that says no name at all, and whose own is
+// another, may be the stack's or another CYFR that was put there: that cannot be told
+// (errWhose). One that states another project itself has given it up. One that is not
+// there, or has nothing of a CYFR in it, as the place of a disk that is not plugged
+// in, is no rival by itself, and has not given it up (notThere).
+func rivalOf(dir, other, name string) (notThere bool, err error) {
 	info, err := os.Stat(other)
 	switch {
 	case errors.Is(err, fs.ErrNotExist), err == nil && !info.IsDir():
-		return nil
+		return true, nil
 	case err != nil:
-		return errCopy{dir: dir, other: other, name: name, unread: err}
+		return false, errCopy{dir: dir, other: other, name: name, unread: err}
 	}
 	n, err := namingOf(other)
 	switch {
 	case err != nil:
-		return errCopy{dir: dir, other: other, name: name, unread: err}
-	case n.said && n.name != name, !holdsCYFR(other, n):
-		return nil
+		return false, errCopy{dir: dir, other: other, name: name, unread: err}
+	case n.said && n.name != name:
+		return false, nil
+	case !holdsCYFR(other, n):
+		return true, nil
 	case n.name != name:
-		return errWhose{dir: dir, what: "Docker holds " + name + " as of the CYFR in " + other + ", which is still there and states no project of its own", how: "put the line " + ProjectVar + "=" + newName() + " into the .env of " + other + ", so that it is a CYFR of its own"}
+		return false, errWhose{dir: dir, what: "Docker holds " + name + " as of the CYFR in " + other + ", which is still there and states no project of its own", how: "put the line " + ProjectVar + "=" + newName() + " into the .env of " + other + ", so that it is a CYFR of its own"}
 	}
-	return errCopy{dir: dir, other: other, name: name, unsaid: !n.said}
+	return false, errCopy{dir: dir, other: other, name: name, unsaid: !n.said}
 }
 
 // errCopy is the refusal of the folder dir whose project's name, name, the

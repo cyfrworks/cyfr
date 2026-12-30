@@ -356,6 +356,8 @@ func (e *fakeEngine) Project() string { return e.name() }
 
 func (e *fakeEngine) CheckOwner(context.Context) error { return nil }
 
+func (e *fakeEngine) SayMoved(*access.Moved) {}
+
 func (e *fakeEngine) Take(context.Context) error { return nil }
 
 func (e *fakeEngine) Reserve(context.Context) error { return nil }

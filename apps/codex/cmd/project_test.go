@@ -213,6 +213,60 @@ func TestAnUpdateOfACopyAsksTheOriginalNothing(t *testing.T) {
 	}
 }
 
+// cyfr up in a folder whose stack is of a CYFR that is not where it was asks at a
+// terminal whether that one was moved here. Only a yes gives this folder the stack,
+// and says what it would mean of a copy; a no, and no terminal, are refused with
+// what to type, and leave .env and Docker's mark as they were. A folder that lost its
+// .env is asked the same by the first run.
+func TestUpAsksWhetherTheCYFRWasMovedHere(t *testing.T) {
+	for _, lost := range []bool{false, true} {
+		for _, c := range []struct {
+			terminal bool
+			answer   string
+			moved    bool
+		}{{true, "yes\n", true}, {true, "no\n", false}, {true, "\n", false}, {false, "", false}} {
+			t.Run(fmt.Sprintf(".env lost %v, terminal %v, answer %q", lost, c.terminal, c.answer), func(t *testing.T) {
+				s := newFirstRunScenario(t)
+				before := filepath.Join(t.TempDir(), "gone")
+				docker := &markedDocker{marks: map[string]string{"cyfr-kept": before}}
+				useRealEngine(t, docker)
+				recorded(t, s.project, "cyfr-kept")
+				if !lost {
+					for name, text := range map[string]string{".env": "CYFR_BROWSER=none\n" + access.ProjectVar + "=cyfr-kept\n", composeName: string(shippedCompose(t))} {
+						if err := os.WriteFile(name, []byte(text), 0o600); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				files := treeAt(t, s.project)
+				askWith(t, c.terminal, strings.NewReader(c.answer))
+				var out strings.Builder
+				var err error
+				if lost {
+					err = initProject(t.Context(), initOptions{noPull: true}, &out, &out)
+				} else {
+					err = ownFolder(t.Context(), &out)
+				}
+				if asked := strings.Contains(out.String(), "Was that CYFR moved here?"); asked != c.terminal || asked && (!strings.Contains(out.String(), before) || !strings.Contains(out.String(), "on a disk that is not plugged in, answer no")) {
+					t.Errorf("it said\n%s", out.String())
+				}
+				if c.moved {
+					if err != nil || !sameFolder(docker.marks["cyfr-kept"], s.project) || envAssignments(".env")[access.ProjectVar] != "cyfr-kept" {
+						t.Errorf("said to be moved, it answered %v, the marks are %v and .env states %q", err, docker.marks, envAssignments(".env")[access.ProjectVar])
+					}
+					return
+				}
+				if err == nil || !strings.Contains(err.Error(), "docker volume rm cyfr-kept"+markSuffix) || !strings.Contains(err.Error(), "`cyfr up` asks at a terminal") {
+					t.Errorf("it answered %v", err)
+				}
+				if now := treeAt(t, s.project); !maps.Equal(now, files) || docker.marks["cyfr-kept"] != before {
+					t.Errorf("the folder holds %v, and the marks are %v", slices.Sorted(maps.Keys(now)), docker.marks)
+				}
+			})
+		}
+	}
+}
+
 // quietDocker puts a docker on PATH that answers nothing to anything, or what
 // networks says of the networks this computer has.
 func quietDocker(t *testing.T, networks ...string) {

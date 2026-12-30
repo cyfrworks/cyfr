@@ -5,9 +5,11 @@ package access
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -15,35 +17,46 @@ import (
 )
 
 // What a command that changes something is given in a copy of a CYFR's folder,
-// which runs before the original does.
+// which runs before the original does, or in the folder itself, moved.
 const (
-	refused = "refused" // the stack stays the original's, and nothing changed
-	given   = "given"   // the original has given it up: the copy is that CYFR, moved
-	itsOwn  = "its own" // a project of its own, the stack left as it is
+	refused = "refused"        // the stack stays the original's, and nothing changed
+	asked   = "refused, asked" // so too, until a person says that it was moved
+	stop    = "refused, runs"  // so too, whatever anybody says, while it runs
+	given   = "given"          // the folder has the stack
+	itsOwn  = "its own"        // a project of its own, the stack left as it is
 )
 
+// cell is what is right while the stack runs, and while it is stopped.
+type cell struct{ runs, stopped string }
+
+func both(want string) cell { return cell{want, want} }
+
 // whose is the one table of whose a stack is: by what the original still says of
-// its project, and what its copy does. A copy that says nothing has the name of its
-// folder, which is the project's, or another.
+// its project or what became of it, and what the folder at hand does. One that says
+// nothing has the name of its folder, which is the project's, or another.
 var whose = []struct {
 	original string
-	// says is of a copy that says the project's name in .env, by its record or both;
-	// named of one that says nothing in a folder with the project's name, and other
-	// in one with another.
-	says, named, other string
+	// line is of a folder that says the project's name in .env alone, record of one
+	// with the record that the original made, named of one that says nothing in a
+	// folder with the project's name, and other in one with another.
+	line, record, named, other cell
 }{
-	{"the line", refused, refused, itsOwn},
-	{"the record", refused, refused, itsOwn},
-	{"both", refused, refused, itsOwn},
-	{"neither", refused, refused, itsOwn},
-	{"another project", given, refused, itsOwn},
-	{"gone", given, refused, itsOwn},
-	{"empty", given, refused, itsOwn},
+	{"the line", both(refused), both(refused), both(refused), both(itsOwn)},
+	{"the record", both(refused), both(refused), both(refused), both(itsOwn)},
+	{"both", both(refused), both(refused), both(refused), both(itsOwn)},
+	{"neither", both(refused), both(refused), both(refused), both(itsOwn)},
+	{"another project", both(given), both(given), both(refused), both(itsOwn)},
+	// The folder at hand is the original, renamed: its record knows it.
+	{"moved", cell{stop, asked}, both(given), cell{stop, asked}, both(itsOwn)},
+	// It is a copy, and the original is not there, or an empty folder is, as the
+	// place of a disk that is not plugged in.
+	{"gone", cell{stop, asked}, cell{stop, asked}, cell{stop, asked}, both(itsOwn)},
+	{"empty", cell{stop, asked}, cell{stop, asked}, cell{stop, asked}, both(itsOwn)},
 }
 
 // Every row holds whether the project has the folder's name, as one of a release
-// before this one, or one that was minted; whether the original is reached by its
-// own path or by a link of another name; and whether its stack runs or is stopped.
+// before this one, or one that was minted; and whether the original is reached by its
+// own path or by a link of another name.
 func TestWhoseAStackIs(t *testing.T) {
 	for _, row := range whose {
 		for _, copySays := range []string{"the line", "the record", "both", "neither"} {
@@ -55,13 +68,20 @@ func TestWhoseAStackIs(t *testing.T) {
 							if minted {
 								project = "cyfr-0123456789ab"
 							}
-							want := row.says
-							if copySays == "neither" {
-								if want = row.other; copyNamed == project {
-									want = row.named
-								}
+							at := row.record
+							switch {
+							case copySays == "the line":
+								at = row.line
+							case copySays == "neither" && copyNamed == project:
+								at = row.named
+							case copySays == "neither":
+								at = row.other
 							}
-							name := fmt.Sprintf("original says %s, copy %s says %s, project %s, linked %v, running %v", row.original, copyNamed, copySays, project, linked, running)
+							want := at.stopped
+							if running {
+								want = at.runs
+							}
+							name := fmt.Sprintf("original %s, folder %s says %s, project %s, linked %v, running %v", row.original, copyNamed, copySays, project, linked, running)
 							t.Run(name, func(t *testing.T) {
 								t.Parallel()
 								whoseIs(t, row.original, copySays, copyNamed, project, linked, running, want)
@@ -71,6 +91,24 @@ func TestWhoseAStackIs(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+// says makes the folder dir a CYFR that says what of project: the line in .env, the
+// record that the folder place made, both or neither.
+func says(t *testing.T, dir, what, project, place, directory string) {
+	t.Helper()
+	if err := os.MkdirAll(filepath.Join(dir, stateDir), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	writeFile(t, filepath.Join(dir, "docker-compose.yml"), []byte("services: {cyfrd: {image: cyfr}}\n"))
+	env := "CYFR_PORT=4000\n"
+	if what == "the line" || what == "both" {
+		env += ProjectVar + "=" + project + "\n"
+	}
+	writeFile(t, filepath.Join(dir, ".env"), []byte(env))
+	if what == "the record" || what == "both" {
+		writeFile(t, filepath.Join(dir, stateDir, claimFile), fmt.Appendf(nil, `{"project":%q,"folder":%q,"directory":%q}`, project, place, directory))
 	}
 }
 
@@ -94,70 +132,77 @@ func whoseIs(t *testing.T, original, copySays, copyNamed, project string, linked
 			t.Skip("this account makes no links: ", err)
 		}
 	}
+	directory := directoryOf(place)
+	if directory == "" {
+		t.Skip("this disk does not say which directory one is")
+	}
 	dir := filepath.Join(temp, "beside", copyNamed)
-	says := func(dir, what, project string) {
-		t.Helper()
-		if err := os.MkdirAll(filepath.Join(dir, stateDir), 0o700); err != nil {
+	if err := os.Mkdir(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if original == "moved" {
+		says(t, place, copySays, project, place, directory)
+		if err := os.Rename(place, dir); err != nil {
 			t.Fatal(err)
 		}
-		writeFile(t, filepath.Join(dir, "docker-compose.yml"), []byte("services: {cyfrd: {image: cyfr}}\n"))
-		env := "CYFR_PORT=4000\n"
-		if what == "the line" || what == "both" {
-			env += ProjectVar + "=" + project + "\n"
-		}
-		writeFile(t, filepath.Join(dir, ".env"), []byte(env))
-		if what == "the record" || what == "both" {
-			writeFile(t, filepath.Join(dir, stateDir, claimFile), fmt.Appendf(nil, `{"project":%q,"folder":%q}`, project, place))
-		}
+	} else {
+		says(t, dir, copySays, project, place, directory)
 	}
-	says(dir, copySays, project)
 	switch original {
 	case "another project":
-		says(place, "the line", "cyfr-another")
+		says(t, place, "the line", "cyfr-another", place, directory)
 	case "gone":
 		if err := os.Remove(place); err != nil {
 			t.Fatal(err)
 		}
-	case "empty":
+	case "empty", "moved":
 	default:
-		says(place, original, project)
+		says(t, place, original, project, place, directory)
 	}
 	docker := newFakeDocker(typed, newFakeClock())
 	docker.st.Project = project
 	docker.st.Marks[project] = place
 	docker.st.Volumes[project+"_homes"] = &fakeNode{}
 	docker.st.Networks[project+"_default"] = true
-	if running {
-		docker.st.Containers["cyfrd"] = &fakeContainer{Name: "cyfrd", Service: CyfrService, State: "running", Folder: typed}
+	docker.st.Containers["cyfrd"] = &fakeContainer{Name: "cyfrd", Service: CyfrService, State: "running", Folder: typed}
+	if !running {
+		clear(docker.st.Containers)
 	}
 
 	before := evidence(t, docker, place, dir)
 	e, err := locks(t, dir, docker.beside(dir, project))
+	got := itsOwn
+	var moved *Moved
 	switch {
+	case errors.As(err, &moved):
+		got = asked
+	case errors.As(err, new(errRuns)):
+		got = stop
 	case err != nil:
-		if want != refused {
-			t.Fatalf("the copy is refused, and is to be %s: %v", want, err)
-		}
+		got = refused
 	case e.Project() == project:
-		if want != given {
-			t.Fatalf("the copy is given the stack, and is to be %s", want)
-		}
-	case want != itsOwn:
-		t.Fatalf("the copy has the project %q, and is to be %s", e.Project(), want)
+		got = given
+	}
+	if got != want {
+		t.Fatalf("it is %s, and is to be %s (%v)", got, want, err)
 	}
 	switch want {
 	case given:
 		if !sameDir(docker.st.Marks[project], dir) {
 			t.Errorf("the marks are %v", docker.st.Marks)
 		}
+		return
 	case itsOwn:
 		if docker.st.Marks[project] != place || !sameDir(docker.st.Marks[e.Project()], dir) {
-			t.Errorf("the marks are %v, the copy's project %q", docker.st.Marks, e.Project())
+			t.Errorf("the marks are %v, the folder's project %q", docker.st.Marks, e.Project())
 		}
+		return
+	}
+	if after := evidence(t, docker, place, dir); after != before {
+		t.Errorf("the refusal left\n%s\nof\n%s", after, before)
+	}
+	switch want {
 	case refused:
-		if after := evidence(t, docker, place, dir); after != before {
-			t.Errorf("the refusal left\n%s\nof\n%s", after, before)
-		}
 		// Only of an original that has the name, itself or by its folder's, is
 		// it said that it has.
 		has := slices.Contains([]string{"the line", "the record", "both"}, original) ||
@@ -167,6 +212,157 @@ func whoseIs(t *testing.T, original, copySays, copyNamed, project string, linked
 		}
 		if !has && (!strings.Contains(err.Error(), "It cannot be told whose a stack is") || !strings.Contains(err.Error(), "put the line "+ProjectVar+"=")) {
 			t.Errorf("the refusal does not say what to do:\n%v", err)
+		}
+	case stop:
+		if !strings.Contains(err.Error(), "`docker compose -p "+project+" stop`") {
+			t.Errorf("the refusal does not say how it is stopped:\n%v", err)
+		}
+	case asked:
+		// Said to be moved, it is this folder's, and says so itself from then on.
+		e, err := Open(dir, docker.beside(dir, project))
+		if err != nil {
+			t.Fatal(err)
+		}
+		e.SayMoved(moved)
+		unlock, err := e.Lock("up")
+		if err == nil {
+			defer unlock()
+			err = e.Take(bg)
+		}
+		if n, readErr := namingOf(dir); err != nil || readErr != nil || !sameDir(docker.st.Marks[project], dir) || !n.stated || n.name != project || n.directory != directoryOf(dir) {
+			t.Errorf("said to be moved, it answered %v, says %+v (%v), and the marks are %v", err, n, readErr, docker.st.Marks)
+		}
+	}
+}
+
+// A disk that is not plugged in takes its CYFR's folder away, and leaves nothing or
+// an empty folder at its path. A copy of it that is used meanwhile is given nothing
+// by itself, so that the CYFR goes on once its disk is back; and has the stack only
+// once it does not run and a person said, by cyfr up's question or by the docker
+// commands the refusal gives, that it was moved. The CYFR that comes back then is
+// refused.
+func TestACYFRWhoseDiskIsAwayKeepsItsStack(t *testing.T) {
+	for _, empty := range []bool{false, true} {
+		for _, said := range []string{"nothing", "by the question", "by the commands"} {
+			for _, running := range []bool{false, true} {
+				t.Run(fmt.Sprintf("an empty folder %v, said %s, running %v", empty, said, running), func(t *testing.T) {
+					h := newHome(t)
+					if directoryOf(h.dir) == "" {
+						t.Skip("this disk does not say which directory one is")
+					}
+					h.fake.startStack(t, h.head())
+					if !running {
+						if _, err := h.e.Stop(bg, "down", true); err != nil {
+							t.Fatal(err)
+						}
+					}
+					h.unlock()
+					// Copied whole, the record too.
+					dir := filepath.Join(t.TempDir(), "copy")
+					if err := os.CopyFS(dir, os.DirFS(h.dir)); err != nil {
+						t.Fatal(err)
+					}
+					docker := h.fake.beside(dir, "home")
+					parked := filepath.Join(t.TempDir(), "parked")
+					if err := os.Rename(h.dir, parked); err != nil {
+						t.Fatal(err)
+					}
+					if empty {
+						if err := os.Mkdir(h.dir, 0o755); err != nil {
+							t.Fatal(err)
+						}
+					}
+					back := func() {
+						t.Helper()
+						if empty {
+							if err := os.Remove(h.dir); err != nil {
+								t.Fatal(err)
+							}
+						}
+						if err := os.Rename(parked, h.dir); err != nil {
+							t.Fatal(err)
+						}
+					}
+					takes := func(m *Moved) error {
+						t.Helper()
+						e, err := Open(dir, docker)
+						if err != nil {
+							t.Fatal(err)
+						}
+						e.SayMoved(m)
+						unlock, err := e.Lock("up")
+						if err == nil {
+							defer unlock()
+							err = e.Take(bg)
+						}
+						return err
+					}
+					before := fmt.Sprint(h.fake.st.Marks, h.fake.runningServices())
+					err := takes(nil)
+					var m *Moved
+					if running {
+						if !errors.As(err, new(errRuns)) {
+							t.Fatalf("while it runs, the copy answered %v", err)
+						}
+						// No word helps while it runs.
+						m = &Moved{Project: "home", From: h.dir}
+						if err := takes(m); !errors.As(err, new(errRuns)) {
+							t.Errorf("said to be moved while it runs, it answered %v", err)
+						}
+						h.fake.st.Marks["home"] = dir
+						if err := takes(nil); !errors.As(err, new(errRuns)) {
+							t.Errorf("marked as moved while it runs, it answered %v", err)
+						}
+						h.fake.st.Marks["home"] = h.dir
+					} else if !errors.As(err, &m) {
+						t.Fatalf("the copy answered %v", err)
+					}
+					if after := fmt.Sprint(h.fake.st.Marks, h.fake.runningServices()); after != before {
+						t.Fatalf("there is now %s of %s", after, before)
+					}
+					if said == "nothing" {
+						back()
+						if _, err := locks(t, h.dir, h.fake); err != nil {
+							t.Errorf("the CYFR is refused as it comes back: %v", err)
+						}
+						return
+					}
+					// Stopped as the refusal says, and asked again.
+					for _, c := range h.fake.st.Containers {
+						c.State = "exited"
+					}
+					if err := takes(nil); !errors.As(err, &m) {
+						t.Fatalf("stopped, the copy answered %v", err)
+					}
+					if said == "by the question" {
+						if err := takes(&Moved{Project: m.Project, From: "/elsewhere"}); err == nil {
+							t.Error("the word for another folder was taken for this one")
+						}
+						if err := takes(m); err != nil {
+							t.Fatalf("said to be moved, it answered %v", err)
+						}
+					} else {
+						for _, args := range [][]string{{"volume", "rm", markOf("home")}, markArgs("home", placeOf(dir))} {
+							if !strings.Contains(m.Error(), "`docker "+strings.Join(quoted(runtime.GOOS, args), " ")+"`") {
+								t.Fatalf("the refusal does not give docker %v:\n%v", args, m)
+							}
+							if _, err := docker.Run(bg, Call{Args: args}); err != nil {
+								t.Fatal(err)
+							}
+						}
+						if err := takes(nil); err != nil {
+							t.Fatalf("marked by hand, it answered %v", err)
+						}
+					}
+					back()
+					if _, err := locks(t, h.dir, h.fake); err == nil || !strings.Contains(err.Error(), "is of the CYFR in "+placeOf(dir)) {
+						t.Errorf("the CYFR that comes back answered %v", err)
+					}
+					if err := takes(nil); err != nil {
+						t.Errorf("the folder it was moved to is refused: %v", err)
+					}
+				})
+			}
 		}
 	}
 }

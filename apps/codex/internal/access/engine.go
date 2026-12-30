@@ -101,6 +101,8 @@ type Engine struct {
 	project               string
 	projectErr            error
 	settled, fresh, taken bool
+	// moved is what a person has said was moved to this folder (SayMoved).
+	moved *Moved
 	// mu guards lock, holder, files and updateRetirements.
 	mu     sync.Mutex
 	holder holderRecord
@@ -192,6 +194,10 @@ func (e *Engine) Take(ctx context.Context) error { return e.redactor().err(e.tak
 // Reserve is Take, but leaves .env as it is, for a command that writes the name
 // there itself with what else it writes, or gives .env back as it was.
 func (e *Engine) Reserve(ctx context.Context) error { return e.redactor().err(e.take(ctx, false)) }
+
+// SayMoved has the person's word that the CYFR of m was moved to this folder, for
+// the Take that follows: it goes for that project and that path alone.
+func (e *Engine) SayMoved(m *Moved) { e.moved = m }
 
 // CheckOwner refuses the folder where its project is another's, or may be
 // (look), changing nothing: for a command that reads the stack, or writes into

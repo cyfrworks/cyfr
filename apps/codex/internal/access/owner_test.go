@@ -713,29 +713,6 @@ func TestTheCommandOfARefusalIsReadBackAsItIs(t *testing.T) {
 	}
 }
 
-// Containers of a folder that is gone are no word that this one is it, moved,
-// where it does not say the name itself.
-func TestAnUnnamedFolderIsNotTheOneThatIsGone(t *testing.T) {
-	h := newHome(t)
-	h.fake.startStack(t, h.head())
-	h.unlock()
-	clear(h.fake.st.Marks)
-	if err := EditEnvFile(filepath.Join(h.dir, ".env"), nil, []string{ProjectVar}); err != nil {
-		t.Fatal(err)
-	}
-	dir, docker := copied(t, h)
-	os.RemoveAll(h.dir)
-	if _, err := locks(t, dir, docker); err == nil || !strings.Contains(err.Error(), "which is gone or has given it up") || len(docker.st.Marks) != 0 {
-		t.Fatalf("it answered %v, and the marks are %v", err, docker.st.Marks)
-	}
-	if err := EditEnvFile(filepath.Join(dir, ".env"), map[string]string{ProjectVar: "home"}, nil); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := locks(t, dir, docker); err != nil {
-		t.Errorf("with the line it answered %v", err)
-	}
-}
-
 // What only looks takes nothing: the lock, and every read without it, leave
 // Docker's marks, .env and the folder's record as they were, and in a copy they
 // read nothing of the original's stack.
