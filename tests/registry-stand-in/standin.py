@@ -6,7 +6,8 @@
 # registry, its identity directory and, with --pages, its account pages on one
 # plain-HTTP listener, and it checks no signature on any registry request or
 # directory entry and enforces no rate window or quota: a request is read for
-# its fields alone. CYFR verifies every chain it reads from a directory, so
+# its fields alone, and one about keys for the form of its signature too, which
+# is a passkey's. CYFR verifies every chain it reads from a directory, so
 # honest use behaves as at cyfr.run. It is the account service of each release
 # cell (tests/release-boot/release.sh), of the proofs that start a stack of
 # their own, and of the install-screen proof's box, in its guest, on TLS of
@@ -45,7 +46,8 @@
 #                                      HANDLE_NOT_FOUND, as at cyfr.run
 #   POST /v1/tokens/mint, /list, /revoke
 #                                      a signed tokens.mint, tokens.list or
-#                                      tokens.revoke: a key of the one name the
+#                                      tokens.revoke, each with a passkey's
+#                                      assertion: a key of the one name the
 #                                      identifier holds, whose text is answered
 #                                      this once and kept nowhere, the keys it
 #                                      made that stand, and the end of one. Its
@@ -313,6 +315,16 @@ class StandIn:
             raise registry_refusal(400, "REQUEST_MALFORMED")
         return request["identifier"], body
 
+    def about_tokens(self, raw, operation, grammar):
+        """`signed` for a request about tokens: each value of its body held to
+        its grammar, then its signature to a passkey's form."""
+        identifier, body = self.signed(raw, operation, list(grammar))
+        if not all(isinstance(body[key], str) and form.fullmatch(body[key]) for key, form in grammar.items()):
+            raise registry_refusal(400, "REQUEST_MALFORMED")
+        if not isinstance(json.loads(raw)["sig"], dict):
+            raise registry_refusal(401, "BAD_SIGNATURE")
+        return identifier, body
+
     def handle(self, handle):
         with self.state.lock:
             identifier = self.state.data["names"].get(handle)
@@ -357,10 +369,8 @@ class StandIn:
         return (201 if holder is None else 200), jcs({"handle": handle, "identifier": identifier})
 
     def mint(self, raw):
-        identifier, body = self.signed(raw, "tokens.mint", ["label", "namespace"])
+        identifier, body = self.about_tokens(raw, "tokens.mint", {"label": LABEL, "namespace": HANDLE})
         label, namespace = body["label"], body["namespace"]
-        if not isinstance(label, str) or not LABEL.fullmatch(label) or not isinstance(namespace, str) or not HANDLE.fullmatch(namespace):
-            raise registry_refusal(400, "REQUEST_MALFORMED")
         made = {
             "id": str(uuid.uuid4()),
             "label": label,
@@ -379,7 +389,7 @@ class StandIn:
         return 200, jcs(dict(made, token="cyfr_pt_" + text))
 
     def list_tokens(self, raw):
-        identifier, _ = self.signed(raw, "tokens.list", [])
+        identifier, _ = self.about_tokens(raw, "tokens.list", {})
         with self.state.lock:
             data = self.state.data
             names = [{"namespace": name, "kind": "personal"} for name, held in data["names"].items() if held == identifier]
@@ -387,9 +397,7 @@ class StandIn:
         return 200, jcs({"namespaces": names, "tokens": tokens})
 
     def revoke(self, raw):
-        identifier, body = self.signed(raw, "tokens.revoke", ["id"])
-        if not isinstance(body["id"], str) or not TOKEN_ID.fullmatch(body["id"]):
-            raise registry_refusal(400, "REQUEST_MALFORMED")
+        identifier, body = self.about_tokens(raw, "tokens.revoke", {"id": TOKEN_ID})
         with self.state.lock:
             tokens = self.state.data["tokens"]
             held = next((token for token in tokens if token["id"] == body["id"] and token["by"] == identifier), None)

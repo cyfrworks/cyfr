@@ -195,7 +195,8 @@ was put in, and `https://other.test`, which `cyfr-fixture` wrote.
   nobody signs in while the account service answers nobody, and they do once it
   does; somebody told to wait at a sign-up reads for how long, and goes on after;
   a recovery code saved during such a wait works once it is over; a key to
-  publish with is shown once, and ended;
+  publish with is shown once, is gone from the page a browser put aside and shows
+  again, and is ended;
   and nobody signs in by an account that was closed.
 - Both homes end with 0, and no log has a session's cookie.
 

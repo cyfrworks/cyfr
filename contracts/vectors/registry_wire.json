@@ -270,7 +270,7 @@
       "status": 404
     }
   ],
-  "comment": "The vectors pinning Prima.RegistryRequest (cyfr-registry-request/v2) and Prima.HandleAnswer (cyfr-handle/v1), read by CYFR and by the registry at cyfr.run. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar; walks the identity entries (cyfr-identity/v2, as identity.json pins them) to each head, reproducing its identifier, directory, head, seq, keys and recovery set; re-signs every request whose signer is an Ed25519 key and reproduces its sig byte for byte, and its bytes as the JCS form of the request (a passkey's assertion is randomised and is verified, never re-signed); verifies each verify case's bytes (the named request's JCS bytes, padded with trailing spaces to pad_with_spaces_to when present) as the registry named (its host and the directory it is configured with, which every identity it accepts names) at now_ms (Unix milliseconds) under the named head, reaching the result or the refusal; does the same with each refusal's input (request, sent as its JSON, or raw, sent as those exact bytes; a request whose signer is null was altered after signing or is not signed at all); holds each handle and publisher spelling under slugs to the grammar of a handle.claim or publisher.claim body, and either to that of a tokens.mint body's namespace; and parses each answer's bytes for the handle and registry asked, reaching its result, which encodes back to those bytes, or its refusal. Refusals are checked in the order: size, JSON, exact keys and their types; protocol; registry; operation and body; expiry; the head's identifier; the head's directory; signature. The signature step refuses bad_signature for a signer the head does not list (a kid, or recovery:<kid> for a recovery key), a sig of the other algorithm's shape (Ed25519: unpadded base64url of 64 bytes over the JCS bytes without sig; a passkey: {authenticator_data, client_data, signature} whose challenge is SHA-256 of those bytes, at the directory's origin and host, user presence and verification set), or a signature that does not verify. A request expires at expires_at and may expire at most 360000 ms after the clock. JCS has no null, and a null anywhere is refused. Under codes, every refusal of the protocol and of the handle answer: CYFR's name, the code the registry writes in its error envelope {\"errors\":[{\"code\",\"message\"}]} and the HTTP status; every refusal named under verify, refusals, envelopes and answers is one of them. Each envelope's bytes read back to the refusal named, or are refused as malformed_answer; an answer's bytes that are an envelope read back to its refusal. An envelope's first error carries a string message, and a null anywhere in an envelope is refused. A request is at most 16384 bytes as sent; one whose escaped content passes that bound is refused by its signer as by the registry. Under tokens, what the registry answers a signed tokens.mint (a token of one namespace, its plaintext this once), tokens.list (the namespaces the account may publish under, a publisher's with its role, and the account's own tokens that stand, last_used_at absent for one never used) and tokens.revoke (the id of one of its own), each answer's bytes for its operation, reaching its result, which encodes back to those bytes, or its refusal. Under oci, the entry's OCI layout, its own comment saying who reads it. Under entries, the entry API between CYFR's registry client and cyfr.run's /v1/entries and /v1/abuse-reports routes (one segment order, /v1/entries/{namespace}/{kind}/{name}[/versions|/{version}[/pull|/deprecate|/yank]], the kind a letter, r, t or s, any other letter refused as UNKNOWN_KIND in a path and in the kind query alike; one name may hold an entry of each kind), a case each: call names the client's function and args its arguments after the context and before the bearer (null, with no args, for a case only the registry is sent); request is what goes on the wire (method, path, the query pairs in order, the namespace whose push token it carries or null for none, and the JSON body or null); answer is the status and JSON body the registry writes for it, each listing entry and entry the row its store holds, and, where the case names them, headers: the response headers it pins, each [name, value] with the name in lower case (X-Cyfr-Entry-Status names a pulled entry's status when it is not active, and a taken-down entry's beside its 410), a reader ignoring any other; result is what the call returns, a listing's entries reduced to the fields CYFR keeps with publisher beside namespace_slug, or {error, message}: the refusal's reason, and the registry's own sentence where CYFR carries it; a case with no call whose answer is a refusal has the result CYFR reads from that answer as any call's, and one whose answer is no refusal has the result null and is the registry's alone. An abuse report names its target entry by target_entry_id. These refusals are the registry's REST codes, not codes'. A case proves that the registry's router and handlers write its status and body from its rows and ask the store with the request's values, and each listing row carries every filter its request names; which rows a database selects is left to the registry's store tests.",
+  "comment": "The vectors pinning Prima.RegistryRequest (cyfr-registry-request/v2) and Prima.HandleAnswer (cyfr-handle/v1), read by CYFR and by the registry at cyfr.run. Every side derives each Ed25519 public key from its seed and each P-256 point from its private scalar; walks the identity entries (cyfr-identity/v2, as identity.json pins them) to each head, reproducing its identifier, directory, head, seq, keys and recovery set; re-signs every request whose signer is an Ed25519 key and reproduces its sig byte for byte, and its bytes as the JCS form of the request (a passkey's assertion is randomised and is verified, never re-signed); verifies each verify case's bytes (the named request's JCS bytes, padded with trailing spaces to pad_with_spaces_to when present) as the registry named (its host and the directory it is configured with, which every identity it accepts names) at now_ms (Unix milliseconds) under the named head, reaching the result or the refusal; does the same with each refusal's input (request, sent as its JSON, or raw, sent as those exact bytes; a request whose signer is null was altered after signing or is not signed at all); holds each handle and publisher spelling under slugs to the grammar of a handle.claim or publisher.claim body, and either to that of a tokens.mint body's namespace; and parses each answer's bytes for the handle and registry asked, reaching its result, which encodes back to those bytes, or its refusal. Refusals are checked in the order: size, JSON, exact keys and their types; protocol; registry; operation and body; expiry; the head's identifier; the head's directory; signature. The signature step refuses bad_signature for a signer the head does not list (a kid, or recovery:<kid> for a recovery key), a sig of the other algorithm's shape (Ed25519: unpadded base64url of 64 bytes over the JCS bytes without sig; a passkey: {authenticator_data, client_data, signature} whose challenge is SHA-256 of those bytes, at the directory's origin and host, user presence and verification set), a signature that does not verify, or a key that is no passkey for an operation that makes, lists or ends tokens (tokens.mint, tokens.list, tokens.revoke and publisher.verify, taken from a passkey alone, never from a device's key or a recovery key). A request expires at expires_at and may expire at most 360000 ms after the clock. JCS has no null, and a null anywhere is refused. Under codes, every refusal of the protocol and of the handle answer: CYFR's name, the code the registry writes in its error envelope {\"errors\":[{\"code\",\"message\"}]} and the HTTP status; every refusal named under verify, refusals, envelopes and answers is one of them. Each envelope's bytes read back to the refusal named, or are refused as malformed_answer; an answer's bytes that are an envelope read back to its refusal. An envelope's first error carries a string message, and a null anywhere in an envelope is refused. A request is at most 16384 bytes as sent; one whose escaped content passes that bound is refused by its signer as by the registry. Under tokens, what the registry answers a signed tokens.mint (a token of one namespace, its plaintext this once), tokens.list (the namespaces the account may publish under, a publisher's with its role, and the account's own tokens that stand, last_used_at absent for one never used) and tokens.revoke (the id of one of its own), each answer's bytes for its operation, reaching its result, which encodes back to those bytes, or its refusal. A time there is RFC 3339 in UTC to the whole second, YYYY-MM-DDTHH:MM:SSZ, and one with a fraction is refused. The tokens listed are the newest first, by when they were made. One made before the account's latest recover entry stands no more and is not listed. Ending a token that has ended, that another account made or that never was is refused token_not_found. Of the three only tokens.mint asks that the account accepted the terms (policy_required). It refuses a namespace the account may not publish under as not_your_namespace, whether or not that is reserved, and one it may that is reserved as namespace_reserved; tokens.list leaves a reserved one out. Under oci, the entry's OCI layout, its own comment saying who reads it. Under entries, the entry API between CYFR's registry client and cyfr.run's /v1/entries and /v1/abuse-reports routes (one segment order, /v1/entries/{namespace}/{kind}/{name}[/versions|/{version}[/pull|/deprecate|/yank]], the kind a letter, r, t or s, any other letter refused as UNKNOWN_KIND in a path and in the kind query alike; one name may hold an entry of each kind), a case each: call names the client's function and args its arguments after the context and before the bearer (null, with no args, for a case only the registry is sent); request is what goes on the wire (method, path, the query pairs in order, the namespace whose push token it carries or null for none, and the JSON body or null); answer is the status and JSON body the registry writes for it, each listing entry and entry the row its store holds, and, where the case names them, headers: the response headers it pins, each [name, value] with the name in lower case (X-Cyfr-Entry-Status names a pulled entry's status when it is not active, and a taken-down entry's beside its 410), a reader ignoring any other; result is what the call returns, a listing's entries reduced to the fields CYFR keeps with publisher beside namespace_slug, or {error, message}: the refusal's reason, and the registry's own sentence where CYFR carries it; a case with no call whose answer is a refusal has the result CYFR reads from that answer as any call's, and one whose answer is no refusal has the result null and is the registry's alone. An abuse report names its target entry by target_entry_id. These refusals are the registry's REST codes, not codes'. A case proves that the registry's router and handlers write its status and body from its rows and ask the store with the request's values, and each listing row carries every filter its request names; which rows a database selects is left to the registry's store tests.",
   "entries": [
     {
       "answer": {
@@ -4590,16 +4590,15 @@
     "after_recovery": {
       "request": {
         "body": {
-          "label": "Alice's phone",
-          "namespace": "alice"
+          "handle": "alice"
         },
         "expires_at": 1790000120000,
         "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
         "nonce": "eT348AYUVTZEWbZNPWYdcQ",
-        "operation": "tokens.mint",
+        "operation": "handle.claim",
         "protocol": "cyfr-registry-request/v2",
         "registry": "cyfr.run",
-        "sig": "3-ns8b_xbuUB5qkPZ1YRUa8m5EmaaepTrV19A_VuuyNzYOrYAQpMFfjCUyMofj0EcMf-7bgAB2AxTbsMzVeMCQ",
+        "sig": "4SR_gFhPG4v4evmGSIs_IWw1UUfjA9XI7Uoa8W7kcGrsrV4rsfpzy60LMAwTwVOiaHQf26OWfWAW8forr0VPDg",
         "signer": "sha256:8e6ac8dc3d02066adc11da0e127a3d279c0b08bf0502607c1b7527ef575b96e4"
       },
       "signer": "device_2"
@@ -4686,6 +4685,23 @@
         "protocol": "cyfr-registry-request/v2",
         "registry": "cyfr.run",
         "sig": "ur81bHprpthSszgcnUlpdLMvxLPTxDaVwdRO2EPtEZFt3Vs-ifQzqAEnKcjoHYMY8qlgHSTg9srlwdIn7TGWDA",
+        "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557"
+      },
+      "signer": "kit_a"
+    },
+    "birth_tokens_mint": {
+      "request": {
+        "body": {
+          "label": "Alice's laptop",
+          "namespace": "alice"
+        },
+        "expires_at": 1790000120000,
+        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+        "nonce": "UFtmcXyHkp2os77J1N_q9Q",
+        "operation": "tokens.mint",
+        "protocol": "cyfr-registry-request/v2",
+        "registry": "cyfr.run",
+        "sig": "_UjZKhiCDGyK9qpsB6dzjnzkD4Ts9rCA2GAa27fjoSQMNJJBjrDbRsAXFYk3APQPMSn2NmJOfC4VmLuKsSeiAw",
         "signer": "recovery:sha256:6c571e46beaeff946514ff0c706ee9d50b65c656e1fc08dde3934b4f51de3557"
       },
       "signer": "kit_a"
@@ -4970,7 +4986,28 @@
         "operation": "publisher.verify",
         "protocol": "cyfr-registry-request/v2",
         "registry": "cyfr.run",
-        "sig": "EXhWOrjZQGjgzh-_ZZ_9rnWMxGMc4fFAuCHG4JK5PAdsCDvfc_89aec6Z43OI1DBpjjovoeSz2FJB_MqdknvCg",
+        "sig": {
+          "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiUFgyZFZ3QXp1NU8zTXJISXQ4eG0wNzNTcnNuNlV0RFFhOXZpWjBNZ25pVSIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEQCID5kYVVcO2ghhg_LRlcciIsEVkdZFegiRF5ohs1whh24AiBcA34Rxy7gJPk7_9ruR2C6suYmdHw05yphMOVMQWQYdw"
+        },
+        "signer": "sha256:6254eb47e9f9cffac4bb961923d0a88a4cb85d64cd5262f527ba50c1082952e8"
+      },
+      "signer": "passkey_1"
+    },
+    "publisher_verify_by_device": {
+      "request": {
+        "body": {
+          "label": "Alice's laptop",
+          "slug": "alice.example"
+        },
+        "expires_at": 1790000120000,
+        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+        "nonce": "KzZBTFdibXiDjpmkr7rF0A",
+        "operation": "publisher.verify",
+        "protocol": "cyfr-registry-request/v2",
+        "registry": "cyfr.run",
+        "sig": "nMPIKBamgdU3wWD8W14OYHkrhyajie6-zSQyxshwDbKo3V-z_6qIO0tSdkl6r2NdSrspDo2HV0Tb-DZBI-LCCw",
         "signer": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
       },
       "signer": "device_1"
@@ -4984,7 +5021,25 @@
         "operation": "tokens.list",
         "protocol": "cyfr-registry-request/v2",
         "registry": "cyfr.run",
-        "sig": "v14yn_sd9q9O3qfnLfdJFfrEHCSiiQTBdfni9e5YfSzifgSZrfFXShJ7bx5RiM4ZiHURSV78NjbMOVLr1HFuCg",
+        "sig": {
+          "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiaXAyWGpKeXdGbHpjbGwzQVBrelcydDB3Y2MzTHVrZEQ4OHZ0OURQamR5ayIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQDRdwSoAcxlToG6VeJPPGmliyxkWGfT6X2ikv6BzfNDwgIgOdz6hVXpvWVwEKW9SCNharSdBFqS_TtsFZzLuXz6VHk"
+        },
+        "signer": "sha256:6254eb47e9f9cffac4bb961923d0a88a4cb85d64cd5262f527ba50c1082952e8"
+      },
+      "signer": "passkey_1"
+    },
+    "tokens_list_by_device": {
+      "request": {
+        "body": {},
+        "expires_at": 1790000120000,
+        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+        "nonce": "4ez3Ag0YIy45RE9aZXB7hg",
+        "operation": "tokens.list",
+        "protocol": "cyfr-registry-request/v2",
+        "registry": "cyfr.run",
+        "sig": "1L2EHh8gHbmEtafUnAOlBoOmedOGH-4yg0QsM8Ri85uz7YP1ou6o9g0clgm3SG1eWINu-CfvgUzAl50cygmVCA",
         "signer": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
       },
       "signer": "device_1"
@@ -5001,7 +5056,28 @@
         "operation": "tokens.mint",
         "protocol": "cyfr-registry-request/v2",
         "registry": "cyfr.run",
-        "sig": "J82AjbdlijOMHU-g8tbz8qFVMlQcaUP_I3FMxS7jzhFQknad0DpHFnAWghTMdA0xdRcl1LSPhNjppFgElXD9Cg",
+        "sig": {
+          "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiZHFKb2RnOTNqcm5MTTlIbDBKd1pIbjQxSG16NGh0blNoUDhnQzdKQ3p2ZyIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEQCIEZVoOjLq1Epw2IFBMc_W0ivyMa19q3bFEXylxpuq8jeAiA-6RvEaG6ca9oLet2hCLBuz8vBEAW_NGIwimRkNj2DtQ"
+        },
+        "signer": "sha256:6254eb47e9f9cffac4bb961923d0a88a4cb85d64cd5262f527ba50c1082952e8"
+      },
+      "signer": "passkey_1"
+    },
+    "tokens_mint_by_device": {
+      "request": {
+        "body": {
+          "label": "Alice's laptop",
+          "namespace": "alice"
+        },
+        "expires_at": 1790000120000,
+        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+        "nonce": "vMfS3ejz_gkUHyo1QEtWYQ",
+        "operation": "tokens.mint",
+        "protocol": "cyfr-registry-request/v2",
+        "registry": "cyfr.run",
+        "sig": "ClD9fdv2hQLPKWyk3KRNefqAB4DIx9a1MGGkQ51F1jKfXYKw77GdNRRHis8CaiFGrJSS1gBJ5MkniIxkQFTfAw",
         "signer": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
       },
       "signer": "device_1"
@@ -5018,10 +5094,14 @@
         "operation": "tokens.mint",
         "protocol": "cyfr-registry-request/v2",
         "registry": "cyfr.run",
-        "sig": "YyGak1D5C6KuHthxmRYCbvbUaNPoLwX6XFpah4I0fpY_Lqbv0Ka2QDK8-u8Ipo3tQQM_BVJh5_3z45Cq67cYCw",
-        "signer": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
+        "sig": {
+          "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiSW4zdmw5aUdtM21mUmt2enFsa2R6R3h3UmhUUnJJVFNpdGpRTlRRVnVlNCIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQCoa32ZYn8ghc1lBqkHw64dbE8X4bbHfcz8nRHo3LCoWwIgT5d7ul6uZLMYN8uw_XNjFO119sp84OTHiDmPx85o1sQ"
+        },
+        "signer": "sha256:6254eb47e9f9cffac4bb961923d0a88a4cb85d64cd5262f527ba50c1082952e8"
       },
-      "signer": "device_1"
+      "signer": "passkey_1"
     },
     "tokens_revoke": {
       "request": {
@@ -5034,7 +5114,27 @@
         "operation": "tokens.revoke",
         "protocol": "cyfr-registry-request/v2",
         "registry": "cyfr.run",
-        "sig": "IHNXjOjJwPR6k1QiXGxUhE6nKjZotYIVr6pzNn8QZP9pfIB7mVDzctVL8R87d2Pmvo3LvZTz1lt45hqqXy2UBw",
+        "sig": {
+          "authenticator_data": "cr0BRLycqhPLv6JGRP8PRvJ0j-V-YG4yP73noXLM-kcFAAAABw",
+          "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoiMV9PSVduekk5bFlLSHR3d0xmNUk0T3o3SFJWMFhNb3B4QXI4eHM5eGpuWSIsIm9yaWdpbiI6Imh0dHBzOi8vY3lmci5ydW4iLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+          "signature": "MEUCIQCcVzatzIatgryjVM0dB7YETVC8luDAZrqUBNq5cS9B8AIgVSPpfUqHpPVeMT4JwsZnUhnQs_AJn1sjGiqGUnQFZb4"
+        },
+        "signer": "sha256:6254eb47e9f9cffac4bb961923d0a88a4cb85d64cd5262f527ba50c1082952e8"
+      },
+      "signer": "passkey_1"
+    },
+    "tokens_revoke_by_device": {
+      "request": {
+        "body": {
+          "id": "0f8fad5b-d9cb-469f-a165-70867728950e"
+        },
+        "expires_at": 1790000120000,
+        "identifier": "per_606daec668ee4c29dea1488f00880757b4724753e7b90fa1505e5d9a70548690",
+        "nonce": "BhEcJzI9SFNeaXR_ipWgqw",
+        "operation": "tokens.revoke",
+        "protocol": "cyfr-registry-request/v2",
+        "registry": "cyfr.run",
+        "sig": "e3q3A3QstpAM6vnUIxgquhDGMjLmPpQAtq9dzqyPwKSWE75mw22LUFKgAkhRREyzkldpanXHuYi9eAQOuAcBBg",
         "signer": "sha256:96aad24ea69f89ca7c75682731165eae5043b7395109b6246f21c3a4a72d1fb4"
       },
       "signer": "device_1"
@@ -5128,6 +5228,12 @@
       "operation": "tokens.mint"
     },
     {
+      "bytes": "{\"created_at\":\"2026-09-21T14:13:20.5Z\",\"id\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"label\":\"Alice's laptop\",\"namespace\":\"alice\",\"token\":\"cyfr_pt_abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst\"}\n",
+      "error": "malformed_answer",
+      "name": "a token made at a fraction of a second",
+      "operation": "tokens.mint"
+    },
+    {
       "bytes": "{\"namespaces\":[{\"kind\":\"personal\",\"namespace\":\"alice\"},{\"kind\":\"publisher\",\"namespace\":\"acme-corp.example.com\",\"role\":\"admin\"}],\"tokens\":[{\"created_at\":\"2026-09-21T14:13:20Z\",\"id\":\"7d444840-9dc0-11d1-b245-5ffdce74fad2\",\"label\":\"build machine\",\"last_used_at\":\"2026-09-22T06:00:00Z\",\"namespace\":\"acme-corp.example.com\"},{\"created_at\":\"2026-09-21T14:13:20Z\",\"id\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"label\":\"Alice's laptop\",\"namespace\":\"alice\"}]}\n",
       "name": "the namespaces an account may publish under and its tokens that stand, the newest first",
       "operation": "tokens.list",
@@ -5179,6 +5285,12 @@
       "bytes": "{\"namespaces\":[],\"tokens\":[{\"created_at\":\"2026-09-21T14:13:20Z\",\"id\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"label\":\"Alice's laptop\",\"namespace\":\"alice\",\"token\":\"cyfr_pt_abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrst\"}]}\n",
       "error": "malformed_answer",
       "name": "a listed token with its plaintext",
+      "operation": "tokens.list"
+    },
+    {
+      "bytes": "{\"namespaces\":[],\"tokens\":[{\"created_at\":\"2026-09-21T14:13:20Z\",\"id\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"label\":\"Alice's laptop\",\"last_used_at\":\"2026-09-22T06:00:00.123456Z\",\"namespace\":\"alice\"}]}\n",
+      "error": "malformed_answer",
+      "name": "a token last used at a fraction of a second",
       "operation": "tokens.list"
     },
     {
@@ -5342,7 +5454,7 @@
     },
     {
       "head": "recovered",
-      "name": "a mint after a recovery by the key it listed",
+      "name": "a claim after a recovery by the key it listed",
       "now_ms": 1790000001000,
       "registry": {
         "directory": "https://cyfr.run",
@@ -5376,7 +5488,7 @@
     {
       "error": "bad_signature",
       "head": "keyed",
-      "name": "a mint by a key the head does not list yet",
+      "name": "a claim by a key the head does not list yet",
       "now_ms": 1790000001000,
       "registry": {
         "directory": "https://cyfr.run",
@@ -5482,6 +5594,61 @@
         "host": "cyfr.run"
       },
       "request": "device_in_passkey_form"
+    },
+    {
+      "error": "bad_signature",
+      "head": "keyed",
+      "name": "a token mint by a device the head lists",
+      "now_ms": 1790000001000,
+      "registry": {
+        "directory": "https://cyfr.run",
+        "host": "cyfr.run"
+      },
+      "request": "tokens_mint_by_device"
+    },
+    {
+      "error": "bad_signature",
+      "head": "keyed",
+      "name": "the tokens of an account asked by a device the head lists",
+      "now_ms": 1790000001000,
+      "registry": {
+        "directory": "https://cyfr.run",
+        "host": "cyfr.run"
+      },
+      "request": "tokens_list_by_device"
+    },
+    {
+      "error": "bad_signature",
+      "head": "keyed",
+      "name": "a token ended by a device the head lists",
+      "now_ms": 1790000001000,
+      "registry": {
+        "directory": "https://cyfr.run",
+        "host": "cyfr.run"
+      },
+      "request": "tokens_revoke_by_device"
+    },
+    {
+      "error": "bad_signature",
+      "head": "keyed",
+      "name": "a publisher verification, which mints a token, by a device the head lists",
+      "now_ms": 1790000001000,
+      "registry": {
+        "directory": "https://cyfr.run",
+        "host": "cyfr.run"
+      },
+      "request": "publisher_verify_by_device"
+    },
+    {
+      "error": "bad_signature",
+      "head": "genesis",
+      "name": "a token mint at birth by the recovery key",
+      "now_ms": 1790000001000,
+      "registry": {
+        "directory": "https://cyfr.run",
+        "host": "cyfr.run"
+      },
+      "request": "birth_tokens_mint"
     },
     {
       "error": "wrong_directory",

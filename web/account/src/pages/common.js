@@ -111,6 +111,10 @@ export async function appendOnce(dir, identifier, entry, retry, refused = () => 
   return dir.read(identifier)
 }
 
+/** How each of `items` is called, in their order: its `text`, ended with its `code` where another's reads alike. */
+export const toldApart = (items, text, code) =>
+  items.map((item) => (items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item)))
+
 /** A key's short code, as a device shows it: the first 16 hex digits of its kid. */
 export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length + 16)
 
@@ -135,8 +139,8 @@ export function listing({state, entries}, current = null) {
     const key = {kid, kind, ...added.get(kid), current: kid === current}
     return {...key, label: keyLabel(key)}
   })
-  const alike = ({label}) => keys.filter((key) => key.label === label).length > 1
-  return keys.map((key) => (alike(key) ? {...key, label: `${key.label} (${shortCode(key.kid)})`} : key))
+  const labels = toldApart(keys, ({label}) => label, ({kid}) => shortCode(kid))
+  return keys.map((key, at) => ({...key, label: labels[at]}))
 }
 
 /**

@@ -29,7 +29,7 @@
 <p>A CYFR publishes under your name with one of these. Whoever has it can publish too.</p>
 <ul class="keys" id="keys"></ul>
 <p class="hint" id="no-keys" hidden>You have no publishing key.</p>
-<p class="hint">Removing a passkey or a device ends none of them.</p>
+<p class="hint">A key ends by itself after a year without use, unless it is the last one used for its name. Replacing everything with your recovery code ends all of them. Removing a passkey or a device ends none.</p>
 <div id="make" hidden>
 <h2>Make a key</h2>
 <label for="label">Name of the key</label>
@@ -50,14 +50,6 @@
 <button type="button" id="copy">Copy</button>
 <button type="button" class="primary" id="saved">I saved it</button>
 </div>
-</section>
-<section id="policy-again" hidden>
-<h1>The terms changed</h1>
-<p>Accept them to make the key.</p>
-<div class="terms" id="terms-again" tabindex="0" role="region" aria-label="The new terms" hidden></div>
-<p class="check"><input type="checkbox" id="accept-again"> <label for="accept-again">I accept the <a id="policy-again-link" target="_blank" rel="noopener noreferrer">terms</a><span id="policy-again-version"></span></label></p>
-<div class="actions"><button type="button" class="primary" id="policy-again-submit">Continue</button></div>
-<p class="error" id="policy-again-error" role="alert" hidden></p>
 </section>
 </main>
 <footer>

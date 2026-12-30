@@ -250,6 +250,11 @@ button[aria-disabled="true"] {
   overflow-wrap: anywhere;
 }
 
+/* Words with a question under them, which has the buttons beside it. */
+.keys li span:not(:last-of-type) {
+  flex-basis: 100%;
+}
+
 .keys li button {
   flex: none;
 }

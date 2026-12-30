@@ -12,13 +12,13 @@
 // or leaves the page. The registry keeps only its hash.
 //
 // A request with no answer may have been carried out. A key made so has a text
-// that nobody saw, so the page offers to look again, where it can be ended.
+// that nobody saw, so no other is made until the list was read again, where the
+// first can be ended.
 
 import {isLabel} from "../registry.js"
 import {Refusal, refuse} from "../encoding.js"
-import {Unreachable, readConfig} from "../network.js"
-import {here, namedByPasskey, requestByPasskey} from "./common.js"
-import {askTerms} from "./terms.js"
+import {Unreachable} from "../network.js"
+import {here, namedByPasskey, requestByPasskey, toldApart} from "./common.js"
 import {shownTime} from "../local_time.js"
 import {$, attempt, copyCode, keyRow, only, say, tell} from "../view.js"
 
@@ -27,25 +27,28 @@ const called = (namespace) => (namespace.includes(".") ? namespace : `@${namespa
 
 const when = (time) => shownTime(Date.parse(time))
 
-/** How the page lists a key. */
-export const keyLine = ({label, namespace, created_at, last_used_at}) =>
-  `${label}, for ${called(namespace)}, made ${when(created_at)}, ${last_used_at ? `last used ${when(last_used_at)}` : "never used"}`
+/** What each of `tokens` is called: its label, with the start of its id where another has the same. */
+export const names = (tokens) => toldApart(tokens, ({label}) => label, ({id}) => id.slice(0, 8))
+
+/** How the page lists a key called `name`. */
+export const keyLine = (name, {namespace, created_at, last_used_at}) =>
+  `${name}, for ${called(namespace)}, made ${when(created_at)}, ${last_used_at ? `last used ${when(last_used_at)}` : "never used"}`
 
 export class Keys {
   constructor(env, place) {
-    Object.assign(this, {env, place, session: null, namespaces: [], tokens: []})
+    Object.assign(this, {env, place, session: null, namespaces: [], tokens: [], unsure: null})
   }
 
   /** The namespaces the account may publish under and its keys, asked of the registry, once the passkey has named the account. */
   async open() {
     this.session ??= await namedByPasskey(this.env, this.place.directory)
     const {namespaces, tokens} = await this.ask("tokens.list", {})
-    Object.assign(this, {namespaces, tokens})
+    Object.assign(this, {namespaces, tokens, unsure: null})
   }
 
   /** A new key of `namespace`, named `label`: resolves to its text, which nothing here keeps. */
   async make(label, namespace) {
-    const {token, ...listed} = await this.ask("tokens.mint", {label, namespace})
+    const {token, ...listed} = await this.change("perhaps_made", "tokens.mint", {label, namespace})
     this.tokens = [listed, ...this.tokens]
     return token
   }
@@ -53,22 +56,29 @@ export class Keys {
   /** End the key `id`; one the registry has not as the account's any more has ended. */
   async end(id) {
     try {
-      await this.ask("tokens.revoke", {id})
+      await this.change("perhaps_ended", "tokens.revoke", {id})
     } catch (error) {
       if (error.reason !== "token_not_found") throw error
     }
     this.tokens = this.tokens.filter((token) => token.id !== id)
   }
 
-  accept(version) {
-    return this.ask("policy.accept", {policy_version: version})
+  /** `ask` for what changes the list: with no answer nobody knows it, which `unsure` says, the refusal `reason`, until it is read again. */
+  async change(reason, operation, body) {
+    try {
+      return await this.ask(operation, body)
+    } catch (error) {
+      if (!(error instanceof Unreachable)) throw error
+      this.unsure = new Refusal(reason)
+      throw this.unsure
+    }
   }
 
   async ask(operation, body) {
     const {registry} = this.place
     const bytes = await requestByPasskey(this.env, registry, this.session, operation, body)
     try {
-      return await (operation === "policy.accept" ? registry.send(operation, bytes) : registry.tokens(operation, bytes))
+      return await registry.tokens(operation, bytes)
     } catch (error) {
       // The clocks differ, or the answer to the prompt was slow.
       if (error instanceof Refusal && error.reason === "expired") refuse("timed_out")
@@ -91,51 +101,47 @@ export async function run(doc, env) {
   const label = $(doc, "label")
   const namespace = $(doc, "namespace")
   const look = $(doc, "look")
+  const makeKey = $(doc, "make-key")
 
   const draw = () => {
-    const rows = keys.tokens.map((token) =>
-      keyRow(doc, {kid: token.id, label: keyLine(token)}, (button) => act(button, () => keys.end(token.id)), {
+    const shown = names(keys.tokens)
+    const rows = keys.tokens.map((token, at) =>
+      keyRow(doc, {kid: token.id, label: keyLine(shown[at], token)}, (button) => act(button, () => keys.end(token.id).then(draw)), {
         press: "End",
-        question: `End ${token.label}? Nothing can be published with it any more. What is published stays.`
+        question: `End ${shown[at]}? Nothing can be published with it any more. What is published stays.`
       })
     )
     $(doc, "keys").replaceChildren(...rows)
     $(doc, "no-keys").hidden = rows.length > 0
     $(doc, "make").hidden = keys.namespaces.length === 0
     $(doc, "no-name").hidden = keys.namespaces.length > 0
-    look.hidden = true
+    const chosen = namespace.value
+    namespace.replaceChildren(
+      ...keys.namespaces.map((held) => {
+        const option = doc.createElement("option")
+        option.value = held.namespace
+        option.textContent = called(held.namespace)
+        return option
+      })
+    )
+    namespace.value = (keys.namespaces.find((held) => held.namespace === chosen) ?? keys.namespaces[0])?.namespace ?? ""
     only(doc, "list")
   }
 
-  const act = (button, action) =>
-    attempt(doc, button, "list-error", async () => {
-      try {
-        await action()
-      } catch (error) {
-        if (error instanceof Unreachable) look.hidden = false
-        throw error
-      }
-      draw()
-    })
+  // `action` of `button` on the list. While the list is not known, that stays
+  // said beside "Look again", and no key is made.
+  const act = async (button, action) => {
+    await attempt(doc, button, "list-error", action)
+    look.hidden = !keys.unsure
+    makeKey.disabled = Boolean(keys.unsure)
+    if (!keys.unsure) return
+    if ($(doc, "list-error").hidden) tell(doc, "list-error", keys.unsure)
+    if (button === makeKey) look.focus()
+  }
 
   const open = $(doc, "open")
-  open.addEventListener("click", () =>
-    attempt(doc, open, "ask-error", async () => {
-      await keys.open()
-      const chosen = namespace.value
-      namespace.replaceChildren(
-        ...keys.namespaces.map((held) => {
-          const option = doc.createElement("option")
-          option.value = held.namespace
-          option.textContent = called(held.namespace)
-          return option
-        })
-      )
-      namespace.value = keys.namespaces.find((held) => held.namespace === chosen)?.namespace ?? keys.namespaces[0]?.namespace ?? ""
-      draw()
-    })
-  )
-  look.addEventListener("click", () => act(look, () => keys.open()))
+  open.addEventListener("click", () => attempt(doc, open, "ask-error", () => keys.open().then(draw)))
+  look.addEventListener("click", () => act(look, () => keys.open().then(draw)))
 
   // The key's text is on the page from here until it is saved or the page left.
   const forget = () => {
@@ -154,31 +160,7 @@ export async function run(doc, env) {
     $(doc, "copy").onclick = () => copyCode($(doc, "copy"), key)
     only(doc, "made")
   }
-  // The registry asks for its current terms: they are read anew, and the key is
-  // made once they are accepted.
-  const termsFirst = async (error) => {
-    const {policy} = error.reason === "policy_required" ? await readConfig(env.origin, env.fetch) : {}
-    if (!policy) throw error
-    terms(policy)
-  }
-  const makeKey = $(doc, "make-key")
-  const press = () =>
-    attempt(doc, makeKey, "list-error", () =>
-      make().catch((error) => {
-        if (error instanceof Unreachable) look.hidden = false
-        return termsFirst(error)
-      })
-    )
-  makeKey.addEventListener("click", press)
-  const terms = askTerms(doc, env, async (version) => {
-    try {
-      await keys.accept(version)
-    } catch (error) {
-      return termsFirst(error)
-    }
-    only(doc, "list")
-    return press()
-  })
+  makeKey.addEventListener("click", () => act(makeKey, make))
 
   $(doc, "saved").addEventListener("click", () => {
     forget()

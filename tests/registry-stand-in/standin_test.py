@@ -275,6 +275,9 @@ PAGE_HEADERS = {
 def token_checks():
     own = StandIn("tokens")
     ask = lambda operation, name, **body: own.request("POST", "/v1/tokens/" + operation, request_of(name, **body))
+    for operation in ["mint", "list", "revoke"]:
+        status, text, _ = ask(operation, "tokens_%s_by_device" % operation)
+        check(status == 401 and code_of(text) == "BAD_SIGNATURE", "tokens.%s signed by a device is refused" % operation, (status, text))
     status, text, _ = ask("mint", "tokens_mint")
     check(status == 412 and code_of(text) == "POLICY_ACCEPTANCE_REQUIRED", "a key before the policy's acceptance is refused for it", (status, text))
     version = json.loads(own.request("GET", "/v1/legal/version")[1])["policy_version"]

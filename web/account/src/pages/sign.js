@@ -4,46 +4,27 @@
 // /account/sign#<request>: a CYFR's request signed with the
 // passkey the person picks, and the answer sent to the request's
 // `return`. The page names no account (the browser's passkey picker does)
-// and sends nothing to its own server for a sign-in or a confirmation; a
-// registry signature reads the account's log first, since the registry
-// request it signs names the passkey's kid. The recovery code is always
-// offered, its page carrying the request (`recover.js`): a passkey this
-// browser holds may be on no account, which the CYFR alone finds. A sign-in
-// also leads a person with no account, from the start, to the page that makes
-// one, which carries the request too (`new.js`).
+// and sends nothing to its own server. It signs in and confirms a change, and
+// signs nothing for a registry: whoever gets such a signature can use it, so
+// the account's own pages alone ask for one (`publishing.js`). The recovery
+// code is always offered, its page carrying the request (`recover.js`): a
+// passkey this browser holds may be on no account, which the CYFR alone finds.
+// A sign-in also leads a person with no account, from the start, to the page
+// that makes one, which carries the request too (`new.js`).
 
 import {fromB64url} from "../base64url.js"
-import {b64, refuse} from "../encoding.js"
-import {here} from "./common.js"
+import {refuse} from "../encoding.js"
 import {answer, digest, fragment, named, parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, cyfrAt, factRow, only, tell} from "../view.js"
 
-// Each operation in words, naming every field of the body it signs.
-const OPERATIONS = {
-  "handle.claim": ({handle}, at) => `Claim the name @${handle} at ${at}`,
-  "policy.accept": ({policy_version}, at) => `Accept the terms (version ${policy_version}) at ${at}`,
-  "tokens.mint": ({label, namespace}, at) => `Make a publishing key for ${namespace} named “${label}” at ${at}`,
-  "tokens.list": (_body, at) => `List your publishing keys at ${at}`,
-  "tokens.revoke": ({id}, at) => `End the publishing key ${id} at ${at}`,
-  "appeal.file": ({action_type, action_ref, argument}, at) => `Appeal the ${action_type} ${action_ref} at ${at}, saying: “${argument}”`,
-  "publisher.claim": ({slug}, at) => `Claim the publisher name ${slug} at ${at}`,
-  "publisher.verify": ({slug, label}, at) => `Confirm the publisher name ${slug} at ${at}, with a publishing key named “${label}”`
-}
-
 /** What the person is asked to sign, in words. */
-export function describe(request) {
-  if (request.purpose === "sign_in") return `Sign in to ${cyfrAt(request.audience)}`
-  if (request.purpose === "confirm") return "Confirm a change to your CYFR"
-  const {operation, body, registry} = request.registry_request
-  return OPERATIONS[operation](body, registry)
-}
+export const describe = ({purpose, audience}) => (purpose === "sign_in" ? `Sign in to ${cyfrAt(audience)}` : "Confirm a change to your CYFR")
 
 /**
  * Draw `request` where a person decides on it: what it asks in the element
  * `id`, the facts of the change it signs (`change`, `named`'s answer) in
  * `<id>-facts`, and under them, in `<id>-by`, the CYFR that asks and gets
- * the answer. A registry request's signature covers no CYFR, so whoever
- * gets it can use it: the person is the one who stops a stranger's.
+ * the answer.
  */
 export function showAsked(doc, id, request, change) {
   $(doc, id).textContent = change ? change.what : describe(request)
@@ -51,8 +32,8 @@ export function showAsked(doc, id, request, change) {
   $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`
 }
 
-/** Whether the time of `request`, or of the registry request it holds, has passed at `now`. */
-export const isLate = (request, now) => now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)
+/** Whether the time of `request` has passed at `now`. */
+export const isLate = (request, now) => now >= request.expires_at
 
 /** `request` while its time at `now` has not passed: throws `expired`, carrying the request. */
 function current(request, now) {
@@ -79,39 +60,18 @@ export async function goBack(request, env, answered) {
 
 /**
  * Sign `request` and resolve to the URL the browser goes to: its `return`
- * with the answer in the fragment. A registry request is signed by a
- * passkey of the account it names: with one passkey listed that one is
- * asked; with several, the person first picks one over a page-local
- * challenge, since the digest names the signer before it is signed. With
- * `made`, a passkey this page has just added (`{identifier, key}`), that
- * one alone is asked, and the answer names its account.
+ * with the answer in the fragment. With `made`, a passkey this page has just
+ * added (`{identifier, key}`), that one alone is asked, and the answer names
+ * its account.
  */
 export async function sign(request, env, made = null) {
-  if (request.purpose !== "registry") {
-    // A record that is not the one the request signs is never signed.
-    await named(request)
-    const allow = made ? [fromB64url(made.key.credential_id)] : undefined
-    const assertion = await env.passkeys.assert({challenge: await digest(request), allow})
-    const identifier = made?.identifier ?? assertion.identifier
-    if (!identifier) refuse("no_account")
-    return `${request.return}#${fragment(answer(request, {...assertion, identifier}))}`
-  }
-
-  const place = await here(env)
-  const {state} = await place.directory.read(request.registry_request.identifier)
-  const listed = state.keys.filter((key) => key.kind === "passkey")
-  if (listed.length === 0) refuse("no_passkey")
-  let chosen = made?.key ?? listed[0]
-  if (!made && listed.length > 1) {
-    const picked = await env.passkeys.assert({challenge: env.random(32), allow: listed.map((key) => fromB64url(key.credential_id))})
-    chosen = listed.find((key) => key.credential_id === b64(picked.credentialId))
-    if (!chosen) refuse("unknown_passkey")
-  }
-  const assertion = await env.passkeys.assert({challenge: await digest(request, chosen.kid), allow: [fromB64url(chosen.credential_id)]})
-  // An assertion restricted to a credential may carry no user handle; the
-  // account is then the one the registry request names.
-  const identifier = assertion.identifier ?? request.registry_request.identifier
-  return `${request.return}#${fragment(answer(request, {...assertion, identifier}, chosen.kid))}`
+  // A record that is not the one the request signs is never signed.
+  await named(request)
+  const allow = made ? [fromB64url(made.key.credential_id)] : undefined
+  const assertion = await env.passkeys.assert({challenge: await digest(request), allow})
+  const identifier = made?.identifier ?? assertion.identifier
+  if (!identifier) refuse("no_account")
+  return `${request.return}#${fragment(answer(request, {...assertion, identifier}))}`
 }
 
 export async function run(doc, env) {

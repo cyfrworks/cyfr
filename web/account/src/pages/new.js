@@ -42,15 +42,41 @@ import {codeFor, drawRecovery, readCode} from "../recovery.js"
 import {compose, isHandle, signWith as signRequest} from "../registry.js"
 import {here} from "./common.js"
 import {goBack, isLate, showAsked, sign} from "./sign.js"
-import {askTerms, showTerms} from "./terms.js"
-import {readConfig} from "../network.js"
+import {markdown} from "../markdown.js"
+import {readConfig, readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, copyCode, drawCode, focusOn, LONGEST_HOLD_S, holdFor, only, say, showWayBack, stillWaits, tell, words} from "../view.js"
 
 const STEPS = ["register", "append", "name", "done"]
 
-// Where the page asks for the terms when the account is made.
+// The two places the page asks for the terms: when the account is made,
+// and when the registry asks again after they changed.
 const TERMS = {box: "terms", link: "policy-link", version: "policy-version"}
+const TERMS_AGAIN = {box: "terms-again", link: "policy-again-link", version: "policy-again-version"}
+
+/**
+ * The terms `policy.url` serves drawn into the box `ids.box`, the link
+ * `ids.link` renamed to their title, and the version accepted, which is
+ * `policy.version`, beside them. Until they arrive, and if they never do,
+ * the link opens `policy.url`.
+ */
+async function showTerms(doc, env, policy, ids) {
+  const link = $(doc, ids.link)
+  const box = $(doc, ids.box)
+  link.href = policy.url
+  // A version ends in its text's SHA-256, whose first 8 digits are enough to see.
+  $(doc, ids.version).textContent = `, version ${policy.version.replace(/(-[0-9a-f]{8})[0-9a-f]{56}$/, "$1")}`
+  box.hidden = true
+  try {
+    const {title, markdown: text} = await readTerms(policy.url, env.fetch)
+    box.replaceChildren(...markdown(doc, text))
+    box.hidden = false
+    link.textContent = title
+    link.removeAttribute("href")
+  } catch (_error) {
+    // The link to policy.url stays.
+  }
+}
 
 /** The name `typed` spells, as a registry holds it: throws `name_empty` or `name_invalid`. */
 function readName(typed) {
@@ -277,10 +303,17 @@ export async function run(doc, env) {
     only(doc, "done-late")
   }
 
-  const termsAgain = askTerms(doc, env, () => {
-    creation.acceptPolicy()
-    return proceed()
-  })
+  // The box for terms that changed is empty each time they are shown, and the
+  // button waits for it.
+  const acceptAgain = $(doc, "accept-again")
+  const again = $(doc, "policy-again-submit")
+  const readyAgain = () => (again.disabled = !acceptAgain.checked)
+  const askAgain = () => {
+    acceptAgain.checked = false
+    readyAgain()
+  }
+  acceptAgain.addEventListener("change", readyAgain)
+  askAgain()
 
   const retry = $(doc, "retry")
   const proceed = async () => {
@@ -297,7 +330,9 @@ export async function run(doc, env) {
         return
       }
       if (error instanceof Refusal && error.reason === "policy_changed" && creation.config.policy) {
-        termsAgain(creation.config.policy)
+        showTerms(doc, env, creation.config.policy, TERMS_AGAIN)
+        askAgain()
+        only(doc, "policy-again")
         return
       }
       say(doc, "working-error", words(error))
@@ -349,6 +384,14 @@ export async function run(doc, env) {
   rename.addEventListener("click", () =>
     attempt(doc, rename, "rename-error", async () => {
       creation.rename(await creation.asks("lookup", () => creation.check($(doc, "rename-name").value)))
+      await proceed()
+    })
+  )
+
+  again.addEventListener("click", () =>
+    attempt(doc, again, "policy-again-error", async () => {
+      if (!acceptAgain.checked) return
+      creation.acceptPolicy()
       await proceed()
     })
   )

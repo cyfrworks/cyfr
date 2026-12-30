@@ -20,7 +20,6 @@ const WORDS = {
   no_account: "That passkey does not belong to an account here.",
   unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
   not_proven: "That passkey could not be checked. Try again.",
-  no_passkey: "This account has no passkey. Add one with your recovery code first.",
   name_taken: "That name is taken. Choose another.",
   name_empty: "Type your @name.",
   name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
@@ -39,6 +38,8 @@ const WORDS = {
   timed_out: "That took too long. Try again.",
   label_empty: "Give the key a name.",
   label_invalid: "Use plain letters, digits and signs for the name, 64 at most.",
+  perhaps_made: "No answer came, so the key may have been made. Look again before you make another.",
+  perhaps_ended: "No answer came, so the key may have ended. Look again.",
   not_your_namespace: "You may not publish under that name any more.",
   namespace_reserved: "Nothing can be published under that name now.",
   banned: "This account may not publish.",
@@ -55,6 +56,7 @@ export function words(error) {
   if (error instanceof Unreachable) return WORDS.unreachable
   if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN
   if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
+  if (error instanceof Refusal && error.detail.field === "purpose") return WORDS.bad_link
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held

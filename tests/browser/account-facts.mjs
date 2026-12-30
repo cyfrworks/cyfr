@@ -32,7 +32,9 @@ const step = (what) => console.log(`ok  ${what}`);
 const { homes, routed } = readHomes();
 const home = homeOf(homes, host);
 const proxy = await startProxy({ homes: [home], routed });
-const browser = await launchBrowser("chromium", proxy);
+// It puts aside a page that is left and shows it again as it was, as a person's
+// own does, where Playwright's settings would have it loaded anew.
+const browser = await launchBrowser("chromium", proxy, { ignoreDefaultArgs: ["--disable-back-forward-cache"] });
 try {
   const context = await browser.newContext();
   const [page, keys] = [await context.newPage(), passkeys([credential])];
@@ -147,11 +149,13 @@ try {
   assert.match(key, /^cyfr_pt_[a-z2-7]{52}$/);
   const holds = async (page) => (await page.evaluate(() => document.documentElement.outerHTML + JSON.stringify({ ...localStorage, ...sessionStorage }) + location.href)).includes(key);
   assert.equal(await holds(desk), true);
-  // Left and gone back to, as the browser had it.
+  // Left and gone back to: the page the browser put aside, without the key.
+  await desk.evaluate(() => (window.asLeft = true));
   await desk.goto(`${serves}/account/new`);
-  await desk.goBack();
+  // Playwright's own `goBack` waits for a page that is loaded, which this one is not.
+  await desk.evaluate(() => history.back()).catch(() => {});
+  await desk.waitForFunction(() => window.asLeft === true, null, { timeout: 15_000 });
   assert.equal(await holds(desk), false);
-  if (await desk.locator("#ask:not([hidden])").count()) await desk.locator("#open").click();
   const listed = desk.locator("#keys li");
   await listed.waitFor({ timeout: 15_000 });
   assert.match(await listed.textContent(), /^the proof's CYFR, for @newcomer, made .*, never used/);
@@ -160,7 +164,7 @@ try {
   await listed.locator("button.danger").click();
   await desk.locator("#no-keys:not([hidden])").waitFor({ timeout: 15_000 });
   await newcomer.close();
-  step("a key to publish with is shown once, is on the page no more once that was left, and is ended there");
+  step("a key to publish with is shown once, is gone from the page the browser put aside when it was left, and is ended there");
 
   await closeAccount(ask, identifier);
   assert.equal((await readLog(directory, identifier)).status, 410);

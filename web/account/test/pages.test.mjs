@@ -157,7 +157,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
       if (!passkey || (await verifyAssertion(proof, unb64(passkey.pub, 65), await sha256(utf8(jcs(unsigned))), ORIGIN, RP_ID)) !== "ok") return envelope(401, "BAD_SIGNATURE")
     }
     sent.push(request)
-    if (path.startsWith("/v1/tokens/")) return tokenWrite(request)
+    if (path.startsWith("/v1/tokens/")) return typeof sig === "string" ? envelope(401, "BAD_SIGNATURE") : tokenWrite(request)
     if (path === "/v1/legal/accept") {
       if (request.body.policy_version !== policy.version) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
       accepted.set(request.identifier, request.body.policy_version)
@@ -196,7 +196,6 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
       tokens.splice(at, 1)
       return json(200, {id: body.id})
     }
-    if (policy && accepted.get(identifier) !== policy.version) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
     if (!own.some(({namespace}) => namespace === body.namespace)) return envelope(403, "NOT_YOUR_NAMESPACE")
     const n = String(tokens.length + 1)
     const made = {id: `0f8fad5b-d9cb-469f-a165-${n.padStart(12, "0")}`, ...body, created_at: "2026-09-21T14:13:20Z", token: `cyfr_pt_${n.padStart(52, "a").replace(/\d/g, (d) => "bcdefghijk"[d])}`}
@@ -299,38 +298,29 @@ describe("/account/sign", () => {
     }
   })
 
-  test("signs a registry request with the account's one passkey, its kid the signer", async () => {
-    const net = world()
-    net.logs.set(signIn.identity.identifiers.alice, signIn.identity.entries)
-    const vector = signIn.answers.passkey_registry
-    const passkey = cannedPasskey(vector, (options) => {
-      assert.equal(b64(options.challenge), vector.digest)
-      assert.deepEqual(options.allow.map(b64), [signIn.keys.passkey_1.credential_id])
-    })
-    const {request} = signIn.requests.registry
-    const url = await sign(request, {passkeys: passkey, origin: ORIGIN, fetch: net.fetch})
-    assert.equal(url, `${request.return}#${signIn.fragments.answers.passkey_registry}`)
-    assert.equal(passkey.asked.length, 1)
-    assert.equal(describeRequest(request), "Claim the name @alice at cyfr.run")
-  })
-
-  test("with several passkeys listed, asks the person to pick one, then signs as that passkey", async () => {
-    const net = world()
-    const {env, code, identifier} = await accountWithPasskey(net)
-    const second = await authenticator(identity.keys.passkey_2, identifier)
-    const recovery = await Recovery.open({...env, passkeys: second}, await here(env), code)
-    await recovery.addPasskey()
-
-    const registryRequest = {...signIn.requests.registry.request.registry_request, identifier}
-    const request = {...signIn.requests.registry.request, registry_request: registryRequest}
-    second.calls.length = 0
-    const url = await sign(request, {...env, passkeys: second})
-    const listedIds = [identity.keys.passkey_1.credential_id, identity.keys.passkey_2.credential_id]
-    assert.deepEqual(second.calls[0].assert.allow.map(b64), listedIds, "the pick is among the account's passkeys")
-    assert.deepEqual(second.calls[1].assert.allow.map(b64), [identity.keys.passkey_2.credential_id])
-    const made = parseFragment(url.split("#")[1])
-    assert.equal(made.signer, identity.keys.passkey_2.kid)
-    assert.equal(b64(second.calls[1].assert.challenge), b64(await digest(request, made.signer)))
+  // A signature that a registry takes is good for whoever gets it: a stranger's
+  // page would have a key to publish with after one press.
+  test("signs nothing for a registry, whoever asks: a stranger's request is refused before any prompt, on each page that signs one", async () => {
+    const wire = read("registry_wire.json")
+    const {identifier} = signIn.answers.passkey_sign_in.answer
+    const audience = "https://evil.example"
+    const operations = Object.values(wire.requests).map(({request}) => request)
+    assert.ok(operations.some(({operation}) => operation === "tokens.mint"))
+    for (const {signer: _signer, sig: _sig, ...asked} of operations) {
+      const {request: like} = signIn.requests.sign_in
+      const request = {...like, purpose: "registry", audience, return: `${audience}/keys`, registry_request: {...asked, identifier}}
+      const text = fragment(request)
+      assert.throws(() => readSigned(text, now), {reason: "invalid_field", detail: {field: "purpose"}}, asked.operation)
+      for (const [page, run, hash] of [["sign", run_sign, `#${text}`], ["recover", recoveryRun, `#request=${text}`]]) {
+        const net = world()
+        net.logs.set(identifier, signIn.identity.entries)
+        const doc = documentFor(page)
+        const prompt = async () => assert.fail("a passkey was asked for")
+        await run(doc, {...environment({assert: prompt, create: prompt}, net), now: () => now, location: {hash}, navigate: () => assert.fail("navigated")})
+        const shown = doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)
+        assert.deepEqual([shown, doc.getElementById("refused-text").textContent], [["refused"], "This link does not work here."], `${page}, ${asked.operation}`)
+      }
+    }
   })
 
   test("refuses a request at its expiry, and takes one the millisecond before", () => {
@@ -1395,26 +1385,6 @@ describe("review regressions", () => {
     assert.notEqual(accepts[0].nonce, accepts[1].nonce)
   })
 
-  test("words every field of every registry operation's signed body", () => {
-    const bodies = {
-      "handle.claim": {handle: "mira"},
-      "policy.accept": {policy_version: "2026-11"},
-      "tokens.mint": {label: "laptop token", namespace: "acme-corp.example.com"},
-      "tokens.list": {},
-      "tokens.revoke": {id: "0f8fad5b-d9cb-469f-a165-70867728950e"},
-      "appeal.file": {action_type: "takedown", action_ref: "case-123", argument: "This names another entry."},
-      "publisher.claim": {slug: "example.com"},
-      "publisher.verify": {slug: "example.com", label: "founder token"}
-    }
-    for (const [operation, body] of Object.entries(bodies)) {
-      const request = structuredClone(signIn.requests.registry.request)
-      Object.assign(request.registry_request, {operation, body})
-      const words = describeRequest(request)
-      for (const value of Object.values(body)) assert.ok(words.includes(value), `${operation}: ${words}`)
-      assert.ok(words.includes("cyfr.run"), words)
-    }
-  })
-
   test("devices: a removal whose log read failed is sent again unchanged, without another passkey prompt", async () => {
     const net = world()
     const account = await accountWithPasskey(net)
@@ -1538,8 +1508,8 @@ describe("one press at a time", () => {
 describe("/account/publishing", () => {
   // The page of an account named alice, whose passkey answers, and what its
   // browser keeps.
-  async function publishing({policy = null, publishers = []} = {}) {
-    const net = world({policy})
+  async function publishing({publishers = []} = {}) {
+    const net = world({policy: null})
     const account = await accountWithPasskey(net)
     net.publishers.set(account.identifier, publishers)
     const before = account.passkey.calls.length
@@ -1640,56 +1610,84 @@ describe("/account/publishing", () => {
     assert.deepEqual([nameless.page.at("make").hidden, nameless.page.at("no-name").hidden], [true, false])
   })
 
-  test("a key whose answer was lost is found by looking again, and can be ended there", async () => {
-    const {net, page} = await publishing()
-    const {at, lines, make} = page
+  const PERHAPS_MADE = "No answer came, so the key may have been made. Look again before you make another."
+  const PERHAPS_ENDED = "No answer came, so the key may have ended. Look again."
+
+  test("a key whose answer was lost may have been made: no other is, until the list was read again, where it can be ended", async () => {
+    const {net, page, prompts} = await publishing()
+    const {doc, at, lines, make} = page
+    const says = () => [at("list-error").textContent, at("look").hidden, at("make-key").disabled]
     await at("open").click()
+    await make("phone")
+    at("saved").click()
     net.lose("/v1/tokens/mint")
     await make("laptop")
-    assert.deepEqual([shown(page.doc), at("list-error").textContent, at("look").hidden, lines()], [["list"], "CYFR could not be reached. Check your connection and try again.", false, []])
+    assert.deepEqual([shown(doc), says(), lines().length, doc.activeElement === at("look")], [["list"], [PERHAPS_MADE, false, true], 1, true])
+    // Ending another key, or a list that does not come, does not make it known.
+    at("keys").children[0].children[1].click()
+    await at("keys").children[0].children[2].click()
+    assert.deepEqual([lines(), says()], [[], [PERHAPS_MADE, false, true]])
+    net.lose("/v1/tokens/list")
     await at("look").click()
-    assert.deepEqual([lines().length, at("look").hidden, at("list-error").textContent, everything(page.doc).includes(net.tokens[0].token)], [1, true, "", false])
+    assert.deepEqual(says(), ["CYFR could not be reached. Check your connection and try again.", false, true])
+    const asked = prompts()
+    await at("look").click()
+    assert.deepEqual([lines().length, says(), prompts(), at("label").value], [1, ["", true, false], asked + 1, "laptop"])
+    assert.equal(everything(doc).includes(net.tokens[0].token), false)
     at("keys").children[0].children[1].click()
     net.lose("/v1/tokens/revoke")
     await at("keys").children[0].children[2].click()
-    assert.deepEqual([net.tokens.length, lines().length, at("look").hidden], [0, 1, false])
+    assert.deepEqual([net.tokens.length, lines().length, says()], [0, 1, [PERHAPS_ENDED, false, true]])
     await at("look").click()
-    assert.deepEqual(lines(), [])
+    assert.deepEqual([lines(), says()], [[], ["", true, false]])
+    await make("laptop")
+    assert.deepEqual(shown(doc), ["made"])
+  })
+
+  test("keys of one name are told apart, in their rows and in the question that ends one", async () => {
+    const {net, page} = await publishing()
+    const {at, lines, make} = page
+    await at("open").click()
+    for (const name of ["laptop", "phone", "laptop"]) {
+      await make(name)
+      at("saved").click()
+    }
+    net.tokens[0].id = `aaaaaaaa${net.tokens[0].id.slice(8)}`
+    await at("open").click()
+    assert.deepEqual(lines().map((line) => line.split(", for ")[0]), ["laptop (aaaaaaaa)", "phone", "laptop (0f8fad5b)"])
+    assert.equal(new Set(lines()).size, 3)
+    const row = at("keys").children[2]
+    row.children[1].click()
+    assert.match(row.children[1].textContent, /^End laptop \(0f8fad5b\)\? /)
+    await row.children[2].click()
+    assert.deepEqual([net.tokens.map(({id}) => id.slice(0, 8)), lines().map((line) => line.split(", for ")[0])], [["aaaaaaaa", "0f8fad5b"], ["laptop", "phone"]])
+  })
+
+  test("looking again draws what one may publish as anew, and what was chosen stays", async () => {
+    const {net, page, identifier} = await publishing({publishers: ["acme-corp.example.com"]})
+    const {at, make} = page
+    const offered = () => at("namespace").children.map(({value}) => value)
+    await at("open").click()
+    net.lose("/v1/tokens/mint")
+    await make("laptop", "acme-corp.example.com")
+    net.publishers.set(identifier, ["acme-corp.example.com", "example.org"])
+    await at("look").click()
+    assert.deepEqual([offered(), at("namespace").value], [["alice", "acme-corp.example.com", "example.org"], "acme-corp.example.com"])
   })
 
   test("an answer that is no key's, as something between may give, makes none on the page, and is looked for again", async () => {
     const {net, page} = await publishing()
     const {at, lines, make} = page
     await at("open").click()
-    for (const answer of ["<html>Sign in to this network</html>", "{}", JSON.stringify({id: "x", token: "cyfr_pt_x"})]) {
+    const answers = ["<html>Sign in to this network</html>", "{}", JSON.stringify({id: "x", token: "cyfr_pt_x"})]
+    for (const [nth, answer] of answers.entries()) {
       net.answers = answer
       await make("laptop")
-      assert.deepEqual([shown(page.doc), at("list-error").textContent, at("look").hidden, at("key").textContent, lines()], [["list"], "CYFR could not be reached. Check your connection and try again.", false, "", []], answer)
+      assert.deepEqual([shown(page.doc), at("list-error").textContent, at("look").hidden, at("key").textContent, lines().length], [["list"], PERHAPS_MADE, false, "", nth], answer)
+      net.answers = null
+      await at("look").click()
+      assert.equal(lines().length, nth + 1, "what the registry made is there")
     }
-    net.answers = null
-    await at("look").click()
-    assert.equal(lines().length, 3, "what the registry made is there")
-  })
-
-  test("terms that changed are asked for before the key is made, and again when they change once more", async () => {
-    const policy = {version: "v1", url: `${ORIGIN}/terms`}
-    const {net, page, prompts} = await publishing({policy})
-    const {doc, at, make} = page
-    await at("open").click()
-    policy.version = "v2"
-    await make("laptop")
-    assert.deepEqual([shown(doc), at("policy-again-version").textContent, at("policy-again-submit").disabled, net.tokens.length], [["policy-again"], ", version v2", true, 0])
-    const accepts = async () => {
-      at("accept-again").checked = true
-      at("accept-again").handlers.change()
-      await at("policy-again-submit").click()
-    }
-    policy.version = "v3"
-    await accepts()
-    assert.deepEqual([shown(doc), at("policy-again-version").textContent, at("accept-again").checked, net.tokens.length], [["policy-again"], ", version v3", false, 0])
-    const asked = prompts()
-    await accepts()
-    assert.deepEqual([shown(doc), at("key").textContent, net.tokens[0].label, prompts()], [["made"], net.tokens[0].token, "laptop", asked + 2])
   })
 
   test("a passkey refused at the list is not asked twice again, and an answer that comes too late sends nothing", async () => {
@@ -2325,7 +2323,6 @@ describe("/account/new terms", () => {
 async function recovering(name = "sign_in", {wrap = (env) => env, prepare = () => {}, request = signIn.requests[name].request} = {}) {
   const net = world()
   const account = await accountWithPasskey(net)
-  const own = request.registry_request ? {...request, registry_request: {...request.registry_request, identifier: account.identifier}} : request
   const browser = await holdingAndMaking(account.identifier)
   const made = await authenticator(identity.keys.passkey_2, account.identifier)
   browser.assert = async (options) => {
@@ -2335,16 +2332,16 @@ async function recovering(name = "sign_in", {wrap = (env) => env, prepare = () =
   prepare(net)
   const went = []
   const env = recordingPosts(
-    wrap({...account.env, passkeys: browser, location: {hash: `#request=${fragment(own)}`}, navigate: (url) => went.push(url)})
+    wrap({...account.env, passkeys: browser, location: {hash: `#request=${fragment(request)}`}, navigate: (url) => went.push(url)})
   )
-  env.clock.now = Math.min(own.expires_at, own.registry_request?.expires_at ?? Infinity) - 60000
+  env.clock.now = request.expires_at - 60000
   const doc = documentFor("recover")
   await recoveryRun(doc, env)
   doc.getElementById("code-input").value = account.code
   await doc.getElementById("enter-code").click()
   const shown = () => doc.querySelectorAll().filter((section) => !section.hidden).map((section) => section.id)
   const text = (id) => doc.getElementById(id).textContent
-  return {...account, net, env, browser, doc, went, request: own, shown, text, press: (id) => doc.getElementById(id).click()}
+  return {...account, net, env, browser, doc, went, request, shown, text, press: (id) => doc.getElementById(id).click()}
 }
 
 // The recovery page signs a confirmation too, with the passkey it made: what
@@ -2370,7 +2367,7 @@ test("the recovery page draws the change a confirmation signs with its facts, an
 })
 
 test("the sign page names who asks and gets the answer, beside what is asked, whatever is asked", async () => {
-  const asks = {sign_in: "Sign in to https://evil.example", confirm: "Confirm a change to your CYFR", registry: "Claim the name @alice at cyfr.run"}
+  const asks = {sign_in: "Sign in to https://evil.example", confirm: "Confirm a change to your CYFR"}
   for (const [name, asked] of Object.entries(asks)) {
     const audience = "https://evil.example"
     const request = {...signIn.requests[name].request, audience, return: `${audience}/login`}
@@ -2436,8 +2433,8 @@ describe("/account/recover on the way to a CYFR", () => {
   const ceremonies = ({calls}) => calls.map((call) => Object.keys(call)[0])
   const answered = (url) => parseFragment(url.split("#")[1])
 
-  test("names the account and what is asked, makes a passkey, and answers with it alone: a sign-in at once, any other where it says what is signed", async () => {
-    const asks = {sign_in: "Sign in to https://alice.example", confirm: "Confirm a change to your CYFR", registry: "Claim the name @alice at cyfr.run"}
+  test("names the account and what is asked, makes a passkey, and answers with it alone: a sign-in at once, a change where it says what is signed", async () => {
+    const asks = {sign_in: "Sign in to https://alice.example", confirm: "Confirm a change to your CYFR"}
     for (const [name, asked] of Object.entries(asks)) {
       const {browser, went, request, identifier, net, shown, text, press} = await recovering(name)
       const by = "Asked by https://alice.example, where your answer goes. Close this page if you did not expect that."
@@ -2454,12 +2451,11 @@ describe("/account/recover on the way to a CYFR", () => {
       assert.deepEqual(ceremonies(browser), ["create", "assert"])
       assert.equal(browser.calls[0].create.name, "@alice")
       assert.deepEqual(browser.calls[1].assert.allow.map(b64), [identity.keys.passkey_2.credential_id], name)
-      const signer = name === "registry" ? identity.keys.passkey_2.kid : undefined
-      assert.equal(b64(browser.calls[1].assert.challenge), b64(await digest(request, signer)), name)
+      assert.equal(b64(browser.calls[1].assert.challenge), b64(await digest(request)), name)
       assert.equal(went.length, 1)
       assert.ok(went[0].startsWith(`${request.return}#`))
       const answer = answered(went[0])
-      assert.deepEqual([answer.identifier, answer.credential_id, answer.signer], [identifier, identity.keys.passkey_2.credential_id, signer])
+      assert.deepEqual([answer.identifier, answer.credential_id], [identifier, identity.keys.passkey_2.credential_id])
       assert.equal(net.logs.get(identifier).at(-1).key.kid, identity.keys.passkey_2.kid)
     }
   })
@@ -2477,18 +2473,6 @@ describe("/account/recover on the way to a CYFR", () => {
     assert.equal(text("make-name"), identifier)
     await press("make-passkey")
     assert.equal(browser.calls[0].create.name, identifier)
-  })
-
-  test("a request another account is to sign is refused at the code", async () => {
-    const request = signIn.requests.registry.request
-    const net = world()
-    const {env, code} = await accountWithPasskey(net)
-    const doc = documentFor("recover")
-    await recoveryRun(doc, {...env, now: () => request.registry_request.expires_at - 1, location: {hash: `#request=${fragment(request)}`}})
-    doc.getElementById("code-input").value = code
-    await doc.getElementById("enter-code").click()
-    assert.equal(doc.getElementById("enter-error").textContent, "That recovery code is for another account.")
-    assert.equal(doc.getElementById("make").hidden, true)
   })
 
   test("a request past its time once the passkey is made says so and offers to start the sign-in again, where it came from", async () => {
@@ -2510,17 +2494,6 @@ describe("/account/recover on the way to a CYFR", () => {
       assert.equal(doc.getElementById("continue").hidden, true, "no button for a request that takes no answer")
       assert.deepEqual(ceremonies(browser), asked)
     }
-  })
-
-  test("a registry request whose own time has passed is not answered, though the CYFR's has not", async () => {
-    const {env, went, request, text, press, doc} = await recovering("registry")
-    await press("make-passkey")
-    env.clock.now = request.registry_request.expires_at
-    assert.ok(env.clock.now < request.expires_at)
-    await press("continue")
-    assert.deepEqual(went, [])
-    assert.match(text("return-error"), /has expired/)
-    assert.deepEqual([doc.getElementById("start-again").hidden, text("start-again")], [false, "Go back to https://alice.example"])
   })
 
   test("a device added in another tab, before the passkey is asked for or while its prompt waits, is under it: one passkey, and back", async () => {
@@ -2601,7 +2574,7 @@ describe("/account/recover on the way to a CYFR", () => {
 test("a request past its time leads back to the CYFR that sent it, on each page that signs one: a sign-in starts again there", async () => {
   const env = {...environment(null, world()), navigate: () => assert.fail("navigated")}
   for (const [page, run, carried] of [["sign", run_sign, (text) => text], ["recover", recoveryRun, (text) => `request=${text}`]]) {
-    for (const [name, leads] of [["sign_in", "Start again at"], ["confirm", "Go back to"], ["registry", "Go back to"]]) {
+    for (const [name, leads] of [["sign_in", "Start again at"], ["confirm", "Go back to"]]) {
       const {request} = signIn.requests[name]
       const doc = documentFor(page)
       await run(doc, {...env, now: () => request.expires_at, location: {hash: `#${carried(signIn.fragments.requests[name])}`}})
@@ -2655,21 +2628,17 @@ describe("ways on", () => {
     assert.equal(doc.getElementById("start-again").textContent, "Start again at https://alice.example")
   })
 
-  test("offers no @name for a confirmation or a registry signature, refused or not", async () => {
+  test("offers no @name for a confirmation, refused or not", async () => {
     const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
     const net = world()
-    const {identifier} = await accountWithPasskey(net)
-    const {request: registry} = signIn.requests.registry
-    const requests = [signIn.requests.confirm.request, {...registry, registry_request: {...registry.registry_request, identifier}}]
-    for (const request of requests) {
-      const doc = documentFor("sign")
-      const refusing = {assert: async () => { throw refused() }}
-      await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${fragment(request)}`}, navigate: () => assert.fail("navigated")})
-      assert.equal(doc.getElementById("new-way").hidden, true, request.purpose)
-      await doc.getElementById("use-passkey").click()
-      assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.", request.purpose)
-      assert.equal(doc.getElementById("new-way").hidden, true, request.purpose)
-    }
+    await accountWithPasskey(net)
+    const doc = documentFor("sign")
+    const refusing = {assert: async () => { throw refused() }}
+    await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${signIn.fragments.requests.confirm}`}, navigate: () => assert.fail("navigated")})
+    assert.equal(doc.getElementById("new-way").hidden, true)
+    await doc.getElementById("use-passkey").click()
+    assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.")
+    assert.equal(doc.getElementById("new-way").hidden, true)
   })
 
   // Every section starts hidden, so a page shows nothing before it has read its
@@ -2857,11 +2826,9 @@ describe("ways on", () => {
   })
 
   test("a change to sign gets nobody an @name: the new page refuses its request", async () => {
-    for (const name of ["confirm", "registry"]) {
-      const doc = documentFor("new")
-      await createdRun(doc, {...environment(null, world()), location: {hash: `#request=${signIn.fragments.requests[name]}`}})
-      assert.deepEqual([doc.getElementById("refused").hidden, doc.getElementById("refused-text").textContent], [false, "This link does not work here."], name)
-    }
+    const doc = documentFor("new")
+    await createdRun(doc, {...environment(null, world()), location: {hash: `#request=${signIn.fragments.requests.confirm}`}})
+    assert.deepEqual([doc.getElementById("refused").hidden, doc.getElementById("refused-text").textContent], [false, "This link does not work here."])
   })
 
   test("going back to the CYFR takes the page's place in the tab: Back never opens a request already answered", async () => {
