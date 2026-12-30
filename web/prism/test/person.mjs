@@ -58,8 +58,8 @@ export function fill(kind, name, secret, hosts) {
 
 /** In the application: says `text` in the thread. */
 export function say(text) {
-  document.querySelector("textarea").value = text;
-  document.querySelector("button.send").click();
+  document.querySelector(".composer textarea").value = text;
+  document.querySelector(".composer button.send").click();
 }
 
 /** What is done in `page` at the home whose kernel document's address matches `kernel`. */
@@ -89,7 +89,7 @@ export function person(page, kernel) {
 
   /** Stores a credential through the application's button, the kernel's form and a signature. */
   async function store(kind, name, secret, hosts) {
-    await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+    await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
     await page.call(APP, click, "button", "Add a credential");
     await page.waitFor(kernel, "the secret form", says, FORM, "Add a credential");
     await page.call(kernel, fill, kind, name, secret, hosts);

@@ -4,8 +4,10 @@
 package brainwire
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
+	"io"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -13,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
 type wireVectors struct {
@@ -84,10 +88,11 @@ type wireVectors struct {
 		} `json:"cases"`
 	} `json:"uuid"`
 	Read []struct {
-		Name  string         `json:"name"`
-		From  string         `json:"from"`
-		Line  string         `json:"line"`
-		Reads map[string]any `json:"reads"`
+		Name   string         `json:"name"`
+		From   string         `json:"from"`
+		Line   string         `json:"line"`
+		Masked bool           `json:"masked"`
+		Reads  map[string]any `json:"reads"`
 	} `json:"read"`
 	Refuse []struct {
 		Name      string `json:"name"`
@@ -182,6 +187,71 @@ func TestAnAskIsWrittenWithAsMuchAsCYFRReadsOfOne(t *testing.T) {
 	}
 }
 
+// Why a command was not done can end in anything the system or a program
+// says. It is written within its bound, its kind kept.
+func TestWhateverARefusalSaysIsWrittenWithinItsBound(t *testing.T) {
+	for _, c := range []struct{ said, begins, ends string }{
+		{"It did not start: no such file.", "It did not start: no such file.", ""},
+		{"It did not start: " + strings.Repeat("x", 1<<20), "It did not start: xxx", cutMark},
+		{"It did not start: " + strings.Repeat("a line\n", 1<<16) + "quota exhausted", "It did not start: " + cutMark + "\n", "quota exhausted"},
+		{strings.Repeat("é", 1<<20), "éé", cutMark},
+		{strings.Repeat("\xffa", MaxDetailBytes), "\uFFFDa\uFFFDa", cutMark},
+		// A terminal's code is no words, wherever the cut would fall and
+		// whatever is in it.
+		{strings.Repeat("x", MaxDetailBytes-5) + "\x1b]0;A\x07 and more", "xxx", "x a" + cutMark},
+		{strings.Repeat("x", MaxDetailBytes-5) + "\x1b[31m and more", "xxx", "x a" + cutMark},
+		{"\x1b]0;a: b\x07" + strings.Repeat("x", MaxDetailBytes+1), "xxx", "x" + cutMark},
+	} {
+		var out bytes.Buffer
+		if err := NewConn("test", &out, io.Discard).Refuse("r", c.said); err != nil {
+			t.Fatalf("%.40q is not written: %v", c.said, err)
+		}
+		_, members, err := ReadLine(bytes.TrimSuffix(out.Bytes(), []byte("\n")), Events)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := Str(members, "reason"); len(got) > MaxDetailBytes || !strings.HasPrefix(got, c.begins) || !strings.HasSuffix(got, c.ends) {
+			t.Errorf("%.40q is written as %.80q, %d bytes", c.said, got, len(got))
+		}
+	}
+}
+
+// A program can be given a credential, and what it says is masked before its
+// holder reads it. What was within its bound as it was written is so still by
+// the holder's count, which takes each mask as one byte.
+func TestWhatIsMaskedOnItsWayIsWithinItsBoundStill(t *testing.T) {
+	for _, secret := range []string{"demo1234", "demo-demo-demo-1234"} {
+		words := strings.Repeat(secret+" ", 8)
+		words += strings.Repeat("x", MaxDetailBytes-len("It failed: ")-len(words))
+		sentence := Reason("It failed", []byte(words))
+		if len(sentence) != MaxDetailBytes {
+			t.Fatalf("%d bytes", len(sentence))
+		}
+		var out bytes.Buffer
+		c := NewConn("test", &out, io.Discard)
+		failed := NewEvent("error").Set("type", "provider_error").Set("message", sentence)
+		text := sentence + strings.Repeat("x", MaxQuestionBytes-MaxDetailBytes)
+		asked := NewEvent("question").Set("question", "q").Set("kind", "choice").Set("text", text).Set("decline", true).
+			Set("options", []map[string]string{{"id": "a", "label": "Yes", "is": "allow_once"}})
+		if err := errors.Join(c.Refuse("r", sentence), c.Emit(failed), c.Emit(asked)); err != nil {
+			t.Fatal(err)
+		}
+		lines, killed := locusbackends.NewLines([]string{secret}).Write(out.Bytes())
+		if killed || len(lines) != 3 {
+			t.Fatalf("%d lines, killed %v", len(lines), killed)
+		}
+		for _, line := range lines {
+			if strings.Contains(line, secret) || strings.Count(line, "[REDACTED]") != 8 {
+				t.Errorf("%.80q is not masked", line)
+			}
+			counted := strings.ReplaceAll(line, "[REDACTED]", "*")
+			if _, _, err := ReadLine([]byte(counted), Events); err != nil {
+				t.Errorf("%.80q: %v", line, err)
+			}
+		}
+	}
+}
+
 func sorted(s []string) []string {
 	out := append([]string{}, s...)
 	sort.Strings(out)
@@ -262,6 +332,13 @@ func TestTheVectorsLinesReadAsTheySay(t *testing.T) {
 	v := loadWireVectors(t)
 	of := map[string]map[string]Spec{"holder": Commands, "driver": Events}
 	for _, c := range v.Read {
+		if c.Masked {
+			// Its holder's to read. A driver holds what it writes to every byte.
+			if _, _, err := ReadLine([]byte(c.Line), of[c.From]); !errors.Is(err, ErrUnreadable) {
+				t.Fatalf("%s is no line of a driver's: %v", c.Name, err)
+			}
+			continue
+		}
 		_, members, err := ReadLine([]byte(c.Line), of[c.From])
 		if err != nil {
 			t.Fatalf("%s: %v", c.Name, err)

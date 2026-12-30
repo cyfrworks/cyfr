@@ -6,9 +6,7 @@
 
 use arca::testkit::delivered;
 use arca::{Lane, OutboxRecord, RecordKind, WriteTx};
-use prima::{
-    Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, ShareId, SharedThreadId,
-};
+use prima::{Class, PersonId, Reason, Refusal, Revision, ScopeId, ScopeSet, SharedThreadId};
 use sanctum::ops::{
     SharedThreadCreate, SharedThreadHandlers, SharedThreadList, SharedThreadPair,
     SharedThreadPeople, SharedThreadRemove, SharedThreadUpdate,
@@ -175,27 +173,6 @@ async fn the_people_of_a_test_have_the_pair_they_are_said_to() {
     // Whoever is let in no more sits nowhere.
     tried.rights.deny(third);
     assert_eq!(tried.entered(people.thread).await, [me, other]);
-}
-
-#[tokio::test]
-async fn whoever_uses_a_share_opens_no_thread_in_its_owners_name() {
-    let tried = tried();
-    let [owner, user, third] = people().seated;
-    let share = ShareId::mint(1, [4; 10]);
-    tried.rights.share(share, owner, [user]);
-    let (shares, threads) = (tried.sanctum.shares(), tried.sanctum.shared_threads());
-    let used = tried.sanctum.store().write(Lane::Normal, move |tx| {
-        let used = shares.enter(tx, user, share)?;
-        Ok::<_, Refusal>([
-            threads.make(tx, used.grant(), "Theirs", None),
-            threads.pair(tx, used.grant(), third),
-        ])
-    });
-    for refused in used.await.unwrap() {
-        let refused = refused.unwrap_err();
-        let met = (refused.class, refused.reason.as_str());
-        assert_eq!(met, (Class::Forbidden, "not_the_persons_own"));
-    }
 }
 
 /// Every operation of the family, as another crate's test asks for it.

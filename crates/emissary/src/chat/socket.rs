@@ -248,7 +248,7 @@ impl Open {
     }
 
     /// Closes it, with leave to come back to where it was.
-    async fn leaves(&mut self) {
+    pub(super) async fn leaves(&mut self) {
         let _ = self.writes(Kind::Close, &COMES_BACK.to_be_bytes()).await;
     }
 

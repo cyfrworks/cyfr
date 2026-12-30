@@ -29,8 +29,8 @@ use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
-    Definition, Disclosure, EntryField, Fact, Line, LineKind, Program, ProgramKey, StorageAction,
-    ToolServer, Withdrawal, preview, unshowable,
+    Definition, Disclosure, EntryField, Fact, Lent, Line, LineKind, Program, ProgramKey,
+    StorageAction, ToolServer, Withdrawal, preview, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -47,7 +47,7 @@ use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, 
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
-use crate::vault::{NOT_NEXT, VaultEntry, known};
+use crate::vault::{NO_ENTRY, NOT_NEXT, VaultEntry, known};
 
 /// Rises with every change to any card: whoever shows cards looks again.
 pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
@@ -60,12 +60,21 @@ pub const CARD_SETTLED: RecordKind = RecordKind::new("sanctum.card.settled");
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardSettled {
     pub card: CardId,
-    /// Whether whoever asked asks again, and is decided then: its person said
-    /// yes, or the credential it asked about is no more, and the home says so.
-    /// One that was denied, was cancelled, expired or was withdrawn otherwise
-    /// is answered no.
-    #[serde(rename = "allowed")]
-    pub asks_again: bool,
+    /// Whether its person said yes.
+    pub allowed: bool,
+    /// Whether it was withdrawn because the credential it asked about is no
+    /// more, which is said only where it is so: nobody said no.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub gone: bool,
+}
+
+impl CardSettled {
+    /// Whether whoever asked asks again, and is decided then: allowed, or told
+    /// that there is no such credential. One that was denied, was cancelled,
+    /// expired or was withdrawn otherwise is answered no.
+    pub fn asks_again(&self) -> bool {
+        self.allowed || self.gone
+    }
 }
 
 /// How long a confirmation waits for its signature.
@@ -145,7 +154,7 @@ pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
     Reason::new("line_without_asker"),
     "Only a run or a turn asks this.",
 );
-pub(crate) const NO_CREDENTIAL: Refusal = Refusal::new(
+const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
@@ -154,6 +163,16 @@ const PLACED_ELSEWHERE: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_placed_elsewhere"),
     "That credential is sent another way.",
+);
+const REGISTRY_CREDENTIAL_GONE: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("registry_credential_gone"),
+    "The credential chosen for this registry can no longer be used. Choose another for it in Settings.",
+);
+const NOT_FOR_REGISTRY: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("registry_credential_unfit"),
+    "Choose a credential you keep for registries, one that may be sent to this address with GET and HEAD.",
 );
 const NO_TOOL: Refusal = Refusal::new(
     Class::NotFound,
@@ -286,6 +305,10 @@ impl Surface {
     }
 }
 
+/// What stands in the line of an operation in the place of its digest's kind,
+/// where it would have an entry send somewhere else than now.
+const ELSEWHERE: &str = "elsewhere";
+
 /// The card of the settlement tables that a guarded call of `line` is asked
 /// on, as the tables say of the one it is: what is allowed once at a time is
 /// asked on a card of its own. One they do not know is asked as strictly as
@@ -296,7 +319,13 @@ fn asked_on(catalog: &Catalog, line: &str) -> authority::Card {
     let approval = decl.and_then(|decl| decl.turn_approval);
     let entry = entry_of(line).and_then(|it| EntryRef::parse(it).ok());
     let kind = entry.map(|it| it.kind);
-    let card = line_of(line).and_then(|it| authority::tables().card_of(it, what, approval, kind));
+    let done = authority::Done {
+        what,
+        approval,
+        entry: kind,
+        elsewhere: line.split(':').nth(2) == Some(ELSEWHERE),
+    };
+    let card = line_of(line).and_then(|it| authority::tables().card_of(it, done));
     card.unwrap_or(authority::Card::LineSecret)
 }
 
@@ -485,17 +514,17 @@ pub(crate) fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
         row.verdict,
         Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
     );
-    ends(rows, row, answered && is_yes)
-}
-
-/// The same, where whoever asked `asks_again` or is answered no
-/// (`CardSettled`).
-fn ends(rows: &RowsMut<'_, '_>, row: &mut CardRow, asks_again: bool) -> Kept<()> {
-    keep(rows, row)?;
     let settled = CardSettled {
         card: row.id,
-        asks_again,
+        allowed: answered && is_yes,
+        gone: false,
     };
+    ends(rows, row, settled)
+}
+
+/// The same, with what whoever asked is told of it.
+fn ends(rows: &RowsMut<'_, '_>, row: &mut CardRow, settled: CardSettled) -> Kept<()> {
+    keep(rows, row)?;
     let record = OutboxRecord {
         kind: CARD_SETTLED,
         source_id: row.id.to_string(),
@@ -960,8 +989,10 @@ pub(crate) fn fresh(
     let defining = defining.map_err(|why| why.at(Stage::Fresh))?;
     let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
     let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
-    // No operation is of more than one of the three.
-    let stood = defining.stood.or(replacing.stood).or(through.stood);
+    let lending = crate::handlers::lending(&rows, found, decl, asked)?;
+    // No operation is of more than one of the four.
+    let stood = defining.stood.or(replacing.stood);
+    let stood = stood.or(through.stood).or(lending.stood);
     if let Some(mut row) = named {
         // A signature is good for a while, and for what its card said. One
         // that was not used in it, or that was given for a thing that stands
@@ -988,6 +1019,9 @@ pub(crate) fn fresh(
             row.state = CardState::Withdrawn;
             close(&rows, &mut row).map_err(read)?;
         }
+        // What it would have its person sign for is not so any more.
+        row.state = CardState::Withdrawn;
+        close(&rows, &mut row).map_err(read)?;
     }
     // A change is signed at the address its caller reached the home at: a
     // session's, or the one a device connected to.
@@ -1006,6 +1040,7 @@ pub(crate) fn fresh(
     also.extend(broadening);
     also.extend(naming);
     also.extend(through.said);
+    also.extend(lending.said);
     let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     let asked = Content {
         args: asked,
@@ -1138,7 +1173,7 @@ pub(crate) fn lost(
         Definition::Program(it) => {
             let caller = Defined::Program(&it.server).caller(&it.definition);
             for EntryField { entry, field } in &it.environment {
-                let asked = (&caller, &*secret_line(*entry, field));
+                let asked = (&caller, &*secret_line(*entry, field, &[]));
                 let its = (*entry, None);
                 found(*entry, given(core, rows, athanor, asked, its, read))?;
             }
@@ -1308,7 +1343,8 @@ impl From<StoreError> for Stop {
 /// with them.
 struct Offer {
     entry: EntryRow,
-    share: Option<ShareId>,
+    /// The share it is theirs to use by, and which revision that is at.
+    share: Option<(ShareId, u64)>,
 }
 
 impl Offer {
@@ -1336,7 +1372,7 @@ impl Offer {
     /// How a standing answer names it.
     fn named(&self) -> String {
         match self.share {
-            Some(share) => share.to_string(),
+            Some((share, _)) => share.to_string(),
             None => self.entry.id.to_string(),
         }
     }
@@ -1425,9 +1461,14 @@ fn credential_line(offer: &str, where_to: &Digest) -> String {
     format!("credential:{offer}:{where_to}")
 }
 
-/// The line of showing `field` of `entry` to code.
-fn secret_line(entry: EntryId, field: &str) -> String {
-    format!("secret:{entry}:{field}")
+/// The line of showing `field` of `entry` to code, which sends to `addresses`
+/// that its person gave it.
+fn secret_line(entry: EntryId, field: &str, addresses: &[String]) -> String {
+    let line = format!("secret:{entry}:{field}");
+    if addresses.is_empty() {
+        return line;
+    }
+    format!("{line}:{}", Digest::of(addresses.join("\n").as_bytes()))
 }
 
 /// Whether `entry` is one that is attached to what is asked for its person: a
@@ -1506,7 +1547,7 @@ fn named(
         let shared = core.judge.offered(rows, belief, found.person)?;
         offers.extend(shared.into_iter().map(|(share, entry)| Offer {
             entry,
-            share: Some(share.id),
+            share: Some((share.id, share.revision)),
         }));
         Ok(offers)
     };
@@ -1583,7 +1624,12 @@ fn named(
                 about,
             }])
         }
-        LineKind::Secret { need, field, .. } => {
+        LineKind::Secret {
+            need,
+            field,
+            addresses,
+            ..
+        } => {
             if !is_shown(field, MAX_NAME_CHARS) {
                 return Err(UNSHOWN.into());
             }
@@ -1595,7 +1641,7 @@ fn named(
                 read(entry) && offer.share.is_none() && wanted
             };
             let way = |offer: Offer| Way {
-                line: secret_line(offer.entry.id, field),
+                line: secret_line(offer.entry.id, field, addresses),
                 about: vec![format!("Show {field} of {}", offer.entry.name)],
                 offer: Some(offer),
             };
@@ -1646,6 +1692,7 @@ fn named(
             on,
             entry,
             registry,
+            elsewhere,
         } => {
             let decl = asked_about(&core.catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
             let address = registry.as_ref().map(|it| it.address.as_str());
@@ -1655,27 +1702,40 @@ fn named(
             }
             // What its person keeps for the registry goes with it, as it is
             // now: with another one it is asked again.
-            let offer = match registry {
+            let credential = registry.as_ref().and_then(|it| it.credential);
+            // Which one, or that there is none, is said beside the address:
+            // the answers to each are told apart where they are taken back.
+            let offer: Option<Offer> = match credential {
                 None => None,
-                Some(registry) => {
-                    let kept = kept_for_a_registry(rows, found.athanor, registry.credential)?;
+                Some(credential) => {
+                    let kept = kept_for_a_registry(rows, found.athanor, credential)?;
                     Some(Offer {
-                        entry: kept.ok_or(NO_CREDENTIAL)?,
+                        entry: kept.ok_or(REGISTRY_CREDENTIAL_GONE)?,
                         share: None,
                     })
                 }
             };
             // Another credential is another answer's, also one that is kept
-            // for the same registry.
-            let credential = registry.as_ref().map(|it| it.credential);
+            // for the same registry, and so is none.
             let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
+            // Before what may be long, of which the end is cut off.
+            let with = registry.as_ref().map(|_| match &offer {
+                Some(offer) => format!(" with the credential {}", offer.entry.name),
+                None => " without a credential".to_owned(),
+            });
+            let with = with.unwrap_or_default();
             let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
-            let said = Digest::of(said.as_bytes());
+            let said = Digest::of(said.as_bytes()).to_string();
+            let said = if *elsewhere {
+                said.replacen("sha256", ELSEWHERE, 1)
+            } else {
+                said
+            };
             let entry = entry.as_ref().map(|it| it.unversioned().to_string());
             Ok(vec![Way {
                 line: format!("operation:{operation}:{said}:{}", entry.unwrap_or_default()),
                 offer,
-                about: vec![format!("{}: {on}{at}", decl.title)],
+                about: vec![format!("{}{with}: {on}{at}", decl.title)],
             }])
         }
     }
@@ -1992,6 +2052,27 @@ fn attaching(
     })
 }
 
+/// Fails where what `allowed` attaches may be attached no more
+/// (`Cards::stands`).
+pub(crate) fn stands(core: &Core, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
+    let Some(held) = &allowed.credential else {
+        return Ok(());
+    };
+    let of = &held.binding;
+    let same = grants::same(&core.rows(tx), of.entry, of.revision);
+    same.map_err(|why| if why == NO_ENTRY { NO_CREDENTIAL } else { why })?;
+    let Some(Lent {
+        share,
+        revision,
+        by,
+    }) = allowed.lent
+    else {
+        return Ok(());
+    };
+    let is_same = shares::stands(core, tx, by, share)? == Some(revision);
+    is_same.then_some(()).ok_or(NO_CREDENTIAL)
+}
+
 /// Permission for the one call `line`, answered in `way`. A secret's is
 /// written down as disclosed before it is given.
 fn allow(
@@ -2016,8 +2097,13 @@ fn allow(
             // What another shares is used as often as its owner lets it be,
             // and each use is counted in the commit that allows it.
             let lent = offer.share.zip(line.by.person());
-            if let Some((share, person)) = lent {
-                core.judge.count(rows, share, person, shares::day(now))?;
+            let lent = lent.map(|((share, revision), by)| Lent {
+                share,
+                revision,
+                by,
+            });
+            if let Some(Lent { share, by, .. }) = lent {
+                core.judge.count(rows, share, by, shares::day(now))?;
             }
             let attached = attaching(core, rows, line.digest, &offer.entry)?;
             return Ok(Allowed { lent, ..attached });
@@ -2146,6 +2232,7 @@ fn shown(
             on,
             entry: _,
             registry,
+            elsewhere: _,
         } => {
             let decl = asked_about(catalog, operation).ok_or(NOT_ASKED_ABOUT)?;
             // What it is done to is called what its catalog file calls it.
@@ -2164,8 +2251,12 @@ fn shown(
             );
             decl.title
         }
-        LineKind::Secret { field, .. } => {
+        LineKind::Secret {
+            field, addresses, ..
+        } => {
             facts.push(fact("Field", field, true));
+            let to = addresses.iter();
+            facts.extend(to.map(|it| fact("It may send it to", it, true)));
             "Show a secret to code"
         }
         LineKind::Ask {
@@ -2216,7 +2307,11 @@ fn shown(
         about: about
             .map(|it| shortened(&inert(it), MAX_ABOUT_CHARS))
             .collect(),
-        share: best.offer.as_ref().and_then(|offer| offer.share),
+        share: best
+            .offer
+            .as_ref()
+            .and_then(|offer| offer.share)
+            .map(|(share, _)| share),
         bound,
     };
     let for_good = asked_on(catalog, &best.line) != authority::Card::LineOnce;
@@ -2534,8 +2629,11 @@ pub(crate) fn settle(
             // What is shared with its person no more leaves none. Whoever
             // asked is told that there is no such credential as it asks again.
             let share = answers.iter().find_map(|answer| answer.share);
-            let stands = |share| shares::stands(core, tx, found.person, share);
-            if share.map_or(Ok(true), stands)? {
+            let stands = match share {
+                Some(share) => shares::stands(core, tx, found.person, share)?.is_some(),
+                None => true,
+            };
+            if stands {
                 for answer in &answers {
                     rows.put_answer(answer)?;
                 }
@@ -2593,13 +2691,61 @@ pub(crate) fn registry(
     (entry, leave): (EntryId, Option<u64>),
     placement: &Placement,
 ) -> Result<Allowed, Refusal> {
-    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NO_CREDENTIAL)?;
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(REGISTRY_CREDENTIAL_GONE)?;
     if let Some(revision) = leave {
         drop(grants::same(rows, entry, revision)?);
     }
     placed(&kept, placement)?;
     let line = Digest::of(entry.to_string().as_bytes());
     attaching(core, rows, line, &kept)
+}
+
+/// Fails unless `athanor`'s person keeps `entry` for the registry whose every
+/// request is below `api`: it may go there to read, along one path at least
+/// that is asked, and goes in `placement`, where the registry reads it.
+pub(crate) fn is_for_registry(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    api: &str,
+    placement: &Placement,
+) -> Result<(), Refusal> {
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NOT_FOR_REGISTRY)?;
+    let below = grants::target(api, Method::Get).ok_or(NOT_FOR_REGISTRY)?;
+    // All that is asked is along one of its paths, or some of it is.
+    let mut paths = kept.destination.paths.iter();
+    let meets = kept.destination.covers(&below)
+        || paths.any(|path| path.to_string().starts_with(below.path));
+    if !meets {
+        return Err(NOT_FOR_REGISTRY);
+    }
+    if !goes_in(&kept, placement) {
+        let message = format!(
+            "Choose a credential you keep for registries that is sent as {placement}. \
+             This one is sent another way."
+        );
+        return Err(Refusal {
+            message: message.into(),
+            ..NOT_FOR_REGISTRY
+        });
+    }
+    let mut asks = [Method::Get, Method::Head].into_iter();
+    asks.all(|method| goes_to(&kept, api, method))
+        .then_some(())
+        .ok_or(NOT_FOR_REGISTRY)
+}
+
+/// Whether `entry`, which `athanor`'s person keeps for a registry, may be sent
+/// to read `url`.
+pub(crate) fn registry_reads(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    url: &str,
+) -> Result<bool, Refusal> {
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(REGISTRY_CREDENTIAL_GONE)?;
+    let target = grants::target(url, Method::Get);
+    Ok(target.is_some_and(|target| kept.destination.covers(&target)))
 }
 
 /// The confirmation a definition does not have, whatever it lacks: it was
@@ -2648,12 +2794,18 @@ fn attaches(entry: &EntryRow, url: &str, method: Method) -> bool {
 /// posted where `url` is. Which paths there it may go to is asked of each
 /// request.
 fn reaches(entry: &EntryRow, url: &str) -> bool {
-    let target = grants::target(url, Method::Post);
+    attached(entry) && goes_to(entry, url, Method::Post)
+}
+
+/// Whether the credential of `entry` is bound to where `url` is, whichever
+/// paths there it may go to.
+fn goes_to(entry: &EntryRow, url: &str, method: Method) -> bool {
+    let target = grants::target(url, method);
     let anywhere = Destination {
         paths: Vec::new(),
         ..entry.destination.clone()
     };
-    attached(entry) && target.is_some_and(|target| anywhere.covers(&target))
+    target.is_some_and(|target| anywhere.covers(&target))
 }
 
 /// Whether the credential of `entry` goes in `placement` and nowhere else in
@@ -2856,7 +3008,7 @@ pub(crate) fn define(
                     return Err(NOT_SIGNED);
                 }
                 given.push(Given {
-                    line: secret_line(entry.id, field),
+                    line: secret_line(entry.id, field, &[]),
                     about: format!("Show {field} of {}", entry.name),
                     entry,
                 });
@@ -3020,7 +3172,7 @@ fn environment<'p>(
         .environment
         .iter()
         .map(|EntryField { entry, field }| {
-            let line = secret_line(*entry, field);
+            let line = secret_line(*entry, field, &[]);
             let its = (*entry, None);
             let entry = given(core, rows, athanor, (&caller, &line), its, read)?;
             Ok((line, entry, field.as_str()))
@@ -3146,7 +3298,12 @@ pub(crate) fn withdraw(
 pub(crate) fn withdraw_of(rows: &RowsMut<'_, '_>, entry: EntryId) -> Result<(), Refusal> {
     for mut row in rows.cards_waiting_for(entry)? {
         row.state = CardState::Withdrawn;
-        ends(rows, &mut row, true)?;
+        let settled = CardSettled {
+            card: row.id,
+            allowed: false,
+            gone: true,
+        };
+        ends(rows, &mut row, settled)?;
     }
     Ok(())
 }
@@ -3204,7 +3361,7 @@ mod tests {
             expires_at: None,
             grant: None,
         };
-        let share = shared.then(|| ShareId::mint(1, [1; 10]));
+        let share = shared.then(|| (ShareId::mint(1, [1; 10]), 1));
         Offer { entry, share }
     }
 
@@ -3253,7 +3410,10 @@ mod tests {
             offer("a", None, false, true),
         );
         assert_eq!(own.named(), own.entry.id.to_string());
-        assert_eq!(Some(shared.named()), shared.share.map(|it| it.to_string()));
+        assert_eq!(
+            Some(shared.named()),
+            shared.share.map(|(it, _)| it.to_string())
+        );
         assert_ne!(own.named(), shared.named());
     }
 

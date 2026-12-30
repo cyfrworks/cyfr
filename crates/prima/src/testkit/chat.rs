@@ -281,7 +281,17 @@ impl Played {
         bridge: &dyn ChatBridge,
         out: Outbound,
     ) -> Result<Delivered, BridgeError> {
-        done(bridge.send(&self.cx(None), out))
+        self.sends_after(0, bridge, out)
+    }
+
+    /// The same but for the first `taken` parts of it.
+    pub fn sends_after(
+        self: &Arc<Self>,
+        taken: usize,
+        bridge: &dyn ChatBridge,
+        out: Outbound,
+    ) -> Result<Delivered, BridgeError> {
+        done(bridge.send(&self.cx(None), out, taken))
     }
 
     fn cx(self: &Arc<Self>, offset: Option<&str>) -> BridgeCx {

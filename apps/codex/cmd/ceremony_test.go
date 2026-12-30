@@ -231,7 +231,7 @@ func (r *restoreScenario) writes(t *testing.T) map[string][]*tar.Header {
 		}
 		defer root.Close()
 		var archive bytes.Buffer
-		if err := ownedArchive(&archive, root, f, io.Discard); err != nil {
+		if err := ownedArchive(&archive, root, f); err != nil {
 			t.Fatal(err)
 		}
 		for tr := tar.NewReader(&archive); ; {
@@ -278,15 +278,15 @@ func TestARestorePutsTheHomeAndItsKeysBack(t *testing.T) {
 	}
 }
 
-// Each folder goes back as its own user's alone: folders 0700, files 0600,
-// and the two that tell a program what it is started with 0400, which that
-// program takes in no other mode.
+// Each folder goes back as its own user's alone: folders 0700, files 0600, and
+// 0400 the keyring, as the teller has it, and the two that tell a program what
+// it is started with, which that program takes in no other mode.
 func TestARestoreGivesEachFolderToItsUser(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	for folder, headers := range r.writes(t) {
-		uid, told := 10001, "home/home.json"
+		uid, closed := 10001, []string{"home/home.json"}
 		if folder == access.TellerFolder {
-			uid, told = 10002, "teller/policy.json"
+			uid, closed = 10002, []string{"teller/policy.json", "teller/keyring.json"}
 		}
 		if len(headers) < 4 {
 			t.Errorf("the archive of %s holds %d entries", folder, len(headers))
@@ -298,7 +298,7 @@ func TestARestoreGivesEachFolderToItsUser(t *testing.T) {
 				mode = 0o700
 			case h.Typeflag == tar.TypeSymlink:
 				mode = 0o777
-			case h.Name == told:
+			case slices.Contains(closed, h.Name):
 				mode = 0o400
 			}
 			if h.Uid != uid || h.Gid != 10001 || h.Mode != mode {

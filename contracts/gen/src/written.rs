@@ -32,7 +32,7 @@ const IDS: [(&str, &[&str]); 16] = [
 /// Whether `text` is one of the type `rust` names, or none for a type nobody
 /// said here how to write.
 pub fn is_text(rust: &str, text: &str) -> Option<bool> {
-    if let Some((_, prefixes)) = IDS.iter().find(|(name, _)| *name == rust) {
+    if let Some(prefixes) = id_prefixes(rust) {
         return Some(prefixes.iter().any(|prefix| is_id(prefix, text)));
     }
     match rust {
@@ -41,6 +41,23 @@ pub fn is_text(rust: &str, text: &str) -> Option<bool> {
         "prima::placement::Placement" => Some(is_placement(text)),
         _ => None,
     }
+}
+
+fn id_prefixes(rust: &str) -> Option<&'static [&'static str]> {
+    IDS.iter()
+        .find(|(name, _)| *name == rust)
+        .map(|(_, prefixes)| *prefixes)
+}
+
+/// The spelling of Prima's identifiers in a JSON Schema pattern.
+pub(crate) fn id_pattern(rust: &str) -> Option<String> {
+    if rust == "prima::HomeId" {
+        return Some("^[a-z2-7]{16}$".to_owned());
+    }
+    let prefixes = id_prefixes(rust)?.join("|");
+    Some(format!(
+        "^(?:{prefixes})_[0-9a-f]{{8}}-[0-9a-f]{{4}}-7[0-9a-f]{{3}}-[89ab][0-9a-f]{{3}}-[0-9a-f]{{12}}$"
+    ))
 }
 
 /// The same for an object.

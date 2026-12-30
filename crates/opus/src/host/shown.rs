@@ -105,7 +105,15 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
             action: _,
             declared,
         } => vec![path.clone(), declared.clone()],
-        LineKind::Secret { need, field, to: _ } => vec![need.clone(), field.clone()],
+        LineKind::Secret {
+            need,
+            field,
+            addresses,
+            to: _,
+        } => {
+            let said = [need, field].into_iter().chain(addresses);
+            said.cloned().collect()
+        }
         LineKind::Ask {
             action,
             summary,
@@ -122,6 +130,7 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
             on,
             entry: _,
             registry,
+            elsewhere: _,
         } => {
             let registry = registry.iter().map(|it| it.address.clone());
             std::iter::once(on.clone()).chain(registry).collect()

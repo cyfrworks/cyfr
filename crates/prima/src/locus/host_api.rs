@@ -209,6 +209,9 @@ impl CallRefusal {
 pub enum Half {
     Body,
     Answer,
+    /// What admits a child, beside the answer to its `admit_child`: what the
+    /// runtime of a Locus opens of it (`admission`).
+    Admits,
 }
 
 impl Half {
@@ -216,8 +219,23 @@ impl Half {
         match self {
             Self::Body => "cyfr-locus/v1/runtime/call-body",
             Self::Answer => "cyfr-locus/v1/runtime/call-answer",
+            Self::Admits => "cyfr-locus/v1/runtime/call-admits",
         }
     }
+}
+
+/// What answers an `admit_child` that admits one: `admits`, sealed as
+/// `Half::Admits`, a dot, and `answer`, sealed as `Half::Answer`. The runtime
+/// of a Locus opens the first alone and passes both on.
+#[must_use]
+pub fn admission(admits: &str, answer: &str) -> String {
+    format!("{admits}.{answer}")
+}
+
+/// The two parts of an `admission`, or none for an answer that admits nobody.
+#[must_use]
+pub fn admission_parts(sealed: &str) -> Option<(&str, &str)> {
+    sealed.split_once('.')
 }
 
 impl CallFields {
@@ -831,12 +849,24 @@ pub enum MemoryEnd {
     Either,
 }
 
-/// `runner_exited`: the attempts a runner held when it ended.
+/// Why the keeper refused a runner that a worker service reports ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RunnerRefusal {
+    Capacity,
+    MemoryUnavailable,
+    ExecFailed,
+    GuardUnavailable,
+    HostsUnresolved,
+}
+
+/// `runner_exited`: the attempts a runner held when it ended, and why it did
+/// where its service knows: its keeper refused it, or a memory limit ended it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RunnerExited {
     pub member: String,
     pub runner: String,
     pub attempts: Vec<String>,
+    pub refusal: Option<RunnerRefusal>,
     pub memory: Option<MemoryEnd>,
 }
 
@@ -850,13 +880,26 @@ pub fn read_runner_exited(args: &Members) -> Option<RunnerExited> {
             _ => return None,
         }),
     };
+    let refusal = match args.get("refusal") {
+        None => None,
+        Some(value) => Some(match value.as_text()? {
+            "capacity" => RunnerRefusal::Capacity,
+            "memory_unavailable" => RunnerRefusal::MemoryUnavailable,
+            "exec_failed" => RunnerRefusal::ExecFailed,
+            "guard_unavailable" => RunnerRefusal::GuardUnavailable,
+            "hosts_unresolved" => RunnerRefusal::HostsUnresolved,
+            _ => return None,
+        }),
+    };
     let exited = RunnerExited {
         member: text(args, "member")?,
         runner: text(args, "runner")?,
         attempts: texts(args, "attempts")?,
+        refusal,
         memory,
     };
-    (args.len() == 3 + usize::from(memory.is_some())).then_some(exited)
+    let said = usize::from(refusal.is_some()) + usize::from(memory.is_some());
+    (args.len() == 3 + said).then_some(exited)
 }
 
 /// What an admitted `attached_fetch` is answered with, in this order: one
@@ -1382,6 +1425,20 @@ mod tests {
                     assert_eq!(written.as_deref(), Ok(sealed));
                 }
             }
+            let admits = case.get("admits").and_then(Json::as_str);
+            assert_eq!(admits.is_some(), callback == Callback::AdmitChild);
+            if let Some(admits) = admits {
+                let (iv, sealed) = (iv(&case["admits_iv_hex"]), text(&case["admits_sealed"]));
+                let written = read.seal(&keys.seal, Half::Admits, admits.as_bytes(), &iv);
+                assert_eq!(written.as_deref(), Ok(sealed));
+                assert_eq!(read.open(&keys.seal, Half::Answer, sealed), Err(Unsealable));
+                let answer = text(&case["answer_sealed"]);
+                assert_eq!(
+                    admission_parts(&admission(sealed, answer)),
+                    Some((sealed, answer))
+                );
+                assert_eq!(admission_parts(answer), None);
+            }
         }
         // Every callback without a reader is one that says so, and each was
         // met: the list holds nothing that is read.
@@ -1646,8 +1703,25 @@ mod tests {
                 exited.memory.is_some(),
                 std::ptr::eq(case, &report["memory"])
             );
+            assert_eq!(exited.refusal, None);
         }
-        for case in crate::testkit::cases(&report["memory_refusals"]) {
+        // Each code a service's report may carry, and none beside them.
+        let mut carried = Vec::new();
+        for case in crate::testkit::cases(&report["refusals"]) {
+            let args = read_call(Callback::RunnerExited, text(&case["body"]).as_bytes()).unwrap();
+            assert!(read_runner_exited(&args).unwrap().refusal.is_some());
+            carried.push(args.get("refusal").unwrap().as_text().unwrap().to_owned());
+        }
+        let service = crate::testkit::vectors("worker_api");
+        assert_eq!(
+            service.section("report_refusals")["carried"],
+            serde_json::json!(carried)
+        );
+        let refused = ["memory_refusals", "refusal_refusals"];
+        for case in refused
+            .map(|cases| crate::testkit::cases(&report[cases]))
+            .concat()
+        {
             let args = read_call(Callback::RunnerExited, text(&case["body"]).as_bytes()).unwrap();
             assert_eq!(read_runner_exited(&args), None, "{case}");
         }

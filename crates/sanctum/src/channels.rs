@@ -856,6 +856,26 @@ impl Channels {
         }
     }
 
+    /// Those of `channels` that ended for good. One that is paused may be given
+    /// back.
+    pub async fn ended(&self, channels: Vec<StandingId>) -> Result<Vec<StandingId>, Refusal> {
+        let core = self.core.clone();
+        let over = self.core.store.read(move |tx| {
+            let (rows, mut over) = (core.rows(tx), Vec::new());
+            for channel in channels {
+                let is_over = match rows.channel(channel)? {
+                    Some(row) => ended(&rows, &row)?,
+                    None => true,
+                };
+                if is_over {
+                    over.push(channel);
+                }
+            }
+            Ok(over)
+        });
+        over.await
+    }
+
     /// Every channel a bridge should be carrying now, paired or waiting for
     /// its code. One whose code's time is up has ended, and is not among
     /// them.

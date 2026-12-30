@@ -44,6 +44,7 @@ mod live;
 )]
 #[path = "gen.rs"]
 pub mod ops;
+pub mod outward;
 mod people;
 mod ports;
 mod projection;
@@ -73,7 +74,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::{AthanorGrant, Consumer, SeatCheck, SecurityCap, Store, Tx, WriteTx};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
-use prima::{PersonId, Refusal, RestoreId, SharedThreadId, StandingId};
+use prima::{PersonId, Refusal, RestoreId, Seq, SharedThreadId, StandingId};
 use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
@@ -89,20 +90,22 @@ pub use custody::{
 pub use deck::{CARD_SETTLED, CardSettled};
 pub use devices::{Asking, Connection, DEVICES, Devices, Greeted, LetIn, Proving, Stands, Waits};
 pub use events::{
-    ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, SEAT_CHANGED, SHARED_THREAD_PURGING,
-    STANDING_CHANGED, SeatChanged, StandingChange, StandingChanged,
+    ATHANOR_FOLLOW, ATHANOR_PURGING, AUTHORITY_REDUCED, PERSON_RESUMED, SEAT_CHANGED,
+    SHARED_THREAD_PURGING, STANDING_CHANGED, SeatChanged, StandingChange, StandingChanged,
 };
 pub use flow::{Clearance, Cleared, Flow, Said};
 pub use follow::{Bringing, Followed, Following, Unfollowed};
 pub use gate::{
-    Admitted, Answered, CallKey, Caller, CameBy, Ends, Execution, Gate, Grant,
+    Admitted, Answered, CallKey, Caller, CameBy, Ends, Execution, Gate, GoOn, Grant,
     IDEMPOTENCY_RETENTION_MS, Outcome, PersonCaller, RawCall, RawSubject, Repeat, RunClaim,
     Session, StandingCaller, Subscription, TurnClaim, unrepeatable,
 };
 pub use grants::{Addresses, CameBack};
 pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};
+pub use outward::{OutwardHttp, Unattached, Unheard};
 pub use people::{
-    ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken, SignInAnswer,
+    ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken,
+    SignInAnswer, is_paused,
 };
 pub use ports::{
     ACCOUNT_UNKNOWN, BegunBy, Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts,
@@ -114,10 +117,10 @@ pub use projection::{Picture, Telling, projects};
 pub use rates::{Client, retry_after_s};
 pub use reactions::{Entered, Left, Reactions};
 pub use shared_threads::{SHARED_THREADS, Seated, SharedThreads, Unseated};
-pub use shares::{SHARE_USED_UP, SharedUse, Shares};
+pub use shares::SHARE_USED_UP;
 pub use source::{Event, Items, Source};
 pub use standings::{StandingLive, Standings};
-pub use vault::{Vault, VaultEntry};
+pub use vault::{VAULT, Vault, VaultEntry};
 pub use witness::{Notice, Witness};
 
 /// Sanctum's tables, the records its commits owe and its own consumer of
@@ -131,6 +134,7 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::SanctumTable
         SHARED_THREAD_PURGING,
         STANDING_CHANGED,
         SEAT_CHANGED,
+        PERSON_RESUMED,
         AUTHORITY_REDUCED,
     ])
     .consuming(&[
@@ -378,10 +382,6 @@ impl Sanctum {
         SharedThreads::new(self.core.clone())
     }
 
-    pub fn shares(&self) -> Shares {
-        Shares::new(self.core.clone())
-    }
-
     pub fn standings(&self) -> Standings {
         Standings::new(self.core.clone())
     }
@@ -421,6 +421,34 @@ impl Sanctum {
     ) -> Result<SeatCheck<'x>, Refusal> {
         let basis = self.core.continuing(tx, person, claim, standing)?;
         self.core.seat(tx, &basis, thread)
+    }
+
+    /// Whether work of `person`'s, started by `standing` if it was by one, may
+    /// begin or go on as `tx` has both. What asked for it has the place `record`
+    /// among the home's (`arca::Delivered::seq`): what an account was closed
+    /// after is over for good.
+    pub fn may_go_on(
+        &self,
+        tx: &WriteTx<'_>,
+        person: PersonId,
+        standing: Option<StandingId>,
+        record: Seq,
+    ) -> Result<GoOn, Refusal> {
+        let core = &self.core;
+        core.judge
+            .may_go_on(&core.rows(tx), person, standing, record)
+    }
+
+    /// `person`'s own athanor, for whoever ends the work `claim` or asks
+    /// whether it may go on, while it is open: also where what started it acts
+    /// no more, and while their account cannot be read.
+    pub fn looks_after<'x>(
+        &self,
+        tx: &WriteTx<'x>,
+        person: PersonId,
+        claim: Execution,
+    ) -> Result<AthanorGrant<'x>, Refusal> {
+        self.core.looks_after(tx, person, claim)
     }
 
     /// What is cancelled once an attempt or a step of `person`'s that

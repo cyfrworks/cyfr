@@ -3,10 +3,10 @@
 
 //! No witness is minted, and no security table opened, without the capability.
 
-use arca::{Access, AthanorGrant, StandingRev, WriteTx};
+use arca::{AthanorGrant, StandingRev, WriteTx};
 
 fn mint<'x>(tx: &WriteTx<'x>, athanor: prima::AthanorId, rev: StandingRev) {
-    let _ = AthanorGrant::mint(tx, athanor, Access::Own, rev);
+    let _ = AthanorGrant::mint(tx, athanor, rev);
     tx.security();
 }
 

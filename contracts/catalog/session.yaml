@@ -6,8 +6,10 @@ owner: sanctum
 
 operations:
   # Signing out. The answer comes with the cookie cleared.
+  # It names the session, so that it ends no other: whoever asks again may have
+  # another one's cookie by then. It may be any of the person's own.
   session.end:
-    summary: Sign out of this CYFR here.
+    summary: End a session of yours, as by signing out of this CYFR here.
     effect: write
     planes: [external]
     caller: person
@@ -16,11 +18,18 @@ operations:
     replay: safe
     reduces_authority: true
     recorded: true
-    args: { type: object, additionalProperties: false, properties: {} }
+    args:
+      type: object
+      additionalProperties: false
+      required: [session]
+      properties:
+        session: { $ref: "#/$defs/SessionId" }
     answers:
       ended: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { ended: done }
     words:
       title: Sign out
+      labels: { session: Session }
 
   # The person's sessions that go on, the newest first, and the devices they
   # let in or removed here, the last of each that one frame holds. A device that waits is in `pairing.waiting`. No
@@ -70,6 +79,7 @@ operations:
         proof: { x-document: { maxBytes: 4096 } }
     answers:
       locked: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { locked: done }
     words:
       title: Lock
 
@@ -103,6 +113,7 @@ operations:
           expires_at: { $ref: "#/$defs/Time" }
           session_id: { $ref: "#/$defs/SessionId" }
           ticket: { type: string, minLength: 43, maxLength: 43 }
+    comes_to: { challenge: begun, ticketed: done }
     words:
       title: Unlock
 
