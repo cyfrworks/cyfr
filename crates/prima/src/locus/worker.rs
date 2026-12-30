@@ -287,7 +287,8 @@ pub enum Dispatched {
 pub enum Refused {
     /// By the name of the rule: what is asked is malformed or not there.
     Named(String),
-    /// Its keeper starts no runner at all, and says why.
+    /// Its keeper starts no runner at all, or it has no place for the start
+    /// itself, and it says why.
     Keeper(KeeperRefusal),
     /// Its keeper found no room for the runner, and says what holds the
     /// memory.
@@ -334,7 +335,8 @@ pub fn read_reported(status: u16, body: &[u8]) -> Reported {
     }
 }
 
-/// Why a worker service starts no runner, for whoever runs the machine.
+/// Why a worker service starts no runner, its keeper's word or its own for want
+/// of a place, for whoever runs the machine.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KeeperRefusal {
     pub reason: String,
@@ -1018,6 +1020,12 @@ mod tests {
                     Dispatched::Refused(Refused::Keeper(KeeperRefusal {
                         reason: "memory_unavailable".into(),
                         message: "writable-cgroups=true is missing".into(),
+                    })),
+                    Dispatched::Refused(Refused::Keeper(KeeperRefusal {
+                        reason: "no_room".into(),
+                        message: "this Locus holds as many starts of the home as it may, \
+                                  and ran nothing of this one"
+                            .into(),
                     })),
                     // No reason, one of no code's shape, and one beside a
                     // member more.

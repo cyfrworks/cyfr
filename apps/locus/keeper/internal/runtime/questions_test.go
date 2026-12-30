@@ -7,7 +7,9 @@ package runtime
 
 import (
 	"context"
+	"io"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -24,7 +26,11 @@ type quiet struct {
 	host   *runtimetest.Host
 	says   func(locusstream.Frame)
 	ledger *locusstream.Ledger
-	heard  chan locusstream.Frame
+
+	mu sync.Mutex
+	// answers are the statuses its questions were answered with, by their exchanges.
+	answers map[uint32]uint16
+	over    bool
 }
 
 func (r *serviceRig) quietHome() *quiet {
@@ -35,7 +41,7 @@ func (r *serviceRig) quietHome() *quiet {
 	if _, err := stream.Greet(conn, host.Key(testService).Worker(), host.Home, host.Of()); err != nil {
 		r.t.Fatal(err)
 	}
-	q := &quiet{t: r.t, host: host, ledger: locusstream.NewLedger(locusstream.Home), heard: make(chan locusstream.Frame, 1024)}
+	q := &quiet{t: r.t, host: host, ledger: locusstream.NewLedger(locusstream.Home), answers: map[uint32]uint16{}}
 	writes := make(chan locusstream.Frame, 1024)
 	ctx, cancel := context.WithCancel(context.Background())
 	r.t.Cleanup(cancel)
@@ -55,15 +61,17 @@ func (r *serviceRig) quietHome() *quiet {
 	go func() {
 		for {
 			f, err := stream.ReadFrame(conn)
+			q.mu.Lock()
+			if q.over = err != nil; !q.over && f.Says != nil && f.Says.Answer != nil {
+				q.answers[f.Exchange] = f.Says.Answer.Status
+			}
+			q.mu.Unlock()
 			if err != nil {
-				close(q.heard)
 				return
 			}
 			if f.Says != nil && f.Says.Ping {
 				q.says(locusstream.Frame{Says: &locusstream.Control{Ping: true}})
-				continue
 			}
-			q.heard <- f
 		}
 	}()
 	return q
@@ -84,23 +92,34 @@ func (q *quiet) asks(op string, n int, data []byte) uint32 {
 	return number
 }
 
+// refused is how many of its questions were answered 503.
+func (q *quiet) refused() (n int) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	for _, status := range q.answers {
+		if status == 503 {
+			n++
+		}
+	}
+	return n
+}
+
 // answered is the status question number is answered with.
 func (q *quiet) answered(number uint32, within time.Duration) uint16 {
 	q.t.Helper()
-	late := time.After(within)
-	for {
-		select {
-		case f, open := <-q.heard:
-			if !open {
-				q.t.Fatal("the service hung up")
-			}
-			if f.Exchange == number && f.Says != nil && f.Says.Answer != nil {
-				return f.Says.Answer.Status
-			}
-		case <-late:
-			q.t.Fatalf("question %d was not answered within %v", number, within)
+	for late := time.Now().Add(within); time.Now().Before(late); time.Sleep(5 * time.Millisecond) { // sleep-ok: polled
+		q.mu.Lock()
+		status, over := q.answers[number], q.over
+		q.mu.Unlock()
+		switch {
+		case status != 0:
+			return status
+		case over:
+			q.t.Fatal("the service hung up")
 		}
 	}
+	q.t.Fatalf("question %d was not answered within %v", number, within)
+	return 0
 }
 
 func body(t *testing.T, callback string, args map[string]any) []byte {
@@ -112,6 +131,60 @@ func body(t *testing.T, callback string, args map[string]any) []byte {
 	return b
 }
 
+// noRoomAnswer is what a start is told that never began for want of a place, as the vector
+// has it that a home reads.
+func noRoomAnswer(t *testing.T) string {
+	t.Helper()
+	var v struct {
+		Requests []struct {
+			Callback string `json:"callback"`
+			Refusals []struct {
+				Answer string `json:"answer"`
+			} `json:"refusals"`
+		} `json:"requests"`
+	}
+	vector(t, "worker_api.json", &v)
+	for _, request := range v.Requests {
+		for _, refusal := range request.Refusals {
+			if request.Callback == "start" && strings.Contains(refusal.Answer, `"reason":"`+noRoom.Reason+`"`) {
+				return refusal.Answer
+			}
+		}
+	}
+	t.Fatal("the vector has no such refusal")
+	return ""
+}
+
+// A start that finds no place is told that nothing of it ran, and any other question no more
+// than that it is not answered now.
+func TestAStartWithNoPlaceIsToldThatItNeverBegan(t *testing.T) {
+	r := startService(t)
+	shared := r.svc.shared
+	var held []*place
+	for {
+		it := shared.waits.take(r.host.Home, waitHolds, func() {})
+		if it == nil {
+			break
+		}
+		held = append(held, it)
+	}
+	room, ok := shared.asks.take(t.Context(), r.host.Home, shared.asks.share, nil)
+	if !ok {
+		t.Fatal("no room")
+	}
+	if status, answer := r.start(r.attempt(reagent(t, "echo.wasm"))); status != 503 || answer != noRoomAnswer(t) {
+		t.Fatalf("a start with no place was answered %d %s", status, answer)
+	}
+	if status, answer := r.call("status", map[string]any{}); status != 503 || answer != `{"v":5,"error":"unavailable"}` {
+		t.Fatalf("a status with no place was answered %d %s", status, answer)
+	}
+	room.gone()
+	for _, it := range held {
+		it.gone()
+	}
+	r.started(r.attempt(reagent(t, "echo.wasm")))
+}
+
 // A home whose questions never come has its places and its share of the room, and no more:
 // one more is refused at once. Its own kill and another home's longest start are answered
 // meanwhile, and what stood still is told that it was not taken.
@@ -120,19 +193,19 @@ func TestAHomeWhoseQuestionsNeverComeKeepsNobodyWaiting(t *testing.T) {
 	other := r.joins(runtimetest.Start(t))
 	q := r.quietHome()
 	shared := r.svc.shared
-	first := q.asks("start", 200_000, nil)
+	const many, long = 400, 200_000
+	first := q.asks("start", long, nil)
 	r.waitUntil("the first start's room", func() bool { return shared.asks.count.Held() > 0 })
-	var last uint32
-	for range 400 {
-		last = q.asks("start", 200_000, nil)
+	for range many - 1 {
+		q.asks("start", long, nil)
 	}
-	if status := q.answered(last, standsStill/2); status != 503 {
-		t.Fatalf("a start past its home's places was answered %d", status)
-	}
+	// Whichever come first have what there is, and every other is refused.
+	have := int(shared.asks.share/shared.asks.questionHolds(long)) + int(shared.waits.share/waitHolds)
+	r.waitUntil("all but those that have a place refused", func() bool { return q.refused() >= many-have })
 	q.killed(standsStill / 2)
-	long := map[string]any{"assignment": strings.Repeat("a", 1_000_000), "input": "{}", "sealed_keys": "k"}
+	longest := map[string]any{"assignment": strings.Repeat("a", 1_000_000), "input": "{}", "sealed_keys": "k"}
 	began := time.Now()
-	if status, answer := other.ask("start", long); status != 200 || answer != malformedAnswer || time.Since(began) > standsStill/2 {
+	if status, answer := other.ask("start", longest); status != 200 || answer != malformedAnswer || time.Since(began) > standsStill/2 {
 		t.Fatalf("another home's start was answered %d %s after %v", status, answer, time.Since(began))
 	}
 	r.waitUntil("the other home's room given back", func() bool { return shared.asks.count.Held() <= shared.asks.share })
@@ -176,19 +249,21 @@ func TestFourHomesWhoseStartsWaitBlockNoFifth(t *testing.T) {
 	}
 	r.keeper.set(func(k *poolKeeper) { k.refuseSpawn = &spawnRefusal{code: "memory_unavailable", gate: gate} })
 	input := []byte(`{"function":"compute","args":{"input":"` + strings.Repeat("a", 500_000) + `"}}`)
-	starts := func(g *guest) chan int {
+	starts := func(g *guest) chan [2]string {
 		a := g.host.Attempt(runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: reagent(t, "echo.wasm"), Input: input})
 		args := map[string]any{"assignment": a.Assignment.Token, "input": string(input), "sealed_keys": runtimetest.SealedKeys(t, g.key, a)}
-		question, answered := body(t, "start", args), make(chan int, 1)
+		question, answered := body(t, "start", args), make(chan [2]string, 1)
 		go func() {
 			// It is lost with the test, where it still waits then.
 			if reply, err := g.stream.Ask(context.Background(), "start", "", question); err == nil {
-				answered <- reply.Status
+				said, _ := io.ReadAll(reply.Body)
+				answered <- [2]string{itoa(reply.Status), string(said)}
 			}
 		}()
 		return answered
 	}
-	var all []chan int
+	told := noRoomAnswer(t)
+	var all []chan [2]string
 	var homes []*guest
 	for range 4 {
 		g := r.joins(runtimetest.Start(t))
@@ -207,9 +282,9 @@ func TestFourHomesWhoseStartsWaitBlockNoFifth(t *testing.T) {
 	for gave == 0 {
 		for _, answered := range all {
 			select {
-			case status := <-answered:
-				if status != 503 {
-					t.Fatalf("a start that waits was answered %d", status)
+			case said := <-answered:
+				if said != [2]string{"503", told} {
+					t.Fatalf("a start that waits was answered %v", said)
 				}
 				gave++
 			default:
@@ -221,8 +296,8 @@ func TestFourHomesWhoseStartsWaitBlockNoFifth(t *testing.T) {
 		time.Sleep(time.Millisecond) // sleep-ok: polled
 	}
 	select {
-	case status := <-own:
-		t.Fatalf("the fifth home's start was answered %d", status)
+	case said := <-own:
+		t.Fatalf("the fifth home's start was answered %v", said)
 	case <-time.After(100 * time.Millisecond): // sleep-ok: it waits for its runner, as they did
 	}
 	if gave != 1 {
