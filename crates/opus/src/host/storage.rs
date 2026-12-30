@@ -188,22 +188,37 @@ fn too_large(what: &str, bytes: u64, most: u64) -> Answer {
     Answer::guest("response_too_large", &message)
 }
 
+/// How far an act had come when it came to nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Came {
+    /// It was still to be decided whether there is room for it. Nothing of it
+    /// was begun, whatever the store could not do.
+    Nowhere,
+    /// It was begun, and whatever its person allowed is as it was.
+    Begun,
+    /// What its person allowed is used up: they are asked before it is made
+    /// again.
+    Allowed,
+}
+
 /// What a guest is told of an act that came to nothing. `Class::guest_case`
-/// says which of `cyfr:host/types.error` it is, and each has a shape of its
-/// own on the wire, by which its runner tells them apart (`guest_error.json`'s
-/// `cases`): no answer where nobody can say, `failed` for what was begun, and
-/// any other refusal for what was not.
-fn refused(why: &Refusal) -> Answer {
-    match why.class.guest_case() {
-        GuestCase::Uncertain => return Answer::Unsure,
-        GuestCase::Failed => return Answer::failed(&why.message),
-        GuestCase::Refused => {}
+/// says which of `cyfr:host/types.error` it is of one that was begun, and each
+/// has a shape of its own on the wire, by which its runner tells them apart
+/// (`guest_error.json`'s `cases`): no answer where nobody can say, `failed` for
+/// what was begun, and any other refusal for what was not.
+fn refused(why: &Refusal, came: Came) -> Answer {
+    match (why.class.guest_case(), came) {
+        (GuestCase::Uncertain, _) => return Answer::Unsure,
+        (GuestCase::Failed, Came::Nowhere) => return Answer::refused("unavailable"),
+        (GuestCase::Failed, _) => return Answer::failed(&why.message),
+        (GuestCase::Refused, _) => {}
     }
     let kind = match why.class {
         Class::NotFound => "not_found",
         Class::Conflict | Class::Stale => "storage_conflict",
         Class::InvalidArgument => "invalid_request",
         Class::Forbidden | Class::RateLimited => "storage_quota_exceeded",
+        _ if came == Came::Allowed => return Answer::failed(&why.message),
         _ => return Answer::refused("unavailable"),
     };
     Answer::guest(kind, &why.message)
@@ -251,7 +266,7 @@ impl Opus {
             };
             let room = match room {
                 Ok(room) => room,
-                Err(why) => return self.not_brought(of, &why).await,
+                Err(why) => return self.not_brought(of, &why, Came::Nowhere).await,
             };
             if let Err(stopped) = self.may_be_put(&of, stored).await {
                 return stopped.answer(stored.ask_no);
@@ -261,7 +276,7 @@ impl Opus {
             let puts = match tree.brings(&by, &path, act, contents.clone(), room).await {
                 Ok(puts) => puts,
                 Err(why) if why == KEEPS_CHANGING => continue,
-                Err(why) => return self.not_brought(of, &why).await,
+                Err(why) => return self.not_brought(of, &why, Came::Begun).await,
             };
             match self.puts(&of, stored, Some(puts)).await {
                 Ok(()) => {
@@ -277,10 +292,12 @@ impl Opus {
                     ]));
                 }
                 Err(Stopped::Undone(why)) if why == KEEPS_CHANGING => {}
-                Err(stopped) => return self.stopped(of, stored.ask_no, stopped).await,
+                Err(stopped) => {
+                    return self.stopped(of, stored.ask_no, stopped, Came::Begun).await;
+                }
             }
         }
-        self.undone(of, &KEEPS_CHANGING).await
+        self.undone(of, &KEEPS_CHANGING, Came::Begun).await
     }
 
     /// Whether what the run is to bring may be put in its place, as things
@@ -343,7 +360,7 @@ impl Opus {
                 ("deleted", Value::Bool(was)),
                 ("path", stored.path.as_str().into()),
             ])),
-            Err(stopped) => self.stopped(of, stored.ask_no, stopped).await,
+            Err(stopped) => self.stopped(of, stored.ask_no, stopped, Came::Begun).await,
         }
     }
 
@@ -394,41 +411,46 @@ impl Opus {
         };
         match told {
             Ok(answer) => answer,
-            Err(why) => self.stopped(of, stored.ask_no, Stopped::Undone(why)).await,
+            Err(why) => {
+                let stopped = Stopped::Undone(why);
+                self.stopped(of, stored.ask_no, stopped, Came::Allowed)
+                    .await
+            }
         }
     }
 
     /// What its guest is told of an act that came to nothing, or nothing where
     /// nobody can say whether it did. That stays with the run, however it
     /// ends: an append that is made again would be there twice.
-    async fn stopped(&self, of: Of, ask_no: u64, stopped: Stopped) -> Answer {
+    async fn stopped(&self, of: Of, ask_no: u64, stopped: Stopped, came: Came) -> Answer {
         match stopped {
             Stopped::Failed(why) | Stopped::Undone(why) if why.class == Class::Uncertain => {
                 let post = of.post(Callback::Storage);
                 self.came(&of, post, Known::Unknown).await;
                 Answer::Unsure
             }
-            Stopped::Undone(why) => self.undone(of, &why).await,
+            Stopped::Undone(why) => self.undone(of, &why, came).await,
             stopped => stopped.answer(ask_no),
         }
     }
 
     /// The same where nothing was to be done yet, so that none of it was is in
     /// no doubt.
-    async fn not_brought(&self, of: Of, why: &Refusal) -> Answer {
+    async fn not_brought(&self, of: Of, why: &Refusal, came: Came) -> Answer {
         if why.class == Class::Uncertain {
             return Answer::refused("unavailable");
         }
-        self.undone(of, why).await
+        self.undone(of, why, came).await
     }
 
     /// What its guest is told of an act that was not done, for `why`.
-    /// Refused because the attempt is over, it is told so by its rows.
-    async fn undone(&self, of: Of, why: &Refusal) -> Answer {
+    /// Refused because the attempt is over, it is told so by its rows. Where
+    /// those cannot be read either, that says nothing of the act.
+    async fn undone(&self, of: Of, why: &Refusal, came: Came) -> Answer {
         let still = self.step(move |tx| Ok(of.live(tx, false).map(drop)?));
         match still.await {
-            Ok(()) => refused(why),
-            Err(answer) => answer,
+            Err(answer @ Answer::Refused { error, .. }) if error != "unavailable" => answer,
+            _ => refused(why, came),
         }
     }
 
@@ -493,7 +515,9 @@ impl Opus {
         let stands = match act {
             Act::Write | Act::Delete => match tree.stands(&live.rows, &path) {
                 // No file can be there, and nobody is asked about one.
-                Err(why) if why.class == Class::InvalidArgument => return answered(refused(&why)),
+                Err(why) if why.class == Class::InvalidArgument => {
+                    return answered(refused(&why, Came::Nowhere));
+                }
                 stands => Some(stands?),
             },
             _ => None,
@@ -569,7 +593,7 @@ mod tests {
             let class: Class = serde_json::from_value(case["class"].clone()).unwrap();
             met.push(class);
             let why = Refusal::new(class, Reason::new("as_told"), "As told.");
-            let answered = match refused(&why) {
+            let answered = match refused(&why, Came::Begun) {
                 Answer::Unsure => serde_json::Value::Null,
                 Answer::Refused { error, mut fields } => {
                     fields.insert("error".to_owned(), error.into());
@@ -583,11 +607,41 @@ mod tests {
         assert_eq!(met, Class::ALL);
     }
 
+    /// The same outage is told by how far the act had come.
+    #[test]
+    fn an_outage_is_refused_until_something_was_begun_or_used_up() {
+        let word = |class, came| {
+            let why = Refusal::new(class, Reason::new("as_told"), "As told.");
+            match refused(&why, came) {
+                Answer::Refused { error, .. } => error,
+                _ => panic!("{class:?} is answered as done or as nothing"),
+            }
+        };
+        let told = [
+            (Class::Timeout, "unavailable", "failed", "failed"),
+            (Class::Corrupt, "unavailable", "failed", "failed"),
+            (Class::Unavailable, "unavailable", "unavailable", "failed"),
+            // What its person or their files say is the same however far.
+            (Class::NotFound, "guest_error", "guest_error", "guest_error"),
+            (
+                Class::Forbidden,
+                "guest_error",
+                "guest_error",
+                "guest_error",
+            ),
+        ];
+        for (class, nowhere, begun, allowed) in told {
+            assert_eq!(word(class, Came::Nowhere), nowhere, "{class:?}");
+            assert_eq!(word(class, Came::Begun), begun, "{class:?}");
+            assert_eq!(word(class, Came::Allowed), allowed, "{class:?}");
+        }
+    }
+
     #[test]
     fn an_act_nobody_can_vouch_for_is_answered_nothing() {
         for class in Class::ALL {
             let why = Refusal::new(class, Reason::new("as_told"), "No.");
-            let unsure = matches!(refused(&why), Answer::Unsure);
+            let unsure = matches!(refused(&why, Came::Begun), Answer::Unsure);
             assert_eq!(unsure, class == Class::Uncertain, "{class:?}");
         }
     }

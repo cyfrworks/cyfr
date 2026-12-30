@@ -298,6 +298,32 @@ async fn an_act_nobody_can_vouch_for_is_answered_nothing_and_kept() {
     assert_eq!(home.run(run).await.unwrap().uncertain_posts.len(), 1);
 }
 
+/// An outage that comes once what its person allowed is used up is no refusal:
+/// they are asked again before the same is done. One that comes before is.
+#[tokio::test]
+async fn an_outage_after_a_yes_was_used_up_has_failed() {
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 3], &ALL).await;
+    let (run, _, mut runner) = attached(&home, &mut worker, KEEPER, "api#go").await;
+    let outage = || {
+        let why = Reason::new("store_unavailable");
+        let why = Refusal::new(Class::Unavailable, why, "Not just now.");
+        home.papers.refuses(why);
+    };
+    let write = brings(1, "write", "data/one.txt", b"x");
+    outage();
+    let busy = runner.call(Callback::Storage, &write).await.refused();
+    assert_eq!(busy, ("unavailable".to_owned(), "{}".to_owned()));
+    runner.call(Callback::Storage, &write).await.ok();
+    for (ask_no, action) in [(2, "read"), (3, "exists")] {
+        outage();
+        let asked = act(ask_no, action, "data/one.txt");
+        let failed = runner.call(Callback::Storage, &asked).await.refused();
+        let why = r#"{"message":"Not just now."}"#.to_owned();
+        assert_eq!(failed, ("failed".to_owned(), why), "{action}");
+    }
+    assert_eq!(home.run(run).await.unwrap().uncertain_posts, []);
+}
+
 /// A file whose bytes are gone from the disk is no store that is busy: what
 /// reads it, an append behind it too, was begun and failed, and is not told
 /// as one to make again. What reads no bytes goes on.
