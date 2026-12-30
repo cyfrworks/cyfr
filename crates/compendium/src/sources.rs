@@ -243,50 +243,21 @@ impl Sources {
             return Err(VERSIONED);
         }
         let op = Arc::new(op);
-        loop {
-            if let Some(written) = self.writes(&op).await? {
-                return Ok(written);
-            }
-        }
-    }
-
-    /// Writes it once. None where the source became another meanwhile: what
-    /// that comes to is told by what the source holds then.
-    async fn writes(
-        &self,
-        op: &Arc<Admitted<SourceWrite>>,
-    ) -> Result<Option<Acted<SourceWritten>>, Refusal> {
-        let (op, entry) = (op.clone(), op.args().entry.clone());
+        let entry = op.args().entry.clone();
         let content = content(op.args())?;
-        let read = self.core.store().read({
-            let (op, entry) = (op.clone(), entry.clone());
-            move |tx| {
-                let rows = tx.athanor(&op.enter(tx)?);
-                Ok::<_, Refusal>((rows.scope(), find(&rows, &entry)?))
-            }
-        });
-        let (scope, tree) = read.await?;
-        let at = Revision(op.args().at);
-        let stands = revision(tree.as_ref());
-        let before = match &tree {
-            Some(tree) => Self::files(&self.core, &tree.files).await?,
-            None => Files::new(),
-        };
-        let path = &op.args().path;
+        let (scope, tree, before) = self.reads(&op).await?;
+        let (at, path) = (Revision(op.args().at), &op.args().path);
         let asks = writing(&entry, path, content.as_deref(), tree.as_ref())?;
         let removes_nothing = content.is_none() && !before.contains_key(path);
-        let files = edited(before.clone(), path, content)?;
-        let same = files == before;
+        let files = edited(before.clone(), path, content.clone())?;
+        let stands = revision(tree.as_ref());
         if removes_nothing && stands == at {
             return Err(NO_FILE);
         }
         // What the source has already is not written again, whoever wrote it:
         // the answer to the write before this one may have been lost.
-        if same && tree.is_some() {
-            return Ok(Some(Acted::Done(SourceWritten::Written(stands))));
-        }
-        if stands != at {
-            return Ok(Some(Acted::Done(SourceWritten::Changed(stands))));
+        if stands != at || files == before {
+            return Ok(Acted::Done(told(tree.as_ref(), files == before)));
         }
         let core = self.core.clone();
         let fits = core.fits(payer(scope)?, bundle::write(&files)).await?;
@@ -300,9 +271,10 @@ impl Sources {
             }
         });
         if let Some(card) = asked.await? {
-            return Ok(Some(Acted::Asked(card)));
+            return Ok(Acted::Asked(card));
         }
         let staged = core.put(scope, fits).await?;
+        let of = op.clone();
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             if find(&rows, &entry)? != tree {
@@ -318,7 +290,45 @@ impl Sources {
             };
             Ok::<_, Refusal>(Some(Acted::Done(SourceWritten::Written(revision))))
         });
-        written.await
+        if let Some(written) = written.await? {
+            return Ok(written);
+        }
+        // Another came first, and this one writes no more: what the source
+        // holds by now says only what it is answered.
+        let (_, tree, before) = self.reads(&of).await?;
+        let files = edited(before.clone(), &of.args().path, content);
+        let same = files.is_ok_and(|files| files == before);
+        Ok(Acted::Done(told(tree.as_ref(), same)))
+    }
+
+    /// The source that `op` is of as it stands, whose it is, and its files.
+    async fn reads(
+        &self,
+        op: &Arc<Admitted<SourceWrite>>,
+    ) -> Result<(ScopeId, Option<Tree>, Files), Refusal> {
+        let op = op.clone();
+        let read = self.core.store().read(move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            Ok::<_, Refusal>((rows.scope(), find(&rows, &op.args().entry)?))
+        });
+        let (scope, tree) = read.await?;
+        let files = match &tree {
+            Some(tree) => Self::files(&self.core, &tree.files).await?,
+            None => Files::new(),
+        };
+        Ok((scope, tree, files))
+    }
+}
+
+/// What a write that is not done is answered where `tree` stands: that it is
+/// written, if that is the `same` with it done, and else that it is another.
+/// Where no source is, nothing is written.
+fn told(tree: Option<&Tree>, same: bool) -> SourceWritten {
+    let stands = revision(tree);
+    if same && tree.is_some() {
+        SourceWritten::Written(stands)
+    } else {
+        SourceWritten::Changed(stands)
     }
 }
 
@@ -359,6 +369,26 @@ mod tests {
 
     fn with(files: &Files, path: &str, text: &str) -> Result<Files, Refusal> {
         edited(files.clone(), path, Some(text.as_bytes().to_vec()))
+    }
+
+    /// One that lost to another writes no more, also where the other is gone by
+    /// the time it looks and nothing stands in its way.
+    #[test]
+    fn a_write_that_is_not_done_is_told_by_what_stands() {
+        let tree = Tree {
+            revision: Revision(7),
+            files: BlobRef {
+                scope: ScopeId::Athanor(AthanorId::mint(1, [1; 10])),
+                digest: Digest::of(b""),
+                size: 0,
+            },
+        };
+        let (written, changed) = (SourceWritten::Written, SourceWritten::Changed);
+        assert_eq!(told(Some(&tree), true), written(Revision(7)));
+        assert_eq!(told(Some(&tree), false), changed(Revision(7)));
+        for same in [true, false] {
+            assert_eq!(told(None, same), changed(Revision(0)));
+        }
     }
 
     #[test]
