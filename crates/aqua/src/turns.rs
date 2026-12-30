@@ -12,8 +12,8 @@ use std::sync::atomic::AtomicU64;
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CANVAS_APPLY, CallId, CardEdit, CardLink, CardOf, CardsSpec,
     Decision, Delta, EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Picture, Place,
-    Pointed, ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, ToolCall, ToolOutcome,
-    Transcript, TurnEnded, TurnEvent, TurnState, step,
+    Pointed, ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, TimerId, ToolCall,
+    ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
 use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WriteTx};
 use opus::Opus;
@@ -647,6 +647,20 @@ impl Turns<'_, '_, '_> {
             }
         }
         let turn = self.take(turn, Some(of), events)?;
+        self.landed(turn)
+    }
+
+    /// Ends the turn without settling the open step, so its run is stopped.
+    pub(crate) fn time_out(&self, of: &Open) -> Result<Landed, Refusal> {
+        let turn = self.turn(of.turn)?;
+        if turn.since != of.since {
+            return Ok(Landed::On);
+        }
+        let turn = self.take(turn, None, vec![TurnEvent::Timeout(TimerId::Turn)])?;
+        self.landed(turn)
+    }
+
+    fn landed(&self, turn: TurnRow) -> Result<Landed, Refusal> {
         let landed = if turn.live {
             Landed::On
         } else {

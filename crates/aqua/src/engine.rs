@@ -26,10 +26,10 @@ use std::task::Poll;
 use std::time::Duration;
 
 use aqua_core::{
-    BrainEnd, BrainRequest, CallId, Picture, Place, Sight, StopReason, TimerId, ToolCall,
-    ToolOutcome, TurnEvent, heard,
+    BrainEnd, BrainRequest, CallId, Picture, Place, Sight, StopReason, ToolCall, ToolOutcome,
+    TurnEvent, heard,
 };
-use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WriteTx};
+use arca::{AthanorRead, AthanorTx, Blobs, Head, Lane, ScopedRead, Store, WallTime, WriteTx};
 use canvas::Canvas;
 use opus::ops::{FileLook, FileLookAnswer, FileLookArgs, RunStart, RunStartAnswer};
 use opus::{
@@ -61,6 +61,10 @@ const RUN_ENDED: Head = Head::new("opus.run.ended");
 
 /// How long a turn goes on from when it began, or was last taken up.
 const TURN_MS: u64 = 60 * 60 * 1_000;
+
+fn remaining(since: u64, now: WallTime) -> Duration {
+    Duration::from_millis(TURN_MS.saturating_sub(now.0.saturating_sub(since)))
+}
 
 const NO_SUCH_TOOL: Refusal = Refusal::new(
     Class::NotFound,
@@ -311,18 +315,19 @@ impl Engine {
                 None => return Ok(Left::Over),
             };
             let open = Arc::new(open);
-            let late = self.store().now().0.saturating_sub(open.since) > TURN_MS;
+            let left = remaining(open.since, self.store().now());
             let landed = match &open.work {
-                _ if late => {
-                    let late = vec![TurnEvent::Timeout(TimerId::Turn)];
-                    self.lands(turn, &open, late, token).await?
-                }
-                Work::Brain(_) | Work::Tool(_) => {
-                    let Some(events) = self.does(turn, &open, token, mind).await? else {
-                        return Ok(Left::Over);
-                    };
-                    self.lands(turn, &open, events, token).await?
-                }
+                _ if left.is_zero() => self.times_out(turn, &open, token).await?,
+                Work::Brain(_) | Work::Tool(_) => tokio::select! {
+                    biased;
+                    () = sleep(left) => self.times_out(turn, &open, token).await?,
+                    events = self.does(turn, &open, token, mind) => {
+                        let Some(events) = events? else {
+                            return Ok(Left::Over);
+                        };
+                        self.lands(turn, &open, events, token).await?
+                    }
+                },
                 Work::Say { .. } | Work::Put(_) => self.writes(turn, &open, token).await?,
             };
             match landed {
@@ -358,6 +363,16 @@ impl Engine {
         self.commits(turn, open, token, lands).await
     }
 
+    async fn times_out(
+        &self,
+        turn: &Arc<Carrying>,
+        open: &Arc<Open>,
+        token: &Token,
+    ) -> Result<Option<Landed>, Refusal> {
+        self.commits(turn, open, token, |_, _, turns, of| turns.time_out(of))
+            .await
+    }
+
     /// Runs `f` as the transaction that lands the step `open`, again while a
     /// stop waits to be written first.
     async fn commits(
@@ -372,7 +387,12 @@ impl Engine {
     ) -> Result<Option<Landed>, Refusal> {
         loop {
             let (of, f) = (open.clone(), f.clone());
-            let landed = self.write(turn, move |engine, tx, turns| f(engine, tx, turns, &of));
+            let landed = self.write(turn, move |engine, tx, turns| {
+                if remaining(of.since, tx.now()).is_zero() {
+                    return turns.time_out(&of);
+                }
+                f(engine, tx, turns, &of)
+            });
             match landed.await {
                 Err(why) if why == BEING_STOPPED => {
                     let stopping = Doing::Stopping(turn.person, turn.thread);
