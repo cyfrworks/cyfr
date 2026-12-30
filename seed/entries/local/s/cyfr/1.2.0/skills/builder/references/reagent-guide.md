@@ -562,9 +562,9 @@ Files are the person's, under `data/`. `write` replaces a file whole. `write` an
 | `storage_conflict` | Somebody else wrote it at the same time, and nothing of yours was written. Try again |
 | `storage_quota_exceeded` | The person has no room for it |
 | `response_too_large` | The file is more than an answer carries |
-| `storage_error` | The files could not be reached (`refused` before anything began; `failed` if reading an existing file failed on disk or an outage struck after a one-use approval was spent) |
+| `storage_error` | The files could not be reached |
 
-A `refused` or `failed` write wrote nothing, though a `failed` call may have used up a one-use approval so retrying asks the person again. After `uncertain`, read the file before you write again: an `append` made twice is there twice.
+A `refused` or `failed` write wrote nothing. Each call asks the person anew, unless they always allow it. After `uncertain`, read the file before you write again: an `append` made twice is there twice.
 
 Runs may overlap, and no write depends on what was read. So keep one file for each thing you follow, and write it whole. For text, lines, edits and searching, run `r:local.files` as a child.
 
@@ -579,14 +579,14 @@ token: async func(provider: string) -> result<string, error>;
 
 | `kind` | Why |
 |---|---|
-| `secret_denied` | No need has a field of that name (for `token`, `denied` when no need names the provider) |
+| `secret_denied`, of a `token` `denied` | No need has a field of that name, or is for that provider |
 | `disclosure_refused` | The need is only ever attached, or its person does not let code see it |
 | `setup_required` | No credential fits the need |
-| `credentials_unavailable` | `refused` when nothing was begun (the credential store was unavailable or the call ended while waiting); `failed` after a yes was used up—CYFR could not show the credential or the account has to be connected again, as `message` says |
+| `credentials_unavailable` | It could not be shown. `message` says why, and where the account has to be connected again |
 
-A `refused` read uses up no approval and can be retried as any other call. A `failed` read has used up the person's yes (and may have attempted token renewal), so the person is asked again before a retry; if `message` says the account has to be connected again, report that in your result instead of retrying. After `uncertain`, the call may already have disclosed the value.
+**Reading again.** Each read asks the person anew, unless they always allow it. So read again only after `credentials_unavailable`, and once. Where the account has to be connected again, say so in your result instead. After `uncertain`, your code may have been shown the value.
 
-**Prefer to attach.** After a read (or a `failed` read after approval), `invoke` is refused for the rest of the run (`credential_holder`).
+**Prefer to attach.** After a read, one that `failed` too, `invoke` is refused for the rest of the run (`credential_holder`).
 
 ### `cyfr:host/events` — `emit`
 
