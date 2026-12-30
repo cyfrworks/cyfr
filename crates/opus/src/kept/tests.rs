@@ -155,6 +155,7 @@ impl Kept {
                 entry: &EntryRef::parse("r:local.http").unwrap(),
                 function: "api#fetch",
                 input: &json::read(b"{}").unwrap(),
+                drew_on: &ScopeSet::new(),
                 key: None,
             };
             Ok(opus.begin(rows, new)?.id)

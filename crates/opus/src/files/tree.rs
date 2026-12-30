@@ -468,13 +468,33 @@ pub(crate) fn takes(
     Ok(Some(stands))
 }
 
-/// Puts `staged` at `path`, in the place of whatever is there, or of what
-/// whoever writes has `seen` there: a revision, or 0 for nothing. Whoever
-/// writes had read what `drew_on` names.
+/// What is at a place as something is written there: a revision, or 0 for
+/// nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Over {
+    /// What whoever writes has seen there, or else whatever is. None of its
+    /// bytes stay.
+    All(Option<u64>),
+    /// This, whose bytes all stay, and more goes behind them.
+    Behind(u64),
+}
+
+impl Over {
+    pub(crate) fn seen(self) -> Option<u64> {
+        match self {
+            Self::All(seen) => seen,
+            Self::Behind(revision) => Some(revision),
+        }
+    }
+}
+
+/// Puts `staged` at `path`, `over` what is there. Whoever writes had read what
+/// `drew_on` names, and what stays of the file is from what that is from now:
+/// the very same bytes may have been written from more since they were read.
 pub(crate) fn write(
     rows: &AthanorTx<'_, '_>,
     path: &FilePath,
-    seen: Option<u64>,
+    over: Over,
     staged: Staged,
     drew_on: &ScopeSet,
 ) -> Result<Wrote, Refusal> {
@@ -483,7 +503,7 @@ pub(crate) fn write(
     let same = there
         .as_ref()
         .is_some_and(|file| file.blob.digest == blob.digest);
-    match met(stands.revision, same, seen) {
+    match met(stands.revision, same, over.seen()) {
         Met::Repeats => {
             let drew_on = read_for(rows, path, &stands.drew_on, drew_on)?;
             return Ok(Wrote::Had(Stands { drew_on, ..stands }));
@@ -494,10 +514,14 @@ pub(crate) fn write(
     let Some(file) = there else {
         return add(rows, path, staged, drew_on);
     };
+    let mut from = drew_on.clone();
+    if let Over::Behind(_) = over {
+        from.absorb(&file.drew_on);
+    }
     let revision = revised(rows)?;
     let digest = blob.digest.to_string();
     let holder = HolderId(file.holder);
-    let read_scopes = write_scopes(drew_on)?;
+    let read_scopes = write_scopes(&from)?;
     rows.release_blob(holder.clone())?;
     let now = [
         ("digest", Value::Text(&digest)),
@@ -512,7 +536,7 @@ pub(crate) fn write(
     Ok(Wrote::Written(Stands {
         revision,
         size: blob.size,
-        drew_on: drew_on.clone(),
+        drew_on: from,
     }))
 }
 
