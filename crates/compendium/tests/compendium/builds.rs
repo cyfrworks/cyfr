@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, OnceLock};
 
 use arca::testkit::Clock;
-use arca::{AthanorRead, Quota, StorageCeiling};
+use arca::{AthanorRead, Lane, Quota, StorageCeiling};
 use compendium::ops::build::{Build, BuildState};
-use compendium::ops::entry::Why;
+use compendium::ops::entry::{BuildState as BuildStands, Why};
 use compendium::ops::source::Content;
 use compendium::ops::{
     BuildCompile, BuildCompileAnswer, BuildCompileArgs, BuildHandlers, BuildToolchains,
@@ -18,20 +18,24 @@ use compendium::ops::{
     EntryInspectAnswer, EntryInspectArgs, SourceHandlers, SourceWrite, SourceWriteAnswer,
     SourceWriteArgs,
 };
-use compendium::ports::Fences;
+use compendium::ports::{Facts, Fences};
 use compendium::testkit::FakeBuilds;
 use compendium::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Provenance, Shipped, Toolchain,
 };
 use prima::limits::CapacityCeiling;
 use prima::task::{BoxFuture, Canceller, Exit};
-use prima::{AthanorId, Class, Refusal, RunId};
-use sanctum::testing::{self, FakeCustody, NoQuota, Outside, Parts, athanor_of, people, person};
-use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
+use prima::{AthanorId, Class, Operation, Refusal, RunId};
+use sanctum::testing::{
+    self, Directory, FakeCustody, Inline, LiveGate, NoQuota, Outside, Parts, alice, athanor_of,
+    closes_account, people, person,
+};
+use sanctum::{Admitted, Caller, Execution, ExecutionFences, RawCall, Sanctum};
+use serde::Serialize;
 use tokio::sync::Notify;
 
 use crate::entries::At;
-use crate::seed::{EMPTY_WIT, component};
+use crate::seed::{EMPTY_WIT, component, signs_in};
 use crate::support::{Home, entry, me};
 
 const MANIFEST: &str = r#"{"name":"made","publisher":"local","version":"1.0.0"}"#;
@@ -1334,4 +1338,204 @@ async fn a_version_of_ones_own_does_not_stop_a_release() {
     // What a release shipped before is never another thing in the next.
     let refused = follow(vec![read("other", "new")]).await.unwrap_err();
     assert_eq!(refused.reason.as_str(), "version_immutable");
+}
+
+/// A home whose Gate decides by its own rows, and whoever signs in to it.
+struct Live {
+    sanctum: Arc<Sanctum>,
+    compendium: Arc<Compendium>,
+    tasks: Arc<Inline>,
+    clock: Clock,
+    who: Caller,
+}
+
+impl Live {
+    async fn new(builds: Arc<dyn BuildRunner>) -> Self {
+        let tasks = Arc::new(Inline::default());
+        let parts = Parts {
+            entries: Arc::new(Facts),
+            fences: Arc::new(Fences),
+            directory: Arc::new(Directory::holding(&[&alice()])),
+            catalog: compendium::ops::declare(prima::Catalog::default()),
+            tasks: tasks.clone(),
+            ..Parts::default()
+        };
+        let clock = parts.clock.clone();
+        let sanctum = Arc::new(LiveGate.sanctum(parts.with_domains(&[compendium::DOMAIN])));
+        let (outside, quota) = (Arc::new(Outside::default()), Arc::new(NoQuota));
+        let compendium = Compendium::new(sanctum.clone(), builds, outside, quota, Vec::new());
+        let who = signs_in(&sanctum, &alice()).await;
+        Self {
+            sanctum,
+            compendium: Arc::new(compendium),
+            tasks,
+            clock,
+            who,
+        }
+    }
+
+    async fn admits<O: Operation<Args: Serialize>>(&self, args: O::Args) -> Admitted<O> {
+        let raw = RawCall::of(&args).unwrap();
+        let admitted = self.sanctum.gate().admit(&self.who, raw).await;
+        admitted.unwrap_or_else(|why| panic!("{}: {why}", O::NAME))
+    }
+
+    /// Orders a build, some time after whatever was ordered before.
+    async fn compiles(&self) {
+        self.clock.advance_ms(1);
+        let args = BuildCompileArgs {
+            entry: entry("r:local.made"),
+            libraries: None,
+        };
+        let call = self.admits::<BuildCompile>(args).await;
+        ordered(
+            BuildHandlers::compile(&*self.compendium, call)
+                .await
+                .unwrap(),
+        );
+    }
+
+    /// Her account is closed.
+    async fn is_closed(&self) {
+        let sanctum = self.sanctum.clone();
+        let closed = self.sanctum.store().write(Lane::Control, move |tx| {
+            closes_account(&sanctum, tx, &alice().identifier)
+        });
+        closed.await.unwrap();
+    }
+
+    /// It is served again, and she signs in anew.
+    async fn comes_back(&mut self) {
+        self.who = signs_in(&self.sanctum, &alice()).await;
+    }
+
+    /// A home with the source of `r:local.made`, whose first build is held back
+    /// as `Held` says.
+    async fn writes(builds: Arc<Held>) -> Self {
+        let home = Self::new(builds).await;
+        let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+        for (at, (path, text)) in (0..).zip(files) {
+            let args = SourceWriteArgs {
+                entry: entry("r:local.made"),
+                at,
+                path: path.to_owned(),
+                content: Some(Content::Text(text.to_owned())),
+                remove: None,
+            };
+            let call = home.admits::<SourceWrite>(args).await;
+            let written = SourceHandlers::write(&*home.compendium, call).await;
+            assert!(written.is_ok());
+        }
+        home
+    }
+
+    /// How the last build stands and why, and how many versions there are.
+    async fn stands(&self) -> (BuildStands, Option<String>, usize) {
+        let args = EntryInspectArgs {
+            entry: entry("r:local.made"),
+            after: None,
+            digest: None,
+            file: None,
+            from: None,
+            functions: None,
+            log: None,
+        };
+        let call = self.admits::<EntryInspect>(args).await;
+        let answer = EntryHandlers::inspect(&*self.compendium, call).await;
+        let EntryInspectAnswer::Entry {
+            build, versions, ..
+        } = answer.unwrap()
+        else {
+            panic!("an entry")
+        };
+        let build = build.expect("it was ordered");
+        (build.state, build.reason.map(why), versions.len())
+    }
+}
+
+fn held() -> Arc<Held> {
+    let of = FakeBuilds::sources(&sources(MANIFEST));
+    let made = FakeBuilds::default().builds(of, Ok(output("built")));
+    Arc::new(Held(made, AtomicUsize::new(0), Default::default()))
+}
+
+/// A build that was ordered before its person's account was closed, whether it
+/// waits or runs as that happens, ends and stores nothing: at once, also while
+/// the account is closed still, and as well where it is come to only once she is
+/// back. One she orders then is built.
+#[tokio::test]
+async fn a_build_from_before_its_person_s_account_was_closed_stores_nothing() {
+    for (runs, is_back) in [(false, true), (true, true), (false, false), (true, false)] {
+        let builds = held();
+        let mut home = Live::writes(builds.clone()).await;
+        home.compiles().await;
+        let (tasks, [held, goes]) = (home.tasks.clone(), &builds.2);
+        if runs {
+            let meanwhile = async {
+                held.notified().await;
+                home.is_closed().await;
+                if is_back {
+                    home.comes_back().await;
+                }
+                goes.notify_one();
+            };
+            tokio::join!(tasks.settle(), meanwhile);
+        } else {
+            home.is_closed().await;
+            if is_back {
+                home.comes_back().await;
+            }
+            // Were it run, it would not be held back.
+            goes.notify_one();
+            tasks.settle().await;
+        }
+        home.comes_back().await;
+        assert_eq!(builds.1.load(Ordering::SeqCst), usize::from(runs));
+        let (state, why, versions) = home.stands().await;
+        assert!(state == BuildStands::Refused, "{runs} {is_back}");
+        assert_eq!((why.as_deref(), versions), (Some("abandoned"), 0));
+
+        // The first that is run is held back, which this may be.
+        goes.notify_one();
+        home.compiles().await;
+        tasks.settle().await;
+        let (state, _, versions) = home.stands().await;
+        assert!(state == BuildStands::Built);
+        assert_eq!(versions, 1);
+    }
+}
+
+/// As many as may be open at once were ordered before, and nobody has come to
+/// any of them yet: they take no place of one she orders once she is back, and
+/// whoever comes to them then runs none. Those she orders now take theirs.
+#[tokio::test]
+async fn builds_from_before_a_closing_take_no_place() {
+    let builds = held();
+    let mut home = Live::writes(builds.clone()).await;
+    let full = async |home: &Live| {
+        let args = BuildCompileArgs {
+            entry: entry("r:local.made"),
+            libraries: None,
+        };
+        let call = home.admits::<BuildCompile>(args).await;
+        let refused = BuildHandlers::compile(&*home.compendium, call).await;
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(refused.reason.as_str(), "builds_open");
+    };
+    for _ in 0..4 {
+        home.compiles().await;
+    }
+    full(&home).await;
+    home.is_closed().await;
+    home.comes_back().await;
+    for _ in 0..4 {
+        home.compiles().await;
+    }
+    full(&home).await;
+    builds.2[1].notify_one();
+    home.tasks.settle().await;
+    // The first of hers makes the version, and the others find it there.
+    assert_eq!(builds.1.load(Ordering::SeqCst), 4);
+    let (_, _, versions) = home.stands().await;
+    assert_eq!(versions, 1);
 }

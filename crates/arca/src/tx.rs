@@ -704,6 +704,13 @@ impl<'t, 'x> AthanorRead<'t, 'x> {
 }
 
 impl AthanorTx<'_, '_> {
+    /// The place of the last record the home was given, as
+    /// `SecurityTx::last_record` has it: that of whatever is asked for in this
+    /// transaction.
+    pub fn last_record(&self) -> Result<Seq, StoreError> {
+        self.tx.engine.last_record()
+    }
+
     /// Writes a row whose table declares its charged byte column. The statement
     /// sets that column along with the data it accounts for.
     pub fn run_charged<D: Domain>(

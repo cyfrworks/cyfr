@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value, WriteTx};
+use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::json::{self, Document, Members};
@@ -421,7 +421,8 @@ impl Entries {
                 return Err(NOT_ALL);
             }
             let whole = Whole::of(&rows, &entry)?;
-            builds::none_runs(tx, &rows, &entry)?;
+            builds::end_over(&core, tx, &rows)?;
+            builds::none_runs(&rows, &entry)?;
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, whole.about(&entry)?)? {
                 return Ok(Acted::Asked(card));
             }
@@ -429,7 +430,7 @@ impl Entries {
                 // It ran by this name until here, as one that is deactivated did.
                 op.takes_away(tx)?;
             }
-            whole.remove(tx, &rows, &entry)?;
+            whole.remove(&rows, &entry)?;
             // Whatever is made by this name from here on is another entry.
             core.sanctum.cards().forgets(tx, &grant, &entry, None)?;
             Ok(Acted::Done(entry))
@@ -732,13 +733,8 @@ impl Whole {
         about(entry, None, said, facts)
     }
 
-    fn remove(
-        self,
-        tx: &WriteTx<'_>,
-        rows: &impl ScopedTx,
-        entry: &EntryRef,
-    ) -> Result<(), Refusal> {
-        builds::forget(tx, rows, entry)?;
+    fn remove(self, rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
+        builds::forget(rows, entry)?;
         let name = entry.to_string();
         let at = [("entry", Value::Text(&name))];
         for listed in &self.versions {
@@ -765,12 +761,8 @@ impl Whole {
 
 /// Removes all there is of `entry`, for a test that asks nobody.
 #[cfg(feature = "testkit")]
-pub(crate) fn removes(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedTx,
-    entry: &EntryRef,
-) -> Result<(), Refusal> {
-    Whole::of(rows, entry)?.remove(tx, rows, entry)
+pub(crate) fn removes(rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
+    Whole::of(rows, entry)?.remove(rows, entry)
 }
 
 /// A fork before it is stored.
