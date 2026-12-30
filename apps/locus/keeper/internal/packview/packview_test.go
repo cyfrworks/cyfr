@@ -880,6 +880,101 @@ func TestTheCleanupRule(t *testing.T) {
 	has(d)
 }
 
+// However slowly a disk empties what goes, the store answers for everyone else
+// meanwhile, and has it gone, not there half removed, from the first moment.
+func TestARemovalHoldsUpNobodyElse(t *testing.T) {
+	for name, removes := range map[string]func(s *Store, d string) error{
+		"a generation no start needs": func(s *Store, d string) error {
+			_, err := s.Hold("ath_1", "lt_next", digestOf("next"))
+			return err
+		},
+		"a person's packs": func(s *Store, d string) error { return s.Remove("ath_1") },
+	} {
+		t.Run(name, func(t *testing.T) {
+			role := &Owner{}
+			s := newStore(t)
+			clock := time.Unix(1_000_000, 0)
+			s.now = func() time.Time { return clock }
+			d := digestOf("a")
+			for _, athanor := range []string{"ath_1", "ath_2"} {
+				if _, _, err := putAll(s, role, athanor, "lt_1", d, streamOf(t, []file{{path: "p/a", data: []byte("a")}})); err != nil {
+					t.Fatal(err)
+				}
+			}
+			clock = clock.Add(HoldFor)
+			removing, slow := make(chan struct{}), make(chan struct{})
+			var once sync.Once
+			s.remove = func(path string) error {
+				once.Do(func() { close(removing); <-slow })
+				return removeTree(path)
+			}
+			removed := make(chan error, 1)
+			go func() { removed <- removes(s, d) }()
+			<-removing
+			if _, err := os.Lstat(s.Path("ath_1", d)); !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("what is being removed is still at its place: %v", err)
+			}
+			answered := make(chan error, 1)
+			go func() {
+				s.Close("ath_3")
+				s.Open("ath_3")
+				held, err := s.Hold("ath_2", "lt_2", d)
+				if err == nil && !held {
+					err = errors.New("not held")
+				}
+				answered <- err
+			}()
+			select {
+			case err := <-answered:
+				if err != nil {
+					t.Errorf("another person's hold: %v", err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Error("the store answers nobody while a folder is emptied")
+			}
+			close(slow)
+			if err := <-removed; err != nil {
+				t.Fatal(err)
+			}
+			for _, e := range entries(t, filepath.Dir(s.kept.PacksOf("ath_1"))) {
+				if e != filepath.Base(s.kept.PacksOf("ath_1")) && e != filepath.Base(s.kept.PacksOf("ath_2")) {
+					t.Errorf("left %s", e)
+				}
+			}
+		})
+	}
+}
+
+// What a keeper had taken from its place and died before it removed goes at the
+// next one's start, or at the next removal of that person's packs.
+func TestWhatARemovalLeftGoes(t *testing.T) {
+	for name, goes := range map[string]func(s *Store) error{
+		"at a keeper's start":   func(s *Store) error { return New(s.kept).Sweep() },
+		"at the next's removal": func(s *Store) error { return s.Remove("ath_1") },
+	} {
+		role := &Owner{}
+		s := newStore(t)
+		if _, _, err := putAll(s, role, "ath_1", "lt_1", digestOf("a"), streamOf(t, []file{{path: "p/a", data: []byte("a")}})); err != nil {
+			t.Fatal(err)
+		}
+		s.remove = func(string) error { return errors.New("the keeper is gone") }
+		if err := s.Remove("ath_1"); err == nil {
+			t.Fatal("a removal that removed nothing is said done")
+		}
+		s.remove = removeTree
+		dir := filepath.Dir(s.kept.PacksOf("ath_1"))
+		if got := entries(t, dir); len(got) != 1 || !partName.MatchString(got[0]) {
+			t.Fatalf("the removal cut short left %v", got)
+		}
+		if err := goes(s); err != nil {
+			t.Fatal(err)
+		}
+		if got := entries(t, dir); len(got) != 0 {
+			t.Errorf("%s: left %v", name, got)
+		}
+	}
+}
+
 func TestAnIdlePutIsDropped(t *testing.T) {
 	role := &Owner{}
 	s := newStore(t)

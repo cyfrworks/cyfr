@@ -245,7 +245,13 @@ type Store struct {
 	// finishing, when set, is called once a put's commit has claimed it,
 	// before it syncs: a test's pause.
 	finishing func()
+	// remove is removeTree, which a test holds.
+	remove func(path string) error
 
+	// mu is never held while a folder is emptied or the volume synced, which
+	// a slow disk makes as slow as it is: the keeper takes it under its own
+	// lock (package serve). What goes is taken from its place under it (away)
+	// and removed once it is let go.
 	mu    sync.Mutex
 	holds map[string]map[string]hold // athanor -> lifetime -> hold
 	live  map[string]map[string]int  // athanor -> <d> -> live spawns
@@ -264,12 +270,12 @@ type Store struct {
 // keeper whose kept root cannot take it boots and serves every program that loads
 // no packs, and only a put is refused.
 func New(kept home.Kept) *Store {
-	return &Store{kept: kept, now: time.Now, putFor: HoldFor, holds: map[string]map[string]hold{}, live: map[string]map[string]int{}, puts: map[*put]struct{}{},
+	return &Store{kept: kept, now: time.Now, putFor: HoldFor, remove: removeTree, holds: map[string]map[string]hold{}, live: map[string]map[string]int{}, puts: map[*put]struct{}{},
 		closed: map[string]bool{}}
 }
 
-// Sweep removes every put folder an earlier keeper left, at the keeper's
-// start; a home whose packs' folder is not there has none to remove. One whose
+// Sweep removes every put folder an earlier keeper left, and all it had taken
+// from its place and not yet removed (away), at the keeper's start; a home whose packs' folder is not there has none to remove. One whose
 // is no folder of the keeper's own is passed over, and is its error.
 func (s *Store) Sweep() error {
 	s.mu.Lock()
@@ -295,6 +301,12 @@ func (s *Store) sweep(of string) error {
 		return err
 	}
 	for _, p := range people {
+		if partName.MatchString(p.Name()) {
+			if err := s.remove(filepath.Join(dir, p.Name())); err != nil {
+				return err
+			}
+			continue
+		}
 		if !hexDigest.MatchString(p.Name()) {
 			continue
 		}
@@ -304,7 +316,7 @@ func (s *Store) sweep(of string) error {
 		}
 		for _, e := range entries {
 			if partName.MatchString(e.Name()) {
-				if err := removeTree(filepath.Join(dir, p.Name(), e.Name())); err != nil {
+				if err := s.remove(filepath.Join(dir, p.Name(), e.Name())); err != nil {
 					return err
 				}
 			}
@@ -378,37 +390,47 @@ func (s *Store) Path(athanor, digest string) string {
 }
 
 // Hold holds the generation athanor and digest name for lifetime when it
-// is complete, and answers whether it is; first it removes every
-// generation of athanor that the cleanup rule lets go.
+// is complete, and answers whether it is, once every generation of athanor
+// that the cleanup rule lets go is removed.
 func (s *Store) Hold(athanor, lifetime, digest string) (bool, error) {
 	d, ok := digestHex(digest)
 	if !ok {
 		return false, ErrRefused
 	}
 	s.mu.Lock()
-	defer s.mu.Unlock()
+	held, gone, err := s.hold(athanor, lifetime, d)
+	s.mu.Unlock()
+	for _, path := range gone {
+		err = errors.Join(err, s.remove(path))
+	}
+	return held && err == nil, err
+}
+
+// hold is Hold but for the removals, whose folders it answers, taken from
+// their places; s.mu is held.
+func (s *Store) hold(athanor, lifetime, d string) (held bool, gone []string, err error) {
 	if s.closed[athanor] {
-		return false, ErrClosed
+		return false, nil, ErrClosed
 	}
 	s.expire()
 	if s.usable(homeOf(athanor)) != nil {
-		return false, nil
+		return false, nil, nil
 	}
-	if err := s.clean(athanor, d); err != nil {
-		return false, err
+	if gone, err = s.clean(athanor, d); err != nil {
+		return false, gone, err
 	}
-	path := s.Path(athanor, digest)
+	path := filepath.Join(s.kept.PacksOf(athanor), d)
 	info, err := os.Lstat(path)
 	switch {
 	case absent(err):
-		return false, nil
+		return false, gone, nil
 	case err != nil:
-		return false, err
+		return false, gone, err
 	case !info.IsDir():
-		return false, fmt.Errorf("%s is not a folder", path)
+		return false, gone, fmt.Errorf("%s is not a folder", path)
 	}
 	s.holdLocked(athanor, lifetime, d)
-	return true, nil
+	return true, gone, nil
 }
 
 func (s *Store) holdLocked(athanor, lifetime, d string) {
@@ -433,17 +455,39 @@ func (s *Store) expire() {
 	}
 }
 
-// clean removes every generation of athanor's but named that no hold
-// and no live spawn holds; s.mu is held. A put folder is never its: each
-// is a registered put's or its claimant's to remove (put).
-func (s *Store) clean(athanor, named string) error {
+// away takes the generation or the person's folder at path from its place,
+// into a put folder's name beside it, which no hold and no put finds and the
+// next keeper's start removes, and answers where it is; s.mu is held.
+func away(path string) (string, error) {
+	to, err := partOf(path)
+	if err != nil {
+		return "", err
+	}
+	return to, os.Rename(path, to)
+}
+
+// partOf is a name of a put folder's form for what goes to or leaves path,
+// beside it and nothing's yet.
+func partOf(path string) (string, error) {
+	var suffix [8]byte
+	if _, err := rand.Read(suffix[:]); err != nil {
+		return "", err
+	}
+	return filepath.Join(filepath.Dir(path), "."+filepath.Base(path)+"."+hex.EncodeToString(suffix[:])+".part"), nil
+}
+
+// clean takes from its place every generation of athanor's but named that no
+// hold and no live spawn holds, and answers where each is, its caller's to
+// remove; s.mu is held. A put folder is never its: each is a registered put's
+// or its claimant's to remove (put).
+func (s *Store) clean(athanor, named string) (gone []string, err error) {
 	person := s.kept.PacksOf(athanor)
 	entries, err := os.ReadDir(person)
 	if absent(err) {
-		return nil
+		return nil, nil
 	}
 	if err != nil {
-		return err
+		return nil, err
 	}
 	kept := map[string]bool{named: true}
 	for _, h := range s.holds[athanor] {
@@ -456,12 +500,14 @@ func (s *Store) clean(athanor, named string) error {
 	}
 	for _, e := range entries {
 		if name := e.Name(); hexDigest.MatchString(name) && !kept[name] {
-			if err := removeTree(filepath.Join(person, name)); err != nil {
-				return err
+			path, err := away(filepath.Join(person, name))
+			if err != nil {
+				return gone, err
 			}
+			gone = append(gone, path)
 		}
 	}
-	return nil
+	return gone, nil
 }
 
 // Acquire holds a complete generation for a live spawn: its folder, whether
@@ -585,21 +631,21 @@ func (s *Store) Put(owner *Owner, athanor, lifetime, digest string, seq uint64, 
 // athanor in the register, one being finished or dropped among them,
 // refuses it ErrUnderWay.
 func (s *Store) begin(owner *Owner, key putKey, d string) (*put, error) {
-	var suffix [8]byte
-	if _, err := rand.Read(suffix[:]); err != nil {
+	person := s.kept.PacksOf(key.athanor)
+	dir, err := partOf(filepath.Join(person, d))
+	if err != nil {
 		return nil, err
 	}
-	person := s.kept.PacksOf(key.athanor)
 	r, w := io.Pipe()
 	p := &put{
 		key: key, owner: owner, pipe: w,
-		dir:    filepath.Join(person, "."+d+"."+hex.EncodeToString(suffix[:])+".part"),
+		dir:    dir,
 		result: make(chan error, 1), exited: make(chan struct{}), settled: make(chan struct{}),
 	}
 	p.touched.Store(s.now().UnixNano())
 	s.mu.Lock()
 	old := s.current(key)
-	err := func() error {
+	err = func() error {
 		if owner.ended {
 			return ErrRefused
 		}
@@ -709,7 +755,7 @@ func (s *Store) settle(p *put, why error) {
 	p.until.Stop()
 	_ = p.pipe.CloseWithError(why)
 	<-p.exited
-	_ = removeTree(p.dir)
+	_ = s.remove(p.dir)
 	s.leave(p)
 }
 
@@ -726,7 +772,6 @@ func (s *Store) commit(p *put, d string) error {
 		<-p.settled
 		return ErrRefused
 	}
-	// Deferred first, so it runs once s.mu is let go.
 	defer s.leave(p)
 	p.idle.Stop()
 	p.until.Stop()
@@ -737,29 +782,30 @@ func (s *Store) commit(p *put, d string) error {
 	if err == nil {
 		err = syncDir(p.dir)
 	}
+	if err == nil {
+		err = s.place(p, d)
+	}
+	// Renamed, nothing is left there to remove.
+	return errors.Join(err, s.remove(p.dir))
+}
+
+// place renames p's folder, whole, to its generation and holds that for p's
+// lifetime. Where another put made it first that one is held, and p's folder
+// is left for its caller to remove, as at any error.
+func (s *Store) place(p *put, d string) error {
 	athanor := p.key.athanor
-	target := s.Path(athanor, p.key.digest)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if err == nil && p.owner.ended {
-		err = errors.New("its role ended")
+	if p.owner.ended {
+		return errors.New("its role ended")
 	}
 	// A person closed since the part's own reading takes no generation.
-	if err == nil && s.closed[athanor] {
-		err = ErrClosed
+	if s.closed[athanor] {
+		return ErrClosed
 	}
-	if err != nil {
-		_ = removeTree(p.dir)
+	err := os.Rename(p.dir, s.Path(athanor, p.key.digest))
+	if err != nil && !errors.Is(err, fs.ErrExist) && !errors.Is(err, unix.ENOTEMPTY) {
 		return err
-	}
-	if err := os.Rename(p.dir, target); err != nil {
-		if !errors.Is(err, fs.ErrExist) && !errors.Is(err, unix.ENOTEMPTY) {
-			_ = removeTree(p.dir)
-			return err
-		}
-		if err := removeTree(p.dir); err != nil {
-			return err
-		}
 	}
 	s.holdLocked(athanor, p.key.lifetime, d)
 	return nil
@@ -832,6 +878,34 @@ func (s *Store) Remove(athanor string) error {
 	for _, p := range theirs {
 		s.drop(p, errors.New("the person's disk is removed"))
 	}
+	person := s.kept.PacksOf(athanor)
+	if err := s.takeAway(athanor, person); err != nil {
+		if absent(err) {
+			return nil
+		}
+		return err
+	}
+	// What an earlier removal of theirs had taken away and did not remove
+	// goes with it.
+	dir := filepath.Dir(person)
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), "."+filepath.Base(person)+".") {
+			if err := s.remove(filepath.Join(dir, e.Name())); err != nil {
+				return err
+			}
+		}
+	}
+	return syncDir(dir)
+}
+
+// takeAway forgets athanor's holds and takes their folder of packs from its
+// place, where they have one: it is refused ErrInUse while a live spawn holds a
+// generation in it.
+func (s *Store) takeAway(athanor, person string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(s.live[athanor]) > 0 {
@@ -839,16 +913,12 @@ func (s *Store) Remove(athanor string) error {
 	}
 	delete(s.holds, athanor)
 	if err := s.usable(homeOf(athanor)); err != nil {
-		if absent(err) {
-			return nil
-		}
 		return err
 	}
-	person := s.kept.PacksOf(athanor)
-	if err := removeTree(person); err != nil {
+	if _, err := away(person); err != nil && !absent(err) {
 		return err
 	}
-	return syncDir(filepath.Dir(person))
+	return nil
 }
 
 // Extract reads a generation's stream from r into dir, as the package

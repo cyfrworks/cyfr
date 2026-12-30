@@ -2075,14 +2075,20 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		return protocol.CodeInternal, err
 	}
 
-	// The spec is all a relay space's stage waits for before it executes
-	// the command: it is sent only while the spawn's role owns it, decided
-	// in the critical section the role's end marks it ended in, so no end
-	// comes between the check and the send. A routed space's stage waits
+	// The spec's end is all a relay space's stage waits for before it
+	// executes the command: a stage reads its spec to the end and does nothing
+	// before it. The spec is written first, for as long as the stage takes to
+	// read it, and ended only while the spawn's role owns it, decided in the
+	// critical section the role's end marks it ended in, so no end comes
+	// between the check and that. A routed space's stage waits
 	// for its route's word too, held to the same rule in the same section
-	// (admitRoute): the relay space's send and the routed one's word are
+	// (admitRoute): the relay space's end and the routed one's word are
 	// one check under s.mu. One in its person's network waits for the spec
 	// alone, and has that network's route from this section on (routed).
+	_ = specW.SetWriteDeadline(time.Now().Add(stageTimeout))
+	if _, err := specW.Write(spec); err != nil {
+		return protocol.CodeExecFailed, err
+	}
 	s.mu.Lock()
 	if !s.owns(sp.client) {
 		s.mu.Unlock()
@@ -2094,13 +2100,11 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 			return code, err
 		}
 	}
-	_ = specW.SetWriteDeadline(time.Now().Add(stageTimeout))
-	_, err = specW.Write(spec)
+	err = specW.Close()
 	s.mu.Unlock()
 	if err != nil {
-		return protocol.CodeExecFailed, err
+		return protocol.CodeInternal, err
 	}
-	_ = specW.Close()
 	if routes {
 		if code, err := s.admitSpawn(sp, keeperRoute, e); err != nil {
 			return code, err
