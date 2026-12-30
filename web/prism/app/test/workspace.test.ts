@@ -986,11 +986,44 @@ test("a shared thread that is open and not read yet is in the list with no part 
   assert.deepEqual(links(), ["Today"]);
 });
 
+test("what one of the two readings of the list says counts whatever became of the other, in the list and in a thread that is open, and the one that failed is read again", async () => {
+  const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const attic = { thread: SHARED, kind: "pair", title: "Attic", seated: 2, others: [bob], archived: true, aqua_listens: false };
+  const listed = later<unknown>();
+  const answers: Record<string, unknown> = {
+    "thread.list": undefined,
+    "shared_thread.list": listed.promise,
+    "shared_thread.pair": { paired: { thread: SHARED } },
+    "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false } },
+  };
+  const { body, press, heading, turns } = await opened(1200, answers);
+  const list = body.classed("threads")[0] as Page;
+  const folded = list.classed("new-thread")[0] as Page & { open: boolean };
+  folded.open = true;
+  folded.dispatch("toggle");
+  await turns();
+  const [kind, whom] = [folded.tagged("select")[0], folded.tagged("select").find((made) => made.getAttribute("aria-label") === "With whom")] as [Page, Page];
+  kind.value = "pair";
+  kind.dispatch("change");
+  whom.value = bob;
+  whom.dispatch("change");
+  await press("New thread", folded);
+  listed.resolve({ threads: { threads: [attic], more: false } });
+  await turns();
+  const manage = body.classed("manage")[0] as Page;
+  const missing = () => list.children.filter((part): part is Page => typeof part !== "string" && part.getAttribute("class") === "trouble").map(({ textContent }) => textContent).join();
+  assert.deepEqual([heading(), manage.tagged("input")[0]?.value, manage.button("Bring back").disabled, missing()], ["Attic", "Attic", false, "Your own threads could not be read. No thread.list."]);
+  answers["thread.list"] = { threads: { threads: [{ id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }] } };
+  await press("Try again", list);
+  assert.ok(list.button("Move the blog"));
+  assert.deepEqual([missing(), list.tagged("button").some(({ textContent }) => textContent === "Try again")], ["", false]);
+});
+
 test("a person's own threads are listed though those they share cannot be read", async () => {
   const { body } = await opened(1200, { "shared_thread.list": undefined });
   const list = body.classed("threads")[0] as Page;
   assert.ok(list.button("Move the blog"));
-  assert.equal(list.classed("trouble")[0]?.textContent, "No shared_thread.list.");
+  assert.equal(list.classed("trouble")[0]?.textContent, "The threads you share could not be read. No shared_thread.list.");
 });
 
 test("the drawer and canvas pane are local and send no frame or layout messages", async () => {
@@ -1050,7 +1083,7 @@ test("the shared threads of a list that was read again since say nothing over th
 
 test("a home that lists no threads leaves today's to be said in, and says what it could not read", async () => {
   const { body, asked, heading, reading, press } = await opened(1200, { "thread.list": undefined, "message.send": { sent: { message: "m", seq: 1, thread: THREAD } } });
-  assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().length], ["Today", "No thread.list.", 0]);
+  assert.deepEqual([heading(), (body.classed("threads")[0] as Page).classed("trouble")[0]?.textContent, reading().length], ["Today", "Your own threads could not be read. No thread.list.", 0]);
   const composer = body.tagged("textarea")[0] as Page;
   composer.value = "hello";
   composer.dispatch("input");
