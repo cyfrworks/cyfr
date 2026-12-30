@@ -12,6 +12,7 @@ import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { Cards, cardView } from "./cards.ts";
+import { words } from "./catalog.ts";
 import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import { type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
@@ -587,9 +588,8 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   const { kernel, people } = ground;
   const shared = isShared(thread);
   const trouble = el("p", { class: "trouble", role: "alert" });
-  const feedback = el("p", { class: "feedback", role: "status" });
   const does = async (run: () => Promise<unknown>, then = () => {}) => {
-    trouble.textContent = feedback.textContent = "";
+    trouble.textContent = "";
     try {
       await run();
       then();
@@ -676,6 +676,14 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     if (person === undefined) return void (trouble.textContent = seat.wants() ?? "Choose who to add first.");
     return does(() => kernel.call("shared_thread.add", { thread, person }), () => (read(), kept.changed({}), seat.clear()));
   });
+  const listens = el("input", { type: "checkbox" });
+  listens.addEventListener("change", () => {
+    const on = listens.checked;
+    // It shows how it stands at the home, and not what was asked.
+    listens.checked = !on;
+    void does(() => kept.update({ aqua_listens: on }));
+  });
+  const listening = el("label", {}, listens, el("span", {}, "Your Aqua listens here"), el("small", {}, "It may read this thread while it works in your others. Otherwise only when you ask it here."));
   others.watch(() => void (add.disabled = others.state !== "whole"));
   add.disabled = true;
   const about = el("p", { class: "quiet" });
@@ -686,13 +694,12 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
   function shows(): void {
     if (shownAs === isPair()) return;
     shownAs = isPair();
-    about.textContent = shownAs ? "This thread is between the two of you, and stays so. Either of you can rename it." : "Anyone seated here can rename the thread, add someone, or remove a seat.";
+    about.textContent = shownAs ? "This thread is between the two of you, and stays so. Either of you can rename it." : `Anyone here can rename the thread, add someone or remove a seat. Whoever leaves or is removed: ${words("shared_thread.remove").sentence}`;
     // In a group the list of who can be added has the seats read again with it.
     retry.replaceChildren(...(shownAs ? [again] : []));
     adding.replaceChildren(...(shownAs ? [] : [el("label", {}, el("span", {}, "Who to add"), seat.element), el("div", { class: "acts" }, add)]));
     drawSeats();
   }
-  const listens = (on: boolean) => button(on ? "Have your Aqua listen" : "Stop your Aqua listening", () => does(() => kept.update({ aqua_listens: on }), () => void (feedback.textContent = on ? "Your Aqua listens here." : "Your Aqua listens here no more.")));
   const called = shared ? "People and settings" : "Thread settings";
   const folded = floating(el(
     "details",
@@ -706,9 +713,9 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
         seatStatus, retry,
         seats,
         adding,
-        el("div", { class: "acts" }, listens(true), listens(false)),
+        listening,
       ] : []),
-      trouble, feedback,
+      trouble,
     ),
   ));
   if (shared) {
@@ -729,6 +736,9 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     // A change is of what is shown: nothing more is asked while one is on its way.
     rename.disabled = is.asks === true;
     putAway.disabled = is.asks === true || archived === undefined;
+    listens.checked = is.aqua_listens === true;
+    listens.disabled = is.asks === true;
+    listening.hidden = is.aqua_listens === undefined;
     known = is;
     if (shared) shows();
     whoSits();

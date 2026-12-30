@@ -841,10 +841,11 @@ test("a thread is begun with whoever is chosen by name: several who are seated a
   const paired = SHARED.replace(/.$/, "9");
   // Eve came in after the page read who is here, and is there the first time the list is opened.
   const everyone = { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false };
-  const { body, press, heading, asked, turns } = await opened(1200, {
+  const answers: Record<string, unknown> = {
     "shared_thread.everyone": { everyone },
     "shared_thread.pair": { paired: { thread: paired } },
-  });
+  };
+  const { body, press, heading, asked, turns } = await opened(1200, answers);
   const list = body.classed("threads")[0] as Page;
   const folded = list.classed("new-thread")[0] as Page & { open: boolean };
   everyone.people.push({ person: eve, name: "eve" });
@@ -887,8 +888,11 @@ test("a thread is begun with whoever is chosen by name: several who are seated a
   await press("New thread", folded);
   assert.deepEqual([asked("shared_thread.pair"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
   picks(chooses("With whom"), bob);
+  answers["shared_thread.list"] = { threads: { threads: [{ thread: paired, kind: "pair", others: [bob], seated: 2, archived: true, aqua_listens: true }], more: false } };
   await press("New thread", folded);
   assert.deepEqual([asked("shared_thread.pair"), heading()], [[{ person: bob }], "@bob"]);
+  // The two had one already, and it is shown as its person keeps it.
+  assert.ok((body.classed("manage")[0] as Page).button("Bring back"));
   assert.doesNotMatch(list.textContent, /usr_/);
 });
 
@@ -1033,6 +1037,114 @@ test("a change is told to whichever page of the thread is open once it is answer
   slow.resolve({ updated: { thread: SHARED } });
   await turns();
   assert.equal(heading(), "Files");
+});
+
+test("whether one's Aqua listens in a shared thread is one box that shows how it stands at the home, whichever page of the thread asked, and a change that was refused is not shown as made", async () => {
+  const [on, off] = [later<unknown>(), later<unknown>()];
+  const answers: Record<string, unknown> = { ...inGarden(), "shared_thread.update": on.promise };
+  const at = await opened(1200, answers);
+  const { open } = composer(at);
+  const box = () => (at.body.classed("manage")[0] as Page).tagged("input").find((made) => made.getAttribute("type") === "checkbox") as Page & { checked: boolean };
+  const press = async () => {
+    box().checked = !box().checked;
+    box().dispatch("change");
+    await at.turns();
+  };
+  const stands = () => [box().checked, box().disabled];
+  await open("Garden");
+  assert.deepEqual(stands(), [false, false]);
+  await press();
+  assert.deepEqual(stands(), [false, true]);
+  // Its person leaves and comes back before the home answers: the box of that page is told.
+  await open("Today");
+  await open("Garden");
+  assert.deepEqual(stands(), [false, true]);
+  answers["shared_thread.list"] = { threads: { threads: [{ ...garden, aqua_listens: true }], more: false } };
+  on.resolve({ updated: { thread: SHARED } });
+  await at.turns();
+  assert.deepEqual([stands(), at.asked("shared_thread.update")], [[true, false], [{ thread: SHARED, aqua_listens: true }]]);
+  answers["shared_thread.update"] = off.promise;
+  await press();
+  off.resolve(undefined);
+  await at.turns();
+  assert.deepEqual([stands(), (at.body.classed("manage")[0] as Page).classed("trouble")[0]?.textContent], [[true, false], "No shared_thread.update."]);
+});
+
+test("how the thread that is open stands is read again once a home that was out of reach is back, and nothing is asked of what was said before", async () => {
+  const mine = { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 };
+  const answers: Record<string, unknown> = { ...inGarden(), "thread.list": { threads: { threads: [mine] } } };
+  const at = await opened(1200, answers);
+  const { open } = composer(at);
+  const manage = () => at.body.classed("manage")[0] as Page;
+  const box = () => manage().tagged("input").find((made) => made.getAttribute("type") === "checkbox") as Page & { checked: boolean };
+  const away = () => manage().tagged("button").find(({ textContent }) => textContent === "Put away" || textContent === "Bring back") as Page;
+  for (const [title, op, now, says] of [
+    ["Garden", "shared_thread.list", { threads: { threads: [{ ...garden, title: "Orchard", archived: true, aqua_listens: true }], more: false } }, "Orchard"],
+    ["Move the blog", "thread.list", { threads: { threads: [{ ...mine, title: "Move the shop", archived: true }] } }, "Move the shop"],
+  ] as const) {
+    await open(title);
+    assert.deepEqual([at.heading(), away().textContent, away().disabled], [title, "Put away", false]);
+    at.home("lost");
+    assert.equal(away().disabled, true);
+    // Somebody changes it from another device, and this one is back before the home has answered.
+    const held = later<unknown>();
+    answers[op] = held.promise;
+    at.home("live");
+    await at.turns();
+    assert.deepEqual([at.heading(), away().disabled, op === "shared_thread.list" ? box().disabled : true], [title, true, true]);
+    held.resolve(now);
+    await at.turns();
+    assert.deepEqual([at.heading(), away().textContent, away().disabled], [says, "Bring back", false]);
+    if (op === "shared_thread.list") assert.deepEqual([box().checked, box().disabled], [true, false]);
+  }
+  // Where it could not be read it stays as it was, and is not asked anything of before it was.
+  at.home("lost");
+  answers["thread.list"] = undefined;
+  at.home("live");
+  await at.turns();
+  assert.deepEqual([at.heading(), away().disabled], ["Move the shop", true]);
+  answers["thread.list"] = { threads: { threads: [mine] } };
+  await at.press("Try again", at.body.classed("threads")[0] as Page);
+  assert.deepEqual([at.heading(), away().textContent, away().disabled], ["Move the blog", "Put away", false]);
+});
+
+test("reading on in the list while a home that is back says how the threads stand ends nothing of that", async () => {
+  const mine = (nth: number) => ({ id: THREAD.replace("8798", `879${nth}`), kind: "workspace", title: `Work ${nth}`, archived: false, at: 1 });
+  const slow = later<unknown>();
+  const answers: Record<string, unknown> = { ...inGarden(), "thread.list": { threads: { threads: [mine(2)], next: mine(2).id } } };
+  const at = await opened(1200, answers);
+  await composer(at).open("Garden");
+  const box = () => (at.body.classed("manage")[0] as Page).tagged("input").find((made) => made.getAttribute("type") === "checkbox") as Page & { checked: boolean };
+  answers["shared_thread.list"] = slow.promise;
+  at.home("lost");
+  at.home("live");
+  await at.turns();
+  answers["thread.list"] = { threads: { threads: [mine(1)] } };
+  await at.press("Older");
+  assert.deepEqual([at.body.button("Work 1") !== undefined, box().checked, box().disabled], [true, false, true]);
+  slow.resolve({ threads: { threads: [{ ...garden, title: "Orchard", aqua_listens: true }], more: false } });
+  await at.turns();
+  assert.deepEqual([at.heading(), box().checked, box().disabled], ["Orchard", true, false]);
+});
+
+test("whether one's Aqua listens is not said where it is not known", async () => {
+  const listed = later<unknown>();
+  const at = await opened(1200, { ...inGarden(), "shared_thread.list": listed.promise, "shared_thread.create": { created: { thread: SHARED } }, "shared_thread.pair": { paired: { thread: SHARED } }, "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: OTHER_PERSON, name: "bob" }], more: false } } });
+  const folded = at.body.classed("new-thread")[0] as Page & { open: boolean };
+  folded.open = true;
+  folded.dispatch("toggle");
+  await at.turns();
+  const [kind, whom] = [folded.tagged("select")[0], folded.tagged("select").find((made) => made.getAttribute("aria-label") === "With whom")] as [Page, Page];
+  kind.value = "pair";
+  kind.dispatch("change");
+  whom.value = OTHER_PERSON;
+  whom.dispatch("change");
+  await at.press("New thread", folded);
+  const label = () => (at.body.classed("manage")[0] as Page).tagged("label").find(({ textContent }) => textContent.startsWith("Your Aqua listens here"));
+  assert.equal(label()?.hidden, true);
+  listed.resolve({ threads: { threads: [{ ...garden, kind: "pair", aqua_listens: true }], more: false } });
+  await at.turns();
+  assert.deepEqual([label()?.hidden, (label()?.tagged("input")[0] as Page & { checked: boolean }).checked], [false, true]);
 });
 
 test("a thread that was opened before the list was read says its title and how it stands once it is, and keeps what somebody types as its title", async () => {

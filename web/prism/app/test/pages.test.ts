@@ -2000,6 +2000,8 @@ test("whoever is seated or unseated by the person themselves is told to the list
   manage.open = true;
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
+  // What it comes to is said before it is done.
+  assert.match(manage.textContent, /Whoever leaves or is removed: They read nothing said there after this, and what they share with this thread ends for good\. What they said stays\./);
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);

@@ -33,7 +33,7 @@ export interface Stands {
   archived?: boolean;
   /** Of a shared one: whether what is said there reaches the person's Aqua. */
   aqua_listens?: boolean;
-  /** A change of it is on its way. */
+  /** A change of it is on its way, or it is read again after the home was out of reach: nothing is asked of it meanwhile. */
   asks?: true;
   /** Of the one that is open: whether it is known who answers there. */
   answers?: Answers;
@@ -121,6 +121,8 @@ export class Threads {
   readonly #said = new Map<string, Stands>();
   /** Those with a change on its way. */
   readonly #asks = new Set<string>();
+  /** Those of which the home said nothing since it was out of reach. Somebody may have changed them meanwhile, here or elsewhere. */
+  #old = new Set<string>();
   /** The person's own that are listed, and the shared ones they sit in. */
   #own: string[] = [];
   /** None before the home said which. */
@@ -186,7 +188,7 @@ export class Threads {
   /** How `thread` stands. */
   stands(thread: string | undefined): Stands {
     if (thread === undefined) return {};
-    return { ...this.#said.get(thread), ...(this.#asks.has(thread) && { asks: true as const }), ...(thread === this.#here && { answers: this.#answers }) };
+    return { ...this.#said.get(thread), ...((this.#asks.has(thread) || this.#old.has(thread)) && { asks: true as const }), ...(thread === this.#here && { answers: this.#answers }) };
   }
 
   /**
@@ -202,20 +204,42 @@ export class Threads {
     const isKnown = thread === undefined || !thread.startsWith("thr_") || (before !== undefined && before.member === undefined);
     this.#answers = isKnown ? "known" : "asked";
     this.#changed();
-    if (isKnown) return;
+    // One that is not listed just now is read by itself all the same where what is known of it is old.
+    if (thread === undefined || (isKnown && !(before && this.#old.has(thread)))) return;
     try {
       const now = await this.#row(thread, before?.archived);
       if (looking !== this.#looking) return;
-      this.#answers = now ? "known" : { unknown: "This thread is not among yours." };
+      if (!isKnown) this.#answers = now ? "known" : { unknown: "This thread is not among yours." };
       if (now) {
-        this.#said.set(thread, own(now));
+        this.#says(thread, own(now));
         this.#found = { thread, at: reading };
       }
     } catch (error) {
-      if (looking !== this.#looking) return;
+      if (looking !== this.#looking || isKnown) return;
       this.#answers = { unknown: why(error, "Your threads could not be read.") };
     }
     this.#changed();
+  }
+
+  /** The home is out of reach: what it said is of before. */
+  lost(): void {
+    // Whatever was still being read is of before too.
+    this.#readings.own++;
+    this.#readings.shared++;
+    this.#old = new Set(this.#said.keys());
+    this.#changed();
+  }
+
+  /** It is back: how the threads stand is read again, and who answers in the one that is open. */
+  back(): void {
+    void this.read();
+    void this.look();
+  }
+
+  /** The home said how `thread` stands. */
+  #says(thread: string, is: Stands): void {
+    this.#said.set(thread, is);
+    this.#old.delete(thread);
   }
 
   /** The row of `thread` as it is now, wherever in the list it is. */
@@ -236,7 +260,7 @@ export class Threads {
   #readOwn(on = false): Promise<void> {
     const asked = this.#ground.kernel.call("thread.list", { ...(this.#archived ? { archived: true } : {}), ...(on && this.#next ? { before: this.#next } : {}) });
     return this.#part("own", asked, ({ threads }, reading) => {
-      for (const listed of threads.threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#said.set(listed.id, own(listed));
+      for (const listed of threads.threads) if (listed.id !== this.#found?.thread || reading > this.#found.at) this.#says(listed.id, own(listed));
       this.#own = [...(on ? this.#own : []), ...threads.threads.map(({ id }) => id)];
       this.#next = threads.next;
       if (!this.#archived) this.#isWhole = this.#next === undefined;
@@ -247,7 +271,7 @@ export class Threads {
 
   #readShared(): Promise<void> {
     return this.#part("shared", shared(this.#ground), (sits) => {
-      for (const [id, is] of sits) this.#said.set(id, is);
+      for (const [id, is] of sits) this.#says(id, is);
       this.#sits = [...sits.keys()];
     }, "The threads you share could not be read.", () => this.#readShared());
   }
