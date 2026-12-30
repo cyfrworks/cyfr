@@ -244,7 +244,10 @@ arca::statements! { OpusTables;
 
     // Every tree there is, for whoever has entered nobody's rows.
     TREE_ROW = query "SELECT t.said FROM opus_trees t WHERE t.root_id = :root_id";
-    ADD_TREE = insert opus_trees (root_id, athanor_id, said, state, due_at);
+    ADD_TREE = insert opus_trees (root_id, athanor_id, said, state, due_at, ended_at);
+    // The first end stands, and how far the home is with it.
+    TREE_ENDS = update opus_trees set "state = 'over', due_at = :due_at, ended_at = :ended_at"
+        where "root_id = :root_id AND state = 'open'";
     TREE_SAID = update opus_trees set "said = :said" where "root_id = :root_id";
     TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at" where "root_id = :root_id";
     FORGOTTEN = delete opus_trees where "root_id = :root_id";
@@ -262,13 +265,13 @@ arca::statements! { OpusTables;
     TURNS = query "SELECT a.athanor_id, a.person_id,
             CASE WHEN a.history_at <= :now OR a.history_at > :latest THEN a.history END AS history
         FROM opus_usage_athanors a WHERE a.athanor_id > :after ORDER BY a.athanor_id LIMIT :most";
-    DUE_TREE = query "SELECT t.root_id, t.state FROM opus_trees t
+    DUE_TREE = query "SELECT t.root_id, t.state, t.due_at FROM opus_trees t
         WHERE t.athanor_id = :athanor_id AND t.due_at <= :now ORDER BY t.due_at LIMIT 1";
-    // Those that nobody has to read any more and that have anything to give
-    // back, the one that was kept longest first.
+    // Those that may go before their time and have anything to give back, the
+    // one that ended first before any other.
     GIVES_WAY = query "SELECT t.root_id, t.counted FROM opus_trees t
         WHERE t.athanor_id = :athanor_id AND t.state = 'read' AND t.counted > 0
-        ORDER BY t.due_at, t.root_id LIMIT :most";
+        ORDER BY t.ended_at, t.root_id LIMIT :most";
     // So many of the times that a clock which was ahead gave.
     TREES_AHEAD = update opus_trees set "due_at = :due_at" where "rowid IN
         (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.due_at > :latest LIMIT :most)";
@@ -277,7 +280,8 @@ arca::statements! { OpusTables;
     TENDED = update opus_usage_athanors set "tended_as = :tended_as" where "athanor_id = :athanor_id";
     TENDS = query "SELECT count(*) AS n FROM opus_usage_athanors a
         WHERE a.athanor_id = :athanor_id AND a.tended_as = :run_id";
-    HISTORY = query "SELECT r.run_id, r.parent_id, r.ended FROM own_opus_runs r
+    HISTORY = query "SELECT r.run_id, r.parent_id, r.ended, coalesce(r.ended_at, r.started_at) AS ended_at
+        FROM own_opus_runs r
         WHERE r.run_id > :after ORDER BY r.run_id LIMIT :most";
 
     // So many of what one run left of each kind: what is deleted of a tree is

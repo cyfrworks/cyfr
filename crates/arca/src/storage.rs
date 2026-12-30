@@ -59,9 +59,9 @@ impl StorageAllowance {
     }
 
     /// How many bytes its payer stores past it as `tx` sees them, and none
-    /// without a ceiling. What was charged for and is not stored yet is no part
-    /// of it: that may come to nothing. A domain whose rows give way has so
-    /// many of theirs go.
+    /// without a ceiling. What was charged for, or is staged and in no row's
+    /// keeping yet, is no part of it: that may come to nothing. A domain whose
+    /// rows give way has so many of theirs go.
     pub fn past<'x>(&self, tx: &impl Tx<'x>) -> Result<u64, StoreError> {
         let tx = tx.reads();
         if !self.covers(tx.engine().opening, self.payer) {
@@ -70,8 +70,8 @@ impl StorageAllowance {
         match (self.ceiling.0)(&tx)? {
             CapacityCeiling::Unlimited => Ok(0),
             CapacityCeiling::At(limit) => {
-                let had = tx.engine().had();
-                let stored = tx.engine().stored_bytes(self.payer, &had)?;
+                // As where nobody has any staging.
+                let stored = tx.engine().stored_bytes(self.payer, "\n")?;
                 Ok(stored.saturating_sub(limit))
             }
         }
