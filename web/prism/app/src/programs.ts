@@ -6,7 +6,7 @@
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el, sure } from "./dom.ts";
 import type { Environment, Keys, ProgramCreateArgs, ProgramInspectAnswer } from "./gen/program.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, when } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, turns, when } from "./parts.ts";
 import { reading } from "./reading.ts";
 import { type Column, type NamedWords, named, rows } from "./rows.ts";
 
@@ -48,8 +48,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const { kernel } = ground;
   const terminal = el("div", { class: "terminal" });
   let close = () => {};
-  /** Which look at a program was asked for last: what comes late for another shows and ends nothing of this one. */
-  let looks = 0;
+  /** Turns at what is shown of one program, below the list. */
+  const turn = turns();
   ends.push(() => close());
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
   /** Ends a session of a program that is at no terminal. */
@@ -58,13 +58,14 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   });
   /** What a server of tools wrote of its errors, as its own words. */
   async function wrote(program: string): Promise<void> {
-    const mine = ++looks;
-    const answer = await page.does(() => kernel.call("program.errors", { program }), undefined, (sentence) => void (mine === looks && page.say(sentence)));
-    if (!answer || mine !== looks) return;
+    const isMine = turn();
+    const answer = await page.does(() => kernel.call("program.errors", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
+    if (!answer || !isMine()) return;
     close();
     const says =
       "said" in answer ? [el("p", { class: "quiet" }, `The end of its errors, ${when(answer.said.at)}:`), el("pre", { class: "log", tabindex: "0" }, answer.said.text)]
       : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They are not shown and not kept: it has a folder of its own, and they may be of what you signed in with there.`)]
+      : "unshown" in answer ? [el("p", {}, `It wrote errors, ${when(answer.unshown.at)}, that could not be looked through for what your vault gives it. They are shown to nobody.`)]
       : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
     terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
   }
@@ -119,12 +120,11 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     ...(hosts === "all" ? {} : { hosts }),
   });
   const changing = el("div", {});
-  let choice = 0;
+  const chosen = turns();
   async function change(program: string): Promise<void> {
-    // Which one was asked for last: what comes late of another is neither shown nor said.
-    const mine = ++choice;
-    const inspected = await page.does(() => kernel.call("program.inspect", { program }), undefined, (sentence) => void (mine === choice && page.say(sentence)));
-    if (!inspected || mine !== choice) return;
+    const isMine = chosen();
+    const inspected = await page.does(() => kernel.call("program.inspect", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
+    if (!inspected || !isMine()) return;
     const is = inspected.program;
     const form = page.form("program.update", fields(is), (filled) => ({ ...given(filled), program, seen: is.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program}`);
     form.setAttribute("open", "");
@@ -133,12 +133,14 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()));
 
   async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
+    const isMine = turn();
     const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { ...size, ...as } } }));
-    if (answer && "opened" in answer) watch(program, answer.opened.session);
+    // Opened late it is there to be watched, in its row.
+    if (answer && "opened" in answer && isMine()) watch(program, answer.opened.session);
     void list.again();
   }
   function watch(program: string, session: string): void {
-    looks++;
+    turn();
     close();
     const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
     const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", placeholder: "Type a line, and press Enter" });

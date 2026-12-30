@@ -25,7 +25,7 @@ export type ProgramDeleteAnswer = { deleted: { program: Name } };
 export interface ProgramErrorsArgs {
   program: Name;
 }
-export type ProgramErrorsAnswer = { nothing: { program: Name } } | { said: { at: Time; program: Name; text: string } } | { withheld: { at: Time; bytes: number; program: Name } };
+export type ProgramErrorsAnswer = { nothing: { program: Name } } | { said: { at: Time; program: Name; text: string } } | { unshown: { at: Time; program: Name } } | { withheld: { at: Time; bytes: number; program: Name } };
 
 /** What a program of yours runs, what it is given and where it may reach. */
 export interface ProgramInspectArgs {

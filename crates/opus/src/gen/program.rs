@@ -225,6 +225,8 @@ pub mod program {
         Nothing { program: String },
         #[serde(rename = "said")]
         Said { at: u64, program: String, text: String },
+        #[serde(rename = "unshown")]
+        Unshown { at: u64, program: String },
         #[serde(rename = "withheld")]
         Withheld { at: u64, bytes: u64, program: String },
     }
