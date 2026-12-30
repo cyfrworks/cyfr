@@ -89,10 +89,10 @@ test("a skinned part that its bones have carried away is met where it is drawn, 
   const { built, pick } = await scene([bracket({ plays: "Carry" })], carried);
   // The model stands two metres along X, and the plate is met there before anything moves.
   assert.equal(pick([2.75, 0.25, 5])?.node, "bracket");
-  built.mixers[0]?.update(1);
+  built.mixers[0]?.update(0.5);
   built.scene.updateMatrixWorld(true);
-  // Its bone has carried it four metres on: a press where it is drawn meets it, and one where it stood meets nothing.
-  assert.deepEqual([pick([6.75, 0.25, 5])?.pick.world, pick([2.75, 0.25, 5])], [{ x: 6_750_000, y: 250_000, z: 0 }, undefined]);
+  // Half a second in, its bone has carried it two metres on: a press where it is drawn meets it, and one where it stood meets nothing.
+  assert.deepEqual([pick([4.75, 0.25, 5])?.pick.world, pick([2.75, 0.25, 5])], [{ x: 4_750_000, y: 250_000, z: 0 }, undefined]);
 });
 
 test("on a morphed part, and on one that a movement moves, a pick has the scene's place alone", async () => {
