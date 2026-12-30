@@ -25,6 +25,20 @@ pub(crate) fn is_keyed(list: &str) -> bool {
     KEYED.contains(&list)
 }
 
+/// The place in its file of the part that goes by `key`. That is written one
+/// way, `3` and never `03` or `+3`: what somebody did to a part is marked, held
+/// against what is newer, and undone by that very text.
+fn part(key: &str) -> Option<u64> {
+    let place: u64 = key.parse().ok()?;
+    (place.to_string() == key).then_some(place)
+}
+
+/// Whether `what`, where it is one of a model's parts, is written as one.
+pub(crate) fn is_spelled(what: &str) -> bool {
+    what.strip_prefix("parts.")
+        .is_none_or(|key| part(key).is_some())
+}
+
 /// What an entry of `list` goes by.
 pub(crate) fn key_of(list: &str, entry: &Json) -> Option<String> {
     if list == "parts" {
@@ -36,7 +50,7 @@ pub(crate) fn key_of(list: &str, entry: &Json) -> Option<String> {
 /// Where in `entries`, which are of `list`, the one is that goes by `key`.
 pub(crate) fn place_of(list: &str, entries: &[Json], key: &str) -> Option<usize> {
     if list == "parts" {
-        let index: u64 = key.parse().ok()?;
+        let index = part(key)?;
         let is_it = |entry: &Json| entry.get("node_index").and_then(Json::as_u64) == Some(index);
         return entries.iter().position(is_it);
     }
@@ -142,6 +156,39 @@ pub(crate) fn may_be_without(kind: OutlinedKind, what: &str) -> bool {
 /// Whether people act on it.
 pub(crate) const fn is_control(kind: OutlinedKind) -> bool {
     matches!(kind, Button | Form | Slider | Toggle)
+}
+
+/// What a control is made of: the properties a person is shown of it before
+/// they use it, and what it asks. Its value now is none of them. Nothing of a
+/// kind that is no control.
+pub(crate) const fn made_of(kind: OutlinedKind) -> &'static [&'static str] {
+    match kind {
+        Button => &["label", "tone"],
+        Toggle => &["label", "moves", "tells"],
+        Slider => &[
+            "label", "moves", "least", "most", "step", "decimals", "unit", "tells",
+        ],
+        Form => &["title", "fields", "send"],
+        _ => &[],
+    }
+}
+
+/// What a person is shown of the parameter `param` on a control that moves it,
+/// but for where it stands.
+pub(crate) fn shown_of(param: &Json) -> Map<String, Json> {
+    let shown = ["key", "label", "least", "most", "step", "decimals", "unit"];
+    param
+        .as_object()
+        .map_or_else(Map::new, |it| members(it, &shown))
+}
+
+/// The members `names` of `held` that it has.
+pub(crate) fn members(held: &Map<String, Json>, names: &[&str]) -> Map<String, Json> {
+    let there = names.iter().filter_map(|name| {
+        let value = held.get(*name)?;
+        Some(((*name).to_owned(), value.clone()))
+    });
+    there.collect()
 }
 
 /// Whether anything can be inside it.
@@ -380,6 +427,34 @@ mod tests {
             }
         }
         assert_eq!(keyed.into_iter().collect::<Vec<_>>(), KEYED);
+    }
+
+    /// A control is made of all it has but the value it stands at.
+    #[test]
+    fn a_control_is_made_of_all_but_its_value() {
+        for kind in KINDS {
+            assert_eq!(is_control(kind), !made_of(kind).is_empty(), "{kind:?}");
+            if is_control(kind) {
+                let mut other = properties(kind).to_vec();
+                other.retain(|it| !["value", "is_on"].contains(it));
+                assert_eq!(made_of(kind), other, "{kind:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_part_is_written_one_way() {
+        let parts = [json!({ "node_index": 3 }), json!({ "node_index": 30 })];
+        for (key, at) in [("3", Some(0)), ("30", Some(1)), ("4", None)] {
+            assert_eq!(place_of("parts", &parts, key), at, "{key}");
+        }
+        for key in ["03", "+3", "3 ", "3.0", "-3", "", "lid"] {
+            assert_eq!(place_of("parts", &parts, key), None, "{key}");
+            assert!(!is_spelled(&format!("parts.{key}")), "{key}");
+        }
+        for what in ["parts.0", "parts.3", "parts", "rows.03", "name"] {
+            assert!(is_spelled(what), "{what}");
+        }
     }
 
     #[test]

@@ -37,6 +37,24 @@ test("the first message says which thread is today's, whose history stands befor
   assert.deepEqual(kernel.asked("message.send").at(-1), { body: "And tomorrow?", thread: OWN });
 });
 
+test("a message that its thread said before its sending was answered stays as the thread said it, and one it did not has no time until it does", async () => {
+  let kernel!: FakeKernel;
+  let isSaid = true;
+  kernel = new FakeKernel({ "message.send": () => {
+    if (isSaid) kernel.says(OWN, { message: { id: "msg_1", body: "hi", author: { person: ME }, at: 7 } }, 4);
+    return { sent: { message: "msg_1", seq: isSaid ? 4 : 5, thread: OWN } };
+  } });
+  const thread = new Thread(kernel.as, () => {}, OWN);
+  const times = () => thread.state.items.map((item) => ("said" in item ? item.said.at : undefined));
+  await thread.send(words("hi"));
+  assert.deepEqual(times(), [7]);
+  isSaid = false;
+  await thread.send(words("hi"));
+  assert.deepEqual(times(), [7, undefined]);
+  kernel.says(OWN, { message: { id: "msg_1", body: "hi", author: { person: ME }, at: 9 } }, 5);
+  assert.deepEqual(times(), [7, 9]);
+});
+
 test("today's thread found in the list is taken for the one that was meant, once", async () => {
   const kernel = new FakeKernel(sent());
   const thread = new Thread(kernel.as, () => {});
@@ -74,7 +92,7 @@ test("what is said to one's Aqua alone beside a shared thread is no part of it, 
   const kernel = new FakeKernel({ "message.send": ({ aside, thread }: { aside?: boolean; thread: string }) => ({ sent: { message: aside ? "msg_a" : "msg_b", seq: aside ? 1 : 9, thread: aside ? OWN : thread } }) });
   const thread = new Thread(kernel.as, () => {}, SHARED, ME);
   kernel.says(SHARED, message("m1", "theirs", { person: "usr_2" }), 1);
-  assert.deepEqual(await thread.send(words("what do you make of this?", { aside: true })), { message: "msg_a", elsewhere: true });
+  assert.deepEqual(await thread.send(words("what do you make of this?", { aside: true })), { message: "msg_a", asked: { message: "msg_a", thread: OWN } });
   // Neither its place nor its thread is this one's: what stood there stands, and it is said where it went.
   assert.deepEqual([bodies(thread.state), thread.state.thread, [...kernel.reading.keys()]], [[[1, false, "theirs"]], SHARED, [SHARED]]);
   assert.deepEqual(await thread.send(words("to everyone")), { message: "msg_b" });

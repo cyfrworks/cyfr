@@ -4,7 +4,7 @@
 //! One batch, from what was checked of it to the canvas it leaves: done as a
 //! whole, or not at all.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use prima::canvas::NodeId;
 use prima::digest::Digest;
@@ -14,7 +14,7 @@ use serde_json::{Map, Value as Json, json};
 use crate::ops::canvas::{Add, Kind, Op, OutlinedKind, Place, Set};
 use crate::scene::check::Checked;
 use crate::scene::doc::{Asset, By, Doc, Node, Used, Weight};
-use crate::scene::draft::{Draft, MARKS_KEPT, News, Since, Step, Stop};
+use crate::scene::draft::{Draft, News, Since, Step, Stop};
 use crate::scene::refusals::{self as no, at};
 use crate::scene::undo::{self, Piece, Put};
 use crate::scene::{bounds, digests, kinds, layout, needs};
@@ -104,9 +104,8 @@ pub(crate) fn apply(
     if draft.stops.is_empty() {
         draft.holds_results();
         let missing = draft.without_parts(&draft.touched).into_iter();
-        let missing: Vec<_> = missing
-            .map(|(id, what)| draft.news(&id, &what, 0, by))
-            .collect();
+        let missing = missing.map(|(id, what)| draft.is_none(&id, &what));
+        let missing: Vec<_> = missing.collect();
         draft.stops.extend(missing);
     }
     draft.done()
@@ -134,12 +133,24 @@ pub(crate) fn asks_names(doc: &Doc, batch: &Checked, kept: &Kept) -> BTreeSet<St
     let Kept::There { pieces, .. } = kept else {
         return asked.into_iter().map(str::to_owned).collect();
     };
-    for put in pieces.iter().flat_map(|it| &it.puts) {
+    let puts = || pieces.iter().flat_map(|it| &it.puts);
+    // One that comes back shows what it did as it went.
+    let restored = puts().filter_map(|put| match put {
+        Put::Restore { nodes } => Some(nodes),
+        _ => None,
+    });
+    let restored = restored.flatten().filter_map(|it| {
+        let asset = it.held.props.get("asset")?.as_str()?;
+        Some((&it.node.id, asset))
+    });
+    let restored: BTreeMap<&NodeId, &str> = restored.collect();
+    for put in puts() {
         match put {
             Put::Value {
                 node, what, value, ..
             } if what == "asset" || what == "plays" => {
                 asked.extend(shows(node.id.as_str()));
+                asked.extend(restored.get(&node.id));
                 let asset = value.as_ref().filter(|_| what == "asset");
                 asked.extend(asset.and_then(Json::as_str));
             }
@@ -491,14 +502,26 @@ impl Draft {
         self.results = results;
     }
 
-    /// Each part and each movement that the batch names of a model, one of
-    /// `asked`, and that is none of the file that model shows then.
+    /// `what` of the node `id`, which names nothing of the file that is shown:
+    /// as somebody wrote it before, or as what the batch says itself.
+    fn is_none(&self, id: &NodeId, what: &str) -> News {
+        let mark = self.doc.get(id).and_then(|node| node.mark(what));
+        let stored = mark.filter(|mark| mark.at != self.revision);
+        let (at, by) = stored.map_or((0, self.by), |mark| (mark.at, mark.by));
+        self.news(id, what, at, by)
+    }
+
+    /// Each part and each movement of a model, one of `asked`, that is none of
+    /// the file that model shows then. A part is asked for as the batch names
+    /// it, and a movement whenever that or the file is another: what is said
+    /// of parts goes with the file, and a movement stays as it was written.
     pub(crate) fn without_parts(&self, asked: &BTreeSet<NodeId>) -> Vec<(NodeId, String)> {
         let mut missing = Vec::new();
         for node in asked.iter().filter_map(|id| self.doc.get(id)) {
             let written = |what: &str| node.mark(what).is_some_and(|it| it.at == self.revision);
             let asset = node.text("asset").and_then(|it| self.doc.assets.get(it));
-            for (what, value) in kinds::each(node.props()).filter(|(what, _)| written(what)) {
+            let asks = |what: &str| written(what) || what == "plays" && written("asset");
+            for (what, value) in kinds::each(node.props()).filter(|(what, _)| asks(what)) {
                 let is_there = match what.as_str() {
                     "plays" => asset.is_some_and(|it| {
                         let mut plays = it.names().plays.iter();
@@ -710,11 +733,10 @@ impl Draft {
             Ok((node.id.clone(), weight))
         });
         let weighed: Vec<(NodeId, Weight)> = weighed.collect::<Result<_, Refusal>>()?;
-        let forgotten = self.revision.saturating_sub(MARKS_KEPT);
         for (id, weight) in weighed {
             self.doc.change(&id, |node| {
                 node.weight = weight;
-                node.forgets(forgotten);
+                node.folds(bounds::MAX_REMEMBERED);
             });
         }
         Ok(())

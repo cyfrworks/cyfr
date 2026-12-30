@@ -73,12 +73,6 @@ type Event struct {
 	Stream byte
 	Data   []byte
 	Exit   protocol.Exited
-	// ExitAlreadyReported says the keeper already reported an exit when
-	// stdin timed out. The held exit still follows the fault.
-	ExitAlreadyReported bool
-	// ExitBeforeRelease says the keeper reported this exit before this
-	// client asked to release the spawn.
-	ExitBeforeRelease bool
 	// Refused is an EventHostRefused's.
 	Refused protocol.RefusedHost
 }
@@ -576,7 +570,7 @@ func (s *Spawn) refuseHeldLocked() {
 func (s *Spawn) exited(r protocol.Exited) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	e := Event{Kind: EventExited, SpawnID: r.SpawnID, Exit: r, ExitBeforeRelease: !s.releaseSent}
+	e := Event{Kind: EventExited, SpawnID: r.SpawnID, Exit: r}
 	if s.conn != nil || !s.control && !s.attachedOnce {
 		s.exit = &e
 		s.ending = true
@@ -937,7 +931,7 @@ func (s *Spawn) stdinTimeout(conn net.Conn) {
 	defer s.mu.Unlock()
 	if s.conn == conn {
 		s.stdinTimedOut = true
-		s.pushLocked(Event{Kind: EventRelayFault, SpawnID: s.spawnID, Code: RelayStdinTimeout, ExitAlreadyReported: s.exit != nil})
+		s.pushLocked(Event{Kind: EventRelayFault, SpawnID: s.spawnID, Code: RelayStdinTimeout})
 	}
 }
 

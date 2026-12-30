@@ -11,11 +11,13 @@ import { type SymbolName, symbol } from "./icons.ts";
 import { Choices, type Ground, offersPeople, picker, pickers } from "./parts.ts";
 import type { Place } from "./places.ts";
 import { isShared, why } from "./thread.ts";
-import { type Choice, begun, sharedThreads, titled, told } from "../../shared/src/names.ts";
+import { type Choice, apart, begun, givenAt, sharedThreads, titled, told } from "../../shared/src/names.ts";
 
 export const DAY_MS = 86_400_000;
 /** The day it is, as the home counts them. */
 export const day = (): number => Math.floor(Date.now() / DAY_MS);
+/** The day of a thread that is one of a day: its home made it on that day, and its id says when. */
+export const dayIn = (thread: string): number => Math.floor(givenAt(thread) / DAY_MS);
 /** What the thread of a day is called, once that is over. */
 export const dateOf = (of: number): string => new Date(of * DAY_MS).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
 /** Whether it is known who answers in the thread that is open: it is, it is being asked, or it could not be found out, and why. */
@@ -24,6 +26,8 @@ export type Answers = "known" | "asked" | { unknown: string };
 export interface Stands {
   /** One of the person's own, as the home lists it. */
   listed?: Thread;
+  /** Of the one of a day: which day. */
+  day?: number;
   /** What someone titled it, if anyone did. It is never what the other of a pair is called. */
   title?: string;
   /** Of a pair: who the other one is. */
@@ -53,15 +57,19 @@ const named = (title: string | undefined): { title?: string } => {
   return seen === undefined ? {} : { title: seen };
 };
 /** How one of the person's own stands, by its row. */
-const own = (listed: Thread): Stands => ({ listed, archived: listed.archived, ...named(listed.title) });
+const own = (listed: Thread): Stands => ({ listed, archived: listed.archived, ...(listed.kind === "daily" && listed.day !== undefined && { day: listed.day }), ...named(listed.title) });
+/** Where in a UUIDv7 its version stands, which is 7 in each, and its variant, which is one of 8, 9, a and b. */
+const [VERSION, VARIANT] = [14, 19];
 /** The name right after `thread`'s, whether or not a thread has it: what was made before that begins with this one. */
 function after(thread: string): string {
   const digits = [...thread];
-  for (let at = digits.length - 1; at >= 0 && digits[at] !== "_"; at--) {
-    if (digits[at] === "-") continue;
-    const next = parseInt(digits[at] as string, 16) + 1;
-    digits[at] = (next % 16).toString(16);
-    if (next < 16) break;
+  const uuid = thread.indexOf("_") + 1;
+  for (let at = digits.length - 1; at >= uuid; at--) {
+    if (digits[at] === "-" || at === uuid + VERSION) continue;
+    const [first, many] = at === uuid + VARIANT ? [8, 4] : [0, 16];
+    const next = parseInt(digits[at] as string, 16) - first + 1;
+    digits[at] = (first + (next % many)).toString(16);
+    if (next < many) break;
   }
   return digits.join("");
 }
@@ -135,6 +143,8 @@ export class Threads {
   #found: { thread: string; at: number } | undefined;
   #answers: Answers = "known";
   #looking = 0;
+  /** The open one that is being read by itself, because the list that is shown has it not. */
+  #finding: string | undefined;
   #next: string | undefined;
   /** All of the person's own that are in use were listed. */
   #isWhole = false;
@@ -178,7 +188,7 @@ export class Threads {
 
   /** The thread of the day `of`: null where there is none, and nothing where that is not known. */
   daily(of: number): string | null | undefined {
-    for (const [id, { listed }] of this.#said) if (listed?.kind === "daily" && listed.day === of) return id;
+    for (const [id, is] of this.#said) if (is.day === of) return id;
     return this.#isWhole ? null : undefined;
   }
 
@@ -205,9 +215,9 @@ export class Threads {
   async look(): Promise<void> {
     const looking = ++this.#looking;
     const thread = this.#here;
-    const before = thread === undefined ? undefined : this.#said.get(thread)?.listed;
+    const { listed: before, day: of } = (thread !== undefined && this.#said.get(thread)) || {};
     const reading = this.#readings.own;
-    const isKnown = thread === undefined || !thread.startsWith("thr_") || (before !== undefined && before.member === undefined);
+    const isKnown = thread === undefined || !thread.startsWith("thr_") || of !== undefined || (before !== undefined && before.member === undefined);
     this.#answers = isKnown ? "known" : "asked";
     this.#changed();
     // One that is not listed just now is read by itself all the same where what is known of it is old.
@@ -318,12 +328,31 @@ export class Threads {
     this.#draw();
   }
 
-  /** `thread` is the one that is open, once the list has it: today's too is one of its day, and stays that as the day ends. */
+  /** `thread` is one of a day, whatever can be read of it by now. The word of it may come on the next day. */
+  begun(thread: string): void {
+    if (!this.#said.has(thread)) this.#said.set(thread, { day: dayIn(thread) });
+  }
+
+  /** `thread` is the one that is open: today's too is one of its day, and stays that as the day ends. The list that is shown may be of others, so it is read by itself where it is in none. */
   opens(thread: string): void {
-    if (this.#here === thread || !this.#said.get(thread)?.listed) return;
+    if (isShared(thread)) return;
+    const is = this.#said.get(thread);
+    if (!is?.listed) void this.#finds(thread);
+    if (this.#here === thread || (!is?.listed && is?.day === undefined)) return;
     this.#here = thread;
     void this.look();
     this.#draw();
+  }
+
+  async #finds(thread: string): Promise<void> {
+    if (this.#finding === thread) return;
+    this.#finding = thread;
+    const now = await this.#row(thread).catch(() => undefined);
+    // One that could not be read is looked for again with the next reading of the list.
+    if (this.#finding === thread) this.#finding = undefined;
+    if (!now) return;
+    this.#says(thread, own(now));
+    this.#changed();
   }
 
   /** Has the home change `thread`, one change at a time. It is refused as the home refuses it. */
@@ -365,26 +394,35 @@ export class Threads {
     const { go, people } = this.#ground;
     this.#focused = undefined;
     const today = this.today;
-    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false) => {
+    const open = (label: string, place: Place & { page: "thread" }, picture: SymbolName, seat?: string, pair = false, since = "") => {
+      // Of what it says, the title alone is cut short: whom a pair is with always stands.
+      // A group says who sits there whatever it is titled, a name among it: only a pair nobody titled, which is called by the other one, says them once.
+      const beside = seat !== undefined && (!pair || seat !== label) && `With ${seat}`;
       const current = (place.thread ?? "today") === this.#here || (place.thread === undefined && today !== undefined && today === this.#here);
       const made = button(label, () => go(place), {
         class: pair ? "thread-link pair" : "thread-link",
-        title: seat !== undefined && (!pair || seat !== label) ? `${label} · With ${seat}` : label,
-        "aria-description": seat ? (pair ? `With ${seat} alone` : `With ${seat}`) : undefined,
+        title: [label, beside, since].filter(Boolean).join(" · "),
+        "aria-description": [pair ? `With ${seat} alone` : beside, since].filter(Boolean).join(" · ") || undefined,
         "aria-current": current ? "page" : undefined,
       });
-      // Of what it says, the title alone is cut short: whom a pair is with always stands.
-      // A group says who sits there whatever it is titled, a name among it: only a pair nobody titled, which is called by the other one, says them once.
-      const beside = seat !== undefined && (!pair || seat !== label);
-      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, `With ${seat}`)));
+      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, beside), since !== "" && el("small", { class: "begun" }, since)));
       if (current || this.#focused === undefined) this.#focused = made;
       return made;
     };
     // Two people's has a picture of its own and always says whom it is with: under its title, or in its place where it has none.
-    // A group says who else sits there, so that two of one title are told apart.
-    const shared = (id: string, { title, with: other, others = [], seated = 1 }: Stands) => {
-      const seat = other === undefined ? people.among(others, seated - 1) : people.name(other);
-      return open(title ?? seat ?? "Shared thread", { page: "thread", thread: id }, other === undefined ? "shared" : "person", seat, other !== undefined);
+    // A group says who else sits there, so that two of one title are told apart, and when it was begun where another reads the same.
+    const shared = (ids: string[]) => {
+      const rows = ids.map((id) => {
+        const { title, with: other, others = [], seated = 1 } = this.stands(id);
+        const seat = other === undefined ? people.among(others, seated - 1) : people.name(other);
+        return { id, label: title ?? seat ?? "Shared thread", seat, isPair: other !== undefined };
+      });
+      return rows.map(({ id, label, seat, isPair }) => {
+        const alike = isPair ? [] : rows.filter((other) => !other.isPair && other.label === label && other.seat === seat);
+        // Those that were begun in one moment are numbered.
+        const since = alike.length > 1 ? apart(alike.map(({ id }) => [id, `Begun ${begun(id)}`]), []).find(([of]) => of === id)?.[1] : "";
+        return open(label, { page: "thread", thread: id }, isPair ? "person" : "shared", seat, isPair, since);
+      });
     };
     const daily = open("Today", { page: "thread" }, "today");
     const own = this.#listed().filter(({ id, archived }) => id !== today && archived === this.#archived);
@@ -398,7 +436,7 @@ export class Threads {
     const groups = [
       group("Your threads", of("workspace").map(({ id }) => open(called(id), { page: "thread", thread: id }, "threads"))),
       group("With your crew", of("crew").map(({ id, member }) => open(member ? `${called(id)} (${member})` : called(id), { page: "thread", thread: id }, "threads"))),
-      group("Shared threads", sits.map((id) => shared(id, this.stands(id)))),
+      group("Shared threads", shared(sits)),
       group("Other days", of("daily").map((thread) => open(dateOf(thread.day ?? 0), { page: "thread", thread: thread.id }, "today"))),
     ];
     this.#groups.replaceChildren(

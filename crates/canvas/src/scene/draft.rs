@@ -27,8 +27,6 @@ use crate::scene::voxels::Standing;
 const APART: i64 = 1 << 32;
 /// The furthest an order is from the middle: every language here holds it.
 const FURTHEST: i64 = (1 << 53) - 1;
-/// How long the mark of a property that was taken out is kept.
-pub(crate) const MARKS_KEPT: u64 = 1_000;
 
 /// What is newer than a batch, or there no more, as its writer is told it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -259,6 +257,18 @@ impl Draft {
         at > since && at != self.revision
     }
 
+    /// What is newer of the property `what` of `node` than what this is held
+    /// against. Nobody knows of one that may have been taken out since and has
+    /// no mark any more: it is told at revision 0, by whoever names it.
+    pub(crate) fn newer(&self, node: &Node, what: &str) -> Option<News> {
+        let Some(mark) = node.mark(what) else {
+            let is_unknown = self.is_newer(node.bag.held().folded);
+            return is_unknown.then(|| self.news(&node.id, what, 0, self.by));
+        };
+        let is_newer = self.is_newer(mark.at);
+        is_newer.then(|| self.news(&node.id, what, mark.at, mark.by))
+    }
+
     /// Asks for the property `what` of the node `id`, which is there. A lock
     /// stops anyone, and so does what is newer for a turn and for an undo. A
     /// hand is told what it writes over.
@@ -277,8 +287,7 @@ impl Draft {
             let (at, by) = mark.map_or((node.changed, node.by), |it| (it.at, it.by));
             return Err(Stop::News(self.news(id, "locked", at, by)));
         }
-        let newer = node.mark(what).filter(|mark| self.is_newer(mark.at));
-        let newer = newer.map(|mark| self.news(id, what, mark.at, mark.by));
+        let newer = self.newer(node, what);
         self.is_told(newer)
     }
 
@@ -347,6 +356,7 @@ impl Draft {
             at: self.revision,
             by: self.by,
             made: since.unwrap_or(self.revision),
+            shaped: None,
         }
     }
 
@@ -387,8 +397,23 @@ impl Draft {
         mark: Mark,
         place: Option<usize>,
     ) {
+        let mark = Mark {
+            shaped: self.shaped(id, what, value.as_ref()),
+            ..mark
+        };
         self.doc.writes(id, what, value, mark, place);
         self.signs(id);
+    }
+
+    /// Who made the parameter `what` of `id` what it is, where `value` leaves it
+    /// that and only stands elsewhere: whoever moves it has not drawn it.
+    fn shaped(&self, id: &NodeId, what: &str, value: Option<&Json>) -> Option<(u64, By)> {
+        if kinds::list_of(what) != "params" {
+            return None;
+        }
+        let node = self.doc.get(id)?;
+        let is_same = kinds::shown_of(node.value(what)?) == kinds::shown_of(value?);
+        node.mark(what).filter(|_| is_same).map(Mark::shaped)
     }
 
     /// The node `id` was written by this batch.
@@ -649,6 +674,7 @@ impl Draft {
             at: self.revision,
             by: self.by,
             made: self.revision,
+            shaped: None,
         };
         let marks = kinds::each(&props).map(|(what, _)| (what, mark));
         let marks = marks.chain([("place".to_owned(), mark)]).collect();
@@ -660,6 +686,7 @@ impl Draft {
             bag: Bag::of(Held {
                 props: Arc::new(props),
                 marks,
+                folded: 0,
             }),
             holds: BTreeSet::new(),
             assets: BTreeSet::new(),
@@ -748,6 +775,7 @@ impl Draft {
             at: self.revision,
             by: self.by,
             made: node.made,
+            shaped: None,
         };
         self.doc.moves(id, inside, order);
         self.doc.change(id, |node| node.placed_at(mark));

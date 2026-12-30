@@ -1065,7 +1065,8 @@ $defs:
       blob: { $ref: "#/$defs/Blob" }
       media: { $ref: "#/$defs/Media" }
       size: { $ref: "#/$defs/Bytes" }
-      # Of its pictures once they are decoded.
+      # Of its pictures once they are decoded, each as often as a model's
+      # materials read it another way.
       texture_bytes: { $ref: "#/$defs/Bytes" }
       # Of a picture.
       width: { type: integer, minimum: 1, maximum: 4096 }
@@ -1079,11 +1080,13 @@ $defs:
       # Rendering cost across all mesh instances, as canvas.read describes it.
       drawn: { $ref: "#/$defs/Count" }
       vertices: { $ref: "#/$defs/Count" }
-      # Each accessor of the file once, `count` times the size of its element,
-      # however many parts share it. What only shapes name counts where they
-      # are drawn instead, since a screen lays those of a primitive out for it
-      # alone: 12 bytes for each of its points in each of its shapes, for where
-      # they go as soon as one shape says that, and as much for their normals.
+      # What a desk holds of it. Each accessor of the file counts once, `count`
+      # times the size of its element, however many parts share it. What only
+      # shapes name counts where they are drawn instead, since a screen lays
+      # those of a primitive out for it alone: 16 bytes for each of its points
+      # in each of its shapes, for where they go, and as many for their normals
+      # as soon as one shape says those. A strip or a fan counts by the
+      # triangles it is written out to as well.
       geometry_bytes: { $ref: "#/$defs/Bytes" }
       # The longest edge of any picture in it, or 0 where it has none.
       max_texture_edge: { type: integer, minimum: 0, maximum: 4096 }

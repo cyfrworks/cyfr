@@ -49,13 +49,29 @@ const UNSHOWN = "This page cannot show the whole change it is asked to sign, so 
 export function words(error) {
   if (error instanceof Unreachable) return WORDS.unreachable
   if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN
+  if (error instanceof Refusal && error.reason === "rate_limited" && error.detail.wait) return tooMany(error.detail.wait)
   if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again."
   if (refusedPasskey(error)) return WORDS.cancelled
   if (error?.name === "InvalidStateError") return WORDS.already_held
   return "Something went wrong. Try again."
 }
 
+/** The longest a button is held for, in seconds: nobody sits out a longer wait. */
+export const LONGEST_HOLD_S = 60 * 60
+
+/** The words for a server that said to wait `seconds`: the time, never less than it is. */
+function tooMany(seconds) {
+  if (seconds > LONGEST_HOLD_S) return "Too many tries. Come back later."
+  const [count, unit] = seconds <= 90 ? [seconds, "second"] : [Math.ceil(seconds / 60), "minute"]
+  return `Too many tries. Try again in ${count} ${unit}${count === 1 ? "" : "s"}.`
+}
+
 export const $ = (doc, id) => doc.getElementById(id)
+
+// The buttons held for a server's wait, each by when that ends, and the
+// elements that say one, each by the wait it says.
+const waiting = new WeakMap()
+const waitSaid = new WeakMap()
 
 /** Show the section `id` of `doc` and hide its siblings in `main`. */
 export function only(doc, id) {
@@ -64,6 +80,7 @@ export function only(doc, id) {
 
 export function say(doc, id, text) {
   const element = $(doc, id)
+  waitSaid.delete(element)
   element.textContent = text
   element.hidden = text === ""
 }
@@ -99,15 +116,51 @@ export function showWayBack(doc, request) {
 const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
 
 /**
+ * Hold `buttons` for as long as the server that refused with `error`, said in
+ * the element `errorId`, said to wait, and say there when the time is over,
+ * unless something else is said there by then. A wait past `LONGEST_HOLD_S`
+ * holds nothing.
+ */
+export function holdFor(doc, buttons, errorId, error) {
+  const wait = error.reason === "rate_limited" ? error.detail.wait : undefined
+  if (!wait || wait > LONGEST_HOLD_S) return
+  const held = {until: Date.now() + wait * 1000}
+  for (const button of buttons) {
+    waiting.set(button, held)
+    button.setAttribute("aria-disabled", "true")
+  }
+  const element = $(doc, errorId)
+  waitSaid.set(element, held)
+  setTimeout(() => {
+    for (const button of buttons) {
+      if (waiting.get(button) !== held) continue
+      waiting.delete(button)
+      button.removeAttribute("aria-disabled")
+    }
+    if (waitSaid.get(element) === held) say(doc, errorId, "You can try again now.")
+  }, wait * 1000)
+}
+
+/** Whether `button` is held for a server's wait: a press says in the element `errorId` how much of it is left. */
+export function stillWaits(doc, button, errorId) {
+  const held = waiting.get(button)
+  if (!held) return false
+  say(doc, errorId, tooMany(Math.max(1, Math.ceil((held.until - Date.now()) / 1000))))
+  waitSaid.set($(doc, errorId), held)
+  return true
+}
+
+/**
  * Run the `action` of `button`, showing what went wrong in the element
  * `errorId`. One runs at a time: until it is over the page's other buttons
  * are disabled, and `button` does nothing more. It says so and is not
  * disabled, which would take the keyboard's focus from it. A request past
  * its time takes no answer, so its button goes; where the button is not on
- * screen any more, the focus goes to what is said.
+ * screen any more, the focus goes to what is said. Where the server said to
+ * wait, `holds()`, the buttons that would ask it again, are held until then.
  */
-export async function attempt(doc, button, errorId, action) {
-  if (button.getAttribute("aria-disabled") === "true") return
+export async function attempt(doc, button, errorId, action, holds = () => [button]) {
+  if (stillWaits(doc, button, errorId) || button.getAttribute("aria-disabled") === "true") return
   const others = [...doc.querySelectorAll("main button")].filter((other) => other !== button && !other.disabled)
   for (const other of others) other.disabled = true
   button.setAttribute("aria-disabled", "true")
@@ -116,10 +169,11 @@ export async function attempt(doc, button, errorId, action) {
     await action()
   } catch (error) {
     tell(doc, errorId, error)
-    button.hidden = Boolean(error.detail?.request)
+    if (error.detail?.request) button.hidden = true
     if (button.offsetParent === null) focusOn($(doc, errorId))
+    holdFor(doc, holds(), errorId, error)
   } finally {
-    button.removeAttribute("aria-disabled")
+    if (!waiting.has(button)) button.removeAttribute("aria-disabled")
     for (const other of others) other.disabled = false
   }
 }

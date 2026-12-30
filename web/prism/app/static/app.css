@@ -471,7 +471,7 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .thread-group h2 { padding-inline: var(--space-2); color: var(--ink-muted); font-size: 12px; font-weight: var(--weight-medium); }
 .thread-link > span { min-width: 0; overflow-wrap: anywhere; }
 .thread-link small { display: block; color: var(--ink-secondary); font-size: 12px; font-weight: var(--weight-normal); }
-.thread-link:not(.pair) small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-link:not(.pair) small:not(.begun) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-history { font-size: 12px; flex: none; }
 .threads .trouble { margin: var(--space-2) 0 0; }
 .notes { grid-area: notes; min-width: 0; }
@@ -703,6 +703,9 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   font: var(--weight-semibold) 12px/1.5 var(--font-sans);
 }
 .said > li[data-by]::before { content: attr(data-by); }
+.said > li[data-by][data-at]::before { content: attr(data-by) " · " attr(data-at); }
+.said > li[data-by=""][data-at]::before { content: attr(data-at); }
+.by[data-at]::after { content: " · " attr(data-at); font-weight: var(--weight-normal); }
 .said > li > .icon { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .said :is(p, ul, ol) { margin: 0 0 var(--space-2); }
 .said ul, .said ol { padding-inline-start: var(--space-5); }
@@ -760,7 +763,7 @@ figure { margin: var(--space-2) 0 0; }
 .unsent > * { display: grid; gap: var(--space-1); }
 .unsent p { margin: 0; overflow-wrap: anywhere; }
 .unsent .quiet { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
-.compose-actions, .compose-send, .chosen, .aside, .pointing, .waits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.compose-actions, .compose-send, .chosen, .aside, .pointing, .readers, .waits { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .compose-send { margin-inline-start: auto; }
 .composer .icon { border-color: transparent; color: var(--ink-secondary); }
 .composer .send { min-width: 68px; }
@@ -768,7 +771,10 @@ figure { margin: var(--space-2) 0 0; }
 .aside:has(:checked) { background: var(--accent-soft); color: var(--accent-strong); }
 .aside input { margin-inline-start: var(--space-2); }
 .pointing { padding: var(--space-1) var(--space-2); border-radius: var(--radius-sm); background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; }
-.waits { padding: 0 var(--space-2); font-size: 12px; }
+.waits, .readers { padding: 0 var(--space-2); font-size: 12px; }
+.readers { margin: 0; }
+.readers svg { width: 18px; height: 18px; }
+.readers[data-alone="true"] { color: var(--accent-strong); }
 .waits button { min-height: 28px; font-size: 12px; }
 .pointing button { min-height: 28px; margin-inline-start: auto; border-color: transparent; background: transparent; font-size: 12px; }
 .tools { display: flex; gap: var(--space-1); padding: 2px var(--space-3); }

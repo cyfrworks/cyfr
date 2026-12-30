@@ -17,7 +17,7 @@ use crate::activation::Follows;
 use crate::asking::{Acted, has_read};
 use crate::builds::{self, BuildState, BuildView, Builds};
 use crate::bundle;
-use crate::entries::{self, Entries};
+use crate::entries;
 use crate::manifest::Manifest;
 use crate::ops::{
     BuildCompile, BuildCompileAnswer, BuildHandlers, BuildToolchains, BuildToolchainsAnswer,
@@ -34,7 +34,7 @@ use crate::registry::{Changed, Published, Stands};
 use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, TREE_BOUNDS};
-use crate::started::{DELIVERY_ARGUMENT, Start, takes_delivery};
+use crate::started::{self, DELIVERY_ARGUMENT, Start, takes_delivery};
 use crate::version::Origin;
 use crate::{Compendium, Core};
 
@@ -306,14 +306,12 @@ fn described(
 /// Whether a webhook may start `function` of `entry`, and what may be started
 /// so.
 fn webhook(
-    core: &Arc<Core>,
     rows: &impl ScopedRead,
     entry: &EntryRef,
     function: &str,
 ) -> Result<EntryInspectAnswer, Refusal> {
-    let entries = Entries::new(core.clone());
     use entry::EntryInspectWebhookIs as Is;
-    let (is, at) = match entries.start(rows, entry, function)? {
+    let (is, at) = match started::start(rows, entry, function)? {
         Start::Unused => (Is::Unused, None),
         Start::Unknown(at) => (Is::Unknown, Some(at)),
         Start::Function(at, function) if takes_delivery(&function) => (Is::Takes, Some(at)),
@@ -323,10 +321,10 @@ fn webhook(
         fills: DELIVERY_ARGUMENT.to_owned(),
         is,
         digest: at
-            .map(|at| entries.content(rows, &at))
+            .map(|at| started::content(rows, &at))
             .transpose()?
             .map(|it| it.to_string()),
-        others: entries.receiving(rows, entry, OTHERS)?,
+        others: started::receiving(rows, entry, OTHERS)?,
     })
 }
 
@@ -374,7 +372,7 @@ async fn inspect(
         }
         has_read(&call, &entries::drew_on(&rows, asked)?);
         if let Some(function) = &call.args().webhook {
-            let answer = webhook(&of, &rows, asked, function)?;
+            let answer = webhook(&rows, asked, function)?;
             return Ok(Read::Entry(Box::new(answer), None));
         }
         let (answer, source) = described(&of, &rows, asked, page)?;

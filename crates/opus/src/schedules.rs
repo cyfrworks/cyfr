@@ -424,7 +424,12 @@ impl Schedules<'_> {
         let set = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
-            triggers::reagent(&opus, &rows, &args.starts)?;
+            if let Starts::Reagent(reagent) = &args.starts {
+                // Whether it has that function, or runs at all, says of the entry.
+                let entries = opus.compendium.entries();
+                has_read(&op, &entries.drew_on(&rows, &reagent.entry)?);
+            }
+            triggers::reagent(&rows, &args.starts)?;
             let entry = match &args.starts {
                 Starts::Reagent(reagent) => Some(reagent.entry.unversioned().to_string()),
                 Starts::Thread(_) => None,

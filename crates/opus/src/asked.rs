@@ -20,7 +20,7 @@ use serde_json::value::to_raw_value;
 use crate::files::home::{Home, live_home, shipped_home};
 use crate::ops::{ScheduleHandlers, ScheduleSet};
 use crate::tables::{ADD_TOOL, ADD_TOOL_SERVER, FEEDS, SCHEDULES};
-use crate::triggers::tests::{counts, every_minute, noting, places};
+use crate::triggers::tests::{counts, every_minute, noting, places, shipped};
 use crate::{feeds, schedules};
 
 const KINDS: [(StandingKind, &str); 3] = [
@@ -751,5 +751,39 @@ async fn a_home_whose_disk_is_nearly_full_takes_no_new_yes_and_uses_one_there_wa
         // The lane it is written in is one that such a home has open.
         let shut = store.write(Lane::Normal, |_| Ok::<_, prima::Refusal>(()));
         assert!(shut.await.is_err());
+    }
+}
+
+/// Whether an entry runs, and has a function of that name, says of it: a turn
+/// that is told, or whose person is asked, has read what that was written from.
+#[tokio::test]
+async fn what_a_turn_would_have_start_by_itself_is_told_from_what_its_entry_is_from() {
+    let home = shipped_home().await;
+    let turn = home.turn(home.sender);
+    let from = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let http = shipped().iter().find(|it| it.entry().name() == "http");
+    let (compendium, athanor) = (&home.opus.compendium, athanor_of(home.sender));
+    let sources = ScopeSet::from_iter([from]);
+    let made = compendium::testkit::made_anew(compendium, athanor, http.unwrap().clone(), sources);
+    made.await.unwrap();
+    let schedule = |function: &str| {
+        json!({ "title": "Mornings", "when": every_minute(), "starts": { "reagent": {
+            "entry": "r:local.http", "function": function, "input": {},
+        } } })
+    };
+    let feed = |function: &str| {
+        let mut args = counts("many", 5);
+        args["function"] = json!(function);
+        args
+    };
+    let asks: [(&str, &dyn Fn(&str) -> serde_json::Value); 2] =
+        [("schedule.set", &schedule), ("feed.set", &feed)];
+    for (named, args) in asks {
+        let refused = home.outcome(&turn, named, args("api#nothing")).await;
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), "function_unknown");
+        assert!(refused.read().contains(&from), "{named} is refused");
+        let asked = home.outcome(&turn, named, args("api#fetch")).await.unwrap();
+        assert!(asked.read.contains(&from), "{named} asks");
     }
 }

@@ -458,7 +458,55 @@ func TestAGuestThatDoesNotAnswerEndsItsVM(t *testing.T) {
 	ms := int64(0)
 	k2.s.handle(k2.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
 	vmEventually(t, "the VM's end", k2.guest.booted()[0].ended)
+	if ex := k2.expect(t, "exited"); ex["signal"] != "SIGKILL" || ex["retired"] != true {
+		t.Fatalf("a session whose release ended its VM exited %v", ex)
+	}
 	k2.expect(t, "released")
+}
+
+// A session's exit says whose end it was as its guest's keeper said it, and a VM
+// that ends by itself as the session's release is asked is no end of the
+// release's.
+func TestAnExitInAVMSaysWhoseEndItWas(t *testing.T) {
+	kill := "SIGKILL"
+	says := func(retired bool) func(*fakeVM, string) []any {
+		return func(_ *fakeVM, id string) []any {
+			exited := protocol.NewExited(id, nil, &kill, nil)
+			exited.Retired = retired
+			return []any{exited, protocol.NewReleased(id)}
+		}
+	}
+	for name, c := range map[string]struct {
+		answers func(f *fakeVM, id string) []any
+		retired bool
+	}{
+		"the guest's release killed it": {says(true), true},
+		"another killed it":             {says(false), false},
+		"its VM ended": {func(f *fakeVM, _ string) []any {
+			go f.end(vm.EndOwnExit, cgroup.NotKilled)
+			return nil
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			k := newVMKeeper(t)
+			k.disk(t, "ath_a", "vlt_a1")
+			id, _ := k.session(t, "s1", "ath_a", "vlt_a1", nil)
+			k.guest.mu.Lock()
+			k.guest.answer = func(f *fakeVM, req map[string]any) ([]any, bool) {
+				if req["type"] != protocol.TypeRelease {
+					return nil, false
+				}
+				return c.answers(f, req["spawn_id"].(string)), true
+			}
+			k.guest.mu.Unlock()
+			ms := int64(0)
+			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
+			if ex := k.expect(t, "exited"); ex["spawn_id"] != id || ex["signal"] != "SIGKILL" || ex["retired"] != c.retired {
+				t.Fatalf("the session exited %v, want retired %t", ex, c.retired)
+			}
+			k.expect(t, "released")
+		})
+	}
 }
 
 // refusedThenReleased reads a refusal of a spawn once made, and then its

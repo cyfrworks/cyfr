@@ -372,6 +372,9 @@ impl Home {
             custody: teller,
             handlers: Arc::new(servers.clone()),
             entries: Arc::new(compendium::ports::Facts),
+            definitions: Arc::new(opus::ports::DefinitionTable {
+                egress: egress.clone(),
+            }),
             fences: Arc::new(RunFences(turns.clone())),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()

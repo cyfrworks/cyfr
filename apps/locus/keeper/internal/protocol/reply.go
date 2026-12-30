@@ -77,7 +77,7 @@ var replyMembers = map[string][]replyMember{
 		{name: "code", kind: kCode}, {name: "held", kind: kHeld, optional: true}},
 	TypeGiveWay:     {{name: "place", kind: kID}},
 	TypeHostRefused: {{name: "spawn_id", kind: kSpawnID}, {name: "host", kind: kHost}, {name: "reason", kind: kHostReason}},
-	TypeExited:      {{name: "spawn_id", kind: kSpawnID}, {name: "code", kind: kInteger, nullable: true}, {name: "signal", kind: kSignal, nullable: true}, {name: "memory", kind: kMemoryEnd, nullable: true}},
+	TypeExited:      {{name: "spawn_id", kind: kSpawnID}, {name: "code", kind: kInteger, nullable: true}, {name: "signal", kind: kSignal, nullable: true}, {name: "memory", kind: kMemoryEnd, nullable: true}, {name: "retired", kind: kBool}},
 	TypeReleased:    {{name: "spawn_id", kind: kSpawnID}},
 	TypeMeasured: {{name: "id", kind: kID}, {name: "kind", kind: kKind}, {name: "athanor", kind: kAthanor, optional: true}, {name: "subject", kind: kID, optional: true},
 		{name: "bytes", kind: kUsedBytes}, {name: "lesser", kind: kBool}, {name: "cpu_us", kind: kMeasuredBytes}, {name: "age_ms", kind: kMeasuredBytes}},
@@ -402,7 +402,9 @@ func reply(typ string, read map[string]any) (any, error) {
 		if m, ok := read["memory"].(string); ok {
 			memory = &m
 		}
-		return NewExited(text("spawn_id"), codeOf, signalOf, memory), nil
+		r := NewExited(text("spawn_id"), codeOf, signalOf, memory)
+		r.Retired, _ = read["retired"].(bool)
+		return r, nil
 	case TypeReleased:
 		return NewReleased(text("spawn_id")), nil
 	case TypeMeasured:

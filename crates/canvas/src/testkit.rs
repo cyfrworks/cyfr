@@ -164,7 +164,7 @@ impl FakeFiles {
 /// What `args` draw by `person`'s Aqua on a canvas of their thread that has
 /// nothing.
 pub fn drawn(person: PersonId, args: &CanvasApplyArgs) -> Result<Drawn, Refusal> {
-    let batch = check(args)?;
+    let batch = check(args)?.works_out();
     let writing = Writing {
         by: By::aqua(person),
         sources: ScopeSet::new(),
@@ -263,7 +263,7 @@ impl FakeCanvas {
     }
 
     fn does(&self, by: By, args: &CanvasApplyArgs) -> Result<CanvasApplyAnswer, Refusal> {
-        let batch = check(args)?;
+        let batch = check(args)?.works_out();
         let brought = batch.brings().map(|bring| {
             let files = lock(&self.files);
             let bytes = files.get(&bring.file).ok_or(NOT_FOUND)?;

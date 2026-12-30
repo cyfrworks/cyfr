@@ -881,7 +881,7 @@ async fn a_gate_that_lets_everyone_in_gives_a_definition_its_credentials() {
     };
     let held = |n: u8, field: &str| EntryField {
         entry: EntryId::mint(1, [n; 10]),
-        field: field.to_owned(),
+        named: Some(field.to_owned()),
     };
     let program = Program {
         name: "coder".to_owned(),

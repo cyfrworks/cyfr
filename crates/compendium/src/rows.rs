@@ -194,6 +194,16 @@ pub(crate) fn find(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Option<He
     })
 }
 
+/// The version `entry` names in `rows`, or the refusal of one that is not
+/// there, or that is switched off where it names none.
+pub(crate) fn held(rows: &impl ScopedRead, entry: &EntryRef) -> Result<Held, Refusal> {
+    if let Some(held) = find(rows, entry)? {
+        return Ok(held);
+    }
+    let is_there = entry.version().is_none() && origin(rows, entry)?.is_some();
+    Err(if is_there { NOT_ACTIVE } else { NOT_FOUND })
+}
+
 /// One of an entry's versions, as a list has it.
 pub(crate) struct Listed {
     pub(crate) version: String,
