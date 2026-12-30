@@ -125,12 +125,12 @@ trybuild = "1.0.128"
 uuid = { version = "1.30.0", default-features = false, features = ["std"] }
 # What reads a reagent before it is stored is what the runner's engine reads it
 # with, so the two answer alike of each: the versions here are Wasmtime's own.
-wasmparser = { version = "=0.263.0", default-features = false, features = ["component-model", "features", "std", "validate"] }
-wasmtime = { version = "=51.0.2", default-features = false, features = ["async", "component-model", "component-model-async", "cranelift", "reexport-wasmparser", "runtime", "std"] }
-wasmtime-wasi = { version = "=51.0.2", default-features = false, features = ["p2"] }
+wasmparser = { version = "=0.264.0", default-features = false, features = ["component-model", "features", "std", "validate"] }
+wasmtime = { version = "=52.0.1", default-features = false, features = ["async", "component-model", "component-model-async", "cranelift", "reexport-wasmparser", "runtime", "std"] }
+wasmtime-wasi = { version = "=52.0.1", default-features = false, features = ["p2"] }
 webpki-roots = "1.0.12"
-wit-component = { version = "=0.263.0", default-features = false }
-wit-parser = { version = "=0.263.0", default-features = false, features = ["decoding", "std"] }
+wit-component = { version = "=0.264.0", default-features = false }
+wit-parser = { version = "=0.264.0", default-features = false, features = ["decoding", "std"] }
 zeroize = { version = "1.9.2", default-features = false, features = ["alloc"] }
 
 # Line numbers in a backtrace for this workspace, and nothing for what it

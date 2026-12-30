@@ -13,6 +13,7 @@ use std::collections::BTreeSet;
 use prima::digest::Digest;
 use prima::locus::authority::{Authority, Limits};
 use serde_json::Value;
+use wasmtime::wasmparser::WasmFeatures;
 
 use crate::support;
 use cyfr_runner::engine::{self, Unadmitted};
@@ -101,17 +102,34 @@ fn the_validator_the_crate_runs_is_the_one_prima_admits_with() {
     // makes the test programs (scripts/wasm-tools.sh) answer alike only at the
     // same N. Compendium's admission has the engine's own.
     let lock = String::from_utf8(support::bytes("Cargo.lock")).expect("text");
-    let built_with = |name: &str| {
+    let versions = |name: &str| -> Vec<(&str, &str)> {
         lock.split("[[package]]")
-            .find(|package| package.contains(&format!("\nname = \"{name}\"\n")))
-            .and_then(|package| {
-                package
+            .filter(|package| package.contains(&format!("\nname = \"{name}\"\n")))
+            .map(|package| {
+                let version = package
                     .lines()
-                    .find_map(|line| line.trim().strip_prefix("\"wasmparser "))
+                    .find_map(|line| line.strip_prefix("version = \""))
+                    .unwrap_or_else(|| panic!("no version of {name} in the lock"));
+                (package, version.trim_end_matches('"'))
             })
+            .collect()
+    };
+    // A package's dependency has its version beside its name where the lock
+    // holds more than one of it, and its name alone where it holds one.
+    let built_with = |name: &str| {
+        let [(package, _)] = versions(name)[..] else {
+            panic!("not one {name} in the lock");
+        };
+        let named = package
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("\"wasmparser"))
             .unwrap_or_else(|| panic!("no wasmparser under {name} in the lock"))
             .trim_end_matches("\",")
-            .to_owned()
+            .trim_start();
+        match versions("wasmparser")[..] {
+            [(_, only)] if named.is_empty() => only.to_owned(),
+            _ => named.to_owned(),
+        }
     };
     let wasmparser = built_with("wasmtime");
     assert_eq!(built_with("compendium"), wasmparser);
@@ -158,6 +176,35 @@ fn every_authority_reads_as_prima_reads_it() {
         let read = Authority::read(&document(&case["authority"]));
         assert!(read.is_err(), "{why}: {read:?}");
     }
+}
+
+#[test]
+fn the_engine_turns_on_what_the_classifier_admits_and_nothing_else() {
+    // The classifier, and Compendium's admission before it, admit the
+    // validator's defaults less the refused features. The engine starts from
+    // defaults of Wasmtime's own, which a release may add to: what is on in it
+    // once it is configured is that same set, so neither takes a reagent the
+    // other refuses, and a feature new to either fails here until it is
+    // decided on.
+    let engine = wasmtime::Engine::new(&engine::config()).expect("the engine");
+    let named = |features: WasmFeatures| -> Vec<&str> {
+        features.iter_names().map(|(name, _)| name).collect()
+    };
+    let refused = engine::REFUSED
+        .iter()
+        .fold(WasmFeatures::empty(), |all, (_, feature)| all | *feature);
+    assert_eq!(
+        named(engine.get_wasm_features()),
+        named(WasmFeatures::default() - refused)
+    );
+}
+
+#[test]
+fn epochs_alone_interrupt_a_guest() {
+    let engine = wasmtime::Engine::new(&engine::config()).expect("the engine");
+    assert!(engine.get_epoch_interruption());
+    assert!(!engine.get_mmu_interruption());
+    assert!(!engine.get_consume_fuel());
 }
 
 #[test]
