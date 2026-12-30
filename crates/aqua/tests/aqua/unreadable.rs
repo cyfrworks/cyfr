@@ -265,7 +265,10 @@ async fn what_is_first_said_to_one_who_does_not_read_is_kept() {
 #[tokio::test]
 async fn that_nothing_begins_is_told_where_it_was_asked() {
     for chat_waits in [true, false] {
-        let home = home(Scripted::default().then(Ok(RunState::Running)));
+        let script = Scripted::default()
+            .then(Ok(RunState::Running))
+            .then(Ok(RunState::Running));
+        let home = home(script);
         testing::resident(&home.sanctum, me()).await;
         let made = testing::Made {
             number: 1,
@@ -283,7 +286,7 @@ async fn that_nothing_begins_is_told_where_it_was_asked() {
         } else {
             (&chat, &page)
         };
-        // The one is answered, and the other waits behind it.
+        // It is stopped: it was said for the thread to be there.
         let mut carried = home.carried().unwrap();
         assert_eq!(until_it_waits(&mut carried).await, None);
         home.stop(me(), thread).await.unwrap();
