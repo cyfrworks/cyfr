@@ -779,11 +779,18 @@ fn a_call_that_another_card_is_asked_for_is_made_again_once_that_is_signed() {
                 (&first["args"], &first["idem"])
             );
         }
-        let made = app.sent["alice"].iter().filter(|it| it["op"] == op_name);
-        assert_eq!(made.count(), 3);
+        // Each was answered above, and none is made after the last.
+        assert!(app.sent["alice"].iter().all(|it| it["op"] != op_name));
         let told = app.told();
         let rets = told.iter().filter(|it| it["msg"]["t"] == "ret");
-        assert_eq!(rets.count(), usize::from(op_name == "message.send"));
+        // The application is told once: how its call ended, or that its form
+        // was filled in and waits for a signature.
+        let rets: Vec<_> = rets.map(|it| &it["msg"]["ok"]).collect();
+        let ended = match op_name {
+            "vault.put" => json!({"state": "signing"}),
+            _ => json!({"done": {}}),
+        };
+        assert_eq!(rets, [&ended]);
     }
 }
 
