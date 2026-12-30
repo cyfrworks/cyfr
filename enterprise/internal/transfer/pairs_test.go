@@ -37,6 +37,7 @@ type trip struct {
 const (
 	notBack  = "as it is"
 	toBefore = "before"
+	unmade   = "before it was made"
 	isGone   = "gone for good"
 )
 
@@ -214,8 +215,9 @@ func orders(to map[string]string, names ...string) [][]string {
 
 // Either of two nodes, or both, is put back to a moment before the transfer or in the middle of it,
 // after it had come as far as it says, and whichever is back first; or one of them is gone for good.
-// At no moment is the home open on both. And while anything is left that opens it, on a node that is
-// there, it opens by itself, or by what one of the two operators can type.
+// The first may have made the home only since its backup, and has nothing of it then but what it
+// sent. At no moment is the home open on both. And while anything is left that opens it, on a node
+// that is there, it opens by itself, or by what one of the two operators can type.
 func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 	t.Parallel()
 	// By said the other node has the home open and has said so, while the first was off.
@@ -228,7 +230,7 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 			at := slices.Index(come, back)
 			return at > reached || at >= 0 && at == reached && now != "claimed there"
 		})
-		for _, toA := range may {
+		for _, toA := range append(slices.Clone(may), unmade) {
 			for _, toB := range may {
 				to := map[string]string{"a": toA, "b": toB}
 				if toA == toB && (toA == notBack || toA == isGone) {
@@ -237,8 +239,11 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 				for _, order := range orders(to, "a", "b") {
 					t.Run(fmt.Sprintf("%s, a %s, b %s, %v first", now, toA, toB, order[:min(1, len(order))]), func(t *testing.T) {
 						t.Parallel()
-						bucket, a, b, home := two(t)
-						p := &trip{T: t, bucket: bucket, home: home, names: []string{"a", "b"}, sides: []*side{a, b}, back: map[string]func(){}, keyring: a.is(host).Teller.Keyring}
+						bucket, a, b := none(t)
+						p := &trip{T: t, bucket: bucket, names: []string{"a", "b"}, sides: []*side{a, b}, back: map[string]func(){}}
+						p.keeps(unmade, to)
+						home := a.makes(host)
+						p.home, p.keyring = home, a.is(host).Teller.Keyring
 						p.keeps(toBefore, to)
 						id := ""
 						for _, at := range come[:reached+1] {
@@ -262,6 +267,9 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 								a.comes(id, from)
 							}
 							b.comes(id, there)
+							if at == "handed over" {
+								eventually(t, "it is signed over", func() bool { return a.signed(home).To == b.key.ID() }, a)
+							}
 							if at == "draining" {
 								eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
 							}
@@ -277,7 +285,13 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 						open := p.ends(to, order)
 						// Only a home that had come to the other node, and was deleted here for that, is
 						// lost with what that one has of it.
-						if lost := now == "done" && toA == notBack && (toB == toBefore || toB == "draining" || toB == isGone); toA != isGone && open == lost {
+						if toA == unmade {
+							// It is the other node's to open, by the key that it made and what was sent.
+							sent := now != "draining" && now != "done"
+							if opens := toB == "claimed there" || toB == notBack && now != "draining" || toB == "draining" && sent; open != opens {
+								t.Errorf("it is open: %t, and there was something to open it: %t", open, opens)
+							}
+						} else if lost := now == "done" && toA == notBack && (toB == toBefore || toB == "draining" || toB == isGone); toA != isGone && open == lost {
 							t.Errorf("it is open: %t, and there was something to open it: %t", open, !lost)
 						}
 					})
@@ -293,21 +307,25 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 func TestWhicheverOfThreeIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 	t.Parallel()
 	for _, strangers := range []bool{false, true} {
-		for _, toA := range []string{notBack, toBefore, "draining"} {
+		for _, toA := range []string{notBack, unmade, toBefore, "draining"} {
 			for _, toB := range []string{notBack, toBefore} {
 				for _, toC := range []string{notBack, toBefore, isGone} {
 					to := map[string]string{"a": toA, "b": toB, "c": toC}
 					for _, order := range orders(to, "a", "b", "c") {
 						t.Run(fmt.Sprintf("strangers %t, a %s, b %s, c %s, %v first", strangers, toA, toB, toC, order[:min(1, len(order))]), func(t *testing.T) {
 							t.Parallel()
-							bucket, a, b, home := two(t)
+							bucket, a, b := none(t)
+							p := &trip{T: t, bucket: bucket, names: []string{"a", "b", "c"}, back: map[string]func(){}}
+							p.sides = []*side{a}
+							p.keeps(unmade, map[string]string{"a": toA})
+							home := a.makes(host)
 							others := []*side{a, b}
 							if strangers {
 								others = others[1:]
 							}
 							c := third(t, bucket, others...)
 							was := a.is(host)
-							p := &trip{T: t, bucket: bucket, home: home, names: []string{"a", "b", "c"}, sides: []*side{a, b, c}, back: map[string]func(){}, keyring: was.Teller.Keyring}
+							p.home, p.sides, p.keyring = home, []*side{a, b, c}, was.Teller.Keyring
 							p.keeps(toBefore, to)
 							free := holds(bucket, points["draining"].refuses)
 							id := begins(t, a, b, home, false)
@@ -318,7 +336,7 @@ func TestWhicheverOfThreeIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 							arrives(t, bucket, a, b, home, id, was)
 							sends(t, bucket, b, c, home)
 							open := p.ends(to, order)
-							if lost := toC != notBack && toA == notBack; open == lost {
+							if lost := toC != notBack && (toA == notBack || toA == unmade); open == lost {
 								t.Errorf("it is open: %t, and there was something to open it: %t", open, !lost)
 							}
 						})

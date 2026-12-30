@@ -51,6 +51,8 @@ type node struct {
 	// there is nobody to ask.
 	elsewhere []homes.Another
 	unasked   bool
+	// at is the node that has a home which is removed here.
+	at string
 }
 
 var errDamaged = errors.New("its files are damaged\nand it cannot be opened")
@@ -111,8 +113,10 @@ func (n *node) Close(ctx context.Context, id string) error {
 	return n.do("close", id)
 }
 func (n *node) Replicate(_ context.Context, id string) error { return n.do("replicate", id) }
-func (n *node) Remove(_ context.Context, id string) error    { return n.do("remove", id) }
-func (n *node) Stop(context.Context) error                   { return n.do("stop", "") }
+func (n *node) Remove(_ context.Context, id string) (string, error) {
+	return n.at, n.do("remove", id)
+}
+func (n *node) Stop(context.Context) error { return n.do("stop", "") }
 
 func (n *node) List() ([]homes.Listed, error) {
 	due := int64(1798761600000)
@@ -825,6 +829,18 @@ func TestARestoreEndsWithWhomTheNodeTrusts(t *testing.T) {
 	is.Held, is.Again = store.Found{}, true
 	if answer, _ := Run(t.Context(), n, database, Command{Do: "home remove", Homes: []string{one}, Yes: true}); !strings.Contains(answer.Err, "before it is started again") {
 		t.Errorf("once it is over: %+v", answer)
+	}
+}
+
+// Where a home is on another node, what is here of it is all that goes, and that is said, with which
+// node has it.
+func TestAHomeThatIsOnAnotherNodeIsRemovedHereAlone(t *testing.T) {
+	c := Command{Do: "home remove", Homes: []string{one}, Confirm: "home.example"}
+	if answer, _ := Run(t.Context(), &node{at: otherNode}, database, c); answer.Exit != Done || answer.Out != "removed "+one+" home.example\n" || !strings.Contains(answer.Err, "is on the node "+otherNode+" by its claim: only what was here of it is deleted") {
+		t.Errorf("%+v", answer)
+	}
+	if answer, _ := Run(t.Context(), new(node), database, c); answer.Exit != Done || answer.Err != "" {
+		t.Errorf("of one that is this node's alone: %+v", answer)
 	}
 }
 

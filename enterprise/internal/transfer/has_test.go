@@ -382,3 +382,175 @@ func TestOneClaimThatDoesNotReadHoldsUpNoOther(t *testing.T) {
 	eventually(t, "both are told of", func() bool { return slices.Equal(told(), []string{first, max(home, other)}) }, b)
 	eventually(t, "it has looked", func() bool { is, err := b.rows.Misses(); return err == nil && !is }, b)
 }
+
+// This node made the home and handed it over since its backup, while the other was off for a moment.
+// It is put back, and has nothing of the home: what it sent is all that opens it, with the key that
+// the other made. That stays until that one has the home, also where this node's operator ends the
+// transfer here.
+func TestWhatWasSentStaysUntilTheOtherHasTheHome(t *testing.T) {
+	t.Parallel()
+	for name, ends := range map[string]bool{"by itself": false, "its operator ends the transfer": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b := none(t)
+			back := a.backup()
+			home := a.makes(host)
+			was := a.is(host)
+			free := holds(bucket, points["draining"].refuses)
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferDraining)
+			eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+			b.stops()
+			free()
+			a.comes(id, store.TransferHandedOff)
+			eventually(t, "it is said", func() bool { return bucket.Get("group/transfers/"+id+"/"+handedOff) != nil }, a)
+			back()
+			a.says(id, "offered to the node "+b.key.ID(), "Nothing of the home is here", "transfer abandon "+id)
+			if ends {
+				if told, err := a.Abandon(t.Context(), id); err != nil || told != Nowhere {
+					t.Errorf("it is told %q, %v", told, err)
+				}
+				if err := a.rows.Untrust(b.key.ID()); err != nil {
+					t.Error(err)
+				}
+			}
+			if bucket.Get("group/transfers/"+id+"/"+bundle) == nil {
+				t.Fatal("what was sent is deleted")
+			}
+			b.starts()
+			b.comes(id, store.TransferDone)
+			if is := b.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it is another home: %+v", is.Teller)
+			}
+			if !ends {
+				a.comes(id, store.TransferDone)
+				quiet(t, bucket, a, b)
+			}
+		})
+	}
+}
+
+// The home went to another node, which has it and said so while this one was off. Its operator saw
+// that it was done, and trusts this node no more: what this one asks is not heard there. It says what
+// may be so. Its operator has what is here be deleted, and the home stays where it is, open or not.
+func TestWhatIsHereOfAHomeThatWentGoesByItsOperatorsWord(t *testing.T) {
+	t.Parallel()
+	for name, asleep := range map[string]bool{"it is open there": false, "it is closed there": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			was := a.is(host)
+			free := holds(bucket, puts(claimed))
+			id := begins(t, a, b, home, false)
+			a.comes(id, store.TransferHandedOff)
+			b.comes(id, store.TransferClaimed)
+			a.stops()
+			free()
+			b.comes(id, store.TransferDone)
+			if err := b.rows.Untrust(a.key.ID()); err != nil {
+				t.Fatal(err)
+			}
+			if asleep {
+				if err := b.Node.Close(t.Context(), home); err != nil {
+					t.Fatal(err)
+				}
+			}
+			a.starts()
+			a.says(id, "it waits for the node "+b.key.ID(), "may not trust this one", "node trust", "home remove "+home, "gone for good")
+			if a.keyring(home) != was.Teller.Keyring {
+				t.Fatal("what opens the home is deleted, and nobody said that it is there")
+			}
+			if at, err := a.Removes(t.Context(), home); err != nil || at != b.key.ID() {
+				t.Errorf("it is on %q, %v", at, err)
+			}
+			a.gone(home)
+			a.comes(id, store.TransferDone)
+			if err := a.rows.Untrust(b.key.ID()); err != nil {
+				t.Error(err)
+			}
+			if is := b.is(host); is.Teller.Keyring != was.Teller.Keyring {
+				t.Errorf("it is another home: %+v", is.Teller)
+			}
+			quiet(t, bucket, a, b)
+		})
+	}
+}
+
+// A home is not deleted here by its operator's word in the place of another node's where that one has
+// not had it open: it was handed over, and not taken yet, or this node signed it over to nobody.
+func TestAHomeThatHasNotBeenOpenElsewhereIsNotRemovedOnItsWay(t *testing.T) {
+	t.Parallel()
+	refuses := func(t *testing.T, a *side, home string, was fakehome.Answer) {
+		t.Helper()
+		if at, err := a.Removes(t.Context(), home); err != nil || at != "" {
+			t.Errorf("it is on %q, %v", at, err)
+		}
+		if err := a.Node.Remove(t.Context(), home); err == nil || !strings.Contains(err.Error(), "transfer list") {
+			t.Errorf("it is removed: %v", err)
+		}
+		if a.state(home) != store.Moving || a.keyring(home) != was.Teller.Keyring {
+			t.Errorf("it is %s, and what opens it is %q", a.state(home), a.keyring(home))
+		}
+	}
+	t.Run("it was not taken yet", func(t *testing.T) {
+		t.Parallel()
+		bucket, a, b, home := two(t)
+		was := a.is(host)
+		free := holds(bucket, points["handed over"].refuses)
+		id := begins(t, a, b, home, false)
+		a.comes(id, store.TransferHandedOff)
+		refuses(t, a, home, was)
+		free()
+		arrives(t, bucket, a, b, home, id, was)
+	})
+	t.Run("its claim is from before it went", func(t *testing.T) {
+		t.Parallel()
+		bucket, a, b, home := two(t)
+		was, old := a.is(host), claimOf(t, bucket, home)
+		free := holds(bucket, puts(claimed))
+		id := begins(t, a, b, home, false)
+		a.comes(id, store.TransferHandedOff)
+		b.comes(id, store.TransferClaimed)
+		b.stops()
+		now := claimOf(t, bucket, home)
+		old.Owner, old.Write = b.key.ID(), "x"+now.Write[1:]
+		restores(t, bucket, old)
+		refuses(t, a, home, was)
+		restores(t, bucket, now)
+		free()
+		b.starts()
+		arrives(t, bucket, a, b, home, id, was)
+	})
+	t.Run("it was signed over to nobody", func(t *testing.T) {
+		t.Parallel()
+		bucket, a, b, home := two(t)
+		was := a.is(host)
+		a.again()
+		names(t, bucket, home, b)
+		b.Transfers.Stop()
+		if err := b.voice().Say(t.Context(), a.key.ID(), newID(), missing, said{Home: home}); err != nil {
+			t.Fatal(err)
+		}
+		row := a.asked(home)
+		a.says(row.ID, "it waits for the node "+b.key.ID())
+		if why := a.why(row.ID); strings.Contains(why, "home remove") {
+			t.Errorf("it says %q", why)
+		}
+		refuses(t, a, home, was)
+	})
+}
+
+// An answer is on its way as the question is taken away, and comes after that. It is no answer to
+// anything by then, and does not stay for good.
+func TestAnAnswerThatComesLateIsTakenAway(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	arrives(t, bucket, a, b, home, begins(t, a, b, home, false), was)
+	for kind, body := range map[string]said{routed: {Home: home, Host: host, Generation: 9}, refused: {Home: home, Host: host, Why: "nothing of the home is there"}} {
+		if err := b.voice().Say(t.Context(), a.key.ID(), newID(), kind, body); err != nil {
+			t.Fatal(err)
+		}
+	}
+	quiet(t, bucket, a, b)
+}

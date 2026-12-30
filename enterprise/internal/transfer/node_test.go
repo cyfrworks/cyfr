@@ -203,10 +203,17 @@ func trusts(t *testing.T, a, b *side) {
 // which trusts the other.
 func two(t *testing.T) (bucket *replicatest.Bucket, a, b *side, home string) {
 	t.Helper()
+	bucket, a, b = none(t)
+	return bucket, a, b, a.makes(host)
+}
+
+// none are the two before there is any home.
+func none(t *testing.T) (bucket *replicatest.Bucket, a, b *side) {
+	t.Helper()
 	bucket = replicatest.New(t)
 	a, b = at(t, bucket, hosttest.Root(t, ""), nil), at(t, bucket, hosttest.Root(t, ""), nil)
 	trusts(t, a, b)
-	return bucket, a, b, a.makes(host)
+	return bucket, a, b
 }
 
 // makes a home that is kept in the bucket.

@@ -520,7 +520,7 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 			}
 		}
 		if is == nil {
-			e.waits(t, "the home was handed over to the node %s, and is not open there yet. %s", row.To, e.gone(row, row.To))
+			e.waits(t, "the home was handed over to the node %s, and is not open there yet. %s", row.To, e.gone(row, row.To, store.Moving))
 			return nil
 		}
 		if is.Generation <= row.Predecessor {
@@ -532,7 +532,7 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 		if is, err := e.hears(ctx, row, routed); err != nil {
 			return err
 		} else if is == nil {
-			e.waits(t, "the node %s has the home, and it is not open there yet. %s", row.To, e.gone(row, row.To))
+			e.waits(t, "the node %s has the home, and it is not open there yet. %s", row.To, e.gone(row, row.To, store.Moving))
 			return nil
 		}
 		next.State = store.TransferRouted
@@ -572,7 +572,7 @@ func (e *Transfers) hands(ctx context.Context, t *under, row store.Transfer) err
 // (regains).
 func (e *Transfers) declined(ctx context.Context, t *under, row store.Transfer, why string) error {
 	if err := e.back(ctx, row, row.To); errors.Is(err, replica.ErrElsewhere) && handed(row.State) {
-		return e.lacking(row, row.To, why)
+		return e.lacking(row, row.To, why, store.Moving)
 	} else if err != nil {
 		return err
 	}
@@ -922,6 +922,11 @@ func (e *Transfers) begins(id string, there []string) error {
 		}
 		return e.box.Delete(e.ctx, id, kinds...)
 	}
+	if !slices.Contains(there, prepare) && !slices.Contains(there, confirm) {
+		if err := e.late(id, there); err != nil {
+			return err
+		}
+	}
 	switch {
 	case slices.Contains(there, missing):
 		return e.isMissed(id)
@@ -976,6 +981,23 @@ func (e *Transfers) begins(id string, there []string) error {
 	}
 	e.Log.Info("a home is to come from another node", "transfer", id, "home", row.Home, "from", from)
 	e.goes(row)
+	return nil
+}
+
+// late takes away what another node answered this one, of something that is asked no more: it was
+// on its way as the question was taken away.
+func (e *Transfers) late(id string, there []string) error {
+	for _, kind := range []string{refused, routed} {
+		if !slices.Contains(there, kind) {
+			continue
+		}
+		if _, is, err := e.reads(e.ctx, id, kind); err != nil || is == nil {
+			return err
+		}
+		if err := e.box.Delete(e.ctx, id, kind); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -1086,6 +1108,7 @@ const (
 	Stays    = "stays here"
 	NotHere  = "does not come here"
 	IsBarred = "is this node's, and is barred until `cyfr-hostd node unbar` declares its restore"
+	Nowhere  = "does not open here, since nothing of it is here. What this node sent of it to another stays for that one"
 	NotOurs  = "is not this node's by its claim, and does not open here. " + restored.Removes
 	Taken    = "is open here again, in the place of the node that has it by its claim, which was not heard. That machine must not come back with this home: where it does, the home stays shut there"
 )

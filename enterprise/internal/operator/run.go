@@ -34,7 +34,9 @@ type Node interface {
 	Open(ctx context.Context, id string) error
 	Close(ctx context.Context, id string) error
 	Replicate(ctx context.Context, id string) error
-	Remove(ctx context.Context, id string) error
+	// Remove deletes a home. at is the node that has it by its claim, where only what was here
+	// of it is deleted.
+	Remove(ctx context.Context, id string) (at string, err error)
 	List() ([]homes.Listed, error)
 	Status() Status
 	Stop(ctx context.Context) error
@@ -166,6 +168,7 @@ const (
 	distrusts   = "no other node is trusted yet, since hostd.db was put back: `cyfr-hostd node list` shows them, `cyfr-hostd node untrust` takes out one that is not to be trusted again, and `cyfr-hostd node unbar`, with no home named, has the others be"
 	goes        = "the home %s (%s) goes to the node %s, and is deleted here once it is open there: `cyfr-hostd transfer list` says how far it is. Its name has to lead to that node then"
 	leads       = "the home %s (%s) is this node's from now on, and its name has to lead here. What the node that had it has of it is taken away by `cyfr-hostd home remove` there"
+	hereAlone   = "the home %s (%s) is on the node %s by its claim: only what was here of it is deleted, and nothing of what that node or the object storage has"
 	drains      = "nothing new comes to this node from now on: `cyfr-hostd node drained` and its id say when nothing of any home is left here, and before that its machine is not to be taken away"
 	administers = "whoever opens this link administers the home %s (%s): give it to them alone. The link before it is void"
 )
@@ -241,7 +244,11 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		default:
 			return Refusal(fmt.Errorf("%q is not the hostname of the home %s, and nothing is removed", c.Confirm, of[0])), of
 		}
-		answer := said(about("removed"), node.Remove(ctx, of[0]))
+		at, err := node.Remove(ctx, of[0])
+		answer := said(about("removed"), err)
+		if at != "" && err == nil {
+			answer.Err += fmt.Sprintf("cyfr-hostd: "+hereAlone+"\n", found[0].ID, found[0].Host, at)
+		}
 		answer.Err += rests(node)
 		return answer, of
 	case "home list":

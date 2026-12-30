@@ -869,6 +869,54 @@ func TestAHomeIsHadBackFromAMachineThatIsGoneForGood(t *testing.T) {
 	b.ends(b.terminate)
 }
 
+// A home went to another machine while this one was off, and that one's operator trusts this one no
+// more: nobody answers what this one asks. Its operator is told what may be so, has what is here be
+// deleted, and trusts the other no more either. The home is open where it is.
+func TestWhatAMachineHasOfAHomeThatWentIsRemovedThereAlone(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	does(t, first, "home", "replicate", home)
+	to := knows(t, first, second)
+	from := knows(t, second, first)
+	bucket.Breaks(func(r *http.Request) int {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/claimed") {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	id := transfers(t, first, home, to)
+	comes(t, first, id, "handed_off")
+	comes(t, second, id, "claimed")
+	a.ends(a.terminate)
+	bucket.Breaks(nil)
+	comes(t, second, id, "done")
+	does(t, second, "node", "untrust", from)
+	a = must(t, first, args...)
+	eventually(t, "it says what may be so", func() bool {
+		_, why := state(t, first, id)
+		return strings.Contains(why, "may not trust this one") && strings.Contains(why, "`cyfr-hostd home remove "+home+"`")
+	})
+	if out, said, exit := types(t, first, "home", "remove", home, "--yes"); exit != operator.Done || out != "removed "+home+" home.example\n" || !strings.Contains(said, "is on the node "+to+" by its claim: only what was here of it is deleted") {
+		t.Errorf("it printed %q, said %q, and ended with %d", out, said, exit)
+	}
+	does(t, first, "node", "untrust", to)
+	if out := does(t, first, "home", "list"); strings.Contains(out, home) {
+		t.Errorf("it lists %q", out)
+	}
+	if is, status := b.ask("home.example"); status != http.StatusOK || is.Home != home {
+		t.Errorf("it answers %d as %+v", status, is)
+	}
+	if claim := claimOf(t, bucket, home); claim == nil || claim.Owner != to || claim.Retired {
+		t.Errorf("its claim is %+v", claim)
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
 // As the backup was made a node stood by for a home, or was about to be handed one. The operator
 // trusts it no more since, and says so again while all is held. It gets neither: the home stays,
 // the claim names that node no more, and nothing is offered to it.
