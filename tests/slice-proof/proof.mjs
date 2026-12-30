@@ -159,7 +159,7 @@ function turns() {
 
 /** Says `text` in the application, and answers the number of the turn it begins. */
 async function ask(text) {
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   const before = turns().length;
   await page.call(APP, say, text);
   await until(`a turn for "${text}"`, () => turns().length > before);
@@ -339,7 +339,7 @@ try {
   await sign();
   const { cookies } = await page.devtools("Network.getCookies", { urls: ["https://home.test/"] });
   assert.deepEqual(cookies.map(({ name, httpOnly, secure, sameSite }) => ({ name, httpOnly, secure, sameSite })), [{ name: "__Host-cyfr_session", httpOnly: true, secure: true, sameSite: "Strict" }]);
-  await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
+  await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   assert.equal(carried().filter(({ t }) => t === "ready").length, 1);
   step("a passkey sets the home up by its operator's link: the session is a cookie no script reads, /sync says ready, and the application is mounted");
 
