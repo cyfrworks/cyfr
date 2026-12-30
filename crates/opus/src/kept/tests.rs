@@ -182,11 +182,13 @@ impl Kept {
 
     /// The run the home's one schedule says it last started.
     async fn last(&self) -> Option<RunId> {
-        let last = self.home.among(|rows| {
-            let mut all = schedules::standings(rows)?;
-            Ok(all.remove(0).schedule.last.unwrap().run)
+        let (opus, athanor) = (self.home.opus.clone(), self.home.athanor());
+        let last = self.home.store().write(Lane::Control, move |tx| {
+            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            let mut all = schedules::standings(&opus, tx, &rows)?;
+            Ok::<_, Refusal>(all.remove(0).schedule.last.unwrap().run)
         });
-        last.await
+        last.await.unwrap()
     }
 
     fn asked(&self, sql: &str) -> Vec<Vec<String>> {
