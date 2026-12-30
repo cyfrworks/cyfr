@@ -133,15 +133,38 @@ impl Body {
     }
 }
 
+/// The most of an answer that is masked in one go. A server names its
+/// session and says what it is to be found in, so what its answer costs to
+/// look through is the server's to choose.
+const MASKED_AT_ONCE: usize = 64 * 1024;
+
 /// `bytes` without the session's name: every byte that a form of the name
 /// covers is masked. Where two forms of it overlap, as its own text and its
 /// hexadecimal may, they are one mask, and no piece of either stands beside
-/// it.
-fn masked(masks: &Forms, bytes: &[u8]) -> Vec<u8> {
+/// it. Others are given way to between slices of a long answer, so that no
+/// server holds a thread for as long as all of its answer takes.
+async fn masked(masks: &Forms, bytes: &[u8]) -> Vec<u8> {
     let mut lagging = masks.lagging();
-    let mut masked = lagging.push(bytes);
+    let mut masked = Vec::with_capacity(bytes.len());
+    for slice in bytes.chunks(MASKED_AT_ONCE) {
+        masked.extend(lagging.push(slice));
+        tokio::task::yield_now().await;
+    }
     masked.extend(lagging.finish());
     masked
+}
+
+/// What `bytes` answer the request `id`, if they answer it, read without the
+/// session's name.
+async fn read(bytes: Vec<u8>, id: u64, masks: Option<&Forms>) -> Option<Result<Value, Fault>> {
+    let bytes = match masks {
+        Some(masks) => masked(masks, &bytes).await,
+        None => bytes,
+    };
+    match message::read(&bytes)? {
+        Message::Answer(of, came) => (of == id).then_some(came),
+        Message::Other => None,
+    }
 }
 
 /// The answer to the request `id` in a body: the document it is, or the
@@ -152,23 +175,23 @@ async fn answer(
     id: u64,
     masks: Option<Forms>,
 ) -> Result<Result<Value, Fault>, Refusal> {
-    let read = |bytes: Vec<u8>| {
-        let masked = masks.as_ref().map(|masks| masked(masks, &bytes));
-        match message::read(&masked.unwrap_or(bytes))? {
-            Message::Answer(of, came) => (of == id).then_some(came),
-            Message::Other => None,
-        }
-    };
+    let masks = masks.as_ref();
     if !is_events(&body.of.headers) {
-        return read(body.whole().await?).ok_or(NO_ANSWER);
+        let whole = body.whole().await?;
+        return read(whole, id, masks).await.ok_or(NO_ANSWER);
     }
     let mut events = Events::default();
     while let Some(piece) = body.next().await? {
-        if let Some(answer) = events.push(&piece).into_iter().find_map(&read) {
-            return Ok(answer);
+        for event in events.push(&piece) {
+            if let Some(answer) = read(event, id, masks).await {
+                return Ok(answer);
+            }
         }
     }
-    events.finish().and_then(read).ok_or(NO_ANSWER)
+    match events.finish() {
+        Some(last) => read(last, id, masks).await.ok_or(NO_ANSWER),
+        None => Err(NO_ANSWER),
+    }
 }
 
 /// What a status alone says of the request it answers, or none where the body
@@ -266,5 +289,37 @@ impl<P: Posts> Transport for Http<P> {
 
     fn ask<'a>(&'a self, sent: Sent<'a>) -> BoxFuture<'a, Result<Heard, Unanswered>> {
         Box::pin(self.heard(sent))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    /// Whatever else is to be done goes on between the slices of a long
+    /// answer, and what comes of the answer is what comes of it in one go.
+    #[tokio::test]
+    async fn a_long_answer_is_masked_in_slices_that_give_way_to_others() {
+        let masks = Forms::of_credentials(&["session-0001"]);
+        let said = b"it is session-0001, and no more. ".repeat(4 * MASKED_AT_ONCE / 33);
+        let (turns, is_masked) = (Cell::new(0), Cell::new(false));
+        let other = async {
+            while !is_masked.get() {
+                turns.set(turns.get() + 1);
+                tokio::task::yield_now().await;
+            }
+        };
+        let masks_it = async {
+            let masked = masked(&masks, &said).await;
+            is_masked.set(true);
+            masked
+        };
+        let (masked, ()) = tokio::join!(masks_it, other);
+        let slices = said.len().div_ceil(MASKED_AT_ONCE);
+        assert!(turns.get() >= slices, "{} turns", turns.get());
+        let whole = b"it is [REDACTED], and no more. ".repeat(4 * MASKED_AT_ONCE / 33);
+        assert_eq!(masked, whole);
     }
 }
