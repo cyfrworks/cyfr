@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net"
 	goruntime "runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -23,7 +24,8 @@ import (
 
 const (
 	// maxStrangers is how many connections may be open at once whose hello
-	// was not taken yet: one more is closed as it comes.
+	// was not taken yet: one more takes the place of one that has said nothing
+	// (enters).
 	maxStrangers = 64
 	// maxOfOneHost is how many of them may be of one address, so that no
 	// neighbour keeps every home out.
@@ -63,12 +65,19 @@ type Homes struct {
 
 	mu        sync.Mutex
 	homes     map[string]*home
-	strangers map[string]int // by address
-	stranger  int
+	strangers []*stranger // in the order they came
 	// untaken are the refusals the log was told of, by when each was last
 	// met, and unnamed that it was told there are more than it names.
 	untaken map[refusal]time.Duration
 	unnamed bool
+}
+
+// stranger is a connection from an address whose hello was not taken yet, silent
+// until it has said one.
+type stranger struct {
+	conn   net.Conn
+	from   string
+	silent bool
 }
 
 // refusal is why hellos of home, as they say, are not taken.
@@ -116,7 +125,7 @@ func NewHomes(ctx context.Context, service *Service, keeper Keeper, log Logger) 
 		return nil, fmt.Errorf("runtime: %w", err)
 	}
 	h := &Homes{service: service, keeper: keeper, tls: config, locus: locus, log: log, keys: homekeys.New(keeper, service.o.ServiceID), serve: service.Serve, ctx: ctx,
-		homes: map[string]*home{}, strangers: map[string]int{}, untaken: map[refusal]time.Duration{}}
+		homes: map[string]*home{}, untaken: map[refusal]time.Duration{}}
 	if service.o.homes != nil {
 		service.o.homes(h)
 	}
@@ -140,12 +149,11 @@ func (h *Homes) Serve(ln net.Listener) error {
 			return err
 		}
 		wait = 5 * time.Millisecond
-		from := hostOf(raw)
-		if !h.enters(from) {
+		if it := h.enters(raw); it != nil {
+			go h.take(it)
+		} else {
 			_ = raw.Close()
-			continue
 		}
-		go h.take(raw, from)
 	}
 }
 
@@ -157,24 +165,50 @@ func hostOf(c net.Conn) string {
 	return host
 }
 
-func (h *Homes) enters(from string) bool {
+// enters is conn as a stranger, or nil where there is no place for it. Homes may
+// share one address, so where all of its places are taken, or all there are, the
+// one that has said nothing for longest gives its own up: of the same address, or
+// of the one that has most. Whoever holds places and says nothing so keeps no home
+// out that says who it is.
+func (h *Homes) enters(conn net.Conn) *stranger {
+	it := &stranger{conn: conn, from: hostOf(conn), silent: true}
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.stranger >= maxStrangers || h.strangers[from] >= maxOfOneHost {
-		return false
+	of := map[string]int{}
+	most := it.from
+	for _, other := range h.strangers {
+		if of[other.from]++; of[other.from] > of[most] {
+			most = other.from
+		}
 	}
-	h.stranger++
-	h.strangers[from]++
-	return true
+	full := len(h.strangers) >= maxStrangers
+	if of[it.from] >= maxOfOneHost {
+		full, most = true, it.from
+	}
+	if full {
+		longest := slices.IndexFunc(h.strangers, func(other *stranger) bool { return other.silent && other.from == most })
+		if longest < 0 {
+			return nil
+		}
+		_ = h.strangers[longest].conn.Close()
+		h.strangers = slices.Delete(h.strangers, longest, longest+1)
+	}
+	h.strangers = append(h.strangers, it)
+	return it
 }
 
-func (h *Homes) entered(from string) {
+// said is that it has said a hello, which is being judged.
+func (h *Homes) said(it *stranger) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	h.stranger--
-	if h.strangers[from]--; h.strangers[from] == 0 {
-		delete(h.strangers, from)
-	}
+	it.silent = false
+}
+
+// entered is that it is a stranger no more.
+func (h *Homes) entered(it *stranger) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.strangers = slices.DeleteFunc(h.strangers, func(other *stranger) bool { return other == it })
 }
 
 // news is whether the log is to be told that a hello of home is not taken for
@@ -220,10 +254,10 @@ func (h *Homes) taken(home string) {
 // and its home's stream until it is over. Anybody who reaches the port can
 // make one, so what is wrong with a stranger's is not logged but where it
 // names a home and does not prove it (news).
-func (h *Homes) take(raw net.Conn, from string) {
+func (h *Homes) take(it *stranger) {
+	raw := it.conn
 	defer raw.Close()
-	greeted := sync.OnceFunc(func() { h.entered(from) })
-	defer greeted()
+	defer h.entered(it)
 	ctx, cancel := context.WithTimeout(h.ctx, stream.GreetedWithin)
 	defer cancel()
 	_ = raw.SetDeadline(time.Now().Add(stream.GreetedWithin))
@@ -239,6 +273,7 @@ func (h *Homes) take(raw net.Conn, from string) {
 	if err != nil || f.Says == nil || f.Says.Hello == nil {
 		return
 	}
+	h.said(it)
 	hello := *f.Says.Hello
 	refuse := func(why locusstream.Unwelcome) {
 		if h.news(hello.Home, string(why)) {
@@ -264,7 +299,7 @@ func (h *Homes) take(raw net.Conn, from string) {
 		refuse(locusstream.BadMAC)
 		return
 	}
-	greeted()
+	h.entered(it)
 	o, why, err := h.welcomed(ctx, hello, known)
 	switch {
 	case err != nil:

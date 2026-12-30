@@ -953,36 +953,47 @@ func TestAStrangerIsHungUpOn(t *testing.T) {
 	}
 }
 
-// Strangers are few at once, and each has a moment: one address's do not
-// keep others out, and a home among them comes in once one has gone.
-func TestStrangersAreFewAndLeftNoTime(t *testing.T) {
+// Strangers are few at once, and each has a moment. Those that say nothing keep no
+// home out that shares their address: one more takes the place of the one that has
+// been silent longest.
+func TestStrangersThatSayNothingKeepNoHomeOut(t *testing.T) {
 	r := startServiceAlone(t, runtimetest.Start(t))
+	strangers := func() int { r.homes.mu.Lock(); defer r.homes.mu.Unlock(); return len(r.homes.strangers) }
 	var raw []net.Conn
-	for range maxOfOneHost {
+	silent := func() {
 		c, err := net.Dial("tcp4", r.address)
 		if err != nil {
 			t.Fatal(err)
 		}
-		defer c.Close()
+		t.Cleanup(func() { _ = c.Close() })
 		raw = append(raw, c)
 	}
-	r.waitUntil("every one taken", func() bool { r.homes.mu.Lock(); defer r.homes.mu.Unlock(); return r.homes.stranger == maxOfOneHost })
-	if _, _, err := r.host.Dial(r.address, r.loci, r.key); err == nil {
-		t.Fatal("one more came in")
+	for n := range maxOfOneHost {
+		silent()
+		r.waitUntil("it taken", func() bool { return strangers() == n+1 })
 	}
-	_ = raw[0].Close()
-	r.waitUntil("the home in", func() bool { _, _, err := r.host.Dial(r.address, r.loci, r.key); return err == nil })
+	r.welcome, r.stream = r.dials(r.host)
+	if !closedWithin(raw[0], 2*time.Second) {
+		t.Fatal("the one silent longest kept its place")
+	}
+	for range 3 * maxOfOneHost {
+		silent()
+	}
+	r.waitUntil("the last of them taken", func() bool { return closedWithin(raw[3*maxOfOneHost-1], 2*time.Second) })
+	if n := strangers(); n > maxOfOneHost {
+		t.Fatalf("%d strangers of one address are here", n)
+	}
+	r.dials(r.host)
+	if status, _ := r.joins(runtimetest.Start(t)).ask("status", map[string]any{}); status != 200 {
+		t.Fatal("another home did not come in")
+	}
 	began := time.Now()
-	for _, c := range raw[1:] {
+	for _, c := range raw {
 		if !closedWithin(c, stream.GreetedWithin+5*time.Second) {
 			t.Fatalf("a connection that says nothing is still there after %v", time.Since(began))
 		}
 	}
-	r.waitUntil("nobody left", func() bool {
-		r.homes.mu.Lock()
-		defer r.homes.mu.Unlock()
-		return r.homes.stranger == 0 && len(r.homes.strangers) == 0
-	})
+	r.waitUntil("nobody left", func() bool { return strangers() == 0 })
 }
 
 // A Locus whose keeper cannot say who it is serves no homes.
