@@ -329,6 +329,8 @@ func (e *Standbys) leavable(ctx context.Context, row store.Stand) error {
 		return fmt.Errorf("whose the home is by now is not known: %w", err)
 	}
 	switch {
+	case claim != nil && claim.Retired:
+		// The home is removed, whoever had it, and nobody opens it any more.
 	case claim != nil && claim.Owner == e.self && row.State == store.StandbyTaking:
 		return errors.New("the home is this node's by its claim, which took it over, and opens here")
 	case claim != nil && claim.Owner == e.self:

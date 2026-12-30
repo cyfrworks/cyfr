@@ -6,6 +6,7 @@ package standby
 import (
 	"context"
 	"errors"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -564,5 +565,38 @@ func TestLine12AnOldWordTakesNothingAwayOfAHomeThatIsHandedToThisNode(t *testing
 	b.says(home, "standby clear "+home)
 	if is := b.keyring(home); is == "" || is != has || b.state(home) != store.Standby {
 		t.Errorf("it is %s, and what opens it is %q, and was %q", b.state(home), is, has)
+	}
+}
+
+// This node had taken the home over since, and removed it, and the object storage did not take the
+// removal of all of it: its claim is there still, names this node, and says that the home is
+// removed. What was put back of it goes by `standby clear`, as the list says.
+func TestLine12AHomeThatThisNodeTookOverAndRemovedIsCleared(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	back := b.backup()
+	keeps(t, a, b, home)
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	free := holds(bucket, func(method, _ string, _ []byte) bool { return method == http.MethodDelete })
+	defer free()
+	if err := b.Node.Remove(t.Context(), home); err == nil {
+		t.Fatal("all of it is removed")
+	}
+	if claim := claimOf(t, bucket, home); !claim.Retired || claim.Owner != b.key.ID() {
+		t.Fatalf("its claim is %+v", claim)
+	}
+	back()
+	b.says(home, "removed by its claim", "standby clear "+home)
+	if err := b.Standbys.Clear(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	b.over(home, store.StandbyCleared, "put back")
+	b.gone(home)
+	if err := b.rows.Untrust(a.key.ID()); err != nil {
+		t.Error(err)
 	}
 }
