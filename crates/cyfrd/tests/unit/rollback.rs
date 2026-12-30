@@ -19,6 +19,8 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use arca::LeaseKeeper;
 use prima::{Mark, PersonId};
 use sanctum::testing::{self, lodger};
+use tokio::sync::oneshot;
+use tokio::task::JoinHandle;
 
 use super::*;
 use crate::kills::teller::{self as greets, Does, HOME};
@@ -204,17 +206,42 @@ impl Keeps {
     }
 }
 
+/// Keeps the fixture's lease while its home opens, serves and closes.
+struct Renewal {
+    stop: oneshot::Sender<()>,
+    task: JoinHandle<LeaseKeeper>,
+}
+
+impl Renewal {
+    fn starts(mut lease: LeaseKeeper) -> Self {
+        let (stop, stopped) = oneshot::channel();
+        let task = tokio::spawn(async move {
+            tokio::select! {
+                lost = crate::serve::renews(&mut lease) => panic!("{lost}"),
+                _ = stopped => lease,
+            }
+        });
+        Self { stop, task }
+    }
+
+    async fn release(self) {
+        let _ = self.stop.send(());
+        self.task.await.unwrap().release().await.unwrap();
+    }
+}
+
 /// A home that is open, as whoever is let in finds it.
 struct Open {
     home: Home,
     root: Scope,
-    lease: LeaseKeeper,
+    lease: Renewal,
 }
 
 /// Opens the home in `folder`, or says why it does not.
 async fn opens(folder: &Path, at: Outside) -> Result<Open, Stop> {
     let id = prima::HomeId::parse(HOME).unwrap();
     let (opened, lease) = opening::store(id, folder.to_owned(), at.clone(), None).await?;
+    let lease = Renewal::starts(lease);
     let mut told = least();
     told["folder"] = folder.to_str().into();
     told["teller"] = at.teller.to_str().into();
@@ -225,7 +252,7 @@ async fn opens(folder: &Path, at: Outside) -> Result<Open, Stop> {
         Ok(home) => Ok(Open { home, root, lease }),
         Err(stop) => {
             root.close(Instant::now() + SOON).await;
-            lease.release().await.unwrap();
+            lease.release().await;
             Err(stop)
         }
     }
@@ -263,7 +290,7 @@ impl Open {
     async fn closes(self) {
         let closed = arca::testkit::closed(self.store());
         self.root.close(Instant::now() + SOON).await;
-        self.lease.release().await.unwrap();
+        self.lease.release().await;
         drop(self.home);
         closed.await;
     }
