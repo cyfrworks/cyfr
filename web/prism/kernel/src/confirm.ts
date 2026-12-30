@@ -93,7 +93,9 @@ export class Confirmations {
   readonly #pages: string;
   readonly #anew: (card: string) => void;
   /** Who waits here to hear whether a card is signed, by the card. */
-  readonly #waits = new Map<string, (signed: boolean) => void>();
+  readonly #waits = new Map<string, ((signed: boolean) => void)[]>();
+  /** The call that is made again for each card that was signed, while it is on its way: whoever waited for that card hears its one answer. */
+  readonly #repeats = new Map<string, Promise<Outcome>>();
   /** What each call on its way hears of the cards: one may be over before the call it was raised for is answered. */
   readonly #hears = new Set<Heard>();
   /** The cards that wait for an answer, as far as the stream has said. */
@@ -198,7 +200,7 @@ export class Confirmations {
     for (let signed: string | undefined; ; ) {
       const heard: Heard = { over: new Map(), missed: !this.#hearing };
       this.#hears.add(heard);
-      const outcome = await this.#make({ op, args, idem }, signed, realm, from);
+      const outcome = await (signed === undefined ? this.#make({ op, args, idem }, undefined, realm, from) : this.#repeat(signed, { op, args, idem }, realm, from));
       this.#hears.delete(heard);
       if (realm.aborted && signed !== undefined) this.forget(signed);
       const card = cardOf(outcome);
@@ -214,6 +216,13 @@ export class Confirmations {
       if (!isSigned) return outcome;
       signed = card;
     }
+  }
+
+  /** Makes the call `card` was signed for again, once: where more than one waited for that card, each hears the answer of the one call that is made. */
+  #repeat(card: string, asked: Asked, realm: AbortSignal, from: string): Promise<Outcome> {
+    const made = this.#repeats.get(card) ?? this.#make(asked, card, realm, from).finally(() => void this.#repeats.delete(card));
+    this.#repeats.set(card, made);
+    return made;
   }
 
   /** Leaves for the account's pages with what they sign. */
@@ -325,7 +334,8 @@ export class Confirmations {
    */
   #signed(card: string, { over: ended, missed }: Heard): Promise<boolean> {
     return new Promise((resolve) => {
-      this.#waits.set(card, resolve);
+      // The same change asked for again is answered with the same card: each that waits for it is told how it ends.
+      this.#waits.set(card, [...(this.#waits.get(card) ?? []), resolve]);
       const over = ended.get(card);
       if (over) this.heard(over);
       else if (missed && !this.#open.has(card)) this.#end(card, false);
@@ -358,9 +368,9 @@ export class Confirmations {
   }
 
   #end(card: string, signed: boolean): void {
-    const resolve = this.#waits.get(card);
+    const waiting = this.#waits.get(card) ?? [];
     this.#waits.delete(card);
-    resolve?.(signed);
+    for (const resolve of waiting) resolve(signed);
   }
 
   /**

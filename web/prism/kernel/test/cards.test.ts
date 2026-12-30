@@ -1153,6 +1153,27 @@ test("two windows wait for one card: whichever makes the call makes it once, and
   assert.deepEqual([outcome, b.calls().slice(-1), b.store.getItem("cyfr.waiting"), keeps(a.store, CARD)], [{ refusal: answered }, [["system.settle", b.calls().at(-1)?.[1], undefined]], "{}", true]);
 });
 
+test("two calls that wait for one card are both answered once it is signed, by the one call that is made again", async () => {
+  const { home, confirmations } = layered();
+  const realm = new AbortController();
+  confirmations.hearing();
+  const waits = [];
+  for (const idem of ["k1", "k2"]) {
+    waits.push(confirmations.held("vault.put", VAULT_PUT, idem, realm.signal, "app1"));
+    void confirmations.heard(fresh);
+    home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+    await settle();
+  }
+  const before = home.sent.length;
+  void confirmations.heard({ ...fresh, state: "settled", verdict: "sign", revision: 4 });
+  await settle();
+  // One call is made again, naming the card, and its answer is both callers'.
+  const again = home.sent.slice(before).filter(({ t }) => t === "call");
+  assert.deepEqual(again.map(({ op, confirmation }) => [op, confirmation]), [["vault.put", CARD]]);
+  home.say({ t: "ret", id: again[0]?.id, ok: { stored: { entry: "e", revision: 1 } } });
+  assert.deepEqual(await Promise.all(waits), [{ ok: { stored: { entry: "e", revision: 1 } } }, { ok: { stored: { entry: "e", revision: 1 } } }]);
+});
+
 test("a card whose asker was closed since says so where it would be signed, and not that another tab began it", async () => {
   const { home, confirmations, store } = layered();
   const realm = new AbortController();

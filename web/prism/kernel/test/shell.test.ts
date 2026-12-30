@@ -1728,3 +1728,55 @@ test("a call kept since the cards were read survives another card's end, and goe
   assert.deepEqual(at.replies(),[ret({refusal:signs})]);
   at.kernel.end();
 });
+
+test("the same change asked for twice while its card is set aside is answered twice when the card runs out", async (t) => {
+  const k = await document_();
+  k.home.greet("app1");
+  const app = application(k);
+  const say = (data: Json, seq: number) => k.home.say({ t: "ev", id: k.reading("system.cards"), seq, data });
+  const data = { ...line, kind: "fresh_confirmation", title: "Remove this device", ...openCard };
+  for (const id of [1, 2]) {
+    app.send({ t: "op", id, op: "pairing.remove", args: { device: "key-1" }, idem: "k" + id });
+    const call = await called(k, "pairing.remove", id);
+    k.home.say({ t: "ret", id: call.id, refusal: signs });
+    await settle();
+    if (id === 1) {
+      say(data, 1);
+      k.clock.advance(GUARD_MS);
+      k.system.querySelectorAll("button").find(b => b.textContent === "Later")!.click();
+      assert.equal(k.system.open, false);
+    }
+  }
+  say({ ...line, kind: "fresh_confirmation", state: "expired", revision: 2, verdicts: [] }, 2);
+  await until(() => app.replies().length > 0);
+  await settle();
+  await settle();
+  t.diagnostic(JSON.stringify({ ids: app.replies().map(m => m.id), kept: k.store.getItem("cyfr.waiting") }));
+  assert.deepEqual(app.replies().map(m => m.id).sort(), [1, 2]);
+  k.end();
+});
+
+test("a refused call is handed to the first frame of its application that speaks: one that loads and says nothing leaves it to the next", async () => {
+  const k = await comesBack({ from: "app1" });
+  const first = k.stage.elements[0] as FakeElement;
+  first.dispatch("load");
+  // Model a busy response to the application request. No application was there to receive the port.
+  first.posted[0]?.ports[0]?.close();
+  k.home.say({ t: "ret", id: k.calls()[0]?.id, ok: {} });
+  await settle();
+  k.home.say({ t: "ret", id: k.calls()[1]?.id, refusal: { class: "invalid_argument", reason: "wrong", message: "Correct this.", stage: "handler" } });
+  await until(() => k.form.open);
+  k.clock.advance(GUARD_MS);
+  k.form.querySelectorAll("button").find(b => b.textContent === "Close")!.click();
+  assert.equal(k.form.open, false);
+  k.clock.advance(3000);
+  k.home.say({ t: "ping" });
+  await settle();
+  assert.notEqual(k.stage.elements[0], first);
+  const loaded = application(k);
+  loaded.send({ t: "sub", id: 1, stream: "thread.events", args: { thread: THREAD }, credit: 1 });
+  await until(() => loaded.messages.some(m => m.t === "home") && k.status.textContent === "");
+  await settle();
+  assert.deepEqual(loaded.messages.filter(m => m.t === "home" && m.refused).map(m => m.refused), [{ op: "pairing.remove", args: { device: "key-1" } }]);
+  k.end();
+});
