@@ -901,7 +901,7 @@ select + .filled { margin-block-start: var(--space-2); }
 .filling small { font-size: 12px; font-weight: var(--weight-normal); }
 .picker { display: grid; gap: var(--space-1); }
 .picker select[size] { padding: var(--space-1); }
-.picker .unread { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.unread { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .form-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: var(--space-2); }
 .new-thread { margin-block: var(--space-2) 0; }
 .new-thread > summary { width: 100%; background: var(--surface-raised); }
