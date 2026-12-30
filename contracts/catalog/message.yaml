@@ -6,7 +6,7 @@ owner: aqua
 
 operations:
   message.send:
-    summary: Say something in a thread. In your own, your Aqua answers.
+    summary: Send words, attachments, or both to a thread. In your own, your Aqua answers.
     effect: write
     planes: [external]
     caller: any
@@ -22,7 +22,8 @@ operations:
       properties:
         # Without one, today's Daily thread.
         thread: { $ref: "#/$defs/ThreadRef" }
-        body: { type: string, minLength: 1, maxLength: 32768 }
+        # Give an empty body for attachments alone. A blank body needs at least one attachment.
+        body: { type: string, minLength: 0, maxLength: 32768 }
         # Of a shared thread: to your own Aqua, beside it. Nobody else
         # reads the question, and its answer is yours alone unless your
         # Aqua says something there.
@@ -45,6 +46,9 @@ operations:
           thread: { $ref: "#/$defs/ThreadRef" }
           seq: { type: integer, minimum: 1, maximum: 9007199254740991 }
     cases:
+      - why: a file can be sent without words
+        expect: accepted
+        args: { body: "", attachments: [{ name: hello.txt, media_type: text/plain, base64: aGk= }] }
       - why: pointing at a node by no name a node has
         expect: refused
         args: { body: a, pointing: { revision: 0, nodes: [Hut] } }
@@ -55,6 +59,7 @@ operations:
           pointing: { revision: 0, nodes: [hut], pick: { normal: { x: 0, y: 0, z: 0 } } }
     words:
       title: Send a message
+      sentence: Write a message, attach a file, or do both.
       labels:
         thread: Thread
         body: Message
