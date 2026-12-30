@@ -743,10 +743,10 @@ func TestAPermissionIsTheSDKsOwnOptionsAndWaitsForItsPerson(t *testing.T) {
 		{"ask permission", "Bash\nMake a file", "approve", `{"behavior":"allow"}`, []any{approve, remember, reject},
 			map[string]any{"name": "Bash", "kind": "run", "detail": "touch new.txt"}},
 		{"ask permission", "Bash\nMake a file", "remember", `{"behavior":"allow","updatedPermissions":` + rule + `}`, []any{approve, remember, reject}, nil},
-		{"ask permission", "Bash\nMake a file", "reject", `{"behavior":"deny","message":"User declined"}`, []any{approve, remember, reject}, nil},
+		{"ask permission", "Bash\nMake a file", "reject", `{"behavior":"deny","message":"CYFR does not grant permission in a turn."}`, []any{approve, remember, reject}, nil},
 		{"ask outside", "Write\n/tmp/x/y.txt\nPath is outside allowed working directories", "approve", `{"behavior":"allow"}`, []any{approve, reject},
 			map[string]any{"name": "Write", "kind": "edit", "detail": "/tmp/x/y.txt"}},
-		{"ask suppressed", "Bash", "reject", `{"behavior":"deny","message":"User declined"}`, []any{approve, reject}, nil},
+		{"ask suppressed", "Bash", "reject", `{"behavior":"deny","message":"CYFR does not grant permission in a turn."}`, []any{approve, reject}, nil},
 	} {
 		t.Run(c.words+" "+c.choice, func(t *testing.T) {
 			s := startDriver(t)
@@ -812,7 +812,7 @@ func TestClaudesQuestionsAreOneFormAndTheirAnswersGoBackKeyedByTheQuestion(t *te
 		t.Fatalf("the answers go back keyed by the question, the questions with them: %s", given)
 	}
 	q = questionOf(t, s, "ask questions")
-	if given := replied(t, s, q, map[string]any{"outcome": "declined"}); given != `{"behavior":"deny","message":"User declined"}` {
+	if given := replied(t, s, q, map[string]any{"outcome": "declined"}); given != `{"behavior":"deny","message":"CYFR does not grant permission in a turn."}` {
 		t.Fatalf("declining denies the call: %s", given)
 	}
 }
@@ -908,6 +908,9 @@ func TestAQuestionTheProgramSettlesItselfIsUnasked(t *testing.T) {
 	startFresh(gone, map[string]any{})
 	q = questionOf(t, gone, "ask permission")
 	gone.send(map[string]any{"t": "reply", "id": "stp_reply", "question": q["question"], "outcome": "chosen", "choice": "approve"})
+	if e := gone.next(); e["t"] != "unasked" || e["question"] != q["question"] {
+		t.Fatalf("the withdrawal precedes the refusal: %v", e)
+	}
 	if e := gone.next(); e["t"] != "refused" || e["id"] != "stp_reply" {
 		t.Fatalf("a reply the program no longer waited on is refused: %v", e)
 	}

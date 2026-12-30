@@ -331,6 +331,29 @@ impl Forms {
     /// `bytes` with every form masked, one form after another: each is
     /// masked everywhere it is found before the next is looked for.
     pub fn whole(&self, bytes: &[u8]) -> Vec<u8> {
+        self.whole_before(bytes, bytes.len())
+    }
+
+    /// The whole-mask rule with an unfinished value at the end held back.
+    /// Find that end in the raw bytes, before replacing any complete value.
+    pub fn whole_before_unfinished(&self, bytes: &[u8]) -> Vec<u8> {
+        let held = self
+            .forms()
+            .iter()
+            .map(|form| {
+                let mut begun = Begun::default();
+                let start = bytes.len().saturating_sub(form.len() - 1);
+                for byte in &bytes[start..] {
+                    begun.take(form, *byte);
+                }
+                begun.bytes
+            })
+            .max()
+            .unwrap_or_default();
+        self.whole_before(bytes, bytes.len() - held)
+    }
+
+    fn whole_before(&self, bytes: &[u8], mut end: usize) -> Vec<u8> {
         let mut text = Zeroizing::new(bytes.to_vec());
         for form in self.forms() {
             let places = places(&text, form);
@@ -340,6 +363,23 @@ impl Forms {
             // Of the size it ends at: a text that is not masked yet is in
             // no buffer that was let go of unzeroed.
             let size = text.len() - places.len() * form.len() + places.len() * MASK.len();
+            let visible = if end == text.len() {
+                size
+            } else {
+                let mut visible = end;
+                for &at in &places {
+                    if at >= end {
+                        break;
+                    }
+                    if at + form.len() > end {
+                        // Leave a replacement across the cut out whole.
+                        visible -= end - at;
+                        break;
+                    }
+                    visible = visible - form.len() + MASK.len();
+                }
+                visible
+            };
             let mut masked = Zeroizing::new(Vec::with_capacity(size));
             let mut from = 0;
             for at in places {
@@ -349,7 +389,10 @@ impl Forms {
             }
             masked.extend(&text[from..]);
             text = masked;
+            end = visible;
         }
+        text[end..].zeroize();
+        text.truncate(end);
         std::mem::take(&mut *text)
     }
 

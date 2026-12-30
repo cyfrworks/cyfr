@@ -25,7 +25,7 @@ CYFR is a personal workspace for working with AI and collaborating with other pe
 
 Alongside the Rust control plane (`cyfrd` and `cyfr-teller`), the one client (`Prism`), and the multi-home host daemon (`cyfr-hostd`), CYFR integrates several standalone components across signed, versioned wire boundaries:
 
-- **Execution island (`apps/locus/`):** `cyfr-locus` (keeper, build and backend roles, VM manager, brain and browser drivers), `locus-guard` (sole holder of `NET_ADMIN`), and `cyfr-runner` (Wasmtime reagent host with no network access).
+- **Execution island (`apps/locus/`):** `cyfr-locus` (keeper, build and backend roles, VM manager, brain drivers), `locus-guard` (sole holder of `NET_ADMIN`), and `cyfr-runner` (Wasmtime reagent host with no network access).
 - **Client (`apps/prism/`, `web/prism/`):** Prism is one TypeScript application and canvas renderer (`web/prism/app/`) run by one of two trusted hosts through the `HostBridge` seam: the Tauri 2 native host (`apps/prism/`, a Cargo workspace of its own; platform key stores, mobile targets, embedded documents, and packaged releases are *(Not built yet)*, and no release ships it), and the thin static browser host a home serves at its own origin (`web/prism/kernel/`). Both hosts run the same application bundle, and one application realm serves one home ([prism.md](modules/prism.md)).
 - **Server-operations CLI and tunnel (`apps/codex/`):** the headless `cyfr` CLI (`up`, `down`, `update`, `backup`, `restore`, `access`, `link`) and the `cyfr-link` tunnel service. It has no window and holds no device key.
 - **Shared contracts and assets:** the immutable reagent WIT world (`wit/host.wit`, `cyfr:host@1.0.0`), the language-neutral operation catalog and wire vectors (`contracts/`), the shipped seed entries and what Aqua is told (`seed/`), and the standalone account pages (`web/account/`).
@@ -65,7 +65,7 @@ Each open home runs as an isolated `cyfrd` + `cyfr-teller` pair under dedicated 
 | `cyfr-hostd` | Go, Fair Source | Trusted infrastructure | Hostname routing and home lifecycle; the operator's key to the group's object storage, which it relays to each home without reading what passes. Never a home's keys, vault secrets, or sessions |
 | `cyfr-locus`, `locus-guard` | Go | Contains untrusted code | Kept program folders only; no other user data |
 | `cyfr-runner` | Rust | Untrusted once a guest loads | A single reagent run |
-| `cyfr-link` | Go | Network carrier | Tunnel key only |
+| `cyfr-link` | Go | Network carrier; off until the operator turns it on | Tunnel key only |
 | `cyfr` CLI (`apps/codex/`) | Go | Operator's headless tool | Host access |
 | Prism native host (`prism`, `apps/prism/`) *(no release ships it; platform code, embedded documents, and live key-store/transport wiring: Not built yet)* | Rust *(thin Swift and Kotlin: Not built yet)* | Trusted client host | `prism-host` implements state machines for each enrolled home's session, `/sync`, `system.cards`, secret sealing, and the system surface; `apps/prism/shell` currently starts with refusing stubs. Hardware-sealed device keys, lock watch, and user presence (§9) are *(Not built yet)* |
 | Prism browser host (the kernel document, `web/prism/kernel/`) | TypeScript, no runtime dependency | Trusted client host | Its home's session cookie origin, `/sync`, secret sealing, the system surface |
@@ -154,7 +154,7 @@ Each module has an authoritative specification under `modules/`:
 - **[Sanctum](modules/sanctum.md)** — Authority and policy engine: identity, sessions, athanors, shared threads and seats, standings, vault metadata, shares, every system card, paired channels, the Gate, and decision records.
 - **[Teller](modules/teller.md)** — Isolated credential-custody process (`cyfr-teller`); the sole process permitted to decrypt stored credentials.
 - **[Compendium](modules/compendium.md)** — Package owner: entries, which are reagents, with their manifests, versions and activation, sources, build orders, and the OCI registry.
-- **[Opus](modules/opus.md)** — Execution owner: runs, attempts, budgets, schedules, webhooks, feeds, external tool servers, programs, browser sessions, files and file offers, and the Locus client wires.
+- **[Opus](modules/opus.md)** — Execution owner: runs, attempts, budgets, schedules, webhooks, feeds, external tool servers, programs, files and file offers, and the Locus client wires.
 - **[Canvas](modules/canvas.md)** — Owner of what a thread draws on (`crates/canvas`): the scene document of every own and shared thread, the closed catalog of node kinds with its bounds and layout, revisions, conflicts, undo, the change and presence streams, inspected assets, what people did with a canvas's controls, and what a person pointed at.
 - **[Aqua](modules/aqua.md)** — Personal assistant vertical split across three independent crates: pure `state + event -> decision` core (`crates/aqua-core`), execution shell and thread/crew store (`crates/aqua`), and Memory capture, publication, and recall (`crates/aqua-memory`).
 - **[Emissary](modules/emissary.md)** — External protocol layer: HTTP API, `/sync`, MCP, webhooks, the OAuth return, the browser host's static files, device channel, link control, and chat gateway.
@@ -336,7 +336,7 @@ These four kinds are the whole set. Every card is persisted as a database row, s
 
 ### 5.4 Shares
 
-A share is a single owner's explicit grant of one resource—a vault entry or a reagent—to a named person, a shared thread's seated members, or everyone on the home, bounded by explicit caps. Shared credentials are strictly attach-only and never disclosed to code. A shared reagent executes as its owner inside the owner's athanor under the owner's approvals. Revoking the owner's standing ends all of their shares. Shares are the sole mechanism for cross-athanor usage; sending a file uses an explicit file-offer snapshot instead.
+A share is a single owner's explicit grant of one resource—a vault entry or a reagent—to a named person, a shared thread's seated members, or everyone on the home, bounded by explicit caps. Shared credentials are strictly attach-only and never disclosed to code. A shared reagent executes as its owner inside the owner's athanor under the owner's approvals. Revoking the owner's standing ends all of their shares, and taking their seat in a thread away ends those with that thread. Shares are the sole mechanism for cross-athanor usage; sending a file uses an explicit file-offer snapshot instead.
 
 ### 5.5 Speaking where others can read
 
@@ -458,7 +458,7 @@ Prism is one TypeScript application and canvas renderer, run by one of two trust
 - **The canvas is data.** What a thread shows is its canvas document ([canvas.md](modules/canvas.md)), drawn by the application. No node runs code, loads an address, compiles a shader, or takes a secret, and CYFR runs no page that an entry ships.
 - **One realm, one home.** An application realm serves exactly one home on every host, as a browser page serves its origin. `prism-host` tracks per-home state and `apps/prism/shell` shows one home at a time in a non-persistent `main` WebView, waiting for window destruction (`WindowEvent::Destroyed`) before raising the generation and creating the next window; independent verification that the underlying web-content process has terminated (`tests/prism-app-proof`), live transport, the embedded application bundle, and mobile restart are *(Not built yet)*.
 - **One catalog or nothing.** Every `ready` carries the home's catalog digest and release. A host sends nothing to a home whose digest differs from its own.
-- **A home supplies no code to a native client.** The native package embeds the application bundle and the system document in its signed binary *(embedding and packaging: Not built yet)*. The browser host's files are static, content-hashed assets embedded in `cyfrd`.
+- **A home supplies no code to a native client.** The native package embeds the application bundle and the system document in its signed binary *(embedding and packaging: Not built yet)*. For browsers, `cyfrd` reads the static assets and checks the kernel script and application hashes before serving them.
 
 Prism speaks only the home's declared contracts: `/sync`, `POST /api/v2/call/<name>`, `/device/websocket`, the `/auth/*` admissions of §5.3, and `system.cards`.
 

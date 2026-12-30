@@ -12,7 +12,7 @@ import (
 )
 
 func init() {
-	internalCmd.AddCommand(dockerRunCmd, setupProjectCmd, folderHoldsCYFRCmd)
+	internalCmd.AddCommand(dockerRunCmd, folderHoldsCYFRCmd)
 	rootCmd.AddCommand(internalCmd)
 }
 
