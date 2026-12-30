@@ -473,10 +473,11 @@ const (
 // The answer is one line read by ask, whose reader takes no more, so that
 // sudo has the password it asks for before the start.
 // restoreEngine opens the engine for this folder, keeping the target folder's
-// own Compose project name whenever .env exists and adopting the snapshot's
-// COMPOSE_PROJECT_NAME only when the target folder has no .env.
+// own Compose project name whenever it has one and adopting the snapshot's
+// COMPOSE_PROJECT_NAME only when the target folder has no .env or no project
+// name of its own.
 func restoreEngine(snap *snapshotFiles) (stackEngine, error) {
-	if !fileExists(".env") {
+	if !fileExists(".env") || access.ProjectOf(".") == "" {
 		if values, err := access.ReadEnvValues(snap.path(".env")); err == nil {
 			if project := values[access.ProjectNameVar]; access.ValidProjectName(project) {
 				if abs, err := filepath.Abs("."); err == nil {
@@ -895,6 +896,20 @@ func (r *restorer) raiseBarrier() error {
 	}
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
+	if r.held[".env"] == nil {
+		cs, err := r.engine.Containers(ctx)
+		if err != nil {
+			return fmt.Errorf("docker could not list containers before removing %s (%v)", access.CyfrService, engineFailure(err))
+		}
+		for _, c := range cs {
+			if c.Service == access.CyfrService {
+				if err := r.docker(ctx, nil, nil, "rm", "--force", c.Name); err != nil {
+					return fmt.Errorf("docker rm %s failed (%v), so the stopped cyfr container could start without the bar", c.Name, err)
+				}
+			}
+		}
+		return nil
+	}
 	if err := r.composeDocker(ctx, "rm", "--force", access.CyfrService); err != nil {
 		return fmt.Errorf("docker compose rm cyfr failed (%v), so the stopped cyfr container could start without the bar", err)
 	}

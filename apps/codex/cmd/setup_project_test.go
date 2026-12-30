@@ -66,12 +66,12 @@ func workStandIn() int {
 		}
 		sgProgram = filepath.Join(os.TempDir(), "no-sg-here")
 	}
-	real := openEngineAs
+	realOpen, realAs := openEngine, openEngineAs
 	installFakeEngine(nil)
 	if os.Getenv(workRealEngine) != "" {
 		// The run's start through the real engine, over the docker on
 		// PATH.
-		openEngineAs = real
+		openEngine, openEngineAs = realOpen, realAs
 	}
 	if os.Getenv("FAKE_DOCKER_DIR") == "" {
 		os.Setenv("PATH", "")

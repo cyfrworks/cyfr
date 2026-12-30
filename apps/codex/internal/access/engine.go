@@ -222,17 +222,18 @@ func (e *Engine) Head() (Head, error) {
 }
 
 // HeadForRestore reads the live head a restore stops. It accepts unknown
-// names in the live .env, which the restore replaces before starting.
+// names in the live .env, which the restore replaces before starting, and
+// returns an empty head when the folder holds no .env yet.
 func (e *Engine) HeadForRestore() (Head, error) {
 	d, err := e.readEnv()
 	r := e.redactor()
 	if err != nil {
 		return Head{}, r.err(err)
 	}
-	values := map[string]string{}
-	if d != nil {
-		values = d.values()
+	if d == nil {
+		return Head{}, nil
 	}
+	values := d.values()
 	var unknown *UnknownSettingsError
 	if err := checkSettings(values, nil); err != nil && !errors.As(err, &unknown) {
 		return Head{}, r.err(err)

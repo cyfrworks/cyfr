@@ -457,8 +457,8 @@ func TestSetupsWorkWritesOnlyInTheFolderItEntered(t *testing.T) {
 
 // The run's start, through the real engine and the real Compose, is in
 // the folder the work entered: a link repointed once Compose began to
-// read the configuration leads nothing there, and the project keeps the
-// name it was chosen by.
+// read the configuration leads nothing there, and the project uses the
+// COMPOSE_PROJECT_NAME written into .env.
 func TestSetupsStartRunsInTheFolderItEnteredThroughTheRealEngine(t *testing.T) {
 	requireCompose(t)
 	real, err := exec.LookPath("docker")
@@ -502,8 +502,9 @@ func TestSetupsStartRunsInTheFolderItEnteredThroughTheRealEngine(t *testing.T) {
 	if entries, readErr := os.ReadDir(other); readErr != nil || len(entries) != 0 {
 		t.Fatalf("the start wrote %v where the link led afterwards (%v); it answered %v", entries, readErr, err)
 	}
-	if err != nil || p.count("compose -p chosen ") == 0 {
-		t.Fatalf("the start answered %v, its calls %q", err, p.log())
+	project := access.ProjectOf(p.project)
+	if err != nil || !strings.HasPrefix(project, "cyfr-") || p.count("compose -p "+project+" ") == 0 {
+		t.Fatalf("the start answered %v (project %q), its calls %q", err, project, p.log())
 	}
 	// Every call from the folder's entry on, the check of Docker before
 	// it aside, ran in the folder entered.
