@@ -1163,10 +1163,10 @@ pub(crate) fn misread(labels: &[(&str, &str)], why: &Misread) -> Refusal {
 /// How `argument`, or what is in it, is outside its bounds, and what they are.
 fn bounded(argument: &str, out: &OutOfBounds) -> String {
     use Measure::{Bytes, Characters, Items, Number};
-    let what = if out.argument == out.field {
-        argument.to_owned()
-    } else {
+    let what = if out.is_inside {
         format!("Something in {argument}")
+    } else {
+        argument.to_owned()
     };
     let s = |count: i128| if count == 1 { "" } else { "s" };
     match out.rule {

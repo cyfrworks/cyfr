@@ -120,9 +120,14 @@ pub mod toolserver {
             ::prima::op::check_text("server", &self.server, 1, 40)?;
             if let Some(value) = &self.tools {
                 ::prima::op::check_len("tools", value.len(), 1, 24)?;
-                for item in value {
-                    ::prima::op::check_text("tools", item, 1, 200)?;
-                }
+                ::prima::op::check_each(
+                    "tools",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("tools", item, 1, 200)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -452,9 +457,14 @@ pub mod toolserver {
             ::prima::op::check_text("server", &self.server, 1, 40)?;
             if let Some(value) = &self.tools {
                 ::prima::op::check_len("tools", value.len(), 1, 24)?;
-                for item in value {
-                    ::prima::op::check_text("tools", item, 1, 200)?;
-                }
+                ::prima::op::check_each(
+                    "tools",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("tools", item, 1, 200)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }

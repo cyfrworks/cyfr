@@ -139,9 +139,14 @@ pub mod message {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.attachments {
                 ::prima::op::check_len("attachments", value.len(), 0, 2)?;
-                for item in value {
-                    ::prima::op::check_within("attachments", item)?;
-                }
+                ::prima::op::check_each(
+                    "attachments",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("attachments", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_text("body", &self.body, 1, 32768)?;
             if let Some(value) = &self.pointing {

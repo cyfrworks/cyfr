@@ -990,9 +990,14 @@ pub mod entry {
     impl ::prima::op::Bounded for Source {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 0, 64)?;
-            for item in &self.files {
-                ::prima::op::check_within("files", item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),

@@ -193,18 +193,24 @@ async fn an_argument_that_is_refused_is_named_with_what_it_may_be() {
     }
 }
 
-/// Something with a title, which a person's form calls by another word.
+/// Something with a title, which a person's form calls by another word, and
+/// with a few tags.
 struct Titled;
 
 #[derive(serde::Deserialize)]
 struct Title {
     #[expect(dead_code, reason = "it is only read")]
     title: String,
+    #[serde(default)]
+    tags: Vec<String>,
 }
 
 impl prima::op::Bounded for Title {
     fn check(&self) -> Result<(), prima::op::OutOfBounds> {
-        Ok(())
+        prima::op::check_len("tags", self.tags.len(), 0, 2)?;
+        prima::op::check_each("tags", &self.tags, |item| {
+            prima::op::check_text("tags", item, 1, 3)
+        })
     }
 }
 
@@ -213,7 +219,7 @@ impl Operation for Titled {
     const DECL: &'static OpDecl = &OpDecl {
         name: Self::NAME,
         planes: &[Plane::External, Plane::Turn],
-        labels: &[("title", "Called")],
+        labels: &[("title", "Called"), ("tags", "Tags")],
         ..*Posing::DECL
     };
     type Args = Title;
@@ -221,6 +227,29 @@ impl Operation for Titled {
 
     fn thread(_args: &Title) -> Option<ThreadRef> {
         None
+    }
+}
+
+/// What is wrong with one item of a list is said of something in it, and what
+/// is wrong with the list of the list.
+#[tokio::test]
+async fn an_item_that_is_refused_is_told_apart_from_its_list() {
+    let sanctum = AllowGate::default().sanctum(Parts {
+        catalog: prima::Catalog::default().with::<Titled>(),
+        ..Parts::default()
+    });
+    let me = testing::person(people().seated[0]);
+    for (tags, message) in [
+        (json!(["one", ""]), "Something in “Tags” is empty."),
+        (
+            json!(["four", "one"]),
+            "Something in “Tags” is too long: at most 3 characters.",
+        ),
+        (json!(["a", "b", "c"]), "“Tags” has too many: at most 2."),
+    ] {
+        let args = raw(json!({ "title": "A", "tags": tags }));
+        let why = sanctum.gate().admit::<Titled>(&me, args).await;
+        assert_eq!(why.map(drop).unwrap_err().refusal().message, message);
     }
 }
 

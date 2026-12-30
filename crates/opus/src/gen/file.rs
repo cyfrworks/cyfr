@@ -469,9 +469,14 @@ pub mod file {
     impl ::prima::op::Bounded for FileOfferArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 1, 32)?;
-            for item in &self.files {
-                ::prima::op::check_text("files", item, 5, 1024)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_text("files", item, 5, 1024)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             ::prima::op::check_written("to", &self.to, 40, 40)?;
             Ok(())
@@ -1048,9 +1053,14 @@ pub mod file {
                 9007199254740991,
             )?;
             ::prima::op::check_len("files", self.files.len(), 1, 32)?;
-            for item in &self.files {
-                ::prima::op::check_within("files", item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("from", &self.from, 40, 40)?;
             ::prima::op::check_written("offer", &self.offer, 40, 40)?;
             ::prima::op::check_integer(

@@ -367,6 +367,9 @@ pub struct OutOfBounds {
     pub argument: &'static str,
     /// The member it is, which is the argument itself or one inside of it.
     pub field: &'static str,
+    /// Whether it is only something in the argument: one of its items, or a
+    /// member of what it holds.
+    pub is_inside: bool,
     pub rule: Bound,
 }
 
@@ -375,6 +378,7 @@ impl OutOfBounds {
         Self {
             argument: field,
             field,
+            is_inside: false,
             rule,
         }
     }
@@ -421,7 +425,26 @@ pub fn check_written(
 
 /// The bounds of what is inside of `argument`.
 pub fn check_within(argument: &'static str, held: &impl Bounded) -> Result<(), OutOfBounds> {
-    held.check().map_err(|out| OutOfBounds { argument, ..out })
+    held.check().map_err(|out| OutOfBounds {
+        argument,
+        is_inside: true,
+        ..out
+    })
+}
+
+/// The bounds that `check` holds each item of `argument` to.
+pub fn check_each<T>(
+    argument: &'static str,
+    items: &[T],
+    check: impl Fn(&T) -> Result<(), OutOfBounds>,
+) -> Result<(), OutOfBounds> {
+    items.iter().try_for_each(|item| {
+        check(item).map_err(|out| OutOfBounds {
+            argument,
+            is_inside: true,
+            ..out
+        })
+    })
 }
 
 /// Why the arguments of a call are none of its operation's. An argument is
@@ -872,17 +895,19 @@ mod tests {
         for args in ["", "1", r#"{"other":1}"#, r#"{"note":"a","other":1}"#] {
             assert_eq!(reads(args), Some(Err(Misread::Malformed)), "{args}");
         }
-        let too_long = |argument| {
+        let too_long = |argument, is_inside| {
             let (field, rule) = ("note", Bound::Most(Measure::Characters, 2));
             let out = OutOfBounds {
                 argument,
                 field,
+                is_inside,
                 rule,
             };
             Some(Err(Misread::OutOfBounds(out)))
         };
-        assert_eq!(reads(r#"{"note":"abc"}"#), too_long("note"));
-        assert_eq!(reads(r#"{"within":{"note":"abc"}}"#), too_long("within"));
+        assert_eq!(reads(r#"{"note":"abc"}"#), too_long("note", false));
+        let within = r#"{"within":{"note":"abc"}}"#;
+        assert_eq!(reads(within), too_long("within", true));
         assert_eq!(catalog.reads(&OpName::declared("test.other"), "{}"), None);
     }
 
@@ -984,6 +1009,20 @@ mod tests {
             (check_integer("a", 10, 0, 9), Bound::Most(Number, 9)),
         ] {
             assert_eq!(checked, Err(OutOfBounds::of("a", rule)));
+        }
+        // One item of a list, though it be called as the list is, and beside
+        // one that is as it may be.
+        let each = |items: &[&str]| check_each("a", items, |item| check_text("a", item, 1, 2));
+        assert_eq!(each(&[]), Ok(()));
+        for (items, rule) in [
+            (["ab", ""], Bound::Least(Characters, 1)),
+            (["abc", "a"], Bound::Most(Characters, 2)),
+        ] {
+            let out = OutOfBounds {
+                is_inside: true,
+                ..OutOfBounds::of("a", rule)
+            };
+            assert_eq!(each(&items), Err(out));
         }
         let check = |text| check_document("a", &Document::parse(text).unwrap(), 8);
         assert_eq!(check(r#"{"a":10}"#), Ok(()));

@@ -377,7 +377,12 @@ impl Writer<'_> {
                 let own = format!("::prima::op::check_len({field:?}, {at}.len(), {min}, {max})?;");
                 Some(match self.check(field, Place::Reference("item"), items) {
                     None => own,
-                    Some(each) => format!("{own}\nfor item in {by_ref} {{ {each} }}"),
+                    Some(each) => format!(
+                        "{own}\n::prima::op::check_each({field:?}, {by_ref}, |item| {{\n\
+                             {each}\n\
+                             Ok(())\n\
+                         }})?;"
+                    ),
                 })
             }
             Type::Ref(_) => unreachable!("a resolved type is no reference"),
@@ -674,7 +679,7 @@ mod tests {
         for check in [
             r#"check_written("entry",&self.entry,5,50)?;"#,
             r#"ifletSome(value)=&self.last{::prima::op::check_written("last",value,5,50)?;}"#,
-            r#"foritemin&self.each{::prima::op::check_written("each",item,5,50)?;}"#,
+            r#"check_each("each",&self.each,|item|{::prima::op::check_written("each",item,5,50)?;Ok(())}"#,
         ] {
             assert!(whole.contains(check), "{check}\n{whole}");
         }
