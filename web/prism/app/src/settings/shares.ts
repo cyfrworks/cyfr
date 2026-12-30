@@ -5,7 +5,7 @@
 
 import { button, el } from "../dom.ts";
 import type { Audience, Offered, Share } from "../gen/share.ts";
-import { type Choice, apart, begun, titled } from "../../../shared/src/names.ts";
+import { type Choice, apart, begun } from "../../../shared/src/names.ts";
 import { type Ground, type Page, asks, empty, part, pill, row } from "../parts.ts";
 import { sharedChoices } from "../threads.ts";
 
@@ -27,12 +27,11 @@ export function shares(ground: Ground, page: Page): void {
     for (let after: string | undefined, more = true; more; ) {
       const answer = await kernel.call("vault.list", after ? { after } : {});
       if (!("entries" in answer)) break;
-      for (const { entry, name } of answer.entries.entries) found.push([entry, titled(name) ?? "No name"]);
+      for (const { entry, name } of answer.entries.entries) found.push([entry, name]);
       after = answer.entries.entries.at(-1)?.entry;
       more = answer.entries.more && after !== undefined;
     }
-    // Each row ends a share of its own, so no two credentials stand there in the same words.
-    return new Map(apart(found, []));
+    return new Map(apart(found));
   };
   /** All they share and all that is shared with them. */
   const all = async () => {
@@ -73,12 +72,11 @@ export function shares(ground: Ground, page: Page): void {
     async () => {
       await read();
       const { yours, others } = await all();
-      // When each was made tells any two apart, whatever else is the same of them.
-      const made = new Map(apart(yours.map(({ share }) => [share, `Shared ${begun(share)}`]), []));
-      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ name, owner }) => row(titled(name) ?? "No name", people.shows(owner, (called) => `of ${called}`))));
-      return { items: yours.map((share) => ({ ...share, made: made.get(share.share) })) };
+      const theirs = new Map(apart(others.map(({ share, name }) => [share, name])));
+      offered.replaceChildren(...(others.length > 0 ? [] : [noOffers]), ...others.map(({ share, owner }) => row(theirs.get(share), people.shows(owner, (called) => `of ${called}`))));
+      return { items: yours };
     },
-    ({ share, subject, audience, caps, state, used_today, made }, again) =>
+    ({ share, subject, audience, caps, state, used_today }, again, made) =>
       row(
         names === undefined ? "A credential that could not be read" : (names.get(subject) ?? "A credential you do not have any more"),
         el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), whom(audience), ` · ${limits(caps)} · ${made} · ${usesToday(used_today)}`),
@@ -86,7 +84,8 @@ export function shares(ground: Ground, page: Page): void {
         state === "live" && page.act("share.revoke", { share }, again),
       ),
     "You haven’t shared anything yet.",
-    ({ share }) => share,
+    // A share has no name. When it was made tells it from any other, whatever else is the same of them.
+    ({ share }) => [share, `Shared ${begun(share)}`],
   );
   page.actions(asks(ground, page, "Share a credential", "share_form", list)).add(part("Your shares", unread, list.element), uses, part("Shared with you", offered));
 }

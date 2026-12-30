@@ -106,12 +106,21 @@ export function sharedThreads(threads: readonly Sits[], name: (person: string) =
     return { thread, words: called === undefined ? sits : `${sits}: ${called}` };
   });
   told(these, ({ thread }) => `, begun ${begun(thread)}`);
-  return apart(these.map(({ thread, words }) => [thread, words]), []);
+  return apart(these.map(({ thread, words }) => [thread, words]));
 }
 
-/** `choices` as they are shown beside what a picker says of itself, `own`, of which no two read alike: what still would is numbered, in an order that does not change with the list's. */
-export function apart(choices: readonly Choice[], own: readonly string[]): readonly Choice[] {
-  const read = choices.map(([of, words]): Choice => [of, asRead(words)]);
+/** What something is called whose name shows nothing. */
+const NAMELESS = "No name";
+/**
+ * What each of `choices` is called wherever it stands: as its name is seen, and
+ * with a number where another's is seen the same, in an order that does not
+ * change with the list's. No number is one that something else is called by, of
+ * them or of what a picker says of itself, `own`. A row, an option, a button or
+ * what is said aloud of one is made with that, and never with the name it was
+ * given: so no two of them are told apart by something nobody sees.
+ */
+export function apart(choices: readonly Choice[], own: readonly string[] = []): readonly Choice[] {
+  const read = choices.map(([of, words]): Choice => [of, titled(words) ?? NAMELESS]);
   const alike = new Map<string, string[]>();
   for (const [of, words] of read) alike.set(words, [...(alike.get(words) ?? []), of].sort());
   /** Every label there is: a number is given only where nobody else is called just that. */
@@ -130,11 +139,5 @@ export function apart(choices: readonly Choice[], own: readonly string[]): reado
   return read.map(([of, words]) => [of, shown.get(of) ?? words]);
 }
 
-/** What stands behind each of `choices` once their words are made, where another reads alike: its number, as `apart` gives it, or nothing. They are compared as they are seen, so what nobody sees in them tells no two apart. Rows that open, change or end something are told apart by it, and whatever is chosen from is called by `apart` itself. */
-export function numbers(choices: readonly Choice[]): ReadonlyMap<string, string> {
-  const words = new Map(choices.map(([of, made]) => [of, titled(made) ?? ""]));
-  return new Map(apart([...words], []).map(([of, label]) => [of, label.slice(words.get(of)?.length)]));
-}
-
-/** `credentials`, each by its id and its name, for a list of them: by its name between marks, with a number behind them where another reads alike. */
-export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, quoted(name)]), []);
+/** `credentials`, each by its id and its name, as they are called among other words: by their names between marks, with a number behind them where another reads alike. */
+export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, quoted(name)]));
