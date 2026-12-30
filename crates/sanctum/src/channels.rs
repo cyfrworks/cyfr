@@ -804,6 +804,26 @@ impl Channels {
         }
     }
 
+    /// Those of `channels` that ended for good. One that is paused may be given
+    /// back.
+    pub async fn ended(&self, channels: Vec<StandingId>) -> Result<Vec<StandingId>, Refusal> {
+        let core = self.core.clone();
+        let over = self.core.store.read(move |tx| {
+            let (rows, mut over) = (core.rows(tx), Vec::new());
+            for channel in channels {
+                let is_over = match rows.channel(channel)? {
+                    Some(row) => ended(&rows, &row)?,
+                    None => true,
+                };
+                if is_over {
+                    over.push(channel);
+                }
+            }
+            Ok(over)
+        });
+        over.await
+    }
+
     /// Every channel a bridge should be carrying now, paired or waiting for
     /// its code. One whose code's time is up has ended, and is not among
     /// them.
@@ -835,22 +855,6 @@ impl Channels {
             Ok::<_, Refusal>(live)
         });
         carried.await
-    }
-
-    /// Every channel that was not ended for good, whether or not it acts now:
-    /// one that is paused may be given back.
-    pub async fn lasting(&self) -> Result<Vec<StandingId>, Refusal> {
-        let core = self.core.clone();
-        let lasting = self.core.store.read(move |tx| {
-            let (rows, mut lasting) = (core.rows(tx), Vec::new());
-            for row in rows.channels()? {
-                if !ended(&rows, &row)? {
-                    lasting.push(row.standing);
-                }
-            }
-            Ok::<_, Refusal>(lasting)
-        });
-        lasting.await
     }
 
     /// Who wrote `written`, as the rows have it now.

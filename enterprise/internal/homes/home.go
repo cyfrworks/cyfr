@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"sync"
 	"syscall"
 	"time"
@@ -27,6 +28,12 @@ const (
 	// closed here is the home's until it has seen that: so a few are left for
 	// those.
 	mostVisits = control.MaxPeerConnections - 16
+	// mostSockets is how many of those may be WebSockets, which stay for as
+	// long as somebody has the home before them, and mostRequestsOfAClient how
+	// many may be what one client asks and is not answered yet. Whoever has all
+	// of both leaves the last eighth to what others ask.
+	mostSockets           = mostVisits * 5 / 8
+	mostRequestsOfAClient = mostVisits / 4
 	// silentFor is how long a home that says nothing any more has to be gone
 	// as well. Its pipe ends a moment before it does.
 	silentFor = time.Second
@@ -132,12 +139,13 @@ type life struct {
 	// open any more, whatever it says, and gone whether over is closed and
 	// its end is not written down yet.
 	told, late, gone bool
-	// visits are the connections it has through this node. rests is whether
-	// the last it said is that it is idle, and since when it may have been
-	// quiet.
-	visits int
-	rests  bool
-	since  time.Time
+	// visits are the connections it has through this node, sockets those of them
+	// that are WebSockets, and clients whose the others are. rests is whether the
+	// last it said is that it is idle, and since when it may have been quiet.
+	visits, sockets int
+	clients         *Clients
+	rests           bool
+	since           time.Time
 	// teller is how a teller of it ended last that failed, or nil.
 	teller error
 
@@ -155,11 +163,16 @@ type Visit struct {
 	Conn net.Conn
 	// Over is closed once nothing is left of the home as it was when this
 	// began. What is connected still is connected to nobody.
-	Over  <-chan struct{}
-	Leave func()
+	Over <-chan struct{}
+	// Upgrade is asked once the home has answered that the connection is a
+	// WebSocket from here on, before anybody is told. It is no request of the
+	// client's then, and the home has counted by itself whoever it does not know.
+	// It is a *Refused where the home has as many as it takes.
+	Upgrade func() error
+	Leave   func()
 }
 
-func (h *Home) enter(ctx context.Context) (Visit, error) {
+func (h *Home) enter(ctx context.Context, client netip.Addr) (Visit, error) {
 	for wakes := 0; ; {
 		h.mu.Lock()
 		state, now := h.state, h.life
@@ -186,7 +199,7 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 		case now != nil && now.gone:
 			refused = errUnwritten
 		case state == store.Open:
-			refused = now.visit()
+			refused = now.visit(client)
 		case state == store.Closed:
 			if refused = h.shut(); refused == nil && wakes == 2 {
 				// It opens, and is gone before anybody is in.
@@ -211,15 +224,21 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 		// which is nobody's to speak to before it is open.
 		conn, err := now.process.Dial(ctx)
 		if err == nil && h.isOpen(now) {
-			return Visit{Home: h.row.ID, Conn: conn, Over: now.over, Leave: sync.OnceFunc(func() {
+			socket := false
+			return Visit{Home: h.row.ID, Conn: conn, Over: now.over, Upgrade: func() error {
+				if socket = h.upgrade(now, client); !socket {
+					return &Refused{"the home has as many WebSockets as it takes", soon}
+				}
+				return nil
+			}, Leave: sync.OnceFunc(func() {
 				_ = conn.Close()
-				h.leave(now)
+				h.leave(now, client, socket)
 			})}, nil
 		}
 		if err == nil {
 			_ = conn.Close()
 		}
-		h.leave(now)
+		h.leave(now, client, false)
 		// Nothing was asked of it yet, so it may be asked anew.
 		if err := now.ends(ctx); err != nil {
 			return Visit{}, err
@@ -286,19 +305,40 @@ func (l *life) ends(ctx context.Context) error {
 	}
 }
 
-// visit has a place for one more connection to the home, which is open. It
-// is called with mu.
-func (l *life) visit() *Refused {
+// visit has a place for one more connection of the client's to the home, which
+// is open. It is called with mu.
+func (l *life) visit(client netip.Addr) *Refused {
 	if l.visits == mostVisits {
 		return &Refused{"the home has as many connections as it takes", soon}
+	}
+	if !l.clients.Takes(client) {
+		return &Refused{"the client asks the home for as much at once as one may", soon}
 	}
 	l.visits++
 	return nil
 }
 
-func (h *Home) leave(now *life) {
+// upgrade has a visit of the client's be a WebSocket, if there is a place for
+// one more.
+func (h *Home) upgrade(now *life, client netip.Addr) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	if now.sockets == mostSockets {
+		return false
+	}
+	now.sockets++
+	now.clients.Leaves(client)
+	return true
+}
+
+func (h *Home) leave(now *life, client netip.Addr, socket bool) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if socket {
+		now.sockets--
+	} else {
+		now.clients.Leaves(client)
+	}
 	now.visits--
 	if now.visits == 0 {
 		now.since = time.Now()
@@ -359,6 +399,7 @@ func (h *Home) begin(takeover string) {
 		opened: make(chan struct{}), dismissed: make(chan struct{}), over: make(chan struct{}),
 		stirred: make(chan struct{}, 1), waited: time.Now().Add(h.node.WakeWithin),
 		replicated: h.replicated, fetches: h.replicated && h.node.Machine.Lacks(h.row), takeover: takeover,
+		clients: NewClients(mostRequestsOfAClient),
 	}
 	go h.live(h.life)
 }
@@ -471,7 +512,7 @@ func (h *Home) reopen(ctx context.Context) (Visit, error) {
 	if err := h.release(); err != nil {
 		return Visit{}, err
 	}
-	visit, err := h.enter(ctx)
+	visit, err := h.enter(ctx, itself)
 	if err == nil {
 		return visit, nil
 	}

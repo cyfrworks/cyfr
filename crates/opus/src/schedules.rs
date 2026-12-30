@@ -78,7 +78,7 @@ pub(crate) struct Schedule {
     pub(crate) starts: Starts,
     /// When it is next due. None for one that is paused or over.
     pub(crate) next: Option<u64>,
-    last: Option<Last>,
+    pub(crate) last: Option<Last>,
 }
 
 impl Record for Schedule {

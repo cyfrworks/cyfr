@@ -8,6 +8,8 @@
 
 #[path = "contracts/authority.rs"]
 mod authority;
+#[path = "contracts/built.rs"]
+mod built;
 #[path = "contracts/conformance.rs"]
 mod conformance;
 #[path = "contracts/digest.rs"]

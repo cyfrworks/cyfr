@@ -265,6 +265,10 @@ pub mod run {
         };
         type Args = RunStartArgs;
         type Answer = RunStartAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Begun);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Begun)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -342,6 +346,15 @@ pub mod run {
         };
         type Args = RunStopArgs;
         type Answer = RunStopAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    RunStopAnswer::Ended { .. } => ::prima::op::CameTo::Nothing,
+                    RunStopAnswer::Stopped { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

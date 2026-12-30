@@ -194,24 +194,52 @@ impl<'x> Delivered<'x> {
     /// How far every other consumer of this kind is with the record.
     fn others(&self, tx: &WriteTx<'x>, consumer: &ConsumerSpec) -> Result<Others, StoreError> {
         let engine = tx.engine();
-        let mut others = Others::Through;
-        for owed in engine.plans.beside(consumer, &self.kind) {
-            let name = owed.spec.name;
-            let gave_up = engine.own(owed.spec.parked, |db| {
-                let of = params![name, number(self.seq.0)?];
-                db.row(&owed.gave_up, of, |row| row.get::<_, bool>(0))
-            })?;
-            if gave_up == Some(true) {
-                return Ok(Others::GaveUp);
-            }
-            let place = engine.own(owed.spec.cursors, |db| {
-                db.row(&owed.place, [name], |row| unsigned(row, 0))
-            })?;
-            if place.unwrap_or(0) < self.seq.0 {
-                others = Others::Behind;
+        through(engine, engine.plans.beside(consumer, &self.kind), self.seq)
+    }
+}
+
+/// How far `consumers` are with the record at `seq`.
+fn through<'p>(
+    engine: &Engine,
+    consumers: impl Iterator<Item = &'p Owed>,
+    seq: Seq,
+) -> Result<Others, StoreError> {
+    let mut others = Others::Through;
+    for owed in consumers {
+        let name = owed.spec.name;
+        let gave_up = engine.own(owed.spec.parked, |db| {
+            let of = params![name, number(seq.0)?];
+            db.row(&owed.gave_up, of, |row| row.get::<_, bool>(0))
+        })?;
+        if gave_up == Some(true) {
+            return Ok(Others::GaveUp);
+        }
+        let place = engine.own(owed.spec.cursors, |db| {
+            db.row(&owed.place, [name], |row| unsigned(row, 0))
+        })?;
+        if place.unwrap_or(0) < seq.0 {
+            others = Others::Behind;
+        }
+    }
+    Ok(others)
+}
+
+impl WriteTx<'_> {
+    /// Whether anyone still has a record of `source_id` and of `kind` to
+    /// read, one that gave up on it among them: what such a record names is
+    /// kept until then. One that was deleted was read by everyone.
+    pub fn is_owed(&self, kind: RecordKind, source_id: &str) -> Result<bool, StoreError> {
+        let engine = self.engine();
+        let sql = "SELECT seq FROM outbox WHERE kind = ?1 AND source_id = ?2";
+        let of = params![kind.name(), source_id];
+        let records = engine.own("outbox", |db| db.rows(sql, of, |row| unsigned(row, 0)))?;
+        for seq in records {
+            let hearing = engine.plans.hearing(kind.name());
+            if through(engine, hearing, Seq(seq))? != Others::Through {
+                return Ok(true);
             }
         }
-        Ok(others)
+        Ok(false)
     }
 }
 

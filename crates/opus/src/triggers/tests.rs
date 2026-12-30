@@ -17,7 +17,9 @@ use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
 use prima::{AthanorId, Catalog, Operation, PersonId, Revision, ScopeId, ThreadId};
 use sanctum::authority::StandingKind;
-use sanctum::testing::{AllowGate, NoQuota, Parts, Rights, athanor_of, people, person, resident};
+use sanctum::testing::{
+    AllowGate, NoQuota, Outside, Parts, Rights, athanor_of, people, person, resident,
+};
 use sanctum::{
     Admitted, Execution, ExecutionFences, Foundation, RawCall, STANDING_CHANGED, Sanctum,
     StandingChange, StandingChanged,
@@ -106,7 +108,13 @@ impl Home {
     async fn of(sanctum: Sanctum, clock: Clock, rights: Rights, fill: bool) -> Self {
         let (sanctum, me) = (Arc::new(sanctum), people().seated[0]);
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let compendium = Arc::new(compendium);
         if fill {
             let filled = compendium::testkit::fill(&compendium, athanor_of(me), shipped());
@@ -146,7 +154,7 @@ impl Home {
     }
 
     /// The home in `folder`, which decides by its own rows.
-    async fn in_folder(folder: &Path, clock: &Clock) -> (Self, LeaseKeeper) {
+    pub(crate) async fn in_folder(folder: &Path, clock: &Clock) -> (Self, LeaseKeeper) {
         let parts = parts(clock);
         let opening = opening_in(folder, None, &parts.domains(), clock);
         let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
@@ -160,7 +168,7 @@ impl Home {
     }
 
     /// The same home as another of its people has it.
-    async fn beside(&self) -> Self {
+    pub(crate) async fn beside(&self) -> Self {
         let me = people().seated[1];
         resident(&self.sanctum, me).await;
         let home = self.clone();
