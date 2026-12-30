@@ -180,7 +180,16 @@ async function askHeld(text, how = "slowly") {
   await until("the model holding its answer", async () => (await model())[before]?.held);
   return { turn, request: before };
 }
-const stop = () => page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Stop").click());
+/** Clicks Stop and waits for that call's reply before another turn can begin. */
+async function stop() {
+  const before = page.carried.length;
+  await page.call(APP, () => [...document.querySelectorAll("button")].find((made) => made.textContent === "Stop").click());
+  return until("the stop answered", () => {
+    const since = carried().slice(before);
+    const call = since.find(({ sent, op }) => sent && op === "thread.stop");
+    return call && since.find(({ sent, t, id }) => !sent && t === "ret" && id === call.id);
+  });
+}
 
 /** Whether `schema`, as far as those of the tools go, takes `value`. */
 function takes({ type, properties = {}, required = [], additionalProperties, items, enum: one }, value) {
@@ -373,11 +382,7 @@ try {
   }
   step("a stop before the answer, with half of it come and with nothing: the model is hung up on, the turn is stopped, its answer never lands, and the next message is answered");
 
-  await stop();
-  const late = await until("the late stop answered", () => {
-    const [, , third] = carried().filter(({ sent, op }) => sent && op === "thread.stop");
-    return third && carried().find(({ sent, t, id }) => !sent && t === "ret" && id === third.id);
-  });
+  const late = await stop();
   assert.deepEqual(late.ok, { idle: {} });
   assert.deepEqual(outcome(turns().at(-1)), answered("You said: And on"));
   assert.deepEqual((await shown()).at(-1), ["theirs", "You said: And on"]);
