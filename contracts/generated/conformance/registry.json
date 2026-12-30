@@ -116,7 +116,7 @@
                 280
               ]
             },
-            "credential": "ent_01a09fee-045b-770b-b745-a62792bb8798"
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"
           },
           "expect": "accepted",
           "why": "every argument at its most"
@@ -197,55 +197,55 @@
             "address": "aaaaaaaa"
           },
           "expect": "accepted",
-          "why": "credential left out"
+          "why": "entry left out"
         },
         {
           "args": {
             "address": "aaaaaaaa",
-            "credential": null
+            "entry": null
           },
           "expect": "refused",
-          "why": "credential null"
+          "why": "entry null"
         },
         {
           "args": {
             "address": "aaaaaaaa",
-            "credential": ""
+            "entry": ""
           },
           "expect": "refused",
-          "why": "credential empty"
+          "why": "entry empty"
         },
         {
           "args": {
             "address": "aaaaaaaa",
-            "credential": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "refused",
-          "why": "credential one character past its most"
+          "why": "entry one character past its most"
         },
         {
           "args": {
             "address": "aaaaaaaa",
-            "credential": "ent_01a09fee-045b-770b-b745-a62792bb8798a"
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798a"
           },
           "expect": "refused",
-          "why": "credential its example drawn out past its most"
+          "why": "entry its example drawn out past its most"
         },
         {
           "args": {
             "address": "aaaaaaaa",
-            "credential": "x"
+            "entry": "x"
           },
           "expect": "refused",
-          "why": "credential of another kind"
+          "why": "entry of another kind"
         },
         {
           "args": {
             "address": "aaaaaaaa",
-            "credential": 1
+            "entry": 1
           },
           "expect": "refused",
-          "why": "credential a number"
+          "why": "entry a number"
         }
       ],
       "refuses": [

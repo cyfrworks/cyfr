@@ -483,10 +483,10 @@ impl Registries {
             let args = op.args();
             let registry = Registry {
                 address: args.address.clone(),
-                credential: args.credential,
+                credential: args.entry,
             };
             let next = before.with_one(registry)?;
-            if let Some(credential) = args.credential {
+            if let Some(credential) = args.entry {
                 let address = Address::parse(&args.address)?.to_string();
                 cards.is_for_registry(tx, &op, credential, &api(&address))?;
             }

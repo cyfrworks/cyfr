@@ -1407,7 +1407,7 @@ test("a registry is used with a credential chosen by its name, and nobody types 
 
   // Another address is added by itself, which its person signs for.
   await fill(made, "Use a registry", { Address: "https://more.example", Credential: REGISTRY });
-  assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://more.example", credential: REGISTRY }]);
+  assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://more.example", entry: REGISTRY }]);
   // Anything else is what was read with one thing changed, at the revision it was read at.
   const whole = { seen: 7, registries: [USED, OLD], namespaces: [PLACED] };
   const last = () => kernel.asked("registry.set").at(-1);

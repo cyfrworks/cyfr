@@ -740,7 +740,7 @@ async fn an_address_that_was_not_there_is_added_and_comes_in_no_other_way() {
     let adds = async |address: &str| {
         let args = RegistryAddArgs {
             address: address.to_owned(),
-            credential: None,
+            entry: None,
         };
         let call = home.admit::<RegistryAdd>(args).await;
         let added = RegistryHandlers::add(&*home.compendium, call).await;
@@ -958,7 +958,7 @@ async fn a_registry_that_was_taken_away_is_asked_nothing() {
     };
     let args = RegistryAddArgs {
         address: AT.to_owned(),
-        credential: None,
+        entry: None,
     };
     let call = home.admit::<RegistryAdd>(args).await;
     let added = RegistryHandlers::add(&*home.compendium, call).await;

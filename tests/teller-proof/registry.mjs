@@ -40,7 +40,7 @@ export async function install({ alice, hosts }, ...probes) {
     res.writeHead(200, { "docker-content-digest": part.digest, "content-type": part.mediaType, "content-length": part.bytes.length });
     res.end(part.bytes);
   });
-  await confirmed(alice, "registry.add", { address: registry, credential });
+  await confirmed(alice, "registry.add", { address: registry, entry: credential });
   const { registries: { revision: seen, registries } } = await alice.call("registry.inspect", {});
   await alice.call("registry.set", { seen, registries, namespaces: [{ namespace: "proof", registry, signer }] });
   for (const probe of probes) {

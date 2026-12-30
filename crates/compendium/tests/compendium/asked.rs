@@ -2007,10 +2007,14 @@ async fn a_registry_that_nobody_chose_is_asked_nothing() {
         let refused = home.sets(sets).await;
         assert_eq!(refused.unwrap_err().reason.as_str(), not_chosen);
     }
-    let adds = json!({ "address": unchosen });
-    let unsigned = home.calls(&home.me, "registry.add", adds).await;
-    let unsigned = unsigned.unwrap_err();
-    assert_eq!(unsigned.class, prima::Class::ConfirmationRequired);
+    for adds in [
+        json!({ "address": unchosen }),
+        json!({ "address": unchosen, "entry": credential() }),
+    ] {
+        let unsigned = home.calls(&home.me, "registry.add", adds).await;
+        let unsigned = unsigned.unwrap_err();
+        assert_eq!(unsigned.class, prima::Class::ConfirmationRequired);
+    }
     assert!(home.custody.asked().is_empty() && home.home.outside.sent().is_empty());
 }
 
