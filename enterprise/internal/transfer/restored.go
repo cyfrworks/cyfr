@@ -102,6 +102,11 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 		}
 		return "", replica.ErrHanded
 	case restored.Coming:
+		if is.Standby != "" && here == store.Moving && row.State != store.TransferPreparing && !word {
+			// It would open by itself. It has been open here since the backup, and another node
+			// stands by for it by now.
+			return "", fmt.Errorf("hostd.db was put back, and %s. The node %s stands by for the home by now, and may alone have what its teller kept last: `cyfr-hostd standby takeover %s`, typed there, has it open there. Only if that machine is gone for good: `cyfr-hostd transfer abandon %s` has it be this node's, and barred", is.Why, is.Standby, row.Home, row.ID)
+		}
 		return e.comes(ctx, t, row, is, here, word)
 	case restored.Elsewhere:
 		if row.To != e.self {

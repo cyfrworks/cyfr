@@ -4,7 +4,9 @@
 package transfer
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -697,6 +699,53 @@ func TestLine8AHomeThatWasToComeHereDoes(t *testing.T) {
 			}
 			quiet(t, bucket, a, b)
 		})
+	}
+}
+
+// The home came, and was open here, and another node stands by for it since, which has what its teller
+// kept last. Put back to before it had opened here it does not open by itself: that would have the
+// other one stand by no more. It is had there, or is barred here by this node's operator's word.
+func TestLine8AHomeThatAnotherNodeStandsByForSinceDoesNotOpen(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	fault := filepath.Join(b.root, "homes", home, "home", "fault")
+	free := holds(bucket, points["draining"].refuses)
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferDraining)
+	eventually(t, "it has made its key", func() bool { return b.transfer(id).KID != "" }, b)
+	if err := os.WriteFile(fault, []byte("end-opened"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	free()
+	b.comes(id, store.TransferClaimed)
+	b.stops()
+	if err := os.Remove(fault); err != nil {
+		t.Fatal(err)
+	}
+	back := b.backup()
+	arrives(t, bucket, a, b, home, id, was)
+	b.stops()
+	at, other := "group/homes/"+home+"/claim", strings.Repeat("0c", 16)
+	claim := claimOf(t, bucket, home)
+	claim.Standby = other
+	text, err := json.Marshal(claim)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bucket.Put(at, text)
+	back()
+	b.says(id, "The node "+other+" stands by", "standby takeover "+home+"`, typed there", "transfer abandon "+id)
+	b.again()
+	b.says(id, "transfer abandon "+id)
+	if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != store.Moving {
+		t.Errorf("its claim is %s, and was %s; the home is %s", now, text, b.state(home))
+	}
+	if _, err := b.Transfers.Abandon(t.Context(), id, false); err != nil {
+		t.Fatal(err)
+	}
+	if now := bucket.Get(at); !bytes.Equal(now, text) || b.state(home) != store.Barred {
+		t.Errorf("abandoned, its claim is %s, and was %s; the home is %s", now, text, b.state(home))
 	}
 }
 

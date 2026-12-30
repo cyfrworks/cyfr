@@ -68,6 +68,9 @@ type Is struct {
 	// Owner is the node that the claim names, if it does: of Theirs that may be another by now
 	// than Node.
 	Owner string
+	// Standby is the node that the claim of a home of this node's names to stand by for it. That
+	// one has what the home's teller kept last, which a backup of this node may lack.
+	Standby string
 	// Claimed is whether there is a claim of the home, by which it is kept in object storage.
 	Claimed bool
 	// Why is what the claim says, and what this node signed, in words.
@@ -85,6 +88,9 @@ func Of(self string, was Was, other string, last int64, claim *replica.Claim, si
 	is := Is{Why: says(self, claim, signed), Claimed: claim != nil}
 	if claim != nil {
 		is.Node, is.Owner = claim.Owner, claim.Owner
+		if claim.Owner == self {
+			is.Standby = claim.Standby
+		}
 	}
 	if was == Alone {
 		is.Why = claimed(self, claim) // Which is all that decides it.
