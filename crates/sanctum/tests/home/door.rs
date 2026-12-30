@@ -130,10 +130,14 @@ fn not_admitted() -> (Class, String) {
 }
 
 /// What a home says to whoever was removed from it: that what they kept is
-/// there, and once it is not, that.
+/// there, being erased or was.
 const REMOVED: (&str, &str) = (
     "removed",
     "This CYFR's administrators took you out of it. What you kept is still here.",
+);
+const ERASING: (&str, &str) = (
+    "removed",
+    "This CYFR's administrators took you out of it, and what you kept is being erased.",
 );
 const ERASED: (&str, &str) = (
     "removed",
@@ -1023,7 +1027,7 @@ async fn what_someone_who_was_removed_left_behind_is_erased_unread_and_they_begi
     };
     assert_eq!(shown().await[..2], [json!("purging"), json!(false)]);
     let gone = people.sign_in(signed(&home, &bob()).await).await;
-    assert_eq!(told(gone), said(ERASED));
+    assert_eq!(told(gone), said(ERASING));
     // While it is being erased he is not let in again.
     let busy = at(Class::Conflict, "athanor_erasing", Stage::Handler);
     assert_eq!(

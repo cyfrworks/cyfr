@@ -280,12 +280,14 @@ async fn nobody_the_home_keeps_out_comes_back_by_a_setup_token() {
 
     let token = home.sanctum.mint_setup_token().await.unwrap();
     // Someone who was removed, and an account a rule keeps out unmet.
-    for account in [bob(), carol()] {
-        assert_eq!(
-            refused(home.sets_up(&account, &token).await),
-            not_admitted()
-        );
+    // The first is told so, as wherever they come, and the other what any is.
+    let removed = (Class::Forbidden, "removed".to_owned());
+    for (account, why) in [(bob(), removed), (carol(), not_admitted())] {
+        assert_eq!(refused(home.sets_up(&account, &token).await), why);
     }
+    // A token that is none says nothing of anybody.
+    let none = Secret::new("0".repeat(64));
+    assert_eq!(refused(home.sets_up(&bob(), &none).await), closed());
     // Neither spent it.
     assert!(home.sets_up(&alice(), &token).await.is_ok());
 }
