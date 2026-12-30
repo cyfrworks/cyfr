@@ -101,9 +101,19 @@ func TestUpInterruptedOnACYFRNoOneIsSetUpOnNamesTheSetupLink(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond) // sleep-ok: a bounded wait for the fake compose's up
 	}
+	delivered := make(chan os.Signal, 1)
+	signal.Notify(delivered, os.Interrupt)
+	defer signal.Stop(delivered)
 	if err := syscall.Kill(os.Getpid(), syscall.SIGINT); err != nil {
 		t.Fatal(err)
 	}
+	select {
+	case <-delivered:
+	case <-time.After(5 * time.Second):
+		t.Fatal("SIGINT was not delivered")
+	}
+	// Stop waits for the signal dispatch to finish, including delivery to up.
+	signal.Stop(delivered)
 	s.answer("up.release", "")
 	select {
 	case err := <-result:

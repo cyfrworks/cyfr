@@ -10,7 +10,7 @@
 // keeps the code (`encodeRecoveryCode`) and types it to resume or recover.
 
 import {fromB64url} from "./base64url.js"
-import {Refusal, b64} from "./encoding.js"
+import {b64, refuse} from "./encoding.js"
 import {ed25519Key, recoverySigner} from "./identity.js"
 import {decodeRecoveryCode, encodeRecoveryCode} from "./recovery_code.js"
 
@@ -32,9 +32,10 @@ export async function drawRecovery(random) {
 /** The code the person keeps for `identifier` and `secret`. */
 export const codeFor = (identifier, secret) => encodeRecoveryCode(identifier, secret)
 
-/** The identifier and key a typed code holds; throws `not_a_code` or `typo`. */
+/** The identifier and key a typed code holds; throws `code_empty`, `not_a_code` or `typo`. */
 export async function readCode(text) {
+  if (!text.trim()) refuse("code_empty")
   const read = await decodeRecoveryCode(text)
-  if (read.error) throw new Refusal(read.error)
+  if (read.error) refuse(read.error)
   return {identifier: read.identifier, key: await recoveryKey(fromB64url(read.secret))}
 }
