@@ -121,6 +121,29 @@ func TestRestoreKeepsTargetComposeProjectNameOrTakesSnapshotsWhenAbsent(t *testi
 		}
 	})
 
+	t.Run("legacy target keeps its folder-derived project name", func(t *testing.T) {
+		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+		r.edit(".env", withProject(string(r.live), ""))
+		want := access.ProjectOf(r.project)
+		if want == "" || want == "cyfr-aaaa1111" {
+			t.Fatalf("unexpected legacy target project name %q", want)
+		}
+		if err := os.WriteFile(filepath.Join(r.dir, ".env"), []byte(withProject(string(r.env), "cyfr-aaaa1111")), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		out, err := r.restore(false)
+		if err != nil {
+			t.Fatalf("restore failed: %v\n%s", err, out)
+		}
+		after, err := access.ReadEnvValues(filepath.Join(r.project, ".env"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := after["COMPOSE_PROJECT_NAME"]; got != want {
+			t.Fatalf("restored COMPOSE_PROJECT_NAME = %q, want %q", got, want)
+		}
+	})
+
 	t.Run("target with no .env adopts snapshot project name", func(t *testing.T) {
 		r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 		if err := os.Remove(filepath.Join(r.project, ".env")); err != nil {

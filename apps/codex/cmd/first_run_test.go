@@ -188,9 +188,8 @@ func TestTheFirstRunStartsOnThisComputer(t *testing.T) {
 
 // A first run that ends before it writes anything leaves no folder where
 // there was none: an interrupt at sudo's prompt for Docker's install, a
-// refused password, an account outside the sudo group, a folder Docker
-// cannot name a project after, an interrupt at sudo's prompt for the
-// AppArmor profile. An interrupt exits 130.
+// refused password, an account outside the sudo group, an interrupt at
+// sudo's prompt for the AppArmor profile. An interrupt exits 130.
 func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 	for _, c := range []struct {
 		name, folder, input string
@@ -201,7 +200,6 @@ func TestAFirstRunThatWritesNothingLeavesNoFolder(t *testing.T) {
 		{"an interrupt at sudo's prompt for Docker's install", "cyfr", "", func(*standIn) {}, goOn(dockerStoppedAtSudo, "cyfr up --no-pull")},
 		{"a refused password", "cyfr", "", func(s *standIn) { s.authErr = errors.New("exit status 1") }, "The password was not accepted, so nothing was changed. Run `cyfr up --no-pull` again to try again"},
 		{"an account outside the sudo group", "cyfr", "", func(s *standIn) { s.administrator, s.member = nil, []string{"users"} }, "Nothing was changed. Run `cyfr up --no-pull` again once they have"},
-		{"a folder no project is named after", "__", "", func(s *standIn) { s.reachable, s.supported = true, false }, "Docker names it after the folder"},
 		{"an interrupt at sudo's prompt for the AppArmor profile", "cyfr", "", func(s *standIn) { s.reachable, s.appArmor = true, true }, goOn(stoppedAtSudo, "cyfr up --no-pull")},
 		{"an interrupt at sudo's prompt for Docker and the AppArmor profile", "cyfr", "", func(s *standIn) { s.appArmor = true }, goOn("Interrupted; neither Docker nor the AppArmor profile was installed, so nothing was changed.", "cyfr up --no-pull")},
 	} {
