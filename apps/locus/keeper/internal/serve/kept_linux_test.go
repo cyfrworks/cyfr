@@ -232,6 +232,53 @@ func TestAKeptHomeLivesUnderItsOwnUID(t *testing.T) {
 	}
 }
 
+func TestAKeptHomeReopensAfterChmodWithASizeLimit(t *testing.T) {
+	for _, mode := range []string{"0000", "0600"} {
+		t.Run(mode, func(t *testing.T) {
+			k := keptKeeper(t)
+			path := k.keptPath("vlt_reopen")
+			id := filepath.Base(path)
+			k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeHomeMake, ID: "m1", Home: id, Athanor: k.athanorOf(id)})
+			made := k.reply(t)
+			madeUID, ok := made["uid"].(float64)
+			if made["type"] != protocol.TypeHomeMade || !ok {
+				t.Fatalf("home_make: %v", made)
+			}
+			uid := int(madeUID)
+			readReady := func(rc *relayConn, want string) {
+				t.Helper()
+				rc.readUntil(t, func() bool { return string(rc.got[frame.StreamStdout]) == want })
+				if got := string(rc.got[frame.StreamStdout]); got != want {
+					t.Fatalf("program wrote %q, want %q. Stderr: %s", got, want, rc.got[frame.StreamStderr])
+				}
+			}
+			lockHome := `chmod ` + mode + ` "$HOME" && echo ready && exec sleep 60`
+			first, rc := k.spawnKept(t, "s1", `echo kept > "$HOME/signin" && `+lockHome, path, uid)
+			readReady(rc, "ready\n")
+			k.release(t, first)
+			k.releasedPair(t, first)
+
+			readHome := `test "$(stat -c %a "$HOME")" = 700 && cat "$HOME/signin" || exit 1; `
+			max := uint64(64 << 20)
+			k.handleSpawn(t, keptRequest(t, k.attach, "s2", readHome+lockHome, path, &max))
+			started := k.reply(t)
+			if started["type"] != protocol.TypeSpawned {
+				t.Fatalf("capped reopen after chmod %s: %v", mode, started)
+			}
+			rc = k.accept(t)
+			readReady(rc, "kept\nready\n")
+			second := started["spawn_id"].(string)
+			k.release(t, second)
+			k.releasedPair(t, second)
+
+			third, rc := k.spawnKept(t, "s3", readHome+`echo ready; exec sleep 60`, path, uid)
+			readReady(rc, "kept\nready\n")
+			k.release(t, third)
+			k.releasedPair(t, third)
+		})
+	}
+}
+
 // A pooled uid's spawn is refused the kept home: the home is 0700 and its
 // uid's.
 func TestAPooledUIDCannotReadAKeptHome(t *testing.T) {

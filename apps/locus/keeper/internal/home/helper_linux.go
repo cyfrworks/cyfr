@@ -65,6 +65,8 @@ type HelperSpec struct {
 	Op   string `json:"op"`
 	Path string `json:"path"`
 	UID  int    `json:"uid"`
+	// ForStart restores the home's mode before measuring it for an open.
+	ForStart bool `json:"for_start,omitempty"`
 }
 
 // Validate checks a known op, a clean absolute path of a home on a disk, or
@@ -72,6 +74,9 @@ type HelperSpec struct {
 func (s HelperSpec) Validate() error {
 	if s.Op != OpMake && s.Op != OpMeasure && s.Op != OpReset && s.Op != OpRemove {
 		return fmt.Errorf("op %q is not %s, %s, %s or %s", s.Op, OpMake, OpMeasure, OpReset, OpRemove)
+	}
+	if s.ForStart && s.Op != OpMeasure {
+		return errors.New("for_start requires a measure")
 	}
 	if !filepath.IsAbs(s.Path) || filepath.Clean(s.Path) != s.Path {
 		return fmt.Errorf("path %q is not clean and absolute", s.Path)
@@ -145,6 +150,11 @@ func run(spec HelperSpec, result io.Writer) error {
 		}
 		return nil
 	default:
+		if spec.ForStart {
+			if err := RestoreKeptHomeMode(spec.Path, spec.UID); err != nil && !errors.Is(err, fs.ErrNotExist) {
+				return err
+			}
+		}
 		bytes, err := Measure(spec.Path)
 		if errors.Is(err, fs.ErrNotExist) {
 			bytes, err = 0, nil

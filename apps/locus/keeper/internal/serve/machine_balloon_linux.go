@@ -69,6 +69,9 @@ type tended struct {
 	// plugged and target are what is asked to be plugged and what the
 	// balloon is asked to hold, in MiB.
 	plugged, target int
+	// plugUnconfirmed means the VMM may have applied a request whose answer
+	// the keeper did not receive.
+	plugUnconfirmed bool
 	// has is what the balloon held and what was plugged at the last look,
 	// and before what the guest had last said when a look first found that:
 	// only what it says after is of the memory it has.
@@ -123,13 +126,14 @@ func (t *tended) look() (again bool, err error) {
 
 // plug has mib plugged beside the boot's.
 func (t *tended) plug(ctx context.Context, mib int) error {
-	if mib == t.plugged {
+	if mib == t.plugged && !t.plugUnconfirmed {
 		return nil
 	}
 	if err := t.vm.Plug(ctx, mib); err != nil {
+		t.plugUnconfirmed = true
 		return err
 	}
-	t.plugged = mib
+	t.plugged, t.plugUnconfirmed = mib, false
 	return nil
 }
 
@@ -310,6 +314,9 @@ func (t *tended) giveBack(plug int) (again bool, err error) {
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
 	defer cancel()
 	why := t.restore(ctx, plug)
+	if memoryAPITimedOut(why) {
+		return false, why
+	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	switch late := !time.Now().Before(deadline); {

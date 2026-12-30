@@ -394,9 +394,11 @@ func (f *fakeVM) Balloon(context.Context) (vm.Balloon, error) {
 
 // Plug plugs what it is asked at once.
 func (f *fakeVM) Plug(_ context.Context, mib int) error {
+	if err := f.does(fmt.Sprintf("plug %d", mib)); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.did = append(f.did, fmt.Sprintf("plug %d", mib))
 	if !f.g.noPlug {
 		f.plugged = mib
 	}
