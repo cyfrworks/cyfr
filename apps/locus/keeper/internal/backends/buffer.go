@@ -113,6 +113,13 @@ func (b *buffers) stderr(o *output, data []byte) {
 	b.changedLocked(o)
 }
 
+// stdinTimeout records the input fault readers hear after the process ends.
+func (b *buffers) stdinTimeout(o *output) {
+	b.mu.Lock()
+	o.endedBy = lb.EndStdinTimeout
+	b.mu.Unlock()
+}
+
 // end is the process's end: what the framer or masker still holds is
 // buffered, and every later answer says it ended, with its exit code and
 // what ended it for memory where its own end was known (byService false).

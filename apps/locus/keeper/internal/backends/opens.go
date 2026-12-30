@@ -804,12 +804,15 @@ func (t *table) giveWay(s *session) {
 	fx.run()
 }
 
-// write writes data to s's stdin within ctx. A relay that timed out
-// accepting stdin answers unavailable, even before its exit arrives.
+// write writes data to s's stdin within ctx. A timeout can refuse only a
+// request of which no complete frame could have reached the program.
 func (t *table) write(ctx context.Context, s *session, data []byte, held *listener.Held) answer {
 	if ended, _ := t.bufs.state(s.out); !ended {
-		err := s.write(ctx, data, held)
+		delivered, err := s.write(ctx, data, held)
 		if errors.Is(err, keeperclient.ErrStdinClosed) && errors.Is(err, os.ErrDeadlineExceeded) {
+			if delivered {
+				return refuse("uncertain")
+			}
 			return refuse("unavailable")
 		}
 	}

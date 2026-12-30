@@ -72,6 +72,9 @@ type Event struct {
 	Stream byte
 	Data   []byte
 	Exit   protocol.Exited
+	// ExitAlreadyReported says the keeper reported an exit before this
+	// stdin timeout closed the relay. The exit still follows the fault.
+	ExitAlreadyReported bool
 }
 
 var kindNames = map[EventKind]string{
@@ -107,6 +110,9 @@ var (
 	// ErrStdinClosed refuses a write to a spawn's stdin that cannot reach
 	// it any more.
 	ErrStdinClosed = errors.New("keeperclient: the spawn's stdin is closed")
+	// ErrStdinMayHaveBeenDelivered qualifies a stdin timeout in a write
+	// that put at least one complete frame on the connection.
+	ErrStdinMayHaveBeenDelivered = errors.New("keeperclient: a complete stdin frame may have reached the program")
 	// ErrControlClosed refuses a control write to a spawn whose connection
 	// is gone, or that has no control channel.
 	ErrControlClosed = errors.New("keeperclient: the spawn's control channel is closed")
@@ -150,6 +156,7 @@ type Spawn struct {
 	draining       bool
 	broken         bool // the connection was closed under its reader
 	stdinTimedOut  bool // a stdin frame timed out on the live connection
+	exitBeforeCut  bool // the keeper reported an exit before the stdin timeout cut
 	exit           *Event
 	controlOpen    bool
 	relayOpen      bool
@@ -717,6 +724,7 @@ func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struc
 			return
 		case w := <-writes:
 			var err error
+			complete := false
 			switch {
 			case failed != nil:
 				err = failed
@@ -725,7 +733,10 @@ func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struc
 			default:
 				for _, f := range w.frames {
 					_ = conn.SetWriteDeadline(time.Now().Add(WriteBound))
-					if _, err = conn.Write(f); err != nil {
+					var n int
+					n, err = conn.Write(f)
+					complete = complete || n == len(f)
+					if err != nil {
 						break
 					}
 				}
@@ -742,7 +753,11 @@ func (s *Spawn) writeLoop(conn net.Conn, writes <-chan *write, stop <-chan struc
 					// relay did not take within WriteBound is
 					// os.ErrDeadlineExceeded, which a relay that ended,
 					// its spawn gone, is not.
-					err = fmt.Errorf("%w: %w", ErrStdinClosed, err)
+					if complete && errors.Is(err, os.ErrDeadlineExceeded) {
+						err = fmt.Errorf("%w: %w: %w", ErrStdinClosed, ErrStdinMayHaveBeenDelivered, err)
+					} else {
+						err = fmt.Errorf("%w: %w", ErrStdinClosed, err)
+					}
 				} else {
 					err = fmt.Errorf("keeperclient: a write to the spawn's relay failed: %w", err)
 				}
@@ -811,7 +826,10 @@ func (s *Spawn) breakConn(conn net.Conn, stdinTimedOut bool) {
 	s.mu.Lock()
 	if s.conn == conn {
 		s.broken = true
-		s.stdinTimedOut = s.stdinTimedOut || stdinTimedOut
+		if stdinTimedOut && !s.stdinTimedOut {
+			s.stdinTimedOut = true
+			s.exitBeforeCut = s.exit != nil
+		}
 	}
 	_ = conn.Close()
 	s.mu.Unlock()
@@ -891,7 +909,7 @@ func (s *Spawn) connGone(conn net.Conn, fault bool) {
 		s.pushLocked(Event{Kind: EventRelayClosed, SpawnID: s.spawnID})
 	}
 	if s.stdinTimedOut {
-		s.pushLocked(Event{Kind: EventRelayFault, SpawnID: s.spawnID, Code: RelayStdinTimeout})
+		s.pushLocked(Event{Kind: EventRelayFault, SpawnID: s.spawnID, Code: RelayStdinTimeout, ExitAlreadyReported: s.exitBeforeCut})
 	}
 	if s.exit != nil {
 		s.pushLocked(*s.exit)

@@ -274,6 +274,7 @@ codes! {
     TooManyOwners = "too_many_owners" 400,
     Unauthorized = "unauthorized" 401,
     Unavailable = "unavailable" 503,
+    Uncertain = "uncertain" 500,
     UnknownOwner = "unknown_owner" 409,
     UnknownProgram = "unknown_program" 409,
     UnknownSession = "unknown_session" 409,

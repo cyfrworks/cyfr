@@ -87,6 +87,8 @@ impl Over {
     pub(crate) const CLOSED: Self = Self::of("closed");
     /// Its process was ended for memory.
     pub(crate) const MEMORY: Self = Self::of("memory");
+    /// The relay stopped taking input.
+    pub(crate) const STDIN_TIMEOUT: Self = Self::of("stdin_timeout");
     /// Its program was changed, or removed.
     pub(crate) const CHANGED: Self = Self::of("changed");
     pub(crate) const REMOVED: Self = Self::of("removed");
@@ -204,6 +206,7 @@ impl Over {
         let sentence = match &*self.0 {
             "closed" => "It was closed.",
             "memory" => "It was ended for the memory it took.",
+            "stdin_timeout" => "It ended because the relay stopped taking input.",
             "changed" => "The program was changed.",
             "removed" => "The program was removed.",
             "restarted" => "What runs your programs started again.",
@@ -390,6 +393,7 @@ mod tests {
         for over in [
             Over::CLOSED,
             Over::MEMORY,
+            Over::STDIN_TIMEOUT,
             Over::CHANGED,
             Over::REMOVED,
             Over::RESTARTED,

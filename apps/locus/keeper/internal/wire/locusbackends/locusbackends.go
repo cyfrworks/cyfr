@@ -146,6 +146,7 @@ var statuses = map[string]int{
 	"too_many_owners":   400,
 	"too_large":         413,
 	"unavailable":       503,
+	"uncertain":         500,
 	"guard_unavailable": 503,
 	"nonce_cache_full":  503,
 	"internal":          500,

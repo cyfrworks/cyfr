@@ -510,14 +510,14 @@ type scriptSpawn struct {
 	spawnID string
 	uid     bool
 
-	mu       sync.Mutex
-	events   []keeperclient.Event
-	final    bool // its last event is queued
-	waiting  bool // its session waits in Next with nothing queued
-	done     bool // Next answered ErrSpawnDone
-	wake     chan struct{}
-	panics   bool // Taken panics, once: a fault inside the session's loop
-	writeErr error
+	mu      sync.Mutex
+	events  []keeperclient.Event
+	final   bool // its last event is queued
+	waiting bool // its session waits in Next with nothing queued
+	done    bool // Next answered ErrSpawnDone
+	wake    chan struct{}
+	panics  bool // Taken panics, once: a fault inside the session's loop
+	write   func([]byte) error
 
 	req    protocol.Request // what it was asked for with
 	graces []int64          // under k's lock: the grace of each release of it asked
@@ -589,10 +589,14 @@ func (s *scriptSpawn) Taken() {
 	}
 }
 
-func (s *scriptSpawn) Write(context.Context, byte, []byte) error {
+func (s *scriptSpawn) Write(_ context.Context, _ byte, data []byte) error {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.writeErr
+	write := s.write
+	s.mu.Unlock()
+	if write != nil {
+		return write(data)
+	}
+	return nil
 }
 
 func (s *scriptSpawn) Signal(sig string) error {

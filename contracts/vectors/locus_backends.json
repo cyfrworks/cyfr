@@ -3228,7 +3228,7 @@
   ],
   "domain": "cyfr-locus/v1",
   "ended_by": {
-    "comment": "Every answer that says a session ended may carry ended_by, what ended its process for memory: cap, machine or either. Each valid answer reads to its cause and writes back to its bytes; each invalid one is refused invalid_field ended_by.",
+    "comment": "Every answer that says a session ended may carry ended_by, what ended its process for memory (cap, machine or either) or a relay input timeout (stdin_timeout). Each valid answer reads to its cause and writes back to its bytes; each invalid one is refused invalid_field ended_by.",
     "valid": [
       {
         "type": "recv",
@@ -3254,6 +3254,21 @@
         "type": "resize",
         "body": "{\"ended_by\":\"machine\",\"status\":\"ended\",\"version\":12}",
         "ended_by": "machine"
+      },
+      {
+        "type": "recv",
+        "body": "{\"dropped\":0,\"ended_by\":\"stdin_timeout\",\"lines\":[],\"running\":false,\"version\":12}",
+        "ended_by": "stdin_timeout"
+      },
+      {
+        "type": "output",
+        "body": "{\"chunks\":[],\"dropped\":0,\"ended_by\":\"stdin_timeout\",\"running\":false,\"version\":12}",
+        "ended_by": "stdin_timeout"
+      },
+      {
+        "type": "send",
+        "body": "{\"ended_by\":\"stdin_timeout\",\"status\":\"ended\",\"version\":12}",
+        "ended_by": "stdin_timeout"
       },
       {
         "type": "recv",
@@ -6748,6 +6763,11 @@
       "body": "{\"error\":\"unavailable\",\"version\":12}",
       "code": "unavailable",
       "status": 503
+    },
+    {
+      "body": "{\"error\":\"uncertain\",\"version\":12}",
+      "code": "uncertain",
+      "status": 500
     },
     {
       "body": "{\"error\":\"unknown_owner\",\"version\":12}",
@@ -10961,6 +10981,7 @@
     "too_many_owners": 400,
     "unauthorized": 401,
     "unavailable": 503,
+    "uncertain": 500,
     "unknown_owner": 409,
     "unknown_program": 409,
     "unknown_session": 409,
