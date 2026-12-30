@@ -129,9 +129,9 @@ func (g starting) start() (*net.UnixListener, *server, int) {
 		log.Error("refusing to start: CYFR_GUARD_CONTROL is '%s', not a clean absolute path: it names the control socket the keeper of the island reaches the guard on", socket)
 		return nil, nil, ExitConfig
 	}
-	upstream, ok := resolverOf(g.env("CYFR_GUARD_RESOLVER"))
-	if !ok {
-		log.Error("refusing to start: CYFR_GUARD_RESOLVER is '%s', not <IPv4 address>:<port>: it names the resolver the routes' names are asked of", g.env("CYFR_GUARD_RESOLVER"))
+	upstream, err := resolverOf(g.env("CYFR_GUARD_RESOLVER"))
+	if err != nil {
+		log.Error("refusing to start: CYFR_GUARD_RESOLVER is '%s', %v: it names the resolver the routes' names are asked of", g.env("CYFR_GUARD_RESOLVER"), err)
 		return nil, nil, ExitConfig
 	}
 	if sysctls(log, p) != nil {
@@ -207,16 +207,21 @@ func (g starting) start() (*net.UnixListener, *server, int) {
 }
 
 // resolverOf is the resolver the routes' names are asked of: value, an
-// IPv4 address and port in their one form, or Docker's where it is empty.
-func resolverOf(value string) (string, bool) {
+// IPv4 address and port in their one form, or Docker's where it is empty. The
+// guard's own processes may reach it past what they are refused, so at a
+// metadata address it is a resolver's port alone, and nothing else there.
+func resolverOf(value string) (string, error) {
 	if value == "" {
-		return islandResolver, true
+		return islandResolver, nil
 	}
 	ap, err := netip.ParseAddrPort(value)
 	if err != nil || !ap.Addr().Is4() || ap.Port() == 0 || ap.String() != value {
-		return "", false
+		return "", errors.New("not <IPv4 address>:<port>")
 	}
-	return value, true
+	if Metadata(ap.Addr()) && ap.Port() != resolverPort {
+		return "", fmt.Errorf("a metadata address, where only port %d is a resolver", resolverPort)
+	}
+	return value, nil
 }
 
 // listen makes the control's socket: its directory is root's own and is
