@@ -10,7 +10,7 @@ import type { Entry, Listed } from "./gen/vault.ts";
 import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, turns, when } from "./parts.ts";
 import { reading } from "./reading.ts";
 import { type Column, type NamedWords, type Picks, type Row, has, named, rows } from "./rows.ts";
-import { Stored, fitting, goesTo, hostOf, misfit } from "./settings/credentials.ts";
+import { Stored, UNREAD, fitting, goesTo, hostOf, misfit } from "./settings/credentials.ts";
 
 /** Where each provider is asked, unless its key is one of another address, and where in a request it reads a key (`Provider::placed`). */
 const PROVIDERS: Record<string, { url: string; placement: string }> = {
@@ -43,10 +43,14 @@ const HOSTS: NamedWords = { all: "Every public host", only: "Only these hosts", 
 /** Said before one is stored from here. */
 const LEAVES = " You sign for a new one, and what you filled in here is gone afterwards. ";
 /** What a row chooses of `stored`: what `fits` it, beside the one that `stood` there for as long as that is asked for the same. */
-function picks(stored: Stored, isThere: () => boolean, { fits, stood = () => "", lacks }: { fits: (one: Listed) => boolean; stood?: () => string; lacks: () => string }): Picks {
+function picks(stored: Stored, isThere: () => boolean, { fits, stood = () => "", lacks }: { fits: (one: Listed) => boolean; stood?: () => string; lacks: () => string | undefined }): Picks {
   const choices = stored.choices("None fits", (all) => fitting(all, fits, stood()), isThere);
   const add = button("Add a credential", () => stored.adds());
-  return { choices, follows: () => choices.anew(), keeps: (chosen) => chosen === stood() || has(choices, chosen), lacks: () => (stored.has(fits) ? undefined : [lacks(), LEAVES, add]) };
+  const missing = () => {
+    const says = stored.has(fits) ? undefined : lacks();
+    return says === undefined ? undefined : [says, LEAVES, add];
+  };
+  return { choices, follows: () => choices.anew(), chose: (chosen) => stored.chose(chosen), keeps: (chosen) => chosen === stood() || has(choices, chosen), lacks: missing };
 }
 
 /** What its person may let code read. */
@@ -80,18 +84,20 @@ const keys = (stored: Stored, runs: Runs): Column[] => [
     label: "Credential",
     pick(row, was, isThere) {
       const [placement, host] = [() => PROVIDERS[row().provider ?? ""]?.placement, () => hostOf(urlOf(row()))];
-      return picks(stored, isThere, {
+      const its = picks(stored, isThere, {
         fits: (one) => ["api_key", "oauth"].includes(one.kind) && one.placement === placement() && (host() === undefined || goesTo(one.hosts, host() ?? "")),
         stood: () => (row().provider === was.provider && urlOf(row()) === urlOf(was) ? (was.entry ?? "") : ""),
-        lacks: () => `You have no credential that is sent to ${host() ?? "that address"} as ${placement()}.`,
+        // Nothing is to be stored for a program that is given no key.
+        lacks: () => (askedBy(runs).none ? undefined : `You have no credential that is sent to ${host() ?? "that address"} as ${placement()}.`),
       });
+      return { ...its, lacks: () => its.lacks() ?? (stored.isUnread(row().entry ?? "") ? [UNREAD] : undefined) };
     },
   },
   { name: "url", label: "Its address", like: "the provider's own" },
 ];
 const isSameKey = (one: Row, other: Row) => one.provider === other.provider && one.entry === other.entry && urlOf(one) === urlOf(other);
 /** What is asked of a provider is posted to it. */
-const posted = (key: Row) => ({ url: urlOf(key), methods: ["POST"] });
+const posted = (key: Row) => ({ url: urlOf(key), methods: ["POST"], as: PROVIDERS[key.provider ?? ""]?.placement ?? "" });
 /** Why the driver of a program that `runs` so does not take `key`, or nothing where it does. */
 function untaken({ provider = "" }: Row, runs: Runs): string | undefined {
   const { providers, none } = askedBy(runs);
@@ -229,9 +235,9 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     /** Whether a key is as it was: then nothing is asked of where its credential goes. */
     const isLeft = (key: Row) => before.some((was) => isSameKey(key, was));
     /** Why a program that `now` runs so cannot have `key`, whose credential is `held` as far as that is known. */
-    const wrong = (key: Row, now: Runs, held?: Entry) => {
+    const wrong = (key: Row, now: Runs, held?: Entry | "unread") => {
       if (isLeft(key)) return now.command === is?.command ? undefined : untaken(key, now);
-      return untaken(key, now) ?? (held && misfit(held, posted(key)));
+      return untaken(key, now) ?? (held && held !== "unread" ? misfit(held, posted(key)) : undefined);
     };
     const given: ReturnType<typeof rows> = rows(keys(stored, runs), before, {
       adds: "Add a key",
@@ -254,6 +260,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       for (const key of keys as Row[]) {
         const { provider = "", entry } = key;
         const says = wrong(key, { way, command }, entry && !isLeft(key) ? await stored.whole(entry) : undefined);
+        // What is said under it is of now, too.
+        given.follows();
         if (says !== undefined) throw new Missing(says);
         if (!entry) throw new Missing(`Which credential is the key for ${provider} has to be chosen, or the key removed.`);
         asked.push({ provider, entry, url: urlOf(key) } as Keys[number]);

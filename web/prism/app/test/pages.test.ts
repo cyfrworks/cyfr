@@ -1210,7 +1210,8 @@ const TO = { scheme: "https", port: 443, methods: ["GET", "HEAD", "POST"], paths
 /** What a home answers of them: their list, and of one all that is known of it, with where it goes as `to` has it. */
 const vault = (entries: Json[], to: Record<string, Json> = {}) => ({ entry }: Json) => {
   const { hosts, ...one } = entries.find((held) => held.entry === entry) ?? {};
-  return entry ? { entry: { entry: { ...one, destination: { ...TO, hosts, ...to[one.name] } } } } : { entries: { entries, more: false } };
+  const { placement = one.placement, ...where } = to[one.name] ?? {};
+  return entry ? { entry: { entry: { ...one, placement, destination: { ...TO, hosts, ...where } } } } : { entries: { entries, more: false } };
 };
 /** A program for thinking that is being added, with `command`. */
 const thinks = async (made: Page, command: string): Promise<Page> => {
@@ -1279,6 +1280,7 @@ test("a key that is not sent as its provider is asked is said to be, as it is ch
     [{ port: 8443 }, "", /^openai goes to https at port 8443, and this address is https at port 443\./],
     [{}, "https://api.openai.com:8443/v1", /^openai goes to https at port 443, and this address is https at port 8443\./],
     [{ scheme: "http" }, "", /^openai goes to http at port 443/],
+    [{ placement: "x-api-key: {}" }, "", /^openai is sent as x-api-key: \{\}, and this is read as authorization: Bearer \{\}\./],
     // Which paths it goes to is asked of each request.
     [{ paths: ["/other"] }, "", undefined],
   ] as [Json, string, RegExp | undefined][]) {
@@ -1341,6 +1343,68 @@ test("where no credential fits, what is missing is said, and one that is stored 
   end();
 });
 
+test("a credential that was replaced under a form that stands is looked into as it is by now", async () => {
+  const [name, GETS, BY_GET] = ["openai, sent to api.openai.com", { openai: { methods: ["GET"] } }, /^openai goes with GET, and this is asked with POST\./];
+  for (const isChosenAnew of [true, false]) {
+    const { made, kernel, end } = await programming();
+    kernel.answers["vault.list"] = vault(VAULT, GETS);
+    const adding = await thinks(made, "cyfr-codex codex");
+    await sets(adding, "Called", "codex");
+    const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: name }])) as [Page];
+    await turns();
+    const again = async () => {
+      if (!isChosenAnew) return;
+      await says(row, "Credential", "Choose one");
+      await says(row, "Credential", name);
+      await turns();
+    };
+    assert.match(wrongIn(row), BY_GET);
+    // Good by now, it is not held to what it was.
+    kernel.answers["vault.list"] = vault(VAULT);
+    await again();
+    assert.equal(wrongIn(row) === "", isChosenAnew);
+    // And one that is good no more is let through by nothing it was.
+    kernel.answers["vault.list"] = vault(VAULT, GETS);
+    await again();
+    assert.match(await sendsOf(made, "Add this program"), BY_GET);
+    assert.match(wrongIn(row), BY_GET);
+    assert.deepEqual(kernel.asked("program.create"), []);
+    kernel.answers["vault.list"] = vault(VAULT);
+    assert.equal(await sendsOf(made, "Add this program"), "");
+    assert.equal(kernel.asked("program.create").length, 1);
+    end();
+  }
+});
+
+test("what is said under a key is of the credential as it is once the form is sent", async () => {
+  const { made, kernel, end } = await programming();
+  kernel.answers["vault.list"] = vault(VAULT);
+  const adding = await thinks(made, "cyfr-codex codex");
+  await sets(adding, "Called", "codex");
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "openai, sent to api.openai.com" }])) as [Page];
+  await turns();
+  assert.equal(wrongIn(row), "");
+  kernel.answers["vault.list"] = vault(VAULT, { openai: { methods: ["GET"] } });
+  const says = await sendsOf(made, "Add this program");
+  assert.match(says, /^openai goes with GET/);
+  assert.deepEqual([wrongIn(row), kernel.asked("program.create")], [says, []]);
+  end();
+});
+
+test("one that could not be looked into is said to be, and is its home's to judge", async () => {
+  const { made, kernel, end } = await programming();
+  const all = vault(VAULT);
+  kernel.answers["vault.list"] = (args: Json) => (args.entry ? refusal("busy", "Not now.", "unavailable") : all(args));
+  const adding = await thinks(made, "cyfr-codex codex");
+  await sets(adding, "Called", "codex");
+  const [row] = (await rowsOf(adding, KEYS, "Add a key", [{ Credential: "openai, sent to api.openai.com" }])) as [Page];
+  await turns();
+  assert.match(row.textContent, /could not be read, so your CYFR says it once this is sent\./);
+  await sendsOf(made, "Add this program");
+  assert.equal(kernel.asked("program.create").length, 1);
+  end();
+});
+
 test("nobody is sent to store a key that the program's driver does not take", async () => {
   const { made, end } = await programming();
   const adding = await thinks(made, "cyfr-claude-code claude");
@@ -1349,6 +1413,16 @@ test("nobody is sent to store a key that the program's driver does not take", as
   await sets(adding, "Command", "cyfr-codex codex");
   assert.match(wrongIn(key), /Choose another provider, or remove this key\./);
   assert.throws(() => key.button("Add a credential"));
+  // Nor for one that takes none, from a row that nothing was filled in yet either.
+  for (const [use, command] of [["brain", "cyfr-antigravity agy"], ["brain", "bash"], ["terminal", "cyfr-codex codex"]] as const) {
+    await thinks(made, "cyfr-codex codex");
+    const [blank] = (await rowsOf(adding, KEYS, "Add a key", [{}])) as [Page];
+    assert.ok(blank.button("Add a credential"));
+    await sets(adding, "Used as", use);
+    await sets(adding, "Command", command);
+    assert.throws(() => blank.button("Add a credential"), `${use} ${command}`);
+    assert.doesNotMatch(blank.textContent, /undefined|You have no credential/);
+  }
   end();
 });
 
@@ -4813,6 +4887,8 @@ test("a registry's credential is one that its address reads, and one that was ch
     assert.equal(kernel.asked("registry.add").length, why ? 0 : 1, JSON.stringify(to));
   }
 
+  const { ground: bare } = await ground({ ...chosen([], [], []), "vault.list": { entries: { entries: [], more: false } } });
+  assert.match(form(await shown(settings(bare, "registries")), "Use a registry").textContent, /You keep none for a registry\. Add one under/);
   const { made, kernel, using } = await adds();
   await sets(using, "Address", "https://near.example");
   assert.deepEqual([offeredIn(using, "Credential"), partIn(using, "Credential").value], [["Choose one", "None: what is public needs none", "Near, sent to near.example"], ""]);
