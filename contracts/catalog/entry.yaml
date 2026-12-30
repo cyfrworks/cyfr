@@ -70,12 +70,12 @@ operations:
         # Where a piece of the file or the log begins: the `next` of the one
         # before.
         from: { type: integer, minimum: 0, maximum: 1048576 }
-        # The last file of the page before, of the source and of what is
-        # described.
+        # The last file of the page before: of the source, or, with a scroll's
+        # version, of that version's files.
         after: { $ref: "#/$defs/Path" }
         # With a scroll's version: the files that a page or a piece before was
-        # of, by their digest. Every piece but a file's first names them. Where
-        # the version is another by now, nothing is read.
+        # of, by their digest. Every one but the first names them. Where the
+        # version is another by now, nothing is read.
         digest: { $ref: "#/$defs/Digest" }
         functions: { type: boolean }
     answers:
