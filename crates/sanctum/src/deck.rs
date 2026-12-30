@@ -888,7 +888,7 @@ pub(crate) fn fresh(
     };
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
-    let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
+    let mut also = crate::handlers::shown_too(core, &rows, found, decl, asked)?;
     also.extend(broadening);
     also.extend(naming);
     also.extend(through);
@@ -1155,19 +1155,29 @@ fn secret_line(entry: EntryId, field: &str) -> String {
     format!("secret:{entry}:{field}")
 }
 
-/// Whether `entry` is in use, and one that is attached to what is asked for
-/// its person: a key or an account.
-fn attached(entry: &EntryRow) -> bool {
-    entry.live() && matches!(entry.kind, CredentialKind::ApiKey | CredentialKind::Oauth)
+/// Whether `entry` is one that is attached to what is asked for its person: a
+/// key or an account.
+pub(crate) const fn is_sent(entry: &EntryRow) -> bool {
+    matches!(entry.kind, CredentialKind::ApiKey | CredentialKind::Oauth)
 }
 
-/// Whether `entry` is in use, and one its person lets code read.
-fn read(entry: &EntryRow) -> bool {
+/// Whether `entry` is one its person lets code read.
+pub(crate) const fn is_read(entry: &EntryRow) -> bool {
     let kind = matches!(
         entry.kind,
         CredentialKind::ApiKey | CredentialKind::Bundle | CredentialKind::Oauth
     );
-    entry.live() && entry.disclosable && kind
+    entry.disclosable && kind
+}
+
+/// Whether `entry` is in use, and attached to what is asked for its person.
+fn attached(entry: &EntryRow) -> bool {
+    entry.live() && is_sent(entry)
+}
+
+/// Whether `entry` is in use, and code may read it.
+fn read(entry: &EntryRow) -> bool {
+    entry.live() && is_read(entry)
 }
 
 fn storage_line(action: StorageAction, prefix: &str) -> String {
@@ -1645,11 +1655,10 @@ fn broadening(
     let id = asked.get("answer").and_then(json::Value::as_text);
     let answer = narrow(rows, found.athanor, id.unwrap_or_default(), now)
         .map_err(|why| why.at(Stage::Fresh))?;
-    let also = |name, label, value| Also { name, label, value };
     Ok(vec![
-        also("allows", "Always allows", answer.about),
-        also("until_now", "Until now for", answer.named),
-        also("from_now", "From now on for", ANYONE.to_owned()),
+        Also::says("allows", "Always allows", answer.about),
+        Also::says("until_now", "Until now for", answer.named),
+        Also::says("from_now", "From now on for", ANYONE),
     ])
 }
 

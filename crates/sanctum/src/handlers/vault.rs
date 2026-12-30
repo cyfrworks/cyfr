@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use arca::Lane;
 use prima::confirm::Unconfirmable;
-use prima::dest::{Destination, HostPattern};
+use prima::dest::Destination;
 use prima::task::BoxFuture;
 use prima::teller::{Binding, CredentialKind, Held, OauthBinding, Sealed, TellerRefusal};
 use prima::{AthanorId, Class, EntryId, HomeId, OpDecl, Operation, Reason, Refusal, Stage, json};
@@ -16,9 +16,10 @@ use serde::de::DeserializeOwned;
 
 use crate::cards::{Also, Arguments, Called};
 use crate::custody::refusal;
-use crate::deck::inert;
+use crate::deck::{inert, is_read, is_sent};
 use crate::gate::Found;
 use crate::grants::{self, CLIENT_UNSAID};
+use crate::instead::{GONE, instead};
 use crate::ops::vault::{Client, Entry, EntryKind, EntryState as State, Listed, ProviderHere};
 use crate::ops::{
     VaultAuthorize, VaultAuthorizeAnswer, VaultHandlers, VaultIntake, VaultIntakeAnswer, VaultList,
@@ -27,7 +28,7 @@ use crate::ops::{
 };
 use crate::rows::{EntryRow, EntryState, Kept};
 use crate::tables::{Rows, RowsMut};
-use crate::vault::{self, NO_ENTRY, VAULT};
+use crate::vault::{self, NO_ENTRY, NOT_NEXT, VAULT};
 use crate::{Admitted, Core, Repeat, Sanctum, ops, shares};
 
 /// How many credentials one page holds.
@@ -81,6 +82,19 @@ const fn kind_said(kind: CredentialKind) -> EntryKind {
         CredentialKind::Registry => EntryKind::Registry,
         CredentialKind::Chat => EntryKind::Chat,
         CredentialKind::Signing => EntryKind::Signing,
+    }
+}
+
+/// What a kind of credential is called where a call names it.
+pub(crate) const fn kind_word(kind: CredentialKind) -> &'static str {
+    match kind {
+        CredentialKind::ApiKey => "api_key",
+        CredentialKind::Bundle => "bundle",
+        CredentialKind::Oauth => "oauth",
+        CredentialKind::OauthClient => "oauth_client",
+        CredentialKind::Registry => "registry",
+        CredentialKind::Chat => "chat",
+        CredentialKind::Signing => "signing",
     }
 }
 
@@ -198,24 +212,17 @@ fn binding(home: HomeId, athanor: AthanorId, args: &VaultPutArgs) -> Result<Bind
 }
 
 /// Whether one of the two can stand in for the other: whatever asks for one
-/// could be given either. Both go with a request to one host, or code may be
+/// could be given either. One request can go with both, or code may be
 /// shown both, or both are this CYFR's client; and both say the same of whose
 /// they are, or neither says it.
 fn is_beside(one: &EntryRow, other: &EntryRow) -> bool {
-    use CredentialKind::{ApiKey, Bundle, Oauth, OauthClient};
     let both = |is: fn(&EntryRow) -> bool| is(one) && is(other);
-    let meets = |host: &HostPattern| {
-        let mut others = other.destination.hosts.iter();
-        others.any(|it| it.is_within(host) || host.is_within(it))
-    };
-    let is_sent =
-        both(|row| matches!(row.kind, ApiKey | Oauth)) && one.destination.hosts.iter().any(meets);
+    let are_sent = both(is_sent) && one.destination.meets(&other.destination);
     // Code asks for what it is shown by whose it is, or by its own name.
-    let is_shown = both(|row| {
-        row.disclosable && row.provider.is_some() && matches!(row.kind, ApiKey | Bundle | Oauth)
-    });
+    let are_read = both(|row| is_read(row) && row.provider.is_some());
+    let are_clients = both(|row| row.kind == CredentialKind::OauthClient);
     let provider = |row: &EntryRow| row.provider.as_ref().map(|it| it.to_ascii_lowercase());
-    provider(one) == provider(other) && (is_sent || is_shown || both(|row| row.kind == OauthClient))
+    provider(one) == provider(other) && (are_sent || are_read || are_clients)
 }
 
 /// The credential `entry`, if it is one of `athanor`'s that it has.
@@ -393,11 +400,12 @@ const fn read_by(bound: &Binding) -> &'static str {
 }
 
 /// What a confirmation of `decl` shows beside the arguments it labels: for a
-/// credential, who can read it and whom it serves, and the digest of what its
-/// secret is bound to, so that what its person signs, what they saw and what
-/// is kept are one.
+/// credential, who can read it and whom it serves, what stands there now that
+/// it takes the place of, and the digest of what its secret is bound to, so
+/// that what its person signs, what they saw and what is kept are one.
 pub(crate) fn shown_too(
     core: &Core,
+    rows: &Rows<'_, '_>,
     found: &Found,
     decl: &OpDecl,
     asked: Arguments<'_>,
@@ -411,18 +419,49 @@ pub(crate) fn shown_too(
     let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
     let digest = bound.digest();
     let digest = digest.map_err(|_| crate::cards::unshowable(&Unconfirmable::PreviewMismatch))?;
-    let also = |name, label, value: &str| Also {
-        name,
-        label,
-        value: value.to_owned(),
-    };
-    let mut shown = vec![also("read_by", "Who can read it", read_by(&bound))];
+    let mut shown = vec![Also::says("read_by", "Who can read it", read_by(&bound))];
     if bound.kind == CredentialKind::OauthClient {
         let everyone = "Everyone in this CYFR connects their accounts at this provider with it.";
-        shown.push(also("serves", "Whom it serves", everyone));
+        shown.push(Also::says("serves", "Whom it serves", everyone));
     }
-    shown.push(also(BINDING, "Bound as", &digest.to_string()));
+    let (held, now) = stored(rows, &args, &bound)?;
+    shown.extend(instead(rows, held.as_ref(), &now, GONE)?);
+    shown.push(Also::says(BINDING, "Bound as", digest.to_string()));
     Ok(shown)
+}
+
+/// What stands under the entry of `args` now, if anything does, and what will
+/// once its secret is stored as `bound`.
+fn stored(
+    rows: &Rows<'_, '_>,
+    args: &VaultPutArgs,
+    bound: &Binding,
+) -> Result<(Option<EntryRow>, EntryRow), Refusal> {
+    let held = rows.entry(args.entry)?;
+    let mut row = EntryRow {
+        id: bound.entry,
+        athanor: bound.athanor,
+        name: args.name.clone(),
+        kind: bound.kind,
+        provider: args.provider.clone(),
+        destination: bound.destination.clone(),
+        disclosable: bound.disclosable,
+        preferred: false,
+        state: EntryState::Live,
+        revision: bound.revision,
+        entered: bound.revision,
+        oauth: bound.oauth.clone(),
+        sign_in_url: args.client.as_ref().map(|it| it.sign_in_url.clone()),
+        scopes: Vec::new(),
+        expires_at: None,
+        grant: None,
+    };
+    if let Some(held) = &held {
+        // One used first is so still where it takes no other's place.
+        row.preferred =
+            held.preferred && is_beside(held, &row) && preferred_beside(rows, &row)?.is_empty();
+    }
+    Ok((held, row))
 }
 
 /// Fails where `athanor` may not store what `args` say as the rows stand.
@@ -626,36 +665,17 @@ impl VaultHandlers for Sanctum {
                 let rows = core.rows_mut(tx);
                 let args = call.args();
                 may_store(&rows, grant.athanor(), args)?;
-                let held = rows.entry(args.entry)?;
                 // Everything that could refuse the change has. The signature
                 // is used up in the commit that makes it.
-                drop(call.consume_confirmation(tx)?);
+                let signed = call.consume_confirmation(tx)?;
+                let (held, row) = stored(&rows, args, &binding)?;
+                // It takes the place of what its person was shown it does.
+                if !signed.shows(&instead(&rows, held.as_ref(), &row, GONE)?) {
+                    return Err(NOT_NEXT);
+                }
                 let now = tx.now().0;
                 vault::make_room(&rows, grant.athanor(), args.entry, &args.name, now)?;
-                let mut row = EntryRow {
-                    id: args.entry,
-                    athanor: grant.athanor(),
-                    name: args.name.clone(),
-                    kind: binding.kind,
-                    provider: args.provider.clone(),
-                    destination: binding.destination.clone(),
-                    disclosable: binding.disclosable,
-                    preferred: false,
-                    state: EntryState::Live,
-                    revision: args.revision,
-                    entered: args.revision,
-                    oauth: binding.oauth.clone(),
-                    sign_in_url: args.client.as_ref().map(|it| it.sign_in_url.clone()),
-                    scopes: Vec::new(),
-                    expires_at: None,
-                    grant: None,
-                };
                 if let Some(held) = &held {
-                    // One used first is so still where it takes no other's
-                    // place.
-                    row.preferred = held.preferred
-                        && is_beside(held, &row)
-                        && preferred_beside(&rows, &row)?.is_empty();
                     rows.set_entry(&row)?;
                     shares::replaced(&rows, held, &row)?;
                 } else {
@@ -713,7 +733,7 @@ fn prefer(rows: &RowsMut<'_, '_>, row: &EntryRow) -> Result<(), Refusal> {
 mod tests {
     use std::collections::BTreeSet;
 
-    use prima::dest::{Method, Scheme};
+    use prima::dest::{HostPattern, Method, Scheme};
 
     use super::*;
 

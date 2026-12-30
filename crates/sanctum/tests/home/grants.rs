@@ -829,6 +829,84 @@ async fn an_account_is_connected_through_the_client_its_person_was_shown() {
     assert_eq!(why(changed.await), refused);
 }
 
+/// Whoever connects an account again is shown what stands there now, which
+/// stays until they are back from its provider, and each thing that will be
+/// otherwise: the client it is renewed through and what it may do among them.
+#[tokio::test]
+async fn an_account_connected_again_shows_what_stands_there_now() {
+    let home = home();
+    let me = home.connected(None).await;
+    let says = async |args: Value| {
+        let card = asked(home.authorize(&me, raw(args)).await);
+        of_before(home.card(&me, card).await.facts)
+    };
+    let name = home.whole(&me, ACCOUNT).await["name"].take();
+    let stays = format!(
+        "{}. It stays as it is until you have signed in.",
+        name.as_str().unwrap()
+    );
+    let stays = ("Takes the place of".to_owned(), stays);
+    let same = an_account(ACCOUNT, 2);
+    assert_eq!(says(same.clone()).await, [stays.clone()]);
+
+    let mut client = a_client(2);
+    client["client"]["id"] = json!("client-2");
+    home.stores(&me, client).await;
+    let mut other = same;
+    let hosts = other["destination"]["hosts"].take();
+    other["destination"]["hosts"] = json!(["elsewhere.example"]);
+    other["scopes"] = json!(["mail.read"]);
+    let of = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+    let expected = [
+        stays,
+        of("Until now: client", "client-1"),
+        of("Until now: sent to", hosts[0].as_str().unwrap()),
+        of("Until now: what it asked for", "mail.read, mail.send"),
+    ];
+    assert_eq!(says(other).await, expected);
+}
+
+/// What is signed is for the one client that was shown. Another that says the
+/// same addresses and is another administrator's is not it, though it is the
+/// one used first by then.
+#[tokio::test]
+async fn an_account_is_connected_through_no_other_client_of_the_same_addresses() {
+    let home = home();
+    let me = home.alice().await;
+    let other = door::bob_administers(&home, &me).await;
+    home.stores(&me, a_client(1)).await;
+    let by = async || {
+        let asks = home.authorize(&me, raw(an_account(ACCOUNT, 1))).await;
+        let card = asked(asks);
+        let shown = home.card(&me, card).await;
+        let mut facts = shown.facts.into_iter();
+        let by = facts.find(|it| it.label == "Who set those two addresses");
+        (card, by.unwrap().value)
+    };
+    let (card, whose) = by().await;
+    assert_eq!(whose, "You");
+    answer(home.signs(&me, &alice(), card).await);
+
+    let mut theirs = a_client(1);
+    theirs["entry"] = json!(BOT);
+    theirs["client"]["id"] = json!("another client");
+    let stored = asked(home.put(&other, raw(theirs.clone())).await);
+    answer(home.signs(&other, &bob(), stored).await);
+    home.seals();
+    answer(home.put(&other, with(stored, theirs)).await);
+    let first = json!({ "entry": BOT, "default": true });
+    answer(home.update(&other, first).await);
+
+    home.tells(Answer::Begun {
+        attempt: Envelope("an attempt".to_owned()),
+        challenge: CHALLENGE.to_owned(),
+    });
+    let changed = home.authorize(&me, with(card, an_account(ACCOUNT, 1)));
+    let refused = at(Class::Stale, "oauth_client_changed", Stage::Handler);
+    assert_eq!(why(changed.await), refused);
+    assert_eq!(by().await.1, "An administrator of this CYFR");
+}
+
 /// A client that changed while a person was at the page opens no attempt
 /// that was made as it was before: they are told, and nothing is asked.
 #[tokio::test]

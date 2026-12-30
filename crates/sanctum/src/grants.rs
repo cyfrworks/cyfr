@@ -15,7 +15,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use arca::{Lane, SecurityCap, Store, StoreError, Tx, WallTime};
 use prima::b64;
-use prima::confirm::Detail;
 use prima::dest::{Destination, HostPattern, Method, Scheme, Target};
 use prima::digest::Digest;
 use prima::identity::grammar::Home;
@@ -28,14 +27,15 @@ use prima::{
 use tokio::sync::Mutex as Turns;
 
 use crate::authority::StandingKind;
-use crate::cards::{Allowed, Also, Arguments, Attachable, Confirmed, Disclosure, recipient};
+use crate::cards::{Allowed, Also, Arguments, Attachable, Disclosure, recipient};
 use crate::channels;
 use crate::custody::{
     Attempt, Begun, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, NOT_SIGNED, Reader,
 };
 use crate::entropy;
 use crate::gate::{Basis, Caller};
-use crate::handlers::read;
+use crate::handlers::{BINDING, read};
+use crate::instead::{STAYS, instead};
 use crate::live::whose;
 use crate::ops::{VaultAuthorize, VaultAuthorizeAnswer, VaultAuthorizeArgs};
 use crate::rows::{AskedGrant, EntryRow, EntryState, PendingGrant};
@@ -493,6 +493,14 @@ struct Through {
     sign_in_url: String,
 }
 
+impl Through {
+    /// What a confirmation is bound to of it: this client as it is now, and
+    /// not another that says the same addresses.
+    fn bound(&self) -> String {
+        Digest::of(format!("{}@{}", self.id, self.revision).as_bytes()).to_string()
+    }
+}
+
 /// The client `args` ask for an account through, if `athanor` may ask for it
 /// as the rows stand.
 fn through(
@@ -533,14 +541,45 @@ fn through(
     })
 }
 
-/// What a confirmation shows of the client an account is connected through,
-/// by the names its details have there.
-const SIGNS_IN: &str = "sign_in_url";
-const TOKENS: &str = "exchange_url";
+/// What its person is shown of the account that `args` ask for through
+/// `client`: where they sign in, where its tokens come from, who said so, what
+/// stands there now that it takes the place of, and which client it is bound
+/// to.
+fn shown(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    args: &VaultAuthorizeArgs,
+    client: &Through,
+) -> Result<Vec<Also>, Refusal> {
+    let by = if client.athanor == athanor {
+        "You"
+    } else {
+        "An administrator of this CYFR"
+    };
+    let tokens = client.oauth.token_endpoint.as_str();
+    let mut shown = vec![
+        Also::says("sign_in_url", "You sign in at", client.sign_in_url.as_str()),
+        Also::says("exchange_url", "Its tokens come from", tokens),
+        Also::says("set_by", "Who set those two addresses", by),
+    ];
+    if let Some(held) = rows.entry(args.entry)? {
+        let now = EntryRow {
+            name: args.name.clone(),
+            provider: Some(client.provider.clone()),
+            destination: args.destination.clone(),
+            oauth: Some(client.oauth.clone()),
+            scopes: each_once(args.scopes.clone().unwrap_or_default()),
+            state: EntryState::Live,
+            ..held.clone()
+        };
+        shown.extend(instead(rows, Some(&held), &now, STAYS)?);
+    }
+    shown.push(Also::says(BINDING, "Bound as", client.bound()));
+    Ok(shown)
+}
 
-/// What a confirmation of `decl` shows its person of the client they connect
-/// an account through: where they sign in, where the account's tokens go, and
-/// who said so. Fails for what is refused however it is signed. Any other
+/// What a confirmation of `decl` shows its person of the account they connect
+/// (`shown`). Fails for what is refused however it is signed. Any other
 /// operation shows nothing of this.
 pub(crate) fn confirming(
     rows: &Rows<'_, '_>,
@@ -551,40 +590,22 @@ pub(crate) fn confirming(
     if decl.name != VaultAuthorize::NAME {
         return Ok(Vec::new());
     }
-    let client = through(rows, athanor, &read(asked)?).map_err(|why| why.at(Stage::Fresh))?;
-    let by = if client.athanor == athanor {
-        "You"
-    } else {
-        "An administrator of this CYFR"
-    };
-    let also = |name, label, value: &str| Also {
-        name,
-        label,
-        value: value.to_owned(),
-    };
-    Ok(vec![
-        also(SIGNS_IN, "You sign in at", &client.sign_in_url),
-        also(TOKENS, "Its tokens come from", &client.oauth.token_endpoint),
-        also("set_by", "Who set those two addresses", by),
-    ])
+    let args = read(asked)?;
+    let client = through(rows, athanor, &args).map_err(|why| why.at(Stage::Fresh))?;
+    shown(rows, athanor, &args, &client)
 }
 
-/// Whether `signed` shows the addresses of the client an account is connected
-/// through as they are now.
-fn is_as_shown(signed: &Confirmed<'_>, asked: &AskedGrant, sign_in_url: &str) -> bool {
-    let says = |name: &str, text: &str| matches!(signed.details.get(name), Some(Detail::Text(said)) if said == text);
-    says(SIGNS_IN, sign_in_url) && says(TOKENS, &asked.oauth.token_endpoint)
-}
-
-/// What `call` asks for, if everything about it may be so in `tx`.
+/// What `call` asks for, if everything about it may be so in `tx`, the page
+/// its person signs in at, and what their confirmation has to show.
 fn asked<'x>(
     core: &Core,
     tx: &impl Tx<'x>,
     call: &Admitted<VaultAuthorize>,
-) -> Result<(AthanorId, AskedGrant, String), Refusal> {
+) -> Result<(AthanorId, AskedGrant, String, Vec<Also>), Refusal> {
     let athanor = call.enter(tx)?.athanor();
     let (rows, args) = (core.rows(tx), call.args());
     let client = through(&rows, athanor, args)?;
+    let shows = shown(&rows, athanor, args, &client)?;
     // Back to where they are signed in, which is where they are known.
     let session = call.session().ok_or(NO_SESSION)?;
     let session = rows.session(session.id())?.ok_or(NO_SESSION)?;
@@ -600,7 +621,7 @@ fn asked<'x>(
         scopes: args.scopes.clone().unwrap_or_default(),
         redirect_uri: format!("{}{CALLBACK_PATH}", home.as_str()),
     };
-    Ok((athanor, asked, client.sign_in_url))
+    Ok((athanor, asked, client.sign_in_url, shows))
 }
 
 /// Begins the grant `call` asks for: its person is to go to the address this
@@ -610,7 +631,7 @@ pub(crate) async fn begin(
     call: Admitted<VaultAuthorize>,
 ) -> Result<VaultAuthorizeAnswer, Refusal> {
     let call = Arc::new(call);
-    let (_, before, sign_in_url) = core
+    let (_, before, sign_in_url, _) = core
         .store
         .read({
             let (core, call) = (core.clone(), call.clone());
@@ -629,14 +650,14 @@ pub(crate) async fn begin(
     let begun = core.store.write(Lane::Normal, {
         let core = core.clone();
         move |tx| {
-            let (athanor, asked, sign_in_url) = asked(&core, tx, &call)?;
+            let (athanor, asked, _, shows) = asked(&core, tx, &call)?;
             if asked != before {
                 return Err(CLIENT_CHANGED);
             }
             // Everything that could refuse the change has. The signature is
             // used up in the commit that makes it.
             let signed = call.consume_confirmation(tx)?;
-            if !is_as_shown(&signed, &asked, &sign_in_url) {
+            if !signed.shows(&shows) {
                 return Err(CLIENT_CHANGED);
             }
             let (rows, now) = (core.rows_mut(tx), tx.now().0);
