@@ -287,7 +287,13 @@ jobs:
           mapfile -t packages < <(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
           shopt -s nullglob
           archives=("$RUNNER_TEMP"/prism-webview/*.deb)
-          if sudo apt-get install -y --no-install-recommends --no-download "${archives[@]}" "${packages[@]}"; then
+          # Let APT stage the local archives for dpkg with an empty source list.
+          offline_sources="$RUNNER_TEMP/prism-webview-offline"
+          mkdir -p "$offline_sources"
+          : >"$offline_sources/sources.list"
+          if sudo apt-get install -y --no-install-recommends \
+            -o "Dir::Etc::sourcelist=$offline_sources/sources.list" \
+            -o "Dir::Etc::sourceparts=$offline_sources" "${archives[@]}" "${packages[@]}"; then
             echo 'WebView packages installed without contacting the mirror.'
             exit 0
           fi
