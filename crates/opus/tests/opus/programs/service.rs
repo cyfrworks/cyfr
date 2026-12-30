@@ -18,6 +18,14 @@ use prima::ThreadId;
 use super::*;
 use crate::support::Folder;
 
+/// Waits for a session to end, for longer than that ever takes, and says that it
+/// was `which` where none does.
+async fn ends(ended: &mut tokio::sync::watch::Receiver<u64>, which: &str) {
+    let changed = tokio::time::timeout(Duration::from_secs(60), ended.changed()).await;
+    let changed = changed.unwrap_or_else(|_| panic!("it did not end: {which}"));
+    changed.unwrap();
+}
+
 /// How often a test asks the service what it has. Each asking is a message
 /// that can overtake one of the home's own.
 const LOOKS_EVERY: Duration = Duration::from_millis(2);
@@ -255,7 +263,7 @@ async fn a_session_ends_with_the_standing_that_started_it() {
     let _hears = home.runs("opus.standing");
     let mut ended = home.sanctum.store().signal(SESSION_ENDED);
     home.suspends(standing).await;
-    ended.changed().await.unwrap();
+    ends(&mut ended, "the session that the schedule started").await;
     let Some(BrainSaid::Over(over)) = brain.next().await else {
         panic!("it is over");
     };
@@ -270,14 +278,25 @@ async fn a_session_ends_with_the_standing_that_started_it() {
 }
 
 /// The schedule was paused and given back before anybody heard of either: a
-/// session that it started since goes on.
+/// session that it started since goes on. Those from before end: one as the next
+/// of its program is opened, and one of another program by the record of the
+/// loss, so that was heard of.
 #[tokio::test]
 async fn a_session_that_began_since_its_standing_was_given_back_goes_on() {
     let home = Home::open().await;
     FakeBrain::plays(&home.backends, brain::COMMAND);
     home.creates(&brain::thinker()).await.unwrap();
+    let mut other = brain::thinker();
+    other["program"] = json!("other");
+    home.creates(&other).await.unwrap();
     let (standing, turn) = home.started_by_a_schedule().await;
     let _before = home.thinks(&turn, brain::starting()).await.unwrap();
+    let of_the_other = BrainStart {
+        program: "other".to_owned(),
+        thread: brain::thread(3),
+        ..brain::starting()
+    };
+    let _of_the_other = home.thinks(&turn, of_the_other).await.unwrap();
     home.suspends(standing).await;
     let (sanctum, athanor) = (home.sanctum.clone(), home.athanor());
     let given_back = home.sanctum.store().write(Lane::Control, move |tx| {
@@ -285,27 +304,36 @@ async fn a_session_that_began_since_its_standing_was_given_back_goes_on() {
         sanctum.standings().reenable(tx, &grant, standing, None)
     });
     given_back.await.unwrap();
+    let open = async || {
+        let listed = home.lists().await;
+        let of = |name: &str| {
+            let program = listed.iter().find(|it| it["program"] == name).unwrap();
+            program["sessions"].as_array().unwrap().len()
+        };
+        (of("thinker"), of("other"))
+    };
+    assert_eq!(open().await, (1, 1));
     let turn = home.turns.begins((8, 1), home.me, Some(standing));
     let another = BrainStart {
         thread: brain::thread(2),
         ..brain::starting()
     };
     let _since = home.thinks(&turn, another).await.unwrap();
-    let open = async || {
-        let listed = home.lists().await;
-        listed[0]["sessions"].as_array().unwrap().len()
-    };
+    assert_eq!(open().await, (1, 1), "the next has the place of the last");
 
-    // The one from before ends by the record of the loss, so that was heard of.
     home.opus.start();
     let mut ended = home.sanctum.store().signal(SESSION_ENDED);
     ended.mark_unchanged();
     let _hears = home.runs("opus.standing");
-    ended.changed().await.unwrap();
-    assert_eq!(open().await, 1);
+    ends(&mut ended, "the session of the other program, from before").await;
+    assert_eq!(open().await, (1, 0));
     home.suspends(standing).await;
-    ended.changed().await.unwrap();
-    assert_eq!(open().await, 0);
+    ends(
+        &mut ended,
+        "the session from since, once it is paused again",
+    )
+    .await;
+    assert_eq!(open().await, (0, 0));
 }
 
 /// Whoever the home lets in no more has nothing running, whoever looks.
