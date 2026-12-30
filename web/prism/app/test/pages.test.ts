@@ -258,22 +258,22 @@ test("where a run's events stop before it is over the page says why and reads th
   const made = await shown(view);
   const events = made.classed("events")[0] as Page;
   const told = () => events.tagged("li").map((said) => said.textContent);
-  const notice = () => made.all.find((part) => part.getAttribute("role") === "status" && part.tagged("button").some((button) => button.textContent === "Try again")) as Page;
+  const notice = () => made.all.find((part) => part.getAttribute("role") === "status" && part.tagged("button").some((button) => button.textContent === "Try again"));
   const empty = made.classed("quiet").find((said) => said.textContent === "No events shown yet.") as Page;
-  assert.deepEqual([notice().hidden, empty.hidden], [true, false]);
+  assert.deepEqual([notice(), empty.hidden], [undefined, false]);
 
   // Refused before anything came, it does not read as a run that said nothing.
   kernel.stops(named, "rate_limited", "That was asked too often.");
-  assert.deepEqual([notice().hidden, empty.hidden], [false, true]);
-  assert.ok(notice().textContent.startsWith("That was asked too often."));
-  notice().button("Try again").click();
-  assert.deepEqual([notice().hidden, empty.hidden], [true, false]);
+  assert.equal(empty.hidden, true);
+  assert.ok(notice()?.textContent.startsWith("That was asked too often."));
+  notice()?.button("Try again").click();
+  assert.deepEqual([notice(), empty.hidden], [undefined, false]);
 
   kernel.says(named, { said: { n: 1 } }, 1);
   kernel.stops(named, "ended");
-  assert.deepEqual([notice().hidden, told()], [false, ['{"n":1}']]);
-  assert.ok(notice().textContent.startsWith("What comes here has stopped."));
-  notice().button("Try again").click();
+  assert.deepEqual(told(), ['{"n":1}']);
+  assert.ok(notice()?.textContent.startsWith("What comes here has stopped."));
+  notice()?.button("Try again").click();
   assert.deepEqual(told(), ['{"n":1}']);
   kernel.says(named, { said: { n: 1 } }, 1);
   kernel.says(named, { state: { state: "completed" } }, 2);
@@ -281,7 +281,7 @@ test("where a run's events stop before it is over the page says why and reads th
 
   // A run that is over has said all it had to.
   kernel.stops(named, "ended");
-  assert.equal(notice().hidden, true);
+  assert.equal(notice(), undefined);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
 });
@@ -293,12 +293,12 @@ test("what a feed last returned stays where its stream stops, and the page says 
   const values = made.classed("feed-values")[0] as Page;
   kernel.says("feed.values", { name: "weather", label: "Weather", at: 1, result: { value: 7 } }, 1);
   kernel.stops("feed.values", "ended");
-  const notice = made.all.find((part) => part.getAttribute("role") === "status" && !part.hidden && part.tagged("button").some((button) => button.textContent === "Try again")) as Page;
+  const notice = made.all.find((part) => part.getAttribute("role") === "status" && part.tagged("button").some((button) => button.textContent === "Try again")) as Page;
   assert.deepEqual([values.hidden, values.classed("row").length], [false, 1]);
   assert.ok(notice.textContent.startsWith("What comes here has stopped."));
   notice.button("Try again").click();
   kernel.says("feed.values", { name: "weather", label: "Weather", at: 2, result: { value: 8 } }, 1);
-  assert.deepEqual([notice.hidden, values.classed("row").length], [true, 1]);
+  assert.deepEqual([notice.textContent, values.classed("row").length], ["", 1]);
   assert.ok(values.textContent.includes("8"));
   view.end?.();
 });
@@ -319,8 +319,7 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
   kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
   assert.equal(typed.disabled, true);
   kernel.stops("program.output", "ended");
-  const notice = terminal.all.find((part) => part.getAttribute("role") === "status") as Page;
-  assert.equal(notice.hidden, true);
+  assert.throws(() => terminal.button("Try again"));
   view.end?.();
 });
 
