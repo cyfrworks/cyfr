@@ -17,6 +17,7 @@ use sanctum::Custody;
 use sanctum::testing::recipient::seal;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::watch;
 
 /// What this teller holds, in the place of every credential there is.
 pub const SECRET: &str = "sk-live-7f3Aq9";
@@ -29,6 +30,8 @@ pub struct Teller {
     looked: Arc<Mutex<Vec<usize>>>,
     /// Whether it answers nobody.
     away: Arc<AtomicBool>,
+    /// Whether it seals what it is asked to disclose, or keeps that back.
+    seals: watch::Sender<bool>,
 }
 
 impl Teller {
@@ -40,11 +43,13 @@ impl Teller {
         let listener = UnixListener::bind(&path).unwrap();
         let (asked, away) = (Arc::default(), Arc::new(AtomicBool::new(false)));
         let looked = Arc::<Mutex<Vec<usize>>>::default();
+        let (seals, sealing) = watch::channel(true);
         let teller = Self {
             path,
             asked: Arc::clone(&asked),
             looked: looked.clone(),
             away: away.clone(),
+            seals,
         };
         tokio::spawn(async move {
             while let Ok((stream, _)) = listener.accept().await {
@@ -52,7 +57,8 @@ impl Teller {
                     // It has the job, and breaks the wire: nobody asks again.
                     tokio::spawn(breaks(stream));
                 } else {
-                    tokio::spawn(one(stream, asked.clone(), looked.clone()));
+                    let heard = (asked.clone(), looked.clone(), sealing.clone());
+                    tokio::spawn(one(stream, heard));
                 }
             }
         });
@@ -69,6 +75,12 @@ impl Teller {
 
     pub fn looked(&self) -> Vec<usize> {
         self.looked.lock().unwrap().clone()
+    }
+
+    /// It has what it is asked to disclose and seals none of it from here
+    /// on, or seals it all.
+    pub fn keeps_back(&self, kept: bool) {
+        self.seals.send_replace(!kept);
     }
 
     /// It masks nothing and discloses nothing from here on, or does again.
@@ -105,11 +117,14 @@ async fn says(stream: &mut UnixStream, exchange: &mut Exchange, frame: Frame) {
     let _ = stream.write_all(&frame.write().unwrap()).await;
 }
 
-async fn one(
-    mut stream: UnixStream,
-    asked: Arc<Mutex<Vec<&'static str>>>,
-    looked: Arc<Mutex<Vec<usize>>>,
-) {
+/// What it was asked and handed, and whether it seals.
+type Heard = (
+    Arc<Mutex<Vec<&'static str>>>,
+    Arc<Mutex<Vec<usize>>>,
+    watch::Receiver<bool>,
+);
+
+async fn one(mut stream: UnixStream, (asked, looked, mut sealing): Heard) {
     let mut exchange = Exchange::new();
     let Some(Frame::Control(control)) = hears(&mut stream, &mut exchange).await else {
         return;
@@ -127,6 +142,8 @@ async fn one(
             assert_eq!(values.len(), 1);
             let of = &values[0].binding;
             assert!(to.is_of(of.home, of.athanor, generation));
+            // Never closed: the teller that seals has the other end.
+            let _ = sealing.wait_for(|seals| *seals).await;
             let sealed = seal(of.home, &to, SECRET.as_bytes());
             says(&mut stream, &mut exchange, Answer::Disclosed(sealed).into()).await;
         }

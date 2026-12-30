@@ -136,6 +136,7 @@ impl Home {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(rooms.clone()),
+            Arc::new(opus::testkit::NobodyWaits),
         );
         let [sender, recipient, other, outsider] =
             [1, 2, 3, 4].map(|n| PersonId::mint(1, numbered(n)));

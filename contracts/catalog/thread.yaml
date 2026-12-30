@@ -109,7 +109,7 @@ operations:
     scope: athanor
     kernel_only: false
     replay: safe
-    reduces_authority: false
+    reduces_authority: true
     recorded: true
     resource: { arg: thread, kind: thread }
     args:
@@ -125,7 +125,8 @@ operations:
         required: [turn]
         properties:
           turn: { $ref: "#/$defs/TurnId" }
-      # Nothing was going on, or the answer had already landed.
+      # Nothing was going on, or the answer had already landed. What was said
+      # there by now is held back all the same.
       idle: { type: object, additionalProperties: false, properties: {} }
     comes_to: { stopped: done, idle: nothing }
     words:

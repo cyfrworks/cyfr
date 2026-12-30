@@ -5,6 +5,7 @@
 // what each button asks the home for, and what is never on a screen.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
 import { APPEARANCE_PATH, Appearance } from "../src/appearance.ts";
@@ -15,13 +16,15 @@ import type { View } from "../src/dom.ts";
 import { el, sure } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
-import { type Ground, when } from "../src/parts.ts";
+import { type Choice, Choices, type Ground, picker, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
 import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
+import { BUILT_NOTHING } from "../src/reasons.ts";
+import { PROGRAM, WORLD } from "../src/starters.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
@@ -29,6 +32,7 @@ import { Page, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
+const WHERE = "Or a note in this thread of yours";
 const SHARED = THREAD.replace("thr_", "sth_");
 
 /** What a page stands on, over the stub's roster and `answers`. */
@@ -62,7 +66,9 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
     const control = field.tagged("input", "select", "textarea")[0] as Page;
     if (typeof value === "boolean") control.checked = value;
     else control.value = value;
+    control.dispatch("change");
   }
+  made.open = true;
   made.button(title).click();
   for (let turn = 0; turn < 5; turn++) await settle();
 }
@@ -305,7 +311,7 @@ test("a decision says what was asked, what came of it and why, in words a person
 });
 
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
-  const { ground: on, kernel } = await ground({ "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
+  const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: "ent_1", name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } }, "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
   const made = await shown(view);
   await fill(made, "New schedule", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * 1-5", Reagent: "r:local.http", Function: "api#fetch", With: '{"url":"https://a.example"}' });
@@ -319,12 +325,85 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.match(made.classed("trouble")[0]?.textContent ?? "", /missing, or cannot be read/);
 
   await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.http", Function: "api#fetch" });
+  assert.equal(kernel.asked("webhook.create")[0]?.signed_with, "ent_1");
   assert.deepEqual(kernel.asked("webhook.create")[0]?.sent, { header: "x-hub-signature-256", delivery: "x-github-delivery", prefix: "sha256=" });
   const credential = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   await fill(made, "Add this program", { Called: "shell", Command: "bash", Environment: `A=b=c\nKEY=${credential}\nnothing`, "Megabytes of a folder it keeps, or 0": "50", "May reach": "a.example, b.example" });
   assert.deepEqual(kernel.asked("program.create"), [{ program: "shell", way: "terminal", command: "bash", folder: { kept: { megabytes: 50 } }, hosts: ["a.example", "b.example"], environment: [{ name: "A", is: { text: "b=c" } }, { name: "KEY", is: { credential: { entry: credential } } }] }]);
   view.end?.();
   assert.equal(kernel.reading.size, 0);
+});
+
+test("a note's thread and a webhook's secret are chosen by what they are called, of those that can be", async () => {
+  const thread = (n: number) => `thr_01a09fee-045b-770b-b745-a62792bb000${n}`;
+  const entry = (n: number) => `ent_01a09fee-045b-770b-b745-a62792bb000${n}`;
+  const own = (n: number, more: Json): Json => ({ id: thread(n), kind: "workspace", title: "Workshop", archived: false, at: n, ...more });
+  const secret = (n: number, name: string, more: Json = {}): Json => ({ entry: entry(n), name, kind: "signing", state: "live", hosts: ["a.example"], ...more });
+  const { ground: on, kernel } = await ground({
+    // Each comes a page at a time, and all of it is there to choose from.
+    "thread.list": ({ before }: Json) => ({ threads: before ? { threads: [own(1, { title: "Garden" }), own(2, { kind: "crew", title: "Sums", member: "ada" })] } : { threads: [own(5, { kind: "daily", title: "Today" }), own(4, {}), own(3, {})], next: thread(3) } }),
+    "vault.list": ({ after }: Json) => ({ entries: after ? { entries: [secret(4, "gitlab")], more: false } : { entries: [secret(1, "github"), secret(2, "old", { state: "revoked" }), secret(3, "weather", { kind: "api_key" })], more: true } }),
+    "webhook.create": { created: { path: "/h", webhook: "std" } },
+  });
+  const made = await shown(automation(on));
+  const options = (title: string, label: string) => (form(made, title).tagged("label").find((held) => held.tagged("span")[0]?.textContent === label) as Page).tagged("option");
+  const offered = (title: string, label: string) => options(title, label).map((option) => option.textContent);
+  /** What a person sends by choosing what reads `words`. */
+  const choice = (label: string, words: string) => options("New webhook", label).find((option) => option.textContent === words)?.getAttribute("value") as string;
+  assert.deepEqual(offered("New webhook", "Signed with"), ["Choose one", "github", "gitlab"]);
+  for (const title of ["New webhook", "New schedule"]) {
+    const [none, one, other, ...rest] = offered(title, "Or a note in this thread of yours") as [string, string, string];
+    assert.deepEqual([none, ...rest], ["None", "Garden", "Sums, with ada"]);
+    // Two of one title are told apart.
+    assert.ok(one.startsWith("Workshop, begun ") && other.startsWith("Workshop") && one !== other, `${one} / ${other}`);
+  }
+  const [first, second] = offered("New webhook", WHERE).slice(1, 3) as [string, string];
+  const sent = [];
+  for (const [secret, words] of [["gitlab", "Garden"], ["github", first], ["github", second]] as const) {
+    await fill(made, "New webhook", { Called: "Pushes", "Signed with": choice("Signed with", secret), [WHERE]: choice(WHERE, words), "Which says": "Look" });
+    const { signed_with, starts } = kernel.asked("webhook.create").at(-1) as Json;
+    sent.push([signed_with, starts]);
+  }
+  const note = (n: number) => ({ thread: { thread: thread(n), note: "Look" } });
+  assert.deepEqual(sent[0], [entry(4), note(1)]);
+  assert.deepEqual(new Set(sent.slice(1).map((one) => JSON.stringify(one))), new Set([3, 4].map((n) => JSON.stringify([entry(1), note(n)]))));
+});
+
+test("what a schedule or a webhook starts is one whole thing, and what is missing of it or too much is said", async () => {
+  const { ground: on, kernel } = await ground({
+    "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } },
+    "vault.list": { entries: { entries: [{ entry: "ent_1", name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } },
+    "schedule.set": { set: { schedule: "std" } },
+    "webhook.create": { created: { path: "/h", webhook: "std" } },
+  });
+  const made = await shown(automation(on));
+  const none = { Reagent: "", Function: "", [WHERE]: "", "Which says": "" };
+  for (const [title, op, first] of [["New schedule", "schedule.set", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * *" }], ["New webhook", "webhook.create", { Called: "Pushes", "Signed with": "ent_1" }]] as const) {
+    for (const [target, said] of [
+      [{}, /^What it starts is missing/],
+      [{ Reagent: "r:local.http" }, /^Which function/],
+      [{ Function: "api#fetch" }, /^Which reagent/],
+      [{ [WHERE]: THREAD }, /^What the note says/],
+      [{ "Which says": "Look" }, /^Which thread/],
+      [{ Reagent: "r:local.http", Function: "api#fetch", [WHERE]: THREAD, "Which says": "Look" }, /clear the other/],
+      [{ Reagent: "r:local.http", Function: "api#fetch", "Which says": "Look" }, /clear the other/],
+    ] as [Record<string, string>, RegExp][]) {
+      await fill(made, title, { ...first, ...none, ...target });
+      assert.match(form(made, title).classed("trouble")[0]?.textContent ?? "", said, `${title} ${JSON.stringify(target)}`);
+    }
+    assert.deepEqual(kernel.asked(op), []);
+    // The draft is still there, and one thing taken out of it is enough.
+    await fill(made, title, { Reagent: "", Function: "", [WHERE]: THREAD });
+    assert.deepEqual(kernel.asked(op).map(({ starts }) => starts), [{ thread: { thread: THREAD, note: "Look" } }]);
+  }
+});
+
+test("what there is none of to choose says how to come by one", async () => {
+  const { ground: on } = await ground({ "thread.list": { threads: { threads: [] } } });
+  const made = await shown(automation(on));
+  const said = (label: string) => form(made, "New webhook").tagged("label").find((held) => held.tagged("span")[0]?.textContent === label)?.tagged("option")[0]?.textContent;
+  assert.match(said("Signed with") ?? "", /Add one under Settings, Credentials/);
+  assert.match(said("Or a note in this thread of yours") ?? "", /Begin one first/);
 });
 
 /** Chooses between every one there is and only those named, in the field `legend` of a form. */
@@ -658,7 +737,7 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Put files here").click();
   for (let turn = 0; turn < 20; turn++) await settle();
   assert.deepEqual(kernel.picks, [{ accept: [], many: true }]);
-  assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, undefined, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
+  assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, 0, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
 
   const [held, revoked]: [Blob[], string[]] = [[], []];
   t.mock.method(URL, "createObjectURL", (blob: Blob) => (held.push(blob), `blob:null/${held.length}`));
@@ -677,6 +756,195 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.equal(long.tagged("pre")[0]?.textContent.length, 50_000);
   long.button("Its folder").click();
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
+});
+
+/** A home that holds files as one does: over another revision than was seen it writes nothing. */
+function holding(held: Record<string, { revision: number; text: string; isBinary?: true }>) {
+  const read = ({ path, from = 0 }: Json) => {
+    const there = held[path];
+    const next = there && from + 40_000 < there.text.length ? { next: from + 40_000 } : {};
+    const piece = there?.text.slice(from, from + 40_000) ?? "";
+    return there ? { piece: { content: there.isBinary ? { base64: Buffer.from(piece, "latin1").toString("base64") } : { text: piece }, revision: there.revision, size: there.text.length, ...next } } : refusal("file_not_found", "There is no such file.", "not_found");
+  };
+  const write = ({ path, seen, behind, content }: Json) => {
+    const there = held[path];
+    const at = { revision: there?.revision ?? 0, size: there?.text.length ?? 0 };
+    const text = content.text ?? Buffer.from(content.base64, "base64").toString();
+    // What it has already it is not written again, whatever was seen: that is said of it.
+    const isThere = behind ? at.size === behind + text.length && there?.text.endsWith(text) : there?.text === text;
+    if (isThere) return { written: { ...at, already: true } };
+    if ((seen !== undefined && seen !== at.revision) || (behind && behind !== at.size)) return { changed: at };
+    held[path] = { revision: at.revision + 1, text: behind ? there?.text + text : text };
+    return { written: { revision: at.revision + 1, size: held[path].text.length } };
+  };
+  return { "file.read": read, "file.write": write };
+}
+const picked = (name: string, text: string) => ({ name, media: "", size: text.length, bytes: new Uint8Array(Buffer.from(text)).buffer });
+
+test("a new text file never takes the place of one that is there unless its person says so, and another name is a new file", async () => {
+  const held: Json = { "data/notes.md": { revision: 4, text: "old" } };
+  const { ground: on } = await ground(holding(held as never));
+  const made = await shown(files(on));
+  const open = form(made, "New text file");
+  await fill(made, "New text file", { Called: "notes.md", Content: "typed" });
+  assert.deepEqual([held["data/notes.md"].text, open.tagged("textarea")[0]?.value], ["old", "typed"]);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^There is a notes\.md here already, 3 bytes\./);
+  assert.equal(open.tagged("pre")[0]?.textContent, "old");
+
+  // The yes was asked for that file: another name takes the question back, and is asked of anew.
+  const name = open.tagged("input")[0] as Page;
+  name.value = "mine.md";
+  name.dispatch("input");
+  assert.equal(open.classed("trouble")[0]?.textContent, "");
+  held["data/mine.md"] = { revision: 2, text: "also old" };
+  open.button("New text file").click();
+  await shown({ element: made as never });
+  assert.equal(held["data/mine.md"].text, "also old");
+  open.button("Replace it").click();
+  await shown({ element: made as never });
+  assert.deepEqual([held["data/mine.md"], held["data/notes.md"].text], [{ revision: 3, text: "typed" }, "old"]);
+});
+
+test("what would be replaced is shown whole, or says that it is not and is there to be downloaded", async () => {
+  const [long, huge] = ["0123456789".repeat(10_000), "h".repeat(2_000_001)];
+  const held = { "data/long.txt": { revision: 4, text: long }, "data/a.bin": { revision: 5, text: "\u00ff\u00fe", isBinary: true as const }, "data/huge.txt": { revision: 6, text: huge } };
+  const listed = Object.entries(held).map(([path, { revision, text }], at) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: at * 86_400_000 } }));
+  const { ground: on, kernel } = await ground({ ...holding(held), "file.list": ({ after }: Json) => ({ files: after ? { files: listed.slice(1) } : { files: listed.slice(0, 1), next: "long.txt" } }) });
+  const made = await shown(files(on));
+  const open = form(made, "New text file");
+  const tries = async (name: string) => {
+    await fill(made, "New text file", { Called: name, Content: "mine" });
+    for (let turn = 0; turn < 60; turn++) await settle();
+  };
+  await tries("long.txt");
+  assert.deepEqual([open.tagged("pre")[0]?.textContent === long, open.classed("send")[0]?.textContent], [true, "Replace it"]);
+  open.button("Cancel").click();
+
+  for (const [name, why, at] of [["a.bin", "It is not text. It is 2 bytes", 1], ["huge.txt", "It is too long to show here. It is 2.0 MB", 2]] as const) {
+    await tries(name);
+    const written = new Date(at * 86_400_000).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+    assert.ok(open.textContent.includes(`${why}, written ${written}. Download it to look at it before it is replaced.`), name);
+    assert.deepEqual(open.tagged("pre"), []);
+    open.button("Download the one that is here").click();
+    await settle();
+    assert.deepEqual(kernel.hosted.at(-1), ["download", `data/${name}`]);
+    const reads = kernel.asked("file.write").length;
+    open.button("Replace it unseen").click();
+    await shown({ element: made as never });
+    assert.deepEqual([kernel.asked("file.write").length - reads, kernel.asked("file.write").at(-1)?.seen], [1, at + 4]);
+  }
+});
+
+test("a file put here never takes the place of one that is there unless its person says so, and none is lost in silence", async () => {
+  const held: Json = { "data/notes.md": { revision: 4, text: "old" } };
+  const writes = holding(held as never);
+  let away = false;
+  const { ground: on, kernel } = await ground({ ...writes, "file.write": (args: Json) => (away && (args.path === "data/late.txt" || args.behind) ? refusal("unavailable", "Your CYFR is out of reach.") : writes["file.write"](args)) });
+  const view = files(on);
+  const made = await shown(view);
+  const waits = () => made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => [row.tagged("strong")[0]?.textContent, row.classed("quiet")[0]?.textContent]);
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 20; turn++) await settle();
+  };
+  const big = "b".repeat(200_000);
+  away = true;
+  kernel.picked = [picked("notes.md", "new"), picked("late.txt", "late"), picked("big.bin", big), picked("free.txt", "free")];
+  await press("Put files here");
+  assert.deepEqual(waits(), [
+    ["notes.md", "There is one here already, 3 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."],
+    ["late.txt", "It was not put here. Your CYFR is out of reach."],
+    ["big.bin", "Only a part of it was put here. Your CYFR is out of reach."],
+  ]);
+  assert.deepEqual([held["data/notes.md"].text, held["data/free.txt"].text], ["old", "free"]);
+  assert.ok(made.tagged("pre").some((shown) => shown.textContent === "old"), "what would be replaced is shown");
+  assert.equal(made.classed("feedback")[0]?.textContent, "Not every file was put here: see below.");
+
+  // What was there changed again since it was asked: that is asked too.
+  held["data/notes.md"] = { revision: 5, text: "newer" };
+  await press("Replace it");
+  assert.deepEqual([held["data/notes.md"].text, waits().at(-1)], ["newer", ["notes.md", "There is one here already, 5 bytes. It was not replaced. If you replace it, it is gone at once, before all of yours is here."]]);
+  await press("Replace it");
+  away = false;
+  await press("Try again");
+  await press("Try again");
+  assert.deepEqual([held["data/notes.md"].text, held["data/late.txt"].text, held["data/big.bin"].text === big, waits()], ["new", "late", true, []]);
+
+  // A page that is left asks for no files any more: what would be chosen then would go nowhere.
+  assert.equal(kernel.picking?.aborted, false);
+  view.end?.();
+  assert.equal(kernel.picking?.aborted, true);
+});
+
+test("a piece of an upload goes behind that very upload alone, however alike another file there is", async () => {
+  const [first, rest] = ["a".repeat(180_000), "b".repeat(1_000)];
+  const held: Json = { "data/big.txt": { revision: 4, text: first }, "data/same.txt": { revision: 2, text: "same" } };
+  const home = holding(held as never);
+  let meanwhile = () => {};
+  const { ground: on, kernel } = await ground({ ...home, "file.write": (args: Json) => (args.behind && meanwhile(), home["file.write"](args)) });
+  const view = files(on);
+  const made = await shown(view);
+  const waits = () => made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => row.tagged("strong")[0]?.textContent);
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 40; turn++) await settle();
+  };
+  // Its first piece is all of the file that is there: that is another's, and nothing is hung on it. A file that is the same whole is there.
+  kernel.picked = [picked("big.txt", first + rest), picked("same.txt", "same")];
+  await press("Put files here");
+  assert.deepEqual([held["data/big.txt"].revision, held["data/big.txt"].text.length, waits()], [4, 180_000, ["big.txt"]]);
+
+  // Somebody puts another there between two pieces, as long as all of this one and with the same end.
+  const theirs = "c".repeat(180_000) + rest;
+  meanwhile = () => {
+    held["data/big.txt"] = { revision: 9, text: theirs };
+    meanwhile = () => {};
+  };
+  await press("Replace it");
+  assert.equal(held["data/big.txt"].text === theirs, true);
+  assert.deepEqual([waits(), made.tagged("pre").some((shown) => shown.textContent === theirs)], [["big.txt"], true]);
+  await press("Replace it");
+  assert.deepEqual([held["data/big.txt"].text === first + rest, waits()], [true, []]);
+});
+
+test("what is downloaded before a file is replaced is the one that was described, or the one there is now is described", async () => {
+  const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff\u00fe", isBinary: true } };
+  const file = held["data/a.bin"];
+  const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": () => ({ files: { files: [{ file: { name: "a.bin", revision: file.revision, size: file.text.length, written_at: 1 } }] } }) });
+  const changes = () => void ((file.revision += 1), (file.text += "\u00ff"));
+  const view = files(on);
+  const made = await shown(view);
+  kernel.picked = [picked("a.bin", "mine")];
+  made.button("Put files here").click();
+  await shown(view);
+  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await shown(view);
+  const open = form(made, "New text file");
+  const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+  const download = kernel.download.bind(kernel);
+  let size = 2;
+  for (const prompt of [() => open, upload]) {
+    for (const isDuring of [false, true]) {
+      assert.ok(prompt().textContent.includes(`It is ${size} bytes`), `${size}`);
+      const saved = kernel.hosted.length;
+      if (!isDuring) changes();
+      kernel.download = (of) => (isDuring && changes(), download(of));
+      prompt().button("Download the one that is here").click();
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+      size++;
+      // One that is another already is not saved at all.
+      assert.deepEqual([kernel.hosted.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed or removed meanwhile/);
+    }
+    // The other prompt is still of the one it was made of: it is not replaced by that.
+    if (prompt !== upload) {
+      upload().button("Download the one that is here").click();
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+    }
+  }
+  upload().button("Replace it unseen").click();
+  await shown(view);
+  assert.deepEqual([kernel.asked("file.write").at(-1)?.seen, held["data/a.bin"].text], [9, "mine"]);
 });
 
 test("deleting a folder says how many files go with it, and only those that were counted go", async () => {
@@ -734,6 +1002,89 @@ test("the file that keeps how a person's Prism looks says what it is, and is cha
   const [theme, lens] = [THEMES.find(({ id }) => id === "system"), LENSES.find(({ id }) => id === "studio")];
   assert.ok(its.textContent.includes(`Removed or renamed, it is not found the next time Prism looks, and Prism goes back to ${theme?.name} and the ${lens?.name} view.`));
   assert.doesNotMatch((await shown(files(on, "data/notes.md"))).textContent, /Removed or renamed/);
+});
+
+test("a prompt goes with the file it is about, and an answer that comes late brings none back", async () => {
+  const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true }, "data/b.bin": { revision: 6, text: "\u00ff\u00ff", isBinary: true } };
+  const listed = () => ({ files: { files: Object.entries(held).map(([path, { revision, text }]: [string, Json]) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: 1 } })) } });
+  const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": listed });
+  const view = files(on);
+  const made = await shown(view);
+  const rest = async () => {
+    for (let turn = 0; turn < 3; turn++) await shown(view);
+  };
+  kernel.picked = [picked("a.bin", "mine")];
+  made.button("Put files here").click();
+  await rest();
+  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await rest();
+  const open = form(made, "New text file");
+  const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+  const offered = "Download the one that is here";
+
+  // It is gone by the time it is to be downloaded: nothing is saved, and there is nothing to replace.
+  delete held["data/a.bin"];
+  for (const prompt of [open, upload()]) {
+    prompt.button(offered).click();
+    await rest();
+  }
+  assert.deepEqual(kernel.hosted, []);
+  assert.throws(() => open.button(offered));
+  assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, open.tagged("textarea")[0]?.value], ["New text file", "What was here is gone. Nothing was saved, and what you filled in is still here.", "typed"]);
+  assert.match(upload().textContent, /The one that was here is gone, and this one was not put here\./);
+
+  // Another name was typed while the one before was still being downloaded, and that changed: what is asked is of the new name alone.
+  const path = open.tagged("input")[0] as Page;
+  path.value = "b.bin";
+  path.dispatch("input");
+  await fill(made, "New text file", {});
+  await rest();
+  let come: () => void = () => {};
+  const download = kernel.download.bind(kernel);
+  kernel.download = async (of) => (await new Promise<void>((resolve) => (come = resolve)), download(of));
+  open.button(offered).click();
+  await rest();
+  path.value = "c.txt";
+  path.dispatch("input");
+  held["data/b.bin"].revision = 7;
+  come();
+  await rest();
+  assert.deepEqual([open.classed("send")[0]?.textContent, open.classed("trouble")[0]?.textContent, made.classed("trouble")[0]?.textContent], ["New text file", "", ""]);
+  assert.throws(() => open.button(offered));
+});
+
+test("a file that goes or changes as it is downloaded takes its prompt with it, and one that could not be saved keeps it", async () => {
+  for (const [refused, isLeft] of [[refusal("file_not_found", "There is no such file.", "not_found"), false], [refusal("file_changed", "That file changed while it was read. Try again."), false], [refusal("piece_invalid", "Nothing is read from there. Read on from what the piece before named.", "invalid_argument"), false], [refusal("too_large", "That file is over 64 MB, more than this page saves.", "invalid_argument"), true]] as const) {
+    const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } };
+    const listed = () => ({ files: { files: Object.entries(held).map(([path, { revision, text }]: [string, Json]) => ({ file: { name: path.slice(5), revision, size: text.length, written_at: 1 } })) } });
+    const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": listed });
+    const view = files(on);
+    const made = await shown(view);
+    const rest = async () => {
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+    };
+    kernel.picked = [picked("a.bin", "mine")];
+    made.button("Put files here").click();
+    await rest();
+    await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+    await rest();
+    const open = form(made, "New text file");
+    const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+    // It was still there as the download began, and the kernel found another as it read on.
+    kernel.download = async () => {
+      if (refused.refusal.reason === "file_not_found") delete held["data/a.bin"];
+      if (["file_changed", "piece_invalid"].includes(refused.refusal.reason)) held["data/a.bin"] = { revision: 6, text: "text by now" };
+      throw refused;
+    };
+    for (const prompt of [() => open, upload]) {
+      if (!isLeft) Object.assign(held, { "data/a.bin": { revision: 5, text: "\u00ff", isBinary: true } });
+      prompt().button("Download the one that is here").click();
+      await rest();
+      const labels = prompt().tagged("button").map(({ textContent }) => textContent);
+      assert.equal(labels.includes("Replace it unseen"), isLeft, refused.message);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", isLeft ? /over 64 MB/ : /changed or removed meanwhile/);
+    }
+  }
 });
 
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
@@ -915,7 +1266,250 @@ test("a crew member's tools are sent only where they were changed, and one who i
   const named = { [words("crew.set").labels.name as string]: "Bo", [Text]: "Help." };
   await fill(made, "Add one to your crew", { ...named, [Tools]: " " });
   await fill(made, "Add one to your crew", { ...named, [Tools]: "file.read note.add" });
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", text: "Help." }, { name: "Bo", text: "Help.", tools: ["file.read", "note.add"] }]);
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", seen: 0, text: "Help." }, { name: "Bo", seen: 0, text: "Help.", tools: ["file.read", "note.add"] }]);
+});
+
+test("a crew member who was changed elsewhere is not saved over unseen: what was typed stays, and what is there now is shown", async () => {
+  const labels = words("crew.set").labels as { text: string; tools: string };
+  const member = (revision: number, text: string) => ({ name: "Ada", brain: { program: { name: "claude" } }, retired: false, revision, shipped: false, text, tools: ["file.read"] });
+  let held = member(3, "Be brief.");
+  const { ground: on, kernel } = await ground({
+    "crew.list": ({ after }: Json) => (after ? { crew: { members: [held] } } : { crew: { members: [{ ...member(1, "Yours."), name: "aqua" }], next: "aqua" } }),
+    "crew.set": ({ seen, text }: Json) => (seen === held.revision ? { set: { member: (held = member(seen + 1, text)) } } : { changed: { revision: held.revision } }),
+  });
+  const made = await shown(settings(on, "aqua"));
+  made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Crew")?.button("More").click();
+  await settle();
+  made.classed("row").find((row) => row.textContent.includes("Ada"))?.button("Change").click();
+  held = member(4, "Be thorough.");
+
+  await fill(made, "Change Ada", { [labels.text]: "Be kind." });
+  const open = form(made, "Change Ada");
+  const typed = open.tagged("textarea")[0] as Page;
+  assert.deepEqual([open.getAttribute("open"), typed.value, held.text], ["", "Be kind.", "Be thorough."]);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^Ada was changed elsewhere since you opened this\. Nothing was saved/);
+  assert.deepEqual([open.tagged("dt").map((of) => of.textContent), open.tagged("dd").map((of) => of.textContent)], [[labels.text], ["Be thorough."]]);
+  assert.throws(() => open.button("Change Ada"));
+
+  // Whoever leaves the form there has agreed to nothing: it is asked anew.
+  open.button("Cancel").click();
+  open.open = true;
+  await fill(made, "Change Ada", {});
+  assert.equal(held.text, "Be thorough.");
+  open.button("Save mine over it").click();
+  await settle();
+  assert.deepEqual([held, kernel.asked("crew.set").map(({ seen }) => seen)], [member(5, "Be kind."), [3, 3, 4]]);
+  assert.equal(form(made, "Change Ada"), undefined);
+});
+
+test("a file of a source that was changed elsewhere is not removed, and the page says so", async () => {
+  const { ground: on, kernel } = await ground({ "source.write": { changed: { revision: 9 } } });
+  const made = await shown(entry(on, "t:local.weather-lookup"));
+  const read = kernel.asked("entry.inspect").length;
+  made.button("Remove").click();
+  await settle();
+  assert.match(made.classed("trouble")[0]?.textContent ?? "", /changed elsewhere since this page read it, and nothing was done/);
+  assert.equal(kernel.asked("entry.inspect").length, read);
+});
+
+test("a picker shows what it is handed by its words, finds in a long list, and keeps no choice that is there no more", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  let chosen = 0;
+  const free = picker("Thread", choices, { chose: () => void chosen++ });
+  const kept = picker("Thread", choices, { value: "gone", optional: true });
+  const [one, other] = [free, kept].map(({ element }) => element as unknown as Page) as [Page, Page];
+  const shows = (of: Page) => of.tagged("option").map((option) => option.textContent);
+  const pick = (value: string) => {
+    const select = one.tagged("select")[0] as Page;
+    select.value = value;
+    select.dispatch("change");
+  };
+  assert.deepEqual([shows(one), shows(other), kept.read()], [["Loading…"], ["Loading…", "Loading…"], "gone"]);
+
+  await choices.offer(Promise.resolve([["a", "Garden"], ["b", "Plans"]]));
+  assert.deepEqual([shows(one), shows(other)], [["Choose one", "Garden", "Plans"], ["None", "Not in this list any more", "Garden", "Plans"]]);
+  assert.deepEqual([free.read(), kept.read(), one.tagged("input")], [undefined, "gone", []]);
+  pick("b");
+  assert.deepEqual([free.read(), chosen], ["b", 1]);
+
+  const many = Array.from({ length: 20 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]);
+  await choices.offer(Promise.resolve([...many, ["b", "Plans"]]));
+  // A choice is of the list it was made from: of another, none is made yet.
+  assert.deepEqual([free.read(), shows(one).length], [undefined, 22]);
+  pick("b");
+  const find = one.tagged("input")[0] as Page;
+  find.value = "THREAD 1";
+  find.dispatch("input");
+  // What is chosen stays in sight, whatever is looked for.
+  assert.deepEqual(shows(one), ["Choose one", "Thread 1", ...Array.from({ length: 10 }, (_, at) => `Thread ${at + 10}`), "Plans"]);
+  assert.equal(free.read(), "b");
+
+  // An older reading that comes late is not shown over a newer one, and one that failed does not say that there are none.
+  let late: (choices: Choice[]) => void = () => {};
+  const older = choices.offer(new Promise((come) => (late = come)));
+  await choices.offer(Promise.resolve([["a", "Garden"]]));
+  late([["b", "Plans"]]);
+  await older;
+  assert.deepEqual([shows(one), free.read()], [["Choose one", "Garden"], undefined]);
+  await choices.offer(Promise.reject(new Error("away")));
+  assert.deepEqual([shows(one), shows(other), kept.read()], [["This list could not be read."], ["This list could not be read.", "This list could not be read."], "gone"]);
+  await choices.offer(Promise.resolve([]));
+  assert.deepEqual([shows(one), kept.read()], [["You have none."], "gone"]);
+});
+
+test("files are offered to whoever was chosen of the thread that is chosen, and to nobody while who sits there is not known", async () => {
+  const [garden, plans] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
+  const seats = { people: { more: false, people: [ME, OTHER_PERSON] } };
+  let sits: unknown = seats;
+  let come: (offers: unknown) => void = () => {};
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [garden, plans].map((thread, at) => ({ thread, title: ["Garden", "Plans"][at], archived: false })) } },
+    "shared_thread.people": () => sits,
+    "file.offers": ({ thread }: Json) => (thread === garden ? { offers: { offers: [] } } : new Promise((resolve) => (come = resolve))),
+    "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const chooses = async (id: string) => {
+    thread.value = id;
+    thread.dispatch("change");
+    await shown(view);
+  };
+  await chooses(garden);
+  const open = form(made, "Offer files to someone");
+  open.open = true;
+  const to = open.tagged("select")[0] as Page;
+  to.value = OTHER_PERSON;
+  to.dispatch("change");
+
+  // Who sits in the next thread is still being read, and then was not.
+  let late: (people: unknown) => void = () => {};
+  for (const next of [new Promise((resolve) => (late = resolve)), refusal("unavailable", "Your CYFR is out of reach.")]) {
+    sits = next;
+    await chooses(plans);
+    open.button("Offer files to someone").click();
+    await shown(view);
+    assert.deepEqual([to.value, kernel.asked("file.offer")], ["", []]);
+    assert.match(open.classed("trouble")[0]?.textContent ?? "", /^To is missing/);
+    late(seats);
+    await shown(view);
+    // The same person sits there too, and was chosen for the other thread.
+    assert.equal(to.value, "");
+  }
+
+  // The offers of a thread that is chosen no more are not shown when they come.
+  await chooses("");
+  come({ offers: { offers: [{ offer: "ofr_2", files: [{ name: "a.txt", size: 1 }], from: OTHER_PERSON, to: ME, state: "offered", expires_at: 1 }] } });
+  await shown(view);
+  assert.ok(!made.textContent.includes("a.txt"));
+  assert.equal(open.hidden, true);
+});
+
+test("shared threads that read alike are told apart by who sits there, and then by when they were begun, and never by an id", async () => {
+  const id = (hour: number, end: string) => `sth_${(Date.UTC(2027, 0, 31, hour)).toString(16).padStart(12, "0").replace(/^(.{8})/, "$1-")}-770b-b745-a62792bb87${end}`;
+  const [garden, one, other, third] = [id(8, "01"), id(9, "02"), id(10, "03"), id(11, "04")];
+  const { ground: on } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [[garden, "Garden"], [one, "Plans"], [other, "Plans"], [third, "Plans"]].map(([thread, title]) => ({ thread, title, archived: false })) } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: [ME, ...(thread === third ? [] : [OTHER_PERSON])] } }),
+  });
+  const words = (await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent) ?? [];
+  const at = (hour: number) => new Date(Date.UTC(2027, 0, 31, hour)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  assert.deepEqual(words, ["Choose one", "Garden", `Plans, with @bob, begun ${at(9)}`, `Plans, with @bob, begun ${at(10)}`, "Plans"]);
+});
+
+test("no two choices read alike, whatever people and threads are called and whenever they were begun", async () => {
+  // Three threads of one title, begun in the same second: two with somebody called alike, and one with the same person as the first.
+  const id = (end: string) => `sth_01a09fee-045b-770b-b745-a62792bb87${end}`;
+  const [EVE, OTHER_EVE] = ["usr_01a09fee-045b-770b-b745-a62792bb87e1", "usr_01a09fee-045b-770b-b745-a62792bb87e2"];
+  const sits: Record<string, string[]> = { [id("01")]: [EVE], [id("02")]: [OTHER_EVE], [id("03")]: [EVE], [id("04")]: [EVE, OTHER_EVE] };
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [...Object.keys(sits)].reverse().map((thread) => ({ thread, title: "Plans", archived: false })) } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: sits[thread] ?? [] } }),
+    // Two people hold one name: where a person becomes words they are told apart, by the end of their ids and by no account.
+    "shared_thread.everyone": { everyone: { more: false, people: [{ person: ME, name: "me" }, { person: EVE, name: "eve" }, { person: OTHER_EVE, name: "eve" }] } },
+    "file.offers": { offers: { offers: [] } },
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const words = (of: Page) => of.tagged("option").map((option) => option.textContent);
+  const begun = new Date(0x01a09fee045b).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  assert.deepEqual(words(thread), [
+    "Choose one",
+    "Plans, with @eve (…87e1), @eve (…87e2)",
+    `Plans, with @eve (…87e1), begun ${begun} (2 of 2)`,
+    "Plans, with @eve (…87e2)",
+    `Plans, with @eve (…87e1), begun ${begun} (1 of 2)`,
+  ]);
+  thread.value = id("04");
+  thread.dispatch("change");
+  await shown(view);
+  assert.deepEqual(words(form(made, "Offer files to someone").tagged("select")[0] as Page), ["Choose one", "@eve (…87e1)", "@eve (…87e2)"]);
+  assert.equal(kernel.asked("file.offers").length, 1);
+});
+
+test("a choice keeps apart from others however any of them is called, a number of the picker's own among them", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  const made = picker("Thread", choices, { optional: true }).element as unknown as Page;
+  const shows = () => made.tagged("option").map((option) => option.textContent);
+  const listed: Choice[] = [["c", "Plans"], ["a", "Plans"], ["b", "Plans (1 of 2)"], ["d", " Plans  (2 of 2) "], ["e", "Plans (2 of 2)"], ["f", "None"], ["g", "Caf\u00e9"], ["h", "Cafe\u0301"]];
+  await choices.offer(Promise.resolve(listed));
+  const words = shows();
+  assert.deepEqual([words.length, new Set(words.map((one) => one.replace(/\s+/g, " ").trim().normalize("NFC"))).size], [9, 9]);
+  // Each is called the same whatever order they come in.
+  const called = Object.fromEntries(listed.map(([of], nth) => [of, words[nth + 1]]));
+  await choices.offer(Promise.resolve([...listed].reverse()));
+  assert.deepEqual(shows().slice(1), [...listed].reverse().map(([of]) => called[of]));
+  assert.deepEqual([called.b, called.a], ["Plans (1 of 2)", "Plans (1 of 2) (2)"]);
+});
+
+test("a choice is found by its name however its accents are spelled", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  const made = picker("Thread", choices).element as unknown as Page;
+  await choices.offer(Promise.resolve([...Array.from({ length: 12 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]), ["c", "Cafe\u0301"]]));
+  const find = made.tagged("input")[0] as Page;
+  for (const asked of ["Cafe\u0301", "caf\u00e9", "  CAFE\u0301 "]) {
+    find.value = asked;
+    find.dispatch("input");
+    assert.deepEqual(made.tagged("option").map((option) => option.textContent), ["Choose one", "Caf\u00e9"], asked);
+  }
+});
+
+test("two threads whose titles are one word spelled in two ways are told apart as any two alike", async () => {
+  const [one, other] = ["sth_01a09fee-045b-770b-b745-a62792bb8701", "sth_01a09fee-045b-770b-b745-a62792bb8702"];
+  const { ground: on } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: one, title: "Caf\u00e9", archived: false }, { thread: other, title: "Cafe\u0301", archived: false }] } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: [ME, ...(thread === one ? [OTHER_PERSON] : [])] } }),
+  });
+  assert.deepEqual((await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent), ["Choose one", "Caf\u00e9, with @bob", "Caf\u00e9"]);
+});
+
+test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {
+  let come: (answer: unknown) => void = () => {};
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, title: "Garden", archived: false }] } },
+    "file.offers": { offers: { offers: [{ offer: "ofr_2", files: [{ name: "a.txt", size: 1 }], from: OTHER_PERSON, to: ME, state: "offered", expires_at: 1 }] } },
+    "file.accept": () => new Promise((resolve) => (come = resolve)),
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const chooses = async (id: string) => {
+    thread.value = id;
+    thread.dispatch("change");
+    await shown(view);
+  };
+  await chooses(SHARED);
+  made.button(words("file.accept").title).click();
+  await chooses("");
+  come({ accepted: { offer: "ofr_2", files: [] } });
+  await shown(view);
+  assert.equal(kernel.asked("file.offers").length, 1);
+  assert.ok(made.classed("trouble").every((trouble) => trouble.textContent === ""));
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {
@@ -951,6 +1545,31 @@ test("a list refusal stays with that list, and Retry reads it again", async () =
   assert.deepEqual([message.textContent, retry.hidden, installed.classed("row").length], ["", true, 2]);
 });
 
+test("what a page calls a thing by is a person's word for it, or says what the word means", async () => {
+  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
+  const destination = { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
+  const { ground: on, kernel } = await ground({
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
+  });
+  const credentials = await shown(settings(on, "credentials"));
+  credentials.button("Change").click();
+  await settle();
+  const paths = form(credentials, "Change OpenAI").tagged("label").find((label) => label.tagged("span")[0]?.textContent.startsWith("Paths"));
+  // It says what the rule does: whole parts of a path, and a wildcard that covers what is taken out beside it.
+  assert.match(paths?.tagged("small")[0]?.textContent ?? "", /\/v1\/chat, and not \/v10/);
+  assert.match(form(credentials, "Change OpenAI").textContent, /api\.example\.com stays allowed for as long as that is here/);
+  // The last path is not taken away: with none it could go anywhere, and here it is only ever let go to fewer places.
+  for (const none of ["", " , "]) {
+    await fill(credentials, "Change OpenAI", { "Paths, of those it may now": none });
+    assert.deepEqual([kernel.asked("vault.update"), form(credentials, "Change OpenAI").classed("trouble")[0]?.textContent], [[], "One path has to stay: with none named it could go anywhere on those servers."]);
+  }
+
+  for (const made of [await shown(entries(on)), await shown(entry(on, "r:local.http"))]) {
+    assert.ok(made.textContent.includes("came with CYFR"));
+    assert.doesNotMatch(made.textContent, /\bseed\b/);
+  }
+});
+
 test("each entry is called what it is, and scrolls are found by their kind", async () => {
   const found = ["r:local.http", "s:local.cyfr", "t:local.kanban"].map((entry) => ({ entry, active: "1.0.0", description: "One.", origin: "seed" }));
   const { ground: on, kernel } = await ground({ "entry.search": ({ kind }: Json) => ({ entries: { more: false, entries: found.filter(({ entry }) => !kind || entry[0] === kind[0]) } }) });
@@ -960,12 +1579,128 @@ test("each entry is called what it is, and scrolls are found by their kind", asy
   assert.deepEqual(listed(), [["r:local.http", "Reagent"], ["s:local.cyfr", "Scroll"], ["t:local.kanban", "Tincture"]]);
 
   const kind = installed.tagged("select")[0] as Page;
-  assert.deepEqual(kind.tagged("option").map((option) => option.textContent), ["All kinds", "Tinctures", "Reagents", "Scrolls"]);
+  assert.deepEqual(kind.tagged("option").map((option) => option.textContent), ["All kinds", "Reagents", "Scrolls"]);
   kind.value = "scroll";
   kind.dispatch("change");
   await settle();
   assert.deepEqual(kernel.asked("entry.search"), [{}, { kind: "scroll" }]);
   assert.deepEqual(listed(), [["s:local.cyfr", "Scroll"]]);
+});
+
+test("the defaults that may be changed are named, and none are offered where there are none", async () => {
+  let defaults: Json | undefined = { days: 3, base_url: "https://a.example", prompt: "x".repeat(200) };
+  const { ground: on } = await ground({
+    "entry.inspect": (args: Json) => {
+      const { entry: held } = reads("entry.inspect", args) as Json;
+      return { entry: { ...held, active: "0.5.0", described: { ...held.described, manifest: { title: "One", ...(defaults ? { defaults } : {}) } } } };
+    },
+  });
+  const said = form(await shown(entry(on, "r:local.http")), "Change its defaults").classed("quiet")[0]?.textContent ?? "";
+  assert.ok(said.startsWith('What it has: days (3), base_url ("https://a.example"), prompt ("xxx'), said);
+  assert.ok(said.endsWith("x…). Write each you want otherwise, by its name, and keep every change that is to stay: one you take out has the value it ships with again."), said);
+  assert.ok(said.length < 340, said);
+  for (defaults of [{}, undefined]) assert.equal(form(await shown(entry(on, "r:local.http")), "Change its defaults"), undefined);
+});
+
+test("the defaults a form offers are those of the version it writes to, whichever version the page is of", async () => {
+  const of: Record<string, Json | undefined> = { "1.0.0": undefined, "2.0.0": { weeks: 3 } };
+  let isRead = true;
+  const { ground: on, kernel } = await ground({
+    "entry.inspect": ({ entry: asked }: Json) => {
+      const { entry: held } = reads("entry.inspect", {}) as Json;
+      const version = asked.split(":")[2] ?? "2.0.0";
+      if (version === "2.0.0" && !isRead) return refusal("store_unavailable", "Not just now.", "unavailable");
+      const defaults = of[version];
+      return { entry: { ...held, entry: "t:local.mine", active: "2.0.0", described: { ...held.described, version, manifest: { title: "Mine", ...(defaults ? { defaults } : {}) } } } };
+    },
+    "entry.activate": ({ entry }: Json) => ({ activated: { entry } }),
+  });
+  const page = async () => form(await shown(entry(on, "t:local.mine:1.0.0")), "Change its defaults");
+  assert.match((await page()).textContent, /What it has: weeks \(3\)\./);
+  await fill(await shown(entry(on, "t:local.mine:1.0.0")), "Change its defaults", { "Changed defaults": '{"weeks": 4}' });
+  await settle();
+  assert.deepEqual(kernel.asked("entry.activate"), [{ entry: "t:local.mine:2.0.0", changes: { weeks: 4 } }]);
+  // The other way round: one that this page's version alone has is offered to no other.
+  [of["1.0.0"], of["2.0.0"]] = [of["2.0.0"], undefined];
+  assert.equal(await page(), undefined);
+  of["2.0.0"] = { weeks: 3 };
+  isRead = false;
+  const made = await shown(entry(on, "t:local.mine:1.0.0"));
+  assert.equal(form(made, "Change its defaults"), undefined);
+  assert.match(made.textContent, /Not just now\.|could not be read/);
+});
+
+test("only the last reading of an entry draws its page, however late one before it is answered", async () => {
+  const [first, second] = ["t:local.mine:1.0.0", "t:local.mine:2.0.0"];
+  // The entry itself, or the defaults of the version in use; and that it is answered, or refused.
+  for (const late of [first, second]) for (const isRefused of [false, true]) {
+    let active: string | undefined = "1.0.0";
+    let isHeld = false;
+    let answers: (() => void) | undefined;
+    const { ground: on } = await ground({
+      "entry.inspect": ({ entry: asked }: Json) => {
+        const { entry: held } = reads("entry.inspect", {}) as Json;
+        const version = asked.split(":")[2];
+        const versions = ["2.0.0", "1.0.0"].map((version) => ({ version, digest: `sha256:${"a".repeat(64)}`, origin: "forked", stored_at: 1 }));
+        const { active: _, ...rest } = held;
+        const said = { entry: { ...rest, entry: "t:local.mine", ...(active ? { active } : {}), versions, described: { ...held.described, version, manifest: { defaults: { days: 3 } } } } };
+        if (!isHeld || asked !== late) return said;
+        isHeld = false;
+        return new Promise((resolve) => (answers = () => resolve(isRefused ? refusal("store_unavailable", "Not just now.", "unavailable") : said)));
+      },
+      "entry.activate": ({ entry }: Json) => ((active = "2.0.0"), { activated: { entry } }),
+      "entry.deactivate": ({ entry }: Json) => ((active = undefined), { deactivated: { entry } }),
+    });
+    const made = await shown(entry(on, first));
+    isHeld = true;
+    rowOf(made, "2.0.0").button("Use this version").click();
+    await turns();
+    // What is on the screen can still be used.
+    const off = form(made, "Switch this off");
+    off.setAttribute("open", "");
+    off.button("Switch this off").click();
+    await turns();
+    assert.equal(form(made, "Switch this off"), undefined);
+    assert.ok(answers, late);
+    answers();
+    await turns();
+    assert.equal(active, undefined);
+    assert.deepEqual([form(made, "Switch this off"), form(made, "Change its defaults")], [undefined, undefined], late);
+    assert.doesNotMatch(made.textContent, /Not just now|could not be read/, late);
+  }
+});
+
+test("removing an entry names what is paused with it", async () => {
+  const std = (n: number) => `std_01a09fee-07cc-791f-a598-e7f90608c9e${n}`;
+  const at = { cron: { expression: "0 8 * * *", zone: 0 } };
+  const schedule = (n: number, title: string, starts: Json, state = "active") => ({ schedule: std(n), title, state, starts, when: at });
+  const answers: Record<string, (args: Json) => Json> = {
+    // In two pages, the one that counts in the second.
+    "schedule.list": ({ after }) => ({
+      schedules: after
+        ? { schedules: [schedule(2, "Morning", { reagent: "r:local.http:2.0.4" }), schedule(3, "Paused", { reagent: "r:local.http" }, "paused")] }
+        : { schedules: [schedule(0, "Another", { reagent: "r:local.https" }), schedule(1, "A note", { thread: "thr_01a09fee-045b-770b-b745-a62792bb8798" })], next: std(1) },
+    }),
+    "feed.list": () => ({ feeds: { feeds: [{ feed: std(4), name: "rain", label: "Rain", state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", every_minutes: 5 }] } }),
+    "webhook.list": () => ({ webhooks: { webhooks: [{ webhook: std(5), title: "Pushed", state: "active", starts: { reagent: "r:local.http" }, path: "/hooks/a" }] } }),
+  };
+  const removal = async (named: string) => {
+    const { ground: on, kernel } = await ground(answers);
+    const made = await shown(entry(on, named));
+    await settle();
+    const removes = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Remove entry") as Page;
+    return { said: removes.classed("quiet").map((line) => line.textContent), kernel };
+  };
+  const { said, kernel } = await removal("r:local.http");
+  assert.match(said[0] ?? "", /every stored version of this entry, its source, its builds and every approval you gave for it\. What starts it by itself is paused/);
+  assert.equal(said[1], "What starts it now: the schedule “Morning”, the feed “Rain”, the webhook “Pushed”.");
+  assert.deepEqual(kernel.asked("schedule.list"), [{}, { after: std(1) }]);
+
+  assert.equal((await removal("r:local.other")).said[1], "Nothing starts it by itself now.");
+  answers["feed.list"] = () => {
+    throw new Error("away");
+  };
+  assert.equal((await removal("r:local.http")).said[1], "What starts it could not be read. Automation lists it.");
 });
 
 test("an entry in use is switched off, and a scroll has no defaults to change and nothing to run", async () => {
@@ -979,7 +1714,8 @@ test("an entry in use is switched off, and a scroll has no defaults to change an
     const { ground: on, kernel } = await ground({
       "entry.inspect": (args: Json) => {
         const { entry: held } = reads("entry.inspect", args) as Json;
-        return { entry: { ...held, active } };
+        const { defaults: _, ...manifest } = held.described.manifest;
+        return { entry: { ...held, active, ...(named.startsWith("s:") ? { described: { ...held.described, manifest } } : {}) } };
       },
       "entry.deactivate": ({ entry }: Json) => ((active = undefined), { deactivated: { entry } }),
     });
@@ -1199,6 +1935,337 @@ test("a picture that is closed, or in whose place another file stands, is let go
   }
 });
 
+/** A home that keeps one entry of a person's own: its source, its builds and its versions. It answers as a home does. */
+function writes(entry: string, held: Json = {}) {
+  const files = new Map<string, string>();
+  // An athanor counts all its sources together, so none begins at 1.
+  const state: Json = { last: 40, revision: 0, versions: [], logs: {}, ...held };
+  const isThere = () => state.revision > 0 || state.versions.length > 0;
+  const answers = {
+    "source.write": ({ at, path, content, remove }: Json) => {
+      // What a file holds already is not written again, whichever revision it was seen at.
+      if (state.revision > 0 && files.get(path) === content?.text) return { written: { revision: state.revision } };
+      if (at !== state.revision) return { changed: { revision: state.revision } };
+      if (remove) files.delete(path);
+      else files.set(path, content.text);
+      return { written: { revision: (state.revision = ++state.last) } };
+    },
+    "entry.inspect": ({ file, log }: Json) => {
+      if (log) return { log: { build: log, text: state.logs[log] } };
+      if (!isThere()) return refusal("entry_not_found", "There is no such entry here.", "not_found");
+      if (file) return files.has(file) ? { file: { path: file, revision: state.revision, content: { text: files.get(file) } } } : refusal("file_not_found", "The source has no such file.", "not_found");
+      const { revision, versions, origin, build } = state;
+      const source = { revision, more: false, files: [...files].map(([path, { length }]) => ({ path, bytes: length })) };
+      return { entry: { entry, versions, ...(origin ? { origin } : {}), ...(build ? { build } : {}), ...(revision ? { source } : {}) } };
+    },
+    "build.compile": () => ({ build: (state.build = { build: `exec_${++state.last}`, entry: `${entry}:0.1.0`, state: "queued" }) }),
+    "build.validate": () => ({ valid: { entry: `${entry}:0.1.0`, toolchain: "rust" } }),
+  };
+  return { files, state, answers };
+}
+const read = (path: string) => readFileSync(new URL(`../../../../seed/entries/local/s/cyfr/1.0.0/skills/builder/${path}`, import.meta.url), "utf8");
+const turns = async (count = 8) => { for (let turn = 0; turn < count; turn++) await settle(); };
+const rowOf = (on: Page, name: string) => on.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name) as Page;
+const areaOf = (on: Page) => on.classed("source")[0] as Page;
+
+test("a person begins an entry of their own with files that build as they are", async () => {
+  for (const [kind, named, paths] of [["r", "r:local.my-thing", ["cyfr-manifest.json", "wit/world.wit", "src/lib.rs"]], ["s", "s:local.my-thing", ["cyfr-manifest.json", "SKILL.md"]]] as [string, string, string[]][]) {
+    const home = writes(named);
+    const { ground: on, kernel, gone } = await ground(home.answers);
+    const made = await shown(entries(on));
+    await fill(made, "Write your own", { What: kind, Name: "My Thing" });
+    assert.match(form(made, "Write your own").textContent, /lowercase letters, digits and hyphens/);
+    assert.deepEqual(kernel.asked("source.write"), []);
+    await fill(made, "Write your own", { What: kind, Name: "my-thing" });
+    await turns();
+    assert.deepEqual([...home.files.keys()], paths);
+    // Each at what the one before it was answered.
+    assert.deepEqual(kernel.asked("source.write").map(({ entry, at }) => [entry, at]), paths.map((_, at) => [named, at && 40 + at]));
+    const manifest = JSON.parse(home.files.get("cyfr-manifest.json") ?? "");
+    assert.deepEqual([manifest.name, manifest.publisher, manifest.version, "scroll" in manifest], ["my-thing", "local", "0.1.0", kind === "s"]);
+    assert.deepEqual(gone, [{ page: "entries", entry: named }]);
+  }
+  // A reagent's are the first example the guide that ships shows.
+  const guide = read("SKILL.md");
+  assert.ok(guide.includes(WORLD.replace("starter", "my-thing")) && guide.includes(PROGRAM));
+});
+
+test("an entry that is there is opened by its name and never begun again, whatever of it was changed", async () => {
+  for (const [kind, named, path] of [["r", "r:local.my-thing", "src/lib.rs"], ["s", "s:local.my-thing", "SKILL.md"]] as [string, string, string][]) {
+    const home = writes(named);
+    const { ground: on, kernel, gone } = await ground(home.answers);
+    const made = await shown(entries(on));
+    const begins = async () => {
+      await fill(made, "Write your own", { What: kind, Name: "my-thing" });
+      await turns();
+    };
+    await begins();
+    // The manifest stays as it was begun, which is the usual case.
+    home.files.set(path, "what I wrote");
+    const [before, asked] = [new Map(home.files), kernel.asked("source.write").length];
+    await begins();
+    assert.deepEqual(home.files, before);
+    assert.equal(kernel.asked("source.write").length, asked);
+    assert.deepEqual(gone, Array(2).fill({ page: "entries", entry: named }));
+    // So is one that has versions and no source.
+    Object.assign(home.state, { revision: 0, origin: "seed", versions: [{ version: "1.0.0", digest: "sha256:a", origin: "seed", stored_at: 1 }] });
+    await begins();
+    assert.equal(kernel.asked("source.write").length, asked);
+    assert.equal(gone.length, 3);
+  }
+});
+
+test("an entry that was begun and not built is listed as that, and its page says what comes next", async () => {
+  const named = "r:local.my-thing";
+  const home = writes(named, { revision: 7 });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on } = await ground({ ...home.answers, "entry.search": { entries: { more: false, entries: [{ entry: named, description: "" }, { entry: "r:local.http", active: "2.0.4", description: "", origin: "seed" }] } } });
+  const list = await shown(entries(on));
+  assert.deepEqual([named, "r:local.http"].map((name) => /Not built yet/.test(rowOf(list, name)?.textContent ?? list.classed("row").find((row) => row.textContent.includes(name))?.textContent ?? "")), [true, false]);
+  const made = await shown(entry(on, named));
+  assert.equal(made.tagged("h2")[0]?.textContent, "Not built yet");
+  assert.ok(form(made, "Build this") && !form(made, "Make your own"));
+  assert.match(made.textContent, /Removes its source, its builds and every approval you gave for it\./);
+});
+
+test("an entry of one's own that has no source is given one, and none that came from elsewhere is", async () => {
+  const version = (origin: string) => ({ version: "2.3.4", digest: `sha256:${"a".repeat(64)}`, origin, stored_at: 1 });
+  for (const origin of ["seed", "pulled"]) {
+    const { ground: on } = await ground(writes("r:local.http", { origin, versions: [version(origin)] }).answers);
+    const made = await shown(entry(on, "r:local.http"));
+    assert.equal(made.tagged("h2").some(({ textContent }) => textContent === "Source"), false, origin);
+    assert.match(form(made, "Make your own").textContent, /A copy brings no source/);
+  }
+  for (const begins of ["example", "file", "late"]) {
+    const home = writes("r:local.mine", { origin: "forked", versions: [version("forked")] });
+    const { ground: on, kernel } = await ground(home.answers);
+    const made = await shown(entry(on, "r:local.mine:2.3.4"));
+    assert.equal(form(made, "Build this"), undefined);
+    if (begins === "late") {
+      // It was begun in another tab since, and changed there.
+      home.files.set("src/lib.rs", "what I wrote there");
+      home.state.revision = 50;
+    }
+    if (begins === "file") await fill(made, "New file", { File: "src/lib.rs", Content: "a" });
+    else made.button("Begin with an example").click();
+    await turns();
+    if (begins === "late") {
+      assert.deepEqual([kernel.asked("source.write"), home.files.get("src/lib.rs")], [[], "what I wrote there"]);
+    } else assert.equal(kernel.asked("source.write")[0]?.at, 0);
+    // The version it makes is none that is stored.
+    if (begins === "example") assert.equal(JSON.parse(home.files.get("cyfr-manifest.json") ?? "").version, "2.4.0");
+    assert.ok(form(made, "Build this") && !made.textContent.includes("It has no source here"), begins);
+  }
+});
+
+test("a source is built as the version its manifest names, and the page says how that goes without losing what is written", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on, kernel } = await ground(home.answers);
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  made.button("Check this source").click();
+  await turns();
+  assert.match(made.classed("feedback").map(({ textContent }) => textContent).join(), /built as r:local\.mine:0\.1\.0/);
+  await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);
+
+  rowOf(made, "src/lib.rs").button("Edit").click();
+  await turns();
+  areaOf(made).value = "what I wrote";
+  const last = () => made.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Last build") as Page;
+  const wait = async () => {
+    at.mock.timers.tick(3000);
+    await turns();
+  };
+  assert.match(last().textContent, /Waiting for the builder/);
+  home.state.build = { ...home.state.build, state: "running" };
+  await wait();
+  assert.match(last().textContent, /Building/);
+  assert.equal(last().button("Show the new version").hidden, true);
+  home.state.build = { ...home.state.build, state: "built" };
+  await wait();
+  assert.equal(last().button("Show the new version").hidden, false);
+  last().button("Show the new version").click();
+  await turns();
+  assert.equal(areaOf(made).value, "what I wrote");
+  const asked = kernel.asked("entry.inspect").length;
+  await wait();
+  assert.equal(kernel.asked("entry.inspect").length, asked);
+  view.end?.();
+});
+
+test("a build is of what is saved: what is not is said, and is saved and built at one press", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a").set("b.txt", "b");
+  const { ground: on, kernel } = await ground(home.answers);
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  rowOf(made, "src/lib.rs").button("Edit").click();
+  await turns();
+  areaOf(made).value = "what I wrote";
+  await fill(made, "Build this", {});
+  await turns();
+  const build = form(made, "Build this");
+  assert.match(build.textContent, /What you typed in src\/lib\.rs is not saved/);
+  assert.deepEqual(kernel.asked("build.compile"), []);
+  // Nor is it lost to another file that is opened, written or removed meanwhile.
+  rowOf(made, "b.txt").button("Edit").click();
+  await turns();
+  assert.equal(areaOf(made).value, "what I wrote");
+  await fill(made, "New file", { File: "c.txt", Content: "c" });
+  await turns();
+  assert.deepEqual([home.files.get("c.txt"), areaOf(made).value], ["c", "what I wrote"]);
+
+  await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+  await turns();
+  form(made, "Build this").button("Save and build").click();
+  await turns();
+  // Though the source is at another revision than it was opened at: this page moved it.
+  assert.equal(home.files.get("src/lib.rs"), "what I wrote");
+  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries: ["r:local.http:2.0.4"] }]);
+  assert.equal(areaOf(made), undefined);
+  assert.match(made.textContent, /Waiting for the builder/);
+
+  // One that somebody else changed is not saved, and so not built.
+  rowOf(made, "src/lib.rs").button("Edit").click();
+  await turns();
+  areaOf(made).value = "more of mine";
+  home.files.set("src/lib.rs", "theirs");
+  home.state.revision = ++home.state.last;
+  await fill(made, "Build this", {});
+  await turns();
+  form(made, "Build this").button("Save and build").click();
+  await turns();
+  assert.deepEqual([kernel.asked("build.compile").length, home.files.get("src/lib.rs"), areaOf(made).value], [1, "theirs", "more of mine"]);
+  view.end?.();
+});
+
+test("what was saved and could not be built is said to be saved, with what to do about the build", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built", versions: [{ version: "0.1.0", digest: `sha256:${"a".repeat(64)}`, origin: "built", stored_at: 1 }] });
+  home.files.set("src/lib.rs", "a").set("b.txt", "b").set("cyfr-manifest.json", "0.1.0");
+  const { "build.compile": builds, ...answers } = home.answers;
+  const stored = refusal("version_exists", "This version is already stored.", "conflict");
+  const { ground: on, kernel } = await ground({ ...answers, "build.compile": () => (home.files.get("cyfr-manifest.json") === "0.1.0" ? stored : builds()) });
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  const types = async (path: string, text: string) => {
+    rowOf(made, path).button("Edit").click();
+    await turns();
+    areaOf(made).value = text;
+    await fill(made, "Build this", { "Built in": "r:local.http:2.0.4" });
+    await turns();
+    form(made, "Build this").button("Save and build").click();
+    await turns(16);
+  };
+  await types("src/lib.rs", "what I wrote");
+  assert.equal(home.files.get("src/lib.rs"), "what I wrote");
+  const build = form(made, "Build this");
+  assert.notEqual(build.getAttribute("open"), null);
+  assert.match(build.textContent, /src\/lib\.rs is saved\./);
+  assert.match(build.textContent, /This version is stored already\. Give cyfr-manifest\.json one that is not, such as 0\.2\.0, and build again\./);
+  assert.doesNotMatch(made.textContent, /is not saved|Save and build/);
+  assert.equal(areaOf(made), undefined);
+  // The source is listed as it is by now, so what is done with it next is done.
+  assert.match(rowOf(made, "src/lib.rs").textContent, /12 bytes/);
+  rowOf(made, "b.txt").button("Remove").click();
+  rowOf(made, "b.txt").button("Remove").click();
+  await turns();
+  assert.equal(home.files.has("b.txt"), false);
+
+  // Raised, it is saved and built, and nothing of the time before is said any more.
+  await types("cyfr-manifest.json", "0.2.0");
+  const libraries = ["r:local.http:2.0.4"];
+  assert.deepEqual(kernel.asked("build.compile"), [{ entry: "r:local.mine", libraries }, { entry: "r:local.mine", libraries }]);
+  assert.equal(form(made, "Build this").getAttribute("open"), null);
+  assert.doesNotMatch(form(made, "Build this").textContent, /is saved|stored already/);
+  assert.match(made.textContent, /Waiting for the builder/);
+  view.end?.();
+});
+
+test("an edit that was cancelled is given up, and one whose build was cancelled is saved and not built", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a").set("b.txt", "b");
+  let answers: (() => void) | undefined;
+  let isHeld = false;
+  const { "source.write": saves, ...others } = home.answers;
+  const { ground: on, kernel } = await ground({ ...others, "source.write": (args: Json) => (isHeld ? new Promise((resolve) => (answers = () => resolve(saves(args)))) : saves(args)) });
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  const types = async (path: string, text: string) => {
+    rowOf(made, path).button("Edit").click();
+    await turns();
+    areaOf(made).value = text;
+  };
+  await types("src/lib.rs", "what I wrote");
+  form(made, "Edit src/lib.rs").button("Cancel").click();
+  await turns();
+  // Nothing stands in the way of another file, or of a build of what is saved.
+  await types("b.txt", "b");
+  assert.equal(form(made, "Edit src/lib.rs"), undefined);
+  await fill(made, "Build this", {});
+  await turns();
+  assert.deepEqual([kernel.asked("build.compile").length, home.files.get("src/lib.rs")], [1, "a"]);
+
+  await types("src/lib.rs", "what I wrote");
+  await fill(made, "Build this", {});
+  await turns();
+  isHeld = true;
+  form(made, "Build this").button("Save and build").click();
+  await turns();
+  form(made, "Build this").button("Cancel").click();
+  await turns();
+  answers?.();
+  await turns(16);
+  assert.deepEqual([kernel.asked("build.compile").length, home.files.get("src/lib.rs"), areaOf(made)], [1, "what I wrote", undefined]);
+  view.end?.();
+});
+
+test("what could not be saved is not built, and the form that was pressed says why", async () => {
+  const home = writes("r:local.mine", { revision: 3, origin: "built" });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on, kernel } = await ground({ ...home.answers, "source.write": () => refusal("source_too_large", "It is too large.", "invalid_argument") });
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  rowOf(made, "src/lib.rs").button("Edit").click();
+  await turns();
+  areaOf(made).value = "what I wrote";
+  await fill(made, "Build this", {});
+  await turns();
+  form(made, "Build this").button("Save and build").click();
+  await turns();
+  assert.match(form(made, "Build this").textContent, /What you typed in src\/lib\.rs is not saved.*src\/lib\.rs could not be saved\. Why is said where you edit it\./);
+  assert.match(form(made, "Edit src/lib.rs").textContent, /It is too large\./);
+  assert.deepEqual([kernel.asked("build.compile"), areaOf(made).value], [[], "what I wrote"]);
+  view.end?.();
+});
+
+test("a build shows its own log and never the one before it, and says in words what to do where it made nothing", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const home = writes("r:local.mine", { revision: 3, origin: "built", build: { build: "exec_1", entry: "r:local.mine:0.1.0", state: "built" }, logs: { exec_1: "Compiling\nFinished", exec_41: "error: no such thing" } });
+  home.files.set("src/lib.rs", "a");
+  const { ground: on } = await ground(home.answers);
+  const view = entry(on, "r:local.mine");
+  const made = await shown(view);
+  const log = () => made.classed("log").find((it) => !it.hidden)?.textContent;
+  assert.equal(log(), undefined);
+  made.button("Log").click();
+  await turns();
+  assert.equal(log(), "Compiling\nFinished");
+  await fill(made, "Build this", {});
+  await turns();
+  assert.equal(log(), undefined);
+  home.state.build = { ...home.state.build, state: "refused", reason: "failed" };
+  at.mock.timers.tick(3000);
+  await turns();
+  assert.equal(log(), "error: no such thing");
+  assert.match(made.textContent, /The source does not build\. Its log says why: mend it, and build again\./);
+  view.end?.();
+  // None is the bare name of a reason.
+  for (const [reason, says] of Object.entries(BUILT_NOTHING)) assert.ok(/^[A-Z].*[.:] .+\.$/.test(says) && !says.includes("_"), reason);
+});
+
 test("a source file that changes while it is read is not opened to be edited", async () => {
   let revision = 3;
   let moves = true;
@@ -1223,7 +2290,7 @@ test("a source file that changes while it is read is not opened to be edited", a
   assert.equal(area()?.value, "begin end");
   made.button("Save").click();
   await settle();
-  assert.deepEqual(kernel.asked("source.write"), [{ entry: "s:local.mine", path: "a.md", at: 4, content: { text: "begin end" } }]);
+  assert.deepEqual(kernel.asked("source.write"), [{ entry: "s:local.mine", path: "a.md", at: revision, content: { text: "begin end" } }]);
 });
 
 test("a source that is saved as it was opened keeps every character, a mark of the encoding too", async () => {
@@ -1344,7 +2411,7 @@ test("the registry on the screen is the one that is asked, for a search and each
   part.button("Get").click();
   await settle();
   assert.deepEqual(kernel.asked("entry.pull"), [{ entry: one.entry, registry: MINE }]);
-  assert.equal(made.classed("feedback")[0]?.textContent, `You have ${one.entry} now. Choose it under Details to use it.`);
+  assert.deepEqual(made.classed("feedback").map(({ textContent }) => textContent).filter(Boolean), [`You have ${one.entry} now. Choose it under Details to use it.`]);
   part.button("Search").click();
   await settle();
   assert.deepEqual(asked(), { registry: MINE, text: "rain" });
@@ -1521,7 +2588,7 @@ test("what was changed elsewhere meanwhile is said, and what was filled in is st
   const made = await shown(settings(on, "registries"));
   await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: AT });
   const filled = form(made, "Choose where a namespace comes from");
-  assert.ok(filled.textContent.includes("This was changed elsewhere since this page read it, and nothing was done."));
+  assert.ok(filled.textContent.includes("This was changed elsewhere since you opened it. Nothing was saved, and what you filled in is still here. Open the page again to see it as it is now."));
   assert.equal((filled.tagged("input")[0] as Page).value, "bob");
   made.button("Remove").click();
   await settle();
@@ -1549,9 +2616,21 @@ test("every reason a registry is refused for is told with what to do, and in the
 });
 
 test("offering files is acknowledged in the quiet status area", async () => {
-  const { ground: on, kernel } = await ground({ "file.offer": {} });
+  const { ground: on, kernel } = await ground({
+    "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
+    "file.offers": { offers: { offers: [] } },
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED.replace("8798", "8799"), title: "Garden", archived: false }, { thread: SHARED, kind: "pair", title: "Plans", archived: false, with: OTHER_PERSON }, { thread: "sth_2", title: "Attic", archived: true }] } },
+  });
   const offered = await shown(files(on));
-  await fill(offered, "Offer files to someone", { In: SHARED, To: OTHER_PERSON, Files: "data/notes.md" });
+  const thread = offered.tagged("select")[0] as Page;
+  assert.equal(form(offered, "Offer files to someone").hidden, true);
+  thread.value = SHARED;
+  thread.dispatch("change");
+  for (let turn = 0; turn < 5; turn++) await settle();
+  const to = form(offered, "Offer files to someone").tagged("select")[0] as Page;
+  // Everyone who sits there but the person themself, by what they are called and never by an id.
+  assert.deepEqual([thread, to].map((of) => of.tagged("option").map((option) => option.textContent)), [["Choose one", "Garden", "Plans, with @bob"], ["Choose one", "@bob"]]);
+  await fill(offered, "Offer files to someone", { To: OTHER_PERSON, Files: "data/notes.md" });
   assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/notes.md"] }]);
   const feedback = offered.classed("feedback")[0];
   assert.deepEqual([feedback?.getAttribute("role"), feedback?.textContent], ["status", "Offered."]);
