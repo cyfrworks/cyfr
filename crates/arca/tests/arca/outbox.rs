@@ -75,7 +75,7 @@ async fn what_begins_knows_which_records_are_of_what_happened_since() {
     let store = home(&testkit::clock()).await.store;
     let begins = async || {
         let begun = store.write(Lane::Normal, |tx| {
-            tx.athanor(&testkit::athanor(tx, ids().0)).emitted()
+            tx.athanor(&testkit::athanor(tx, ids().0)).last_record()
         });
         begun.await.unwrap()
     };
@@ -86,7 +86,7 @@ async fn what_begins_knows_which_records_are_of_what_happened_since() {
     let within = store.write(Lane::Normal, |tx| {
         let rows = tx.athanor(&testkit::athanor(tx, ids().0));
         let before = rows.emit(changed("b", serde_json::json!({})))?;
-        let begun = rows.emitted()?;
+        let begun = rows.last_record()?;
         let since = rows.emit(changed("c", serde_json::json!({})))?;
         Ok::<_, StoreError>([before, begun, since])
     });
@@ -809,6 +809,44 @@ fn kept(folder: &Folder) -> Vec<i64> {
     let mut rows = file.prepare("SELECT seq FROM outbox ORDER BY seq").unwrap();
     let rows = rows.query_map([], |row| row.get(0)).unwrap();
     rows.map(Result::unwrap).collect()
+}
+
+/// What it says of the last record holds in the transaction that adds one, for
+/// one that came to nothing, and once every record is gone.
+#[tokio::test]
+async fn the_last_record_is_known_by_its_place_for_as_long_as_the_home_is() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &clock).unwrap();
+    let Opening { store, cap, .. } = admitted(opening).await;
+    let cap = Arc::new(cap);
+    let last = async |adds: bool, stays: bool| {
+        let cap = cap.clone();
+        let (sent, seen) = std::sync::mpsc::channel();
+        let read = store.write(Lane::Normal, move |tx| {
+            let before = tx.security(&cap).last_record()?;
+            if adds {
+                let record = changed(&before.0.to_string(), serde_json::json!({}));
+                tx.athanor(&testkit::athanor(tx, ids().0)).emit(record)?;
+            }
+            sent.send((before, tx.security(&cap).last_record()?))
+                .unwrap();
+            if stays {
+                Ok(())
+            } else {
+                Err(StoreError::Internal)
+            }
+        });
+        assert_eq!(read.await.is_ok(), stays);
+        seen.recv().unwrap()
+    };
+    assert_eq!(last(false, true).await, (Seq(0), Seq(0)));
+    assert_eq!(last(true, false).await, (Seq(0), Seq(1)));
+    assert_eq!(last(true, true).await, (Seq(0), Seq(1)));
+    assert_eq!(last(true, true).await, (Seq(1), Seq(2)));
+    while store.deliver(&Arc::new(Copier)).await != Ok(Delivery::Idle) {}
+    let file = rusqlite::Connection::open(folder.join("home.db")).unwrap();
+    assert_eq!(file.execute("DELETE FROM outbox", []).unwrap(), 2);
+    assert_eq!(last(false, true).await, (Seq(2), Seq(2)));
 }
 
 /// The writer does it by itself, more than one transaction's worth of them,

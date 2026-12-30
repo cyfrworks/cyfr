@@ -875,7 +875,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("ended_at", Value::Null),
         ("input", text(&input)),
         ("answered", Value::Null),
-        ("began_after", stored(rows.emitted()?.0)),
+        ("began_after", stored(rows.last_record()?.0)),
     ];
     ScopedTx::run(rows, ADD_RUN, row)?;
     let attempt = [

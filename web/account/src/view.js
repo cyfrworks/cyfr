@@ -25,7 +25,6 @@ const WORDS = {
   name_empty: "Type your @name.",
   name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
   policy_changed: "The terms changed. Accept them to finish.",
-  name_unknown: "No one has that @name yet. Check what you typed.",
   code_empty: "Type your recovery code.",
   not_a_code: "That is not a recovery code. Check what you typed.",
   typo: "That recovery code has a typo. Check each group.",
@@ -97,7 +96,7 @@ export function showWayBack(doc, request) {
  * A passkey the browser refused: the person cancelled, or this browser
  * holds no passkey the page may use, which the page cannot tell apart.
  */
-export const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
+const refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError"
 
 /**
  * Run the `action` of `button`, showing what went wrong in the element

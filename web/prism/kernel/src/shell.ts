@@ -294,10 +294,17 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else if (isLink(left) && `/${left.kind}` === page) wait(left);
     else unsigned = "This link opens nothing.";
   } else if (page === "/auth/oauth/callback") {
-    // Back from another service, which its person let this CYFR into. What it answers is the home's alone to read.
+    // Back from another service, which its person let this CYFR into. How `state` begins says who asked, and this page reads nothing else of it.
     const query = browser.query();
-    const [state, code] = [query.get("state"), query.get("code")];
-    if (!state || !code || !(await post(page, { state, code }))?.ok) notice = "That account was not connected.";
+    const [state, code] = [query.get("state") ?? "", query.get("code")];
+    const asked = isKey(state.slice(2)) && code ? state.slice(0, 2) : "";
+    if (asked === "n." && code) {
+      // The app asked, and only it can finish: a browser opens it once this is pressed, and nobody need be signed in here.
+      status.textContent = "Go back to the CYFR app to finish.";
+      stage.append(el("a", { href: `run.cyfr.app:/oauth?state=${state}&code=${encodeURIComponent(code)}` }, "Return to the CYFR app"));
+      return layer;
+    }
+    if (asked !== "b." || !(await post(page, { state, code }))?.ok) notice = "That account was not connected.";
   } else if (page === "/login" && left) {
     // Back from the account's pages, which lead here and nowhere else: what they signed is in the fragment, and
     // only this page reads it, and only when it left for them.
