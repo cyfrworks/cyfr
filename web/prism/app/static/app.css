@@ -681,6 +681,8 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   font: var(--weight-semibold) 12px/1.5 var(--font-sans);
 }
 .said > li[data-by]::before { content: attr(data-by); }
+.said > li[data-by][data-at]::before { content: attr(data-by) " · " attr(data-at); }
+.by[data-at]::after { content: " · " attr(data-at); font-weight: var(--weight-normal); }
 .said > li > .icon { position: absolute; inset-block-start: var(--space-1); inset-inline-end: var(--space-1); border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .said :is(p, ul, ol) { margin: 0 0 var(--space-2); }
 .said ul, .said ol { padding-inline-start: var(--space-5); }

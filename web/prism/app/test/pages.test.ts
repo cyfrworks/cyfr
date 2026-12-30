@@ -2519,6 +2519,24 @@ test("a thread with one of the crew speaks of who answers there, in what is aske
   assert.equal(own.classed("composer")[0]?.tagged("textarea")[0]?.getAttribute("placeholder"), "Say something to your Aqua");
 });
 
+test("each message shows when it was said, and the first of a day on which day", async () => {
+  const at = (day: number, hour: number, minute: number) => new Date(2026, 11, day, hour, minute).getTime();
+  const time = (of: number) => new Date(of).toLocaleTimeString(undefined, { timeStyle: "short" });
+  for (const thread of [THREAD, SHARED]) {
+    const { ground: on, kernel } = await ground({ "card.list": { cards: { cards: [] } } });
+    const made = await shown(threadView(on, { known() {}, changed() {}, update }, thread));
+    const says = (seq: number, of: number, author: object) => kernel.says(thread, { message: { id: `m${seq}`, body: "Hello", at: of, author } }, seq);
+    // The second is heard before the first: what stands first of a day says that, however it came.
+    const [first, second, third, next] = [at(29, 9, 5), at(29, 9, 6), at(29, 23, 59), at(30, 0, 1)];
+    says(2, second, { aqua: ME });
+    says(1, first, { person: thread === SHARED ? OTHER_PERSON : ME });
+    says(3, third, { person: ME });
+    says(4, next, { aqua: ME });
+    const shows = () => (made.classed("said")[0] as Page).children.map((line) => (line as Page).getAttribute("data-at") ?? (line as Page).classed("by")[0]?.getAttribute("data-at"));
+    assert.deepEqual(shows(), [when(first), time(second), time(third), when(next)]);
+  }
+});
+
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {
   t.mock.method(URL, "createObjectURL", () => "blob:null/1");
   t.mock.method(URL, "revokeObjectURL", () => {});

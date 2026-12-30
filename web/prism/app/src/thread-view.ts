@@ -52,7 +52,7 @@ export interface Kept extends Stands {
 }
 
 /** One thing of a thread as it is drawn, and what ends with it. */
-type Shown = View & { item: Item };
+type Shown = View & { item: Item; dates?: (isFirst: boolean) => void };
 
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
 export interface ThreadView extends View {
@@ -346,6 +346,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     for (const [place, held] of shown) if (now.get(place) !== held) held.end?.();
     shown = now;
+    let before: string | undefined;
+    for (const { item, dates } of now.values()) {
+      const at = "said" in item ? item.said.at : item.card.at;
+      if (at === undefined) continue;
+      const date = new Date(at).toDateString();
+      dates?.(date !== before);
+      if (dates) before = date;
+    }
     if (isNew) {
       said.replaceChildren(...[...now.values()].map(({ element }) => element));
       canvas?.spoke();
@@ -385,9 +393,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
   }
 
-  const drawItem = (item: Item): Shown => ("said" in item ? { item, element: drawSaid(item.said, item.member) } : { item, ...drawCard(item.card, item.member) });
+  const drawItem = (item: Item): Shown => ("said" in item ? { item, ...drawSaid(item.said, item.member) } : { item, ...drawCard(item.card, item.member) });
 
-  function drawSaid(message: Said, member?: string): HTMLElement {
+  function drawSaid(message: Said, member?: string): Omit<Shown, "item"> {
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
     const by = isShared(known) && !mine ? el("span", { class: "by" }) : undefined;
@@ -402,7 +410,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       else line.setAttribute("data-by", who);
       line.setAttribute("title", [who, when(at)].filter(Boolean).join(", "));
     });
-    return line;
+    /** Says when it was said, and on which day where it is the first of that. */
+    const dates = (isFirst: boolean) => void (at !== undefined && (by ?? line).setAttribute("data-at", isFirst ? when(at) : new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" })));
+    return { element: line, dates };
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
