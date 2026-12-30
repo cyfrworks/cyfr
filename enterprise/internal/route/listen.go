@@ -4,31 +4,42 @@
 package route
 
 import (
+	"context"
+	"crypto/tls"
 	"net"
+	"net/http"
+	"net/netip"
 	"sync"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 )
 
-// mostConnections is how many connections the listener has at once, whoever
-// they are from. The rest wait to be accepted.
-const mostConnections = 8_192
+const (
+	// mostConnections is how many connections the listener has at once, whoever
+	// they are from. The rest wait to be accepted.
+	mostConnections = 8_192
+	// mostOfAClient is how many of them may be one client's, whichever homes
+	// they are for, but for its WebSockets: those the homes count.
+	mostOfAClient = 512
+)
 
 // bounded is a listener that has so many connections at once and no more.
 type bounded struct {
 	net.Listener
 	// room has a place for each connection there is.
 	room chan struct{}
-	// clients counts them by who connected, where that is the client. It is nil
-	// where all come from a proxy, whose clients are counted as they enter.
+	// clients counts them by whose they are. direct is whether that is whoever
+	// connected, for as long as they are connected. Else all come from a proxy,
+	// and each is whoever's request it has, for as long as it has it.
 	clients *homes.Clients
+	direct  bool
 	// closed is closed with the listener.
 	closed chan struct{}
 	close  func() error
 }
 
-func bounds(listener net.Listener, most int, clients *homes.Clients) *bounded {
-	b := &bounded{Listener: listener, room: make(chan struct{}, most), clients: clients, closed: make(chan struct{})}
+func bounds(listener net.Listener, most, ofAClient int, direct bool) *bounded {
+	b := &bounded{Listener: listener, room: make(chan struct{}, most), clients: homes.NewClients(ofAClient), direct: direct, closed: make(chan struct{})}
 	b.close = sync.OnceValue(func() error {
 		close(b.closed)
 		return listener.Close()
@@ -52,28 +63,85 @@ func (b *bounded) Accept() (net.Conn, error) {
 			<-b.room
 			return nil, err
 		}
-		if b.clients == nil {
-			return &placed{Conn: conn, leave: sync.OnceFunc(func() { <-b.room })}, nil
-		}
-		if client := address(conn.RemoteAddr().String()); b.clients.Takes(client) {
-			return &placed{Conn: conn, leave: sync.OnceFunc(func() {
-				b.clients.Leaves(client)
-				<-b.room
-			})}, nil
+		s := &seat{Conn: conn, of: b}
+		if !b.direct || s.takes(address(conn.RemoteAddr().String())) {
+			return s, nil
 		}
 		_ = conn.Close()
 	}
 }
 
-// placed is a connection that has a place until it is closed.
-type placed struct {
+// seat is a connection that has a place until it is closed, and may be counted
+// for a client meanwhile.
+type seat struct {
 	net.Conn
-	leave func()
+	of *bounded
+
+	mu     sync.Mutex
+	closed bool
+	// taken is whether it is counted, and client for whom.
+	taken  bool
+	client netip.Addr
 }
 
-func (p *placed) Close() error {
-	defer p.leave()
-	return p.Conn.Close()
+// takes is whether the connection is counted, for the client if it was for
+// nobody.
+func (s *seat) takes(client netip.Addr) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.taken || s.closed {
+		return true
+	}
+	s.taken, s.client = s.of.clients.Takes(client), client
+	return s.taken
 }
 
-func (p *placed) CloseWrite() error { return closeWrite(p.Conn) }
+// leaves has it be counted for nobody. It is called with mu.
+func (s *seat) leaves() {
+	if s.taken {
+		s.taken = false
+		s.of.clients.Leaves(s.client)
+	}
+}
+
+func (s *seat) Close() error {
+	err := s.Conn.Close()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if !s.closed {
+		s.closed = true
+		s.leaves()
+		<-s.of.room
+	}
+	return err
+}
+
+func (s *seat) CloseWrite() error { return closeWrite(s.Conn) }
+
+type seatKey struct{}
+
+func seatOf(ctx context.Context) *seat { return ctx.Value(seatKey{}).(*seat) }
+
+// seated has every request of a connection find its seat.
+func seated(ctx context.Context, conn net.Conn) context.Context {
+	return context.WithValue(ctx, seatKey{}, under(conn))
+}
+
+// turned has a connection be nobody's any more once a request of a proxy's is
+// over, with all that was left of it, or once it is a WebSocket.
+func turned(conn net.Conn, state http.ConnState) {
+	s := under(conn)
+	if state == http.StateHijacked || state == http.StateIdle && !s.of.direct {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.leaves()
+	}
+}
+
+// under is the seat that a connection of the server's is, by TLS or not.
+func under(conn net.Conn) *seat {
+	if over, is := conn.(*tls.Conn); is {
+		conn = over.NetConn()
+	}
+	return conn.(*seat)
+}

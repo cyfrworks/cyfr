@@ -5,13 +5,18 @@ package route
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"io"
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
@@ -19,13 +24,13 @@ import (
 
 // accepts is a listener on this machine that is bounded so, and each
 // connection it lets in.
-func accepts(t *testing.T, most int, clients *homes.Clients) (*bounded, <-chan net.Conn) {
+func accepts(t *testing.T, most, ofAClient int, direct bool) (*bounded, <-chan net.Conn) {
 	t.Helper()
 	on, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	b, came := bounds(on, most, clients), make(chan net.Conn)
+	b, came := bounds(on, most, ofAClient, direct), make(chan net.Conn)
 	ended := make(chan struct{})
 	go func() {
 		defer close(ended)
@@ -73,7 +78,7 @@ func in(t *testing.T, came <-chan net.Conn) net.Conn {
 }
 
 func TestOneClientHasAPartOfAListenersConnections(t *testing.T) {
-	b, came := accepts(t, 10, homes.NewClients(2))
+	b, came := accepts(t, 10, 2, true)
 	dials(t, b, "127.0.0.1")
 	first := in(t, came)
 	dials(t, b, "127.0.0.1")
@@ -93,7 +98,7 @@ func TestOneClientHasAPartOfAListenersConnections(t *testing.T) {
 }
 
 func TestAListenerHasSoManyConnectionsAndNoMore(t *testing.T) {
-	b, came := accepts(t, 2, nil)
+	b, came := accepts(t, 2, 1, false)
 	dials(t, b, "127.0.0.1")
 	first := in(t, came)
 	dials(t, b, "127.0.0.1")
@@ -108,44 +113,323 @@ func TestAListenerHasSoManyConnectionsAndNoMore(t *testing.T) {
 	defer in(t, came).Close()
 }
 
-// one is a listener with one connection.
-type one struct{ conns chan net.Conn }
+// inside is a listener for a proxy, and the home behind it: one that answers
+// each request as answer has it, or refuses it.
+type inside struct {
+	*testing.T
+	*bounded
 
-func (o one) Accept() (net.Conn, error) {
-	conn, is := <-o.conns
-	if !is {
-		return nil, net.ErrClosed
-	}
-	return conn, nil
+	mu sync.Mutex
+	// seats are all that there were at it.
+	seats   []*seat
+	answer  func(net.Conn, *bufio.Reader)
+	refused error
+	// left is how many of its visits are over.
+	left atomic.Int64
 }
-func (o one) Close() error   { return nil }
-func (o one) Addr() net.Addr { return &net.UnixAddr{} }
 
-// Whoever is refused and goes on sending, a byte now and then or none at all,
-// has no connection by that.
-func TestARequestThatIsRefusedDoesNotKeepItsConnection(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		home := &raw{T: t, err: &homes.Refused{Why: "it is full", After: time.Second}}
-		server := NewServer(home, slog.New(slog.DiscardHandler), nil, new(Seen))
-		ours, theirs := net.Pipe()
-		on := one{make(chan net.Conn, 1)}
-		on.conns <- theirs
-		go func() { _ = Serve(server, on) }()
-		began := time.Now()
-		if _, err := io.WriteString(ours, "POST / HTTP/1.1\r\nHost: "+host+"\r\nContent-Length: 1000\r\n\r\nx"); err != nil {
+func (i *inside) Accept() (net.Conn, error) {
+	conn, err := i.bounded.Accept()
+	if err == nil {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		i.seats = append(i.seats, conn.(*seat))
+	}
+	return conn, err
+}
+
+func (i *inside) Enter(context.Context, string, netip.Addr) (homes.Visit, error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	if i.refused != nil {
+		return homes.Visit{Home: "abcdefghijklmnop"}, i.refused
+	}
+	ours, theirs := net.Pipe()
+	answer := i.answer
+	go func() {
+		defer theirs.Close()
+		answer(theirs, bufio.NewReader(theirs))
+	}()
+	return homes.Visit{Home: "abcdefghijklmnop", Conn: ours, Leave: func() { _ = ours.Close(); i.left.Add(1) }}, nil
+}
+
+// is has the home do another thing from now on.
+func (i *inside) is(answer func(net.Conn, *bufio.Reader), refused error) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.answer, i.refused = answer, refused
+}
+
+// within is a listener that has so many connections, gives one client so many,
+// and what is left of a request so long.
+func within(t *testing.T, most, ofAClient int, left time.Duration) *inside {
+	t.Helper()
+	i := &inside{T: t}
+	log := slog.New(slog.DiscardHandler)
+	server := NewServer(i, log, nil, new(Seen))
+	server.Handler = newRouter(i, log, lingers, left, new(Seen))
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i.bounded = bounds(listener, most, ofAClient, false)
+	served := make(chan struct{})
+	go func() {
+		_ = server.Serve(i)
+		close(served)
+	}()
+	t.Cleanup(func() {
+		server.Close()
+		<-served
+	})
+	return i
+}
+
+// has waits until the client has so many connections.
+func (i *inside) has(client string, many int) {
+	i.Helper()
+	count := func() (has int) {
+		i.mu.Lock()
+		defer i.mu.Unlock()
+		for _, s := range i.seats {
+			s.mu.Lock()
+			if s.taken && s.client == netip.MustParseAddr(client) {
+				has++
+			}
+			s.mu.Unlock()
+		}
+		return has
+	}
+	for deadline := time.Now().Add(10 * time.Second); count() != many; time.Sleep(time.Millisecond) {
+		if time.Now().After(deadline) {
+			i.Fatalf("%s never has %d connections", client, many)
+		}
+	}
+}
+
+// asker is a connection of the proxy's.
+type asker struct {
+	*inside
+	net.Conn
+	from *bufio.Reader
+}
+
+// connects is a connection, by which a request of the client's comes. more says
+// that it is one whose body is yet to come.
+func (i *inside) connects(client string, more bool) *asker {
+	i.Helper()
+	conn := dials(i.T, i, "127.0.0.1")
+	_ = conn.SetDeadline(time.Now().Add(20 * time.Second))
+	a := &asker{i, conn, bufio.NewReader(conn)}
+	a.asks(client, more)
+	return a
+}
+
+func (a *asker) asks(client string, more bool) {
+	a.Helper()
+	request := "GET / HTTP/1.1\r\nHost: " + host + "\r\nX-Forwarded-For: " + client + "\r\n\r\n"
+	if more {
+		request = "POST / HTTP/1.1\r\nHost: " + host + "\r\nX-Forwarded-For: " + client + "\r\nContent-Length: 3\r\n\r\na"
+	}
+	a.says(request)
+}
+
+func (a *asker) says(text string) {
+	a.Helper()
+	if _, err := io.WriteString(a.Conn, text); err != nil {
+		a.Fatal(err)
+	}
+}
+
+// answered reads an answer, all of it.
+func (a *asker) answered(status int) string {
+	a.Helper()
+	answer, err := http.ReadResponse(a.from, nil)
+	if err != nil {
+		a.Fatal(err)
+	}
+	text, err := io.ReadAll(answer.Body)
+	if err != nil || answer.StatusCode != status {
+		a.Fatalf("it is answered %d, %d bytes, %v", answer.StatusCode, len(text), err)
+	}
+	if after := answer.Header.Get("Retry-After"); status == http.StatusServiceUnavailable && after != "1" {
+		a.Errorf("it is told to come back after %q", after)
+	}
+	return string(text)
+}
+
+// ends reads until the connection is over, before its own deadline.
+func (a *asker) ends() {
+	a.Helper()
+	if _, err := io.Copy(io.Discard, a.from); errors.Is(err, os.ErrDeadlineExceeded) {
+		a.Error("its connection does not end")
+	}
+}
+
+const (
+	crowds    = "192.0.2.1"
+	elsewhere = "192.0.2.2"
+)
+
+func fine(conn net.Conn, from *bufio.Reader) {
+	head(from)
+	_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok")
+}
+
+// What is refused has its place until what is left of it has come, or its time
+// is over. It is its client's until then, who has no more places by being
+// refused than by being answered.
+func TestWhatIsRefusedIsItsClientsUntilItIsOver(t *testing.T) {
+	const left = 3 * time.Second
+	i := within(t, 3, 2, left)
+	i.is(nil, &homes.Refused{Why: "it is full", After: time.Second})
+	began := time.Now()
+	first, second := i.connects(crowds, true), i.connects(crowds, true)
+	i.has(crowds, 2)
+	// The home would have it, and it is one too many. Nothing more of it is
+	// waited for.
+	i.is(fine, nil)
+	third := i.connects(crowds, true)
+	third.answered(http.StatusServiceUnavailable)
+	third.ends()
+	i.connects(elsewhere, false).answered(http.StatusOK)
+	if took := time.Since(began); took >= left {
+		t.Errorf("others are served after %s", took)
+	}
+	i.has(crowds, 2)
+	for _, one := range []*asker{first, second} {
+		one.answered(http.StatusServiceUnavailable)
+		one.ends()
+	}
+	i.has(crowds, 0)
+	i.connects(crowds, false).answered(http.StatusOK)
+}
+
+// A proxy has one connection be one client's and then another's.
+func TestAProxysConnectionIsWhoeversRequestItHas(t *testing.T) {
+	i := within(t, 3, 1, time.Second)
+	i.is(fine, nil)
+	kept := i.connects(crowds, false)
+	kept.answered(http.StatusOK)
+	// It is there still, and nobody's.
+	i.has(crowds, 0)
+	i.connects(crowds, false).answered(http.StatusOK)
+	held := make(chan struct{})
+	i.is(func(conn net.Conn, from *bufio.Reader) {
+		<-held
+		fine(conn, from)
+	}, nil)
+	kept.asks(elsewhere, false)
+	i.has(elsewhere, 1)
+	i.connects(elsewhere, false).answered(http.StatusServiceUnavailable)
+	close(held)
+	kept.answered(http.StatusOK)
+}
+
+// A WebSocket is counted by its home, and by nobody else.
+func TestAWebSocketIsNoRequestOfItsClients(t *testing.T) {
+	_, address, _ := serves(t, func(conn net.Conn, from *bufio.Reader) {
+		if strings.Contains(head(from), "Upgrade: websocket\r\n") {
+			_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
+			_, _ = io.Copy(io.Discard, from)
+			return
+		}
+		_, _ = io.WriteString(conn, "HTTP/1.1 204 No Content\r\n\r\n")
+	}, 1)
+	for range 3 {
+		conn, err := net.Dial("tcp", address)
+		if err != nil {
 			t.Fatal(err)
 		}
-		_ = ours.SetReadDeadline(began.Add(time.Hour))
-		from := bufio.NewReader(ours)
-		answer, err := http.ReadResponse(from, nil)
-		if err != nil || answer.StatusCode != http.StatusServiceUnavailable {
-			t.Fatalf("it was answered %v, %v", answer, err)
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		if _, err := io.WriteString(conn, upgrade); err != nil {
+			t.Fatal(err)
 		}
-		_, _ = io.Copy(io.Discard, answer.Body)
-		if _, err := from.ReadByte(); !errors.Is(err, io.EOF) || time.Since(began) > 2*leftWithin {
-			t.Errorf("after %s its connection ended with %v", time.Since(began), err)
+		if said := head(bufio.NewReader(conn)); !strings.HasPrefix(said, "HTTP/1.1 101 ") {
+			t.Fatalf("it was answered %s", said)
 		}
-		close(on.conns)
-		_ = server.Close()
+	}
+	if answer := says(t, address, "GET / HTTP/1.1\r\nHost: "+host+"\r\nConnection: close\r\n\r\n"); !strings.HasPrefix(answer, "HTTP/1.1 204 ") {
+		t.Errorf("it was answered %s", answer)
+	}
+}
+
+func TestAHomeThatTakesNoWebSocketMoreIsAskedAgainLater(t *testing.T) {
+	home, address, _ := serves(t, func(conn net.Conn, from *bufio.Reader) {
+		head(from)
+		_, _ = io.WriteString(conn, "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n")
 	})
+	home.full = &homes.Refused{Why: "it is full", After: time.Second}
+	answer := says(t, address, "GET / HTTP/1.1\r\nHost: "+host+"\r\nConnection: Upgrade, close\r\nUpgrade: websocket\r\n\r\n")
+	if !strings.HasPrefix(answer, "HTTP/1.1 503 ") || !strings.Contains(answer, "\r\nRetry-After: 1\r\n") {
+		t.Errorf("it was answered %s", answer)
+	}
+}
+
+// A home that has read enough answers before all of the request is there. The
+// client has the answer at once and whole. What is left may take so long and no
+// longer, and the visit is over with it.
+func TestWhatIsLeftOnceAHomeAnswersMayTakeSoLong(t *testing.T) {
+	const left = 2 * time.Second
+	i := within(t, 3, 1, left)
+	i.is(func(conn net.Conn, from *bufio.Reader) {
+		head(from)
+		_, _ = io.WriteString(conn, "HTTP/1.1 429 Too Many Requests\r\nContent-Length: 1000000\r\n\r\n"+strings.Repeat("x", 1_000_000))
+		_, _ = io.Copy(io.Discard, from)
+	}, nil)
+	began := time.Now()
+	one := i.connects(crowds, true)
+	if text := one.answered(http.StatusTooManyRequests); len(text) != 1_000_000 || time.Since(began) >= left {
+		t.Errorf("it is answered %d bytes after %s", len(text), time.Since(began))
+	}
+	one.ends()
+	i.has(crowds, 0)
+	// So has one of a home that is gone.
+	i.is(func(_ net.Conn, from *bufio.Reader) { head(from) }, nil)
+	one = i.connects(crowds, true)
+	one.answered(http.StatusBadGateway)
+	one.ends()
+	i.has(crowds, 0)
+	if over := i.left.Load(); over != 2 {
+		t.Errorf("%d places at the home are given back", over)
+	}
+}
+
+// It is of what is left of a request alone: neither one that takes its time
+// before it is answered nor an answer that does is cut off.
+func TestARequestAndItsAnswerTakeAsLongAsTheyDo(t *testing.T) {
+	const left = 200 * time.Millisecond
+	i := within(t, 3, 1, left)
+	i.is(func(conn net.Conn, from *bufio.Reader) {
+		head(from)
+		text := make([]byte, 3)
+		_, _ = io.ReadFull(from, text)
+		time.Sleep(3 * left)
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\n"+string(text))
+		time.Sleep(3 * left)
+		_, _ = conn.Write(text)
+	}, nil)
+	one := i.connects(crowds, true)
+	time.Sleep(3 * left)
+	one.says("bc")
+	if text := one.answered(http.StatusOK); text != "abcabc" {
+		t.Errorf("it is answered %q", text)
+	}
+	// What is left comes once the answer has begun.
+	begun := make(chan struct{})
+	i.is(func(conn net.Conn, from *bufio.Reader) {
+		head(from)
+		_, _ = io.WriteString(conn, "HTTP/1.1 200 OK\r\nContent-Length: 6\r\n\r\nabc")
+		close(begun)
+		go func() { _, _ = io.Copy(io.Discard, from) }()
+		time.Sleep(5 * left)
+		_, _ = io.WriteString(conn, "def")
+	}, nil)
+	one.asks(crowds, true)
+	<-begun
+	one.says("bc")
+	if text := one.answered(http.StatusOK); text != "abcdef" {
+		t.Errorf("it is answered %q", text)
+	}
 }

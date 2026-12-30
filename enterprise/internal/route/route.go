@@ -21,6 +21,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -43,10 +44,6 @@ const keepsToTLS = "max-age=63072000; includeSubDomains"
 // strictTransport is the header that says it.
 const strictTransport = "Strict-Transport-Security"
 
-// leftWithin is how long what is left of a request may take once the request
-// is answered.
-const leftWithin = 10 * time.Second
-
 // Seen is what came that was for no home, which is counted and of which
 // nothing else is kept: what was asked for is written down nowhere.
 type Seen struct {
@@ -62,16 +59,20 @@ type router struct {
 	// lingers is how long a WebSocket has once its home is gone: enough for
 	// what the home said last. A client may leave its side open for ever.
 	lingers time.Duration
+	// left is how long what is left of a request may take to come once its answer
+	// is known, whoever's that is.
+	left    time.Duration
 	forward httputil.ReverseProxy
 }
 
 // NewServer serves the listener that an operator's proxy on this machine
 // forwards to: what that says of the client is believed, and nothing the
 // client says. With certificates it is everybody's who connects, by TLS, and
-// nobody is believed. What comes for no home is counted in seen.
+// nobody is believed. What comes for no home is counted in seen. Serve alone
+// serves it.
 func NewServer(homes Homes, log *slog.Logger, certificates Certificates, seen *Seen) *http.Server {
 	server := &http.Server{
-		Handler: newRouter(homes, log, time.Second, seen),
+		Handler: newRouter(homes, log, time.Second, 10*time.Second, seen),
 		// net/http would answer `OPTIONS *` by itself, whoever it is for.
 		DisableGeneralOptionsHandler: true,
 		// Longer than a proxy keeps a connection it may use again, which is
@@ -80,7 +81,8 @@ func NewServer(homes Homes, log *slog.Logger, certificates Certificates, seen *S
 		// As much as a home reads of a request's head.
 		MaxHeaderBytes: 64 << 10,
 		// What it would say by itself may have in it what went through.
-		ErrorLog: silent,
+		ErrorLog:    silent,
+		ConnContext: seated, ConnState: turned,
 	}
 	if certificates != nil {
 		server.TLSConfig = terminates(certificates)
@@ -92,20 +94,21 @@ func NewServer(homes Homes, log *slog.Logger, certificates Certificates, seen *S
 
 // Serve serves the listener until the server is closed.
 func Serve(server *http.Server, listener net.Listener) error {
-	if server.TLSConfig != nil {
-		return server.ServeTLS(bounds(listener, mostConnections, homes.NewClients(homes.MostOfAClient)), "", "")
+	on := bounds(listener, mostConnections, mostOfAClient, server.TLSConfig != nil)
+	if on.direct {
+		return server.ServeTLS(on, "", "")
 	}
-	return server.Serve(bounds(listener, mostConnections, nil))
+	return server.Serve(on)
 }
 
 // silent is where what net/http writes by itself goes.
 var silent = stdlog.New(io.Discard, "", 0)
 
-func newRouter(homes Homes, log *slog.Logger, lingers time.Duration, seen *Seen) http.Handler {
+func newRouter(homes Homes, log *slog.Logger, lingers, left time.Duration, seen *Seen) http.Handler {
 	if seen == nil {
 		seen = new(Seen) // Whoever starts it reads no count.
 	}
-	return &router{homes: homes, log: log, seen: seen, lingers: lingers, forward: httputil.ReverseProxy{
+	return &router{homes: homes, log: log, seen: seen, lingers: lingers, left: left, forward: httputil.ReverseProxy{
 		Rewrite: rewrite,
 		// Each request has a connection of its own, whose place it has: one
 		// that was kept would be one of a home that nobody visits.
@@ -126,6 +129,8 @@ type passage struct {
 	visit homes.Visit
 	// host is the one it was asked at, as its Host has it.
 	host string
+	// asked is the body of the request.
+	asked *body
 	// answer is the header of what the client is answered.
 	answer http.Header
 	status int
@@ -139,16 +144,25 @@ func passageOf(ctx context.Context) *passage { return ctx.Value(passageKey{}).(*
 
 func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	began := time.Now()
-	through := &passage{host: request.Host, answer: w.Header()}
-	// What is left of a request that is answered is read before the next one,
-	// and is nobody's by then: whoever sends it has this long.
-	defer func() { _ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(leftWithin)) }()
+	through := &passage{host: request.Host, asked: &body{ReadCloser: request.Body, conn: http.NewResponseController(w), left: r.left}, answer: w.Header()}
+	request.Body = through.asked
+	// What was refused is answered once this is over, and what is left of it is
+	// read then: it has this long.
+	left := r.left
+	defer func() { through.asked.until(time.Now().Add(left), true) }()
 	// A home that ends in the middle of an answer ends this one too, by a
 	// panic that net/http knows.
 	defer func() {
 		r.log.Info("request", "home", through.visit.Home, "status", strconv.Itoa(through.status/100)+"xx",
 			"bytes_in", through.in.Load(), "bytes_out", through.out.Load(), "ms", time.Since(began).Milliseconds())
 	}()
+	client := client(request)
+	if !seatOf(request.Context()).takes(client) {
+		// It is counted for nobody, so that nothing more of it is waited for.
+		left = 0
+		through.status = refuse(w, errCrowded)
+		return
+	}
 	if !isOrigin(request) {
 		through.status = http.StatusBadRequest
 		http.Error(w, "This is no request a CYFR takes.", http.StatusBadRequest)
@@ -159,7 +173,7 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		through.status = refuse(w, homes.ErrUnknown)
 		return
 	}
-	visit, err := r.homes.Enter(request.Context(), hostname(request.Host), client(request))
+	visit, err := r.homes.Enter(request.Context(), hostname(request.Host), client)
 	through.visit = visit
 	if err != nil {
 		if errors.Is(err, homes.ErrUnknown) {
@@ -174,6 +188,41 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	done := make(chan struct{})
 	defer close(done)
 	r.forward.ServeHTTP(taken{w, visit, r.lingers, done}, request.WithContext(context.WithValue(request.Context(), passageKey{}, through)))
+}
+
+// errCrowded is of a client that has as many connections as one may.
+var errCrowded = &homes.Refused{Why: "the client has as many connections to the node as one may", After: time.Second}
+
+// body is a request's. Closed, what is left of it is read, so that a client that
+// sends all of it first takes its answer then, and the connection may serve
+// another request: for so long and no longer, whoever reads it at the time. No deadline outlives that, since
+// net/http looks by the same connection for a client that has gone.
+type body struct {
+	io.ReadCloser
+	conn *http.ResponseController
+	left time.Duration
+
+	mu sync.Mutex
+	// over is whether the connection is not this request's to set a deadline of
+	// any more. The transport may close the body later than that.
+	over bool
+}
+
+func (b *body) Close() error {
+	b.until(time.Now().Add(b.left), false)
+	defer b.until(time.Time{}, false)
+	return b.ReadCloser.Close()
+}
+
+// until sets the deadline of what is read of the connection, for the last time
+// where over is.
+func (b *body) until(at time.Time, over bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if !b.over {
+		b.over = over
+		_ = b.conn.SetReadDeadline(at)
+	}
 }
 
 // keeps has an answer at a home's host tell the browser to come by TLS alone,
@@ -386,6 +435,18 @@ func (r *resumed) CloseWrite() error { return closeWrite(r.Conn) }
 
 func answered(answer *http.Response) error {
 	through := passageOf(answer.Request.Context())
+	if answer.StatusCode == http.StatusSwitchingProtocols {
+		if err := through.visit.Upgrade(); err != nil {
+			return err
+		}
+		through.asked.until(time.Time{}, true)
+	} else if answer.Request.ContentLength != 0 {
+		// The answer does not wait for what is left of the request, which is read
+		// beside it: to net/http a client that is too late with it is gone, and an
+		// answer that is on its way to nobody.
+		_ = through.asked.conn.EnableFullDuplex()
+		go through.asked.Close()
+	}
 	through.status = answer.StatusCode
 	if answer.StatusCode == http.StatusMisdirectedRequest {
 		// The home knows no such name of its own, so it is told nothing.
@@ -403,10 +464,16 @@ func answered(answer *http.Response) error {
 }
 
 // unanswered answers for a home that was asked and did not answer. Whether
-// it did what it was asked nobody knows, so nobody is told to ask again.
-func unanswered(w http.ResponseWriter, request *http.Request, _ error) {
+// it did what it was asked nobody knows, so nobody is told to ask again: but
+// for a WebSocket that there is no place for, of which nothing was asked yet.
+func unanswered(w http.ResponseWriter, request *http.Request, why error) {
 	through := passageOf(request.Context())
-	through.status = http.StatusBadGateway
+	_ = through.asked.Close()
 	keeps(w.Header(), through.host)
+	if errors.As(why, new(*homes.Refused)) {
+		through.status = refuse(w, why)
+		return
+	}
+	through.status = http.StatusBadGateway
 	http.Error(w, "This CYFR did not answer.", http.StatusBadGateway)
 }

@@ -194,9 +194,6 @@ type Node struct {
 	Config
 	// A place for each home that has a process.
 	places chan struct{}
-	// clients are whose the connections to its homes are, those that wait for a
-	// home to open among them.
-	clients *Clients
 
 	// ending is over as the node stops, and with it all that an operator has
 	// it do: work is that, which the node has ended with.
@@ -224,7 +221,6 @@ func New(ctx context.Context, config Config) (*Node, error) {
 	n := &Node{
 		Config: config, places: make(chan struct{}, config.MostOpen), making: make(chan struct{}, 1),
 		all: map[string]*Home{}, byHost: map[string]*Home{}, given: map[int]bool{},
-		clients: NewClients(MostOfAClient),
 	}
 	n.ending, n.end = context.WithCancel(context.Background())
 	rows, err := n.Rows.Homes()
@@ -443,19 +439,10 @@ func (n *Node) Enter(ctx context.Context, host string, client netip.Addr) (Visit
 	if home == nil {
 		return Visit{}, ErrUnknown
 	}
-	if !n.clients.Takes(client) {
-		return Visit{Home: home.row.ID}, &Refused{"the client has as many connections to the node as one may", soon}
-	}
 	visit, err := home.enter(ctx, client)
 	if err != nil {
-		n.clients.Leaves(client)
 		return Visit{Home: home.row.ID}, err
 	}
-	left := visit.Leave
-	visit.Leave = sync.OnceFunc(func() {
-		left()
-		n.clients.Leaves(client)
-	})
 	return visit, nil
 }
 

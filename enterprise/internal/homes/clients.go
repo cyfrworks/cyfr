@@ -8,22 +8,13 @@ import (
 	"sync"
 )
 
-const (
-	// MostOfAClient is how many connections one client may have at a node at
-	// once, whichever homes they are for.
-	MostOfAClient = 512
-	// mostVisitsOfAClient is how many of a home's may be one client's: a
-	// household or an office is at one address, and it leaves room for others.
-	mostVisitsOfAClient = mostVisits / 4
-)
-
 // itself is the client that the node is where it comes to a home for its
 // operator, or to send it on. It is no address.
 var itself netip.Addr
 
 // Clients counts what each client has at once, and gives none more than most.
-// A client is an IPv4 address, or an IPv6 network of 64 bits, any address of
-// which is one machine's to take. A home counts its clients so too.
+// Who one client is, a home says for both (crates/sanctum/src/rates.rs): it
+// counts the clients of the same requests.
 type Clients struct {
 	most int
 	mu   sync.Mutex

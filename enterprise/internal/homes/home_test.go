@@ -1233,8 +1233,8 @@ func TestAHomeIsGivenNoMoreConnectionsThanItTakes(t *testing.T) {
 	}, lives)
 }
 
-// Whoever holds all that one client may leaves the home to everybody else.
-func TestOneClientHasAPartOfAHomesConnections(t *testing.T) {
+// Whoever asks for all that one client may at once leaves the home to others.
+func TestOneClientHasAPartOfWhatAHomeIsAsked(t *testing.T) {
 	for _, one := range []struct{ why, client, same, other string }{
 		{"by IPv4", "192.0.2.1", "::ffff:192.0.2.1", "192.0.2.2"},
 		{"by IPv6, whose network is its own", "2001:db8:0:1::1", "2001:db8:0:1:ffff::2", "2001:db8:0:2::1"},
@@ -1242,7 +1242,7 @@ func TestOneClientHasAPartOfAHomesConnections(t *testing.T) {
 		t.Run(one.why, func(t *testing.T) {
 			on(t, func(b bench) {
 				first := b.enterAs(netip.MustParseAddr(one.client))
-				for range mostVisitsOfAClient - 1 {
+				for range mostRequestsOfAClient - 1 {
 					defer b.enterAs(netip.MustParseAddr(one.client)).Leave()
 				}
 				if after := b.refusedAs(netip.MustParseAddr(one.same)); after != time.Second {
@@ -1256,37 +1256,45 @@ func TestOneClientHasAPartOfAHomesConnections(t *testing.T) {
 	}
 }
 
-// One that is at many homes, or waits for one that opens, takes no more of the
-// node than one client may.
-func TestOneClientHasAPartOfANodesConnections(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed}, {ID: "two", Host: "two.example", State: store.Closed}}, silent, silent)
-		waits, stop := context.WithCancel(t.Context())
-		for range MostOfAClient {
-			go func() {
-				if _, err := b.node.Enter(waits, host, someone); !errors.Is(err, context.Canceled) {
-					t.Errorf("one that waits: %v", err)
-				}
-			}()
+// Everybody of an office has the home open before them, and all of them are at
+// one address: they may ask it for things still, and so may anybody else, even
+// while the office asks for all that it may.
+func TestAHomesWebSocketsLeaveRoomForWhatItIsAsked(t *testing.T) {
+	on(t, func(b bench) {
+		upgraded := func() (Visit, error) {
+			visit := b.enter()
+			return visit, visit.Upgrade()
 		}
-		synctest.Wait()
-		if _, err := b.node.Enter(t.Context(), "two.example", someone); !errors.As(err, new(*Refused)) {
-			t.Errorf("at another home: %v", err)
+		first, err := upgraded()
+		if err != nil {
+			b.Fatal(err)
 		}
-		within, done := context.WithTimeout(t.Context(), time.Second)
-		defer done()
-		if _, err := b.node.Enter(within, "two.example", far(1)); !errors.Is(err, context.DeadlineExceeded) {
-			t.Errorf("another client does not wait for it to open: %v", err)
+		for range mostSockets - 1 {
+			visit, err := upgraded()
+			if err != nil {
+				b.Fatal(err)
+			}
+			defer visit.Leave()
 		}
-		stop()
-		synctest.Wait()
-		if len(b.node.clients.has) != 0 {
-			t.Errorf("places are left of %v", b.node.clients.has)
+		over, err := upgraded()
+		var refused *Refused
+		if !errors.As(err, &refused) || refused.After != time.Second {
+			b.Errorf("one WebSocket more: %v", err)
 		}
-		if err := b.node.Stop(t.Context()); err != nil {
-			t.Error(err)
+		over.Leave()
+		for range mostRequestsOfAClient {
+			defer b.enter().Leave()
 		}
-	})
+		for i := range mostVisits - mostSockets - mostRequestsOfAClient {
+			defer b.enterAs(far(i)).Leave()
+		}
+		first.Leave()
+		visit := b.enterAs(far(0))
+		if err := visit.Upgrade(); err != nil {
+			b.Error(err)
+		}
+		visit.Leave()
+	}, lives)
 }
 
 func TestAHomeThatIsHeldIsNotOpened(t *testing.T) {

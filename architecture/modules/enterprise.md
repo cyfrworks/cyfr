@@ -221,11 +221,12 @@ The wake latency budget is 150 ms at p95, measured from the first byte of a requ
 
 - `cyfr-hostd` selects the target home by hostname and forwards the raw byte stream to `http.sock`. WebSocket upgrades pass through unchanged and count as open connections.
 - It strips every inbound `Forwarded` and `X-Forwarded-*` header (and request trailers), then sets the forwarded host, scheme (`https`), and client address (`X-Forwarded-For`, using the last valid IP from the local reverse proxy on loopback, falling back to the peer address) itself. A home trusts those headers from `http.sock` alone (using `X-Forwarded-For` exclusively for rate limiting, per [SECURITY.md](../SECURITY.md) §8.1 and [emissary.md](emissary.md) §4.1); nothing else is rewritten.
-- **Bounds.** A client is an IPv4 address or an IPv6 `/64`, as a home counts it: the one that `X-Forwarded-For` above names, or in `terminate` mode whoever connected.
-  - One opening of a home is given 496 connections at once, of which one client has at most 124.
-  - One client has at most 512 at a node, whichever homes they are for, with those that wait for a home to open among them.
-  - The listener has 8,192 connections at once, and the rest wait to be accepted. In `terminate` mode it closes any that one client has past its 512, before the TLS handshake.
-  - A request past a home's or a client's bound is answered `503` with `Retry-After`. What is left of an answered request's body has 10 s to arrive before its connection is closed.
+- **Bounds.** A client is the one that `X-Forwarded-For` above names, or in `terminate` mode whoever connected. Who counts as one client is the home's to say, which counts the same requests again: [emissary.md](emissary.md) §4.11.
+  - One opening of a home is given 496 connections at once. At most 310 of them are WebSockets, and at most 124 are what one client asks and has no whole answer to yet. So whoever has all of both leaves 62 to what others ask.
+  - A connection is a WebSocket once the home has answered `101`, and is no client's from then on: the home counts by itself, for each client, the sockets of whoever it does not know yet.
+  - The listener has 8,192 connections at once, and the rest wait to be accepted. One client has at most 512 of them, its WebSockets apart, whichever homes they are for. In `terminate` mode those are the client's from the moment it connects, and one more is closed before the TLS handshake. From a proxy a connection is the client's whose request it has, until the request is over with all that was left of it.
+  - What is past a bound is answered `503` with `Retry-After`, and of one client's 513th request nothing more is read.
+  - What is left of a request's body once the home has answered, or the request was refused, has 10 s to come, or its connection is closed. A home's answer does not wait for it. Before that a body takes as long as it does.
   - An operator's proxy that names no client has all of them counted as one.
 - Requests for an unknown hostname and requests for a removed home's hostname both return `421`.
 - Request and response bodies stream directly; body size limits are enforced by the home.
@@ -491,7 +492,7 @@ The following isolation and fail-closed invariants hold across every hosting nod
 | Rule | Enforced by |
 |---|---|
 | Fail closed on routing | Unknown hostnames, `barred` homes, and capacity-exceeded nodes are refused; nothing falls through to a default home. |
-| No client keeps others out | Connections are counted for each client, at a home and at the node, below what each has in all; the listener has a bound of its own (§4.3). |
+| No client keeps others out | What a client asks is counted for it at a home and at the listener, below what each takes in all, and WebSockets leave room for it (§4.3). |
 | No ambient authority to a home | The home description and listeners arrive strictly as file descriptors; the child environment is empty. |
 | The keyring belongs to Teller | `teller/` and `incoming/` are owned by `uid_teller`; neither `cyfrd` nor `cyfr-hostd` ever opens a file in them, including during transfers and on a standby (Teller seals its own export). |
 | The bucket's key is the operator's | In a file of root's alone, read by `cyfr-hostd`, and in no description, log, or kept setting. A home reaches only its own prefix, by a socket only its own user is answered at. |
