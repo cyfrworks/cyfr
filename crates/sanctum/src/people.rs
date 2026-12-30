@@ -169,7 +169,20 @@ const PASSKEY_ALONE: Refusal = Refusal::new(
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_admitted"),
-    "This home does not let this account in.",
+    "This CYFR does not let this account in.",
+);
+/// Said to whoever was let in and is no more, once a key of their account has
+/// signed: it is nobody else's to know. Who took them out is not said.
+const REMOVED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("removed"),
+    "This CYFR's administrators took you out of it. What you kept is still here.",
+);
+/// The same of someone whose athanor was erased since, or is being erased.
+const REMOVED_AND_ERASED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("removed"),
+    "This CYFR's administrators took you out of it, and what you kept was erased.",
 );
 /// Said to whoever signs in at a home that nobody set up yet.
 const NOT_SET_UP: Refusal = Refusal::new(
@@ -1190,7 +1203,11 @@ impl Arrival {
             self.opens(&rows, brought, now)?;
         }
         let (id, begins) = match rows.person_of(&self.account)? {
-            Some(row) if !row.admitted => return Err(NOT_ADMITTED),
+            Some(row) if !row.admitted => {
+                let athanor = rows.athanor_of(row.id)?;
+                let is_kept = athanor.is_some_and(|it| it.state != AthanorState::Purging);
+                return Err(if is_kept { REMOVED } else { REMOVED_AND_ERASED });
+            }
             Some(row) => {
                 // Whoever signed is believed by what the home has read of
                 // the account by now, which may be more than they signed
