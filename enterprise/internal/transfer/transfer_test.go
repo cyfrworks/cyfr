@@ -308,7 +308,9 @@ func TestAHomeThatWasHandedOverUnheardIsNotTakenBack(t *testing.T) {
 	go func() { abandoned <- a.givesUp(context.WithoutCancel(t.Context()), id) }()
 	time.Sleep(50 * time.Millisecond)
 	silent()
-	if err := <-abandoned; !errors.Is(err, replica.ErrHanded) {
+	// It is refused by what is known when it is looked at: that the home was handed over, or that the
+	// transfer, which went on meanwhile, is done.
+	if err := <-abandoned; !errors.Is(err, replica.ErrHanded) && (err == nil || err.Error() != "the transfer is done by now") {
 		t.Errorf("it is abandoned: %v", err)
 	}
 	arrives(t, bucket, a, b, home, id, was)
