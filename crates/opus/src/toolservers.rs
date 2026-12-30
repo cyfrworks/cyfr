@@ -657,9 +657,8 @@ impl ToolServers<'_> {
                 let url = tools::address(&address.url, listed)?;
                 // A name is looked up before each request. What is an
                 // address already is refused here.
-                let literal = url.literal();
-                if literal.is_some_and(|it| egress.pick(url.name(), [it]).is_none()) {
-                    return Err(reach::NOT_REACHED);
+                if let Some(literal) = url.literal() {
+                    reach::picked(egress, &url, &[literal])?;
                 }
                 let attached = address.attached.as_ref().map(|attached| {
                     let (header, _) = placed(attached)?;
