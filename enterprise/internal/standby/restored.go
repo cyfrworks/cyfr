@@ -103,28 +103,38 @@ func (e *Standbys) settles(ctx context.Context, t *under, row store.Stand, word 
 //
 // One that the node was leaving is as any other where the home is here still: nothing of it had
 // gone by then. Where it is not, as the rest of it was yet to go, the home can neither be had here
-// nor be stood by for.
+// nor be stood by for, and its operator has the rest go. One that was open here by then is this
+// node's to look after as any that was, and there is nothing to stand by for.
 func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is restored.Is, word bool) error {
-	whole := e.Homes.Stands(row.Home)
-	if whole && row.State == store.StandbyLeaving {
+	here := e.Homes.As(row.Home)
+	gone := here == "" || here == store.Removed
+	if !gone && row.State == store.StandbyLeaving {
 		row.State = store.StandbyStanding
+	}
+	if gone && !word {
+		return fmt.Errorf("hostd.db was put back, and by then this node had begun to take away what it had of the home, which it does not open any more: %s. `cyfr-hostd standby clear %s` takes away the rest", is.Why, row.Home)
 	}
 	// ours has the home be this node's, and be barred: what is here of it is from before.
 	ours := func(why string) error {
-		if !whole {
+		if gone {
+			// The rest goes first. A home of which something is left is this node's own once the
+			// standby is over, and to remove it would be to delete what object storage has of it.
+			if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
+				return fmt.Errorf("not all that this node made for the home is gone: %w", err)
+			}
 			row.State, row.Pinned = store.StandbyCleared, ""
-			return e.ends(t, row, why+". What was here of it was taken away before that")
+			return e.ends(t, row, why+". This node had begun to take away what it had of it, and has nothing of it any more")
 		}
 		row.State, row.Pinned = store.StandbyTaken, ""
+		if here != store.Standby {
+			return e.ends(t, row, why)
+		}
 		return e.Homes.Reclaim(ctx, row.Home, homes.Barred, func(from, to store.State) error {
 			return e.moves(t, row, why, func(next store.Stand) error { return e.Rows.ShiftStand(next, from, to) })
 		})
 	}
 	switch is.What {
 	case restored.Stands:
-		if !whole && !word {
-			return fmt.Errorf("hostd.db was put back, and by then this node had begun to take away what it had of the home. `cyfr-hostd standby clear %s` goes on with that", row.Home)
-		}
 		if !word || row.State == store.StandbyTaking {
 			return e.is(t, row) // What it wrote to take the home over may be done yet.
 		}
@@ -144,7 +154,7 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 	case restored.Unclear:
 		if !word {
 			more := ""
-			if whole && is.Node == e.self {
+			if is.Node == e.self {
 				more = fmt.Sprintf("`cyfr-hostd standby takeover %s` has it open here, if this node took it over. Else ", row.Home)
 			}
 			return fmt.Errorf("hostd.db was put back, and whose the home is by now is not to be told: %s. %s`cyfr-hostd standby clear %s` has this node stand by for it no more", is.Why, more, row.Home)
@@ -152,6 +162,10 @@ func (e *Standbys) stood(ctx context.Context, t *under, row store.Stand, is rest
 		if is.Node == e.self {
 			return ours("by its operator's word, since hostd.db was put back: " + is.Why)
 		}
+	}
+	if !gone && here != store.Standby {
+		row.State, row.Pinned = store.StandbyTaken, ""
+		return e.ends(t, row, putBack+is.Why)
 	}
 	// It is not this node's to take over, by its claim, or by its operator's word.
 	row.State, row.Pinned = store.StandbyStanding, ""
@@ -165,7 +179,9 @@ func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
 	if err != nil {
 		return err
 	}
-	if is.What != restored.Unclear || is.Node != e.self || claim.Retired || claim.OfferedTo != "" || !e.Homes.Stands(row.Home) {
+	here := e.Homes.As(row.Home)
+	gone := here == "" || here == store.Removed
+	if is.What != restored.Unclear || is.Node != e.self || claim.Retired || claim.OfferedTo != "" || gone {
 		if err := e.settles(ctx, t, row, false); err != nil {
 			return err
 		}

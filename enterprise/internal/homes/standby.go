@@ -205,11 +205,14 @@ func (n *Node) Opening(id string) bool {
 	return home.state == store.Standby && home.life != nil
 }
 
-// Stands is whether the home is here as one that this node stands by for. It is not from before
-// the first of it is taken away.
-func (n *Node) Stands(id string) bool {
+// As is the state that the home is in here, or none where there is no such home. One that this
+// node stands by for is removed from before the first of it is taken away.
+func (n *Node) As(id string) store.State {
 	home, err := n.home(id)
-	return err == nil && home.listed().State == store.Standby
+	if err != nil {
+		return ""
+	}
+	return home.listed().State
 }
 
 // Claim opens a home that this node stands by for, in the place of that version

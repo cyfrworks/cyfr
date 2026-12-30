@@ -533,6 +533,10 @@ func TestAStandbyThatWasLeftIsWhatTheHomeIsByNow(t *testing.T) {
 					if claim := claimOf(t, bucket, home); claim.Owner != b.key.ID() || claim.Retired {
 						t.Errorf("its claim is %+v", claim)
 					}
+					// Nothing of it is left that `home remove` could take for a home of this node's.
+					if is := b.state(home); is != "" {
+						t.Errorf("it is %s here", is)
+					}
 					return
 				}
 				b.gone(home)
@@ -598,5 +602,46 @@ func TestLine12AHomeThatThisNodeTookOverAndRemovedIsCleared(t *testing.T) {
 	b.gone(home)
 	if err := b.rows.Untrust(a.key.ID()); err != nil {
 		t.Error(err)
+	}
+}
+
+// The backup is from when this node had taken the home over and it was open here, and that was not
+// written down yet as done. By whatever its operator types the standby comes to its end, and the
+// home is here as any other that was: nothing of it is taken away.
+func TestAStandbyOfAHomeThatWasOpenHereIsOver(t *testing.T) {
+	t.Parallel()
+	for name, does := range map[string]func(b *side, home string) error{
+		"by a takeover": func(b *side, home string) error { return b.Standbys.TakeOver(b.Context(), home) },
+		"by a clear":    func(b *side, home string) error { return b.Standbys.Clear(b.Context(), home) },
+		"by a clear, and another has it by its claim": func(b *side, home string) error { return b.Standbys.Clear(b.Context(), home) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := pair(t)
+			keeps(t, a, b, home)
+			a.stops()
+			b.stands(bucket, home, replica.SilentFor)
+			free := holds(bucket, func(_, key string, _ []byte) bool { return strings.HasPrefix(key, "places/") })
+			if err := b.Standbys.TakeOver(t.Context(), home); err == nil || b.state(home) != store.Open {
+				t.Fatalf("it is not as this test needs it: %v, and the home is %s", err, b.state(home))
+			}
+			has := b.keyring(home)
+			back := b.backup()
+			free()
+			b.over(home, store.StandbyTaken, "took the home over")
+			if strings.Contains(name, "another") {
+				b.stops()
+				changes(t, bucket, home, func(c *replica.Claim) { c.Owner, c.Generation = strings.Repeat("0c", 16), c.Generation+3 })
+			}
+			back()
+			b.says(home, "standby clear "+home)
+			if err := does(b, home); err != nil {
+				t.Fatal(err)
+			}
+			b.over(home, store.StandbyTaken, "")
+			if is := b.keyring(home); is == "" || is != has {
+				t.Errorf("what opens it is %q, and was %q; it is %s", is, has, b.state(home))
+			}
+		})
 	}
 }
