@@ -289,7 +289,7 @@ async fn narrowed(
             let row = own(&rows, athanor, args.entry)?;
             let less = narrower(&row, args.destination.as_ref(), args.disclosable)?;
             let Some(less) = less else {
-                return Ok(None);
+                return Ok::<_, Refusal>(None);
             };
             // A client that may no longer be sent where it is of use is none.
             if let (CredentialKind::OauthClient, Some(oauth)) = (row.kind, &row.oauth) {
