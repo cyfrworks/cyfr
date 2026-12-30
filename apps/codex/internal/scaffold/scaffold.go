@@ -249,17 +249,6 @@ func makeDir(root *os.Root, name string) error {
 	return root.Chmod(name, 0755)
 }
 
-// ReplaceFile writes data over the file at name in the working directory,
-// as replaceFile does.
-func ReplaceFile(name string, data []byte, mode os.FileMode) error {
-	root, err := os.OpenRoot(".")
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	return replaceFile(root, filepath.FromSlash(name), data, mode)
-}
-
 // replaceFile writes data over the file at name in root, mode, through a
 // synced temporary file beside it renamed into place, so name holds its
 // old bytes or data whole; a link at name itself is replaced, never

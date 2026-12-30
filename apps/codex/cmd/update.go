@@ -2776,7 +2776,7 @@ func (u *updater) switchCompose() error {
 	if err != nil {
 		return err
 	}
-	if err := writeFileAtomic(u.compose.path, u.compose.release, access.ModeOf(u.compose.path, info)); err != nil {
+	if err := writeFileAtomic(u.compose.path, u.compose.release, info.Mode().Perm()); err != nil {
 		return err
 	}
 	said := fmt.Sprintf("docker-compose.yml is now release %s's own file; the one it replaced, with any edits you made to it, is %s, to copy back from what you still need.", u.version, filepath.Join(u.snapshot, "compose"))

@@ -301,7 +301,10 @@ type snapshotManifest struct {
 	// Modes are the permissions of docker-compose.yml, as the part compose,
 	// and of each of ownerFiles the snapshot holds, "0" and three octal
 	// digits: the snapshot's own files are 0600 each.
-	Modes    map[string]string `json:"modes"`
+	Modes map[string]string `json:"modes"`
+	// Lists are, where the snapshot was taken on Windows, who may open them and
+	// .env and the file of certificates there (savedLists), by their parts.
+	Lists    map[string]string `json:"lists,omitempty"`
 	Complete bool              `json:"complete"`
 }
 
@@ -482,6 +485,14 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	parts = append(parts, owned...)
 
 	record.Parts, record.Modes = parts, modes
+	files := map[string]string{".env": ".env", composePart: composeName}
+	for _, name := range owned {
+		files[name] = name
+	}
+	if values, err := access.ReadEnvValues(".env"); err == nil && slices.Contains(parts, rootsPart) {
+		files[rootsPart] = rootsFile(values)
+	}
+	record.Lists = savedLists(files)
 	if err := u.keepNamed(checkTaken(dir, record, u.retired)); err != nil {
 		return err
 	}

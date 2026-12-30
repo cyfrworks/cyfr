@@ -314,7 +314,7 @@ func checkScaffoldPart(s *snapshotFiles) error {
 // putScaffoldBack puts each of the scaffold files names back as the
 // snapshot at dir holds it, as it stood before the update: the snapshot's
 // bytes where scaffold/ holds the file, and no file where the update
-// created it, each through the scaffold's own writer, an os.Root of the
+// created it, each through putProjectFile, an os.Root of the
 // project, as cyfr update writes them.
 func putScaffoldBack(dir string, names []string) error {
 	for _, name := range names {
@@ -328,25 +328,55 @@ func putScaffoldBack(dir string, names []string) error {
 		if err != nil {
 			return err
 		}
-		if err := putProjectFile(name, data, 0644); err != nil {
+		if err := putProjectFile(name, data, 0644, func(tmp string) error { return access.Settle(tmp, 0644) }); err != nil {
 			return fmt.Errorf("put %s back: %w", name, err)
 		}
 	}
 	return nil
 }
 
-// putProjectFile writes data over the project's file name, mode, its
-// directory made first, through the scaffold's writer (an os.Root of the
-// project).
-func putProjectFile(name string, data []byte, mode os.FileMode) error {
+// putProjectFile writes data over the project's file name, mode, its directory
+// made first, through a synced temporary file beside it renamed into place, so it
+// holds its old bytes or data whole. A link at name itself is replaced, never
+// followed, and none on the way to it leads out of the project (an os.Root of it).
+// The temporary file is this account's alone, and settle says on Windows who else
+// may open it before its first byte.
+func putProjectFile(name string, data []byte, mode os.FileMode, settle func(tmp string) error) error {
 	if err := scaffold.MakeDir(path.Dir(filepath.ToSlash(name))); err != nil {
 		return err
 	}
-	return scaffold.ReplaceFile(name, data, mode)
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	osName := filepath.FromSlash(name)
+	tmp, err := access.CreatePrivate(filepath.Dir(osName), "."+filepath.Base(osName)+".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(tmp.Name())
+	made, err := tmp.Stat()
+	if err == nil {
+		var inside os.FileInfo
+		if inside, err = root.Stat(tmp.Name()); err == nil && !os.SameFile(made, inside) {
+			err = fmt.Errorf("%s does not lie in this project", name)
+		}
+	}
+	if err == nil {
+		err = errors.Join(tmp.Chmod(mode), settle(tmp.Name()))
+	}
+	if err == nil {
+		err = writeAll(tmp, data)
+	}
+	if err = errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
+		return err
+	}
+	return root.Rename(tmp.Name(), osName)
 }
 
 // removeProjectFile removes the project's file name through an os.Root of
-// the project, as scaffold.ReplaceFile writes one, so no link carries the
+// the project, as putProjectFile writes one, so no link carries the
 // removal outside; one that is not there is no failure.
 func removeProjectFile(name string) error {
 	root, err := os.OpenRoot(".")
@@ -822,13 +852,7 @@ var syncDir = access.SyncDir
 // then syncs the directory (access.SyncDir, which Windows needs no handle
 // for), so the rename survives a crash.
 func writeDurable(name string, data []byte, mode os.FileMode) error {
-	return writeDurableFor(name, data, mode, "")
-}
-
-// writeDurableFor is writeDurable of a file for those of the access list
-// (writeFileFor).
-func writeDurableFor(name string, data []byte, mode os.FileMode, list string) error {
-	if err := writeFileFor(name, data, mode, list); err != nil {
+	if err := writeFileAtomic(name, data, mode); err != nil {
 		return err
 	}
 	return access.SyncDir(filepath.Dir(name))
@@ -863,7 +887,7 @@ func (r *restorer) lowerBarrier() error {
 	if err != nil {
 		return err
 	}
-	return writeDurable(resolvedOr(".env"), data, 0600)
+	return r.snap.envFile(data).put()
 }
 
 // restoreDevices settles the device settings the restored .env holds and
@@ -938,7 +962,7 @@ func (r *restorer) putConfigFiles() error {
 	if err != nil {
 		return err
 	}
-	if err := writeDurable(resolvedOr(".env"), barred, 0600); err != nil {
+	if err := r.snap.envFile(barred).put(); err != nil {
 		return err
 	}
 	// From here every compose call runs under the snapshot's head alone:

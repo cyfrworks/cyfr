@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -133,6 +134,11 @@ func checkModes(s *snapshotFiles) error {
 		bits, _ := strconv.ParseUint(mode, 8, 32)
 		s.modes[part] = os.FileMode(bits)
 	}
+	for part, list := range s.manifest.Lists {
+		if _, has := s.modes[part]; !s.parts[part] || !has && part != ".env" && part != rootsPart || !strings.HasPrefix(list, "D:P(") {
+			return fmt.Errorf("snapshot.json records an access list of %q that it can hold none of (lists)", part)
+		}
+	}
 	if len(s.modes) != len(s.manifest.Modes) {
 		return errors.New("snapshot.json records permissions of what is no file of CYFR's folder in it (modes)")
 	}
@@ -150,16 +156,64 @@ func (s *snapshotFiles) override() string {
 }
 
 // folderFile is a file of CYFR's folder as a restore leaves it: no file where
-// gone, and else data with the permissions mode and, where it was read from a
-// Windows disk, the access list. One of the person's own may be a link
-// (readOwned), and the release's may not.
+// gone, and else data with the permissions mode and on Windows the access list:
+// the very one that was read from it, or, where saved, that of another place or
+// time (access.KeepList). One of the person's own may be a link (readOwned), and
+// the release's may not.
 type folderFile struct {
 	name   string
 	data   []byte
 	mode   os.FileMode
 	list   string
+	saved  bool
 	gone   bool
 	linked bool
+}
+
+// settle says on Windows who may open the file's temporary one.
+func (f folderFile) settle(tmp string) error {
+	switch {
+	case f.list == "":
+		return access.Settle(tmp, f.mode)
+	case f.saved:
+		return access.KeepList(tmp, f.list)
+	}
+	return access.GiveList(tmp, f.list)
+}
+
+// savedLists are the access lists, as snapshot.json records them (Lists), of the
+// files of CYFR's folder that parts names, each by its part. Of one that holds
+// settings it is told only where somebody shut the file: it is this account's
+// alone otherwise. One that cannot be read is left out, and so is one there is
+// none for: its permissions say it.
+func savedLists(parts map[string]string) map[string]string {
+	lists := map[string]string{}
+	for part, name := range parts {
+		list, err := access.ListOf(resolvedOr(name))
+		if err != nil || part != composePart && part != caddyfile && !access.Shut(list) {
+			continue
+		}
+		if list = access.Effective(list); list != "" {
+			lists[part] = list
+		}
+	}
+	return lists
+}
+
+// list is the access list a restore gives the snapshot's file part with the
+// permissions mode, "" where they say it: one recorded that Windows does not read
+// lets this account alone.
+func (s *snapshotFiles) list(part string, mode os.FileMode) string {
+	recorded, has := s.manifest.Lists[part]
+	if !has {
+		return access.ListFor(mode)
+	}
+	return cmp.Or(access.Effective(recorded), access.ListFor(0600))
+}
+
+// envFile is .env as a restore puts it in place with the text data.
+func (s *snapshotFiles) envFile(data []byte) folderFile {
+	return folderFile{name: ".env", data: data, mode: 0600, list: s.list(".env", 0600), saved: true, linked: true}
 }
 
 // folderFiles are the files of CYFR's folder the snapshot gives it but .env,
@@ -184,7 +238,7 @@ func (s *snapshotFiles) folderFiles() ([]folderFile, error) {
 		if err != nil {
 			return nil, err
 		}
-		f := folderFile{name: name, data: data, mode: s.modes[name], linked: true}
+		f := folderFile{name: name, data: data, mode: s.modes[name], list: s.list(name, s.modes[name]), saved: true, linked: true}
 		if name == composePart {
 			f.name = composeName
 		}
@@ -216,7 +270,11 @@ func (f folderFile) is(now folderFile) bool {
 	if f.gone || now.gone {
 		return f.gone == now.gone
 	}
-	return f.mode == now.mode && bytes.Equal(f.data, now.data) && (f.list == "" || f.list == now.list)
+	list := now.list
+	if f.saved {
+		list = access.Effective(list)
+	}
+	return f.mode == now.mode && bytes.Equal(f.data, now.data) && (f.list == "" || f.list == list)
 }
 
 // put makes the file what f is, durably, and leaves one that is so already
@@ -230,11 +288,13 @@ func (f folderFile) put() error {
 	case f.gone:
 		err = removeProjectFile(f.name)
 	case f.linked:
-		return writeDurableFor(resolvedOr(f.name), f.data, f.mode, f.list)
-	default:
-		if err = putProjectFile(f.name, f.data, f.mode); err == nil && f.list != "" {
-			err = access.GiveList(f.name, f.list)
+		at := resolvedOr(f.name)
+		if err := writeFileFor(at, f.data, f.mode, func(tmp, _ string) error { return f.settle(tmp) }); err != nil {
+			return err
 		}
+		return access.SyncDir(filepath.Dir(at))
+	default:
+		err = putProjectFile(f.name, f.data, f.mode, f.settle)
 	}
 	if err != nil || !fileExists(filepath.Dir(f.name)) {
 		return err

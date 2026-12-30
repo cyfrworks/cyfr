@@ -104,11 +104,11 @@ func writeDurable(name string, data []byte, mode os.FileMode, fail func(name, st
 	if err != nil {
 		return fmt.Errorf("access: write %s: %w", name, err)
 	}
-	_, werr := tmp.Write(data)
-	err = errors.Join(werr, tmp.Chmod(mode), tmp.Sync(), tmp.Close())
+	err = errors.Join(tmp.Chmod(mode), SettleLike(tmp.Name(), name, mode))
 	if err == nil {
-		err = Settle(tmp.Name(), mode, "")
+		_, err = tmp.Write(data)
 	}
+	err = errors.Join(err, tmp.Sync(), tmp.Close())
 	if err == nil {
 		err = inject("rename")
 	}

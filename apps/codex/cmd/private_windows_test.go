@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -227,5 +228,163 @@ func TestARestoreOpensNoSettingToOthers(t *testing.T) {
 	}
 	if access.OthersOpen(filepath.Join(project, "docker-compose.yml")) == nil {
 		t.Error("docker-compose.yml, which every account could read as it was saved, is shut")
+	}
+}
+
+// Who may open a file that somebody shut comes back with it, a second account
+// among them, and nobody else: not whoever the folder it comes back into lets,
+// wherever that file is gone or stands open to all. So it is for the certificates
+// too, from their first byte, where they are put back before the stop and the
+// restore is refused. A list this account is not in, as another machine's, and
+// one Windows does not read leave the file this account's alone.
+func TestARestoreKeepsWhoMayOpenAFile(t *testing.T) {
+	project := openToAll(t)
+	write := platformScenario(t, project)
+	at := func(name string) string { return filepath.Join(project, name) }
+	give := func(name, list string) {
+		t.Helper()
+		if err := access.GiveList(at(name), list); err != nil {
+			t.Fatal(err)
+		}
+	}
+	effective := func(name string) string {
+		t.Helper()
+		list, err := access.ListOf(at(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return access.Effective(list)
+	}
+	write("roots.pem", theirRoots(), 0o600)
+	write(".env", scenarioEnv+access.RootsVar+"=roots.pem\n", 0o600)
+	// This account, the system and the guests.
+	guests := access.ListFor(0o600) + "(A;;FR;;;BG)"
+	shut := []string{"Caddyfile", "docker-compose.yml", ".env", ".env.locus", "docker-compose.override.yml", "roots.pem"}
+	saved := map[string]string{}
+	for _, name := range shut {
+		give(name, guests)
+		if saved[name] = effective(name); !strings.Contains(saved[name], ";BG)") || strings.Contains(saved[name], ";WD)") {
+			t.Fatalf("%s is open to %s", name, saved[name])
+		}
+	}
+	var out bytes.Buffer
+	if err := runBackup(t.Context(), &out, &out); err != nil {
+		t.Fatalf("cyfr backup answered %v\n%s", err, out.String())
+	}
+	snapshot := filepath.Join(project, "backups", "20261016T120000Z")
+	restore := func() error { return runRestore(t.Context(), snapshot, false, &out, &out) }
+	open := func() {
+		t.Helper()
+		for _, name := range shut {
+			give(name, "D:")
+			if !strings.Contains(effective(name), ";WD)") {
+				t.Fatalf("%s is not open to all: %s", name, effective(name))
+			}
+		}
+	}
+	asSaved := func(when string) {
+		t.Helper()
+		for _, name := range shut {
+			if got := effective(name); got != saved[name] {
+				t.Errorf("%s, %s is open to\n%s\nand was saved open to\n%s", when, name, got, saved[name])
+			}
+		}
+	}
+
+	// On a system with modes they are this account's alone.
+	var taken snapshotManifest
+	if err := json.Unmarshal([]byte(read(t, filepath.Join(snapshot, "snapshot.json"))), &taken); err != nil {
+		t.Fatal(err)
+	}
+	for part, mode := range taken.Modes {
+		if mode != "0600" {
+			t.Errorf("%s, which somebody shut, is recorded as %s", part, mode)
+		}
+	}
+
+	open()
+	if err := restore(); err != nil {
+		t.Fatalf("cyfr restore answered %v\n%s", err, out.String())
+	}
+	asSaved("over files open to all")
+
+	// The very bytes, shut too, but to one account less.
+	for _, name := range shut {
+		give(name, guests+"(A;;FR;;;BU)")
+	}
+	if err := restore(); err != nil {
+		t.Fatalf("cyfr restore answered %v\n%s", err, out.String())
+	}
+	asSaved("over files shut to others than those")
+
+	open()
+	for _, name := range []string{"Caddyfile", ".env.locus", "docker-compose.override.yml", "roots.pem"} {
+		if err := os.Remove(at(name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e, err := openEngine(".")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stack, looked := e.(*pureGoEngine).s, 0
+	stack.resuming = func() {
+		looked++
+		if got := effective("roots.pem"); got != saved["roots.pem"] {
+			t.Errorf("before the stop the certificates are open to\n%s", got)
+		}
+	}
+	stack.resumeErr = errors.New("the journal does not read")
+	if err := restore(); err == nil || fileExists(at("roots.pem")) {
+		t.Fatalf("a restore whose recovery fails answered %v, with the certificates there: %t", err, fileExists(at("roots.pem")))
+	}
+	stack.resumeErr = nil
+	if err := restore(); err != nil {
+		t.Fatalf("cyfr restore answered %v\n%s", err, out.String())
+	}
+	if looked != 2 {
+		t.Errorf("the certificates were looked at %d times", looked)
+	}
+	asSaved("where they were gone")
+	stack.resuming = nil
+
+	// Lists that cannot be kept.
+	record := filepath.Join(snapshot, "snapshot.json")
+	for _, list := range []string{"D:P(A;;FA;;;S-1-5-21-1-2-3-1001)", "D:P(nonsense)"} {
+		var m snapshotManifest
+		if err := json.Unmarshal([]byte(read(t, record)), &m); err != nil {
+			t.Fatal(err)
+		}
+		if len(m.Lists) != len(shut) {
+			t.Fatalf("the record has the lists %v", m.Lists)
+		}
+		for part := range m.Lists {
+			m.Lists[part] = list
+		}
+		data, err := json.Marshal(m)
+		if err == nil {
+			err = os.WriteFile(record, data, 0o600)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		open()
+		if err := restore(); err != nil {
+			t.Fatalf("%s: cyfr restore answered %v\n%s", list, err, out.String())
+		}
+		for _, name := range shut {
+			if err := access.OthersOpen(at(name)); err != nil {
+				t.Errorf("%s: %s: %v", list, name, err)
+			}
+			if _, err := os.ReadFile(at(name)); err != nil {
+				t.Errorf("%s: %v", list, err)
+			}
+		}
+	}
+	if left, _ := filepath.Glob(at(".*.tmp-*")); len(left) != 0 {
+		t.Errorf("temporary files are left: %v", left)
+	}
+	if left, _ := filepath.Glob(at(".list-*")); len(left) != 0 {
+		t.Errorf("empty files are left: %v", left)
 	}
 }
