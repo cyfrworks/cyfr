@@ -52,6 +52,7 @@ use crate::rows::{
     StandingRow, StandingState,
 };
 use crate::settings::Settings;
+use crate::shares;
 use crate::tables::{Rows, RowsMut};
 
 /// How long a session lasts.
@@ -738,9 +739,11 @@ pub(crate) fn keep(
 
 /// Ends, in `tx`, all that `account`, which its directory says is closed, had
 /// opened here: every session and every device of its person, and whatever they
-/// started. What stands for them waits, until the directory serves the
-/// account's log again. Of an account the home has not met there is nothing to
-/// end, and as of any no reading that began before opens it.
+/// started. What others have of them ends with it: every share they made, and
+/// the invitations they gave that nobody has used. What stands for them waits,
+/// until the directory serves the account's log again. Of an account the home
+/// has not met there is nothing to end, and as of any no reading that began
+/// before opens it.
 pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result<(), Refusal> {
     core.readings.close(tx, account);
     let rows = core.rows_mut(tx);
@@ -752,7 +755,13 @@ pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result
     rows.set_person(&row)?;
     end_sessions(core, tx, row.id)?;
     devices::end_where(core, tx, row.id, |_| true)?;
+    if let Some(athanor) = rows.athanor_of(row.id)? {
+        shares::revoke_all(core, tx, athanor.id)?;
+    }
+    rows.drop_invitations_of(row.id)?;
     core.rights.end_person(tx, row.id);
+    // Whoever was joining by one of those invitations joins no more.
+    core.link.changed(tx);
     Ok(())
 }
 
@@ -1217,7 +1226,7 @@ impl Arrival {
         let brought = self.invitation.ok_or(NOT_ADMITTED)?;
         let invited = rows.door_by(&brought)?.ok_or(NOT_ADMITTED)?;
         let by = rows.person(invited.by)?;
-        if !by.is_some_and(|row| row.admitted && row.administrator) {
+        if !by.is_some_and(|row| row.administers()) {
             return Err(NOT_ADMITTED);
         }
         match &invited.door {

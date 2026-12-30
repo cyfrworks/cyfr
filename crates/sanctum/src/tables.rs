@@ -137,9 +137,12 @@ arca::statements! { SanctumTables;
     DOOR = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE door_id = :door_id";
     DOOR_BY = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE token_hash = :token_hash";
     DOOR_RULES_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind IN ('allow', 'deny') AND door_id > :after ORDER BY door_id LIMIT 101";
-    DOOR_INVITATIONS_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind = 'invitation' AND door_id > :after ORDER BY door_id LIMIT 101";
+    DOOR_INVITATIONS_AFTER = query "SELECT door_id, kind, token_hash, label, expires_at, by_person, at FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now AND door_id > :after ORDER BY door_id LIMIT 101";
+    INVITATIONS_OVER = query "SELECT count(*) AS count FROM sanctum_door WHERE kind = 'invitation' AND expires_at <= :now";
     ADD_DOOR = insert sanctum_door (door_id, kind, token_hash, label, expires_at, by_person, at);
     DROP_DOOR = delete sanctum_door where "door_id = :door_id";
+    DROP_INVITATIONS_OVER = delete sanctum_door
+        where "rowid IN (SELECT gone.rowid FROM sanctum_door gone WHERE gone.kind = 'invitation' AND gone.expires_at <= :now LIMIT :most)";
     DROP_INVITATIONS_OF = delete sanctum_door where "kind = 'invitation' AND by_person = :by_person";
 
     SESSION = query "SELECT session_id, token_hash, person_id, address, signing_kid, ingress, device_kid, opened_at, expires_at, ended FROM sanctum_sessions WHERE session_id = :session_id";
@@ -270,7 +273,7 @@ arca::statements! { SanctumTables;
     SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, at = :at" where "tunnel_key = :tunnel_key";
     // The invitations that would let someone in now: each within its time,
     // and given by someone who administers the home still.
-    INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1";
+    INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1 AND NOT (p.paused = 2 AND p.read_at = 0)";
 
     SETTINGS = query "SELECT settings, revision FROM sanctum_settings WHERE id = 1";
     ADD_SETTINGS = insert sanctum_settings (id, settings, revision);
@@ -1555,10 +1558,18 @@ impl Rows<'_, '_> {
         self.many(DOOR_RULES_AFTER, Binds(vec![("after", text(after))]))
     }
 
-    /// The same of the invitations nobody has used, in the order of their
-    /// ids.
-    pub(crate) fn door_invitations_after(&self, after: &str) -> Kept<Vec<DoorRow>> {
-        self.many(DOOR_INVITATIONS_AFTER, Binds(vec![("after", text(after))]))
+    /// The same of the invitations nobody has used that are good at `now`, in
+    /// the order of their ids.
+    pub(crate) fn door_invitations_after(&self, after: &str, now: u64) -> Kept<Vec<DoorRow>> {
+        let binds = Binds(vec![("after", text(after)), ("now", number(now))]);
+        self.many(DOOR_INVITATIONS_AFTER, binds)
+    }
+
+    /// How many invitations are good no more at `now`.
+    pub(crate) fn invitations_over(&self, now: u64) -> Kept<u64> {
+        let binds = Binds(vec![("now", number(now))]);
+        let over: Option<Counted<COUNT>> = self.one(INVITATIONS_OVER, binds)?;
+        Ok(over.map_or(0, |over| over.0))
     }
 
     /// The invitation whose code hashes to `token`.
@@ -2057,6 +2068,13 @@ impl RowsMut<'_, '_> {
     /// Drops every invitation of `by`'s that nobody has used.
     pub(crate) fn drop_invitations_of(&self, by: PersonId) -> Kept<()> {
         self.takes(DROP_INVITATIONS_OF, Binds(vec![("by_person", text(by))]))
+    }
+
+    /// Drops `most` of the invitations that are good no more at `now`, and says
+    /// how many went. It takes nothing away: they let nobody in.
+    pub(crate) fn drop_invitations_over(&self, now: u64, most: u64) -> Kept<u64> {
+        let binds = Binds(vec![("now", number(now)), ("most", number(most))]);
+        Ok(self.tx.run(DROP_INVITATIONS_OVER, binds)?.0)
     }
 
     pub(crate) fn add_device(&self, row: &DeviceRow) -> Kept<()> {

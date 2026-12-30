@@ -7,7 +7,10 @@
 use sanctum::Greeted;
 use sanctum::ops::{DoorDemote, DoorDeny, DoorHandlers};
 
-use super::door::{asks, caller_of, comes_at, invites, lets_back, refused, signed};
+use super::door::{
+    asks, bob_administers, brings, caller_of, comes_at, home_of_three, invites, lets_back, refused,
+    signed, waiting_invitations,
+};
 use super::sessions::{bob_and_device, device_of, home_of_both};
 use super::*;
 
@@ -180,6 +183,43 @@ async fn an_account_that_is_closed_ends_all_it_had_opened_at_once() {
         assert_eq!(sign_in().await, unknown);
         assert_eq!(testing::read_at(&home.sanctum, person).await.0, 0);
     }
+}
+
+/// What others had of a closed account ends with it: nobody comes in by an
+/// invitation its person gave, and nobody uses what they shared. None of it is
+/// back once the account is open again, and nobody else's ends.
+#[tokio::test]
+async fn what_a_closed_account_invited_and_shared_ends_with_it() {
+    let home = home_of_three(None);
+    let me = home.alice().await;
+    let him = bob_administers(&home, &me).await;
+    let (her, b) = (person_of(&me), person_of(&him));
+    let (_, by_her) = invites(&home, &me).await;
+    let (his, by_him) = invites(&home, &him).await;
+    let hers = home.lends(her, WEATHER, json!({ "everyone": {} })).await;
+    let from_him = home.lends(b, WEATHER, json!({ "everyone": {} })).await;
+    assert!(home.enters(b, hers).await.is_ok());
+    let unknown = brings(&home, "no-such-code-was-ever-said").await;
+
+    home.directory.close(&alice().identifier);
+    testing::follow_all(&home.sanctum).await;
+    let nothing = home.nothing(b).await;
+    for is_open in [false, true] {
+        if is_open {
+            home.directory
+                .serve(&alice().identifier, alice().log.clone());
+            home.alice().await;
+        }
+        assert_eq!(home.enters(b, hers).await, Err(nothing.clone()));
+        assert_eq!(brings(&home, &by_her).await, unknown);
+        let wait = waiting_invitations(&home, &him).await;
+        assert_eq!(wait, std::slice::from_ref(&his));
+    }
+    assert!(home.enters(her, from_him).await.is_ok());
+    let people = home.sanctum.people();
+    let code = Secret::new(by_him);
+    let carol = people.join(signed(&home, &testing::carol()).await, &code);
+    assert!(carol.await.is_ok());
 }
 
 /// A home on its own machine alone goes by the keys it has while a directory
@@ -468,7 +508,7 @@ async fn a_closed_account_is_no_administrator_a_home_could_be_left_with() {
     for is_opened in [false, true] {
         let home = home();
         let admin = home.alice().await;
-        let him = super::door::bob_administers(&home, &admin).await;
+        let him = bob_administers(&home, &admin).await;
         let named = |account: &Account| raw(json!({ "account": account.identifier }));
         let last = at(Class::Conflict, "last_administrator", Stage::Handler);
         let steps_down = async || {

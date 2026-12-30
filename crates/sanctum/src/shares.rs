@@ -13,7 +13,9 @@ use prima::{AthanorId, Class, PersonId, Reason, Refusal, ShareId, SharedThreadId
 use crate::Core;
 use crate::gate::{Found, NOWHERE};
 use crate::live::{Live, whose};
-use crate::rows::{Audience, EntryRow, ShareRow, ShareUse, Subject, ThreadState};
+use crate::rows::{
+    Audience, EntryRow, Paused, PersonRow, ShareRow, ShareUse, Subject, ThreadState,
+};
 use crate::tables::{Rows, RowsMut};
 
 /// Rises when a share is made, is shared with others than before, or ends.
@@ -301,7 +303,8 @@ fn has(rows: &Rows<'_, '_>, audience: Audience, person: PersonId) -> Result<bool
 
 /// The owner of `share`, as found now, if `person` may use it: it is live,
 /// they are of its audience and not its owner, a credential it is of may
-/// still be lent, and its owner stands.
+/// still be lent, and its owner stands and does not wait for their account to
+/// be read.
 fn opened(
     rows: &Rows<'_, '_>,
     share: &ShareRow,
@@ -318,6 +321,10 @@ fn opened(
         if !rows.entry(entry)?.as_ref().is_some_and(lent) {
             return Ok(None);
         }
+    }
+    let waits = |row: PersonRow| row.paused == Paused::All;
+    if rows.person(owner)?.is_none_or(waits) {
+        return Ok(None);
     }
     standing(rows, owner)
 }

@@ -51,6 +51,12 @@ impl PersonRow {
     pub(crate) fn is_closed(&self) -> bool {
         self.paused == Paused::All && self.read_at == 0
     }
+
+    /// Whether they administer the home: someone it lets in, whose account
+    /// is not closed.
+    pub(crate) fn administers(&self) -> bool {
+        self.administrator && self.admitted && !self.is_closed()
+    }
 }
 
 /// How much of a person's waits while their account cannot be read.

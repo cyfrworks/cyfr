@@ -333,6 +333,25 @@ async fn a_share_ends_with_its_owners_athanor() {
     assert_eq!(three.home.enters(three.bob, share).await, Err(nothing));
 }
 
+/// What someone shares waits with all else of theirs while their account
+/// cannot be believed, and goes on once it is read again.
+#[tokio::test]
+async fn a_share_waits_while_its_owners_account_cannot_be_read() {
+    let (home, me, bob) = owned().await;
+    let share = home.lends(person_of(&me), WEATHER, EVERYONE()).await;
+    let nothing = home.nothing(bob).await;
+    home.directory.reachable(false);
+    home.clock.advance_ms(DAY_MS - 1);
+    testing::follow_all(&home.sanctum).await;
+    assert!(home.enters(bob, share).await.is_ok());
+    home.clock.advance_ms(1);
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(home.enters(bob, share).await, Err(nothing));
+    home.directory.reachable(true);
+    testing::follow_all(&home.sanctum).await;
+    assert!(home.enters(bob, share).await.is_ok());
+}
+
 /// Changing whom a thing is shared with is signed for, and ending it is not:
 /// what it opens follows either at once, and one that ended stays so.
 #[tokio::test]

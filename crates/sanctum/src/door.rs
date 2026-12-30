@@ -81,8 +81,7 @@ pub(crate) fn administrator<'x, O: Operation>(
 ) -> Result<PersonRow, Refusal> {
     drop(call.enter(tx)?);
     let row = core.rows(tx).person(call.person())?;
-    row.filter(|row| row.admitted && row.administrator)
-        .ok_or(NOWHERE)
+    row.filter(PersonRow::administers).ok_or(NOWHERE)
 }
 
 /// The same for a call that is made again under its key.
@@ -93,8 +92,7 @@ pub(crate) fn administrator_again<'x, O: Operation>(
 ) -> Result<PersonRow, Refusal> {
     call.stands(tx)?;
     let row = core.rows(tx).person(call.person())?;
-    row.filter(|row| row.admitted && row.administrator)
-        .ok_or(NOWHERE)
+    row.filter(PersonRow::administers).ok_or(NOWHERE)
 }
 
 /// Writes the rule of the door for `account`, in the place of any before.
@@ -165,10 +163,9 @@ pub(crate) fn allow(
 }
 
 /// Whether the home would be left with nobody to administer it once
-/// `person` did not. Whoever's account is closed administers nothing.
+/// `person` did not.
 fn is_last(rows: &RowsMut<'_, '_>, person: &PersonRow) -> Result<bool, Refusal> {
-    let administers = person.admitted && person.administrator && !person.is_closed();
-    Ok(administers && rows.administrators()? <= 1)
+    Ok(person.administers() && rows.administrators()? <= 1)
 }
 
 /// Lets `named` in no more. One commit ends everything they had here:

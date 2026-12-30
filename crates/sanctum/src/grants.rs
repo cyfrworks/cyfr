@@ -280,7 +280,7 @@ pub(crate) fn administers(rows: &Rows<'_, '_>, athanor: AthanorId) -> Result<boo
         return Ok(false);
     };
     let person = rows.person(athanor.person)?;
-    Ok(person.is_some_and(|row| row.admitted && row.administrator))
+    Ok(person.is_some_and(|row| row.administers()))
 }
 
 /// The client that serves the home and that `fits`: the one its

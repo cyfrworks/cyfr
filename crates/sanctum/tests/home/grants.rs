@@ -819,6 +819,41 @@ async fn an_account_whose_client_ended_says_so() {
     assert_eq!(home.grants().len(), 2);
 }
 
+/// The client of an administrator whose account is closed serves nobody, and
+/// serves them again once the account is open.
+#[tokio::test]
+async fn a_closed_administrators_client_serves_nobody() {
+    let home = home();
+    let ends = home.now() + 30_000;
+    let me = home.alice().await;
+    home.stores(&me, a_client(1)).await;
+    testing::let_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let begun = answer(home.asks_for(&him, &bob(), an_account(ACCOUNT, 1)).await);
+    let state = said(begun["authorizing"]["url"].as_str().unwrap(), "state");
+    home.tells(tokens("tokens 1", Some(ends), None));
+    home.back(&him, state).await.unwrap();
+    let [one, two] = [home.attaches(&him, 1).await, home.attaches(&him, 2).await];
+
+    home.directory.close(&alice().identifier);
+    testing::follow_all(&home.sanctum).await;
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let refused = vault.renewed(one, &pins).await.map(drop).unwrap_err();
+    assert_eq!(refused.reason.as_str(), "oauth_client_required");
+    let asks = || an_account(ACCOUNT, 2);
+    let card = asked(home.authorize(&him, raw(asks())).await);
+    answer(home.signs(&him, &bob(), card).await);
+    let asks = home.authorize(&him, with(card, asks())).await;
+    assert_eq!(why(asks).1, "oauth_client_required");
+    assert_eq!(home.grants().len(), 2);
+
+    home.directory
+        .serve(&alice().identifier, alice().log.clone());
+    testing::follow_all(&home.sanctum).await;
+    home.tells(tokens("tokens 2", None, None));
+    assert!(vault.renewed(two, &pins).await.is_ok());
+}
+
 /// A gate of a test's has nobody at a provider's page, and one that refuses
 /// refuses whoever comes back as it was told.
 #[tokio::test]
