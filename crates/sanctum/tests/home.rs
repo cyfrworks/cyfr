@@ -23,7 +23,7 @@ use prima::chat::Platform;
 use prima::dest::{Destination, HostPattern, Method, Scheme};
 use prima::digest::Digest;
 use prima::op::{
-    Bounded, CallerClass, Door, Effect, OutOfBounds, Reduces, Replay, Resource, ScopeClass,
+    Bounded, CallerClass, CameTo, Door, Effect, OutOfBounds, Reduces, Replay, Resource, ScopeClass,
 };
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Token};
@@ -178,6 +178,10 @@ impl Operation for Probe {
 
     fn thread(_args: &ProbeArgs) -> Option<ThreadRef> {
         None
+    }
+
+    fn comes_to((): &()) -> Option<CameTo> {
+        Some(CameTo::Done)
     }
 }
 

@@ -74,6 +74,10 @@ pub mod registry {
         };
         type Args = RegistryAddArgs;
         type Answer = RegistryAddAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -162,6 +166,15 @@ pub mod registry {
         };
         type Args = RegistryDefaultsArgs;
         type Answer = RegistryDefaultsAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    RegistryDefaultsAnswer::Changed(..) => ::prima::op::CameTo::Nothing,
+                    RegistryDefaultsAnswer::Defaults(..) => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -284,6 +297,10 @@ pub mod registry {
         };
         type Args = RegistryOfferArgs;
         type Answer = RegistryOfferAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -372,6 +389,15 @@ pub mod registry {
         };
         type Args = RegistrySetArgs;
         type Answer = RegistrySetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    RegistrySetAnswer::Changed(..) => ::prima::op::CameTo::Nothing,
+                    RegistrySetAnswer::Registries(..) => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

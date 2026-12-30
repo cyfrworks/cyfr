@@ -87,6 +87,15 @@ pub mod card {
         };
         type Args = CardActArgs;
         type Answer = CardActAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    CardActAnswer::Acted { .. } => ::prima::op::CameTo::Done,
+                    CardActAnswer::Refused { .. } => ::prima::op::CameTo::Nothing,
+                },
+            )
+        }
         fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
             Some(args.thread)
         }

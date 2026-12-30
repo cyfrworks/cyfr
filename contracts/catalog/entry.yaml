@@ -213,6 +213,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { pulled: done, asked: asked }
     words:
       title: Get this
       sentence: It is stored and does not run until you choose it.
@@ -274,6 +275,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { unpublished: nothing, published: done, asked: asked }
     words:
       title: Publish this
       sentence: Anyone can get it from the registry, and what they got cannot be taken back.
@@ -322,6 +324,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { activated: done, asked: asked }
     words:
       title: Use this version
       labels: { entry: Entry, changes: Changed defaults }
@@ -364,6 +367,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { deactivated: done, asked: asked }
     words:
       title: Switch this off
       sentence: It is not used until you choose a version again. Every version stays.
@@ -403,6 +407,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { removed: done, asked: asked }
     words:
       title: Remove this
       sentence: Its versions, its source and what it kept are gone for good.
@@ -447,6 +452,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
+    comes_to: { forked: done, asked: asked }
     words:
       title: Make your own
       labels: { entry: From, into: Yours }

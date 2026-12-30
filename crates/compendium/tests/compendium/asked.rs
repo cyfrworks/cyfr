@@ -15,13 +15,13 @@ use arca::testkit::Clock;
 use compendium::Shipped;
 use compendium::ops::registry::Registry;
 use compendium::ops::{
-    BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryFork, EntryHandlers,
-    EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryAdd, RegistryHandlers,
-    RegistryInspect, RegistrySet, SourceHandlers, SourceWrite,
+    BuildCompile, BuildHandlers, EntryActivate, EntryDeactivate, EntryDeactivateAnswer, EntryFork,
+    EntryHandlers, EntryInspect, EntryPublish, EntryPull, EntryRemove, RegistryAdd,
+    RegistryHandlers, RegistryInspect, RegistrySet, SourceHandlers, SourceWrite,
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
-use prima::op::TurnApproval;
+use prima::op::{CameTo, TurnApproval};
 use prima::teller::{CredentialKind, Job};
 use prima::{CardId, Catalog, EntryId, GateRejection, Generation, Refusal, Seq, TurnId};
 use sanctum::ops::{
@@ -993,6 +993,40 @@ async fn a_scroll_with_more_that_runs_than_a_card_shows_is_asked_about() {
         assert!(!of(&format!("{label}?")).is_empty(), "{label}");
     }
     assert_eq!(of("Not shown").len(), 4);
+}
+
+/// A turn that asks its person whether to switch an entry off, and goes before
+/// it is answered, switched nothing off: what is kept of its call says that
+/// they are asked first.
+#[tokio::test]
+async fn a_turn_that_goes_as_its_person_is_asked_did_not_do_it() {
+    let home = Turned::new().await;
+    let sanctum = &home.home.sanctum;
+    let before = testing::last_decision(sanctum).await;
+    let compendium = home.home.compendium.clone();
+    let (at_work, asked) = tokio::sync::oneshot::channel();
+    let asks = |call| -> prima::task::BoxFuture<'static, _> {
+        Box::pin(async move {
+            let answer = EntryHandlers::deactivate(&*compendium, call).await;
+            at_work
+                .send(answer.map(|answer| matches!(answer, EntryDeactivateAnswer::Asked { .. })))
+                .unwrap();
+            std::future::pending().await
+        })
+    };
+    let args = to_raw_value(&json!({ "entry": "r:local.kept" })).unwrap();
+    let args = RawCall::new(args.into());
+    let gate = sanctum.gate();
+    let call = gate.answer::<EntryDeactivate>(&home.turn, args, asks, unrepeatable);
+    let was_asked = tokio::select! {
+        _ = call => panic!("nobody answers it"),
+        asked = asked => asked.unwrap(),
+    };
+    assert_eq!(was_asked, Ok(true));
+    let kept = testing::decisions(sanctum, before).await;
+    let kept: Vec<_> = kept.iter().map(|it| (&*it.named, it.came_to)).collect();
+    assert_eq!(kept, [("entry.deactivate", Some(CameTo::Asked))]);
+    assert!(home.holds("r:local.kept").await.0.is_some());
 }
 
 /// What was allowed for good that would have an entry run again is over once
