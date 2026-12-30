@@ -190,8 +190,8 @@ pub struct ToolFacts {
     pub input_schema: String,
 }
 
-/// What the owner of what a person defines knows of a change to it that they
-/// are asked to sign for.
+/// What the owner of what a person defines knows of it: of a change that they
+/// are asked to sign for, and what they call it.
 pub trait Definitions: Send + Sync {
     /// What a confirmation of `operation` with `args` shows before its other
     /// arguments: what the change adds, then what is said by leaving an
@@ -208,6 +208,17 @@ pub trait Definitions: Send + Sync {
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
     ) -> Result<Defining, Refusal>;
+
+    /// What the schedule, the webhook or the feed `standing` is called in
+    /// `rows`. None for one that is gone, and for whatever else acts for its
+    /// person.
+    fn called(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _standing: StandingId,
+    ) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
 }
 
 /// A call on its way to whoever owns its name.

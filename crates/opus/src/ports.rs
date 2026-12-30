@@ -10,7 +10,7 @@ use arca::AthanorRead;
 use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
-use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq};
+use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq, StandingId};
 use sanctum::cards::{Defining, Definition};
 use sanctum::{BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -271,5 +271,13 @@ impl Definitions for DefinitionTable {
             of_a_server => of_a_server,
         };
         Ok(shown.unwrap_or_default())
+    }
+
+    fn called(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        standing: StandingId,
+    ) -> Result<Option<String>, Refusal> {
+        Ok(crate::triggers::called(rows, standing)?)
     }
 }
