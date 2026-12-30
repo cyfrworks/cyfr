@@ -243,7 +243,7 @@ The first two are what escalate a change to `crates/canvas` or the `canvas` fami
 
 ### 6.4 After merge
 
-Every merge to `main` runs `full.yml`, whatever changed: every suite of `suites.yml` on amd64, those that have an arm64 half on arm64 too, and Prism, the account pages, the scripts and the wording:
+Every merge to `main` runs `full.yml`, whatever changed: every suite of `suites.yml` on amd64, and those that have an arm64 half on arm64 too. Prism, the account pages, the scripts and the wording are its suite `parts`, and the native client is its suite `prism-native`:
 
 - **Failure response.** When post-merge checks fail, CI marks `main` red and notifies the author. A person takes a red merge back, on a pull request like any other; CI reverts nothing by itself.
 - **Try-out CYFR deployment.** On green, and where the repository has the settings of a try-out host, `full.yml` calls `tryout.yml`. While `main` has not moved on, it builds the image `cyfr-tryout:<commit>`, tests it with `scripts/stack-smoke.sh`, and has `scripts/tryout.sh` send that same image to the try-out home over SSH. The home runs it only once the image there has the ID of the one that was tested. It goes to no registry.
@@ -274,8 +274,8 @@ Because this host is shared, never run the full suite locally:
 
 Every CYFR release requires all six gates:
 
-1. Full post-merge run is green on the exact release commit.
-2. Every real-stack proof passes against the exact candidate images (seeded by `cyfr-fixture`, served by the release images).
+1. Full post-merge run is green on the exact release commit. `release.yml` asks this first (`scripts/ci/release-commit.sh`) and makes nothing of a commit that is not on `main`, that `full.yml` has not passed, or that changes a seed version the release before it shipped.
+2. Every real-stack proof passes against the exact candidate images (seeded by `cyfr-fixture`, served by the release images). `release.yml` builds each image once for each architecture and pushes it by digest alone, runs the suites of `suites.yml` on those digests, and publishes those same digests. The version and `:latest` name them last, once `release.json` is signed and published. Started by hand it makes a candidate the same way and publishes nothing.
 3. The native platform gate (§8.1) holds for every platform the release ships the native client on.
 4. A stranger walk sized to user-visible changes completes with all discovered defects fixed (`.claude/skills/stranger-walk/SKILL.md`).
 5. The release verification check passes: zero `testkit` markers in binaries, zero `cyfr-fixture` in images, all images signed and digest-pinned, migration digests recorded, a schema fixture archived for the next release, `release.json` verified directly by `cyfr` (exact four fields and five images), and the browser kernel's digest and every desktop artifact's digest listed in the signed `checksums.txt`.

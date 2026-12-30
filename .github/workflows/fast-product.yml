@@ -305,59 +305,28 @@ jobs:
       - *checkout
       - *rust
 
-      - &cargo-deny-cache
-        name: Set out cargo-deny
+      - name: Set out cargo-deny
         id: cargo-deny
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-deny
           key: ${{ runner.os }}-cargo-deny-0.22.3
 
-      - &cargo-deny
-        name: Set up cargo-deny
+      - name: Set up cargo-deny
         if: steps.cargo-deny.outputs.cache-hit != 'true'
         run: cargo install cargo-deny --version 0.22.3 --locked
 
       - name: Check dependency bans, licences and sources
         run: cargo deny --locked check bans licenses sources
 
-  # The native client's own workspace, both crates of it: a command that names
-  # none is of the host alone (apps/prism/Cargo.toml). The shell is compiled
-  # nowhere else, since scripts/stages.tsv runs where no WebView library is
-  # installed.
+  # The native client's own workspace, by the one job there is of it.
   prism-native:
     name: Prism's native client
     needs: classify
     if: needs.classify.outputs.run_prism_native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - *checkout
-      - *rust
-
-      - name: Check formatting
-        run: cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
-
-      # GTK and the rest of what the shell links are what it depends on.
-      - name: Set up the WebView library the shell is built with
-        run: |
-          scripts/ci/retry.sh sudo apt-get update
-          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
-
-      - name: Lint the host and the shell
-        run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
-
-      - name: Compile their tests
-        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace --no-run
-
-      - name: Test them
-        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
-
-      - *cargo-deny-cache
-      - *cargo-deny
-
-      - name: Check its dependency bans, licences and sources
-        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
+    uses: ./.github/workflows/suites.yml
+    with:
+      suites: prism-native
 
   verdict:
     name: Fast product verdict

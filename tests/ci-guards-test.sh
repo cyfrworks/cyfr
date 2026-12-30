@@ -10,7 +10,8 @@
 # scripts/ci/release-binary-check.sh (against real builds of the command
 # line, so it needs go and the module's dependencies), for
 # scripts/release.sh's use of the seed guard and its proof that HEAD is
-# green (against a stand-in gh, through jq), for what several machines share,
+# green and scripts/ci/release-commit.sh, which a release's own run asks
+# (each against a stand-in gh, through jq), for what several machines share,
 # each part of which one of them runs: the cases of a person's machine, the
 # workspace's crates and the runner's checks (it reads the workflows through
 # PyYAML), for the jobs of suites.yml that others need, for what lets a check
@@ -692,7 +693,8 @@ for file, name, job_if, step_if, options in (
             print(f"{file} {name}'s step '{step['name']}' may be passed over or fail")
 for file in ("suites.yml", "fast-product.yml"):
     for name, job in yaml.safe_load(open(os.path.join(workflows, file)))["jobs"].items():
-        for step in job["steps"]:
+        # One that calls suites.yml has no steps, and its job there has.
+        for step in job.get("steps", []):
             for line in str(step.get("run", "")).splitlines():
                 # The native client's workspace is its own.
                 if "--workspace" in line and WHOLE not in line and "apps/prism/" not in line:
@@ -1094,7 +1096,7 @@ CASES
 cache_boundary() {
   python3 -I - "$1" <<'PY'
 import glob, os, sys, yaml
-WRITERS = {("layer-cache.yml", "write"), ("release.yml", "images"), ("release.yml", "hosting"), ("release.yml", "merge")}
+WRITERS = {("layer-cache.yml", "write"), *(("release.yml", job) for job in ("images", "hosting", "merge", "tags"))}
 def writes_packages(perms):
     return perms == "write-all" or (isinstance(perms, dict) and perms.get("packages") == "write")
 # GitHub runs a workflow file of either extension.
@@ -1909,6 +1911,108 @@ proof_case $'3001 2 2026-12-08T03:40:00Z completed failure Fuzz\n2001 3 2026-12-
 2026-12-07T18:37:00Z 201 3 completed success schedule $weekly
 "
 check not_proved "completed failure Fuzz"
+
+# --- scripts/ci/release-commit.sh ---
+
+release_commit="$root/scripts/ci/release-commit.sh"
+# A stand-in gh answers the runs of full.yml at one commit from $GH_RUNS
+# (number, status, conclusion, event), through the script's own -q
+# expression, and fails where there is no such file.
+mkdir -p "$scratch/commit-bin"
+cat > "$scratch/commit-bin/gh" <<'GH'
+#!/usr/bin/env bash
+set -euo pipefail
+[ "$1 $2 $3" = "api repos/{owner}/{repo}/actions/workflows/full.yml/runs?head_sha=$(git rev-parse "$GH_COMMIT")&per_page=100 -q" ] ||
+  { echo "gh: stand-in does not answer $*" >&2; exit 1; }
+jq -Rn '{workflow_runs: [inputs | split(" ") | {run_number: (.[0] | tonumber), status: .[1],
+  conclusion: (.[2] | if . == "-" then null else . end), event: .[3], html_url: "https://example.invalid/\(.[0])"}]}' "$GH_RUNS" | jq -r "$4"
+GH
+chmod +x "$scratch/commit-bin/gh"
+
+# A repository whose first commit was released as 0.1.0, with one commit on it
+# that ships a new version of a reagent, on main at an origin of its own.
+commit_repo() {
+  seed_repo
+  git tag 0.1.0
+  mkdir -p seed/entries/local/r/demo/1.0.2
+  printf 'three\n' > seed/entries/local/r/demo/1.0.2/a.txt
+  commit next
+  git init -q --bare "$repo.origin"
+  git remote add origin "$repo.origin"
+  git push -q origin main
+}
+# may_release COMMIT RUN...: asks for COMMIT, where full.yml has these runs.
+may_release() {
+  local commit=$1
+  shift
+  printf '%s\n' "$@" > "$repo.runs"
+  PATH="$scratch/commit-bin:$PATH" GH_RUNS="$repo.runs" GH_COMMIT="$commit" run "$release_commit" "$commit"
+}
+unproved() { [ "$code" -eq 1 ] && has_err "::error::" && has_err "$1"; }
+
+label="release-commit: a commit of main's that full.yml proved may be released"
+commit_repo
+may_release HEAD '7 completed success push'
+if [ "$code" -eq 0 ] && grep -qF 'is on main, and proved by https://example.invalid/7; no version of the seed that 0.1.0 shipped is changed' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: main may have moved on since, and the release's own tag is not the one before it"
+git tag 0.1.1
+git commit -q --allow-empty -m later
+git push -q origin main
+may_release 0.1.1 '7 completed success push'
+if [ "$code" -eq 0 ] && grep -qF 'that 0.1.0 shipped' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: the first release has none before it"
+git tag -d 0.1.0 0.1.1 > /dev/null
+may_release HEAD '7 completed success workflow_dispatch'
+if [ "$code" -eq 0 ] && ! grep -qF 'shipped' "$scratch/out"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a later green run is the verdict, and an earlier one is not"
+commit_repo
+may_release HEAD '8 completed success push' '7 completed failure push'
+first=$code
+may_release HEAD '8 completed failure push' '7 completed success push'
+if [ "$first" -eq 0 ] && unproved "is completed failure https://example.invalid/8, not completed success"; then pass "$label"; else fail "$label"; fi
+
+while IFS='|' read -r kind runs want; do
+  label="release-commit: $kind proves nothing"
+  may_release HEAD "$runs"
+  check unproved "$want"
+done <<'CASES'
+a run that has not ended|7 in_progress - push|is in_progress - https://example.invalid/7, not completed success
+a cancelled run|7 completed cancelled push|is completed cancelled
+a pull request's run, which is of its merge,|7 completed success pull_request|full.yml has no run of
+CASES
+
+label="release-commit: runs that cannot be read prove nothing"
+PATH="$scratch/commit-bin:$PATH" GH_RUNS="$repo.none" GH_COMMIT=HEAD run "$release_commit" HEAD
+check unproved "the runs of full.yml could not be read"
+
+label="release-commit: a commit that is not on main is not released, whatever proved it"
+git checkout -q -b side
+git commit -q --allow-empty -m side
+git push -q origin side
+may_release HEAD '7 completed success push'
+check unproved "is not on main"
+
+label="release-commit: a version of the seed that the release before shipped is as it was"
+commit_repo
+printf 'changed\n' > "$v1/a.txt"
+commit "change a shipped version"
+git commit -q --allow-empty -m "and one commit more"
+git push -q origin main
+may_release HEAD '7 completed success push'
+if unproved "a version of the seed that 0.1.0 shipped is changed" && has_err "$v1/a.txt"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a checkout that lacks the history is refused, where the release before is not seen"
+git clone -q --depth 1 --branch main "file://$repo.origin" "$repo.shallow"
+cd "$repo.shallow" || exit 1
+may_release HEAD '7 completed success push'
+check unproved "has not the whole history"
+
+label="release-commit: what is no commit is a usage error"
+run "$release_commit" nothing
+if [ "$code" -eq 64 ]; then pass "$label"; else fail "$label"; fi
 
 # --- scripts/ci/vocabulary.sh ---
 

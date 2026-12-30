@@ -117,7 +117,7 @@ Two checks are required. Both must be green on the commit that is merged:
 
 On a pull request the fortress runs `codex-ci.yml` for a change of the command line and `keeper-ci.yml` for one of Locus's keeper, and its verdict waits for them. A push to `main` starts each by itself when it changes one of the paths that workflow lists. Beside the two checks run `locus-arm64.yml` for Locus's image on arm64, `license-lint.yml`, `codeql.yml` for code scanning of the languages a change touches, `security.yml` for advisories, and `release-rehearsal.yml`, which makes a release and runs it.
 
-After a merge, `full.yml` runs all 25 suites of `suites.yml` on amd64, and the 13 that have an arm64 half on arm64 too. A red merge is taken back by a person, on a pull request like any other. A green one is what the try-out home runs next, where one is set up (`tryout.yml`). `fuzz.yml` runs once a week, and `layer-cache.yml` keeps the image builds' cache.
+After a merge, `full.yml` runs all 27 suites of `suites.yml` on amd64, and the 13 that have an arm64 half on arm64 too. A red merge is taken back by a person, on a pull request like any other. A green one is what the try-out home runs next, where one is set up (`tryout.yml`). `fuzz.yml` runs once a week, and `layer-cache.yml` keeps the image builds' cache.
 
 ## Generated files
 
@@ -203,8 +203,9 @@ scripts/release.sh <version> --notes <file> --push
 
 - It runs only on `origin`'s `main` head, and only when that commit's own run on GitHub is green.
 - The note says what the release changes for a CYFR that runs, and what a person does before they update. It goes into the tag's message and is published as the release's notes. It may have 64 KiB.
-- `--push` pushes `main` and the tag together. The tag's own run (`release.yml`) checks the commit again, builds the images and `cyfr`, and publishes nothing when anything is red.
-- That workflow signs `checksums.txt` and `release.json`, which names each image by its digest, at that tag. `cyfr` and `scripts/install.sh` accept no other signature. The workflow's file name is part of what they check, so it does not change.
+- `--push` pushes `main` and the tag together. The tag starts `release.yml`, which refuses a commit that is not on `main` or that `full.yml` has not passed. It builds each image once for each architecture, runs every suite on those very images, and publishes nothing when anything is red. The images' tags come last, once `release.json` is signed and published.
+- `gh workflow run release.yml` makes a candidate of `main`: the same images and the same checks, and nothing of what publishes. Its summary names each image by its digest.
+- The workflow signs `checksums.txt` and `release.json`, which names each image by its digest, at that tag. `cyfr` and `scripts/install.sh` accept no other signature. The workflow's file name is part of what they check, so it does not change.
 - A version is the root `Cargo.toml`'s. A pre-release leaves the images' `:latest` tag where it was.
 
 Before a release that changes what a person meets, somebody who does not know the change uses the product as a stranger would, and what they find is mended first.
