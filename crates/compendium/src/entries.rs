@@ -517,6 +517,7 @@ impl Entries {
         };
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
+            has_read(&op, &drew_on(&rows, &fork.version.manifest.entry)?);
             // The same fork again is the one that was made.
             if let Some(stands) = fork.stands(&rows)? {
                 return Ok(Acted::Done(stands));
@@ -872,13 +873,14 @@ fn forked(held: &Held, into: &EntryRef, artifact: Vec<u8>) -> Result<Version, Re
     })
 }
 
-/// What `entry.search` finds, up to a page of it.
+/// What `entry.search` finds, up to a page of it, and the next one there is
+/// after that.
 pub(crate) fn search(
     rows: &impl ScopedRead,
     text: Option<&str>,
     kind: Option<EntryKind>,
     after: Option<&EntryRef>,
-) -> Result<(Vec<rows::Found>, bool), Refusal> {
+) -> Result<(Vec<rows::Found>, Option<rows::Found>), Refusal> {
     const PAGE: usize = 50;
     let words = text.unwrap_or_default().to_lowercase();
     let words: Vec<&str> = words.split_whitespace().collect();
@@ -896,13 +898,13 @@ pub(crate) fn search(
             at = entry.entry.to_string();
             if matches(&entry) {
                 if found.len() == PAGE {
-                    return Ok((found, true));
+                    return Ok((found, Some(entry)));
                 }
                 found.push(entry);
             }
         }
         if last {
-            return Ok((found, false));
+            return Ok((found, None));
         }
     }
 }

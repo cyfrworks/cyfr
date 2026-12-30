@@ -302,6 +302,35 @@ async fn a_run_has_read_what_its_entry_was_made_from() {
     }
 }
 
+/// Why an entry is not run says something of it as well. So a run that calls
+/// one and is refused has read what that was written from.
+#[tokio::test]
+async fn a_run_that_is_refused_another_has_read_what_that_was_made_from() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (own, shared) = (
+        ScopeId::Athanor(home.athanor),
+        ScopeId::Shared(SharedThreadId::mint(1, [7; 10])),
+    );
+    let mut plain = addressed();
+    plain["caps"]["egress"]["domains"] = json!(["api.openai.com"]);
+    plain["needs"]["key"]["hosts"] = json!(["api.openai.com"]);
+    home.holds_version("asks", "1.0.0", plain).await;
+    home.holds_version("asks", "2.0.0", addressed()).await;
+    let (old, new) = ("r:local.asks:1.0.0", "r:local.asks:2.0.0");
+    let calls = json!({ "dependencies": { "static": [old] } });
+    home.holds_reagent("calls", calls).await;
+    let moved = json!({ "at": "https://example.com/v1" });
+    home.changed_from(new, moved, &[own, shared]).await;
+
+    let calls = "r:local.calls:1.0.0";
+    let (run, _, mut runner) = attached(&home, &mut worker, calls, "api#go").await;
+    let scopes = async || home.run(run).await.unwrap().read_scopes;
+    assert_eq!(scopes().await, ScopeSet::from_iter([own]));
+    let asked = runner.call(Callback::AdmitChild, &asks_for("ck_1", old));
+    assert_eq!(guest(asked.await), "dispatch_error");
+    assert_eq!(scopes().await, ScopeSet::from_iter([own, shared]));
+}
+
 /// What was changed is of every version. One that does not have it runs as it
 /// ships, unless it is an address: it would send where its person moved from.
 #[tokio::test]

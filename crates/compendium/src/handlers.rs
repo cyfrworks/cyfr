@@ -410,8 +410,10 @@ impl EntryHandlers for Compendium {
                 entry::Kind::Scroll => EntryKind::Scroll,
             });
             let found = entries::search(&rows, args.text.as_deref(), kind, args.after.as_ref());
-            let (found, more) = found?;
-            found.iter().for_each(|it| has_read(&call, &it.drew_on));
+            let (found, next) = found?;
+            // That there is more says that the next one matches too.
+            let told = found.iter().chain(&next);
+            told.for_each(|it| has_read(&call, &it.drew_on));
             let found = found.into_iter().map(|it| {
                 let (active, follows) = it.active.unzip();
                 entry::Found {
@@ -424,7 +426,7 @@ impl EntryHandlers for Compendium {
             });
             Ok(EntrySearchAnswer::Entries {
                 entries: found.collect(),
-                more,
+                more: next.is_some(),
             })
         }))
     }

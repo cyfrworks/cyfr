@@ -47,7 +47,7 @@ use crate::tables::{
     SET_ORDER,
 };
 use crate::version::{Content, Embedded, Provenance, Version, page_files, wit_files};
-use crate::{Core, Put, lock};
+use crate::{Core, Put, entries, lock};
 
 /// The most of a build's outputs (`contracts/vectors/locus_builds.json`).
 const OUTPUT_BOUNDS: Bounds = Bounds {
@@ -547,6 +547,7 @@ impl Ended<'_> {
             entry: row.view.entry.clone(),
             by: row.ordered_by,
             built: self.outcome == BUILT,
+            drew_on: row.drew_on.clone(),
         };
         owe(rows, BUILD_ENDED, &build, Revision(1), &ended)
     }
@@ -713,6 +714,9 @@ impl Builds {
         };
         let queued = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
+            // It may be told that the source is another by now, or that its
+            // version is stored already.
+            has_read(&op, &entries::drew_on(&rows, planned.plan.entry())?);
             planned.stands(tx, &rows)?;
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, planned.about()?)? {
                 return Ok(Acted::Asked(card));
@@ -974,9 +978,12 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
         let row = self::build(&rows, order.build)?.ok_or(CORRUPT)?;
         let mut libraries = Vec::new();
         for embedded in &row.libraries {
-            // One that was removed meanwhile is not built in.
+            // One that was removed meanwhile is not built in, nor one that was
+            // made anew from more: its component may be the same, and what it
+            // says of itself another.
             let held = of.held(&rows, &embedded.entry).ok();
             let held = held.filter(|held| held.artifact == embedded.digest);
+            let held = held.filter(|held| held.drew_on.iter().all(|it| row.drew_on.contains(it)));
             let Some(held) = held else { continue };
             let wit = held.wit.as_deref().and_then(wit_files).unwrap_or_default();
             libraries.push((embedded.clone(), held.blob(&rows), wit));

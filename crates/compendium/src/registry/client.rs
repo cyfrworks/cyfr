@@ -19,7 +19,7 @@ use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
 use prima::teller::{Placement, RequestHead, SendLimits, Template};
-use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal, ScopeSet};
+use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
 use sanctum::cards::{Fact, Registry};
 use sanctum::{Admitted, Attach};
 
@@ -554,7 +554,9 @@ pub(crate) async fn pull(
         let rows = tx.athanor(&op.enter(tx)?);
         // It may be told that this version is stored already, and is another.
         has_read(&op, &drew_on(&rows, &version.manifest.entry)?);
-        rows::store(&rows, &version, staged, &provenance, &ScopeSet::new())
+        // Which one it is was chosen from whatever a turn has read.
+        let read = op.read_scopes(tx)?;
+        rows::store(&rows, &version, staged, &provenance, &read)
     });
     stored.await?;
     Ok(Acted::Done(pulled))

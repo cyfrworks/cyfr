@@ -299,6 +299,7 @@ Information-flow tracking prevents accidental leakage from private scopes into s
 - What a program keeps in its own folder. It can write down what one turn told it and say it again later to another, and nothing here sees that.
 - What one session of a program tells another before its driver says so, or while no turn is there to hear it said.
 - What a turn gave a tool server with its person's leave. The server can give it back to a later turn, and CYFR does not see where it came from.
+- What a turn published to a registry with its person's leave. Whoever pulls it later is given it by the registry, and CYFR does not see where it came from.
 - Exfiltration through an external HTTP endpoint the user already allowed (governed by `http` lines).
 - Canvas presence, which is a person's own live act and is not tracked (§1.3 item 16).
 
