@@ -237,8 +237,26 @@ func TestANodeThatIsTrustedNoMoreHasNoHomeHereDuringARestore(t *testing.T) {
 	if err := errors.Join(os.RemoveAll(stays), os.Rename(kept, stays)); err != nil {
 		t.Fatal(err)
 	}
-	does(t, root, "node", "untrust", nodes[0].ID())
+	// What a home of its keeps here is said once it can be looked at, and as often as it is
+	// asked for.
+	disks := programsKept(t, root, second)
+	all := filepath.Dir(disks)
+	if err := errors.Join(os.Rename(all, all+".old"), os.Symlink(all+".old", all)); err != nil {
+		t.Fatal(err)
+	}
+	refuses(t, root, "is trusted no more", "node", "untrust", nodes[0].ID())
 	knows("after that", others+".json", own+".json", half)
+	if err := errors.Join(os.Remove(all), os.Rename(all+".old", all)); err != nil {
+		t.Fatal(err)
+	}
+	for range 2 {
+		if out, said, exit := types(t, root, "node", "untrust", nodes[0].ID()); exit != operator.Done || out != "not trusted any more: "+nodes[0].ID()+"\n" || !strings.Contains(said, "what the home "+second+" keeps here stays") {
+			t.Errorf("it ended with %d, and printed %q: %s", exit, out, said)
+		}
+	}
+	if err := os.RemoveAll(disks); err != nil {
+		t.Fatal(err)
+	}
 	refuses(t, root, "does not trust it", "node", "untrust", nodes[0].ID())
 	d.ends(d.terminate)
 }

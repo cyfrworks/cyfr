@@ -78,6 +78,7 @@ type Rows interface {
 	Withdraw(home, node string, after int64) (epoch int64, err error)
 	Ended(home, node string) error
 	Heed(c store.Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error
+	Heedable(c store.Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error
 	Forgot(home, node, by string) error
 	Whose(home, node, by string, kept bool, shown [][]byte) error
 	Drain() (store.Drain, error)
@@ -959,7 +960,7 @@ func Untrust(ctx context.Context, rows Trusting, book Book, locus *locusdir.Locu
 	if gone := rows.Untrust(node); errors.Is(gone, store.ErrUntrusted) {
 		known, err := locus.Knows()
 		if err != nil {
-			return fmt.Errorf("%w; what its homes are known to this node's Locus by is not to be looked at: %w", gone, err)
+			return fmt.Errorf("the node %s is trusted no more, and what homes of its are known to this node's Locus is not to be looked at: %w", node, err)
 		}
 		its = slices.DeleteFunc(its, func(c store.Credential) bool { return !slices.Contains(known, c.Home) })
 		if len(its) == 0 {
@@ -984,7 +985,8 @@ func Untrust(ctx context.Context, rows Trusting, book Book, locus *locusdir.Locu
 // to the Locus here, and nothing be known of it: trusted again it is as a new one.
 func (p *Pool) Untrust(ctx context.Context, node string) error {
 	left := p.untrusts(ctx, node)
-	if left != nil && !errors.As(left, new(*Left)) {
+	// Once it is trusted no more all of this goes, at each time that it is asked for.
+	if left != nil && !errors.As(left, new(*Left)) && !errors.Is(left, store.ErrUntrusted) {
 		return left
 	}
 	p.mu.Lock()
@@ -1009,16 +1011,15 @@ func (p *Pool) untrusts(ctx context.Context, node string) error {
 		return err
 	}
 	defer gives()
-	left := Untrust(ctx, p.Rows, p.Book, p.Locus, p.self, node)
-	if left != nil && !errors.As(left, new(*Left)) {
-		return left
-	}
 	its, err := theirs(p.Rows, p.self, func(c store.Credential) bool { return c.By == node })
-	for _, c := range its {
-		p.runs.frees(c.Home)
+	if err != nil {
+		return err
 	}
-	if left == nil {
-		left = err
+	left := Untrust(ctx, p.Rows, p.Book, p.Locus, p.self, node)
+	if left == nil || errors.As(left, new(*Left)) {
+		for _, c := range its {
+			p.runs.frees(c.Home)
+		}
 	}
 	return left
 }

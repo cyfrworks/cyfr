@@ -124,23 +124,13 @@ func (s *Store) Ended(home, node string) error {
 func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error {
 	own := false
 	err := s.write(func(tx *sql.Tx) error {
-		err := isTrusted(tx, c.By, key)
-		if err == nil {
-			own, err = isOwn(tx, c.Home)
-		}
-		if err != nil {
-			return err
-		}
-		if own {
+		was, err := heedable(tx, c, key, kept, shown)
+		if own = errors.Is(err, ErrOwn); own {
 			_, err := tx.Exec("UPDATE credentials SET live = 0, epoch = max(epoch, ?) WHERE home_id = ? AND node_id = ? AND by_node = ? AND NOT ?", c.Epoch, c.Home, c.Node, c.By, c.Live)
 			return err
 		}
-		was, err := word(tx, c.Home, c.Node, c.By, kept, shown)
 		if err != nil {
 			return err
-		}
-		if c.Epoch <= was.Epoch {
-			return &Behind{was.Epoch}
 		}
 		_, err = tx.Exec(written, c.Home, c.Node, c.By, c.Epoch, c.Live, max(was.Opening, c.Opening))
 		return err
@@ -149,6 +139,33 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 		return ErrOwn
 	}
 	return err
+}
+
+// Heedable fails as Heed would, and writes nothing down.
+func (s *Store) Heedable(c Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error {
+	return s.write(func(tx *sql.Tx) error {
+		_, err := heedable(tx, c, key, kept, shown)
+		return err
+	})
+}
+
+// heedable fails unless what the node c.By says is to be heeded, and is what is written down
+// before it (word).
+func heedable(tx *sql.Tx, c Credential, key ed25519.PublicKey, kept bool, shown [][]byte) (was Credential, err error) {
+	if err := isTrusted(tx, c.By, key); err != nil {
+		return was, err
+	}
+	own, err := isOwn(tx, c.Home)
+	if err == nil && own {
+		err = ErrOwn
+	}
+	if err != nil {
+		return was, err
+	}
+	if was, err = word(tx, c.Home, c.Node, c.By, kept, shown); err == nil && c.Epoch <= was.Epoch {
+		err = &Behind{was.Epoch}
+	}
+	return was, err
 }
 
 // While has do done if what was heeded of a home's credential is what counts here still, and

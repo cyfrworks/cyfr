@@ -192,12 +192,14 @@ func (r *runs) erases(c store.Credential, public ed25519.PublicKey, shown [][]by
 // (store.While).
 //
 // Where the word was another node's before, what the home is known by here still is taken
-// away first: for as long as it is there it is by that one's word, and goes with that one
-// (Untrust).
+// away before the new one is written down: for as long as it is there it is by that one's
+// word, and goes with that one (Untrust). What is not to be heeded takes nothing away.
 func (r *runs) heeds(c store.Credential, public ed25519.PublicKey, kept bool, shown [][]byte, wrong func(error) reply) reply {
 	was, is, err := r.Rows.Known(c.Home, r.self)
 	if err == nil && is && was.By != c.By {
-		err = r.forgets(was)
+		if err = r.Rows.Heedable(c, public, kept, shown); err == nil {
+			err = r.forgets(was)
+		}
 	}
 	if err != nil {
 		return r.counts(c, err, wrong)

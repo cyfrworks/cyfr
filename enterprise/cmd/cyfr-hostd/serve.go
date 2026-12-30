@@ -405,7 +405,8 @@ func (h *hosting) Nodes() ([]place.Listed, error) {
 
 // Untrust has no home of the node's be known to the Locus here either. kept are the homes of
 // which something stays here that is nobody's before the operator says whose: it was there by
-// that node's word, by which nothing is signed over any more.
+// that node's word, by which nothing is signed over any more. They are said as often as it is
+// asked for, though the node is trusted no more by then.
 func (h *hosting) Untrust(ctx context.Context, id string) (kept []string, err error) {
 	own, err := h.Identity()
 	if err != nil {
@@ -416,10 +417,18 @@ func (h *hosting) Untrust(ctx context.Context, id string) (kept []string, err er
 	} else {
 		err = place.Untrust(ctx, h.rows, h.pages(), h.locus, own.ID, id)
 	}
-	if err != nil {
+	gone := errors.Is(err, store.ErrUntrusted)
+	if err != nil && !gone {
 		return nil, err
 	}
-	return place.Kept(h.rows, h.locus, own.ID, id)
+	kept, failed := place.Kept(h.rows, h.locus, own.ID, id)
+	switch {
+	case failed != nil:
+		return nil, fmt.Errorf("the node %s is trusted no more, and what homes of its keep here is not to be looked at. The same command, typed again, looks once more: %w", id, failed)
+	case gone && len(kept) == 0:
+		return nil, err
+	}
+	return kept, nil
 }
 
 func (h *hosting) Rebind(ctx context.Context, home, node string) error {
