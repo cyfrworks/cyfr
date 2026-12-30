@@ -96,6 +96,11 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 				}
 			}
 			copies(snapshot, "/", under...)
+			for _, path := range paths(t, root, "node", "parts", "--on-disk") {
+				if _, err := os.Lstat(path); err != nil || strings.Contains(path, since) {
+					t.Errorf("%s is said to be here: %v", path, err)
+				}
+			}
 			d = must(t, root)
 			if _, status := d.ask("home.example"); status != http.StatusServiceUnavailable {
 				t.Errorf("it answers %d, and its restore was not declared", status)

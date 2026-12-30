@@ -520,8 +520,8 @@ type copied struct {
 type part struct {
 	ID       string `json:"id"`
 	Host     string `json:"host"`
-	Home     string `json:"home"`
-	Teller   string `json:"teller"`
+	Home     string `json:"home,omitempty"`
+	Teller   string `json:"teller,omitempty"`
 	Programs string `json:"programs,omitempty"`
 }
 
@@ -549,9 +549,10 @@ func parts(all []homes.Part, database string, beside []string, asJSON bool) Answ
 	}
 	for _, one := range all {
 		whole.Homes = append(whole.Homes, part{one.ID, one.Host, one.Home, one.Teller, one.Kept})
-		cells = append(cells, []string{one.ID, one.Host, "home", one.Home}, []string{one.ID, one.Host, "teller", one.Teller})
-		if one.Kept != "" {
-			cells = append(cells, []string{one.ID, one.Host, "programs", one.Kept})
+		for _, is := range [][2]string{{"home", one.Home}, {"teller", one.Teller}, {"programs", one.Kept}} {
+			if is[1] != "" {
+				cells = append(cells, []string{one.ID, one.Host, is[0], is[1]})
+			}
 		}
 	}
 	return printed(whole, cells, asJSON)
