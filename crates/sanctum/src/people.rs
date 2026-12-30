@@ -558,6 +558,7 @@ pub(crate) async fn arrives(
         state,
         taken: taken(&entries)?,
         at: at.0,
+        answered: true,
         more: true,
     };
     Ok(kept(core, person, reading).await?.state.seq)
@@ -593,17 +594,12 @@ pub(crate) struct Reading {
     taken: Vec<(u64, Taken)>,
     /// When its directory last answered.
     at: u64,
+    /// Whether that was for this reading.
+    answered: bool,
     /// Whether its log says more than the home had of it.
     more: bool,
     /// What tells whether the account was closed since it began.
     began: Arc<Began>,
-}
-
-impl Reading {
-    /// When its directory last answered.
-    pub(crate) fn at(&self) -> u64 {
-        self.at
-    }
 }
 
 /// `person`'s account as its directory's log leaves it now, read and
@@ -616,6 +612,7 @@ async fn read_now(core: &Core, person: &PersonRow, began: &Arc<Began>) -> Result
         state,
         taken,
         at,
+        answered: true,
         more,
         began: began.clone(),
     })
@@ -645,6 +642,7 @@ async fn read_again(
                 state: held_of(person)?,
                 taken: Vec::new(),
                 at: person.read_at,
+                answered: false,
                 more: false,
                 began: began.clone(),
             })
@@ -691,6 +689,7 @@ pub(crate) async fn reading(
                 state,
                 taken,
                 at: core.store.now().0,
+                answered: true,
                 more: false,
                 began,
             }),
@@ -745,6 +744,9 @@ pub(crate) fn keep(
         row.paused = Paused::No;
     }
     rows.set_person(&row)?;
+    if reading.answered {
+        rows.read_since(person)?;
+    }
     // What the home had read of the log by then ended what it was to end.
     let since = || reading.taken.iter().filter(|(seq, _)| *seq > held.seq);
     let is_gone = |kid: &Digest| {

@@ -608,9 +608,10 @@ pub(crate) fn is(
     }
 }
 
-/// What a confirmation shows of the device it is for: what the device calls
-/// itself, beside the id of its key. The key says which device it is, so a
-/// name that cannot be shown is left out and keeps nobody from signing.
+/// What a confirmation shows of the device it is for, beside the id of its
+/// key: the name its person let it in by, and what it calls itself since,
+/// where that is another. The key says which device it is, so a name that
+/// cannot be shown is left out and keeps nobody from signing.
 /// Nothing for any other operation, and nobody is asked to sign for a device
 /// there is none of.
 pub(crate) fn confirming(
@@ -629,13 +630,15 @@ pub(crate) fn confirming(
         return Ok(Vec::new());
     };
     let found = found.map_err(|why| why.at(Stage::Fresh))?;
-    let name = Some(found.name).filter(|name| is_name(name));
-    let named = name.map(|value| Also {
-        name: "name",
-        label: "Name",
-        value: Detail::Text(value),
+    let names = [
+        ("name", "Name", Some(found.name)),
+        ("calls_itself", "Calls itself now", found.calls_itself),
+    ];
+    let shown = names.into_iter().filter_map(|(name, label, value)| {
+        let value = Detail::Text(value.filter(|value| is_name(value))?);
+        Some(Also { name, label, value })
     });
-    Ok(named.into_iter().collect())
+    Ok(shown.collect())
 }
 
 /// The challenge that begins an unlock by the device that makes `call`. It
@@ -968,7 +971,6 @@ impl Devices {
         if !is_its {
             return Err(NOT_LET_IN);
         }
-        let read_at = reading.at();
         let arrival = Arrival {
             account: asking.account.clone(),
             reading,
@@ -997,9 +999,7 @@ impl Devices {
             if suspended.is_some() && !returns {
                 return Err(if begins { link::ANOTHERS } else { NOT_LET_IN });
             }
-            if let Some(row) = &suspended
-                && row.read_before.is_none_or(|before| read_at <= before)
-            {
+            if suspended.is_some_and(|row| row.unread) {
                 return Err(UNREAD_SINCE);
             }
             let known = rows.device(&asking.kid)?;
@@ -1030,7 +1030,10 @@ impl Devices {
             let issued = match device.state {
                 DeviceState::Admitted => certify(&held, &rows, &person, &mut device, at.0, now.0)?,
                 _ if begins || returns => {
-                    let signed = (device.kid, at.0);
+                    // One that comes back is let in by the key that had let it
+                    // in before, and ends with that.
+                    let by = device.signer.filter(|_| !begins);
+                    let signed = (by.unwrap_or(device.kid), at.0);
                     admit(&held, &rows, &person, &mut device, signed, now.0)?
                 }
                 _ => {

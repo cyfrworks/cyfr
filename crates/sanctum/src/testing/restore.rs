@@ -449,6 +449,7 @@ fn things(
         (1, DeviceState::Waiting),
         (2, DeviceState::Admitted),
         (3, DeviceState::Removed),
+        (4, DeviceState::Removed),
     ] {
         let admitted = state == DeviceState::Admitted;
         rows.add_device(&DeviceRow {
@@ -474,17 +475,16 @@ fn things(
     let peers = [
         (1, Some(2), false),
         (2, None, false),
-        (3, None, true),
+        (3, Some(4), true),
         (4, Some(3), false),
     ];
-    let read_before = rows.person(me)?.map(|person| person.read_at);
     for (at, device, suspended) in peers {
         rows.put_link_peer(&LinkPeerRow {
             key: PeerKey::parse(&format!("{at:02x}").repeat(32)).expect("a tunnel key"),
             person: me,
             device: device.map(|at: u8| digest(&format!("device {at}"))),
             suspended,
-            read_before: read_before.filter(|_| suspended),
+            unread: suspended,
             at: 2,
         })?;
     }

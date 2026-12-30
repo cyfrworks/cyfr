@@ -323,12 +323,12 @@ pub(crate) fn came_through(
 ) -> Result<(), Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     if let Some(row) = rows.link_peer(peer)?.filter(|row| row.suspended) {
-        match (row.device, device) {
-            _ if row.person != person => return Err(ANOTHERS),
-            (Some(its), Some(device)) if its != device => return Err(ANOTHERS),
-            // By a browser they are let in, and it waits for their device.
-            (Some(_), None) => return Ok(()),
-            _ => {}
+        if row.person != person || device.is_some() && device != row.device {
+            return Err(ANOTHERS);
+        }
+        // By a browser they are let in, and it waits for their device.
+        if device.is_none() {
+            return Ok(());
         }
     }
     let stands = match reach_in(&rows, peer, now)? {
@@ -345,7 +345,7 @@ pub(crate) fn came_through(
             person,
             device,
             suspended: false,
-            read_before: None,
+            unread: false,
             at: now,
         },
     };

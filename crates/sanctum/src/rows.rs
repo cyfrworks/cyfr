@@ -259,9 +259,9 @@ pub(crate) struct LinkPeerRow {
     pub(crate) device: Option<Digest>,
     /// Whether a declared restore suspended it.
     pub(crate) suspended: bool,
-    /// When the home had last read its person's account by then: what was
-    /// known of it in the snapshot lets nobody back in.
-    pub(crate) read_before: Option<u64>,
+    /// Whether its person's account was not read since: what the snapshot
+    /// knew of it lets nobody back in.
+    pub(crate) unread: bool,
     pub(crate) at: u64,
 }
 

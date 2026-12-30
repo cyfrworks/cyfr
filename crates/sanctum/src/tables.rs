@@ -246,12 +246,12 @@ arca::statements! { SanctumTables;
     // back, too.
     REMOVE_DEVICES = update sanctum_devices set "state = 'removed', certificate = NULL" where "state <> 'removed'";
     // One that an earlier restore suspended is of this one's snapshot, too.
-    SUSPEND_LINK_PEERS = update sanctum_link_peers
-        set "state = 'suspended', read_before = (SELECT read_at FROM sanctum_people p WHERE p.person_id = sanctum_link_peers.person_id)" where "1";
-    // An installation that stood for nobody the home lets in, or by a device
-    // it does not.
+    SUSPEND_LINK_PEERS = update sanctum_link_peers set "state = 'suspended', unread = 1" where "1";
+    READ_LINK_PEERS = update sanctum_link_peers set "unread = 0" where "person_id = :person_id AND unread = 1";
+    // An installation that no device came through, one of somebody the home
+    // lets in no more, and one that stood by a device it does not let in.
     DROP_STALE_LINK_PEERS = delete sanctum_link_peers
-        where "state = 'standing' AND (person_id NOT IN (SELECT person_id FROM sanctum_people WHERE state = 'admitted') OR (device_kid IS NOT NULL AND device_kid NOT IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted')))";
+        where "device_kid IS NULL OR person_id NOT IN (SELECT person_id FROM sanctum_people WHERE state = 'admitted') OR (state = 'standing' AND device_kid NOT IN (SELECT device_kid FROM sanctum_devices WHERE state = 'admitted'))";
     DROP_LINK_PEERS_OF = delete sanctum_link_peers where "person_id = :person_id";
     DROP_LINK_PEERS_BY = delete sanctum_link_peers where "device_kid = :device_kid";
     SPEND_SETUP = update sanctum_setup set "spent_at = :spent_at" where "spent_at IS NULL";
@@ -276,10 +276,10 @@ arca::statements! { SanctumTables;
     ADD_SETUP = insert sanctum_setup (id, token_hash, spent_at, at);
     SET_SETUP = update sanctum_setup set "token_hash = :token_hash, spent_at = :spent_at, at = :at" where "id = 1";
 
-    LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, read_before, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
-    WAYS_BACK = query "SELECT tunnel_key, person_id, device_kid, state, read_before, at FROM sanctum_link_peers WHERE device_kid = :device_kid AND state = 'suspended'";
-    ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, read_before, at);
-    SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, read_before = :read_before, at = :at" where "tunnel_key = :tunnel_key";
+    LINK_PEER = query "SELECT tunnel_key, person_id, device_kid, state, unread, at FROM sanctum_link_peers WHERE tunnel_key = :tunnel_key";
+    WAYS_BACK = query "SELECT tunnel_key, person_id, device_kid, state, unread, at FROM sanctum_link_peers WHERE device_kid = :device_kid AND state = 'suspended'";
+    ADD_LINK_PEER = insert sanctum_link_peers (tunnel_key, person_id, device_kid, state, unread, at);
+    SET_LINK_PEER = update sanctum_link_peers set "person_id = :person_id, device_kid = :device_kid, state = :state, unread = :unread, at = :at" where "tunnel_key = :tunnel_key";
     // The invitations that would let someone in now: each within its time,
     // and given by someone who administers the home still.
     INVITATIONS_OPEN = query "SELECT count(*) AS count FROM sanctum_door d JOIN sanctum_people p ON p.person_id = d.by_person WHERE d.kind = 'invitation' AND d.expires_at > :now AND p.state = 'admitted' AND p.administrator = 1 AND NOT (p.paused = 2 AND p.read_at = 0)";
@@ -1234,7 +1234,7 @@ impl Record for LinkPeerRow {
             person: read.parsed("person_id", PersonId::parse)?,
             device: read.maybe_parsed("device_kid", Digest::parse)?,
             suspended,
-            read_before: read.maybe_number("read_before")?,
+            unread: read.flag("unread")?,
             at: read.number("at")?,
         })
     }
@@ -1251,7 +1251,7 @@ fn link_peer(row: &LinkPeerRow) -> Binds {
         ("person_id", text(row.person)),
         ("device_kid", maybe(row.device, text)),
         ("state", text(state)),
-        ("read_before", maybe(row.read_before, number)),
+        ("unread", flag(row.unread)),
         ("at", number(row.at)),
     ])
 }
@@ -2098,6 +2098,12 @@ impl RowsMut<'_, '_> {
     /// Lists no installation as `person`'s any more.
     pub(crate) fn drop_link_peers_of(&self, person: PersonId) -> Kept<()> {
         self.takes(DROP_LINK_PEERS_OF, Binds(vec![("person_id", text(person))]))
+    }
+
+    /// The account of `person` was read: each way back of theirs is one from
+    /// here on.
+    pub(crate) fn read_since(&self, person: PersonId) -> Kept<()> {
+        self.run(READ_LINK_PEERS, Binds(vec![("person_id", text(person))]))
     }
 
     /// Lists no installation by the device `kid` any more.
