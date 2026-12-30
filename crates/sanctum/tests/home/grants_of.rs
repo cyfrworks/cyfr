@@ -809,6 +809,10 @@ async fn a_definition_says_how_its_credential_is_to_be_entered_again() {
     const WORK: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
     let post = (Method::Post, PROVIDER);
     for kind in [CredentialKind::ApiKey, CredentialKind::Oauth] {
+        let mends = match kind {
+            CredentialKind::Oauth => "Connect it again",
+            _ => "Replace it",
+        };
         let two = Two::new().await;
         two.keeps_a(kind, WORK, "Work", false).await;
         let (server, program) = (
@@ -841,7 +845,7 @@ async fn a_definition_says_how_its_credential_is_to_be_entered_again() {
             let refused = refused.unwrap_err();
             assert_eq!(refused.reason.as_str(), "credential_placed_elsewhere");
             let said = &refused.message;
-            let is_told = ["sent as authorization: Bearer {}", "Replace it"];
+            let is_told = ["sent as authorization: Bearer {}", mends];
             let is_told = is_told.iter().all(|it| said.contains(it));
             assert!(is_told && !said.contains("Work"), "{said}");
         }
@@ -1192,7 +1196,7 @@ async fn a_card_names_no_more_than_64_that_have_a_credential() {
     let two = Two::new().await;
     let put = || a_key("OpenAI", "api_key", KEY, 2);
     // Half of them stop, and half go on.
-    gives_to(&two.home.sanctum, id(KEY), 64).await;
+    gives_to(&two.home.sanctum, id(KEY), 64, "Use it").await;
     let card = asked(two.home.put(&two.bob, raw(put())).await);
     let facts = two.home.card(&two.bob, card).await.facts;
     let named = |label: &str| {
@@ -1202,12 +1206,21 @@ async fn a_card_names_no_more_than_64_that_have_a_credential() {
     };
     assert_eq!(named("Goes on with the new one"), 32);
     assert_eq!(named("Stops until you set it up again"), 32);
-    gives_to(&two.home.sanctum, id(KEY), 65).await;
-    let mut another = put();
-    another["name"] = json!("Another call");
-    let refused = why(two.home.put(&two.bob, raw(another)).await);
+    // One more is refused, and so are fewer that are more than it can hold.
     let too_many = (Class::Conflict, "too_many_have_it".to_owned(), Stage::Fresh);
-    assert_eq!(refused, too_many);
+    for (many, about) in [(65, "Use it"), (40, &*"long ".repeat(50))] {
+        let two = Two::new().await;
+        gives_to(&two.home.sanctum, id(KEY), many, about).await;
+        let refused = why(two.home.put(&two.bob, raw(put())).await);
+        assert_eq!(refused, too_many, "{many}");
+    }
+    // What is too long by itself is too long whatever has it.
+    let two = Two::new().await;
+    gives_to(&two.home.sanctum, id(KEY), 2, "Use it").await;
+    let mut long = put();
+    long["destination"]["paths"] = json!([format!("/{}", "a".repeat(600))]);
+    let refused = why(two.home.put(&two.bob, raw(long)).await);
+    assert_eq!(refused.1, "confirmation_not_shown");
 }
 
 /// Every way what was given ends ends it for a tool server and for a program,

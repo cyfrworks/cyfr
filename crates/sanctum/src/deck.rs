@@ -40,6 +40,7 @@ use crate::flow;
 use crate::gate::{Admission, Basis, Execution, Found, Met, Named};
 use crate::grants;
 use crate::handlers::BINDING;
+use crate::instead;
 use crate::ops::SystemBroaden;
 use crate::ops::system::{self, SystemSettleArgs, Verdict};
 use crate::people::{Belief, RETURN_PATH};
@@ -1245,27 +1246,39 @@ fn is_confirmed(
     also.extend(lending.said);
     let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
-    let asked = Content {
-        args: asked,
-        called: &called,
-        first: defining.said,
-        also,
-    };
-    let preview =
-        preview(home.clone(), athanor.name, decl, asked).map_err(|why| unshowable(&why))?;
     let card = CardId::mint(now, change.drawn.card);
     let deadline = now + SIGN_MS;
-    let signing = Signing {
-        card,
-        home,
-        athanor: found.athanor,
-        person: found.person,
-        decl,
-        digest: change.digest,
-        preview,
-        challenge: change.drawn.challenge,
-        expires_at: deadline,
+    let kept = |also: Vec<Also>| {
+        let asked = Content {
+            args: asked,
+            called: &called,
+            first: defining.said.clone(),
+            also,
+        };
+        let preview = preview(home.clone(), athanor.name.clone(), decl, asked);
+        Signing {
+            card,
+            home: home.clone(),
+            athanor: found.athanor,
+            person: found.person,
+            decl,
+            digest: change.digest,
+            preview: preview.map_err(|why| unshowable(&why))?,
+            challenge: change.drawn.challenge,
+            expires_at: deadline,
+        }
+        .kept()
     };
+    let shown = kept(also.clone()).map_err(|why| {
+        // Its person can do something about what has the credential, where a
+        // card could show all the rest.
+        let of_them = also.iter().any(instead::is_of_holders);
+        also.retain(|it| !instead::is_of_holders(it));
+        match of_them && kept(also).is_ok() {
+            true => instead::TOO_MANY.at(Stage::Fresh),
+            false => why,
+        }
+    });
     let mut row = CardRow {
         id: card,
         athanor: found.athanor,
@@ -1277,7 +1290,7 @@ fn is_confirmed(
         line: None,
         entry: None,
         stood,
-        shown: signing.kept()?,
+        shown: shown?,
         thread: None,
         audience_rev: None,
         revision: 0,
@@ -3166,15 +3179,20 @@ fn goes_in(entry: &EntryRow, placement: &Placement) -> bool {
 }
 
 /// The same, or why it is not given to what reads it in `placement`. Where it
-/// goes is as it was sealed: its person has to replace it. Nothing is said
-/// of the credential itself, since code may be what is told.
+/// goes is as it was sealed: its person has to replace it, or to connect the
+/// account again. Nothing more is said of the credential itself, since code may
+/// be what is told.
 fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
     if goes_in(entry, placement) {
         return Ok(());
     }
+    let mends = match entry.kind {
+        CredentialKind::Oauth => "Connect it again",
+        _ => "Replace it",
+    };
     let message = format!(
         "This needs a credential that is sent as {placement}, and the one it has is not. \
-         Replace it under Credentials in Settings, sent so."
+         {mends} under Credentials in Settings, sent so."
     );
     Err(Refusal {
         message: message.into(),

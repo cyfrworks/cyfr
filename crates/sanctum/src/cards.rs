@@ -680,6 +680,7 @@ pub(crate) enum Says {
 
 /// Something a card shows of a change that no argument of the call spells:
 /// what its owner makes of them.
+#[derive(Clone)]
 pub struct Also {
     pub name: &'static str,
     pub label: &'static str,
