@@ -511,6 +511,21 @@ async fn a_turn_asked_beside_a_thread_ends_when_its_person_sits_there_no_more() 
     assert_eq!(seated.read().await, Vec::<String>::new());
 }
 
+/// Her seat is gone while her account cannot be read: the turn that was asked
+/// beside the thread ends all the same, the first time that is heard.
+#[tokio::test]
+async fn a_seat_that_is_lost_while_its_persons_account_is_unread_ends_the_turn_too() {
+    let script = Scripted::default().then(ended(&says_aloud()));
+    let seated = seated(script).await;
+    let own = seated.asks("Tell them hello").await;
+    let sanctum = &seated.home.sanctum;
+    testing::pauses(sanctum, seated.person()).await;
+    testing::unseated(sanctum, seated.person()).await;
+    super::assistant::hears(&seated.home, "aqua.seat").await;
+    testing::resumes(sanctum, seated.person()).await;
+    assert_eq!(seated.own(own).await.last().unwrap(), "Stopped");
+}
+
 /// What she asked beside the thread while her Aqua was at something else
 /// waits its turn. If she sits there no more by then, it is not answered:
 /// nothing is asked beside a thread its asker does not read.
@@ -550,6 +565,7 @@ async fn what_was_asked_beside_and_waited_is_not_answered_once_she_sits_there_no
         delivers(&home.aqua, "aqua.seat").await.unwrap();
     }
     assert_eq!(carried.await, prima::task::Exit::Done);
+    super::assistant::hears(home, "aqua.next").await;
     // Neither is answered, and no brain was asked the second.
     assert!(home.begun().is_none());
     assert_eq!(home.runs.started().len(), 1);

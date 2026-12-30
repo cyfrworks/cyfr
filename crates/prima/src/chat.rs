@@ -118,17 +118,6 @@ fn unmarked(text: &str) -> String {
     out
 }
 
-/// What stands below a card in a chat that `allows` it or does not: that its
-/// person allows it elsewhere, or, where the way there goes `with_link`, that
-/// they may answer more there.
-pub fn below_card(allows: bool, with_link: bool) -> Option<&'static str> {
-    match (allows, with_link) {
-        (false, _) => Some("To allow this, open CYFR."),
-        (true, true) => Some("There is more you can answer in CYFR."),
-        (true, false) => None,
-    }
-}
-
 /// One fact of a card.
 #[derive(Clone, Copy)]
 pub struct CardFact<'a> {
@@ -140,10 +129,9 @@ pub struct CardFact<'a> {
 
 /// A card in the words a chat is told it in, each part of it on a line of its
 /// own and whole: how long its texts may be is for whoever raised it to hold.
-pub fn card_body<'a>(
-    title: &str,
-    sentence: Option<&str>,
-    facts: impl IntoIterator<Item = CardFact<'a>>,
+fn card_body(
+    (title, sentence): (&str, Option<&str>),
+    facts: &[CardFact<'_>],
     below: Option<&str>,
 ) -> String {
     let plain = |text: &str| -> String {
@@ -152,12 +140,57 @@ pub fn card_body<'a>(
     };
     let mut lines = vec![plain(title)];
     lines.extend(sentence.map(plain));
-    lines.extend(facts.into_iter().map(|fact| {
+    lines.extend(facts.iter().map(|fact| {
         let whose = if fact.untrusted { " (not checked)" } else { "" };
         format!("{}{whose}: {}", plain(fact.label), plain(fact.value))
     }));
     lines.extend(below.map(str::to_owned));
     lines.join("\n")
+}
+
+/// What a chat is sent for a card: its text, and where else it is answered.
+pub struct CardText<'l> {
+    pub body: String,
+    pub link: Option<&'l str>,
+    /// Whether one message had room for all of it.
+    pub is_whole: bool,
+}
+
+impl Platform {
+    /// Whether one message of it holds what a card asks, with nothing below
+    /// that. It is of the card alone, whatever its chat may answer.
+    pub fn holds_card(self, asked: (&str, Option<&str>), facts: &[CardFact<'_>]) -> bool {
+        self.shows_whole(&card_body(asked, facts, None), None)
+    }
+
+    /// A card as it is sent to a chat that `allows` it or does not. What is
+    /// asked goes before what stands below it: `link`, and the line that says
+    /// what it is for, are left out where they would take another message.
+    pub fn card<'l>(
+        self,
+        asked: (&str, Option<&str>),
+        facts: &[CardFact<'_>],
+        (allows, link): (bool, Option<&'l str>),
+    ) -> CardText<'l> {
+        let elsewhere = (!allows).then_some("To allow this, open CYFR.");
+        let more = link.map(|_| "There is more you can answer in CYFR.");
+        let below = [(elsewhere.or(more), link, true), (elsewhere, None, false)];
+        for (below, link, is_whole) in below {
+            let body = card_body(asked, facts, below);
+            if self.shows_whole(&body, link) {
+                return CardText {
+                    body,
+                    link,
+                    is_whole,
+                };
+            }
+        }
+        CardText {
+            body: card_body(asked, facts, None),
+            link: None,
+            is_whole: false,
+        }
+    }
 }
 
 /// How a platform's messages arrive.
@@ -346,10 +379,28 @@ impl fmt::Debug for Outbound {
     }
 }
 
-/// What a platform said of a message it took.
+/// What a platform took of a message, which a bridge sends in as many parts as
+/// it takes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Delivered {
-    pub message: String,
+    /// Its own id of each part it took now, in their order. It took one at
+    /// least.
+    pub messages: Vec<String>,
+    /// Why the parts after those did not go, where there are any.
+    pub missing: Option<BridgeError>,
+}
+
+impl Delivered {
+    /// What came of a message of which the platform took the parts `messages`
+    /// now,
+    /// until it was whole or `missing` stopped the rest. One with nothing in
+    /// it is no message, and is refused.
+    pub fn of(messages: Vec<String>, missing: Option<BridgeError>) -> Result<Self, BridgeError> {
+        if messages.is_empty() {
+            return Err(missing.unwrap_or(BridgeError::Refused));
+        }
+        Ok(Self { messages, missing })
+    }
 }
 
 /// A platform's delivery as it was posted, its signature verified.
@@ -372,17 +423,25 @@ pub enum Pushed {
     /// wrote too long ago: its own id of that. It takes the same message
     /// once they write again.
     Undelivered(String),
+    /// It did not deliver a message it had taken, and will not, however often
+    /// it is asked: its own id of that.
+    Refused(String),
+    /// A message it had taken arrived: its own id of that.
+    Arrived(String),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BridgeError {
-    /// The platform's message is none this bridge knows.
+    /// The platform's message is none this bridge knows. As the answer to
+    /// one that was sent, it says nothing of what became of that.
     Malformed,
     /// The platform refused the channel's credential: the person pairs
     /// again.
     Unauthorized,
     /// It answered with an error, or not at all. Asking again may work.
     Unavailable,
+    /// The platform will not take the message, however often it is asked.
+    Refused,
     /// The message may have been delivered.
     Uncertain,
     /// The platform lets a bot write only for a while after its person did,
@@ -600,6 +659,11 @@ pub trait ChatBridge: Send + Sync {
     /// Where it sends the tokens of a channel. Nobody pairs a chat by one
     /// that may not go there.
     fn needs(&self) -> Vec<Need>;
+    /// For how long after it took a message the platform may still say that
+    /// it did not deliver it. None for one that never does.
+    fn reports_within(&self) -> Option<Duration> {
+        None
+    }
     /// Carries in what is written to the bot of a channel, in whichever of
     /// its chats, until that channel ends. A platform keeps one queue for a
     /// bot, so there is one of these for it at a time. Never asked of a
@@ -612,10 +676,13 @@ pub trait ChatBridge: Send + Sync {
     /// Everything in what the platform posted, in its order. Asked of one
     /// that posts alone.
     fn parse_push(&self, raw: &RawPush) -> Result<Vec<Pushed>, BridgeError>;
+    /// Sends `out` but for its first `taken` parts, which the platform has. The
+    /// same message is always the same parts.
     fn send<'a>(
         &'a self,
         cx: &'a BridgeCx,
         out: Outbound,
+        taken: usize,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>>;
 }
 

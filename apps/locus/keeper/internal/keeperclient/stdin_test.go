@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"net"
 	"os"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/protocol"
 )
 
 // A spawn's standard input: what a build's run writes, its end, and why a
@@ -74,5 +76,69 @@ func TestAStdinWriteToARelayThatEndedIsNoWriteBounds(t *testing.T) {
 	}
 	if !errors.Is(err, ErrStdinClosed) || errors.Is(err, os.ErrDeadlineExceeded) {
 		t.Fatalf("a write to a relay that ended: %v", err)
+	}
+}
+
+type timedOutStdinConn struct {
+	net.Conn
+	complete bool
+}
+
+func (c timedOutStdinConn) Write(data []byte) (int, error) {
+	if c.complete {
+		return len(data), os.ErrDeadlineExceeded
+	}
+	return 0, os.ErrDeadlineExceeded
+}
+
+func TestStdinTimeoutFaultKeepsTheRelayOpenUntilTheLeaderEnds(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		exitBeforeCut, complete bool
+	}{
+		{name: "keeper report first", exitBeforeCut: true},
+		{name: "relay cut first", complete: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			host, peer := net.Pipe()
+			t.Cleanup(func() { _ = host.Close(); _ = peer.Close() })
+			s := newSpawn(nil, "", "", false)
+			if !s.attached(timedOutStdinConn{Conn: host, complete: tc.complete}) || next(t, s).Kind != EventAttached {
+				t.Fatal("the relay did not attach")
+			}
+			code := 1
+			report := protocol.NewExited(peerSpawnID, &code, nil, nil)
+			if tc.exitBeforeCut {
+				s.exited(report)
+			}
+
+			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			defer cancel()
+			if err := s.Write(ctx, frame.StreamStdin, []byte("input")); !errors.Is(err, os.ErrDeadlineExceeded) ||
+				errors.Is(err, ErrStdinMayHaveBeenDelivered) != tc.complete {
+				t.Fatalf("the write answered %v", err)
+			}
+			if !tc.exitBeforeCut {
+				s.exited(report)
+			}
+			if e := next(t, s); e.Kind != EventRelayFault || e.Code != RelayStdinTimeout || e.ExitAlreadyReported != tc.exitBeforeCut {
+				t.Fatalf("the first event after the timeout was %v, exit already reported %v", e, e.ExitAlreadyReported)
+			}
+			_ = peer.SetWriteDeadline(time.Now().Add(time.Second))
+			if err := frame.Write(peer, frame.StreamStdout, []byte("last")); err != nil {
+				t.Fatalf("the relay could not write its last output: %v", err)
+			}
+			if e := next(t, s); e.Kind != EventData || string(e.Data) != "last" {
+				t.Fatalf("the relay did not hand over its last output: %v", e)
+			}
+			s.Taken()
+			_ = peer.Close()
+			if e := next(t, s); e.Kind != EventExited || e.Exit.Code == nil || *e.Exit.Code != code {
+				t.Fatalf("the event after the relay fault was %v", e)
+			}
+			if err := s.Write(ctx, frame.StreamStdin, []byte("more")); !errors.Is(err, os.ErrDeadlineExceeded) || errors.Is(err, ErrStdinMayHaveBeenDelivered) {
+				t.Fatalf("a later write answered %v", err)
+			}
+		})
 	}
 }

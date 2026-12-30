@@ -8,7 +8,7 @@ use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
 use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
-use prima::chat::{CardFact, Credential, Platform, below_card, card_body};
+use prima::chat::{CardFact, Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::{Destination, Method, Target};
 use prima::digest::Digest;
@@ -145,6 +145,16 @@ pub(crate) const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
+);
+const REGISTRY_CREDENTIAL_GONE: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("registry_credential_gone"),
+    "The credential chosen for this registry can no longer be used. Choose another for it in Settings.",
+);
+const NOT_FOR_REGISTRY: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("registry_credential_unfit"),
+    "Choose a credential you keep for registries, one that may be sent to this address with GET and HEAD.",
 );
 const NO_TOOL: Refusal = Refusal::new(
     Class::NotFound,
@@ -290,30 +300,17 @@ impl Surface {
         })
     }
 
-    /// Whether one message there holds a card that says all of this, as it is
-    /// sent to a chat that `allows` it or does not, and `link` with it. The
-    /// home's own page has room for any.
-    fn holds(
-        self,
-        (title, sentence): (&str, Option<&str>),
-        facts: &[ShownFact],
-        (allows, link): (bool, Option<&str>),
-    ) -> bool {
-        let Some(platform) = self.platform else {
-            return true;
-        };
-        let facts = facts.iter().map(|fact| CardFact {
-            label: &fact.label,
-            value: &fact.value,
-            untrusted: fact.untrusted,
-        });
-        let below = below_card(allows, link.is_some());
-        let body = card_body(title, sentence, facts, below);
-        platform.shows_whole(&body, link)
+    /// Whether one message there holds all that a card asks. What stands
+    /// below that goes with it where there is room. The home's own page has
+    /// room for any.
+    fn holds(self, asked: (&str, Option<&str>), facts: &[ShownFact]) -> bool {
+        let on = |platform: Platform| platform.holds_card(asked, &facts_of(facts));
+        self.platform.is_none_or(on)
     }
 
-    /// As many of `facts` as one message there holds beside `link` and the
-    /// word that there is more, with no text among them that is cut.
+    /// As many of `facts` as one message there holds beside the word that
+    /// there is more, where it is answered and `link`, with no text among
+    /// them that is cut.
     fn told(
         self,
         asked: (&str, Option<&str>),
@@ -327,7 +324,11 @@ impl Surface {
             let rest = facts.iter().position(|it| it.label != label);
             let rest = facts.split_off(rest.unwrap_or(facts.len()));
             let next = [&told[..], &facts, &[longer()]].concat();
-            if !self.holds(asked, &next, (false, link)) {
+            let on = |platform: Platform| {
+                let text = platform.card(asked, &facts_of(&next), (false, link));
+                text.is_whole
+            };
+            if !self.platform.is_none_or(on) {
                 break;
             }
             told.append(&mut facts);
@@ -336,6 +337,16 @@ impl Surface {
         told.push(longer());
         told
     }
+}
+
+/// `facts` as a chat's card is made of them.
+fn facts_of(facts: &[ShownFact]) -> Vec<CardFact<'_>> {
+    let each = facts.iter().map(|fact| CardFact {
+        label: &fact.label,
+        value: &fact.value,
+        untrusted: fact.untrusted,
+    });
+    each.collect()
 }
 
 /// What a chat is told in place of what one message has no room for.
@@ -350,8 +361,8 @@ fn longer() -> ShownFact {
 /// Whether `surface` is told all that `row` asks, which nobody allows from
 /// anywhere else: a chat that takes more than one message for it may be left
 /// with the buttons and a part of what they answer. It is of the card alone,
-/// which its revision names: where its person is signed in, and so where the
-/// chat is led to, makes no other of it. One that is told nothing of it, or
+/// which its revision names: neither what the chat may answer nor where its
+/// person is signed in, and so where it is led to, makes another of it. One that is told nothing of it, or
 /// whose person signs, is not asked about here.
 fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, Refusal> {
     let asks = matches!(row.kind, CardKind::Line | CardKind::Ask);
@@ -360,7 +371,7 @@ fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, R
     }
     let shown = shown_of(row)?;
     let asked = (&*shown.title, sentence_of_line(&core.catalog, row));
-    Ok(surface.holds(asked, &shown.facts, (true, None)))
+    Ok(surface.holds(asked, &shown.facts))
 }
 
 /// The card of the settlement tables that a guarded call of `line` is asked
@@ -723,7 +734,7 @@ pub(crate) fn item(
     } else {
         Vec::new()
     };
-    let mut link = if waiting {
+    let link = if waiting {
         link(core, rows, now, row, &may)?
     } else {
         None
@@ -737,13 +748,7 @@ pub(crate) fn item(
             let sentence = sentence_of_line(catalog, row);
             if waiting && surface.is_told(row) {
                 let asked = (&*shown.title, sentence);
-                let allows = may.contains(&Verdict::AllowOnce);
-                if surface.holds(asked, &shown.facts, (allows, None)) {
-                    // What is asked goes before where else it is answered.
-                    let fits =
-                        |link: &String| surface.holds(asked, &shown.facts, (allows, Some(link)));
-                    link = link.filter(fits);
-                } else {
+                if !surface.holds(asked, &shown.facts) {
                     shown.facts = surface.told(asked, shown.facts, link.as_deref());
                     shown.payload = None;
                 }
@@ -1678,27 +1683,35 @@ fn named(
             }
             // What its person keeps for the registry goes with it, as it is
             // now: with another one it is asked again.
-            let offer = match registry {
+            let credential = registry.as_ref().and_then(|it| it.credential);
+            // Which one, or that there is none, is said beside the address:
+            // the answers to each are told apart where they are taken back.
+            let offer: Option<Offer> = match credential {
                 None => None,
-                Some(registry) => {
-                    let kept = kept_for_a_registry(rows, found.athanor, registry.credential)?;
+                Some(credential) => {
+                    let kept = kept_for_a_registry(rows, found.athanor, credential)?;
                     Some(Offer {
-                        entry: kept.ok_or(NO_CREDENTIAL)?,
+                        entry: kept.ok_or(REGISTRY_CREDENTIAL_GONE)?,
                         share: None,
                     })
                 }
             };
             // Another credential is another answer's, also one that is kept
-            // for the same registry.
-            let credential = registry.as_ref().map(|it| it.credential);
+            // for the same registry, and so is none.
             let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
+            // Before what may be long, of which the end is cut off.
+            let with = registry.as_ref().map(|_| match &offer {
+                Some(offer) => format!(" with the credential {}", offer.entry.name),
+                None => " without a credential".to_owned(),
+            });
+            let with = with.unwrap_or_default();
             let at = address.map(|it| format!(" at {it}")).unwrap_or_default();
             let said = Digest::of(said.as_bytes());
             let entry = entry.as_ref().map(|it| it.unversioned().to_string());
             Ok(vec![Way {
                 line: format!("operation:{operation}:{said}:{}", entry.unwrap_or_default()),
                 offer,
-                about: vec![format!("{}: {on}{at}", decl.title)],
+                about: vec![format!("{}{with}: {on}{at}", decl.title)],
             }])
         }
     }
@@ -2605,9 +2618,46 @@ pub(crate) fn registry(
     athanor: AthanorId,
     entry: EntryId,
 ) -> Result<Allowed, Refusal> {
-    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NO_CREDENTIAL)?;
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(REGISTRY_CREDENTIAL_GONE)?;
     let line = Digest::of(entry.to_string().as_bytes());
     attaching(core, rows, line, &kept)
+}
+
+/// Fails unless `athanor`'s person keeps `entry` for the registry whose every
+/// request is below `api`: it may go there to read, and along one path at
+/// least that is asked.
+pub(crate) fn is_for_registry(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    api: &str,
+) -> Result<(), Refusal> {
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(NOT_FOR_REGISTRY)?;
+    let below = grants::target(api, Method::Get).ok_or(NOT_FOR_REGISTRY)?;
+    // All that is asked is along one of its paths, or some of it is.
+    let mut paths = kept.destination.paths.iter();
+    let meets = kept.destination.covers(&below)
+        || paths.any(|path| path.to_string().starts_with(below.path));
+    if !meets {
+        return Err(NOT_FOR_REGISTRY);
+    }
+    let mut asks = [Method::Get, Method::Head].into_iter();
+    asks.all(|method| goes_to(&kept, api, method))
+        .then_some(())
+        .ok_or(NOT_FOR_REGISTRY)
+}
+
+/// Whether `entry`, which `athanor`'s person keeps for a registry, may be sent
+/// to read `url`.
+pub(crate) fn registry_reads(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    entry: EntryId,
+    url: &str,
+) -> Result<bool, Refusal> {
+    let kept = kept_for_a_registry(rows, athanor, entry)?.ok_or(REGISTRY_CREDENTIAL_GONE)?;
+    let target = grants::target(url, Method::Get);
+    Ok(target.is_some_and(|target| kept.destination.covers(&target)))
 }
 
 /// The confirmation a definition does not have, whatever it lacks: it was
@@ -2656,12 +2706,18 @@ fn attaches(entry: &EntryRow, url: &str, method: Method) -> bool {
 /// posted where `url` is. Which paths there it may go to is asked of each
 /// request.
 fn reaches(entry: &EntryRow, url: &str) -> bool {
-    let target = grants::target(url, Method::Post);
+    attached(entry) && goes_to(entry, url, Method::Post)
+}
+
+/// Whether the credential of `entry` is bound to where `url` is, whichever
+/// paths there it may go to.
+fn goes_to(entry: &EntryRow, url: &str, method: Method) -> bool {
+    let target = grants::target(url, method);
     let anywhere = Destination {
         paths: Vec::new(),
         ..entry.destination.clone()
     };
-    attached(entry) && target.is_some_and(|target| anywhere.covers(&target))
+    target.is_some_and(|target| anywhere.covers(&target))
 }
 
 /// Whether `url` is the base address `base`, or below it.

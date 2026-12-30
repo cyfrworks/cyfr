@@ -776,11 +776,11 @@ async fn a_card_no_message_holds_whole_is_not_allowed_from_its_chat() {
     }
 }
 
-/// A card that a chat was shown is the same one to it wherever its person is
-/// signed in since: what may be answered there, and how much of it was told,
-/// is of the card alone. The address of CYFR goes with one that has room for it.
+/// A card that a chat was shown is the same one to it whatever its person lets
+/// it answer since and wherever they are signed in: how much of it was told is
+/// of the card alone, so a yes is only ever to what was told whole.
 #[tokio::test]
-async fn where_somebody_is_signed_in_changes_nothing_of_a_card_in_a_chat() {
+async fn what_a_chat_was_told_of_a_card_is_all_it_ever_answers() {
     let home = home();
     let (me, token) = home.signs_in(&alice()).await.unwrap();
     home.stores(&me, visible("OpenAI", KEY, 1)).await;
@@ -789,7 +789,6 @@ async fn where_somebody_is_signed_in_changes_nothing_of_a_card_in_a_chat() {
         .await;
     let (standing, code) = home.pairs(&me).await;
     let chat = home.redeems(&code).await.unwrap();
-    allows_once(&home.sanctum, standing, true).await;
     home.begins_by(BegunBy::Standing(standing));
     let mut cards = Vec::new();
     // Beside this many, and no more, its message holds what is asked.
@@ -810,38 +809,46 @@ async fn where_somebody_is_signed_in_changes_nothing_of_a_card_in_a_chat() {
     let shown = async || {
         let mut shown = Vec::new();
         for card in &cards {
-            let card = home.card(&chat, *card).await;
-            let letters = card.facts.iter().map(|fact| fact.value.len());
-            shown.push((
-                card.link.is_some(),
-                (card.revision, letters.sum::<usize>(), card.verdicts),
-            ));
+            shown.push(home.card(&chat, *card).await);
         }
         shown
     };
-    let before = shown().await;
-    let allowed = |of: &Vec<Verdict>| of.contains(&Verdict::AllowOnce);
-    for (letters, (_, it)) in lengths.iter().zip(&before) {
-        assert_eq!(allowed(&it.2), *letters <= FITS, "{letters}");
+    let told = |shown: &[Card]| -> Vec<_> {
+        let of = |card: &Card| (card.revision, serde_json::to_string(&card.facts).unwrap());
+        shown.iter().map(of).collect()
+    };
+    let first = shown().await;
+    for (letters, card) in lengths.iter().zip(&first) {
+        let with = card.facts.iter().filter(|fact| fact.label == "With");
+        let with: usize = with.map(|fact| fact.value.len()).sum();
+        assert_eq!(with, if *letters <= FITS { *letters } else { 0 });
+        assert_eq!(said(card, "More").is_none(), *letters <= FITS, "{letters}");
+        assert_eq!(card.verdicts, [Verdict::Deny]);
+        assert!(card.link.is_some());
     }
-    let (whole, longer): (Vec<_>, Vec<_>) = before.iter().partition(|(_, it)| allowed(&it.2));
-    assert!(whole.iter().any(|(link, _)| *link));
-    assert!(whole.iter().any(|(link, _)| !link));
-    assert!(!longer.is_empty() && longer.iter().all(|(link, _)| *link));
 
-    home.sanctum
-        .people()
-        .sign_out(&token, ORIGIN)
-        .await
-        .unwrap();
-    let after = shown().await;
-    assert!(after.iter().all(|(link, _)| !link));
-    for ((_, before), (_, after)) in before.iter().zip(&after) {
-        assert_eq!(before, after);
+    allows_once(&home.sanctum, standing, true).await;
+    let then = shown().await;
+    assert_eq!(told(&then), told(&first));
+    for (letters, card) in lengths.iter().zip(&then) {
+        let allows = card.verdicts.contains(&Verdict::AllowOnce);
+        assert_eq!(allows, *letters <= FITS, "{letters}");
     }
-    for (card, (_, it)) in cards.iter().zip(&after) {
-        let said = home.says(&chat, *card, "allow_once").await;
-        assert_eq!(said.is_ok(), allowed(&it.2));
+
+    let people = home.sanctum.people();
+    people.sign_out(&token, ORIGIN).await.unwrap();
+    let after = shown().await;
+    assert_eq!(told(&after), told(&first));
+    for (then, after) in then.iter().zip(&after) {
+        assert_eq!((&after.link, &after.verdicts), (&None, &then.verdicts));
+    }
+
+    // What is answered is the revision that the chat was shown at first.
+    for ((letters, card), first) in lengths.iter().zip(&cards).zip(&first) {
+        let revision = first.revision;
+        let args = json!({ "card": card, "revision": revision, "verdict": "allow_once" });
+        let said = home.settle(&chat, raw(args)).await;
+        assert_eq!(said.is_ok(), *letters <= FITS, "{letters}");
     }
 }
 

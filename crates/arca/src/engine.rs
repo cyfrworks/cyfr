@@ -632,6 +632,16 @@ impl Engine {
         })
     }
 
+    /// The place of the last record there was, kept still or not. The table
+    /// itself says so of none that is gone: SQLite keeps it beside.
+    pub(crate) fn last_record(&self) -> Result<Seq, StoreError> {
+        let last = self.own("outbox", |db| {
+            let sql = "SELECT seq FROM sqlite_sequence WHERE name = 'outbox'";
+            db.row(sql, [], |row| unsigned(row, 0))
+        })?;
+        Ok(Seq(last.unwrap_or(0)))
+    }
+
     /// Whether it is time to delete records again, and nobody was told so yet.
     /// A home that is gone with its process keeps them all.
     pub(crate) fn owes_a_prune(&self) -> bool {

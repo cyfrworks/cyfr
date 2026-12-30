@@ -15,6 +15,7 @@ use aqua_core::{
     params,
 };
 use arca::{ScopedRead, ScopedTx, Value, WallTime};
+use prima::digest::Digest;
 use prima::json::{self, Value as Json};
 use prima::{
     Class, PersonId, Reason, Refusal, ScopeSet, Seq, StandingId, ThreadCardId, ThreadRef, TurnId,
@@ -242,6 +243,24 @@ impl Reach {
     fn around(&self, card: &StandsRow) -> impl Iterator<Item = &StandsRow> {
         let first = card.inside.and_then(|it| self.get(it));
         std::iter::successors(first, |it| it.inside.and_then(|it| self.get(it)))
+    }
+
+    /// Whether `card` is inside `outer`, however deep.
+    pub(crate) fn is_inside(&self, card: &StandsRow, outer: ThreadCardId) -> bool {
+        self.around(card).any(|it| it.id == outer)
+    }
+
+    /// Which cards stand inside `card`, however deep, each at its revision,
+    /// in 16 hexadecimal digits: another once any of them is another, comes
+    /// or goes. A dismissal drops them all, so it names them.
+    pub(crate) fn holds(&self, card: ThreadCardId) -> String {
+        let inside = self.cards.iter().filter(|it| self.is_inside(it, card));
+        let said: String = inside
+            .map(|it| format!("{}:{}\n", it.id, it.revision))
+            .collect();
+        let mut digest = Digest::of(said.as_bytes()).hex();
+        digest.truncate(16);
+        digest
     }
 
     /// Whether it was dismissed, or a card it is inside of was.
@@ -505,7 +524,10 @@ impl Cards {
                         said.push(told_change(&key, &card, change));
                     }
                 }
-                Act::Dismiss(_) => {
+                Act::Dismiss(dismiss) => {
+                    if card.revision != dismiss.seen || reach.holds(id) != dismiss.holds {
+                        return stale;
+                    }
                     card.dismissed_at = Some(now);
                     said.push((format!("Dismissed {key}"), quoted(&card.title)));
                 }

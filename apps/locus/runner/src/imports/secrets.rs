@@ -16,15 +16,19 @@
 //! attempt (`crate::recipient`), so each get carries the pair's public half
 //! and the Locus's word for it, which the attempt's service gives the first
 //! time (`crate::subtree::Tree::vouched_for`); without it nothing is asked,
-//! and the credential store is unavailable. A name the contract bounds out
+//! and the call is refused as one of an unavailable credential store. A name the contract bounds out
 //! (`valid_field_name`) is refused unasked. The name is
 //! the guest's, so no log line carries it, and each kind of line is
 //! logged once an attempt (`crate::attempt::Host::note`).
 //!
 //! **`token`** is an access token CYFR dispenses through the attempt for a
 //! provider, a guarded call too, which CYFR adds to the attempt's masking
-//! set before it answers. CYFR's refusal crosses as it is; a call CYFR
-//! refuses otherwise crosses as an unavailable credential store.
+//! set before it answers.
+//!
+//! CYFR's own refusal crosses as it is. A call it refuses by a bare word, or
+//! that ended while the person was waited for, is `refused` as one of an
+//! unavailable credential store: nothing was begun, and no answer of the
+//! person's was used up. One that came to nothing after that is `failed`.
 
 use prima::locus::host_api::Callback;
 use serde_json::Value;
@@ -138,13 +142,21 @@ async fn disclosed(
             refusal: "line_denied",
             ..
         }) => Err(refused(words::LINE_DENIED_KIND, words::LINE_DENIED)),
+        Outcome::Answered(Reading::Refused(_) | Reading::Line { .. }) => Err(unavailable()),
+        Outcome::Answered(Reading::Failed(message)) => {
+            Err(super::failed(words::CREDENTIALS_KIND, message.as_str()))
+        }
         Outcome::Uncertain => Err(super::uncertain(op)),
-        _ => Err(unavailable()),
+        _ => Err(super::failed(
+            words::CREDENTIALS_KIND,
+            words::CREDENTIALS_UNAVAILABLE,
+        )),
     })
 }
 
+/// Nothing was asked, or CYFR began nothing of what was.
 fn unavailable() -> Error {
-    super::failed(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE)
+    refused(words::CREDENTIALS_KIND, words::CREDENTIALS_UNAVAILABLE)
 }
 
 /// Whether CYFR reads `name` as a field's: 1 to 256 bytes of UTF-8 with no
