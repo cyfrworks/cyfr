@@ -332,12 +332,6 @@ pub(super) struct Unreached {
     pub(super) at: u64,
 }
 
-/// What a program at one version was refused, the last first.
-struct RefusedAt {
-    epoch: u64,
-    hosts: Vec<Unreached>,
-}
-
 /// The most hosts a program is said to have been refused.
 pub(super) const MAX_REFUSED: usize = 16;
 
@@ -351,10 +345,9 @@ struct Known {
     /// not know of: whatever it keeps may be another since, whom it is signed
     /// in as among it.
     marks: BTreeMap<String, u64>,
-    /// The hosts each program was refused at its last version that was refused
-    /// any, whichever of its sessions asked. Another version may be let reach
-    /// others.
-    refused: BTreeMap<String, RefusedAt>,
+    /// The hosts each program did not reach as it is defined now, whichever of
+    /// its sessions asked, the last first.
+    refused: BTreeMap<String, Vec<Unreached>>,
     /// The athanors that were erased here and whose disks the service was
     /// not heard to have removed.
     erased: BTreeSet<AthanorId>,
@@ -550,42 +543,34 @@ impl Held {
     }
 
     /// The process of `live` was refused `hosts` so far, as was heard at `now`.
+    /// Of a session that is over nothing is news: its program may be another
+    /// since.
     pub(super) fn refuses(&self, live: &Live, hosts: Vec<RefusedHost>, now: u64) {
         let mut known = self.known();
         let heard = live.refused.fetch_max(hosts.len(), Ordering::Relaxed);
-        if hosts.len() <= heard {
+        if hosts.len() <= heard || live.over().is_some() {
             return;
         }
-        let at = known.refused.entry(live.server.clone());
-        let at = at.or_insert_with(|| RefusedAt {
-            epoch: live.epoch,
-            hosts: Vec::new(),
-        });
-        if at.epoch != live.epoch {
-            // What a version said that is over by now is no news of this one.
-            if at.epoch > live.epoch {
-                return;
-            }
-            at.epoch = live.epoch;
-            at.hosts.clear();
-        }
+        let kept = known.refused.entry(live.server.clone()).or_default();
         for of in hosts.into_iter().skip(heard) {
-            if at.hosts.iter().all(|it| it.of.host != of.host) {
-                at.hosts.insert(0, Unreached { of, at: now });
+            if kept.iter().all(|it| it.of.host != of.host) {
+                kept.insert(0, Unreached { of, at: now });
             }
         }
-        at.hosts.truncate(MAX_REFUSED);
+        kept.truncate(MAX_REFUSED);
     }
 
-    /// The hosts the program `server` was refused at its version `epoch`, the
-    /// last first.
-    pub(super) fn refused(&self, server: &str, epoch: u64) -> Vec<Unreached> {
-        let known = self.known();
-        let at = known.refused.get(server).filter(|at| at.epoch == epoch);
-        at.map(|at| at.hosts.clone()).unwrap_or_default()
+    /// The hosts the program `server` was refused, the last first.
+    pub(super) fn refused(&self, server: &str) -> Vec<Unreached> {
+        self.known()
+            .refused
+            .get(server)
+            .cloned()
+            .unwrap_or_default()
     }
 
-    /// The program `server` is gone, and what it was refused.
+    /// The program `server` is another from here on, or gone: what it was
+    /// refused says nothing of it.
     pub(super) fn forgets(&self, server: &str) {
         self.known().refused.remove(server);
     }
@@ -749,11 +734,16 @@ pub(super) mod tests {
         {
             held.refuses(live, said(live, n), at as u64);
         }
-        let kept = held.refused(&one.server, 1);
+        let kept = held.refused(&one.server);
         assert_eq!(kept.len(), MAX_REFUSED);
         assert_eq!((&kept[0].of, kept[0].at), (&said(&other, 10)[9], 3));
         assert_eq!(kept[9].of, said(&other, 1)[0]);
         assert_eq!(kept[10].of, said(&one, 10)[9]);
+        // What one that is over says late is of the program as it was.
+        held.forgets(&one.server);
+        one.finds(Over::CHANGED);
+        held.refuses(&one, said(&one, 11), 5);
+        assert!(held.refused(&one.server).is_empty());
     }
 
     /// The writer may be done with a session before or after whoever asked

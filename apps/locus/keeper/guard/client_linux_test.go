@@ -611,7 +611,7 @@ func TestWhatTheGuardSaidIsHeardBeforeWhatIsAskedNext(t *testing.T) {
 		c.Heard()
 		netns, udp, tcp := descriptors(t)
 		done := make(chan error, 1)
-		go func() { _, err := c.Admit(testSpawn, ReachIsland, nil, netns, udp, tcp); done <- err }()
+		go func() { _, err := c.Admit(testSpawn, "", ReachIsland, nil, netns, udp, tcp); done <- err }()
 		conn := g.accept(t)
 		request(t, conn)
 		answer(t, conn, Message{Type: TypeAdmitted, SpawnID: testSpawn})
