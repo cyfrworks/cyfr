@@ -711,6 +711,10 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .said ul, .said ol { padding-inline-start: var(--space-5); }
 .said :is(h3, h4, h5, h6) { margin: 0 0 var(--space-2); }
 .code { position: relative; }
+/* How a release is signed: as wide as its page, whatever the lines to copy span. Those scroll by themselves, and a digest breaks. */
+.signing { display: grid; gap: var(--space-2); min-width: 0; }
+.signing > * { min-width: 0; margin: 0; }
+.signing p code { overflow-wrap: anywhere; }
 .code pre { padding: var(--space-3) var(--space-12) var(--space-3) var(--space-3); }
 .code .icon { position: absolute; top: var(--space-1); right: var(--space-1); width: 32px; min-height: 32px; }
 figure { margin: var(--space-2) 0 0; }

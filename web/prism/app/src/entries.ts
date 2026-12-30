@@ -212,7 +212,7 @@ export function entry(ground: Ground, named: string): View {
   const input = (fields: object) => fields as Record<string, unknown>;
 
   /** Where a release that has to be signed says how, and takes its signature. */
-  const signing = el("div", {});
+  const signing = el("div", { class: "signing" });
   /**
    * A button that publishes a version of its person's own. Its first press sends nothing: the home says where the
    * release would go and what it hashes to. The second asks for that digest to be published, which its person signs
