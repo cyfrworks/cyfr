@@ -316,7 +316,7 @@ impl Opus {
             programs: vec![program.definition.wire(program.way)],
             environment,
         };
-        let locus = self.loci.programs_now(of.athanor)?;
+        let locus = self.programs_of(of.athanor).await?;
         let backends = locus.backends()?;
         let by = self.controller(&of.boot);
         let mut synced = backends.sync(&by, sync.clone()).await;

@@ -193,7 +193,7 @@ impl Opus {
             self.finds_again(live, &named, &asked).await?;
         }
         Ok(Reached {
-            locus: self.loci.programs_now(live.athanor)?,
+            locus: self.programs_of(live.athanor).await?,
             named,
             of: asked.owner.of.clone(),
             has_ended: self.held.resumes.has_ended(live.id),
@@ -207,7 +207,7 @@ impl Opus {
         let Ok(named) = self.process(live).await else {
             return false;
         };
-        let (Some(asked), Ok(locus)) = (live.asked(), self.loci.programs_now(live.athanor)) else {
+        let (Some(asked), Ok(locus)) = (live.asked(), self.programs_of(live.athanor).await) else {
             return false;
         };
         let Ok(backends) = locus.backends() else {
@@ -298,7 +298,7 @@ impl Opus {
     /// ends the session unless it is there as it was. Where nobody can say, it
     /// goes on and nothing is given it: it is asked for again the next time.
     async fn finds_again(&self, live: &Live, named: &str, asked: &Asked) -> Result<(), Refusal> {
-        let locus = self.loci.programs_now(live.athanor)?;
+        let locus = self.programs_of(live.athanor).await?;
         let (of, nonce) = (&asked.owner.of, nonce()?);
         let open = Open {
             process: asked.process.clone(),
@@ -386,7 +386,10 @@ impl Opus {
     /// before it has said all, it is asked again.
     pub(super) async fn sees_again(&self, start: Start, owners: Vec<Arc<Owner>>) {
         let unheard = lock(&self.held.resumes.unheard).get(&start).copied();
-        let (Some(times), Some(locus)) = (unheard, self.locus_of(&owners)) else {
+        let (Some(times), Some(first)) = (unheard, owners.first()) else {
+            return;
+        };
+        let Ok(locus) = self.programs_of(first.of.athanor).await else {
             return;
         };
         let Ok(backends) = locus.backends() else {

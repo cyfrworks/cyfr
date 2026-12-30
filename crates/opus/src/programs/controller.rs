@@ -157,6 +157,16 @@ impl Opus {
         greeted.cloned()
     }
 
+    /// Where the programs of `athanor` are that run, for whoever asks the service
+    /// there about one of them. It is greeted before that: a service the home did
+    /// not greet runs none of them, and what it would say of one is not why that
+    /// ended.
+    pub(super) async fn programs_of(&self, athanor: AthanorId) -> Result<At, Refusal> {
+        let locus = self.loci.programs_now(athanor)?;
+        self.greeted(&locus).await?;
+        Ok(locus)
+    }
+
     /// Whether the programs of whoever `enter`s their rows can be run just now.
     /// Nothing of a session is written down for one that cannot.
     pub(super) async fn is_there(&self, enter: &Enter) -> Result<(), Refusal> {
@@ -339,28 +349,20 @@ impl Opus {
         by_start
     }
 
-    /// The Locus whose service runs `owners` at one start of it.
-    pub(super) fn locus_of(&self, owners: &[Arc<Owner>]) -> Option<At> {
-        let athanor = owners.first()?.of.athanor;
-        self.loci.programs_now(athanor).ok()
-    }
-
     /// Renews the leases of `owners`, which the start `start` runs, once, and
     /// answers those that it still runs. A program the service runs no more takes
     /// its sessions with it.
     async fn renews_leases(&self, start: Start, owners: Vec<Arc<Owner>>) -> Vec<Arc<Owner>> {
-        let Some(locus) = self.locus_of(&owners) else {
+        let Some(first) = owners.first() else {
+            return Vec::new();
+        };
+        let Ok(locus) = self.programs_of(first.of.athanor).await else {
+            self.lost_sight(&start, &owners);
             return Vec::new();
         };
         let Ok(backends) = locus.backends() else {
             return Vec::new();
         };
-        // One the home has not greeted yet runs none of them, which the greeting
-        // finds.
-        if self.greeted(&locus).await.is_err() {
-            self.lost_sight(&start, &owners);
-            return Vec::new();
-        }
         let by = self.controller(&start.boot);
         let named = owners.iter().map(|owner| epoch_of(&owner.of)).collect();
         let renewal = match backends.renew(&by, LEASE_MS, named).await {
