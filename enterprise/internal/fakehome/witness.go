@@ -122,7 +122,7 @@ func (h *home) comes(fetched *int64) error {
 	}
 	h.last = had
 	if h.known != (store.Mark{}) && !there || !(store.Mark{Generation: had, AuthorityRev: h.authority}).Covers(h.known) {
-		return fmt.Errorf("it is of opening %d with %d taken away, and its witness knows of %+v", had, h.authority, h.known)
+		return fmt.Errorf("the home's file is of opening %d with %d taken away, and its witness knows of %+v: %s", had, h.authority, h.known, h.contract.Says("rolled_back"))
 	}
 	return nil
 }

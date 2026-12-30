@@ -6,6 +6,7 @@ package standby
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -245,5 +246,55 @@ func TestAFileOfNowIsWhatTheHomeOpensWith(t *testing.T) {
 	}
 	if now := b.is(); now.Authority < was.Authority {
 		t.Errorf("%d things were taken away in it, and it knows of %d", was.Authority, now.Authority)
+	}
+}
+
+// A takeover was tried once, which fetched the home's file here and did not get to write the claim. The
+// home went on where it was, and this node heard how far, so its witness knows of more than that file
+// has. A backup is of that moment. Later the home is taken over, and this node is put back: the file is
+// refused by what the witness knows, before the storage is asked, and is an old one all the same.
+func TestAFileThatATakeoverLeftHereIsNotInTheWay(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	keeps(t, a, b, home)
+	own := filepath.Join(b.root, "homes", home, "home")
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	free := holds(bucket, claiming)
+	if err := b.Standbys.TakeOver(t.Context(), home); err == nil {
+		t.Fatal("it is open with nothing written")
+	}
+	left, err := os.ReadFile(filepath.Join(own, "home.db"))
+	if err != nil {
+		t.Fatal("it left no file here")
+	}
+	free()
+	a.starts()
+	a.is()
+	a.reduces()
+	knows(t, a, b, home)
+	keeps(t, a, b, home)
+	back := b.backup()
+	if now, err := os.ReadFile(filepath.Join(own, "home.db")); err != nil || string(now) != string(left) || b.kept(home).AuthorityRev == 0 {
+		t.Fatalf("the backup has a file of opening %q, %v, and the witness knows of %+v", now, err, b.kept(home))
+	}
+	a.stops()
+	b.stands(bucket, home, replica.SilentFor)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	b.is()
+	b.reduces()
+	was := b.is()
+	back()
+	b.says(home, "names this node", "standby takeover "+home)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if now := b.is(); now.Teller.Keyring != was.Teller.Keyring || now.Generation <= was.Generation || now.Authority != was.Authority {
+		t.Errorf("it answers %+v, and did %+v", now, was)
+	}
+	if _, err := os.Lstat(filepath.Join(own, "home.db.aside")); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("the old file is there still: %v", err)
 	}
 }

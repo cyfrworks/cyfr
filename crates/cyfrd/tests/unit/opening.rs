@@ -379,6 +379,33 @@ fn stop(end: &str) -> Option<Stop> {
     })
 }
 
+/// A file that is older than what is known of the home says so in the words that a hosting node goes
+/// by, whichever of the two it lacks: an opening, or that somebody's rights were taken away.
+#[test]
+fn an_old_file_is_told_of_in_the_words_that_are_pinned() {
+    let vectors = own_vectors("host_control");
+    let ends = vectors.cases("ends");
+    let says = |why: &str| {
+        let end = ends.iter().find(|end| end["why"] == why).unwrap();
+        text(&end["says"]).to_owned()
+    };
+    let mark = |generation, authority_rev| Mark {
+        authority_rev,
+        ..Mark::of(prima::Generation::new(generation).unwrap())
+    };
+    for (row, floor) in [
+        (None, mark(2, 0)),
+        (Some(mark(1, 0)), mark(2, 0)),
+        (Some(mark(2, 0)), mark(2, 1)),
+    ] {
+        let stop: Stop = OpenError::RolledBack { row, floor }.into();
+        assert_eq!(stop.code(), 78);
+        assert!(stop.to_string().ends_with(&says("rolled_back")), "{stop}");
+    }
+    let stop: Stop = OpenError::Behind.into();
+    assert!(stop.to_string().contains(&says("behind")), "{stop}");
+}
+
 #[test]
 fn whoever_starts_it_is_told_whether_to_again() {
     let vectors = own_vectors("host_control");

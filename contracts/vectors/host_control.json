@@ -39,7 +39,7 @@
     {"why": "another_home", "code": 78, "exit_line": false},
     {"why": "exposed", "code": 78, "exit_line": false},
     {"why": "denied", "code": 78, "exit_line": false},
-    {"why": "rolled_back", "code": 78, "exit_line": false},
+    {"why": "rolled_back", "code": 78, "exit_line": false, "says": "it was put back, or made anew, without saying so"},
     {"why": "behind", "code": 78, "exit_line": false, "says": "the home's file has less than object storage was told of it"},
     {"why": "unclaimed", "code": 78, "exit_line": false},
     {"why": "unrestorable", "code": 78, "exit_line": false},

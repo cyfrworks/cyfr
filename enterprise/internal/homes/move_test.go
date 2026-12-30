@@ -171,14 +171,20 @@ func TestAHomeThatArrivesIsMovingUntilItIsOpen(t *testing.T) {
 	}, ends(78), ends(75), ends(76), lives)
 }
 
-// behind ends as a home does that refuses the file of its own that is here.
+// behind and rolledBack end as a home does that refuses the file of its own that is here, by either of
+// what it asks of that.
 func behind(p *fake) {
 	p.said = "cyfrd: the home's file has less than object storage was told of it: it was put back without saying so"
 	p.ends(78)
 }
 
+func rolledBack(p *fake) {
+	p.said = "cyfrd: the home's file is of opening 1, and 2 was already served: it was put back, or made anew, without saying so"
+	p.ends(78)
+}
+
 // A home that has yet to answer here opens with the file that is here. That is set aside where the
-// home refuses it for being behind, and for nothing else that ends with 78, and is deleted once the
+// home refuses it for being an old one, and for nothing else that ends with 78, and is deleted once the
 // home is open. A home that opens without it never misses it.
 func TestAFileThatIsBehindIsSetAside(t *testing.T) {
 	for _, state := range []store.State{store.Moving, store.Standby} {
@@ -203,6 +209,12 @@ func TestAFileThatIsBehindIsSetAside(t *testing.T) {
 			}
 			b.did("start replicated", row, "sets aside", "start replicated", "row open act", "drops")
 		}, full, behind, lives)
+		goes(t, state, settled, func(b bench) {
+			if err := opens(b); err != nil {
+				t.Errorf("%s: %v", state, err)
+			}
+			b.did("start replicated", row, "sets aside", "start replicated", "row open act", "drops")
+		}, rolledBack, lives)
 		// It does not open for something else then: the file is aside, and is asked for nowhere.
 		goes(t, state, settled, func(b bench) {
 			if err := opens(b); err == nil || !strings.Contains(err.Error(), "ended with 75") {

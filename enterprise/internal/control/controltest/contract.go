@@ -157,7 +157,7 @@ func Parse(text []byte) (*Contract, error) {
 // fakeEnds are the ends the fake home has by itself, which it asks for by
 // name.
 var fakeEnds = []string{
-	"drained", "supervisor_gone", "stopped_before_open", "usage", "description_refused", "restore_barred", "corrupt", "panicked", "stalled", "behind",
+	"drained", "supervisor_gone", "stopped_before_open", "usage", "description_refused", "restore_barred", "corrupt", "panicked", "stalled", "behind", "rolled_back",
 }
 
 // holds is whether what the contract says of one thing agrees with what it

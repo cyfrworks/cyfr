@@ -21,6 +21,7 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homesock"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
 // claimed is a home's claim as the fake one has it: of a log and a copy with
@@ -131,13 +132,20 @@ func (h *home) claims() (*claimed, string, error) {
 				return nil, "claim_unknown", err
 			}
 			fetched = &has
-		case undeclared != nil && at != nil && had < at.Generation:
-			// Its own is not fetched where a file is here, whatever that has.
+		case undeclared != nil && at != nil && had < at.Generation && h.covers(had):
+			// Its own is not fetched where a file is here, whatever that has. What its witness knows is
+			// asked first, as cyfrd does (Arca's claims_once): of a file that has less than that it says so.
 			return nil, "behind", errors.New(h.contract.Says("behind") + ": it was put back without saying so")
 		}
 	}
 	if err := h.comes(fetched); err != nil {
 		return nil, "rolled_back", err
+	}
+	if fetched != nil && c.claim.At != nil {
+		// What was fetched is in its place before the claim is written.
+		if err := errors.Join(writesNumber(filepath.Join(h.told.Folder, generationFile), c.claim.At.Generation), writesNumber(filepath.Join(h.told.Folder, authorityFile), *fetched)); err != nil {
+			return nil, "corrupt", err
+		}
 	}
 	// One more than the file's last too, as cyfrd has it.
 	err = c.writes(func(claim *replica.Claim) {
@@ -203,4 +211,10 @@ func (c *claimed) copies(authority int64) (due int64, err error) {
 		claim.At, claim.Fresh = &replica.Place{Chain: none, Generation: claim.Generation}, false
 		claim.Base = &replica.Base{Chain: none, Pieces: none, MadeAt: now.UnixMilli()}
 	})
+}
+
+// covers is whether the file here, which has come so far, has all that the witness knows of.
+func (h *home) covers(had int64) bool {
+	authority, _ := numberAt(filepath.Join(h.told.Folder, authorityFile))
+	return (store.Mark{Generation: had, AuthorityRev: authority}).Covers(h.known)
 }
