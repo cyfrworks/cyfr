@@ -55,10 +55,8 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
-/** How near the end of a card that was set aside is said with the count of them. */
-const SOON_TO_END_MS = 60 * 60_000;
-/** Whether `outcome` is the home's no to a call that was signed for: not that it may have been done, that another card is asked for it, or that another window did it. */
-const isRefused = (outcome: Outcome): boolean => "refusal" in outcome && !["uncertain", "confirmation_required"].includes(outcome.refusal.class) && outcome.refusal.reason !== DONE_ELSEWHERE;
+/** Whether `outcome` is the home's own no to a call that was signed for. Not what the kernel says itself: that it could not keep the call, that its answer did not read, or that another window did it. Nor that it may have been done, or that another card is asked for it. */
+const isRefused = (outcome: Outcome): boolean => "refusal" in outcome && outcome.refusal.stage !== "surface" && !["uncertain", "confirmation_required"].includes(outcome.refusal.class);
 /** What each link's page says it does, under what its button is called. */
 const OPENS = {
   setup: ["Set up this CYFR", "Whoever signs in with this link becomes an administrator of this CYFR."],
@@ -130,7 +128,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const on = el("button", { type: "button", class: "approve" });
   const stage = el("main", {}, outside);
 
-  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } | undefined;
+  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; spoke(): boolean; unmount(): void } | undefined;
   /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
   let taken = false;
   /** The page of the application its person is on, as the application last said it: the application that is loaded next opens there. */
@@ -156,9 +154,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let draft = "";
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 1;
+  /** A call of an application's that was signed for and then refused by the home, until that application has heard of it: `to` is the frame that was told, which may be gone before it heard. */
+  let handed: { from: string; refused: Refused; to?: Bridge } | undefined;
   /** The account that stands on the kernel's line, and how often the home was asked for it. */
-  /** A call of an application's that was signed for and then refused, until that application is told of it. */
-  let handed: { from: string; refused: Refused } | undefined;
   let stands: string | undefined;
   /** What the line says of them now: nothing before it was written first. */
   let said: string | undefined;
@@ -201,7 +199,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         } catch {}
         forms.end();
         confirmations.clear();
-        layer.clear();
+        layer.clear(true);
         // The home serves the matching page. Reload once for this kernel's digest.
         if (reason === "mismatch" && browser.store.getItem(reason) !== CATALOG_DIGEST) {
           browser.store.setItem(reason, CATALOG_DIGEST);
@@ -238,8 +236,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     isAgain: ({ card }) => confirmations.isAgain(card),
     shown: () => void (fits(), signedIn.hidden || who()),
     later(count, until) {
-      // What was set aside is counted in the bar, with when the first of it runs out where that is soon: setting a card aside stops no deadline.
-      const soon = until !== undefined && until - Date.now() < SOON_TO_END_MS ? `${count === 1 ? "," : ", one"} until ${new Date(until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "";
+      // What was set aside is counted in the bar, with when the first of it runs out, where one does: setting a card aside stops no deadline.
+      const soon = until !== undefined ? `${count === 1 ? "," : ", one"} until ${new Date(until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "";
       [aside.hidden, aside.textContent] = [count === 0, `${count} waiting${soon}`];
     },
     state(open, waiting) {
@@ -327,11 +325,20 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     again = browser.clock.after(SOON_MS[soon++] ?? AGAIN_MS, () => void who());
   }
 
-  /** Hands the refused call there is to the application it came from, where that is the one shown, and keeps nothing of it. Another application is told nothing of it. */
+  /**
+   * Hands the refused call there is to the application it came from, once
+   * nothing of the kernel's own is open over it: an application that takes
+   * the focus under a dialog is taken down, and would have the call no
+   * more. It is kept until a frame of that application has heard of it and
+   * spoken since, and no longer. Another application is told nothing of it.
+   */
   function hand(): void {
-    if (!handed || !shown) return;
-    if (shown.hash === handed.from) shown.tell({ ...home(), refused: handed.refused });
-    handed = undefined;
+    if (!handed || !shown || asked()) return;
+    if (shown.hash !== handed.from) return void (handed = undefined);
+    if (handed.to === shown.bridge) return;
+    shown.tell({ ...home(), refused: handed.refused });
+    handed.to = shown.bridge;
+    if (shown.spoke()) handed = undefined;
   }
 
   function ready(told: Ready): void {
@@ -357,11 +364,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       void confirmations.signed(card, revision, signed).then(({ asked, title, from, outcome }) => {
         if (began !== session) return;
         // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
-        if (asked && from !== undefined && isRefused(outcome)) {
-          handed = { from, refused: { op: asked.op, args: asked.args } };
-          hand();
-        }
+        if (asked && from !== undefined && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args } };
         forms.done(asked, outcome, title);
+        hand();
         layer.raise();
       });
     }
@@ -437,7 +442,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = ["", true];
       unload("epoch_over");
     }
-    if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
+    hand();
+    // Another build of the application takes this one's place only once no card waits that this one asked for and this tab is to sign, set aside or not: its call would go with it, and the card could be signed no more.
+    if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open || layer.some(({ card }) => shown !== undefined && confirmations.askedBy(card) === shown.hash)) return;
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
@@ -446,6 +453,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
       [spoke, silent] = [true, SILENT_MS];
+      // It is there to have heard what it was handed.
+      if (handed?.to === bridge) handed = undefined;
       bridge.heard(data);
     };
     // A home that is busy refuses a file of the application's, and the frame is left with nothing that could say so.
@@ -457,16 +466,14 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         unload("epoch_over");
         load();
       });
-    shown = { hash: wanted, bridge, assets, ...mount(stage, wanted, heard, came) };
+    shown = { hash: wanted, bridge, assets, spoke: () => spoke, ...mount(stage, wanted, heard, came) };
     bridge.raise(session);
     bridge.enable();
     assets.connected(true);
-    // Its home is the first thing it hears.
-    // Its home is the first thing it hears, with what the kernel held for it: a call of its that was refused once signed for is among that, and is another application's never.
-    const refused = handed?.from === wanted ? handed.refused : undefined;
-    handed = undefined;
-    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}), ...(refused ? { refused } : {}) });
-    shown.tell({ t: "sys_state", open: false, waiting: 0 });
+    // Its home is the first thing it hears, with what the kernel held for it, and how many cards wait: those that were set aside are among them.
+    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}) });
+    shown.tell({ t: "sys_state", open: false, waiting: layer.waiting });
+    hand();
   }
 
   /** Ends the application there is, and answers what it asked with `why` it is over. */

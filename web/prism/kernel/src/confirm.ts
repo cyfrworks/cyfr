@@ -70,6 +70,8 @@ const HANDOFF = "cyfr.handoff";
 
 /** Why a card is not signed from a tab that did not ask for its change. */
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
+/** Why a card is not signed where what asked for its change was closed since: signing it would do nothing. */
+const GONE = () => refused("conflict", "asker_gone", "What asked for this was closed since, so signing it here would do nothing. Cancel it, and ask again.");
 /** Why what was signed is not used: its call was made in another session, is no longer kept, and is never made. */
 const SESSION_CHANGED = () => refused("conflict", "session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again.");
 /** Why the home takes no answer for a card that is over, however it ended: its words say how. */
@@ -109,6 +111,8 @@ export class Confirmations {
   readonly #now: () => number;
   /** The cards whose call is on its way again, each named by it. */
   readonly #making = new Set<string>();
+  /** The cards whose call this page held for an application that is gone since, and the call with it. */
+  readonly #gone = new Set<string>();
   /** The cards a call was kept for as the cards were last read from their start. */
   #began = new Set<string>();
 
@@ -199,7 +203,11 @@ export class Confirmations {
       if (realm.aborted && signed !== undefined) this.forget(signed);
       const card = cardOf(outcome);
       if (card === undefined || !this.holds(card)) return outcome;
-      const forget = () => this.forget(card);
+      const forget = () => {
+        // The application that asked is gone, and its call with it: the card may wait still, and says so where it is to be signed.
+        this.#gone.add(card);
+        this.forget(card);
+      };
       realm.addEventListener("abort", forget, { once: true });
       const isSigned = await this.#signed(card, heard);
       realm.removeEventListener("abort", forget);
@@ -216,7 +224,7 @@ export class Confirmations {
 
   /** Leaves to have `card` signed, where its call is this tab's to make again. Otherwise says why it is not signed here. */
   sign(card: Card): string | undefined {
-    if (!this.#asked(card.card)) return elsewhere().message;
+    if (!this.#asked(card.card)) return (this.#gone.has(card.card) ? GONE() : elsewhere()).message;
     this.#note(card);
     this.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
     return undefined;
@@ -254,6 +262,11 @@ export class Confirmations {
     return handoff;
   }
 
+  /** Which application asked for the call `card` was raised for, where one did and the call is this tab's to make again. */
+  askedBy(card: string): string | undefined {
+    return this.#asked(card)?.from;
+  }
+
   /** Whether the call `card` was raised for is this tab's to make again. */
   holds(card: string): boolean {
     return this.#asked(card) !== undefined;
@@ -267,6 +280,7 @@ export class Confirmations {
   /** The session is over: no call it held is made in another. */
   clear(): void {
     this.#store.removeItem(WAITING);
+    this.#gone.clear();
     this.#dropped.clear();
     this.#open.clear();
     for (const card of [...this.#waits.keys()]) this.#end(card, false);

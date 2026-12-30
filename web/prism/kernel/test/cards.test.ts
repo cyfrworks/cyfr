@@ -1147,6 +1147,25 @@ test("two windows wait for one card: whichever makes the call makes it once, and
   assert.deepEqual([outcome, b.calls().slice(-1), b.store.getItem("cyfr.waiting"), keeps(a.store, CARD)], [{ refusal: answered }, [["system.settle", b.calls().at(-1)?.[1], undefined]], "{}", true]);
 });
 
+test("a card whose asker was closed since says so where it would be signed, and not that another tab began it", async () => {
+  const { home, confirmations, store } = layered();
+  const realm = new AbortController();
+  confirmations.hearing();
+  void confirmations.held("vault.put", VAULT_PUT, "k1", realm.signal, "app1");
+  void confirmations.heard(fresh);
+  home.say({ t: "ret", id: home.sent.at(-1)?.id, refusal: vectors.confirm.rejection });
+  await settle();
+  assert.deepEqual([keeps(store, CARD), confirmations.askedBy(CARD)], [true, "app1"]);
+  // The application that asked is unloaded, and its call goes with it. The card may wait still.
+  realm.abort();
+  assert.deepEqual([keeps(store, CARD), confirmations.sign(fresh)], [false, "What asked for this was closed since, so signing it here would do nothing. Cancel it, and ask again."]);
+  // A card this tab never held a call for was begun elsewhere, and says that.
+  assert.equal(confirmations.sign({ ...fresh, card: CARD.replace(/.$/, "1") }), "This was started in another tab. Sign it there, or cancel it here.");
+  // With the session over, nothing of it is remembered.
+  confirmations.clear();
+  assert.equal(confirmations.sign(fresh), "This was started in another tab. Sign it there, or cancel it here.");
+});
+
 test("once every card that waits was heard of, a call kept for a card that is not among them is kept no longer", async () => {
   const { home, confirmations, store } = layered();
   const other = "card_01a09fee-045b-770b-b745-a62792bb8701";

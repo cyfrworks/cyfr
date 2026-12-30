@@ -363,6 +363,16 @@ export class SystemLayer {
     return undefined;
   }
 
+  /** How many cards wait, those that were set aside among them. */
+  get waiting(): number {
+    return this.#waiting.size;
+  }
+
+  /** Whether any card that waits, set aside or not, is one of which `is` says so. */
+  some(is: (card: Card) => boolean): boolean {
+    return [...this.#waiting.values()].some(is);
+  }
+
   /** Takes up again every card that was set aside, the first of them first. */
   resume(): void {
     this.#aside.clear();
@@ -375,7 +385,11 @@ export class SystemLayer {
     if (!card) return;
     // A card nobody was watching (`left`) waits for its answer as an open one does. One with no answer here is not asked.
     if ((card.state === "open" || card.state === "left") && card.verdicts.length > 0) this.#waiting.set(card.card, card);
-    else this.#waiting.delete(card.card);
+    else {
+      this.#waiting.delete(card.card);
+      // A card that is over is set aside no more.
+      this.#aside.delete(card.card);
+    }
     this.#draw();
     return card;
   }
@@ -416,19 +430,20 @@ export class SystemLayer {
     this.#draw();
   }
 
-  /** The session is over: nothing is asked any more. */
-  clear(): void {
+  /** Nothing is asked any more: the cards are read anew from their start, where the session goes on. What was set aside stays so for the card that is told again; with the session `over`, that is forgotten too. */
+  clear(over = false): void {
     this.#waiting.clear();
+    if (over) this.#aside.clear();
     this.#draw();
   }
 
   #draw(): void {
-    // A card that is over is set aside no more.
-    for (const card of [...this.#aside]) if (!this.#waiting.has(card)) this.#aside.delete(card);
     const first = this.#first();
     this.#answers.state(first !== undefined, this.#waiting.size);
-    const until = [...this.#aside].flatMap((card) => this.#waiting.get(card)?.deadline ?? []);
-    this.#answers.later(this.#aside.size, until.length > 0 ? Math.min(...until) : undefined);
+    // What was set aside is counted while it is known to wait: over a gap in the stream it is kept, and counted again as its card is told again.
+    const aside = [...this.#aside].flatMap((card) => this.#waiting.get(card) ?? []);
+    const until = aside.flatMap(({ deadline }) => deadline ?? []);
+    this.#answers.later(aside.length, until.length > 0 ? Math.min(...until) : undefined);
     if (!first) {
       this.#shown = undefined;
       if (this.dialog.open) this.dialog.close();
