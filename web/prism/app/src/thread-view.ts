@@ -825,11 +825,12 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     listens.checked = is.aqua_listens === true;
     listens.disabled = is.asks === true;
     listening.hidden = is.aqua_listens === undefined;
-    // Somebody was given a seat or left, whoever did that.
-    const isOther = is.seated !== undefined && known.seated !== undefined && (is.seated !== known.seated || is.others?.join() !== known.others?.join());
+    // Somebody may have been given a seat or have left. The row of a large group does not say all of it: whoever looks at the list of them is shown it as it is.
+    const isAnew = known.asking !== undefined && is.asking !== known.asking;
+    const isOther = is.seated !== known.seated || is.others?.join() !== known.others?.join();
     known = is;
     if (shared) shows();
-    if (shared && isOther) read();
+    if (shared && isAnew && (isOther || folded.open)) read();
     whoSits();
   }
   stands(kept);

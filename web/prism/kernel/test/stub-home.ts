@@ -173,6 +173,8 @@ interface Reading {
   /** Lane 0 has none. */
   credit?: number;
   waiting: Json[];
+  /** The last number it was told, of a stream that says no more. */
+  change?: number;
 }
 
 export async function stubHome(options: Options): Promise<StubHome> {
@@ -296,10 +298,9 @@ export async function stubHome(options: Options): Promise<StubHome> {
     publish("cards.changes", ++cardsSeq, { item: { refresh: false, data: { id: of, kind: "reset", revision: cardsSeq, at: new Date().toISOString() } } }, of);
   }
 
-  /** One mark of both lists, as a home has it: another one with every change of either. */
-  const listsMark = () => `sha256:${createHash("sha256").update(JSON.stringify([threads, sharedThreads])).digest("hex")}`;
+  /** Tells whoever follows the lists that they may be others, by the next number. */
   function listsChanged(): void {
-    publish("thread.changes", ++listsSeq, { item: { refresh: false, data: { mark: listsMark() } } });
+    for (const reading of readings) if (reading.stream === "thread.changes") deliver(reading, ++listsSeq, { item: { refresh: false, data: { change: (reading.change = (reading.change ?? 1) + 1) } } });
   }
 
   function say(data: Json, of = thread): number {
@@ -630,7 +631,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           } else if (frame.stream === "thread.changes") {
             reading.credit = frame.credit ?? 0;
             readings.add(reading);
-            deliver(reading, ++listsSeq, { item: { refresh: true, data: { mark: listsMark() } } });
+            deliver(reading, ++listsSeq, { item: { refresh: true, data: { change: 1 } } });
             deliver(reading, ++listsSeq, { snapshot: { at: Date.now(), revision: 0 } });
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });

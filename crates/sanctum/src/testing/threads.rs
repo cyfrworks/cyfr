@@ -14,8 +14,8 @@ use crate::ops::shared_thread::{Sitting, SittingKind};
 use crate::rows::{AthanorRow, PersonRow, SharedThreadRow, ThreadKind, ThreadState};
 use crate::settings::Settings;
 use crate::shared_threads::{
-    Manner, NO_PERSON, OTHERS, PAIR_OF_ONE, PAIR_STAYS, Seated, Seats, Unseated, changes, drawn,
-    seat_changed, unseat_everywhere,
+    Manner, NO_PERSON, OTHERS, PAIR_OF_ONE, PAIR_STAYS, SHARED_THREADS, Seated, Seats, Unseated,
+    changes, drawn, seat_changed, unseat_everywhere,
 };
 use crate::tables::paired;
 
@@ -158,6 +158,15 @@ impl Seats for Allow {
         Ok(rooms.map(|(id, room)| (*id, room.standing())).collect())
     }
 
+    fn seats_of(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+    ) -> Result<Vec<SharedThreadId>, Refusal> {
+        let sits_in = self.sits_in(rows, person)?.into_iter();
+        Ok(sits_in.map(|(thread, _)| thread).collect())
+    }
+
     fn sitting(
         &self,
         _rows: &Rows<'_, '_>,
@@ -271,12 +280,13 @@ impl Seats for Allow {
         &self,
         core: &Core,
         tx: &WriteTx<'_>,
-        thread: SharedThreadId,
-        _person: PersonId,
+        _thread: SharedThreadId,
+        person: PersonId,
         _manner: Manner,
     ) -> Result<(), Refusal> {
-        changes(&core.rows_mut(tx), thread);
-        Ok(())
+        let rows = core.rows_mut(tx);
+        rows.signal(SHARED_THREADS);
+        Ok(tells(&rows, person, SHARED_THREADS)?)
     }
 
     fn add(
@@ -355,6 +365,14 @@ impl Seats for Refuse {
         _rows: &Rows<'_, '_>,
         _person: PersonId,
     ) -> Result<Vec<(SharedThreadId, StandingRev)>, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn seats_of(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _person: PersonId,
+    ) -> Result<Vec<SharedThreadId>, Refusal> {
         Err(self.why.clone())
     }
 

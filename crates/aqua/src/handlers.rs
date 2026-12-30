@@ -258,7 +258,7 @@ impl MessageHandlers for Aqua {
     }
 }
 
-pub(crate) fn thread(rows: &impl ScopedRead, row: ThreadRow) -> Result<Thread, Refusal> {
+fn thread(rows: &impl ScopedRead, row: ThreadRow) -> Result<Thread, Refusal> {
     let member = row.member.as_deref();
     let answers = member
         .map(|name| Crew::answers_there(rows, name))

@@ -6,8 +6,8 @@
 
 import assert from "node:assert/strict";
 import { checkedCall } from "../../test/checked-calls.ts";
-import { test } from "node:test";
-import { fixtureDigest, fixtureId, idAt } from "../../test/fixture-names.ts";
+import { type TestContext, test } from "node:test";
+import { fixtureId, idAt } from "../../test/fixture-names.ts";
 
 import { type Home, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
@@ -33,7 +33,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   const threads = [{ id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 }, { id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }, { id: THREAD.replace("8798", "8797"), kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 }];
   let epoch = 1;
   let keptDraft = draft;
-  let mark = fixtureDigest(1);
+  let change = 1;
   const port = {
     onmessage: null as ((event: MessageEvent) => void) | null,
     start() {},
@@ -61,7 +61,7 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     // A home says of the lists that they changed, and begins with how they stand.
     if (t === "sub" && stream === "thread.changes") {
       if (answers["thread.changes"] === "refused") return tells({ epoch: under, msg: { t: "ret", id, refusal: { class: "conflict", reason: "too_many", message: "Too much is open.", stage: "handler" } } });
-      tells({ epoch: under, msg: { t: "ev", id, seq: "1", data: { item: { refresh: true, data: { mark } } } } });
+      tells({ epoch: under, msg: { t: "ev", id, seq: "1", data: { item: { refresh: true, data: { change: 1 } } } } });
       return tells({ epoch: under, msg: { t: "ev", id, seq: "2", data: { snapshot: { at: 1, revision: 0 } } } });
     }
     if (t === "asset") {
@@ -87,10 +87,9 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
   await turns();
   const asked = (op: string) => posted.filter((message) => message.op === op).map(({ args }) => args);
   const reading = () => posted.filter(({ t }) => t === "sub").map(({ id, stream, args }) => ({ id, stream, args }));
-  /** The lists are not as they were. */
+  /** The lists may not be as they were. */
   const moves = async () => {
-    mark = fixtureDigest(posted.length);
-    says({ t: "ev", id: reading().findLast(({ stream }) => stream === "thread.changes")?.id, seq: String(posted.length), data: { item: { refresh: false, data: { mark } } } });
+    says({ t: "ev", id: reading().findLast(({ stream }) => stream === "thread.changes")?.id, seq: String(posted.length), data: { item: { refresh: false, data: { change: ++change } } } });
     await turns();
   };
   const heading = () => body.classed("page")[0]?.tagged("h1")[0]?.textContent;
@@ -1577,11 +1576,28 @@ test("reading on in one's own threads ends no reading of the shared ones, and ea
   assert.doesNotMatch(list.textContent, /could not be read/);
 });
 
-test("what others make, title and change of who sits where is in the strip and at the open thread by itself, and is not read where nothing changed", async () => {
-  const answers = inGarden();
+/** The home of a test whose clock stands still, and the lists that were not as they were a second ago. */
+async function ticking(t: TestContext, answers: Record<string, unknown>) {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: day * 86_400_000 + 40_000_000 });
   const at = await opened(1200, answers);
+  const tick = async (ms = 1_000) => (t.mock.timers.tick(ms), at.turns());
+  await tick();
+  return { ...at, tick, moves: async () => (await at.moves(), tick()) };
+}
+const OWN_NAME = (nth: number) => THREAD.replace("8798", nth.toString(16).padStart(4, "0"));
+const work = (nth: number, more: Json = {}) => ({ id: OWN_NAME(nth), kind: "workspace", title: `Work ${nth}`, archived: false, at: 1, ...more });
+/** A person's own threads as a home lists them, the newest first and so many at once. */
+const listing = (most: number, all: () => Json[]) => ({ before, archived = false }: Json) => {
+  const from = all().filter((thread) => thread.archived === archived && (before === undefined || thread.id < before)).sort((one, other) => (one.id < other.id ? 1 : -1));
+  return { threads: { threads: from.slice(0, most), ...(from.length > most && { next: from[most - 1]?.id }) } };
+};
+const titles = (list: Page) => list.classed("thread-title").map(({ textContent }) => textContent);
+
+test("what others make, title and change of who sits where is in the strip and at the open thread by itself, once a second however much it is", async (t) => {
+  const answers = inGarden();
+  const at = await ticking(t, answers);
   const { type, open, stands } = composer(at);
-  const links = () => at.body.classed("thread-title").map(({ textContent }) => textContent);
+  const list = at.body.classed("threads")[0] as Page;
   const reads = () => at.asked("shared_thread.list").length;
   await open("Garden");
   type("half a thought");
@@ -1590,54 +1606,117 @@ test("what others make, title and change of who sits where is in the strip and a
   const orchard = { ...garden, title: "Orchard", seated: 3, others: [OTHER_PERSON, fixtureId("usr", 3)] };
   answers["shared_thread.list"] = { threads: { threads: [orchard, { ...garden, thread: SHARED.replace("8798", "8790"), title: "Plans for spring" }], more: false } };
   await at.moves();
-  assert.deepEqual([at.heading(), links().filter((title) => /Orchard|Garden|Plans/.test(title))], ["Orchard", ["Orchard", "Plans for spring"]]);
+  assert.deepEqual([at.heading(), titles(list).filter((title) => /Orchard|Garden|Plans/.test(title))], ["Orchard", ["Orchard", "Plans for spring"]]);
   // Who sits in the open one is read anew, and what is written there stays.
   assert.deepEqual([reads(), at.asked("shared_thread.people").length, stands()[0]], [before + 1, seats + 1, "half a thought"]);
-  // Back in reach the home says how the lists stand by then: as they were, they are read as ever, and no second time.
-  at.home("lost");
-  at.home("live");
-  await at.turns();
-  assert.equal(reads(), before + 2);
-  // A new session is told anew.
+  // A hundred changes at once are read once, or twice where the first was heard by itself.
+  for (let change = 0; change < 100; change++) await at.says({ t: "ev", id: at.reading().find(({ stream }) => stream === "thread.changes")?.id, seq: "9", data: { item: { refresh: false, data: { change: 9 } } } });
+  await at.tick();
+  await at.tick(10_000);
+  assert.ok(reads() <= before + 3, String(reads() - before));
+  // Back in reach, and in a new session, it is read and told of anew.
   at.home("lost");
   at.home("live", { epoch: 2 });
-  await at.turns();
+  await at.tick();
   answers["shared_thread.list"] = { threads: { threads: [{ ...orchard, title: "Meadow" }], more: false } };
   await at.moves();
   assert.equal(at.heading(), "Meadow");
 });
 
-test("the list is as long after a change as its person read it, and the keyboard stays at the thread it is at", async () => {
-  const name = (nth: number) => THREAD.replace("8798", nth.toString(16).padStart(4, "0"));
-  const work = (nth: number, title = `Work ${nth}`) => ({ id: name(nth), kind: "workspace", title, archived: false, at: 1 });
-  let title = "Work 1";
-  const at = await opened(1200, { "thread.list": ({ before, archived }: Json) => ({ threads: archived ? { threads: [] } : before === name(2) ? { threads: [work(1, title)], next: name(1) } : { threads: [work(2)], next: name(2) } }) });
-  const list = at.body.classed("threads")[0] as Page;
-  const titles = () => list.classed("thread-title").map(({ textContent }) => textContent);
-  await at.press("Older", list);
-  assert.deepEqual(titles(), ["Today", "Work 2", "Work 1"]);
-  list.button("Work 2").focus();
-  title = "Taxes";
+test("a title that is given and taken back while the list is being read is the one that stands", async (t) => {
+  const answers = inGarden();
+  const at = await ticking(t, answers);
+  await composer(at).open("Garden");
+  const farm = later<unknown>();
+  answers["shared_thread.list"] = farm.promise;
   await at.moves();
-  assert.deepEqual([titles(), (document.activeElement as unknown) === list.button("Work 2")], [["Today", "Work 2", "Taxes"], true]);
+  // Two more changes, the last of them back to what it was, before that reading is answered with the one between.
+  answers["shared_thread.list"] = { threads: { threads: [garden], more: false } };
+  await at.moves();
+  await at.moves();
+  farm.resolve({ threads: { threads: [{ ...garden, title: "Farm" }], more: false } });
+  await at.turns();
+  await at.tick();
+  assert.deepEqual([at.heading(), titles(at.body.classed("threads")[0] as Page).includes("Garden")], ["Garden", true]);
 });
 
-test("changes that come while the list is being read have it read once more, and a list that nobody tells of is read all the same", async () => {
-  const answers = inGarden();
-  const at = await opened(1200, answers);
-  const before = at.asked("shared_thread.list").length;
-  const held = later<unknown>();
-  answers["shared_thread.list"] = held.promise;
-  for (let change = 0; change < 5; change++) await at.moves();
-  assert.equal(at.asked("shared_thread.list").length, before + 1);
-  answers["shared_thread.list"] = { threads: { threads: [{ ...garden, title: "Orchard" }], more: false } };
-  held.resolve({ threads: { threads: [garden], more: false } });
-  await at.turns();
-  assert.deepEqual([at.asked("shared_thread.list").length, at.body.classed("thread-title").some(({ textContent }) => textContent === "Orchard")], [before + 2, true]);
+test("a thread that is open is as the home has it, also once its row is in none of the pages that are shown", async (t) => {
+  let all = [work(9, { kind: "crew", member: "Ada", title: "Maps" }), work(8), work(7)];
+  const at = await ticking(t, { "thread.list": listing(2, () => all) });
+  const { open, words, type } = composer(at);
+  const list = at.body.classed("threads")[0] as Page;
+  const says = () => [at.heading(), (at.body.classed("manage")[0] as Page).tagged("button").map(({ textContent }) => textContent).filter((label) => /Put away|Bring back/.test(label))[0], words().getAttribute("placeholder")];
+  await open("Maps (Ada)");
+  type("half a thought");
+  assert.deepEqual(says(), ["Maps", "Put away", "Say something to Ada"]);
+  // Put away, titled anew and without the one it was with, all on another device.
+  all = [work(9, { kind: "crew", member: "Ada", title: "New maps", archived: true, retired: true }), work(8), work(7)];
+  await at.moves();
+  assert.deepEqual([says(), titles(list).includes("New maps"), words().value], [["New maps", "Bring back", "Say something to your Aqua"], false, "half a thought"]);
+  // Pushed off the page by newer ones.
+  await open("Work 7");
+  all = [work(12), work(11), work(8), work(7, { title: "Taxes" })];
+  await at.moves();
+  assert.deepEqual([at.heading(), titles(list)], ["Taxes", ["Today", "Work 12", "Work 11"]]);
+});
 
+test("the list is as long after a change as its person read it, with what is new in it whichever is answered first, and the keyboard stays where it is", async (t) => {
+  for (const first of ["what is new", "Older"]) {
+    t.mock.timers.reset();
+    let all = [work(3), work(2), work(1)];
+    const held = [later<unknown>(), later<unknown>()];
+    const answers: Record<string, unknown> = {};
+    const lists = listing(1, () => all);
+    answers["thread.list"] = lists;
+    const at = await ticking(t, answers);
+    const list = at.body.classed("threads")[0] as Page;
+    await at.press("Older", list);
+    assert.deepEqual(titles(list), ["Today", "Work 3", "Work 2"]);
+    (list.button("Work 2") as Page).focus();
+    // One more is begun elsewhere, and Older is pressed while the list is read for that, or just before.
+    const answer = (nth: number) => async (args: Json) => (await held[nth]?.promise, lists(args));
+    answers["thread.list"] = answer(0);
+    if (first === "Older") void at.press("Older", list);
+    all = [work(4), ...all];
+    await at.moves();
+    answers["thread.list"] = answer(1);
+    if (first !== "Older") await at.press("Older", list);
+    held[1]?.resolve(undefined);
+    await at.turns();
+    held[0]?.resolve(undefined);
+    await at.turns();
+    await at.tick();
+    assert.deepEqual([titles(list).slice(0, 4), (document.activeElement as unknown) === list.button("Work 2")], [["Today", "Work 4", "Work 3", "Work 2"], true], first);
+  }
+});
+
+test("who sits in a large group is read whole for whoever has the list of them open, though its row says the same", async (t) => {
+  const people = Array.from({ length: 10 }, (_, nth) => fixtureId("usr", nth + 10));
+  const group = { ...garden, seated: 11, others: people.slice(0, 8) };
+  const answers: Record<string, unknown> = { "shared_thread.list": { threads: { threads: [group], more: false } }, "shared_thread.people": { people: { people: [ME, ...people.slice(0, 9)], more: false } } };
+  const at = await ticking(t, answers);
+  await composer(at).open("Garden");
+  const read = () => at.asked("shared_thread.people").length;
+  const shut = read();
+  await at.moves();
+  assert.equal(read(), shut);
+  const manage = at.body.classed("manage")[0] as Page & { open: boolean };
+  manage.open = true;
+  manage.dispatch("toggle");
+  await at.turns();
+  const rows = () => manage.classed("rows")[0]?.children.length;
+  const before = [read(), rows()];
+  // The ninth of the others left, and another came in their place.
+  answers["shared_thread.people"] = { people: { people: [ME, ...people.slice(0, 8), people[9]], more: false } };
+  await at.moves();
+  assert.deepEqual([read(), rows()], [(before[0] as number) + 1, before[1]]);
+  assert.match(manage.textContent, new RegExp(`${(people[9] as string).slice(-4)}`));
+});
+
+test("a list that nobody tells of is read all the same", async () => {
   const untold = await opened(1200, { ...inGarden(), "thread.changes": "refused" });
   const list = untold.body.classed("threads")[0] as Page;
-  assert.ok(list.classed("thread-title").some(({ textContent }) => textContent === "Garden"));
+  assert.ok(titles(list).includes("Garden"));
   assert.match(list.textContent, /Too much is open\./);
 });
 

@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a person hears of their threads and those they share: that one of the
-//! lists is another, and nothing of what.
+//! lists may be another, and nothing of what.
 
 use aqua::ops::thread::Lists;
 use aqua::ops::{
@@ -34,9 +34,9 @@ async fn listens(home: &Home, who: &Caller) -> Changes {
     changes.await.unwrap()
 }
 
-/// The marks `changes` has to say by now, each with whether it is of the
-/// picture it began with. None once it ended.
-async fn heard(changes: &mut Changes) -> Option<Vec<(bool, String)>> {
+/// The numbers `changes` has to say by now, each with whether it is the one it
+/// began with. None once it ended.
+async fn heard(changes: &mut Changes) -> Option<Vec<(bool, u64)>> {
     let mut heard = Vec::new();
     loop {
         let mut next: BoxFuture<'_, _> = Box::pin(changes.next());
@@ -44,22 +44,25 @@ async fn heard(changes: &mut Changes) -> Option<Vec<(bool, String)>> {
             return Some(heard);
         };
         match event?.data {
-            Projected::Item { refresh, data } => heard.push((refresh, data.mark)),
-            Projected::Snapshot { .. } => assert!(matches!(heard[..], [(true, _)])),
+            Projected::Item { refresh, data } => heard.push((refresh, data.change)),
+            Projected::Snapshot { .. } => assert_eq!(heard, [(true, 1)]),
             Projected::Resync {} => panic!("it was never read before"),
         }
     }
 }
 
-/// Whether `changes` said, once, that the lists are others than at `mark`.
-async fn rose(changes: &mut Changes, mark: &mut String) -> bool {
-    let mut heard = heard(changes).await.unwrap();
-    let Some((refresh, now)) = heard.pop() else {
-        return false;
-    };
-    assert!(heard.is_empty() && !refresh && now != *mark);
-    *mark = now;
-    true
+/// Whether `changes` said, once and by the next number after `last`, that the
+/// lists may be others.
+async fn rose(changes: &mut Changes, last: &mut u64) -> bool {
+    match heard(changes).await.unwrap()[..] {
+        [] => false,
+        [(false, now)] => {
+            *last += 1;
+            assert_eq!(now, *last);
+            true
+        }
+        ref more => panic!("{more:?}"),
+    }
 }
 
 /// What `$who` is answered as they call `$op`.
@@ -82,19 +85,16 @@ async fn each_hears_of_a_change_in_their_own_lists_and_of_no_other() {
     let (bob, bobs) = signs_in(&home, &bob()).await;
     let a = alice.person().unwrap();
     let mut heard_by = [listens(&home, &alice).await, listens(&home, &bob).await];
-    let mut marks = [const { String::new() }; 2];
-    for (changes, mark) in heard_by.iter_mut().zip(&mut marks) {
-        let [(true, first)] = &heard(changes).await.unwrap()[..] else {
-            panic!("one mark")
-        };
-        first.clone_into(mark);
+    let mut counts = [1; 2];
+    for changes in &mut heard_by {
+        assert_eq!(heard(changes).await.unwrap(), [(true, 1)]);
     }
     // Whether Alice heard of it, and whether Bob did.
     let mut told = async || {
         let [hers, his] = &mut heard_by;
         [
-            rose(hers, &mut marks[0]).await,
-            rose(his, &mut marks[1]).await,
+            rose(hers, &mut counts[0]).await,
+            rose(his, &mut counts[1]).await,
         ]
     };
     assert_eq!(told().await, [false, false]);
@@ -110,12 +110,8 @@ async fn each_hears_of_a_change_in_their_own_lists_and_of_no_other() {
     for change in [json!({ "title": "Numbers" }), json!({ "archived": true })] {
         let mut args = change;
         args["thread"] = json!(thread);
-        for is_other in [true, false] {
-            let args = args.clone();
-            done!(home.aqua, &bob, ThreadHandlers::update, ThreadUpdate, args);
-            // The same again changes nothing.
-            assert_eq!(told().await, [false, is_other]);
-        }
+        done!(home.aqua, &bob, ThreadHandlers::update, ThreadUpdate, args);
+        assert_eq!(told().await, [false, true]);
     }
     let retired = json!({ "name": "ada", "seen": 1, "text": "You count.", "retired": true });
     done!(home.aqua, &bob, CrewHandlers::set, CrewSet, retired);
@@ -168,9 +164,22 @@ async fn each_hears_of_a_change_in_their_own_lists_and_of_no_other() {
     renames(&home, &bob, thread, "Meadow").await;
     assert_eq!(told().await, [false, true]);
 
-    // Whoever comes back knows by the mark whether they missed anything.
-    let mut again = listens(&home, &alice).await;
-    assert_eq!(heard(&mut again).await.unwrap(), [(true, marks[0].clone())]);
+    // Given a seat again, she hears of it from then on, on what she had open.
+    done!(
+        home.sanctum,
+        &bob,
+        SharedThreadHandlers::add,
+        SharedThreadAdd,
+        seat
+    );
+    assert_eq!(told().await, [true, true]);
+    renames(&home, &bob, thread, "Hedge").await;
+    assert_eq!(told().await, [true, true]);
+    // What comes before anyone looks is one change.
+    for title in ["Farm", "Hedge", "Farm"] {
+        renames(&home, &bob, thread, title).await;
+    }
+    assert_eq!(told().await, [true, true]);
 
     // It ends with the session it was opened in.
     let [mut hers, mut his] = heard_by;

@@ -151,11 +151,11 @@ streams:
     scope: thread
     kernel_only: false
 
-  # That these lists are not as they were, and never what of them is another:
-  # a title, a name or a word is read of `thread.list` and
-  # `shared_thread.list`, by the right their reader has by then.
+  # That these lists may not be as they were, and never what of them is
+  # another, nor whether anything is: a title, a name or a word is read of
+  # `thread.list` and `shared_thread.list`, by the right their reader has then.
   thread.changes:
-    summary: That your threads, or those you share, are not as they were.
+    summary: That your threads, or those you share, may not be as they were.
     subject: { type: object, additionalProperties: false, properties: {} }
     item: { $ref: "#/$defs/Lists" }
     lane: interactive
@@ -170,11 +170,11 @@ $defs:
   Lists:
     type: object
     additionalProperties: false
-    required: [mark]
+    required: [change]
     properties:
-      # Another one with every change of either list, and the same for as long
-      # as nothing changes: whoever comes back knows by it what they missed.
-      mark: { type: string, minLength: 71, maxLength: 71 }
+      # One as the stream opens, and one more each time: whoever hears it
+      # reads the lists again.
+      change: { type: integer, minimum: 1, maximum: 9007199254740991 }
   ThreadId:
     type: string
     minLength: 40

@@ -361,9 +361,14 @@ pub(crate) fn seat_changed(
     };
     events::seat_changed(rows, changed, rev)?;
     changes(rows, thread);
-    // Nobody watches a thread before they sit there.
+    // They watch no thread before they know that they sit there.
+    tells(rows, person, Head::of(events::SEAT_CHANGED))
+}
+
+/// Raises `head` within the athanor of `person`: it is theirs alone to hear.
+pub(crate) fn tells(rows: &RowsMut<'_, '_>, person: PersonId, head: Head) -> Kept<()> {
     if let Some(theirs) = rows.athanor_of(person)? {
-        rows.signal(SHARED_THREADS.within(ScopeId::Athanor(theirs.id)));
+        rows.signal(head.within(ScopeId::Athanor(theirs.id)));
     }
     Ok(())
 }
@@ -395,6 +400,14 @@ pub(crate) trait Seats: Send + Sync {
         rows: &Rows<'_, '_>,
         person: PersonId,
     ) -> Result<Vec<(SharedThreadId, StandingRev)>, Refusal>;
+
+    /// Every thread `person` has a seat in, open or closed: what they may
+    /// hear a change of.
+    fn seats_of(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+    ) -> Result<Vec<SharedThreadId>, Refusal>;
 
     /// Everyone who sits in `thread`, in the order of their ids. Nobody sits
     /// in one that is closed, or that is not there.
@@ -621,6 +634,15 @@ impl Seats for Live {
         Ok(sits_in)
     }
 
+    fn seats_of(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+    ) -> Result<Vec<SharedThreadId>, Refusal> {
+        let seats = rows.seats_of(person)?.into_iter();
+        Ok(seats.map(|seat| seat.thread).collect())
+    }
+
     fn sitting(
         &self,
         rows: &Rows<'_, '_>,
@@ -753,8 +775,9 @@ impl Seats for Live {
         seat.aqua_listens = manner.aqua_listens.unwrap_or(seat.aqua_listens);
         seat.archived = manner.archived.unwrap_or(seat.archived);
         rows.set_seat(&seat)?;
-        changes(&rows, thread);
-        Ok(())
+        // How they sit there is theirs alone.
+        rows.signal(SHARED_THREADS);
+        Ok(tells(&rows, person, SHARED_THREADS)?)
     }
 
     fn add(

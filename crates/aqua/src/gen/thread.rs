@@ -321,7 +321,7 @@ pub mod thread {
             Some(::prima::ThreadRef::Own(args.thread))
         }
     }
-    /// That your threads, or those you share, are not as they were.
+    /// That your threads, or those you share, may not be as they were.
     pub struct ThreadChanges;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -452,7 +452,7 @@ pub mod thread {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Lists {
-        pub mark: String,
+        pub change: u64,
     }
     ::prima::object_only!(Lists);
     impl ::std::fmt::Debug for Lists {
@@ -462,7 +462,12 @@ pub mod thread {
     }
     impl ::prima::op::Bounded for Lists {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::check_text("mark", &self.mark, 71, 71)?;
+            ::prima::op::check_integer(
+                "change",
+                i128::from(self.change),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
@@ -786,7 +791,7 @@ pub mod thread {
             &self,
             call: ::sanctum::Admitted<ThreadUpdate>,
         ) -> ::prima::task::BoxFuture<'_, Result<ThreadUpdateAnswer, ::prima::Refusal>>;
-        /// That your threads, or those you share, are not as they were.
+        /// That your threads, or those you share, may not be as they were.
         fn changes(
             &self,
             grant: ::sanctum::Grant<ThreadChanges>,

@@ -31,7 +31,7 @@ export interface ThreadUpdateArgs {
 }
 export type ThreadUpdateAnswer = { updated: { thread: Thread } };
 
-/** That your threads, or those you share, are not as they were. */
+/** That your threads, or those you share, may not be as they were. */
 export type ThreadChangesSubject = Record<string, never>;
 
 /** What is said and done in a thread, in order. */
@@ -48,7 +48,7 @@ export interface Attached {
 export type Author = { person: PersonId } | { aqua: PersonId } | { home: PersonId };
 
 export interface Lists {
-  mark: string;
+  change: number;
 }
 
 export type MessageId = string;

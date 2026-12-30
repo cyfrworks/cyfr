@@ -54,8 +54,6 @@ arca::statements! { AquaTables;
     THREADS = query "SELECT t.* FROM own_aqua_threads t
         WHERE t.archived = :archived AND t.thread_id < :before
         ORDER BY t.thread_id DESC LIMIT :limit";
-    // Those put away among them.
-    EVERY_THREAD = query "SELECT t.* FROM own_aqua_threads t ORDER BY t.thread_id";
     ADD_THREAD = insert aqua_threads (thread_id, kind, day, title, archived, member, idem, at);
     SET_THREAD = update aqua_threads set "title = :title, archived = :archived"
         where "thread_id = :thread";
