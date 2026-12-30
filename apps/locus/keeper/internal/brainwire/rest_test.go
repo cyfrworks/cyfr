@@ -248,8 +248,6 @@ func TestAProcessIsItsNumberAndItsStart(t *testing.T) {
 // A work nobody posted in, whose program tells no end of it, is over once
 // nothing of it was under way for a while.
 func TestAWorkOfTheProgramsOwnIsOverOnceItIsQuiet(t *testing.T) {
-	QuietWait = 50 * time.Millisecond
-	t.Cleanup(func() { QuietWait = 30 * time.Second })
 	s, program := serveProgram(t)
 	s.answered(program, "t1")
 	s.expect("idle")
@@ -257,12 +255,15 @@ func TestAWorkOfTheProgramsOwnIsOverOnceItIsQuiet(t *testing.T) {
 	s.expect("woke")
 	s.command(`{"t":"work","id":"w2","work":"t2"}`)
 	s.expect("said")
-	select {
-	case e := <-s.lines:
-		t.Fatalf("nothing ends a work while its turn is under way: %v", e)
-	case <-time.After(4 * QuietWait): // sleep-ok: a bounded look for an end that must not come
-	}
-	s.run(func() error { s.d.busy = false; return nil })
+	s.run(func() error {
+		// Let the quiet interval elapse on the driver's loop while the turn is busy.
+		s.c.rest.heard = time.Now().Add(-QuietWait)
+		if s.c.quiet(s.d) != nil {
+			t.Error("a work cannot end while its turn is under way")
+		}
+		s.d.busy = false
+		return nil
+	})
 	if e := s.expect("idle"); e["work"] != "t2" {
 		t.Fatalf("the quiet work is over: %v", e)
 	}

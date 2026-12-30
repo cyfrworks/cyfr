@@ -365,9 +365,10 @@ func (t *tended) restore(ctx context.Context, plug int) error {
 }
 
 // awaitWhole says that work comes to m, and answers once m runs and has all its
-// memory for it, or false once it has ended, or sleeps on for want of room.
-// Whatever sends work into a VM calls it first, and sends nothing on false.
-func (s *server) awaitWhole(m *machine) bool {
+// memory for it, or false once it has ended, or sleeps on for want of room, or
+// once gone closes, nil where the wait is no role's. Whatever sends work into
+// a VM calls it first, and sends nothing on false.
+func (s *server) awaitWhole(m *machine, gone <-chan struct{}) bool {
 	s.mu.Lock()
 	s.ledger.Comes(m.entry, now())
 	whole, refused := m.whole, m.refused
@@ -382,6 +383,8 @@ func (s *server) awaitWhole(m *machine) bool {
 	case <-refused:
 		return false
 	case <-m.gone:
+		return false
+	case <-gone:
 		return false
 	}
 }

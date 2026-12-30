@@ -644,10 +644,21 @@ async fn closes(home: &Home, account: &Account) {
 
 /// Her turn has begun and nobody carries it, and then her account is closed.
 /// That turn is over, whether a later reading of the account or a home that
-/// opens finds it first, and what she asks once she is back is answered.
+/// opens finds it first, and what she asks once she is back is answered: by
+/// what came before what, wherever the clock is put meanwhile.
 #[tokio::test]
 async fn a_closed_account_ends_a_turn_that_nobody_carries_for_good() {
-    for opens_first in [false, true] {
+    type Moves = fn(&arca::testkit::Clock);
+    let moves: [Moves; 3] = [
+        |clock| clock.advance_ms(1),
+        |_| {},
+        |clock| clock.set_back_ms(1),
+    ];
+    let opens_first = [false, true];
+    for (moves, opens_first) in moves
+        .into_iter()
+        .flat_map(|it| opens_first.map(|on| (it, on)))
+    {
         let clock = arca::testkit::clock();
         let parts = Parts {
             clock: clock.clone(),
@@ -663,9 +674,9 @@ async fn a_closed_account_ends_a_turn_that_nobody_carries_for_good() {
         testing::pauses(&home.sanctum, person).await;
         aqua::testkit::recovers(&home.aqua).await;
         assert!(home.begun().is_none());
-        clock.advance_ms(1);
+        moves(&clock);
         closes(&home, &alice()).await;
-        clock.advance_ms(1);
+        moves(&clock);
         testing::resumes(&home.sanctum, person).await;
         if opens_first {
             aqua::testkit::recovers(&home.aqua).await;
@@ -692,6 +703,76 @@ async fn a_closed_account_ends_a_turn_that_nobody_carries_for_good() {
     }
 }
 
+/// Whoever was to carry her turn had not begun to when her account was closed,
+/// and does once it is read again: they do nothing of it, and what she asks
+/// then is answered alone.
+#[tokio::test]
+async fn a_carrier_that_had_not_begun_as_an_account_was_closed_does_nothing_of_it() {
+    let (home, _) = live(Scripted::default().then(ended(&says("Hello again."))));
+    let (me, _) = signs_in(&home, &alice()).await;
+    let thread = say(&home, &me, "Hi").await;
+    let held = home.carried().expect("her turn has begun");
+    closes(&home, &alice()).await;
+    testing::resumes(&home.sanctum, me.person().unwrap()).await;
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+    let (me, _) = signs_in(&home, &alice()).await;
+    assert_eq!(say(&home, &me, "Are you there?").await, thread);
+
+    assert_eq!(held.await, Exit::Done);
+    assert!(home.runs.started().is_empty());
+    hears(&home, "aqua.next").await;
+    home.carry().await;
+    let said = read(&home, &me, thread).await.into_iter();
+    let said: Vec<_> = said.map(|(_, said)| said).collect();
+    let expected = [
+        "person: Hi",
+        "person: Are you there?",
+        "Stopped",
+        "aqua: Hello again.",
+        "Answered",
+    ];
+    assert_eq!(said, expected);
+    assert_eq!(home.runs.started().len(), 1);
+}
+
+/// What she had asked behind another turn as her account was closed is over by
+/// itself. What she says next in the same place is answered, and not that.
+#[tokio::test]
+async fn what_was_asked_before_a_closing_is_not_answered_with_what_was_asked_after() {
+    let script = Scripted::default()
+        .then(Ok(RunState::Running))
+        .then(ended(&says("Hello again.")));
+    let (home, _) = live(script);
+    let (me, _) = signs_in(&home, &alice()).await;
+    let thread = say(&home, &me, "Hi").await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    say(&home, &me, "Throw it all away").await;
+    closes(&home, &alice()).await;
+    assert_eq!(carried.await, Exit::Done);
+    testing::resumes(&home.sanctum, me.person().unwrap()).await;
+
+    // Nobody has heard of the reading yet.
+    let (me, _) = signs_in(&home, &alice()).await;
+    say(&home, &me, "Are you there?").await;
+    home.carry().await;
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+    let said = read(&home, &me, thread).await.into_iter();
+    let said: Vec<_> = said.map(|(_, said)| said).collect();
+    let expected = [
+        "person: Hi",
+        "person: Throw it all away",
+        "person: Are you there?",
+        "Stopped",
+        "Stopped",
+        "aqua: Hello again.",
+        "Answered",
+    ];
+    assert_eq!(said, expected);
+}
+
 /// What a chat asked waits for its person's account to be read, and what she
 /// asked herself behind it does not. The chat's stays in its place: it is
 /// answered once the account is read, and never where the chat is taken back
@@ -710,6 +791,7 @@ async fn what_a_chat_asked_waits_alone_until_it_may_be_answered_or_never_is() {
         let mut carried = home.carried().unwrap();
         assert_eq!(until_it_waits(&mut carried).await, None);
         say(&home, &chat, "Ho").await;
+        say(&home, &chat, "Hark").await;
         say(&home, &me, "And tidy up").await;
         let person = me.person().unwrap();
         testing::pauses_from_outside(&home.sanctum, person).await;
@@ -724,6 +806,7 @@ async fn what_a_chat_asked_waits_alone_until_it_may_be_answered_or_never_is() {
         let by_then = [
             "person: Hi",
             "person: Ho",
+            "person: Hark",
             "person: And tidy up",
             "aqua: Hello.",
             "Answered",
@@ -751,6 +834,14 @@ async fn what_a_chat_asked_waits_alone_until_it_may_be_answered_or_never_is() {
             told.contains("And tidy up") && !told.contains("Ho\""),
             "{told}"
         );
+        // The chat's is told once each, and last.
+        if !is_taken_back {
+            let told = prima::json::write(&started[2].input);
+            let at = |it: &str| told.match_indices(it).map(|(at, _)| at).collect::<Vec<_>>();
+            let [ho, hark] = [at("\"Ho\""), at("\"Hark\"")];
+            assert_eq!([ho.len(), hark.len()], [1, 1], "{told}");
+            assert!(at("Tidied up.") < ho && ho < hark, "{told}");
+        }
         // And neither is answered again.
         hears(&home, "aqua.next").await;
         assert!(home.begun().is_none());

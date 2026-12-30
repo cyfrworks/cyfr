@@ -12,8 +12,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use arca::{
-    Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, Store, StoreError, Tx,
-    WallTime, WriteTx,
+    Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, StorageCeiling, Store,
+    StoreError, Tx, WallTime, WriteTx,
 };
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
@@ -22,8 +22,8 @@ use prima::device::unlock::Ticket;
 use prima::digest::{Digest, decode_hex, encode_hex};
 use prima::identity::grammar::{Address, Home};
 use prima::identity::sign_in::{
-    CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PageAnswer, PasskeyAnswer, Purpose, Request,
-    fragment, parse_fragment,
+    CHALLENGE_BYTES, DeviceAnswer, LIFETIME_MS, PasskeyAnswer, Purpose, Request, fragment,
+    parse_fragment,
 };
 use prima::identity::{Change, Entry, State, Verifier};
 use prima::json::{self, Value};
@@ -159,11 +159,6 @@ const REFUSED: Refusal = Refusal::new(
     Class::Unauthenticated,
     Reason::new("signature_refused"),
     "That did not sign you in. Try again.",
-);
-const NOT_ON_ACCOUNT: Refusal = Refusal::new(
-    Class::SetupRequired,
-    Reason::new("passkey_not_on_account"),
-    "This passkey is not on your account yet. Approve it on a device of yours.",
 );
 const NOT_ADMITTED: Refusal = Refusal::new(
     Class::Forbidden,
@@ -799,7 +794,7 @@ pub(crate) fn close(core: &Arc<Core>, tx: &WriteTx<'_>, account: &str) -> Result
     let Some(mut row) = known.filter(|row| !row.is_closed()) else {
         return Ok(());
     };
-    row.close(tx.now().0);
+    row.close(rows.last_record()?);
     rows.set_person(&row)?;
     end_all(core, tx, row.id)
 }
@@ -1207,7 +1202,7 @@ impl Arrival {
                     log: json::write(&self.reading.state.to_json()),
                     read_at: self.reading.at,
                     paused: Paused::No,
-                    closed_at: 0,
+                    closed_after: None,
                 };
                 rows.add_person(&row)?;
                 make_athanor(&rows, row.id, now, athanor)?;
@@ -1365,7 +1360,7 @@ impl People {
     /// until it is answered or its time is up.
     pub async fn challenge(&self, origin: &str) -> Result<Challenge, Refusal> {
         let asks = Tried::from(self.client, Kind::Challenge);
-        self.core.count(vec![asks]).await?;
+        self.core.count(&[asks])?;
         let request = sign_in_at(&self.core, origin)?;
         let challenge = Challenge {
             request: fragment(&request.to_json()),
@@ -1416,13 +1411,10 @@ impl People {
         };
         let tries = [Some(Kind::SignIn), kind].into_iter().flatten();
         let tries = tries.map(|kind| Tried::from(self.client, kind));
-        core.count(tries.collect()).await?;
+        core.count(&Vec::from_iter(tries))?;
         let home = Home::parse(&answer.origin).ok_or(REFUSED)?;
         let signed = parse_fragment(&answer.signed).map_err(|_| REFUSED)?;
-        let given = match PageAnswer::read(&signed).map_err(|_| REFUSED)? {
-            PageAnswer::Passkey(given) => given,
-            PageAnswer::New(_) => return Err(NOT_ON_ACCOUNT),
-        };
+        let given = PasskeyAnswer::read(&signed).map_err(|_| REFUSED)?;
         let now = core.store.now().0;
         let request = core.waiting.take(&given.challenge, now).ok_or(REFUSED)?;
         let identifier = given.identifier.to_string();
@@ -1434,7 +1426,7 @@ impl People {
             .map_err(|_| REFUSED)?
             .kid();
         // Whether the home lets it in is looked at after.
-        core.count(vec![Tried::account(&identifier)]).await?;
+        core.count(&[Tried::account(&identifier)])?;
         let Drawn { said, hash } = draw()?;
         let admission = Admission {
             arrival: Arrival {
@@ -1523,18 +1515,19 @@ impl People {
 /// everyone, and no ceiling where the home sets none. What the home holds of
 /// everyone's is held to its disk by the store itself, as it charges.
 pub(crate) struct StorageQuota {
-    pub(crate) store: Store,
     pub(crate) cap: Arc<SecurityCap>,
 }
 
 impl Quota for StorageQuota {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let cap = self.cap.clone();
-        Box::pin(self.store.read(move |tx| {
-            let caps = Settings::of(&Rows::of(tx.read_security(&cap)))?.caps;
-            let most = caps.athanor_bytes;
-            Ok(most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At))
-        }))
+        let ceiling = StorageCeiling::in_transaction(move |tx| {
+            let caps = Settings::of(&Rows::of(tx.security(&cap)))?.caps;
+            Ok(caps
+                .athanor_bytes
+                .map_or(CapacityCeiling::Unlimited, CapacityCeiling::At))
+        });
+        Box::pin(async { Ok(ceiling) })
     }
 }
 

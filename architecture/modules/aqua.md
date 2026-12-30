@@ -20,7 +20,7 @@ Aqua is a single person's assistant, split into three independent Rust crates at
 
 - **Lower-layer coupling.** No table in `arca`, no row in `sanctum`, no default entry in the CLI catalog, and no code in Locus names any Aqua crate—neither does `emissary`, and `aqua` and `aqua-memory` never depend on each other.
 - **Authority or credentials.** A turn's tool list grants nothing; Sanctum's Gate admits every call, and Aqua sees vault entry names, never secret material.
-- **Execution.** Any reagent Aqua runs is an ordinary Opus run; any program brain is an Opus session.
+- **Execution.** Any reagent Aqua runs is an ordinary Opus run; any program brain is an Opus session. What a program says in one answer, or before it calls something, is held to 1 MiB: past that the turn fails (`program_said_too_much`) and the program is ended.
 - **Shared thread metadata.** A shared thread's identity, kind (pair or group), title, and members belong solely to Sanctum. Aqua stores no row for a shared thread: it keys content by thread ID and accesses it only through a `SharedTx`.
 - **What a thread's canvas holds.** The document, its assets, and what people did with its controls belong to [Canvas](canvas.md). A turn reads and draws it with ordinary tool calls.
 - **The UI or system cards.** `sanctum::cards` alone spawns, stores, formats, and settles every card that carries authority.
@@ -296,9 +296,9 @@ The one-hour deadline runs from the start of the turn. When a person answers a c
 
 **A turn that fails says why.** `thread.events` carries, with `failed`, one of the closed reasons of `Unanswered` in `contracts/catalog/thread.yaml`. `crates/aqua/src/unanswered.rs` alone reads it from how the turn ended; the words of a provider, a program, or a reagent are in none of them. Prism holds one entry for each, with what its person can do next (`web/prism/app/src/unanswered.ts`), and a chat is told it in the same words.
 
-**What has to wait holds up nobody else.** `Turns::begin` takes the oldest that may go on, of the settled turns first and then of what was said. A message it passes over, a chat's while its person's directory is unread, is marked on its own row (`waits`): it is told to no other turn, a later answer does not count as its answer, and it is answered in its place once it may be. A stop holds it back with the rest.
+**What has to wait holds up nobody else.** `Turns::begin` takes the oldest that may go on, of the settled turns first and then of what was said. A message it passes over, a chat's while its person's directory is unread, is marked on its own row (`waits`): it is told to no other turn, a later answer does not count as its answer, and it is answered in its place once it may be. A stop holds it back with the rest, and a program is told it then with what the person says next. A turn that is under way and has to wait does keep its thread: what is said behind it is answered once the account is read, or once the person says more or stops it.
 
-**What can never go on lets the next go on.** A standing that is suspended or revoked while what it asked waits in a thread has `aqua.next` look at that thread again, also where no turn is live. An account that was closed ends all that was asked by then: `may_go_on` is told when the work was asked for or last taken up, and refuses for good what is no later than the closing ([sanctum.md](sanctum.md) §4.7), whoever reads the account since. What its person says, or allows on a card, after that begins as any other.
+**What can never go on lets the next go on.** A standing that is suspended or revoked while what it asked waits in a thread has `aqua.next` look at that thread again, also where no turn is live. An account that was closed ends all that was asked by then, whoever reads the account since. Each message and each turn keeps the place, among the home's outbox records, of what asked for it: the message itself, the schedule or webhook that fired, the turn that ordered a build, or the person's yes on a card. `may_go_on` refuses for good what is no later than the closing ([sanctum.md](sanctum.md) §4.7). No clock is asked, and a record that is heard late has the place it was given: a yes from before the closing takes up nothing. A carrier that was handed the turn before and begins after is refused at its first step, and ends it. What its person says, or allows on a card, after the closing begins as any other, and is told what is over as something said before.
 
 ### 4.5 Crash recovery
 
@@ -315,7 +315,8 @@ When a home starts up, each own thread whose turn is non-terminal receives `Reco
 ### 4.6 Authority inside a turn
 
 - **Standing lifecycle.** A turn is admitted under its person's standing and records it; a standing change terminates it at its next step, and a scheduled turn does not start once its creator's standing is suspended.
-- **Offer vs. admission.** The brain is offered only the tools listed on the crew member's tool list. That list is merely an offer: every `CallTool` passes through `Gate::admit`, and calls inside a turn can see only that turn's runs.
+- **Offer vs. admission.** The brain is offered only the tools listed on the crew member's tool list. That list is merely an offer: every `CallTool` passes through `Gate::admit`.
+- **Runs.** A turn lists, reads, and stops any run of its person, one that a schedule or another turn started among them: it acts for that person, and a stop asks nobody. What it is told of a run, by a stop too, brings that run's `read_scopes` into the turn's own.
 
 ### 4.7 Acting in a shared thread
 
