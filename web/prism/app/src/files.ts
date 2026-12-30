@@ -10,12 +10,12 @@ import { words } from "./catalog.ts";
 import { type View, button, el, sure } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { type Asks, drawn } from "./markdown.ts";
-import { type Ground, Page, bytes, part, pill, row, several, when } from "./parts.ts";
+import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, several, when } from "./parts.ts";
+import { SHOWN } from "./there.ts";
+import { seated, sharedChoices } from "./threads.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
-/** The most of a file that is shown. One that is longer is downloaded. */
-const SHOWN = 2_000_000;
 /** The most of a file one call writes: its base64 is a third longer, and a call holds no more. */
 const PIECE = 180_000;
 
@@ -90,8 +90,8 @@ function folder(ground: Ground, at: string): View {
         el(
           "div",
           { class: "part-actions" },
-          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md" }, { name: "content", kind: "long" }], ({ path, content }) => ({ path: `${at}${path}`, content: { text: content } }), () => list.again(), "New text file"),
-          page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename"),
+          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }) => ({ path: `${at}${path}`, content: { text: content } }), () => list.again(), "New text file", undefined, { of: ({ path }) => `${at}${path ?? ""}` }),
+          page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename", undefined, { of: () => at }),
         ),
       ),
       offers(ground, page, at),
@@ -170,23 +170,37 @@ type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"]
 /** Copies offered in a shared thread: to someone, and to this person. */
 function offers(ground: Ground, page: Page, at: string): HTMLElement {
   const { kernel, people } = ground;
-  const thread = el("input", { "aria-label": "Shared thread, by its id", placeholder: "sth_…" });
+  const threads = new Choices("You share no threads.");
+  const whom = new Choices("Nobody else sits in this thread.");
+  const thread = picker("Shared thread", threads, {
+    chose: () => {
+      // What is still being read is of the thread that was chosen before.
+      reading++;
+      offer.hidden = thread.read() === undefined;
+      if (offer.hidden) return shown.replaceChildren();
+      void whom.offer(others());
+      return read();
+    },
+  });
+  void threads.offer(sharedChoices(ground));
+  const others = async (): Promise<Choice[]> => (await seated(ground, thread.read() as string)).map(({ person, words }) => [person, words]);
   const shown = el("div", { class: "rows" });
+  let reading = 0;
   const read = async () => {
+    const mine = ++reading;
     const found: Offers = [];
-    const of = { thread: thread.value.trim() };
-    look.disabled = true;
+    const chosen = thread.read();
+    // What was done of a thread that is chosen no more is read of none.
+    if (chosen === undefined) return shown.replaceChildren();
+    const of = { thread: chosen };
     shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "Reading the offers…"));
     for (let before: string | undefined, more = true; more; more = before !== undefined) {
       const answer = await page.does(() => kernel.call("file.offers", { ...of, ...(before ? { before } : {}) }));
-      if (!answer) {
-        look.disabled = false;
-        return shown.replaceChildren();
-      }
+      if (mine !== reading) return;
+      if (!answer) return shown.replaceChildren(button("Try again", read));
       found.push(...answer.offers.offers);
       before = answer.offers.next;
     }
-    look.disabled = false;
     shown.replaceChildren(
       ...found.map(({ offer, files, from, to, state, expires_at }) => {
         const open = state === "offered";
@@ -198,12 +212,10 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),
     );
   };
-  const look = button("Look", read);
-  return part(
-    "Offered files",
-    el("p", { class: "quiet" }, "Look up the files offered in a shared thread."),
-    el("div", { class: "acts filter-bar" }, thread, look),
-    shown,
-    page.form("file.offer", [{ name: "thread", like: "sth_…" }, { name: "to", like: "usr_…" }, { name: "files", value: at }], ({ thread, to, files }) => ({ thread, to, files: several(files) }), () => page.feedback("Offered."), "Offer files to someone"),
-  );
+  const offer = page.form("file.offer", [{ name: "to", kind: "pick", choices: whom }, { name: "files", value: at }], ({ to, files }) => ({ thread: thread.read() as string, to, files: several(files) }), async () => {
+    await read();
+    page.feedback("Offered.");
+  }, "Offer files to someone");
+  offer.hidden = true;
+  return part("Offered files", el("p", { class: "quiet" }, "Choose a shared thread to see the files offered in it, or to offer some."), thread.element, shown, offer);
 }

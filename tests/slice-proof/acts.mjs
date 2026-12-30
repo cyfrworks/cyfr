@@ -10,12 +10,15 @@ import { APP, FORM, person as prisms } from "../../web/prism/test/person.mjs";
 
 /** In the kernel: fills the secret form and submits it. */
 function fill(kind, name, secret, hosts, methods) {
+  const of = document.querySelector("dialog.form select");
+  of.value = kind;
+  of.dispatchEvent(new Event("change"));
   const [named, typed, to, , by] = document.querySelectorAll("dialog.form input");
-  document.querySelector("dialog.form select").value = kind;
   named.value = name;
   typed.value = secret;
-  to.value = hosts;
-  by.value = methods;
+  // A signing secret is sent nowhere, and its form asks for no address.
+  if (to) to.value = hosts;
+  if (by) by.value = methods;
   document.querySelector("dialog.form form").requestSubmit();
 }
 

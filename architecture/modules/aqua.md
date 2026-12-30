@@ -20,7 +20,7 @@ Aqua is a single person's assistant, split into three independent Rust crates at
 
 - **Lower-layer coupling.** No table in `arca`, no row in `sanctum`, no default entry in the CLI catalog, and no code in Locus names any Aqua crate—neither does `emissary`, and `aqua` and `aqua-memory` never depend on each other.
 - **Authority or credentials.** A turn's tool list grants nothing; Sanctum's Gate admits every call, and Aqua sees vault entry names, never secret material.
-- **Execution.** Any reagent Aqua runs is an ordinary Opus run; any program brain is an Opus session.
+- **Execution.** Any reagent Aqua runs is an ordinary Opus run; any program brain is an Opus session. What a program says in one answer, or before it calls something, is held to 1 MiB: past that the turn fails (`program_said_too_much`) and the program is ended.
 - **Shared thread metadata.** A shared thread's identity, kind (pair or group), title, and members belong solely to Sanctum. Aqua stores no row for a shared thread: it keys content by thread ID and accesses it only through a `SharedTx`.
 - **What a thread's canvas holds.** The document, its assets, and what people did with its controls belong to [Canvas](canvas.md). A turn reads and draws it with ordinary tool calls.
 - **The UI or system cards.** `sanctum::cards` alone spawns, stores, formats, and settles every card that carries authority.
