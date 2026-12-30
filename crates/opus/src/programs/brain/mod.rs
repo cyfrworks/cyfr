@@ -31,18 +31,17 @@ pub use words::*;
 use self::mind::{Came, Mind, invalid};
 use super::held::Live;
 use super::rows::{self, Program};
-use super::sessions::{Enter, TOO_MANY, Wants, over};
+use super::sessions::{Does, Enter, TOO_MANY, Wants, over};
 use super::{BROKEN, NO_PROGRAM, ProgramUser, Programs};
 use crate::Opus;
 use crate::core::program::Driver;
 use crate::core::session::Over;
-use crate::locus::brain::SIGN_IN_WORD;
 use crate::locus::brain::command::{Answer, Command, Post, Reply, Start, Tool, Work, tools_bytes};
 use crate::locus::brain::event::{Ending, Event};
 use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 
-const NO_BRAIN: Refusal = Refusal::new(
+pub(super) const NO_BRAIN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_no_brain"),
     "The program is not one Aqua can think with.",
@@ -175,7 +174,7 @@ impl Programs<'_> {
                 call_key: None,
                 person,
                 standing,
-                repairs: false,
+                does: Does::Work,
             };
             match opus.opens(wants, enter.clone()).await {
                 Ok(live) => break live,
@@ -330,10 +329,6 @@ impl Opus {
 }
 
 impl Brain {
-    /// The one word after its command that has such a program, at its
-    /// terminal, sign its person in by its own way.
-    pub const SIGN_IN: &'static str = SIGN_IN_WORD;
-
     /// How it began for this turn.
     pub fn began(&self) -> &BrainBegan {
         &self.began

@@ -44,6 +44,7 @@ export function workspace(transport: Transport): void {
   const status = el("span", { class: "home-status", role: "status", "data-standing": "connecting", title: "Connecting to your CYFR" }, "Connecting");
   const brand = el("header", { class: "brand" }, aquaFace(), el("div", { class: "brand-name" }, el("strong", {}, "CYFR"), homeName), status);
   let live = false;
+  let shown: View | undefined;
   let threadShown: ThreadView | undefined;
   /** Which thread that is, once it has a name. */
   let threadHere: string | undefined;
@@ -58,8 +59,10 @@ export function workspace(transport: Transport): void {
       status.setAttribute("data-standing", home.state);
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       appearance.reach(live, restarted);
-      if (live) void (people.me ? people.refresh() : begin());
+      if (!live) people.lost();
+      else void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
+      if (shown !== threadShown) shown?.reach?.(live, restarted);
       // While it was out of reach whoever answers may have become another.
       if (live && !wasLive) void threads.look();
     },
@@ -104,7 +107,6 @@ export function workspace(transport: Transport): void {
   const outside = el("div", { class: "drawer-shade", hidden: "", "aria-hidden": "true" });
   outside.addEventListener("click", () => drawer(false, true));
 
-  let shown: View | undefined;
   /** The view of today's thread, while it is not known which that is. */
   let today: ThreadView | undefined;
 

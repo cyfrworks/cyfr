@@ -17,7 +17,7 @@ export type NoteEraseAnswer = { erased: Record<string, never> };
 export interface NoteShowArgs {
   at: Pointing;
 }
-export type NoteShowAnswer = { shown: { piece: string; still?: Pointing } };
+export type NoteShowAnswer = { shown: { piece: string; still?: Pointing } } | { unseen: Record<string, never> };
 
 /** Write a note — “anything”, in any language. */
 export interface NoteWriteArgs {

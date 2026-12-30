@@ -144,7 +144,7 @@ func (t *table) openLocked(w *word, inv lb.Invoke, m *lb.Open, held *listener.He
 		if h.athanor != own.athanor {
 			return openStep{answer: refuse(homeElsewhere)}
 		}
-		if h.overCap {
+		if h.isFull(p) {
 			return openStep{answer: refuse("home_over_cap")}
 		}
 		if h.change {

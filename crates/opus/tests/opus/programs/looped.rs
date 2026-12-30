@@ -8,7 +8,7 @@
 use opus::testkit::programs::brain::FakeBrain;
 
 use super::brain::{starting, thinker};
-use super::server::Told;
+use super::server::{Told, server};
 use super::*;
 use crate::support::Folder;
 
@@ -66,6 +66,27 @@ async fn a_program_that_ends_badly_each_time_waits_longer_before_each_start() {
         assert_eq!(no.class(), Class::Uncertain, "it was started, and used");
         assert_eq!(starts(&told), before + 1);
     }
+}
+
+/// What a program did in a folder that was emptied is held against it no more.
+#[tokio::test]
+async fn a_program_whose_folder_was_emptied_is_held_back_no_more() {
+    let (home, _told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    let mut keeps = server();
+    keeps["program"] = "keeps".into();
+    keeps["folder"] = json!({ "kept": { "megabytes": 16 } });
+    home.creates(&keeps).await.unwrap();
+    home.moves("mine", "keeps").await;
+    for _ in 0..2 {
+        home.uses(dies()).await.unwrap_err();
+    }
+    assert_eq!(home.waits().await, "2 seconds");
+    let folder = home.keeps("keeps").await.unwrap()["folder"]["folder"].take();
+    home.empties("keeps", folder.as_str().unwrap())
+        .await
+        .unwrap();
+    home.uses(json!({})).await.unwrap();
 }
 
 /// A program that stops by itself once it is done is started for each use.
@@ -235,7 +256,13 @@ async fn a_brain_that_ends_as_it_starts_is_held_back() {
     assert_eq!(program.heard("start").len(), 6);
     // Its own updater is a way to repair it.
     let by = home.asking().await;
-    assert!(home.opus.programs().updates(&by, "thinker").await.is_ok());
+    assert!(
+        home.opus
+            .programs()
+            .updates(&by, "thinker", 1)
+            .await
+            .is_ok()
+    );
     *ends.lock().unwrap() = false;
     assert!(home.thinks(&turn, starting()).await.is_ok());
 }

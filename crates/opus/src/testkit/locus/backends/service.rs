@@ -592,6 +592,9 @@ impl State {
         running.ended = Ended {
             exit_code: exit.code,
             ended_by: exit.memory,
+            errors: running
+                .output
+                .errors(running.start.process.home_id.is_some()),
         };
         let said = |it: Option<String>| it.unwrap_or_else(|| "null".to_owned());
         let code = exit.code.map(|it| it.to_string());
@@ -802,7 +805,12 @@ impl State {
         let program = |program: &Program| {
             let name = &program.name;
             let running: Vec<&Running> = self.running_of(routed, name).collect();
-            let last = running.last().map(|it| &it.output);
+            // It has what the latest wrote though that is forgotten.
+            let mut ever = self
+                .running
+                .iter()
+                .filter(|it| it.start.of == routed.version && it.start.process.program == *name);
+            let last = ever.next_back().map(|it| &it.output);
             let restarts = routed.restarts.get(name);
             let homes: BTreeSet<&String> = running
                 .iter()
@@ -1029,6 +1037,7 @@ impl State {
             ended: Ended {
                 exit_code: None,
                 ended_by: None,
+                errors: None,
             },
             output,
             plays: part(&program.command),
@@ -1073,6 +1082,7 @@ impl State {
     fn start_of(&self, of: &OwnerVersion, open: &Open, program: &Program) -> Start {
         let owner = self.owners.get(&of.owner);
         let variables = owner.and_then(|it| it.environment.get(&program.name));
+        let variables = variables.filter(|_| !open.apart);
         let mut environment = variables.cloned().unwrap_or_default();
         if open.process.mode == Mode::Terminal {
             let term = environment.entry("TERM".to_owned());
@@ -1086,6 +1096,7 @@ impl State {
             environment,
             size: open.size,
             packs: open.packs,
+            apart: open.apart,
         }
     }
 
@@ -1926,7 +1937,7 @@ impl Service {
         // told of it reads no more.
         let is_over = running.stage >= Stage::Ended;
         if is_over && !running.output.is_past(reading.past(after)) {
-            reading.ended = Some(running.ended);
+            reading.ended = Some(running.ended.clone());
         }
         Some(Ok(reading))
     }
@@ -2091,7 +2102,7 @@ fn mapped(reading: &Reading<Vec<u8>>, read: impl Fn(&[u8]) -> String) -> Reading
         entries: entries.collect(),
         dropped: reading.dropped,
         refused_hosts: reading.refused_hosts.clone(),
-        ended: reading.ended,
+        ended: reading.ended.clone(),
     }
 }
 

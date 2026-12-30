@@ -12,13 +12,13 @@ export class Page {
   readonly attributes = new Map<string, string>();
   readonly style: Record<string, string> = {};
   readonly #listeners = new Map<string, Listener[]>();
+  #value = "";
   children: (Page | string)[] = [];
   /** Taken out of what it was in. What was never put anywhere is taken to be on the screen. */
   #isOut = false;
   /** That it opened or closed is about to be said. */
   #isTold = false;
   parentElement: Page | undefined;
-  #value = "";
   selectionStart = 0;
   selectionEnd = 0;
   disabled = false;
@@ -45,10 +45,10 @@ export class Page {
   get value(): string {
     return this.#value;
   }
-  /** What a field is given leaves the caret at its end. */
-  set value(value: string) {
-    this.#value = value;
-    this.selectionStart = this.selectionEnd = value.length;
+  /** What a browser makes of a text: a field of several lines ends each with one character, and one of a single line has none. The caret is left at its end. */
+  set value(text: string) {
+    this.#value = this.tagName === "textarea" ? text.replace(/\r\n?/g, "\n") : this.tagName === "input" ? text.replace(/[\r\n]/g, "") : text;
+    this.selectionStart = this.selectionEnd = this.#value.length;
   }
   setRangeText(text: string, from: number, to: number, _: "preserve"): void {
     const [start, end] = [this.selectionStart, this.selectionEnd].map((at) => (at <= from ? at : at < to ? from : at - (to - from) + text.length)) as [number, number];

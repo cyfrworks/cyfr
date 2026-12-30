@@ -822,6 +822,36 @@ test("a thread is begun with whoever is chosen by name: several who are seated a
   assert.doesNotMatch(list.textContent, /usr_/);
 });
 
+test("a list of people that was opened while the home was away is read once it is back, and what was chosen stays", async () => {
+  const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const answers: Record<string, unknown> = { "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false } } };
+  const { body, home, turns, press, asked } = await opened(1200, answers);
+  const folded = (body.classed("threads")[0] as Page).classed("new-thread")[0] as Page & { open: boolean };
+  const opens = async () => {
+    folded.open = true;
+    folded.dispatch("toggle");
+    await turns();
+  };
+  await opens();
+  const [kind, who] = [folded.tagged("select")[0] as Page, folded.tagged("select").find((made) => made.getAttribute("aria-label") === "With whom") as Page];
+  kind.value = "pair";
+  kind.dispatch("change");
+  who.value = bob;
+  who.dispatch("change");
+  home("lost");
+  const held = answers["shared_thread.everyone"];
+  answers["shared_thread.everyone"] = undefined;
+  await opens();
+  assert.equal(who.tagged("option")[0]?.textContent, "This list could not be read.");
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.pair"), folded.classed("trouble")[0]?.textContent], [[], "Who there is to choose from could not be read. Have it read again first."]);
+  answers["shared_thread.everyone"] = held;
+  home("live");
+  await turns();
+  await turns();
+  assert.deepEqual([who.tagged("option").map((option) => option.textContent), who.value], [["Choose one", "@bob"], bob]);
+});
+
 test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {
   const sits = (nth: number, more: Json) => ({ thread: SHARED.replace(/.$/, String(nth)), kind: "group", seated: 1, others: [], archived: false, aqua_listens: true, ...more });
   const bob = "usr_01a09fee-045b-770b-b745-a62792bb8790";
@@ -1016,7 +1046,7 @@ test("what one of the two readings of the list says counts whatever became of th
   answers["thread.list"] = { threads: { threads: [{ id: THREAD.replace("8798", "8799"), kind: "workspace", title: "Move the blog", archived: false, at: 1 }] } };
   await press("Try again", list);
   assert.ok(list.button("Move the blog"));
-  assert.deepEqual([missing(), list.tagged("button").some(({ textContent }) => textContent === "Try again")], ["", false]);
+  assert.deepEqual([missing(), list.children.filter((part) => typeof part !== "string" && part.getAttribute("class") === "acts").map(({ textContent }: any) => textContent)], ["", [""]]);
 });
 
 test("a person's own threads are listed though those they share cannot be read", async () => {

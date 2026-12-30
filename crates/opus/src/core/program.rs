@@ -13,6 +13,7 @@ use prima::teller;
 use prima::{Class, EntryId, Reason, Refusal};
 use serde::{Deserialize, Serialize};
 
+use crate::card::Was;
 use crate::core::Url;
 use crate::locus::backends::LITERAL_ENV_NAMES;
 use crate::locus::backends::message::{self, Unread, Why};
@@ -216,20 +217,87 @@ impl Definition {
     /// it was given of its person's vault: what it ran, a host it could reach,
     /// or room in a folder that was kept.
     pub(crate) fn takes_from(&self, was: &Self) -> bool {
-        let reaches = |host: &String| {
-            let hosts = self.hosts.as_ref();
-            hosts.is_none_or(|hosts| hosts.contains(host))
-        };
-        // Without a list it is every public one.
-        let is_narrower = match &was.hosts {
-            Some(hosts) => !hosts.iter().all(reaches),
-            None => self.hosts.is_some(),
-        };
         let room = |of: &Self| match &of.folder {
             Folder::Scratch(_) => 0,
             Folder::Kept(kept) => kept.megabytes,
         };
-        self.command != was.command || is_narrower || room(self) < room(was)
+        self.command != was.command || was.reaches_past(self) || room(self) < room(was)
+    }
+
+    /// Whether it may reach a host that `other` may not.
+    fn reaches_past(&self, other: &Self) -> bool {
+        match (&self.hosts, &other.hosts) {
+            // Without a list it is every public one.
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(hosts), Some(others)) => !hosts.iter().all(|host| others.contains(host)),
+        }
+    }
+
+    /// How each part of it was that `now` has otherwise: what a variable or a
+    /// provider's key of the same name was, and the names of those it has no
+    /// more. What `now` has beside them was not there.
+    pub(crate) fn was(&self, now: &Self) -> Vec<Was> {
+        let mut parts = Vec::new();
+        let mut says = |label: &str, said: String, wrote: Option<&String>| {
+            parts.push(Was {
+                label: label.to_owned(),
+                said,
+                wrote: wrote.cloned(),
+            });
+        };
+        if self.command != now.command {
+            says("Command", String::new(), Some(&self.command));
+        }
+        let mut gone = Vec::new();
+        for Variable { name, is } in &self.environment {
+            match now.environment.iter().find(|it| it.name == *name) {
+                None => gone.push(name.as_str()),
+                Some(it) if it.is == *is => {}
+                Some(_) => match is {
+                    VariableIs::Text(text) => says(name, String::new(), Some(text)),
+                    VariableIs::Credential(shown) => match &shown.field {
+                        None => says(name, shown.entry.to_string(), None),
+                        field => says(name, format!("{}, its field ", shown.entry), field.as_ref()),
+                    },
+                },
+            }
+        }
+        if !gone.is_empty() {
+            says("Also in its environment", gone.join(", "), None);
+        }
+        let mut gone = Vec::new();
+        for key in &self.keys {
+            let provider = key.provider.wire().word();
+            match now.keys.iter().find(|it| it.provider == key.provider) {
+                None => gone.push(provider),
+                Some(it) if it == key => {}
+                Some(_) => {
+                    let label = format!("The key for {provider}");
+                    says(&label, format!("{} at {}", key.entry, key.url), None);
+                }
+            }
+        }
+        if !gone.is_empty() {
+            says("Also a key for", gone.join(", "), None);
+        }
+        if self.folder != now.folder {
+            let folder = match &self.folder {
+                Folder::Scratch(_) => "none kept".to_owned(),
+                Folder::Kept(kept) => format!("{} megabytes kept", kept.megabytes),
+            };
+            says("Folder", folder, None);
+        }
+        if self.reaches_past(now) || now.reaches_past(self) {
+            let every = || "every public host".to_owned();
+            let hosts = self.hosts.as_ref();
+            says(
+                "May reach",
+                hosts.map_or_else(every, |it| it.join(", ")),
+                None,
+            );
+        }
+        parts
     }
 
     pub(crate) fn is_kept(&self) -> bool {

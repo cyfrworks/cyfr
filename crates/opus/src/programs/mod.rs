@@ -22,6 +22,7 @@ mod brain;
 mod controller;
 mod definitions;
 mod environment;
+mod errors;
 mod held;
 mod keys;
 mod output;
@@ -98,7 +99,7 @@ const fn not_done(code: Code) -> Refusal {
         Code::HomeOverCap => (
             Class::Conflict,
             "program_folder_full",
-            "The program's folder is full. Give it more room to run it again.",
+            "The program's folder is full. Give it more room, or empty it, to run it again.",
         ),
         Code::ProgramFailed => (
             Class::Conflict,
