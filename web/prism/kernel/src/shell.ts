@@ -16,7 +16,7 @@ import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
-import { type Fault, type FromHost, isObject } from "./wire/port.ts";
+import { type Fault, type FromHost, PAGES, type Page, isObject } from "./wire/port.ts";
 
 /** What the kernel document has of its browser. */
 export interface Browser {
@@ -51,6 +51,8 @@ const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/i
 const REFUSED = "This link was not accepted.";
 /** What is said while the application is closed for having taken the keyboard from what the kernel asks. */
 const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
+/** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
+const PAGE = "cyfr.page";
 /** How often the kernel looks whether the application has the keyboard while its person is asked something. */
 const KEYS_MS = 50;
 /** This page's own release, which the build gives it. */
@@ -86,8 +88,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const stage = el("main");
 
   let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; unmount(): void } | undefined;
-  /** The application's frame was taken down for having the keyboard while its person was asked something, and what it asked for is still open. */
+  /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
   let taken = false;
+  /** The page of the application its person is on, as the application last said it: the application that is loaded next opens there. */
+  let page = ((): Page | undefined => {
+    try {
+      return PAGES.find((name) => name === browser.store.getItem(PAGE));
+    } catch {
+      return undefined;
+    }
+  })();
   /** What had the focus last in each of the kernel's dialogs. */
   const held = new Map<HTMLElement, EventTarget | null>();
   let wanted: string | undefined;
@@ -116,6 +126,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         session++;
         wanted = undefined;
         draft = "";
+        page = undefined;
+        held.clear();
+        try {
+          browser.store.removeItem(PAGE);
+        } catch {}
         forms.end();
         confirmations.clear();
         layer.clear();
@@ -213,43 +228,58 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** The home of this page, as the application is told it. */
   const home = (): FromHost & { t: "home" } => ({ t: "home", home: { origin: location.origin, name: new URL(location.origin).host, epoch: session, activation, state: live ? "live" : "lost" } });
 
+  /** Takes the application's frame down, with what it could catch keys by, until its person is done with what the kernel asks. What it asked stays asked. */
+  function alone(): void {
+    if (taken || !shown) return;
+    taken = true;
+    shown.unmount();
+  }
+
   /**
    * What is typed while a card or a form of the kernel's is open is typed
    * to the kernel alone. No browser keeps a frame that its person has
-   * pressed in from taking the focus by a script, so an application that
-   * has the focus then is taken down at once, with what it could catch
-   * keys by, and the focus goes back to where it was. What its person was
-   * asked stays open, and the application is loaded anew once they are
-   * done.
+   * pressed in from taking the focus by a script, drawn or not. So an
+   * application that has the focus then is taken down at once, and so is
+   * one that had it: the page `lost` the focus while its window kept it,
+   * which only the application can have done, whoever has the focus by
+   * now. The focus goes back to where it was, the dialog says what
+   * happened, and the application is loaded anew once its person is done.
    */
-  function keys(): void {
+  function keys(lost = false): void {
     const asked = layer.dialog.open ? layer.dialog : forms.dialog.open ? forms.dialog : undefined;
-    if (!asked || taken || !shown?.focused()) return;
-    taken = true;
-    shown.unmount();
-    status.textContent = TAKEN;
-    const was = held.get(asked) as HTMLElement | null | undefined;
-    (was && asked.contains(was) ? was : asked).focus();
+    if (!asked || taken || !shown || !(shown.focused() || (lost && document.hasFocus()))) return;
+    alone();
+    for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = [TAKEN, false];
+    const was = held.get(asked) as (HTMLElement & { disabled?: boolean }) | null | undefined;
+    (was && asked.contains(was) && !was.disabled ? was : asked).focus();
+  }
+
+  /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
+  function keep(said: Page): void {
+    page = said;
+    try {
+      browser.store.setItem(PAGE, said);
+    } catch {}
   }
 
   /** Loads the application the home names, unless its person is asked or fills in something over the one shown. While the home is not there, nothing is asked of it: neither this nor a sign-out. */
   function load(): void {
     if (taken && !layer.open && !forms.dialog.open) {
       // Its person is done with what they were asked: what the application had open is over with it, and it is loaded anew.
-      if (status.textContent === TAKEN) status.textContent = "";
+      for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = ["", true];
       unload("epoch_over");
     }
     if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
-    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said) });
+    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep, alone });
     shown = { hash: wanted, bridge, assets, ...mount(stage, wanted, (data) => bridge.heard(data)) };
     bridge.raise(session);
     bridge.enable();
     assets.connected(true);
     // Its home is the first thing it hears.
-    shown.tell({ ...home(), ...(draft ? { draft } : {}) });
+    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(page ? { page } : {}) });
     shown.tell({ t: "sys_state", open: false, waiting: 0 });
   }
 
@@ -283,9 +313,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   // What waited for a form to close is loaded once it has.
   forms.dialog.addEventListener("close", load);
-  for (const dialog of [layer.dialog, forms.dialog]) dialog.addEventListener("focusin", ({ target }) => void held.set(dialog, target));
-  // The page is told when it loses the focus, and where that went is known a moment later in every browser. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
-  globalThis.addEventListener?.("blur", (event) => void (event.target === globalThis && browser.clock.after(0, keys)));
+  for (const dialog of [layer.dialog, forms.dialog]) {
+    dialog.addEventListener("focusin", ({ target }) => void held.set(dialog, target));
+    // What had the focus in a dialog is kept while the dialog is open, and no longer.
+    dialog.addEventListener("close", () => void (dialog.open || held.delete(dialog)));
+  }
+  // The page is told when it loses the focus, and the focus is given back a moment later, when every browser takes it. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
+  globalThis.addEventListener?.("blur", (event) => void (event.target === globalThis && browser.clock.after(0, () => keys(true))));
   const looks = () => {
     keys();
     browser.clock.after(KEYS_MS, looks);

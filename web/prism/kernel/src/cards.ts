@@ -277,6 +277,8 @@ export interface Answers {
 
 export class SystemLayer {
   readonly dialog = el("dialog", { class: "system", tabindex: "-1", "aria-labelledby": "card-title", "aria-describedby": "card-sentence" });
+  /** What the kernel says of itself while a card is asked: not the card's words, and none of an answer's. */
+  readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
   readonly #waiting = new Map<string, Card>();
   readonly #answers: Answers;
   #shown: Card | undefined;
@@ -291,7 +293,7 @@ export class SystemLayer {
       if (!this.#shown || this.dialog.open) return;
       this.dialog.showModal();
       this.#answers.guard.arm();
-      (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus();
+      (this.dialog.querySelectorAll("button")[0] ?? this.dialog).focus({ preventScroll: true });
     });
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
   }
@@ -349,10 +351,13 @@ export class SystemLayer {
       ...(first.payload ? [el("pre", { class: "untrusted" }, first.payload)] : []),
       status,
       el("div", { class: "answers" }, ...buttons),
+      this.notice,
     );
     if (!this.dialog.open) this.dialog.showModal();
     this.#answers.guard.arm();
-    (buttons.find((_, at) => safe(offered[at] as Verdict)) ?? this.dialog).focus();
+    // A card longer than its window is read from its beginning: the safe answer has the focus where it stands, and nothing is scrolled to it.
+    (buttons.find((_, at) => safe(offered[at] as Verdict)) ?? this.dialog).focus({ preventScroll: true });
+    this.dialog.scrollTop = 0;
   }
 
   async #answer(card: Card, verdict: Verdict, status: HTMLElement): Promise<void> {

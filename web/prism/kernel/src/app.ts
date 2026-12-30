@@ -32,6 +32,10 @@ export interface Between {
   tell(message: FromHost, bytes?: ArrayBuffer[]): void;
   /** Holds what its person has not sent yet. */
   draft(draft: string): void;
+  /** Holds which page of the application its person is on. */
+  page(page: Page): void;
+  /** Takes the application's page down before a form that a secret is typed in is drawn: with no page there is nobody to listen. What it asked stays asked. */
+  alone(): void;
 }
 
 /** What is open under a number of the application's: a call, a stream by the socket's number for it, or an `asset` or a `host`, which can be called off. */
@@ -102,6 +106,8 @@ export class Bridge {
     switch (message.t) {
       case "draft":
         return void this.#on.draft(message.draft);
+      case "page":
+        return void this.#on.page(message.page);
       case "unsub":
       case "credit":
       case "cancel":
@@ -238,8 +244,11 @@ export class Bridge {
         return this.#pick(message.arg, called);
       case "security":
         return { ok: await showOwn(calls, forms, () => !this.#busy(), called) };
+      case "secret_form":
+        this.#on.alone();
+        return { ok: await forms.secret(called) };
       default:
-        return { ok: await forms[({ secret_form: "secret", pair_form: "pair", share_form: "share", homes: "home" } as const)[message.act]](called) };
+        return { ok: await forms[({ pair_form: "pair", share_form: "share", homes: "home" } as const)[message.act]](called) };
     }
   }
 

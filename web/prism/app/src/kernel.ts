@@ -179,6 +179,11 @@ export class Kernel {
     return this.#bridge.draft(text);
   }
 
+  /** Tells the host which page its person is on: where they come back to when the application is loaded anew. */
+  page(page: Page): void {
+    this.#bridge.page(page);
+  }
+
   /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. */
   async download(file: Saved): Promise<boolean> {
     return "saved" in ((await this.#ask({ t: "host", act: "download", arg: file })) as object);

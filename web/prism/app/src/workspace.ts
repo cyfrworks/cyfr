@@ -46,7 +46,7 @@ export function workspace(transport: Transport): void {
   let threadShown: ThreadView | undefined;
   let keptDraft: string | undefined;
   const kernel = new Kernel(transport, {
-    home(home, { draft, restarted }) {
+    home(home, { draft, page, restarted }) {
       live = home.state === "live";
       homeName.textContent = home.name;
       brand.setAttribute("title", home.name);
@@ -55,6 +55,9 @@ export function workspace(transport: Transport): void {
       status.setAttribute("title", `${STANDING[home.state]} · ${home.name}`);
       appearance.reach(live, restarted);
       threadShown?.reach(live, restarted);
+      // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
+      const was = PAGES.find(([, , place]) => place.page === page)?.[2];
+      if (was && was.page !== "thread") go(was);
       if (draft !== undefined) {
         if (threadShown) threadShown.restoreDraft(draft);
         else keptDraft = draft;
@@ -113,6 +116,7 @@ export function workspace(transport: Transport): void {
     drawer(false);
     listed.hidden = place.page !== "thread";
     document.body.setAttribute("data-page", place.page);
+    kernel.page(place.page);
     shown = view(place);
     main.replaceChildren(shown.element);
     for (const { place: { page }, element } of pages) mark(element, page === place.page);
