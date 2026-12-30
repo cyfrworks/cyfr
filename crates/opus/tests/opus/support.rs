@@ -25,7 +25,7 @@ use opus::testkit::{Hosts, Papers, Tools};
 use opus::{EgressPolicy, LocusEndpoint, Opus, RunView};
 use prima::json::Value;
 use prima::task::BoxFuture;
-use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, Seq};
+use prima::{CardId, Catalog, Ingress, PersonId, Refusal, RunId, ScopeId, ScopeSet, Seq};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, system};
 use sanctum::testing::{
     Account, Directory, FakeCustody, LineAnswer, LiveGate, NoQuota, Parts, alice, athanor_kept,
@@ -71,8 +71,10 @@ pub fn seed() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../seed")
 }
 
-/// A run's fence as the Gate asks for it, as a home wires it.
-pub struct RunFences;
+/// The fence of a run or a turn as the Gate asks for it, as a home wires it: a
+/// run's is Opus's to say, and a turn's a test's.
+#[derive(Default)]
+pub struct RunFences(pub sanctum::testing::Fences);
 
 impl sanctum::ExecutionFences for RunFences {
     fn holds(
@@ -84,7 +86,20 @@ impl sanctum::ExecutionFences for RunFences {
             sanctum::Execution::Run { run, attempt } => {
                 opus::ports::Fences.holds(rows, run, attempt)
             }
-            sanctum::Execution::Turn { .. } => Ok(false),
+            sanctum::Execution::Turn { .. } => self.0.holds(rows, execution),
+        }
+    }
+
+    fn read_scopes(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: sanctum::Execution,
+    ) -> Result<Option<ScopeSet>, Refusal> {
+        match execution {
+            sanctum::Execution::Run { run, attempt } => {
+                opus::ports::Fences.read_scopes(rows, run, attempt)
+            }
+            sanctum::Execution::Turn { .. } => self.0.read_scopes(rows, execution),
         }
     }
 }
@@ -201,6 +216,8 @@ pub struct Home {
     pub hosts: Hosts,
     /// Who the Gate of this opening lets in.
     pub rights: sanctum::testing::Rights,
+    /// The turns of its people that go on, and what each has read.
+    pub turns: sanctum::testing::Fences,
     /// The files its people have, which its runs reach.
     pub papers: Papers,
     /// Opus as a home opens it, whose runs reach the files it keeps itself.
@@ -299,6 +316,7 @@ impl Home {
         let clock = arca::testkit::clock();
         let tasks = Arc::new(sanctum::testing::Inline::default());
         let servers = Servers::default();
+        let turns = sanctum::testing::Fences::default();
         let parts = Parts {
             clock: clock.clone(),
             tasks: tasks.clone(),
@@ -306,7 +324,7 @@ impl Home {
             custody: teller,
             handlers: Arc::new(servers.clone()),
             entries: Arc::new(compendium::ports::Facts),
-            fences: Arc::new(RunFences),
+            fences: Arc::new(RunFences(turns.clone())),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };
@@ -367,6 +385,7 @@ impl Home {
             custody,
             hosts,
             rights,
+            turns,
             papers,
             bare,
             servers,

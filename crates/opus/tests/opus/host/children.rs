@@ -8,7 +8,8 @@ use opus::testkit::starts;
 use prima::json::Value;
 use prima::locus::authority::Authority;
 use prima::locus::worker::Assignment;
-use prima::{RunId, ScopeId, ScopeSet, SharedThreadId};
+use prima::{Generation, RunId, ScopeId, ScopeSet, SharedThreadId, TurnId};
+use sanctum::{Caller, Execution, TurnClaim};
 
 use super::*;
 
@@ -420,6 +421,36 @@ async fn a_parent_has_read_what_its_child_read_before_it_is_handed_its_result() 
         scopes(parent).await,
         ScopeSet::from_iter([own, studio, pair])
     );
+}
+
+/// A turn may tell a run anything it has read, in what it calls it with. So
+/// that is what the run has read too, before it does anything, and what it
+/// starts itself after it.
+#[tokio::test]
+async fn a_run_that_a_turn_starts_has_read_all_its_turn_had() {
+    let (home, mut worker) = family(vec![]).await;
+    let own = ScopeId::Athanor(home.athanor);
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let scopes = async |run| home.run(run).await.unwrap().read_scopes;
+    let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
+    let step = Execution::Turn { turn, fence };
+    home.turns.open(home.me, step);
+    home.turns
+        .reads(home.me, step, &ScopeSet::from_iter([studio]));
+    let caller = Caller::Turn(TurnClaim::new(turn, fence, home.me, None));
+    let run = home.start_as(&caller, None, PARENT, "api#go", json!({}));
+    let run = run.await.unwrap();
+    assert_eq!(scopes(run).await, ScopeSet::from_iter([own, studio]));
+
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    runner.attach(&started).await.ok();
+    let (its_own, _, _) = child(&mut runner, "ck_1", CHILD).await;
+    assert_eq!(scopes(its_own).await, ScopeSet::from_iter([own, studio]));
+
+    // What a person starts was told what they chose to tell it.
+    let theirs = home.start(PARENT, "api#go", json!({})).await;
+    assert_eq!(scopes(theirs).await, ScopeSet::from_iter([own]));
 }
 
 #[tokio::test]

@@ -10,11 +10,11 @@ use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
 use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::FakeBackends;
 use opus::testkit::programs::brain::FakeBrain;
-use prima::ScopeSet;
-use sanctum::testing::person;
+use prima::{ScopeId, ScopeSet, SharedThreadId};
+use sanctum::testing::{athanor_of, person};
 use serde_json::{Value, json};
 
-use super::turns::{Home, home_with_programs, lines, me, raw};
+use super::turns::{Home, home_with_programs, lines, me, raw, turns_of};
 
 const COMMAND: &str = "cyfr-claude-code";
 
@@ -286,7 +286,16 @@ async fn until_posted(
     program: &FakeBrain,
     posts: usize,
 ) {
-    while program.heard("post").len() < posts {
+    until_told(carried, program, ("post", posts)).await;
+}
+
+/// The same until it was told so many of what is called `name`.
+async fn until_told(
+    carried: &mut prima::task::BoxFuture<'static, prima::task::Exit>,
+    program: &FakeBrain,
+    (name, times): (&str, usize),
+) {
+    while program.heard(name).len() < times {
         let left =
             std::future::poll_fn(|cx| std::task::Poll::Ready(carried.as_mut().poll(cx).is_ready()));
         assert!(!left.await, "it has left already");
@@ -756,4 +765,92 @@ async fn what_a_program_took_later_and_answered_is_not_told_to_it_again() {
     assert_eq!(posts.len(), 3);
     assert_eq!(texts(&posts[2]["content"]), ["Go on"]);
     assert_eq!(texts(&posts[2]["context"]), Vec::<String>::new());
+}
+
+/// Somewhere else its person reads.
+fn studio() -> ScopeId {
+    ScopeId::Shared(SharedThreadId::mint(1, [9; 10]))
+}
+
+/// A driver whose program lists the notes each time it is posted something
+/// new, and says nothing once it has them. What its calls came to it answers
+/// when it is told that in words.
+fn listens() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'static {
+    move |told| {
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        let text = told["content"][0]["text"].as_str().unwrap_or_default();
+        match told["t"].as_str() {
+            Some("post") if text.starts_with("What the calls you made came to") => Some(vec![
+                accepted,
+                json!({ "t": "said", "message": "m1", "text": "You have none." }),
+                json!({ "t": "idle", "answered": [told["id"]], "stop": "end_turn" }),
+            ]),
+            Some("post") if text == "What do I know?" => Some(vec![
+                accepted,
+                json!({ "t": "ask", "ask": "k1", "name": "note-list", "arguments": {} }),
+            ]),
+            Some("answer") => Some(vec![accepted]),
+            _ => None,
+        }
+    }
+}
+
+/// `me` asks in `thread`, where the program is told what came from the
+/// studio, and stops it before it says a word of that.
+async fn hears_of_the_studio(home: &Home, program: &FakeBrain, thread: prima::ThreadId) {
+    let none = json!({ "notes": { "notes": [] } });
+    home.tool_says(&none, ScopeSet::from_iter([studio()]));
+    let asks = json!({ "body": "What do I know?", "thread": thread });
+    home.send(&person(me()), "studio", asks).await.unwrap();
+    let mut carried = home.carried().unwrap();
+    until_told(&mut carried, program, ("answer", 1)).await;
+    home.stop(me(), thread).await.unwrap();
+    assert_eq!(carried.await, prima::task::Exit::Done);
+}
+
+/// A program remembers all that was said in its session, also what no message
+/// of the thread tells. Whoever goes on with the session has read that.
+#[tokio::test]
+async fn a_turn_that_goes_on_with_a_session_has_read_what_the_turns_before_it_had() {
+    let (home, program, _service) = thinking(listens()).await;
+    let thread = super::assistant::workspace(&home).await;
+    hears_of_the_studio(&home, &program, thread).await;
+
+    let again = json!({ "body": "Again.", "thread": thread });
+    home.send(&person(me()), "again", again).await.unwrap();
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    assert_eq!(program.heard("start")[1]["session"], "session-1");
+    let turn = *turns_of(&home, thread).await.last().unwrap();
+    let own = ScopeId::Athanor(athanor_of(me()));
+    let read = ScopeSet::from_iter([own, studio()]);
+    assert_eq!(home.drew(turn).await, read);
+}
+
+/// A turn that waited at a card goes on in its session, which a later turn of
+/// the thread went on with meanwhile: the program tells it what it heard then.
+#[tokio::test]
+async fn a_turn_that_goes_on_from_a_card_has_read_what_its_session_heard_meanwhile() {
+    use super::assistant::{asked_on, fires, hears, schedule, workspace};
+    let (home, program, _service) = thinking(listens()).await;
+    sanctum::testing::resident(&home.sanctum, me()).await;
+    let thread = workspace(&home).await;
+    let schedule = schedule(&home, thread, "What do I know?").await;
+    home.tool_says(&asked_on(card()), ScopeSet::new());
+    fires(&home, schedule, thread, 1).await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Waiting");
+    let waits = *turns_of(&home, thread).await.last().unwrap();
+    let own = ScopeId::Athanor(athanor_of(me()));
+    assert_eq!(home.drew(waits).await, ScopeSet::from_iter([own]));
+
+    hears_of_the_studio(&home, &program, thread).await;
+    home.tool_says(&json!({ "notes": { "notes": [] } }), ScopeSet::new());
+    sanctum::testing::settle(&home.sanctum, me(), card(), true).await;
+    hears(&home, "aqua.card").await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    assert_eq!(*turns_of(&home, thread).await.last().unwrap(), waits);
+    let read = ScopeSet::from_iter([own, studio()]);
+    assert_eq!(home.drew(waits).await, read);
 }
