@@ -159,6 +159,7 @@ impl Foundation {
 pub struct Ports {
     pub catalog: Catalog,
     pub entries: Arc<dyn EntryFacts>,       pub tools: Arc<dyn ToolProxy>,
+    pub definitions: Arc<dyn Definitions>,
     pub fences: Arc<dyn ExecutionFences>,   pub handlers: Arc<dyn Handlers>,
     pub directory: Arc<dyn DirectoryTransport>,
     pub custody: Custody,                   pub tasks: Arc<dyn Tasks>,
@@ -172,6 +173,7 @@ Each port in `Ports` is supplied by a higher layer or by `cyfrd` during startup 
 | `catalog` | Generated catalog table (`cyfrd`) | Closed set of generated operations and streams the Gate will admit |
 | `EntryFacts` | `compendium::ports::Facts` | Whether a release exists here, and its manifest digest. Reads only through the `AthanorRead` it receives and holds no state |
 | `ToolProxy` | `opus::ports::ToolTable` | The declaration of a tool offered by an external server, looked up by name. Reads only through the supplied transaction and holds no state |
+| `Definitions` | `opus::ports::DefinitionTable` | What a change to something a person defined adds, and how each part of it stood, for its confirmation; or why that change cannot be made (§4.10). It is asked for the `program_definition` row of the confirmation table alone. Reads only through the supplied transaction and holds no state |
 | `ExecutionFences` | `cyfrd` over stateless `opus::ports::Fences` and `aqua::ports::Fences` | `holds(&AthanorRead, Execution) -> Result<bool, Refusal>`: verifies that a claimed run attempt or turn step fence is still live inside the caller's transaction. From the same row, `read_scopes(rows, execution)` answers what the execution has drawn on so far, and `place(rows, execution)` answers a turn's own thread and its `beside` (§4.12) |
 | `Handlers` | `cyfrd`'s roster | Routes an admitted call or stream subscription by name to its owning domain handler/stream source and returns the outcome |
 | `DirectoryTransport` | `cyfrd` | Fetches raw account directory log bytes over the pinned transport |
@@ -198,11 +200,10 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_vault_envelopes` | *athanor*. Entry, revision, sealed bytes (multiple revisions coexist while an active attempt's disclosure references an older revision) |
 | `sanctum_shares` | *athanor* (the owner's). Subject (a vault entry or a reagent), audience (a person, a shared thread's seated members, or everyone in the home), caps, state |
 | `sanctum_share_uses` | *athanor* (the owner's). Share, person, day, usage count |
-| `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, audience revision for an `aloud` line, revision, state, verdict, deadline |
+| `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, how what a definition is of stood, audience revision for an `aloud` line, revision, state, verdict, deadline |
 | `sanctum_answers` | *athanor*. Standing answers only: caller, line digest, allow or deny verdict, entry or share, expiry (`until`) |
 | `sanctum_disclosures` | *athanor*. Attempt, entry, revision, field—written before the disclosed value leaves |
-| `sanctum_decisions` | Actor, operation, scope, class, payload sizes, digests, idempotency key, persisted `read_scopes` for keyed replay, start and end timestamps (kept 30 days, by the one retention constant of §4.12; anonymous refusals are counted in memory with zero database writes) |
-| `sanctum_rates` | Caller, bucket, count, window |
+| `sanctum_decisions` | Actor, operation, scope, class, payload sizes, digests, idempotency key, persisted `read_scopes` for keyed replay, start and end timestamps, and how many more calls of the same caller, name, and class the row counts (§4.1). Kept 30 days, by the one retention constant of §4.12 |
 | `sanctum_settings` | Home settings, capacity caps, and their revision |
 | `sanctum_cursors`, `sanctum_parked` | State for Sanctum's outbox consumers |
 
@@ -235,7 +236,10 @@ All other Sanctum mutations emit signals rather than durable outbox records—in
 The ten admission steps are specified in [Security](../SECURITY.md) §4. Sanctum enforces them with the following implementation rules:
 
 - The catalog table is a compile-time `match` over a generated enum; no operation can be registered at runtime. An external server's tool is not a catalog operation—calling one is, and `ToolProxy` supplies its schema.
-- Steps 1 through 7 read from a single database snapshot. Steps 9 and 10 execute as a single write in the audit lane. An unrecorded read performs no database write.
+- Steps 1 through 7 read from a single database snapshot, and who holds the call's key with them. A call that is made again under its key takes nothing on, so it is not held to the storage reserve, and is answered without a write. The same snapshot says whether the call used the signature it names already, and one that did is let on to step 9. Any other signature is looked at in a write, with what it was given for (§4.10), and a call without one has its card raised there. Steps 9 and 10 of a first call execute as a single write in the audit lane, which looks at the key again. Where that finds no room, a read goes on, and so does an answer to a card, to be told what its surface may not give: with no decision of its own it settles nothing, though there be room by then. An unrecorded read performs no database write.
+- **What only takes authority away writes nothing before it is done** (`taken`). Step 10 is the last step of the transaction that takes something: `Core::enter` asks Arca for it (`WriteTx::before_commit`), so it holds for every owner in every crate. The row is written only if that transaction changed something, has already ended well, and holds the key, also after a restart. What waits to be unlocked has no row: a lock that ends it counts as a change all the same, and it goes with the commit, as a device's connections do. A second call under the key that comes meanwhile is answered `unavailable` and asked to come again. `room::only_takes_away` says which calls these are, from the declaration, the arguments, and for `system.settle` the card.
+- **What ended with no row of its own is kept or counted** (`tally`): a refusal at any step or by the owner, of an unrecorded read too; a call that took nothing; and a subscription. A call whose caller goes before it is answered, or before its refusal is written, is counted too, once none of its transactions waits for the writer and if none of them wrote its row. A caller has 100 rows an hour for calls and 100 for subscriptions. Past those, and while nothing can be written, one row in memory for each name and class counts them, and the hourly sweep writes it with `more`. The last sweep, as the home closes, waits for what is still to be written or counted, and writes in the control lane. It has five seconds for all of it from when the home is told to close, whatever the hourly sweep is at then. What it cannot write is lost, and `cyfrd` says so.
+- How often anyone tries is counted in memory (`rates`), in windows of one minute, and no count is a row. Of those the home does not know, at most 4,096 are counted at once for each kind of try, and past that whoever tried least is forgotten.
 - Decoding uses `serde` with unknown fields denied, followed by schema bounds generated as code from the same contract file.
 - A caller without a seat in a shared thread receives `not_found`, built from the same refusal value and read sequence as a nonexistent thread.
 
@@ -276,7 +280,7 @@ Every person admitted to a home has one private athanor that tracks their lifecy
 - An athanor is created with its person in a single transaction and belongs to them permanently. No operation transfers ownership, adds another member, or creates a second athanor for the same person.
 - No operation takes an athanor ID as an argument; the athanor is always derived from the caller. The only cross-athanor mechanism is an explicit share (§4.6).
 - An administrator can archive a person's athanor, inspect its storage size, and erase it unread after the retention period, but cannot open or read it.
-- Purging runs via `sanctum.athanor.purging` ([Arca](arca.md) §4.4): every domain deletes its own data first, and Sanctum deletes the athanor record last.
+- Purging runs via `sanctum.athanor.purging` ([Arca](arca.md) §4.4): every domain deletes its own data first, and Sanctum deletes the athanor record last. The person stays known to the door, whose list then says `erased` of them: the home has nothing they kept any more. The disk of their programs is not waited for. Opus asks Locus to remove it once its own rows are gone, and asks again until Locus has ([Opus](opus.md)), so it may still be there while Locus is away. Whether they are let in is said apart from that: somebody let in again has nothing here until they sign in.
 
 ### 4.4 Shared threads
 
@@ -394,10 +398,10 @@ Sanctum owns vault metadata, sealed envelopes, and intake coordination, delegati
 
 **Provider grants.** `vault.authorize` connects an account its person signs in to at a provider. One shape serves both hosts, pinned by `oauth_return.json`, and the provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback` ([Prism](prism.md) §4.8, [Emissary](emissary.md) §4.8):
 
-- **What the pending grant holds.** Its person, the `session_id` that asked, the entry, the provider client, `returns`, the digest of what its card said of the account that is there, and its expiry, 10 minutes after it was asked.
+- **What the pending grant holds.** Its person, the `session_id` that asked, the entry, the provider client, the digest of what its card said of the account that is there, and its expiry, 10 minutes after it was asked. `returns` is said by `state` alone.
 - **`state`** is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. Sanctum stores its SHA-256 hash, and it is good once.
 - **PKCE.** Teller makes the verifier at `begin` and never releases it; the provider URL in `authorizing` carries only the challenge ([Teller](teller.md) §4.5).
-- **What the callback checks.** `POST /auth/oauth/callback {state, code}` arrives under a session. Sanctum requires that the posting session is the session that asked, that the grant is pending and unexpired, and that the `state` is unused. Anything else is refused, and the grant stays pending until it expires. Only then does Teller redeem the code with the verifier.
+- **What the callback checks.** `POST /auth/oauth/callback {state, code}` arrives under a session. Sanctum requires that the posting session is the session that asked, that the grant is pending and unexpired, and that the `state` is unused. Anything else is refused, and the grant stays pending until it expires. One transaction finds all of that so, with the session still standing, and spends the grant. Only then does Teller redeem the code with the verifier. A grant that was asked for since, for the same entry, stands: what the older return comes to is dropped, and the account is as it was until the newer one is brought back.
 - **A grant is bound to the session that asked.** A return posted under any other session, a new one of the same person included, completes nothing, and the grant expires unredeemed.
 
 ### 4.10 Cards
@@ -425,6 +429,8 @@ Every card follows one lifecycle state machine:
 
 - **Commit before stream:** Raising a card commits its row inside the requester's transaction and emits the `sanctum.card.raised` signal. The `system.cards` stream on the system lane reads those rows and delivers them to every surface that person has open; surfaces connecting later catch up from the open rows.
 - **Card payload and untrusted text:** A card holds its kind, owning person, requester, digest of what is asked, a preview of at most 32 labeled facts of at most 512 characters each, revision, and deadline. Prompt wording comes strictly from the catalog or manifest; external text lives in a dedicated untrusted field and is rendered inert.
+- **What a change of a definition shows** *(Not built yet for a program)*: What the change adds stands first, each part of it whole and apart from the next. Then come the rest, with what leaving an argument out allows said as well, and how each part that changes stood until now. What stays or stood may be shortened to one fact; what is added never is. The thing's owner says all of this for the revision the change was made from, through `Definitions`, and a change it would refuse is refused before anyone signs. A credential its person took back, or changed, is given again only by a card that says so. A card keeps a digest of what it said first and of how each credential the change gives stood then: which secret its person entered or which account they authorized, and all they said of it. An account whose tokens were only renewed stands as it did. The digest is compared once more as the call is let in, and in the transaction that makes the change. Where it is another, nothing is written and another card is asked for.
+- **What is removed takes its cards with it:** As a definition is removed, each confirmation that waits for it is withdrawn, and one that was signed and not used lets nothing on (`Cards::removed`).
 - **Single settlement operation:** Any card settles via `system.settle {card, revision, verdict}`, with `signed` beside a *sign*. The first settlement wins; a later attempt returns `conflict` with the recorded verdict.
 - **Strict ownership:** Only the person who owns the run, turn, or change may settle the card (for a shared resource, that is its owner). Nobody else—including an administrator—can view or settle it.
 - **One action, one card:** A person is never asked twice for the same action.
@@ -514,7 +520,7 @@ A live seat says that a person may be in a thread. It does not say that this tur
 
 - **One constant.** The Gate keeps a `keyed` call's decision record, with its key and `read_scopes`, for 30 days. That is Sanctum's one idempotency-retention constant, and an owner keeps its answers to keyed calls by the same one (`canvas_answers`, [Canvas](canvas.md) §3.5).
 - **If the kept answer goes first,** a repeat is `uncertain`. **If the Gate's record goes first,** the key is free: the next call under it is a first call, and its answer replaces the row its owner kept.
-- **What a crash leaves is `uncertain`.** The Gate writes that a call ended, and what its answer was read from, after the handler's commit. If `cyfrd` ends between the two, the handler's write stands and the Gate cannot vouch for its answer: a repeat is refused as `uncertain`, and no owner answers in the Gate's place (§4.14).
+- **What a crash leaves is `uncertain`.** The Gate writes that a call ended, and what its answer was read from, after the handler's commit. If `cyfrd` ends between the two, the handler's write stands and the Gate cannot vouch for its answer: a repeat is refused as `uncertain`, and no owner answers in the Gate's place (§4.14). A call that only takes authority away has its ending in the handler's commit (§4.1), and leaves nothing uncertain.
 
 ### 4.13 Declared restore
 
@@ -557,7 +563,7 @@ Sanctum handles concurrent revocations, races, and outages according to the foll
 
 Every commit that takes authority away counts itself once and emits `sanctum.authority.reduced` in the same transaction (`RowsMut::reduces`), so that no older file can bring it back once the witness was told ([Arca](arca.md) §4.8–§4.9). Three rules say which commits those are, and the first two rely on nobody who writes a handler:
 
-- **By operation.** `Core::enter` counts every transaction that a call enters whose arguments and declaration only take authority away (`room::only_takes_away`). An owner writes only in a transaction it entered so, whichever crate it is in: `run.stop` and `entry.deactivate` are counted as `door.deny` is.
+- **By operation.** `Core::enter` counts every transaction that a call enters whose arguments and declaration only take authority away (`room::only_takes_away`), if it changes anything. An owner writes only in a transaction it entered so, whichever crate it is in: `run.stop` and `entry.deactivate` are counted as `door.deny` is.
 - **By row.** Each change of Sanctum's own rows is compared with the row it replaces (`witness/takes.rs`): a person let in, an administrator, a session, a device, a standing, a chat's *allow once*, a credential's destination, a share, a seat, a door rule, an invitation, a setup token, a link installation, a standing answer, a card that allows something once, a cap of the home's settings. So what no operation asked for is counted too: an account that its directory closed, a key that is gone from it, a code that was used, an answer to code that is no longer active. A key that an account no longer lists is counted as the home reads that, though nothing the key had opened is left to end. A card is counted where it is denied or canceled, and where what it allowed once is used or its time is cut short: an older file would allow it once more.
 - **By owner.** What an operation takes from an owner's own rows is seen by that owner alone, where the declaration does not say it. It says so in its transaction (`Admitted::takes_away`), which changes nothing of how the call is admitted: Compendium for an entry that is removed while it is on, and Opus for a program with another command, fewer hosts, or less of a kept folder, and for a tool server at another address or with fewer tools.
 
@@ -574,7 +580,7 @@ Every change to Sanctum must maintain seven security invariants:
 3. Tokens and pairing codes are stored exclusively as SHA-256 hashes and compared in constant time. Every token has at least 128 bits of entropy, except short-lived single-use pairing codes, which are tried at most five times.
 4. No function discloses why a shared thread, person, or entry is missing to a caller who is not authorized to see it.
 5. Administrator status never yields an `AthanorGrant` or a `SeatCheck`; no such code path exists.
-6. A decision record is written before the handler runs, for every operation the catalog marks `recorded`. If it cannot be written, the operation is refused—except for operations that reduce authority. A pure read the catalog marks unrecorded is admitted without one. `canvas.tell` is such a read: what it tells reaches the other seated screens only as an ephemeral `canvas.presence` item, and neither the admission nor the delivery leaves a record ([Security](../SECURITY.md) §1.3 item 16). Being unrecorded covers an admission alone: a refusal to an authenticated caller is recorded whatever the operation.
+6. A decision record is written before the handler runs, for every operation the catalog marks `recorded`. If it cannot be written, the operation is refused. Two kinds are written otherwise. One that only takes authority away is recorded in the transaction that takes something, or not at all if it took nothing (§4.1). One that a home with no room lets in all the same, a read, is recorded by how it ended. A pure read the catalog marks unrecorded is admitted without a record. `canvas.tell` is such a read: what it tells reaches the other seated screens only as an ephemeral `canvas.presence` item, and neither the admission nor the delivery leaves a record ([Security](../SECURITY.md) §1.3 item 16). Being unrecorded covers an admission alone: a refusal to an authenticated caller is recorded whatever the operation and whoever refused it, by a row of its own or in the count of one.
 7. Adding a capability, line kind, permission ceiling, or `fresh` confirmation row requires updating [Security](../SECURITY.md) first.
 
 ## 6. Testing and speed budget

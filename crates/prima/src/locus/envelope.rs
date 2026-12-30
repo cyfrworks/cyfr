@@ -8,7 +8,7 @@
 //! members. The version is read before anything else: a request at another
 //! version is `unknown_version`, and an answer at another is lost.
 
-use crate::json::{self, Members, Value};
+use crate::json::{self, MAX_DEPTH, MAX_VALUES, Members, Value};
 
 /// The version every request and answer carries as `v`.
 pub const VERSION: u64 = 5;
@@ -18,6 +18,19 @@ pub const AUTH_HEADER: &str = "x-cyfr-auth";
 
 /// The most bytes a request's body spans.
 pub const MAX_BODY_BYTES: usize = 1024 * 1024;
+
+/// The most values a request's body has: one for each four of its bytes.
+pub const MAX_BODY_VALUES: usize = MAX_BODY_BYTES / 4;
+
+/// The most lists and objects nested in one another in a guest's document
+/// that a request carries among its arguments: the body and the arguments
+/// are the two around it. A runner refuses its guest a deeper one, which the
+/// home would read none of.
+pub const MAX_ARGUMENT_DEPTH: usize = MAX_DEPTH - 2;
+
+/// The most values of such a document, which leaves the rest of its body
+/// more than it has.
+pub const MAX_ARGUMENT_VALUES: usize = MAX_BODY_VALUES / 4 * 3;
 
 /// Whether asking again is safe when an answer is lost.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -64,7 +77,7 @@ fn at_this_version(members: &Members) -> bool {
 /// The operation and arguments a request's body names. Which operations
 /// there are is its reader's to say.
 pub fn read_request(body: &[u8]) -> Result<(String, Members), BodyRefusal> {
-    let Ok(Value::Object(mut members)) = json::read_carried(body) else {
+    let Ok(Value::Object(mut members)) = json::read_carried(body, MAX_BODY_VALUES) else {
         return Err(BodyRefusal::Malformed);
     };
     if !at_this_version(&members) {
@@ -116,7 +129,7 @@ pub enum Answer {
 }
 
 pub fn read_answer(body: &[u8]) -> Answer {
-    let Ok(Value::Object(mut members)) = json::read_carried(body) else {
+    let Ok(Value::Object(mut members)) = json::read_carried(body, MAX_VALUES) else {
         return Answer::Lost;
     };
     if !at_this_version(&members) {
@@ -153,15 +166,6 @@ mod tests {
     fn worker_api_request_bodies() {
         const CALLBACKS: [&str; 3] = ["kill", "start", "status"];
         for case in vectors("worker_api").cases("request_bodies") {
-            // A body nested past every other reader's depth: the carried one
-            // takes it.
-            if case.get("go").is_some() {
-                assert_eq!(
-                    read_request(text(&case["body"]).as_bytes()),
-                    Err(BodyRefusal::Malformed)
-                );
-                continue;
-            }
             let read = read_request(text(&case["body"]).as_bytes()).and_then(|(op, args)| {
                 CALLBACKS
                     .contains(&op.as_str())

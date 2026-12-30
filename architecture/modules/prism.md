@@ -433,7 +433,7 @@ A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider
  POST /auth/oauth/callback ─► Sanctum checks the grant ─► Teller redeems the code with the verifier
 ```
 
-- **What Sanctum binds.** The pending grant holds its person, the `session_id` that asked, the entry, the provider client, `returns` (`browser` or `native`), and its expiry, 10 minutes. `state` is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. The home stores its hash, and it is good once. The prefix tells the static callback page which way to return without its reading anything else.
+- **What Sanctum binds.** The pending grant holds its person, the `session_id` that asked, the entry, the provider client, and its expiry, 10 minutes. `returns` (`browser` or `native`) is said by `state`, which is `n.` for a native grant or `b.` for a browser one, followed by 32 random bytes as 43 characters of unpadded base64url: 45 characters, none of which a URL escapes. The home stores its hash, and it is good once. The prefix tells the static callback page which way to return without its reading anything else.
 - **PKCE.** Teller makes the verifier and never releases it; the provider URL carries only the challenge. A code brought by anyone else, for any other request, fails the exchange.
 - **The callback page** clears its own address at once. For `b.` it posts `state` and `code` itself, under the session cookie. For `n.` it shows one button, because a browser opens a private-use link only after a press, and the link carries `state` and `code` and nothing else.
 - **The answer** is `authorizing {entry, url, expires_at}`: the entry being connected, the provider's page, and when the grant lapses.
@@ -595,6 +595,7 @@ The renderer draws one thread's canvas document ([canvas.md](canvas.md) §4.1–
 - **One rule merges them.** For each node ID the reducer keeps the highest revision it was told anything at: the `changed` of a `NodeView`, or the revision a `gone` carries. It takes a view or a `gone` only at a higher revision than that, whichever way it came, page or item.
 - **A removal leaves its revision behind.** A page that was on its way when a node was removed therefore cannot bring it back. The reducer forgets those revisions once the reading's last page is in.
 - **A reused ID.** A node's `made` says which node an ID names. A view with a later `made` is a new node under the same rule, and nothing local—selection, draft, or pick—carries over to it.
+- **A reused asset ID.** An asset's ID is free again once the home releases its file ([canvas.md](canvas.md) §4.7), and may name another later. The facts of a file are kept with the node whose view brought them. Whatever is made of a file, and why one is not drawn, is kept by its `blob` and never by its ID, a material's picture included.
 - **Attribution is the node's.** A node's own `changed` and `by` say who wrote it last. A batch's `by` says only who made that revision.
 - **Every page makes progress.** The home bounds each node together with the asset facts it names, so that any one node fits a page ([canvas.md](canvas.md) §3.7, §4.4). A page that brings no node and no end is a fault of the home: the renderer shows it and does not ask again in a loop.
 - **A reading starts over**, from the first page and with nothing kept, on `gap`, on `{reread: true}`, when a stream that ended is opened again without a cursor, and when the home's activation changed, which the host reports by ending the stream as `activation_changed` (§3.1). Each reading has its own number, and an answer an earlier reading asked for is dropped.
@@ -653,9 +654,10 @@ The renderer draws one thread's canvas document ([canvas.md](canvas.md) §4.1–
 | Checked | Desk: the home's bound | Hand |
 |---|---|---|
 | One asset's bytes; assets of a canvas; their bytes together | 20 MB; 64; 200 MB | The same |
-| Triangles per asset; per scene | 500,000; 1,500,000 | 200,000; 400,000 |
+| Rendering cost per asset; per scene ([canvas.md](canvas.md) §4.4) | 1,000,000; 3,000,000 | 400,000; 800,000 |
 | Vertices per asset | 1,000,000 | 400,000 |
 | glTF nodes; morph targets of a mesh | 4,096; 128 | The same |
+| Adjustments to starting positions per model file ([canvas.md](canvas.md) §4.11) | 8,000,000 | The same |
 | Movements; joints per skin | 64; 256 | 32; 128 |
 | Scenes; nodes in one; lights in one | 8; 1,000; 8 | The same |
 | Copies by one `again`; by one scene | 10,000; 50,000 | 2,000; 10,000 |

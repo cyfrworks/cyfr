@@ -1168,10 +1168,14 @@ func runUp(ctx context.Context, out io.Writer, pull bool) error {
 	default:
 	}
 	if startErr != nil {
+		if local := (startedLocally{}); errors.As(startErr, &local) {
+			warnLocusWall(context.WithoutCancel(ctx), e, out)
+		}
 		sayUnusedSetup(out, words, startErr)
 		return startErr
 	}
 	fmt.Fprintln(out, "CYFR is running.")
+	warnLocusWall(context.WithoutCancel(ctx), e, out)
 	// The link, where it is on, read under the lock from the stack this
 	// started: one that is not ready in its time is said, never a failed
 	// start, and an interrupt ends the wait at once, the stack left as started.

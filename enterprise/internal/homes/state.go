@@ -33,7 +33,7 @@ const (
 	HandedOver Event = "handed over"
 	Arrived    Event = "arrived"
 	Reclaimed  Event = "reclaimed"
-	// Deleted is a home an operator removed.
+	// Deleted is a home an operator removes, as often as it is asked for.
 	Deleted Event = "deleted"
 )
 
@@ -49,7 +49,7 @@ var moves = map[store.State]map[Event]store.State{
 	store.Barred:   {RestoreDeclared: store.Closed},
 	store.Moving:   {Answered: store.Open, Ended: store.Moving, Arrived: store.Removed, Reclaimed: store.Closed},
 	store.Standby:  {Answered: store.Open, Ended: store.Standby, Arrived: store.Removed},
-	store.Removed:  {},
+	store.Removed:  {Deleted: store.Removed},
 }
 
 // Next is the state a home in from is in after the event, and whether the

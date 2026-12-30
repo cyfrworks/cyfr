@@ -35,7 +35,7 @@ pub mod source {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             if let Some(value) = &self.content {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("content", value)?;
             }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             ::prima::op::check_text("path", &self.path, 1, 1024)?;

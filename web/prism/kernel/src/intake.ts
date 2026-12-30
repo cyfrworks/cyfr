@@ -10,7 +10,7 @@ import { fromBase64Url, toBase64Url, utf8 } from "./bytes.ts";
 import { seal } from "./hpke.ts";
 import { canonical } from "./jcs.ts";
 import { isObject } from "./wire/port.ts";
-import { lines, words } from "../../shared/src/lists.ts";
+import { byLines, byWords } from "../../shared/src/lists.ts";
 
 /** The answer of `vault.intake`. */
 export interface Intake {
@@ -53,11 +53,11 @@ const bare = (path: string) => (path.length > 1 && path.endsWith("/") ? path.sli
  */
 export function destinationOf(hosts: string, paths: string, methods: string, held?: { hosts: string[]; paths: string[]; methods: string[] }) {
   return {
-    hosts: words.read(hosts.toLowerCase(), held?.hosts),
+    hosts: byWords.read(hosts.toLowerCase(), held?.hosts),
     scheme: "https",
     port: 443,
-    methods: words.read(methods.toUpperCase(), held?.methods),
-    paths: lines.read(paths, held?.paths).map(bare),
+    methods: byWords.read(methods.toUpperCase(), held?.methods),
+    paths: byLines.read(paths, held?.paths).map(bare),
   };
 }
 

@@ -86,6 +86,17 @@ impl Asking for Allow {
         Ok(())
     }
 
+    /// Nobody takes anything back here.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
+    }
+
     /// One bound to where the server is.
     fn tool_server(
         &self,
@@ -228,6 +239,17 @@ impl Asking for Refuse {
         _definition: &Definition,
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
+    }
+
+    /// Nothing was given.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
     }
 
     fn tool_server(
@@ -389,6 +411,17 @@ pub async fn may_do(sanctum: &Sanctum, entry: EntryId, scopes: &[&str]) {
         rows.set_entry(&row)
     });
     made.await;
+}
+
+/// Has a stored credential be called `name`.
+pub async fn renames(sanctum: &Sanctum, entry: EntryId, name: &str) {
+    let name = name.to_owned();
+    let renamed = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.name = name;
+        rows.set_entry(&row)
+    });
+    renamed.await;
 }
 
 /// Has a restore of the home hold a stored credential back.

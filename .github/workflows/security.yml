@@ -102,11 +102,7 @@ jobs:
           persist-credentials: false
 
       - name: Install the Rust release rust-toolchain.toml names
-        run: |
-          set -euo pipefail
-          channel="$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)"
-          [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
-          rustup toolchain install "$channel" --profile minimal
+        uses: ./.github/actions/rust
 
       - name: Cache cargo-deny
         id: cargo-deny-cache
@@ -129,9 +125,8 @@ jobs:
 
   security-scan-harness:
     name: Security Scan Wrapper Tests
-    # On arm64, as each job below it, since no processor matters to them: a
-    # machine of that kind is mostly free at once, and one of the others is
-    # waited for.
+    # On arm64, as each job below it, since no processor matters to them: fewer
+    # jobs wait for a machine of that kind.
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:

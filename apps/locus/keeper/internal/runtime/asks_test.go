@@ -99,27 +99,20 @@ func TestEveryStartOfTheVectorsIsAnsweredAsItSaysAndOnlyTheAcceptedOneRuns(t *te
 func TestEveryQuestionThatDoesNotReadIsRefusedByItsName(t *testing.T) {
 	var v struct {
 		RequestBodies []struct {
-			Why      string    `json:"why"`
-			Body     string    `json:"body"`
-			Callback string    `json:"callback"`
-			Error    *string   `json:"error"`
-			Go       *struct{} `json:"go"`
+			Why      string  `json:"why"`
+			Body     string  `json:"body"`
+			Callback string  `json:"callback"`
+			Error    *string `json:"error"`
 		} `json:"request_bodies"`
 	}
 	vector(t, "worker_api.json", &v)
 	r := startService(t)
 	refused := 0
 	for _, c := range v.RequestBodies {
-		want := ""
-		switch {
-		case c.Go != nil:
-			// Go's reader refuses it before anything of it is read.
-			want = "malformed"
-		case c.Error != nil:
-			want = *c.Error
-		default:
+		if c.Error == nil {
 			continue
 		}
+		want := *c.Error
 		refused++
 		if status, answer := askOver(t, r.stream, "kill", []byte(c.Body)); status != 400 || answer != `{"v":5,"error":"`+want+`"}` {
 			t.Errorf("%s: answered %d %s; want %s", c.Why, status, answer, want)
