@@ -93,17 +93,23 @@ func (r *restorer) barSaid() string {
 	if err := r.record(); err != nil {
 		return fmt.Sprintf("it could not be barred from starting (%v), so do not start it", r.redactor().Text(err.Error()))
 	}
-	env, err := folderFile{name: ".env", linked: true}.read()
+	now, err := folderFile{name: ".env", linked: true}.read()
 	if err == nil {
-		env, err = r.barred(env)
-	}
-	if err == nil {
-		_, err = env.put()
+		err = r.barOver(now)
 	}
 	if err != nil {
 		return fmt.Sprintf("cyfr does not start it. The bar could not be put into .env as well (%v), so do not start it with docker compose", r.redactor().Text(err.Error()))
 	}
 	return "it stays barred from starting"
+}
+
+// barOver puts the bar's line into .env while that is still now.
+func (r *restorer) barOver(now folderFile) error {
+	env, err := r.barred(now)
+	if err == nil {
+		_, err = env.replace(now)
+	}
+	return err
 }
 
 // barFrom is where a person who declares the restore by hand takes the bar away.
@@ -121,7 +127,7 @@ func (r *restorer) lowerBarrier() error {
 		return engineFailure(err)
 	} else if values[restoreBarrier] != "" {
 		now := env
-		if r.held[".env"].is(now) {
+		if r.held[".env"].same(now) {
 			env.data, err = r.restoredEnv()
 		} else if env.data, err = access.EditEnv(now.data, nil, []string{restoreBarrier}); err != nil {
 			err = engineFailure(err)

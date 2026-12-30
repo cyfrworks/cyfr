@@ -4,7 +4,6 @@
 package cmd
 
 import (
-	"bytes"
 	"errors"
 	"fmt"
 	"maps"
@@ -12,58 +11,64 @@ import (
 	"strings"
 )
 
-// A restore changes files of CYFR's folder that a person may save into at any
-// moment, while it works too. So it changes one only while it is what it was when
-// the restore looked, and notes each change it has made: what was there, and what
-// it left. Going back undoes those and nothing else, each while the file is still
-// what the change left. Whatever else is there is the person's.
+// A restore and an update change files of CYFR's folder that a person may save into
+// at any moment, while they work too. So they change one by replace alone: only
+// while it is what it was when they looked, and noting what was there and what they
+// made. Going back undoes those changes and nothing else, by replace again, each
+// while the file is still what was made. Whatever else is there is the person's.
 
-// fileChange is a change that was made of a file.
-type fileChange struct {
-	before folderFile
-	// left is the file as the change left it, nil where that could not be told.
-	left *folderFile
-}
+// fileChange is a change that was made of a file: what was there before it, and the
+// file it put there or that there is none.
+type fileChange struct{ before, left folderFile }
 
-// replace makes the file what f is, where it is still held, and answers the change:
-// nil where none was made, since the file is so already or an error came first. One
-// that was made is answered with the error that came after it.
+// looking is called with the file's name right before replace looks at it a last
+// time. Tests change it, to save it then.
+var looking = func(name string) {}
+
+// errAnother is of a file that is not what it is expected to be.
+var errAnother = errors.New("is another than it was a moment ago, and is left as it is")
+
+// another is the refusal of such a file.
+func (f folderFile) another() error { return fmt.Errorf("%s %w", f.says(), errAnother) }
+
+// replace makes the file what f is, durably, where it is still held, by its bytes
+// and its permissions, and answers the change: nil where none was made, since the
+// file is so already or an error came first. One that was made is answered with the
+// error that came after it.
+//
+// Its own file is whole and on the disk before it looks a last time (lay), and it
+// takes nobody's place where held is none. Between that look and the rename or the
+// removal is an instant in which no system says that somebody saves: what is saved
+// in it is lost. What it left is the file it prepared, never what is read there
+// afterwards, which may be somebody's already.
 func (f folderFile) replace(held folderFile) (*fileChange, error) {
 	now, err := f.read()
 	if err != nil || f.is(now) {
 		return nil, err
 	}
-	if !held.is(now) {
+	if !held.same(now) {
 		return nil, f.another()
 	}
-	made, err := f.put()
-	if !made {
+	left := f
+	if f.gone {
+		err = f.remove(held)
+	} else {
+		left, err = f.lay(held)
+	}
+	if err != nil {
 		return nil, err
 	}
-	change := &fileChange{before: now}
-	if left, readErr := f.read(); readErr == nil && left.gone == f.gone && bytes.Equal(left.data, f.data) {
-		change.left = &left
-	}
-	return change, err
+	return &fileChange{before: now, left: left}, f.sync()
 }
 
-// another is the refusal of a file that somebody changed meanwhile.
-func (f folderFile) another() error {
-	return fmt.Errorf("%s is another than it was a moment ago, and is left as it is", f.says())
-}
-
-// undo puts back what was there before the change, and answers whether it did: not
-// where the file is no longer what the change left, which stays.
+// undo puts back what was there before the change, and answers whether that is
+// there: not where the file is no longer what the change left, which stays.
 func (c *fileChange) undo() (bool, error) {
-	if c.left == nil {
-		return false, fmt.Errorf("%s could not be checked after it was changed, and is left as it is", c.before.says())
+	_, err := c.before.replace(c.left)
+	if errors.Is(err, errAnother) {
+		return false, nil
 	}
-	now, err := c.before.read()
-	if err != nil || !c.left.is(now) {
-		return false, err
-	}
-	_, err = c.before.put()
-	return true, err
+	return err == nil, err
 }
 
 // change makes f of a file of CYFR's folder and notes it.
@@ -73,9 +78,7 @@ func (r *restorer) change(f folderFile) error { return r.note(f.replace(r.held[f
 func (r *restorer) note(change *fileChange, err error) error {
 	if change != nil {
 		r.changes = append(r.changes, change)
-		if change.left != nil {
-			r.held[change.before.name] = *change.left
-		}
+		r.held[change.before.name] = change.left
 	}
 	return err
 }
@@ -107,7 +110,7 @@ func (r *restorer) theirs() []string {
 	var names []string
 	for _, name := range slices.Sorted(maps.Keys(r.held)) {
 		held := r.held[name]
-		if now, err := held.read(); err != nil || !held.is(now) {
+		if now, err := held.read(); err != nil || !held.same(now) {
 			names = append(names, held.says())
 		}
 	}

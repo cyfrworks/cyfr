@@ -314,78 +314,17 @@ func checkScaffoldPart(s *snapshotFiles) error {
 // putScaffoldBack puts each of the scaffold files names back as the
 // snapshot at dir holds it, as it stood before the update: the snapshot's
 // bytes where scaffold/ holds the file, and no file where the update
-// created it, each through putProjectFile, an os.Root of the
-// project, as cyfr update writes them.
+// created it.
 func putScaffoldBack(dir string, names []string) error {
 	for _, name := range names {
 		data, err := os.ReadFile(filepath.Join(dir, "scaffold", filepath.FromSlash(name)))
-		if errors.Is(err, fs.ErrNotExist) {
-			if err := removeProjectFile(name); err != nil {
-				return fmt.Errorf("remove %s: %w", name, err)
-			}
-			continue
-		}
-		if err != nil {
+		gone := errors.Is(err, fs.ErrNotExist)
+		if err != nil && !gone {
 			return err
 		}
-		if err := putProjectFile(name, data, 0644, func(tmp string) error { return access.Settle(tmp, 0644) }); err != nil {
+		if _, err := (folderFile{name: filepath.FromSlash(name), data: data, mode: 0644, gone: gone}).put(); err != nil {
 			return fmt.Errorf("put %s back: %w", name, err)
 		}
-	}
-	return nil
-}
-
-// putProjectFile writes data over the project's file name, mode, its directory
-// made first, through a synced temporary file beside it renamed into place, so it
-// holds its old bytes or data whole. A link at name itself is replaced, never
-// followed, and none on the way to it leads out of the project (an os.Root of it).
-// The temporary file is this account's alone, and settle says on Windows who else
-// may open it before its first byte.
-func putProjectFile(name string, data []byte, mode os.FileMode, settle func(tmp string) error) error {
-	if err := scaffold.MakeDir(path.Dir(filepath.ToSlash(name))); err != nil {
-		return err
-	}
-	root, err := os.OpenRoot(".")
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	osName := filepath.FromSlash(name)
-	tmp, err := access.CreatePrivate(filepath.Dir(osName), "."+filepath.Base(osName)+".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(tmp.Name())
-	made, err := tmp.Stat()
-	if err == nil {
-		var inside os.FileInfo
-		if inside, err = root.Stat(tmp.Name()); err == nil && !os.SameFile(made, inside) {
-			err = fmt.Errorf("%s does not lie in this project", name)
-		}
-	}
-	if err == nil {
-		err = errors.Join(tmp.Chmod(mode), settle(tmp.Name()))
-	}
-	if err == nil {
-		err = writeAll(tmp, data)
-	}
-	if err = errors.Join(err, tmp.Sync(), tmp.Close()); err != nil {
-		return err
-	}
-	return root.Rename(tmp.Name(), osName)
-}
-
-// removeProjectFile removes the project's file name through an os.Root of
-// the project, as putProjectFile writes one, so no link carries the
-// removal outside; one that is not there is no failure.
-func removeProjectFile(name string) error {
-	root, err := os.OpenRoot(".")
-	if err != nil {
-		return err
-	}
-	defer root.Close()
-	if err := root.Remove(filepath.FromSlash(name)); err != nil && !os.IsNotExist(err) {
-		return err
 	}
 	return nil
 }
@@ -708,8 +647,37 @@ func (r *restorer) run() error {
 		return fmt.Errorf("cyfr restore could not cancel the tailnet join waiting for approval (%v); nothing was changed", engineFailure(err))
 	}
 
-	// From the stop on every child runs detached from ctx, and an
-	// interrupt ends the restore at the next step.
+	return sinceTheStop(r.stopAndPutBack())
+}
+
+// assurance is what a refusal says that comes before anything stopped, as most do
+// that a restore meets again later: whose the stack is, what the folder holds, what
+// .env says, and what CYFR's own programs answer.
+var assurance = regexp.MustCompile(` ?Nothing was (?:started or )?changed\.?|(?:;|,? and|,? so|,)? nothing was (?:started or )?changed`)
+
+// sinceTheStop is err as a restore says it that has stopped the stack: without the
+// assurance that nothing was changed. What became of the stack and of CYFR's folder
+// is said by the restore itself.
+func sinceTheStop(err error) error {
+	if err == nil || !assurance.MatchString(err.Error()) {
+		return err
+	}
+	return stoppedFailure{err}
+}
+
+type stoppedFailure struct{ error }
+
+func (e stoppedFailure) Error() string {
+	return strings.TrimSpace(assurance.ReplaceAllString(e.error.Error(), ""))
+}
+
+func (e stoppedFailure) Unwrap() error { return e.error }
+
+// stopAndPutBack is the restore from the stop on.
+func (r *restorer) stopAndPutBack() error {
+	m := r.snap.manifest
+	// Every child runs detached from ctx from here, and an interrupt ends the
+	// restore at the next step.
 	stop := r.stop
 	if r.headless {
 		stop = r.stopHeadless

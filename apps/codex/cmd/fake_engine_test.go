@@ -43,10 +43,12 @@ type fakeStack struct {
 
 	holder string
 
-	openErr              error
-	resume               []access.Receipt
-	resumeErr            error
-	headErr              error
+	openErr   error
+	resume    []access.Receipt
+	resumeErr error
+	headErr   error
+	// owner, when set, answers whose the project is.
+	owner                func() error
 	composeErr           error
 	checkErr             error
 	status               access.Status
@@ -354,7 +356,12 @@ func (e *fakeEngine) name() string { return projectName(e.dir) }
 
 func (e *fakeEngine) Project() string { return e.name() }
 
-func (e *fakeEngine) CheckOwner(context.Context) error { return nil }
+func (e *fakeEngine) CheckOwner(context.Context) error {
+	if e.s.owner != nil {
+		return e.s.owner()
+	}
+	return nil
+}
 
 func (e *fakeEngine) SayMoved(*access.Moved) {}
 
