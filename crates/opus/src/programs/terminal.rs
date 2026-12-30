@@ -76,8 +76,7 @@ impl Programs<'_> {
                 if !argv.iter().all(|word| is_shown(word)) {
                     return Err(WORDS);
                 }
-                if open.sign_in == Some(true) {
-                    self.opus.thinks(&program, &enter).await?;
+                if open.sign_in.is_some() {
                     if !argv.is_empty() {
                         return Err(WORDS);
                     }
@@ -95,7 +94,7 @@ impl Programs<'_> {
                     call_key: op.key().map(|key| key.key().to_owned()),
                     person: op.person(),
                     standing: op.standing(),
-                    does: Does::Terminal,
+                    does: open.sign_in.map_or(Does::Terminal, Does::SignIn),
                 };
                 let live = self.opus.opens(wants, enter).await?;
                 Ok(Acted::Opened(live.goes_on().id))

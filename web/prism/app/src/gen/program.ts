@@ -113,7 +113,7 @@ export interface Open {
   arguments?: Array<string>;
   columns: Columns;
   rows: Rows;
-  sign_in?: boolean;
+  sign_in?: Revision;
 }
 
 export interface Program {

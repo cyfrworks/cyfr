@@ -985,7 +985,7 @@ pub mod program {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
-        pub sign_in: Option<bool>,
+        pub sign_in: Option<u64>,
     }
     ::prima::object_only!(Open);
     impl ::std::fmt::Debug for Open {
@@ -1008,6 +1008,14 @@ pub mod program {
             }
             ::prima::op::check_integer("columns", i128::from(self.columns), 1, 1000)?;
             ::prima::op::check_integer("rows", i128::from(self.rows), 1, 1000)?;
+            if let Some(value) = &self.sign_in {
+                ::prima::op::check_integer(
+                    "sign_in",
+                    i128::from(*value),
+                    1,
+                    9007199254740991,
+                )?;
+            }
             Ok(())
         }
     }

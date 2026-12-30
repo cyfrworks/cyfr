@@ -980,22 +980,36 @@ async fn what_installs_a_program_has_its_folder_and_nothing_else() {
 }
 
 /// A person signs in to a program for thinking by its maker's own way, at a
-/// terminal of it. Any other program has none.
+/// terminal of it. Any other program has none, and it is the one they looked at
+/// that they sign in to: none opens for one that was changed since, or that
+/// would forget it at once.
 #[tokio::test]
 async fn a_program_for_thinking_is_signed_in_to_at_its_terminal() {
     let (home, _) = Home::with_brain().await;
     home.creates(&shell()).await.unwrap();
-    let signs_in = |name: &str, arguments: Value| {
-        let open = json!({ "columns": 80, "rows": 24, "sign_in": true, "arguments": arguments });
+    let mut nowhere = thinker();
+    nowhere["program"] = "nowhere".into();
+    nowhere["folder"] = json!({ "scratch": {} });
+    home.creates(&nowhere).await.unwrap();
+    let signs_in = |name: &str, seen: u64, arguments: Value| {
+        let open = json!({ "columns": 80, "rows": 24, "sign_in": seen, "arguments": arguments });
         raw(&json!({ "program": name, "act": { "open": open } }))
     };
-    home.acts(signs_in("thinker", json!([]))).await.unwrap();
+    home.acts(signs_in("thinker", 1, json!([]))).await.unwrap();
     let start: Start = home.backends.running().remove(0).1;
     assert_eq!(start.argv, ["cyfr-sign-in"]);
     assert!(!start.apart);
-    let no = home.acts(signs_in("shell", json!([]))).await.unwrap_err();
-    assert_eq!(refused(&no).1, "program_no_brain");
-    let words = signs_in("thinker", json!(["--help"]));
+    for (name, seen, why) in [
+        ("shell", 2, "program_no_brain"),
+        ("thinker", 2, "program_changed"),
+        ("nowhere", 3, "program_keeps_no_folder"),
+    ] {
+        let no = home.acts(signs_in(name, seen, json!([]))).await;
+        let no = no.unwrap_err();
+        assert_eq!(refused(&no), (Class::Conflict, why), "{name}");
+    }
+    assert_eq!(home.backends.running().len(), 1);
+    let words = signs_in("thinker", 1, json!(["--help"]));
     let no = home.acts(words).await.unwrap_err();
     assert_eq!(refused(&no).1, "program_arguments_invalid");
 }

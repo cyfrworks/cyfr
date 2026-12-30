@@ -142,7 +142,7 @@ impl Programs<'_> {
         seen: u64,
     ) -> Result<BrainAnswer<BrainUpdated>, Refusal> {
         let program = self.opus.thinks(name, &by.enter).await?;
-        program.may_install(seen)?;
+        program.is_kept_as(seen)?;
         let (server, does) = (program.server, Does::Install(seen));
         let event = self.does(by, name, (does, Command::Update)).await;
         self.opus.held.rests.clears(self.opus, &server, None).await;

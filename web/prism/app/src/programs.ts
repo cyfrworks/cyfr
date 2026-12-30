@@ -75,7 +75,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         name,
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !keeps && "It keeps no folder, so nothing can be installed in it and no sign-in stays. Change it to keep one."),
         thinks && keeps && installs(name, revision, again),
-        thinks && keeps && button("Sign in", () => open(name, { sign_in: true })),
+        thinks && keeps && button("Sign in", () => open(name, { sign_in: revision })),
         way && way !== "mcp" && button("Open a terminal", () => open(name)),
         ...sessions.map(({ session }) => button(`Watch ${session}`, () => watch(name, session))),
         way && button("Change", () => change(name)),
@@ -113,7 +113,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   }
   const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()));
 
-  async function open(program: string, as: { sign_in?: true } = {}): Promise<void> {
+  async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
     const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { ...size, ...as } } }));
     if (answer && "opened" in answer) watch(program, answer.opened.session);
     void list.again();

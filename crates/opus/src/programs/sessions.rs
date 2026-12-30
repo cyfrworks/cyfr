@@ -18,6 +18,7 @@ use prima::{AthanorId, Class, Generation, PersonId, Reason, Refusal, Revision, R
 use sanctum::{Execution, ProgramSessionEnded, ProgramVersion};
 use serde_json::json;
 
+use super::brain::NO_BRAIN;
 use super::held::{Asked, Held, Holds, Live, New, Wanted, lock};
 use super::resume::nonce;
 use super::rows::{self, Opens, Program, Session};
@@ -149,12 +150,18 @@ pub(super) enum Does {
     /// their vault: what installs a program is its maker's, not the program they
     /// signed for.
     Install(u64),
+    /// Signs its person in to the program, as it was at this revision, at a
+    /// terminal of it: that stays in the folder it keeps.
+    SignIn(u64),
 }
 
 impl Program {
-    /// Whether what is in the folder of the program, seen at the revision
-    /// `seen`, may be installed anew.
-    pub(super) fn may_install(&self, seen: u64) -> Result<(), Refusal> {
+    /// Whether it is the program that its person saw at the revision `seen`,
+    /// and one for thinking that keeps what it is installed as and signed in to.
+    pub(super) fn is_kept_as(&self, seen: u64) -> Result<(), Refusal> {
+        if self.way != Some(Way::Brain) {
+            return Err(NO_BRAIN);
+        }
         if self.revision != seen {
             return Err(CHANGED_SINCE);
         }
@@ -367,10 +374,10 @@ impl Opus {
                 }
             }
             let program = rows::program(&rows, &wants.program)?.ok_or(NO_PROGRAM)?;
-            has_room(&rows, &program, wants.way)?;
-            if let Does::Install(seen) = wants.does {
-                program.may_install(seen)?;
+            if let Does::Install(seen) | Does::SignIn(seen) = wants.does {
+                program.is_kept_as(seen)?;
             }
+            has_room(&rows, &program, wants.way)?;
             // Whoever looks after a program that ended badly is not held back.
             if let Some(wait) = program.faults.held_back_ms(tx.now().0)
                 && wants.does == Does::Work
