@@ -39,7 +39,7 @@ export function credentials(ground: Ground, page: Page): void {
       "vault.update",
       [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Used first. Any other that fits some of the same is used first no more", value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", optional: true, value: destination.paths.join(", ") } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Code may see it", value: true } as const] : [])],
       (filled) => {
-        const narrowed = destination && { ...destination, hosts: several(filled.hosts), paths: several(filled.paths ?? "") };
+        const narrowed = destination && { ...destination, hosts: several(filled.hosts), paths: several(filled.paths ?? "", destination.paths) };
         const isSame = JSON.stringify(narrowed) === JSON.stringify(destination);
         return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === undefined || filled.default === first ? {} : { default: filled.default }), ...(isSame || !narrowed ? {} : { destination: narrowed }), ...(filled.disclosable === false ? { disclosable: false } : {}) };
       },

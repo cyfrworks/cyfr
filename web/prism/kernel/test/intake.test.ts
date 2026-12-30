@@ -413,9 +413,10 @@ test("each kind of credential is asked for what it is made of, and stored as tha
   }
 });
 
+const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+
 test("what a credential holds is replaced in a form that says all else of it, and stored as its next revision", async () => {
   const { key, intake } = await teller();
-  const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
   const destination = { hosts: ["api.openai.com"], scheme: "https", port: 8443, methods: ["GET", "POST"], paths: ["/v1"] };
   const its = { entry: ENTRY, revision: 3, name: "OpenAI", destination, disclosable: false, default: true, state: "live" };
   const client = { id: "client-1", sign_in_url: "https://id.example/authorize", exchange_url: "https://id.example/token" };
@@ -470,6 +471,43 @@ test("what a credential holds is replaced in a form that says all else of it, an
   form.home.say({ t: "ret", id: asked.id, ok: { entry: { entry: { ...its, kind: "api_key" } } } });
   assert.deepEqual(await late, { state: "closed" });
   assert.equal(form.dialog.querySelectorAll("h2")[0]?.textContent, "Share");
+});
+
+test("what its person leaves alone of a credential is asked for again exactly as it is kept", async () => {
+  const { intake } = await teller();
+  const kept = { entry: ENTRY, revision: 3, name: " Mail ", disclosable: false, default: false, state: "live" };
+  const to = (paths: string[]) => ({ hosts: ["a.example", "b.example"], scheme: "https", port: 8443, methods: ["GET", "POST"], paths });
+  /** The call that the form for `of` sends once `edit` was done to it. */
+  const sends = async (of: Json, edit: (form: ReturnType<typeof forms_>) => void) => {
+    const form = forms_();
+    void form.forms.secret(undefined, ENTRY);
+    await form.answer({ ok: { entry: { entry: { ...kept, ...of } } } });
+    if (of.kind !== "oauth") form.field("Secret").value = SECRET;
+    edit(form);
+    form.submit();
+    if (of.kind === "oauth") return (form.home.sent.at(-1) as Json).args;
+    await form.answer({ ok: { intake } });
+    await until(() => form.ops().at(-1) === "vault.put");
+    return (form.home.sent.at(-1) as Json).args;
+  };
+  const alone = () => {};
+  const key = await sends({ kind: "api_key", provider: "one.example", destination: to(["/a,b", "/v1"]) }, alone);
+  assert.deepEqual([key.name, key.destination], [" Mail ", to(["/a,b", "/v1"])]);
+  // One that is added to them leaves the others as they were.
+  const more = await sends({ kind: "api_key", destination: to(["/a,b"]) }, ({ field }) => void (field("Paths").value += ", /c,/d"));
+  assert.deepEqual(more.destination, to(["/a,b", "/c", "/d"]));
+
+  const account = { kind: "oauth", provider: "example", destination: to([]), scopes: ["mail,read", "mail.send"] };
+  assert.deepEqual((await sends(account, alone)).scopes, ["mail,read", "mail.send"]);
+  assert.deepEqual((await sends(account, ({ field }) => void (field("What to ask").value += " a,b"))).scopes, ["mail,read", "mail.send", "a", "b"]);
+
+  const client = { id: "client-1", sign_in_url: "https://id.example/authorize", exchange_url: "https://id.example/oauth/token" };
+  const wide = { ...to(["/oauth"]), hosts: ["*.example.com", "id.example"] };
+  const of = { kind: "oauth_client", provider: "example", client, destination: wide };
+  assert.deepEqual((await sends(of, alone)).destination, wide);
+  // One that trades somewhere else goes there.
+  const moved = await sends(of, ({ field }) => void (field("Where it trades").value = "https://id.example/token"));
+  assert.deepEqual(moved.destination, { hosts: ["id.example"], scheme: "https", port: 443, methods: ["POST"], paths: ["/token"] });
 });
 
 test("what is refused before it is signed leaves what was typed, and what cannot be sealed asks the home nothing", async () => {

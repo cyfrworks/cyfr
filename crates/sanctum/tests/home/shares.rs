@@ -717,3 +717,30 @@ async fn a_share_opens_neither_its_owners_vault_nor_their_shares() {
     assert_eq!(tried.await, Ok((true, true, None, Vec::new())));
     assert!(home.enters(bob, share).await.is_ok());
 }
+
+/// Whoever is told to name a path below the root before they share does that
+/// in place, and shares it then. The root itself is none.
+#[tokio::test]
+async fn a_path_that_is_named_as_asked_is_enough_to_share() {
+    let (home, me, _) = owned().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let args = || json!({ "subject": KEY, "audience": EVERYONE() });
+    let shares = async || {
+        let card = asked(home.share_call(&me, raw(args())).await);
+        answer(home.signs(&me, &alice(), card).await);
+        home.share_call(&me, with(card, args())).await
+    };
+    let names = async |paths: Value| {
+        let mut to = a_key("OpenAI", "api_key", KEY, 1)["destination"].take();
+        to["paths"] = paths;
+        home.seals();
+        let change = json!({ "entry": KEY, "destination": to });
+        answer(home.update(&me, change).await)["updated"]["revision"].take()
+    };
+    for _ in 0..2 {
+        assert_eq!(why(shares().await).1, "credential_unbounded");
+        assert_eq!(names(json!(["/"])).await, 1);
+    }
+    assert_eq!(names(json!(["/v1"])).await, 2);
+    answer(shares().await);
+}

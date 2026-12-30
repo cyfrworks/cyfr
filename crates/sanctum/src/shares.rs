@@ -58,7 +58,7 @@ const DISCLOSABLE: Refusal = Refusal::new(
 const UNBOUNDED: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("credential_unbounded"),
-    "Name the methods and the paths this may be sent to before you share it.",
+    "Whoever you share this with could reach everything there. Name a path below / that it may be sent to first, such as /v1.",
 );
 const NOBODY_ELSE: Refusal = Refusal::new(
     Class::NotFound,
@@ -391,7 +391,7 @@ pub(crate) fn offered(
 
 /// Whether a credential may be lent to others: one that a run sends with
 /// its requests, that no code is ever shown, that is nobody's account, and
-/// that is bound to methods and paths.
+/// that is bound to methods and to paths below the root.
 fn may_be_shared(entry: &EntryRow) -> Result<(), Refusal> {
     match entry.kind {
         CredentialKind::ApiKey => {}
@@ -405,7 +405,7 @@ fn may_be_shared(entry: &EntryRow) -> Result<(), Refusal> {
     let to = &entry.destination;
     if entry.disclosable {
         Err(DISCLOSABLE)
-    } else if to.methods.is_empty() || to.paths.is_empty() {
+    } else if to.methods.is_empty() || to.has_every_path() {
         Err(UNBOUNDED)
     } else {
         Ok(())

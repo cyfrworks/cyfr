@@ -38,6 +38,10 @@ mod handlers;
 mod instead;
 mod link;
 mod live;
+#[expect(
+    clippy::large_enum_variant,
+    reason = "an answer is made once and written out, and never kept in number"
+)]
 #[path = "gen.rs"]
 pub mod ops;
 mod people;
