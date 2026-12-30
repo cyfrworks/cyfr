@@ -499,6 +499,17 @@ pub async fn kept_threads(
     read.await.expect("the threads are read")
 }
 
+/// The account `person`, whom the home knows, is of.
+pub async fn account(sanctum: &Sanctum, person: PersonId) -> String {
+    let core = sanctum.core.clone();
+    let read = sanctum.core.store.read(move |tx| {
+        let known = core.rows(tx).person(person)?;
+        Ok::<_, Refusal>(known.map(|row| row.account))
+    });
+    let known = read.await.expect("the home's people are read");
+    known.expect("they are of the home")
+}
+
 /// Someone the home lets in, with an athanor of their own, who never signed
 /// in: what the door's rows come to, without the door. Each `number` is
 /// another person.

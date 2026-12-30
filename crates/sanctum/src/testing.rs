@@ -85,7 +85,7 @@ pub(crate) use restore::a_card;
 pub use restore::{Filled, beneath, fill};
 pub use standings::{StandingFacts, standing, stores, suspend_all};
 pub use threads::{
-    KeptThread, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, unseated,
+    KeptThread, account, by_device, cap, closed_pairs, erasing, kept_threads, neighbour, unseated,
 };
 
 pub use cards::{
