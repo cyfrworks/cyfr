@@ -237,6 +237,98 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.equal(kernel.reading.size, 0);
 });
 
+/** Chooses between every one there is and only those named, in the field `legend` of a form. */
+function chooses(made: Page, legend: string, which: "all" | "only" | "", names: string[] = []): void {
+  const field = made.tagged("fieldset").find((held) => held.tagged("legend")[0]?.textContent === legend);
+  assert.ok(field, legend);
+  const choice = field.tagged("select")[0] as Page;
+  choice.value = which;
+  choice.dispatch("change");
+  for (const remove of field.tagged("button").filter(({ textContent }) => textContent === "Remove")) remove.click();
+  for (const name of names) {
+    field.button("Add another").click();
+    (field.tagged("input").at(-1) as Page).value = name;
+  }
+}
+
+const ENTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+const MCP = "https://mcp.example/mcp";
+/** The page of tool servers over one that `is` so. */
+async function serving(is: () => Json | Promise<Json>) {
+  const { ground: on, kernel } = await ground({ "toolserver.inspect": async () => ({ server: { server: "search", revision: 7, ...(await is()) } }), "toolserver.update": { updated: { server: "search", revision: 8 } }, "toolserver.create": { created: { server: "new", revision: 9 } } });
+  const made = await shown(settings(on, "servers"));
+  const change = async (values: Record<string, string>, tools?: [which: "all" | "only" | "", names?: string[]]) => {
+    made.button("Change").click();
+    await settle();
+    if (tools) chooses(form(made, "Change search"), "Tools", ...tools);
+    await fill(made, "Change search", values);
+    return kernel.asked("toolserver.update").at(-1);
+  };
+  return { made, kernel, change };
+}
+
+test("a tool server is changed from how it is, and what was read of it goes back to the letter", async () => {
+  const at = (attached?: Json) => ({ url: { url: MCP, ...(attached && { attached }) } });
+  const cases: Json[] = [
+    { at: at({ entry: ENTRY, header: "authorization", template: "Bearer {}" }), tools: ["search", "read_*"] },
+    { at: at({ entry: ENTRY, header: "x-api-key" }) },
+    { at: at({ entry: ENTRY, header: "x-api-key", template: " key {} " }), tools: [" "] },
+    { at: at() },
+    { at: { program: "browser" }, tools: [" search", "read *", "read, write"] },
+  ];
+  let is: Json = {};
+  const { kernel, made, change } = await serving(() => is);
+  for (is of cases) assert.deepEqual(await change({}), { server: "search", seen: 7, ...is });
+  assert.deepEqual(kernel.asked("toolserver.inspect"), cases.map(() => ({ server: "search" })));
+
+  // One of them taken out leaves the others as they were.
+  made.button("Change").click();
+  await settle();
+  form(made, "Change search").tagged("button").find(({ textContent }) => textContent === "Remove")?.click();
+  await fill(made, "Change search", {});
+  assert.deepEqual(kernel.asked("toolserver.update").at(-1)?.tools, ["read *", "read, write"]);
+  assert.deepEqual(await change({}, ["all"]), { server: "search", seen: 7, at: is.at });
+  // An address and a program are two servers, and neither is picked.
+  const sent = kernel.asked("toolserver.update").length;
+  await change({ "Its address": MCP });
+  assert.equal(kernel.asked("toolserver.update").length, sent);
+  assert.match(form(made, "Change search").classed("trouble")[0]?.textContent ?? "", /clear the other/);
+});
+
+test("which tools a server may offer is chosen, and every one is never what an empty field says", async () => {
+  const { made, kernel } = await serving(() => ({}));
+  const adds = async (which: "all" | "only" | "", names: string[] = []) => {
+    chooses(form(made, "Connect this server"), "Tools", which, names);
+    await fill(made, "Connect this server", { Called: "new", "Its address": MCP });
+    return form(made, "Connect this server").classed("trouble")[0]?.textContent ?? "";
+  };
+  assert.match(await adds(""), /^Tools is missing/);
+  assert.match(await adds("only"), /name one at least/);
+  assert.match(await adds("only", [""]), /name one at least/);
+  assert.deepEqual(kernel.asked("toolserver.create"), []);
+  assert.equal(await adds("all"), "");
+  assert.equal(await adds("only", ["search", " *"]), "");
+  assert.deepEqual(kernel.asked("toolserver.create"), [{ server: "new", at: { url: { url: MCP } } }, { server: "new", at: { url: { url: MCP } }, tools: ["search", " *"] }]);
+});
+
+test("a tool server that is read late takes the place of nothing chosen since, and one that cannot be read is not changed", async () => {
+  let answers = (_: Json) => {};
+  const { made } = await serving(() => new Promise<Json>((answer) => (answers = answer)));
+  made.button("Change").click();
+  await settle();
+  made.button("Its tools").click();
+  answers({ at: { url: { url: MCP } } });
+  await settle();
+  assert.equal(form(made, "Change search"), undefined);
+  assert.ok(made.tagged("h2").some(({ textContent }) => textContent === "What search offers"));
+
+  const gone = await serving(() => Promise.reject(refusal("server_not_found", "You have no server of this name.", "not_found")));
+  gone.made.button("Change").click();
+  await settle();
+  assert.equal(form(gone.made, "Change search"), undefined);
+  assert.equal(gone.made.classed("trouble")[0]?.textContent, "You have no server of this name.");
+});
+
 test("a program is given a provider's key by the provider's own address, or another's", async () => {
   const { ground: on, kernel } = await ground({ "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);

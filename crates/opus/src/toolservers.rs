@@ -30,14 +30,17 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
+use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
+use prima::confirm::Detail;
 use prima::dest::{Method, Scheme, Target};
 use prima::json;
 use prima::net;
+use prima::op::Bounded;
 use prima::teller::Template;
-use prima::{Class, Generation, Operation, Reason, Refusal, RunId};
-use sanctum::cards::{self, Confirmed, Defined};
+use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
+use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
+use serde::de::DeserializeOwned;
 use tokio::time::Instant;
 
 use crate::core::Url;
@@ -47,9 +50,11 @@ use crate::mcp::client::{Client, Greeted, Use, Used};
 use crate::mcp::{Unanswered, marks};
 use crate::ops::toolserver::{Address, At, Attached, Kept, ServerState};
 use crate::ops::{
-    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverDelete, ToolserverList,
-    ToolserverListAnswer, ToolserverUpdate, toolserver,
+    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateArgs, ToolserverDelete,
+    ToolserverInspect, ToolserverInspectAnswer, ToolserverList, ToolserverListAnswer,
+    ToolserverUpdate, ToolserverUpdateArgs, toolserver,
 };
+use crate::revisions;
 use crate::tables::OpusTables;
 use crate::{Opus, Programs};
 use allowed::{LEAVE_OVER, Using};
@@ -244,6 +249,143 @@ pub(crate) fn declared(
     }))
 }
 
+/// What a confirmation of a server shows first, and the credential the server
+/// is given. Each tool the change lets in is named whole, apart from those that
+/// were let in before it, and every tool is said where none is named. Of each
+/// part that is another than it was, what it was stands beside it. `lost` says
+/// whether the server is not given its credential any more: one that its person
+/// took back is given again by a change that names it. It is the server they
+/// looked at, and `update` changes no other.
+pub(crate) fn shows(
+    rows: &impl ScopedRead,
+    operation: &OpName,
+    args: &str,
+    lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
+) -> Result<Defining, Refusal> {
+    let text = |name, label, value: &str| Also {
+        name,
+        label,
+        value: Detail::Text(value.to_owned()),
+    };
+    let names = |name, label, patterns: Vec<&String>| Also {
+        name,
+        label,
+        value: Detail::List(patterns.into_iter().map(|it| tools::quoted(it)).collect()),
+    };
+    let gives = |at: &At, first| Defining {
+        first,
+        given: reached(at).1.map(|it| it.entry).into_iter().collect(),
+    };
+    let every = || text("tools", "Tools", "Every tool it offers");
+    // One that is written as it stands is shown so with the other arguments.
+    let alone = |at: &At| {
+        let (_, attached) = reached(at);
+        let alone = attached.is_some_and(|it| it.template.is_none());
+        alone.then(|| {
+            text(
+                "sent",
+                "The credential is sent",
+                "Alone, with nothing around it",
+            )
+        })
+    };
+    if *operation == ToolserverCreate::NAME {
+        let args: ToolserverCreateArgs = said(args)?;
+        let mut shown = match &args.tools {
+            None => vec![every()],
+            Some(patterns) => vec![names("tools", "Tool", patterns.iter().collect())],
+        };
+        shown.extend(alone(&args.at));
+        return Ok(gives(&args.at, shown));
+    }
+    if *operation != ToolserverUpdate::NAME {
+        return Ok(Defining::default());
+    }
+    let args: ToolserverUpdateArgs = said(args)?;
+    let was = rows::server(rows, &args.server)?.ok_or(NO_SERVER)?;
+    if was.revision != args.seen {
+        return Err(CHANGED_SINCE);
+    }
+    let mut shown = Vec::new();
+    match &args.tools {
+        None => shown.push(every()),
+        Some(patterns) => {
+            let let_in = |it: &&String| {
+                tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(*it)))
+            };
+            let (before, new): (Vec<_>, Vec<_>) = patterns.iter().partition(let_in);
+            // One of the two has the argument's own name, which stands for the
+            // argument itself.
+            if before.is_empty() {
+                shown.push(names("tools", "New tool", new));
+            } else {
+                if !new.is_empty() {
+                    shown.push(names("new_tools", "New tool", new));
+                }
+                shown.push(names("tools", "Tool", before));
+            }
+        }
+    }
+    if args.tools != was.patterns {
+        let was = was.patterns.as_deref();
+        let was = was.map_or("Every tool it offered".to_owned(), tools::shortened);
+        shown.push(text("until_now_tools", "Tools until now", &was));
+    }
+    let ((place, attached), (place_was, attached_was)) = (reached(&args.at), reached(&was.at));
+    if place != place_was {
+        shown.push(text("until_now_at", "At until now", &place_was));
+    }
+    let (is, before) = (placement(attached), placement(attached_was));
+    let again = match (attached, attached_was, was.as_signed()?) {
+        (Some(now), Some(then), Some(server)) if now.entry == then.entry => {
+            !lost(&cards::Definition::ToolServer(server))?.is_empty()
+        }
+        _ => false,
+    };
+    if again {
+        let before =
+            format!("{before}. You took it back, or changed it, since: this gives it again");
+        shown.push(text("until_now_sent", "Credential until now", &before));
+    } else if is != before {
+        shown.push(text("until_now_sent", "Credential until now", &before));
+    }
+    if attached.is_none() && attached_was.is_some() {
+        shown.push(text("sent", "Credential", "None"));
+    }
+    shown.extend(alone(&args.at));
+    Ok(gives(&args.at, shown))
+}
+
+/// The arguments the Gate read already, as it wrote them down.
+fn said<A: DeserializeOwned + Bounded>(args: &str) -> Result<A, StoreError> {
+    prima::op::read(args).map_err(|_| StoreError::Internal)
+}
+
+/// Where a server is, for its person to read, and what it is given.
+fn reached(at: &At) -> (String, Option<&Attached>) {
+    match at {
+        At::Program(program) => (format!("The program {program}"), None),
+        At::Url(Address { url, attached }) => (url.clone(), attached.as_ref()),
+    }
+}
+
+/// What stands around a credential in its header. None where nothing does.
+fn surrounds(attached: &Attached) -> Option<&str> {
+    attached.template.as_deref().filter(|it| *it != "{}")
+}
+
+/// Which credential a server is given, and how, for its person to read.
+fn placement(attached: Option<&Attached>) -> String {
+    let Some(it) = attached else {
+        return "None".to_owned();
+    };
+    let header = it.header.to_ascii_lowercase();
+    match surrounds(it) {
+        Some(around) => format!("{} in {header}, as \"{around}\"", it.entry),
+        None => format!("{} in {header}, alone", it.entry),
+    }
+}
+
 pub struct ToolServers<'o> {
     pub(crate) opus: &'o Opus,
 }
@@ -270,14 +412,15 @@ impl ToolServers<'_> {
             if rows::servers(&rows)?.len() >= MAX_SERVERS {
                 return Err(TOO_MANY);
             }
-            rows::add(&rows, &definition, ask)?;
+            let revision = revisions::next(&rows)?;
+            rows::add(&rows, &definition, revision, ask)?;
             servers.gives(tx, &op, (&owner, signed), &definition)?;
             let now = tx.now().0;
             let home = tx.home::<OpusTables>();
             let ask = Ask {
                 id: ask,
                 person: op.person(),
-                revision: 1,
+                revision,
                 used_at: now,
                 asked_at: None,
                 due_at: Some(now),
@@ -287,7 +430,7 @@ impl ToolServers<'_> {
             home.signal(ASKS);
             Ok(Kept {
                 server: definition.name,
-                revision: 1,
+                revision,
             })
         });
         connected.await
@@ -308,7 +451,8 @@ impl ToolServers<'_> {
             let rows = tx.athanor(&owner);
             is_a_program(&rows, &definition.at)?;
             let server = rows::server(&rows, &definition.name)?.ok_or(NO_SERVER)?;
-            if !rows::set(&rows, &definition, seen)? {
+            let revision = revisions::next(&rows)?;
+            if !rows::set(&rows, &definition, revision, seen)? {
                 return Err(CHANGED_SINCE);
             }
             let offers =
@@ -317,7 +461,7 @@ impl ToolServers<'_> {
                 op.takes_away(tx)?;
             }
             servers.gives(tx, &op, (&owner, signed), &definition)?;
-            let (now, revision) = (tx.now().0, seen + 1);
+            let now = tx.now().0;
             let home = tx.home::<OpusTables>();
             rows::change_ask(&home, server.ask, |ask| {
                 (ask.revision, ask.used_at) = (revision, now);
@@ -341,7 +485,8 @@ impl ToolServers<'_> {
             let rows = tx.athanor(&owner);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
             rows::remove(&rows, &server.name)?;
-            cards.undefine(tx, &owner, Defined::ToolServer(&server.name))?;
+            let given = Defined::ToolServer(&server.name);
+            cards.removed(tx, &owner, given, &server.name)?;
             rows::remove_ask(&tx.home::<OpusTables>(), server.ask)?;
             Ok::<_, Refusal>(server)
         });
@@ -360,6 +505,20 @@ impl ToolServers<'_> {
         Ok(Kept {
             server: changed.name,
             revision: changed.revision,
+        })
+    }
+
+    /// One server of `rows` as `update` takes it.
+    pub(crate) fn inspected(
+        rows: &impl ScopedRead,
+        op: &Admitted<ToolserverInspect>,
+    ) -> Result<ToolserverInspectAnswer, Refusal> {
+        let server = rows::server(rows, &op.args().server)?.ok_or(NO_SERVER)?;
+        Ok(ToolserverInspectAnswer::Server {
+            server: server.name,
+            revision: server.revision,
+            at: server.at,
+            tools: server.patterns,
         })
     }
 
