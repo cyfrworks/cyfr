@@ -212,6 +212,7 @@ function environment(passkeys, net, {storage = memoryStorage(), now = 1790000000
     passkeys,
     fetch: net.fetch,
     storage,
+    readdress: () => {},
     now: () => clock.now,
     random: (size) => crypto.getRandomValues(new Uint8Array(size))
   }
@@ -1165,7 +1166,10 @@ function documentFor(page) {
     ])
   )
   const sections = [...html.matchAll(/<section id="([^"]+)"/g)].map(([, id]) => elements.get(id))
+  const heard = {}
   return {
+    heard,
+    addEventListener: (event, handler) => (heard[event] = handler),
     getElementById: (id) => elements.get(id),
     querySelectorAll: () => sections,
     createElement: (tag) => new Element("", tag),
@@ -1476,7 +1480,8 @@ test("the sign page names who asks and gets the answer, beside what is asked, wh
 test("an address a page names wraps, so its end, which tells a stranger's, is never off a narrow screen", () => {
   const read = (name) => readFileSync(new URL(`../src/${name}`, import.meta.url), "utf8")
   assert.match(read("account.css"), /\.account \{\s*overflow-wrap: anywhere;/)
-  for (const [page, ids] of [["sign", ["what", "what-by"]], ["recover", ["make-what", "make-what-by", "added-what", "added-what-by"]]]) {
+  assert.match(read("account.css"), /a\.button \{[^}]*overflow-wrap: anywhere;/, "the way back's too")
+  for (const [page, ids] of [["sign", ["what", "what-by"]], ["recover", ["make-what", "make-what-by", "added-what", "added-what-by"]], ["new", ["return-what", "return-what-by"]]]) {
     for (const id of ids) assert.match(read(`${page}.html`), new RegExp(`<\\w+ class="account" id="${id}">`), id)
   }
 })
@@ -1606,7 +1611,7 @@ describe("/account/recover on the way to a CYFR", () => {
     await press("continue")
     assert.deepEqual(went, [])
     assert.match(text("return-error"), /has expired/)
-    assert.equal(doc.getElementById("start-again").hidden, true)
+    assert.deepEqual([doc.getElementById("start-again").hidden, text("start-again")], [false, "Go back to https://alice.example"])
   })
 
   test("a device added in another tab, before the passkey is asked for or while its prompt waits, is under it: one passkey, and back", async () => {
@@ -1684,19 +1689,18 @@ describe("/account/recover on the way to a CYFR", () => {
   })
 })
 
-test("a sign-in's request past its time offers to start it again on each page that reads one, and any other kind says it alone", async () => {
+test("a request past its time leads back to the CYFR that sent it, on each page that signs one: a sign-in starts again there", async () => {
   const env = {...environment(null, world()), navigate: () => assert.fail("navigated")}
-  for (const [page, run, carried] of [["sign", run_sign, (text) => text], ["recover", recoveryRun, (text) => `request=${text}`], ["new", createdRun, (text) => `request=${text}`]]) {
-    for (const [name, offered] of [["sign_in", true], ["confirm", false]]) {
+  for (const [page, run, carried] of [["sign", run_sign, (text) => text], ["recover", recoveryRun, (text) => `request=${text}`]]) {
+    for (const [name, leads] of [["sign_in", "Start again at"], ["confirm", "Go back to"], ["registry", "Go back to"]]) {
       const {request} = signIn.requests[name]
       const doc = documentFor(page)
       await run(doc, {...env, now: () => request.expires_at, location: {hash: `#${carried(signIn.fragments.requests[name])}`}})
       assert.equal(doc.getElementById("refused").hidden, false, page)
       assert.equal(doc.getElementById("refused-text").textContent, "This request has expired. Start again at your CYFR.")
-      assert.equal(doc.getElementById("start-again").hidden, !offered, `${page} ${name}`)
-      if (!offered) continue
+      assert.equal(doc.getElementById("start-again").hidden, false, `${page} ${name}`)
       assert.equal(doc.getElementById("start-again").href, request.return)
-      assert.equal(doc.getElementById("start-again").textContent, "Start again at https://alice.example", "where it goes is said")
+      assert.equal(doc.getElementById("start-again").textContent, `${leads} https://alice.example`, "where it goes is said")
     }
   }
 })
@@ -1721,7 +1725,7 @@ describe("the CYFR app's sign-in, app_sign_in.json", () => {
     const before = net.logs.get(account.identifier).length
     account.passkey.calls.length = 0
     const ended = []
-    const env = recordingPosts({...account.env, userAgent, location: {hash: opening(vector)}, navigate: () => assert.fail("navigated"), end: (text) => ended.push(text)})
+    const env = recordingPosts({...account.env, userAgent, location: {hash: opening(vector)}, navigate: () => assert.fail("navigated"), readdress: (address) => ended.push(address.slice(1))})
     const doc = documentFor(page)
     return {
       ...account,
@@ -2091,7 +2095,7 @@ describe("ways on", () => {
     assert.deepEqual([create.userId, create.name, create.challenge.length], [userId(identifier), "@alice", 32])
   })
 
-  test("offers no passkey made here for a confirmation or a registry signature, refused or not", async () => {
+  test("offers neither an @name nor a passkey made here for a confirmation or a registry signature, refused or not", async () => {
     const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
     const net = world()
     const {identifier} = await accountWithPasskey(net)
@@ -2101,10 +2105,11 @@ describe("ways on", () => {
       const doc = documentFor("sign")
       const refusing = {assert: async () => { throw refused() }}
       await run_sign(doc, {...environment(refusing, net), now: () => now, location: {hash: `#${fragment(request)}`}, navigate: () => assert.fail("navigated")})
-      assert.equal(doc.getElementById("offer-way").hidden, true, request.purpose)
+      const offered = () => [doc.getElementById("new-way").hidden, doc.getElementById("offer-way").hidden]
+      assert.deepEqual(offered(), [true, true], request.purpose)
       await doc.getElementById("use-passkey").click()
       assert.equal(doc.getElementById("ask-error").textContent, "The passkey was not used. Try again.", request.purpose)
-      assert.equal(doc.getElementById("offer-way").hidden, true, request.purpose)
+      assert.deepEqual(offered(), [true, true], request.purpose)
     }
   })
 
@@ -2192,17 +2197,162 @@ describe("ways on", () => {
     assert.equal(cancelled.name, "NotAllowedError")
   })
 
-  test("an account made for a CYFR's request goes on to it by Open your CYFR, naming no address", async () => {
-    const doc = documentFor("new")
-    const passkey = await authenticator(identity.keys.passkey_1, null)
-    await createdRun(doc, {...environment(passkey, world({policy: null})), location: {hash: `#request=${signIn.fragments.requests.sign_in}`}})
+  // A browser that holds `held`, another account's passkey, and makes one of
+  // its own, `made`: asked for any, it gives the other's, as a person may who
+  // picks from two; asked for one, that one.
+  async function holdingTwo() {
+    const [held, made] = [await authenticator(identity.keys.passkey_2, `per_${"b".repeat(64)}`), await authenticator(identity.keys.passkey_1, null)]
+    const allowed = []
+    return {
+      allowed,
+      create: made.create.bind(made),
+      assert: (options) => {
+        allowed.push(options.allow?.map(b64))
+        return (options.allow ? made : held).assert(options)
+      }
+    }
+  }
+
+  // The new page opened as the sign page's link opens it, for the sign-in's
+  // request, and an account made there in a browser that holds another's,
+  // `meanwhile()` called while its code is on screen: the section it ends on.
+  const {request: asked} = signIn.requests.sign_in
+  async function named(now, meanwhile = () => {}) {
+    const sign = documentFor("sign")
+    await run_sign(sign, {location: {hash: `#${signIn.fragments.requests.sign_in}`}, now: () => asked.expires_at - 1})
+    const [page, hash] = sign.getElementById("new-link").href.split("#")
+    const doc = documentFor(page)
+    const went = []
+    const addresses = []
+    const passkey = await holdingTwo()
+    const net = world({policy: null})
+    const env = {...environment(passkey, net, {now}), location: {hash: `#${hash}`}, navigate: (url) => went.push(url), readdress: (address) => addresses.push(address)}
+    await createdRun(doc, env)
     doc.getElementById("name").value = "alice"
     doc.getElementById("name").handlers.input()
     await doc.getElementById("create").click()
+    meanwhile(env)
+    assert.deepEqual(addresses, [], "until the name is there, the address is the one that makes it")
     await doc.getElementById("saved").click()
     await settled()
-    assert.equal(doc.getElementById("done-return").hidden, false)
+    return {doc, env, net, passkey, went, addresses, shown: doc.querySelectorAll().filter((section) => !section.hidden).map(({id}) => id)}
+  }
+
+  test("someone with no @name gets one from the sign page and is taken on to the CYFR that asked", async () => {
+    const {doc, net, passkey, went, shown} = await named(asked.expires_at - 60_000)
+    assert.deepEqual(shown, ["done-return"])
+    // Whoever wrote the link here, it says who asks and gets the answer before anything is pressed.
+    assert.deepEqual(drawn(doc, "return-what"), {what: "Sign in to https://alice.example", facts: []})
+    assert.equal(doc.getElementById("return-what-by").textContent, "Asked by https://alice.example, where your answer goes. Close this page if you did not expect that.")
     assert.equal(doc.getElementById("continue").textContent, "Open your CYFR")
+    await doc.getElementById("continue").click()
+    assert.equal(went.length, 1)
+    const [to, answered] = went[0].split("#")
+    const {challenge, identifier} = parseFragment(answered)
+    assert.deepEqual([to, challenge], [asked.return, asked.challenge])
+    // The browser holds two accounts: the one just made signs in, and the other is not asked for.
+    assert.deepEqual([passkey.allowed, identifier], [[[identity.keys.passkey_1.credential_id]], net.handles.get("alice")])
+  })
+
+  test("an account taken up again in another tab signs in as itself too, whatever else the browser holds", async () => {
+    const passkey = await holdingTwo()
+    const net = world({policy: null})
+    const env = environment(passkey, net, {now: asked.expires_at - 60_000})
+    const creation = await Creation.open(env)
+    const code = await creation.begin("alice")
+    creation.savedCode()
+    const doc = documentFor("new")
+    const went = []
+    await createdRun(doc, {...env, location: {hash: `#request=${signIn.fragments.requests.sign_in}`}, navigate: (url) => went.push(url)})
+    assert.equal(doc.getElementById("resume").hidden, false)
+    doc.getElementById("resume-code").value = code
+    await doc.getElementById("resume-continue").click()
+    assert.equal(doc.getElementById("done-return").hidden, false)
+    await doc.getElementById("continue").click()
+    assert.deepEqual([passkey.allowed, parseFragment(went[0].split("#")[1]).identifier], [[[identity.keys.passkey_1.credential_id]], net.handles.get("alice")])
+  })
+
+  test("a request that ends before the @name is there stops nothing, and the way back to its CYFR is a link", async () => {
+    const late = [
+      await named(asked.expires_at - 60_000, (env) => (env.clock.now = asked.expires_at)),
+      await named(asked.expires_at + 1)
+    ]
+    for (const {doc, went, shown} of late) {
+      assert.deepEqual([shown, went], [["done-late"], []])
+      const back = doc.getElementById("start-again")
+      assert.deepEqual([back.hidden, back.textContent, back.href], [false, "Start again at https://alice.example", asked.return], "it says where it goes")
+    }
+  })
+
+  test("once the @name is there, the page's address opens the making of one no more", async () => {
+    for (const {addresses} of [await named(asked.expires_at - 60_000), await named(asked.expires_at + 1)]) {
+      assert.deepEqual(addresses, [`sign#${signIn.fragments.requests.sign_in}`], "it is where the new passkey signs in")
+    }
+    const {env, passkey} = await accountWithPasskey(world({policy: null}))
+    const doc = documentFor("new")
+    const addresses = []
+    await createdRun(doc, {...env, passkeys: passkey, readdress: (address) => addresses.push(address)})
+    doc.getElementById("name").value = "bob"
+    doc.getElementById("name").handlers.input()
+    await doc.getElementById("create").click()
+    await doc.getElementById("saved").click()
+    assert.deepEqual([doc.getElementById("done").hidden, addresses], [false, ["devices"]], "one who came by themselves is at their passkeys")
+  })
+
+  test("a change to sign gets nobody an @name: the new page refuses its request", async () => {
+    for (const name of ["confirm", "registry"]) {
+      const doc = documentFor("new")
+      await createdRun(doc, {...environment(null, world()), location: {hash: `#request=${signIn.fragments.requests[name]}`}})
+      assert.deepEqual([doc.getElementById("refused").hidden, doc.getElementById("refused-text").textContent], [false, "This link does not work here."], name)
+    }
+  })
+
+  test("going back to the CYFR takes the page's place in the tab: Back never opens a request already answered", async () => {
+    const {answer} = signIn.answers.passkey_sign_in
+    const doc = Object.assign(documentFor("sign"), {body: {dataset: {page: "sign"}, hidden: false}})
+    const went = []
+    const other = () => assert.fail("another entry in the tab's history")
+    const location = {origin: ORIGIN, hostname: RP_ID, hash: `#${signIn.fragments.requests.sign_in}`, assign: other, reload: other, replace: (url) => went.push(url)}
+    const bytes = (text) => unb64(text, 1, 16384)
+    const credentials = {
+      get: async () => ({
+        rawId: bytes(answer.credential_id),
+        response: {userHandle: userId(answer.identifier), authenticatorData: bytes(answer.authenticator_data), clientDataJSON: bytes(answer.client_data), signature: bytes(answer.signature)}
+      })
+    }
+    const own = Object.getOwnPropertyDescriptor(globalThis, "navigator")
+    const {now} = Date
+    Object.defineProperty(globalThis, "navigator", {configurable: true, value: {userAgent: "", credentials}})
+    globalThis.document = doc
+    globalThis.window = {location, localStorage: memoryStorage(), addEventListener: () => {}}
+    Date.now = () => asked.expires_at - 1
+    try {
+      await import("../src/main.js?sign")
+      await settled()
+      await doc.getElementById("use-passkey").click()
+      assert.deepEqual(went, [`${asked.return}#${signIn.fragments.answers.passkey_sign_in}`])
+
+      // A link that goes on takes its place too, but where it opens another tab; any other link is the browser's.
+      const click = (marked, held = {}) => {
+        let left = true
+        const link = {href: "https://alice.example/on"}
+        doc.heard.click({...held, target: {closest: (of) => (marked && of === "a[data-in-place]" ? link : null)}, preventDefault: () => (left = false)})
+        return left
+      }
+      assert.deepEqual([click(true), went.pop()], [false, "https://alice.example/on"])
+      assert.deepEqual([click(false), click(true, {ctrlKey: true}), click(true, {metaKey: true}), went.length], [true, true, true, 1])
+    } finally {
+      Date.now = now
+      delete globalThis.window
+      delete globalThis.document
+      Object.defineProperty(globalThis, "navigator", own)
+    }
+  })
+
+  test("every link that goes on with a CYFR's request, or back to it, takes the page's place", () => {
+    const inPlace = (page) =>
+      [...readFileSync(new URL(`../src/${page}.html`, import.meta.url), "utf8").matchAll(/<a [^>]*\bdata-in-place\b[^>]*>/g)].map(([tag]) => tag.match(/id="([^"]+)"/)[1])
+    assert.deepEqual(["sign", "new", "recover"].map(inPlace), [["new-link", "recover-link", "start-again"], ["start-again"], ["start-again"]])
   })
 
   test("the finished and recovery-code pages link on, and promise no code that cannot be had", () => {
@@ -2246,6 +2396,15 @@ describe("ways on", () => {
     const bound = read("../../../crates/sanctum/src/people.rs").match(/POLL_MS: RangeInclusive<u64> = [\d_]+\.\.=(\d+) \* 60 \* 1_000;/)[1]
     assert.equal(Number(bound), 5, "the five minutes the devices page names")
     assert.match(read("../src/devices.html").match(/<section id="list" hidden>[\s\S]*?<\/section>/)[0], /can still open a CYFR for a while, usually up to five minutes\./)
+  })
+
+  test("the sign page asks whoever is new to CYFR to get an @name, under its passkey and before what needs one", () => {
+    const sign = readFileSync(new URL("../src/sign.html", import.meta.url), "utf8")
+    const [way] = sign.match(/<div id="new-way" hidden>[\s\S]*?<\/div>\n<\/div>/)
+    assert.match(way, /<p>New to CYFR\?<\/p>[\s\S]*<a class="button" id="new-link" href="new" data-in-place>Get your @name<\/a>/)
+    assert.ok(sign.indexOf('id="use-passkey"') < sign.indexOf(way) && sign.indexOf(way) < sign.indexOf("<p>No passkey on this device?</p>"))
+    assert.match(sign.match(/<div id="offer-way" hidden>[\s\S]*?<\/div>/)[0], /If you have an @name, create one here/)
+    assert.match(sign.match(/<section id="offer" hidden>[\s\S]*?<\/section>/)[0], /This is for an @name you already have\./)
   })
 
   // One thought: the passkey, then for one with none here a passkey created

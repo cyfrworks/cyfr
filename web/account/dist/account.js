@@ -917,10 +917,11 @@
   var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR" : audience;
   function tell(doc, id, error) {
     say(doc, id, words(error));
-    const request = error.detail?.request;
-    if (request?.purpose !== "sign_in") return;
+    if (error.detail?.request) showWayBack(doc, error.detail.request);
+  }
+  function showWayBack(doc, request) {
     const again = $(doc, "start-again");
-    again.textContent = `Start again at ${cyfrAt(request.audience)}`;
+    again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${cyfrAt(request.audience)}`;
     again.setAttribute("href", request.return);
     again.hidden = false;
   }
@@ -1077,7 +1078,7 @@
   }
   function endAppSignIn(doc, env2, app, answer2) {
     only(doc, "signed-in");
-    env2.end(doneFragment(app, answer2));
+    env2.readdress(`#${doneFragment(app, answer2)}`);
   }
   async function appendOnce(dir, identifier2, entry, retry, refused = () => {
   }) {
@@ -1159,7 +1160,7 @@
       ended = true;
       then();
     };
-    const none = () => end(() => env2.end(noneFragment(app)));
+    const none = () => end(() => env2.readdress(`#${noneFragment(app)}`));
     $(doc, "app-back").addEventListener("click", (event) => {
       event.preventDefault();
       none();
@@ -1441,6 +1442,7 @@
   __export(sign_exports, {
     describe: () => describe,
     goBack: () => goBack,
+    isLate: () => isLate,
     offer: () => offer,
     readSigned: () => readSigned,
     run: () => run3,
@@ -1558,8 +1560,9 @@
     $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)));
     $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`;
   }
+  var isLate = (request, now) => now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity);
   function current(request, now) {
-    if (now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)) refuse("expired", { request });
+    if (isLate(request, now)) refuse("expired", { request });
     return request;
   }
   function readSigned(text2, now) {
@@ -1613,6 +1616,7 @@
       return;
     }
     $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
+    $(doc, "new-link").setAttribute("href", `new#request=${env2.location.hash.slice(1)}`);
     $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"));
     $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"));
     const make = $(doc, "offer-make");
@@ -1620,7 +1624,7 @@
       "click",
       () => attempt(doc, make, "offer-error", () => goBack(request, env2, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env2)))
     );
-    $(doc, "offer-way").hidden = request.purpose !== "sign_in";
+    for (const way of ["new-way", "offer-way"]) $(doc, way).hidden = request.purpose !== "sign_in";
     only(doc, "ask");
     const button = $(doc, "use-passkey");
     button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env2, () => sign(request, env2))));
@@ -1817,6 +1821,11 @@
     acceptPolicy() {
       this.keep({ accepted: this.config.policy.version, accept: null });
     }
+    /** The account made and its passkey, as `sign` takes them: no other the browser holds may answer for it. */
+    made() {
+      const { identifier: identifier2, add_key: { key } } = this.attempt;
+      return { identifier: identifier2, key };
+    }
     keep(fields2) {
       this.attempt = { ...this.attempt, ...fields2 };
       this.attempts.save(this.attempt);
@@ -1886,7 +1895,7 @@
     let request = null;
     let creation;
     try {
-      if (params.get("request")) request = readSigned(params.get("request"), env2.now());
+      if (params.get("request")) request = readRequest(parseFragment(params.get("request")));
       if (request && request.purpose !== "sign_in") refuse("bad_link");
       creation = await Creation.open(env2);
     } catch (error) {
@@ -1905,7 +1914,14 @@
     nameInput.addEventListener("input", ready);
     accept.addEventListener("change", ready);
     ready();
-    const finish = () => only(doc, request ? "done-return" : "done");
+    if (request) showAsked(doc, "return-what", request);
+    const finish = () => {
+      env2.readdress(request ? `sign#${params.get("request")}` : "devices");
+      if (!request) return only(doc, "done");
+      if (!isLate(request, env2.now())) return only(doc, "done-return");
+      showWayBack(doc, request);
+      only(doc, "done-late");
+    };
     const proceed = async () => {
       only(doc, "working");
       say(doc, "working-error", "");
@@ -1991,7 +2007,7 @@
       })
     );
     const go = $(doc, "continue");
-    go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env2, () => sign(request, env2))));
+    go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env2, () => sign(request, env2, creation.made()))));
   }
 
   // pages/recover.js
@@ -2194,15 +2210,22 @@
     storage: storage(),
     now: () => Date.now(),
     random: (size) => crypto.getRandomValues(new Uint8Array(size)),
-    navigate: (url) => window.location.assign(url),
-    // The address alone changes: the page goes on showing what it shows.
-    end: (fragment2) => window.history.replaceState(null, "", `#${fragment2}`),
+    navigate: (url) => window.location.replace(url),
+    // The address alone changes: the page goes on showing what it shows, and
+    // loaded again it is the page of its new address.
+    readdress: (address) => window.history.replaceState(null, "", address),
     userAgent: navigator.userAgent,
     print: () => window.print()
   };
   window.addEventListener("hashchange", () => {
     document.body.hidden = true;
     window.location.reload();
+  });
+  document.addEventListener("click", (event) => {
+    const link2 = event.target.closest("a[data-in-place]");
+    if (!link2 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    env.navigate(link2.href);
   });
   PAGES[document.body.dataset.page]?.run(document, env);
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {
