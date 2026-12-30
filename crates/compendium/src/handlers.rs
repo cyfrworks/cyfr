@@ -80,7 +80,7 @@ const PIECE_BYTES: usize = 32 * 1024;
 const FILES: usize = 64;
 const VERSIONS: usize = 100;
 /// The most functions a webhook may start that one answer names.
-const OTHERS: usize = 8;
+const OTHERS: usize = 64;
 
 /// Where the piece of `bytes` that begins at `from` ends, and where the next
 /// one begins. None begins past the end or within a character of a text.

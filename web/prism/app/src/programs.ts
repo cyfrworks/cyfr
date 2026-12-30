@@ -6,7 +6,7 @@
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el } from "./dom.ts";
 import type { Made, Program, ProgramCreateArgs } from "./gen/program.ts";
-import { type Ground, type Listing, type Page, metadata, part, row, several } from "./parts.ts";
+import { type Choice, type Ground, type Listing, type Page, metadata, part, row, several } from "./parts.ts";
 import { reading } from "./reading.ts";
 
 /** Where each provider is asked, unless its key is one of another address. */
@@ -19,6 +19,12 @@ const keysOf = (text: string) =>
     const [entry = "", url] = rest.join("=").trim().split(/\s+/);
     return { provider: provider.trim(), entry, url: url ?? PROVIDERS[provider.trim()] ?? "" };
   });
+
+/** The programs a person added that are used in the way `way`, by name. */
+export async function programChoices({ kernel }: Ground, way: "mcp" | "brain"): Promise<Choice[]> {
+  const { programs } = await kernel.call("program.list", {});
+  return programs.programs.filter((one) => one.way === way).map(({ program }) => [program, program]);
+}
 
 /** The programs a person added, and the terminal of each. */
 export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement {

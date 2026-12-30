@@ -144,10 +144,11 @@ operations:
           # The argument it is given the delivery in, which the webhook's own
           # input leaves out.
           fills: { type: string, maxLength: 200 }
-          # Some of those a webhook may start, by a name it can be asked for by.
+          # Those a webhook may start, by a name it can be asked for by: what a
+          # person chooses among.
           others:
             type: array
-            maxItems: 8
+            maxItems: 64
             items: { type: string, maxLength: 200 }
       log:
         type: object

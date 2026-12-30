@@ -55,8 +55,8 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
   const made = form(on, title);
   for (const [label, value] of Object.entries(values)) {
     const field = made.tagged("label").find((held) => held.tagged("span")[0]?.textContent === label);
-    assert.ok(field, `${label} in ${title}`);
-    const control = field.tagged("input", "select", "textarea")[0] as Page;
+    const control = field?.tagged("input", "select", "textarea")[0] ?? made.tagged("input", "select").find((part) => part.getAttribute("aria-label") === label);
+    assert.ok(control, `${label} in ${title}`);
     if (typeof value === "boolean") control.checked = value;
     else control.value = value;
     control.dispatch("change");
@@ -272,10 +272,10 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   const { ground: on, kernel } = await ground({ "thread.list": { threads: { threads: [{ id: THREAD, kind: "workspace", title: "Workshop", archived: false, at: 1 }] } }, "vault.list": { entries: { entries: [{ entry: "ent_1", name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } }, "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
   const made = await shown(view);
-  await fill(made, "New schedule", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * 1-5", Reagent: "r:local.http", Function: "api#fetch", With: '{"url":"https://a.example"}' });
-  assert.deepEqual(kernel.asked("schedule.set"), [{ title: "Morning", when: { cron: { expression: "0 8 * * 1-5", zone: -new Date().getTimezoneOffset() } }, starts: { reagent: { entry: "r:local.http", function: "api#fetch", input: { url: "https://a.example" } } } }]);
-  await fill(made, "New schedule", { Called: "Once", "At (minute hour day month weekday)": "", "Or once, at": "2027-01-31 08:00", Reagent: "", "Or a note in this thread of yours": THREAD, "Which says": "Wake up" });
-  assert.deepEqual(kernel.asked("schedule.set").at(-1), { title: "Once", when: { at: Date.parse("2027-01-31 08:00") }, starts: { thread: { thread: THREAD, note: "Wake up" } } });
+  await fill(made, "New schedule", { Called: "Morning", "How often": "weekdays", At: "08:00", Reagent: "r:local.http", Function: "api#fetch", With: '{"url":"https://a.example"}' });
+  assert.deepEqual(kernel.asked("schedule.set"), [{ title: "Morning", when: { cron: { expression: "0 8 * * 1-5", zone: 0 - new Date().getTimezoneOffset() } }, starts: { reagent: { entry: "r:local.http", function: "api#fetch", input: { url: "https://a.example" } } } }]);
+  await fill(made, "New schedule", { Called: "Once", "How often": "once", "On the day and at the time": "2027-01-31T08:00", Reagent: "", "Or a note in this thread of yours": THREAD, "Which says": "Wake up" });
+  assert.deepEqual(kernel.asked("schedule.set").at(-1), { title: "Once", when: { at: Date.parse("2027-01-31T08:00") }, starts: { thread: { thread: THREAD, note: "Wake up" } } });
   // What is missing, or does not read, is said and not sent.
   await fill(made, "New schedule", { Called: "Never" });
   await fill(made, "New feed", { Called: "w", With: "{not json" });
@@ -348,9 +348,8 @@ test("a schedule is changed from how it is, and what was read of it goes back to
   // Another clock than this screen's stays, until its person says otherwise.
   const { change } = await automated({ schedule: { schedule: "std", revision: 7, ...cases[0], title: "Fetch" } });
   const mine = 0 - new Date().getTimezoneOffset();
-  assert.deepEqual((await change("Change Fetch", { "By the clock of": String(mine), "At (minute hour day month weekday)": "0 9 * * *" }, "schedule.set") as Json).when, { cron: { expression: "0 9 * * *", zone: mine } });
-  // It starts one thing at one time: neither of two is picked.
-  assert.match(await change("Change Fetch", { "Or once, at": "2099-01-01 08:00" }, "schedule.set") as string, /clear the other/);
+  assert.deepEqual((await change("Change Fetch", { "By the clock of": String(mine), "How often": "day", At: "09:00" }, "schedule.set") as Json).when, { cron: { expression: "0 9 * * *", zone: mine } });
+  // It starts one thing: neither of two is picked.
   assert.match(await change("Change Fetch", { "Which says": "Hello" }, "schedule.set") as string, /clear the other/);
 });
 
@@ -406,10 +405,10 @@ test("a feed is changed, paused and ended as the one that is shown, and a value 
   for (let turn = 0; turn < 3; turn++) await settle();
   assert.match(form(made, "Change Weather").textContent, /clears what it last returned\. It is paused/);
   kernel.answers["feed.set"] = refusal("feed_changed", "The feed was changed meanwhile. Look at it again.", "conflict");
-  await fill(made, "Change Weather", { "Every so many minutes": "20" });
+  await fill(made, "Change Weather", { "How often": "20" });
   assert.match(values(), /\{"n":1\}/, "nothing was changed");
   kernel.answers["feed.set"] = { set: { feed: "std", name: "weather", revision: 9 } };
-  assert.deepEqual(await change("Change Weather", { "Every so many minutes": "30" }, "feed.set"), { name: "weather", seen: 7, ...whole, every_minutes: 30 });
+  assert.deepEqual(await change("Change Weather", { "How often": "30" }, "feed.set"), { name: "weather", seen: 7, ...whole, every_minutes: 30 });
   assert.equal(values(), "");
   says(2);
   assert.match(values(), /\{"n":2\}/);
@@ -451,14 +450,15 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
     return form(made, "New webhook").classed("trouble")[0]?.textContent ?? "";
   };
   const called = "Function that takes the delivery";
+  // What there is to choose of a reagent is what the home says takes a delivery.
   await fill(made, "New webhook", { Called: "Pushes", "Signed with": "ent_1", Reagent: "r:local.hook" });
   assert.equal(await tries({}), "Which function of the reagent it starts is missing.");
   assert.equal(await tries({ [called]: "api#text" }), "api#text takes no webhook's delivery. Choose one that does: api#push.");
   assert.equal(await tries({ [called]: "push" }), "r:local.hook has no function called push to start. Choose one that does: api#push.");
   assert.match(await tries({ Reagent: "r:local.http", [called]: "api#fetch" }), /^api#fetch takes no webhook's delivery\. No function of r:local\.http takes .* or a note to your Aqua\.$/);
   assert.equal(await tries({ Reagent: "r:local.off:1.0.0", [called]: "api#push" }), "No version of r:local.off:1.0.0 is in use. Choose one first.");
-  assert.equal(await tries({ Reagent: "r:local.gone" }), "You have no such entry.");
-  assert.equal(await tries({ Reagent: "r:local.hook", With: '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
+  assert.equal(await tries({ Reagent: "r:local.gone", [called]: "api#push" }), "You have no such entry.");
+  assert.equal(await tries({ Reagent: "r:local.hook", [called]: "api#push", With: '{"webhook":"mine"}' }), "The function is given the delivery itself as webhook. Leave that out of what it is started with.");
   assert.deepEqual(kernel.asked("webhook.create"), []);
   await tries({ With: '{"branch":"main"}' });
   assert.deepEqual(kernel.asked("webhook.create").map(({ starts, version }) => ({ starts, version })), [{ starts: { reagent: { entry: "r:local.hook", function: "api#push", input: { branch: "main" } } }, version: "1.2.0" }]);
@@ -507,7 +507,7 @@ test("what a schedule or a webhook starts is one whole thing, and what is missin
     "webhook.create": { created: { path: "/h", webhook: "std" } },
   });
   const made = await shown(automation(on));
-  for (const [title, op, called, first] of [["New schedule", "schedule.set", "Function", { Called: "Morning", "At (minute hour day month weekday)": "0 8 * * *" }], ["New webhook", "webhook.create", "Function that takes the delivery", { Called: "Pushes", "Signed with": "ent_1" }]] as const) {
+  for (const [title, op, called, first] of [["New schedule", "schedule.set", "Function", { Called: "Morning", "How often": "day", At: "08:00" }], ["New webhook", "webhook.create", "Function that takes the delivery", { Called: "Pushes", "Signed with": "ent_1" }]] as const) {
     const none = { Reagent: "", [called]: "", [WHERE]: "", "Which says": "" };
     for (const [target, said] of [
       [{}, /^What it starts is missing/],

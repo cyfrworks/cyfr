@@ -7,18 +7,26 @@
 import { button, el } from "./dom.ts";
 import type { At, Patterns } from "./gen/toolserver.ts";
 import { type NamedWords, named } from "./named.ts";
-import { type Field, type Ground, Missing, Page, facts, part, pill, row } from "./parts.ts";
+import { Choices, type Field, type Ground, Missing, Page, facts, part, pill, row } from "./parts.ts";
+import { programChoices } from "./programs.ts";
+import { credentialChoices } from "./settings/credentials.ts";
 
 const TOOLS: NamedWords = { all: "Every tool it offers", only: "Only these", one: "A tool", like: "search, or read_* for each that begins so" };
 
+/** What a person has that a server may be reached by. */
+interface Has {
+  programs: Choices;
+  credentials: Choices;
+}
+
 /** What a server is asked about, filled in as it `is`, or as a new one is. */
-function fieldsOf(is?: { at: At; tools?: Patterns }): Field[] {
+function fieldsOf({ programs, credentials }: Has, is?: { at: At; tools?: Patterns }): Field[] {
   const address = is && "url" in is.at ? is.at.url : undefined;
   const attached = address?.attached;
   return [
     { name: "url", label: "Its address", optional: true, value: address?.url ?? "", like: "https://mcp.example/mcp" },
-    { name: "program", label: "Or a program of yours", optional: true, value: is && "program" in is.at ? is.at.program : "" },
-    { name: "entry", label: "A credential it takes", optional: true, value: attached?.entry ?? "", like: "ent_…" },
+    { name: "program", label: "Or a program of yours", optional: true, kind: "pick", choices: programs, value: is && "program" in is.at ? is.at.program : "" },
+    { name: "entry", label: "A credential it takes", optional: true, kind: "pick", choices: credentials, value: attached?.entry ?? "" },
     { name: "header", label: "The header that credential goes in", optional: true, value: attached?.header ?? "authorization" },
     { name: "template", label: "How it stands there, or nothing for the credential alone", optional: true, exact: true, value: attached ? (attached.template ?? "") : "Bearer {}" },
     named("tools", "Tools", TOOLS, is && (is.tools ?? "all")),
@@ -39,6 +47,9 @@ const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools
 export function servers(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const { element: shown, chooses } = page.detail();
+  const has: Has = { programs: new Choices("You added no program that is a server of tools"), credentials: new Choices("You stored no credential one could take") };
+  void has.programs.offer(programChoices(ground, "mcp"));
+  void has.credentials.offer(credentialChoices(ground, "api_key", "oauth", "bundle"));
   const list = page.list(
     async () => {
       const answer = await kernel.call("toolserver.list", {});
@@ -51,7 +62,7 @@ export function servers(ground: Ground, page: Page): void {
         const inspected = await page.does(() => kernel.call("toolserver.inspect", { server }), undefined, says);
         if (!inspected) return;
         const is = inspected.server;
-        const form = page.form("toolserver.update", fieldsOf(is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
+        const form = page.form("toolserver.update", fieldsOf(has, is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
         form.setAttribute("open", "");
         shows(form);
       };
@@ -99,7 +110,7 @@ export function servers(ground: Ground, page: Page): void {
   }
   const connect = page.form(
     "toolserver.create",
-    [{ name: "server", like: "search" }, ...fieldsOf()],
+    [{ name: "server", like: "search" }, ...fieldsOf(has)],
     (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }),
     () => list.again(),
   );

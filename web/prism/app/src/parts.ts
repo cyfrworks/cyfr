@@ -45,13 +45,16 @@ export interface Field {
   value?: string | number | boolean;
   /** For a `choice`: the few there ever are, the first of them chosen. */
   options?: Choice[];
-  /** For a `pick`: what the page found to choose from. */
+  /** For a `pick`: what the page found to choose from, and who is told what was chosen. */
   choices?: Choices;
+  chose?(value: string): void;
   optional?: boolean;
   /** It names the thing that the form writes. */
   names?: true;
   /** What such a thing looks like. */
   like?: string;
+  /** What a person has to know to fill it in, said under it. */
+  help?: string | HTMLElement;
   /** Its text is read to the letter: the spaces at its ends are its own. */
   exact?: boolean;
   /** What is sent where nobody touched it: a control does not show every text, nor every document, as it is. */
@@ -112,11 +115,12 @@ export class Choices {
     this.#none = none;
   }
 
-  async offer(coming: Promise<readonly Choice[]>): Promise<void> {
+  /** `none` is said of this list where it is empty, and what was said at first otherwise. */
+  async offer(coming: Promise<readonly Choice[]>, none = this.#none): Promise<void> {
     this.#last = coming;
     this.#tell([], "Loading…", false, true);
     const [now, says, known] = await coming.then(
-      (now): [readonly Choice[], string, boolean] => [apart(now), now.length === 0 ? this.#none : "", true],
+      (now): [readonly Choice[], string, boolean] => [apart(now), now.length === 0 ? none : "", true],
       (): [readonly Choice[], string, boolean] => [[], "This list could not be read.", false],
     );
     if (this.#last === coming) this.#tell(now, says, known);
@@ -408,7 +412,7 @@ export class Page implements View {
     };
     // No form element: a sandboxed page submits none.
     const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) =>
-      field.make ? el("fieldset", {}, el("legend", {}, label), element) : el("label", {}, el("span", {}, label), element)));
+      field.make ? el("fieldset", {}, el("legend", {}, label), element, helps(field)) : el("label", {}, el("span", {}, label), element, helps(field))));
     const folded = el(
       "details",
       { class: "form" },
@@ -573,8 +577,10 @@ export const several = (typed: string): string[] => typed.split(/[\s,]+/).filter
 /** How many are looked through by eye. Where there are more, some of what one is called finds it. */
 const MANY = 12;
 
+const helps = ({ help }: Field) => (typeof help === "string" ? el("span", { class: "quiet" }, help) : help);
+
 /** A choice of one among `choices`, by what they are called: no person types what stands for one. */
-export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Omit<Control, "read"> & { read(): string | undefined } {
+export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: (value: string) => unknown } = {}): Omit<Control, "read"> & { read(): string | undefined } {
   let value = first;
   const find = el("input", { type: "search", "aria-label": `Find: ${label}`, placeholder: "Find", autocomplete: "off" });
   const select = el("select", { "aria-label": label });
@@ -598,7 +604,7 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   find.addEventListener("input", show);
   select.addEventListener("change", () => {
     value = select.value;
-    chose();
+    chose(value);
   });
   choices.watch((isAnother) => {
     // What was chosen from another list is chosen no more. What the page itself began with stays until its person chooses.
@@ -641,10 +647,13 @@ function object(typed: string, label: string): object {
   return said;
 }
 
-function control({ kind = "text", value, options = [], choices, optional, like, exact, was, make }: Field, label: string): Control {
+function control({ kind = "text", value, options = [], choices, chose, optional, like, exact, was, make }: Field, label: string): Control {
   if (make) return make();
   const first = value === undefined ? "" : String(value);
-  if (choices) return picker(label, choices, { value: first, ...(optional ? { optional } : {}) });
+  if (choices) {
+    const made = picker(label, choices, { value: first, ...(optional ? { optional } : {}), ...(chose ? { chose } : {}) });
+    return { ...made, clear: () => (made.clear(), chose?.(first)) };
+  }
   if (kind === "check") {
     const element = el("input", { type: "checkbox" });
     element.checked = value === true;
