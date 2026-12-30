@@ -269,6 +269,8 @@ type route struct {
 	// route whose address a later route took passes nothing into it.
 	mark  uint32
 	reach string
+	// whose is the person it is of, as the keeper calls them (control.go).
+	whose string
 	// hosts are a reach of hosts' (control.go).
 	hosts []Host
 	netns *os.File
@@ -346,15 +348,15 @@ type ruleSet interface {
 
 // kernelRoutes makes routes in the kernel, the rules through set, which are
 // made of the static rules st. guarded holds a place of each connection every
-// route's listener passes (maxGuarded).
+// route's listener passes.
 type kernelRoutes struct {
 	set     ruleSet
 	st      static
-	guarded chan struct{}
+	guarded *places
 }
 
 func newKernelRoutes(st static, set ruleSet) kernelRoutes {
-	return kernelRoutes{set: set, st: st, guarded: make(chan struct{}, maxGuarded)}
+	return kernelRoutes{set: set, st: st, guarded: newPlaces(maxGuarded)}
 }
 
 func (k kernelRoutes) pair(r *route) error {
@@ -701,7 +703,7 @@ func (s *server) admit(id uint64, conn *net.UnixConn, req Message, files []*os.F
 	s.marks++
 	gateway, inner := slotAddresses(s.rng, slot)
 	r := &route{spawnID: req.SpawnID, slot: slot, gateway: gateway, inner: inner, mark: s.marks, conn: id,
-		reach: req.Reach, hosts: req.Hosts, port: port, private: private, netns: files[0], udp: files[1], tcp: files[2], sockets: sockets}
+		reach: req.Reach, whose: req.Whose, hosts: req.Hosts, port: port, private: private, netns: files[0], udp: files[1], tcp: files[2], sockets: sockets}
 	if req.MachineUID != nil {
 		r.machine, r.uid, r.nl = true, *req.MachineUID, files[3]
 	}

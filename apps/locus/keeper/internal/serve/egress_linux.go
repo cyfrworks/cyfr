@@ -87,12 +87,12 @@ func resolveHosts(hosts []string) ([]guard.Host, string, error) {
 // routeGuard is the island's guard as the keeper speaks to it:
 // *guard.Client in production.
 type routeGuard interface {
-	Admit(spawnID, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error)
+	Admit(spawnID, whose, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error)
 	AdmitRole(spawnID string, port uint16, private bool, netns, udp, tcp *os.File) (guard.Route, error)
 	// AdmitMachine and Change are a person's VM's route's
 	// (machine_linux.go): its admit, from its VMM's space's four
 	// descriptors, and a change of what it allows.
-	AdmitMachine(spawnID string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error)
+	AdmitMachine(spawnID, whose string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error)
 	Change(spawnID string, r guard.Route, reach string, hosts []guard.Host) error
 	Clear(spawnID string, r guard.Route) error
 	// Live reports whether r's connection is the live one at this instant,
@@ -126,15 +126,15 @@ func (s *server) spawnEgress(req *protocol.Request) (egress, string, error) {
 	return egress{listed: true, hosts: hosts}, "", nil
 }
 
-// admitSpawn has the guard make a routed spawn's route (admitRoute): the
-// island's rule, or exactly its hosts.
-func (s *server) admitSpawn(sp *spawn, route *os.File, e egress) (string, error) {
+// admitSpawn has the guard make the route of a routed spawn, the athanor
+// whose's (admitRoute): the island's rule, or exactly its hosts.
+func (s *server) admitSpawn(sp *spawn, whose string, route *os.File, e egress) (string, error) {
 	reach := guard.ReachIsland
 	if e.listed {
 		reach = guard.ReachHosts
 	}
 	return s.admitRoute(route, &sp.route, sp.client, func(netns, udp, tcp *os.File) (guard.Route, error) {
-		return s.guard.Admit(sp.id, reach, e.hosts, netns, udp, tcp)
+		return s.guard.Admit(sp.id, whose, reach, e.hosts, netns, udp, tcp)
 	})
 }
 

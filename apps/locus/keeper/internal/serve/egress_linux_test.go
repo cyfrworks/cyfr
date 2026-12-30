@@ -101,6 +101,7 @@ type fakeRouteGuard struct {
 type routeCall struct {
 	op      string
 	spawnID string
+	whose   string
 	reach   string
 	hosts   []guard.Host
 	port    uint16
@@ -109,8 +110,8 @@ type routeCall struct {
 	uid     int
 }
 
-func (g *fakeRouteGuard) Admit(spawnID, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error) {
-	return g.admit(routeCall{op: guard.TypeAdmit, spawnID: spawnID, reach: reach, hosts: hosts}, netns, udp, tcp)
+func (g *fakeRouteGuard) Admit(spawnID, whose, reach string, hosts []guard.Host, netns, udp, tcp *os.File) (guard.Route, error) {
+	return g.admit(routeCall{op: guard.TypeAdmit, spawnID: spawnID, whose: whose, reach: reach, hosts: hosts}, netns, udp, tcp)
 }
 
 func (g *fakeRouteGuard) AdmitRole(spawnID string, port uint16, private bool, netns, udp, tcp *os.File) (guard.Route, error) {
@@ -149,10 +150,10 @@ func (g *fakeRouteGuard) admit(call routeCall, netns, udp, tcp *os.File) (guard.
 	return guard.Route{Conn: conn}, nil
 }
 
-func (g *fakeRouteGuard) AdmitMachine(spawnID string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error) {
+func (g *fakeRouteGuard) AdmitMachine(spawnID, whose string, uid int, reach string, hosts []guard.Host, netns, udp, tcp, nl *os.File) (guard.Machine, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	g.calls = append(g.calls, routeCall{op: guard.TypeAdmit, spawnID: spawnID, reach: reach, hosts: hosts, conn: g.conn, uid: uid})
+	g.calls = append(g.calls, routeCall{op: guard.TypeAdmit, spawnID: spawnID, whose: whose, reach: reach, hosts: hosts, conn: g.conn, uid: uid})
 	if g.refuse {
 		return guard.Machine{}, errors.New("refused")
 	}
@@ -395,13 +396,16 @@ func TestASpawnResolvingAsItsRoleEndsNeverStarts(t *testing.T) {
 
 // Two routed spaces at once: each binds the same port on its own loopback
 // and reaches its own listener there, and each has the route of its own
-// start's hosts, whatever the other's.
+// start's hosts, whatever the other's, for the person whose place it is in.
 func TestEachRoutedSpaceHasItsOwnLoopbackAndHosts(t *testing.T) {
 	fakeResolver(t, map[string][]string{"api.example.com": {"203.0.113.7"}})
 	k := routedKeeper(t)
 	listed := spawnRequest(t, k.attach, "a", `"$TEST_BINARY" own 3000 first 3; echo done`, map[string]string{"TEST_BINARY": k.helper}, false, 64<<20)
 	listed.Hosts = []string{"api.example.com"}
-	k.handleSpawn(t, listed)
+	if placed := k.placeOf(t, "a", k.kind(), "ath_1"); placed["type"] != protocol.TypePlaced {
+		t.Fatalf("its place is answered %v", placed)
+	}
+	k.s.handleSpawn(k.c, listed)
 	first := k.reply(t)
 	k.handleSpawn(t, spawnRequest(t, k.attach, "b", `"$TEST_BINARY" own 3000 second 0; echo done`, map[string]string{"TEST_BINARY": k.helper}, false, 64<<20))
 	second := k.reply(t)
@@ -419,7 +423,7 @@ func TestEachRoutedSpaceHasItsOwnLoopbackAndHosts(t *testing.T) {
 	}
 	calls := k.guard.taken()
 	want := map[string]routeCall{
-		first["spawn_id"].(string):  {op: guard.TypeAdmit, spawnID: first["spawn_id"].(string), reach: guard.ReachHosts, hosts: []guard.Host{{Name: "api.example.com", Addresses: []string{"203.0.113.7"}}}, conn: 1},
+		first["spawn_id"].(string):  {op: guard.TypeAdmit, spawnID: first["spawn_id"].(string), whose: "ath_1", reach: guard.ReachHosts, hosts: []guard.Host{{Name: "api.example.com", Addresses: []string{"203.0.113.7"}}}, conn: 1},
 		second["spawn_id"].(string): {op: guard.TypeAdmit, spawnID: second["spawn_id"].(string), reach: guard.ReachIsland, conn: 1},
 	}
 	if len(calls) < 2 || !reflect.DeepEqual(calls[0], want[calls[0].spawnID]) || !reflect.DeepEqual(calls[1], want[calls[1].spawnID]) {

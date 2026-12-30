@@ -103,17 +103,18 @@ func NewClient(path, netns string, lost func(conn uint64), unreached func(spawnI
 	return &Client{path: path, netns: netns, lost: lost, unreached: unreached}
 }
 
-// Admit asks the guard for a space's route: its reach (ReachIsland, or
+// Admit asks the guard for a space's route: whose it is, "" for nobody's, its
+// reach (ReachIsland, or
 // ReachHosts with exactly hosts), its network namespace and its two name
 // sockets. It answers the connection the route was made over once the guard
 // says admitted, and an error for a refusal, for an answer that is not one,
 // and for a connection that ended before the answer; in the last two the
 // connection's end has been handled (lost) before Admit returns.
-func (c *Client) Admit(spawnID, reach string, hosts []Host, netns, udp, tcp *os.File) (Route, error) {
+func (c *Client) Admit(spawnID, whose, reach string, hosts []Host, netns, udp, tcp *os.File) (Route, error) {
 	if err := checkReach(Message{Reach: reach, Hosts: hosts}); err != nil {
 		return Route{}, err
 	}
-	r, _, err := c.admit(Message{Type: TypeAdmit, SpawnID: spawnID, Reach: reach, Hosts: hosts}, netns, udp, tcp)
+	r, _, err := c.admit(Message{Type: TypeAdmit, SpawnID: spawnID, Whose: whose, Reach: reach, Hosts: hosts}, netns, udp, tcp)
 	return r, err
 }
 
@@ -124,14 +125,14 @@ type Machine struct {
 	Inner, Gateway netip.Addr
 }
 
-// AdmitMachine asks the guard for a person's VM's route (control.go): the
+// AdmitMachine asks the guard for the route of whose VM (control.go): the
 // VMM's uid, which will own its tap, the reach of the person's live
 // sessions together (ReachNone, ReachIsland, or ReachHosts with exactly
 // hosts), and the VMM's space's namespace, two name sockets, bound to
 // MachineNames:53, and route netlink socket. It answers as Admit does,
 // with the guest's two addresses.
-func (c *Client) AdmitMachine(spawnID string, uid int, reach string, hosts []Host, netns, udp, tcp, nl *os.File) (Machine, error) {
-	m := Message{Type: TypeAdmit, SpawnID: spawnID, Reach: reach, Hosts: hosts, MachineUID: &uid}
+func (c *Client) AdmitMachine(spawnID, whose string, uid int, reach string, hosts []Host, netns, udp, tcp, nl *os.File) (Machine, error) {
+	m := Message{Type: TypeAdmit, SpawnID: spawnID, Whose: whose, Reach: reach, Hosts: hosts, MachineUID: &uid}
 	if err := checkReach(m); err != nil {
 		return Machine{}, err
 	}

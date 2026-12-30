@@ -223,7 +223,7 @@ func standInGuard() int {
 		}
 	}()
 	client := NewClient(sock, "net:[test]", nil, nil)
-	if _, err := client.Admit(testSpawn, ReachIsland, nil, r.netns, r.udp, r.tcp); err != nil {
+	if _, err := client.Admit(testSpawn, "", ReachIsland, nil, r.netns, r.udp, r.tcp); err != nil {
 		return fail("the admit: %v", err)
 	}
 	r.netns.Close()
@@ -722,7 +722,7 @@ func standInMachineGuard() int {
 		}
 	}()
 	client := NewClient(sock, "net:[test]", nil, nil)
-	m, err := client.AdmitMachine(testSpawn, vmmUID, ReachIsland, nil, files[0], files[1], files[2], files[3])
+	m, err := client.AdmitMachine(testSpawn, "", vmmUID, ReachIsland, nil, files[0], files[1], files[2], files[3])
 	if err != nil {
 		return fail("the admit: %v", err)
 	}
@@ -1313,7 +1313,7 @@ func standInForgedGuard(mode string) int {
 		hosts = []Host{{"outside.test", []string{forgedTarget.String()}}}
 	}
 	client := NewClient(sock, "net:[test]", nil, nil)
-	if _, err := client.AdmitMachine(testSpawn, vmmUID, reach, hosts, files[0], files[1], files[2], files[3]); err != nil {
+	if _, err := client.AdmitMachine(testSpawn, "", vmmUID, reach, hosts, files[0], files[1], files[2], files[3]); err != nil {
 		return fail("the admit: %v", err)
 	}
 	for _, f := range files {

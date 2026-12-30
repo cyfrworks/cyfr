@@ -525,7 +525,7 @@ func (s *server) startMachine(m *machine, b vmBoot, may bool) (guestVM, string, 
 	s.mu.Unlock()
 	code := protocol.CodeUnavailable
 	b.Route = func(uid int, netns, udp, tcp, nl *os.File) (vm.Network, error) {
-		mr, err := s.guard.AdmitMachine(m.id, uid, guard.ReachNone, nil, netns, udp, tcp, nl)
+		mr, err := s.guard.AdmitMachine(m.id, m.athanor, uid, guard.ReachNone, nil, netns, udp, tcp, nl)
 		if err != nil {
 			code = protocol.CodeGuardUnavailable
 			return vm.Network{}, err
