@@ -105,7 +105,6 @@ try {
   assert.deepEqual([facts(last.card, "Credential").includes("OpenAI Work"), facts(last.card, "Not used, and would fit")], [true, ["A key of my own"]]);
   // It ends while the card that names it waits.
   await session.call("vault.revoke", { entry: work });
-  await alice.answers(last.card, "allow_once");
   assert.equal((await alice.ends(last.run)).why, "No credential here fits this request.");
   assert.deepEqual(called(), []);
   step("revoke: a credential that ended takes every answer about it along, and one that ends while its card waits is not sent, nor another in its place");

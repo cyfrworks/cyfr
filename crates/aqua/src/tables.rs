@@ -123,13 +123,14 @@ arca::statements! { AquaTables;
 
     ADD_TURN = insert aqua_turns (
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
-        standing_id, beside, read_scopes, ended, brain_session, brain_posts, brain_heard,
-        brain_unheard, crew_revisions,
+        standing_id, beside, read_scopes, ended, brain_program, brain_session, brain_began, brain_posts,
+        brain_heard, brain_unheard, crew_revisions,
         settled_call, settled_allowed, stopped_by, at, record
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
             read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
+            brain_began = :brain_began,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
             brain_unheard = :brain_unheard, settled_call = :settled_call,
             settled_allowed = :settled_allowed, stopped_by = :stopped_by, at = :at, record = :record"
@@ -149,6 +150,19 @@ arca::statements! { AquaTables;
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id,
             t.record
         FROM own_aqua_turns t WHERE t.turn_id = :turn AND t.live = 1";
+    // The session that a turn is to go on with which has its name alone: the
+    // one that the last turn of the thread to be in one of that name was in.
+    SESSION_NAMED = query "SELECT t.brain_began FROM own_aqua_turns t
+        WHERE t.thread_id = :thread AND t.brain_program IS :program
+            AND t.brain_session = :session AND t.brain_began IS NOT NULL
+        ORDER BY t.asked DESC LIMIT 1";
+    READ_IN_SESSION = query "SELECT DISTINCT t.read_scopes FROM own_aqua_turns t
+        WHERE t.brain_began = :began";
+    READ_BY_PROGRAMS = query "SELECT DISTINCT t.read_scopes FROM own_aqua_turns t
+        WHERE t.brain_began IS NOT NULL";
+    SESSION_OVER = update aqua_turns set "brain_session = NULL" where "brain_began = :began";
+    NAME_TAKEN = update aqua_turns set "brain_session = NULL"
+        where "brain_program = :program AND brain_session = :session";
     LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
@@ -492,8 +506,14 @@ pub(crate) struct TurnRow {
     /// The one of the crew that answers. None is the person's Aqua itself.
     pub(crate) member: Option<String>,
     pub(crate) standing: Option<StandingId>,
-    /// The session of the program that thinks for it, once it has one.
+    /// The program that thinks for it, as its person calls it. None where a
+    /// model does.
+    pub(crate) brain_program: Option<String>,
+    /// What that program calls its session: the one it has,
+    /// or is to go on with. None where it is to begin one.
     pub(crate) brain_session: Option<String>,
+    /// Which session that is, by the step that began it, once it has it.
+    pub(crate) brain_began: Option<String>,
     /// The posts of that session nobody knows its program to have answered.
     pub(crate) posts: Vec<String>,
     /// The place in the thread up to which that session was told what was
@@ -531,7 +551,9 @@ impl Record for TurnRow {
             state: read_json(row, "state")?,
             member: text(row, "member")?,
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            brain_program: text(row, "brain_program")?,
             brain_session: text(row, "brain_session")?,
+            brain_began: text(row, "brain_began")?,
             posts: read_json(row, "brain_posts")?,
             heard: Seq(number(row, "brain_heard")?),
             unheard: number(row, "brain_unheard")?,
@@ -570,6 +592,24 @@ impl Record for FenceRow {
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
             record: Seq(number(row, "record")?),
         })
+    }
+}
+
+/// What some turn has drawn on.
+pub(crate) struct ReadRow(pub(crate) ScopeSet);
+
+impl Record for ReadRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        read_json(row, "read_scopes").map(Self)
+    }
+}
+
+/// The step that began a session.
+pub(crate) struct BeganRow(pub(crate) String);
+
+impl Record for BeganRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(row.text("brain_began")?.to_owned()))
     }
 }
 

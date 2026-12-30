@@ -68,8 +68,8 @@ owner: sanctum
 
 operations:
   share.create:                   # the submit of a host page of Prism
-    summary: Let someone else use something of yours.
-    # one credential or entry; to one person, a shared thread's people, or everyone here
+    summary: Let someone else use a credential of yours.
+    # one credential; to one person, a shared thread's people, or everyone here
     effect: write                 # read | write | execute | destructive | external
     planes: [external]            # external | run | turn
     caller: person                # anonymous | person | channel | any
@@ -211,7 +211,7 @@ Every catalog file enforces eight structural invariants:
 
 ### 4.2 Generated outputs
 
-The generator emits one isolated fragment per family in each of six places, and one value over all families, the catalog digest:
+The generator emits isolated fragments per family and two outputs shared by all families.
 
 | Output | Fragment | Assembled by | Contents |
 |---|---|---|---|
@@ -222,9 +222,10 @@ The generator emits one isolated fragment per family in each of six places, and 
 | Native host lists | `apps/prism/host/src/gen/<family>.rs` | `prism-host`'s build | The `kernel_only` list and the `door: http` list, which `bridge_post` refuses from ([prism.md](prism.md) §5.2) |
 | Catalog digest | One constant in `cyfrd`, in `apps/prism/host/src/gen/`, in `web/prism/kernel/src/gen/`, and in `web/prism/app/src/gen/` | Each build | `catalog_digest` (below) |
 | Conformance examples | `contracts/generated/conformance/<family>.json` | Conformance runner | Generated and hand-written cases (§4.5) |
+| Prism test argument schemas | `web/prism/test/generated/call-arguments.json` | Prism test harness | Operation arguments, including identifier kinds and document byte limits |
 
-- **What the generator does not write.** These six and the digest are all of it. `contracts-gen` writes nothing for the command line (`apps/codex`), and no per-family command-line or MCP fragment exists.
-- **Zero cross-family merge conflicts.** Two changes editing different families never touch the same fragment. If two edits conflict inside one family's fragment, take either side and run `write`: every generated file is a pure function of its YAML input. The catalog digest is the one value every family feeds, so two wire changes always meet in it; `write` recomputes it.
+- `contracts-gen` writes nothing for the command line (`apps/codex`), and no per-family command-line or MCP fragment exists.
+- Changes to different families touch separate fragments. If edits conflict in a fragment, the digest, or the Prism test argument schemas, take either side and run `write` on the merged catalog.
 - **Build-time index assembly (no checked-in indexes).** No Rust crate commits a generated module index file. Each crate's `build.rs` scans `src/gen/*.rs` in sorted order and writes the module declarations into `OUT_DIR`, included by a single static `src/gen.rs`. Two concurrent changes adding different families to the same crate never touch a shared file.
 - **Owner-local Rust types.** Operation types live in their owning crate, never in Prima; the one shared object is `prima::canvas::Pointing` (§3.4). Editing `thread.yaml` regenerates `thread` fragments in `crates/aqua`, `crates/cyfrd`, Prism's application, and both of Prism's hosts (and editing `memory.yaml` regenerates `memory` fragments in `crates/aqua-memory` and the same four places); nothing below them—nor the sibling Aqua crate—recompiles.
 - **Family-scoped review and CI.** A generated fragment belongs to its family rather than to the folder where it lands, the native host's `apps/prism/host/src/gen/` included. The folder's owner accepts it without separate review because `check` verifies it, and CI routes it to the family's lane ([VERIFICATION.md](../VERIFICATION.md) §6.1).

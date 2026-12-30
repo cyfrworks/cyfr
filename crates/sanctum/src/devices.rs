@@ -14,7 +14,6 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use arca::{Head, Lane, Store, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
-use prima::confirm::Detail;
 use prima::device::Id;
 use prima::device::cert::{Certificate, Held, Terms};
 use prima::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
@@ -592,11 +591,7 @@ pub(crate) fn confirming(
     };
     let found = found.map_err(|why| why.at(Stage::Fresh))?;
     let name = Some(found.name).filter(|name| is_name(name));
-    let named = name.map(|value| Also {
-        name: "name",
-        label: "Name",
-        value: Detail::Text(value),
-    });
+    let named = name.map(|name| Also::says("name", "Name", name));
     Ok(named.into_iter().collect())
 }
 

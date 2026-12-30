@@ -128,6 +128,12 @@ pub mod card {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub inside: Option<::prima::ThreadCardId>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub thread: Option<::prima::ThreadRef>,
     }
     ::prima::object_only!(CardListArgs);
@@ -143,6 +149,9 @@ pub mod card {
             }
             if let Some(value) = &self.card {
                 ::prima::op::check_written("card", value, 40, 40)?;
+            }
+            if let Some(value) = &self.inside {
+                ::prima::op::check_written("inside", value, 40, 40)?;
             }
             if let Some(value) = &self.thread {
                 ::prima::op::check_written("thread", value, 40, 40)?;
@@ -191,11 +200,12 @@ pub mod card {
                 ("after", "After"),
                 ("card", "Card"),
                 ("closed", "Closed ones"),
+                ("inside", "Inside"),
                 ("thread", "Thread"),
             ],
             summary: "The cards of a thread, in the order they were put there.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"card\":{\"description\":\"Card\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"closed\":{\"description\":\"Closed ones\",\"type\":\"boolean\"},\"thread\":{\"description\":\"Thread\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"card\":{\"description\":\"Card\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"closed\":{\"description\":\"Closed ones\",\"type\":\"boolean\"},\"inside\":{\"description\":\"Inside\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"Thread\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
             ),
             title: "Cards",
             sentence: None,
@@ -477,6 +487,7 @@ pub mod card {
         )]
         pub answer: Option<Answered>,
         pub asks: CardAsks,
+        pub by: ::prima::PersonId,
         pub card: ::prima::ThreadCardId,
         pub card_kind: String,
         #[serde(
@@ -497,6 +508,7 @@ pub mod card {
             skip_serializing_if = "Option::is_none"
         )]
         pub cut: Option<bool>,
+        pub holds: String,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -512,6 +524,12 @@ pub mod card {
             skip_serializing_if = "Option::is_none"
         )]
         pub params: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub question: Option<String>,
         pub revision: u64,
         pub stands: CardStands,
         pub text: String,
@@ -538,6 +556,7 @@ pub mod card {
             if let Some(value) = &self.answer {
                 ::prima::op::check_within("answer", value)?;
             }
+            ::prima::op::check_written("by", &self.by, 40, 40)?;
             ::prima::op::check_written("card", &self.card, 40, 40)?;
             ::prima::op::check_text("card_kind", &self.card_kind, 1, 32)?;
             if let Some(value) = &self.choices {
@@ -559,6 +578,7 @@ pub mod card {
                     9007199254740991,
                 )?;
             }
+            ::prima::op::check_text("holds", &self.holds, 16, 16)?;
             if let Some(value) = &self.inside {
                 ::prima::op::check_written("inside", value, 40, 40)?;
             }
@@ -571,6 +591,9 @@ pub mod card {
             )?;
             if let Some(value) = &self.params {
                 ::prima::op::check_text("params", value, 1, 4096)?;
+            }
+            if let Some(value) = &self.question {
+                ::prima::op::check_text("question", value, 16, 16)?;
             }
             ::prima::op::check_integer(
                 "revision",
@@ -613,6 +636,8 @@ pub mod card {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Dismiss {
         pub card: ::prima::ThreadCardId,
+        pub holds: String,
+        pub seen: u64,
     }
     ::prima::object_only!(Dismiss);
     impl ::std::fmt::Debug for Dismiss {
@@ -623,6 +648,13 @@ pub mod card {
     impl ::prima::op::Bounded for Dismiss {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("card", &self.card, 40, 40)?;
+            ::prima::op::check_text("holds", &self.holds, 16, 16)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }

@@ -10,6 +10,7 @@
 // Whoever chose to walk the canvas as a world has that on the stage instead.
 
 import type { Appearance } from "../appearance.ts";
+import { type CardView, type Cards, cardView } from "../cards.ts";
 import { type View, button, el, floating } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
@@ -18,7 +19,7 @@ import { LENSES } from "../themes.ts";
 import { Camera, Gestures, LEGIBLE, REACH, type Size, type Under, common, holds, meets, onScreen } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
-import { type Drawing, ELEMENTS, type Mounted, type Plot, called, mount, sliderFigure } from "./controls.ts";
+import { type Drawing, ELEMENTS, type Mounted, type Plot, aquaOf, called, mount, sliderFigure } from "./controls.ts";
 import type { Extensions } from "./extensions.ts";
 import { picture as readPicture } from "./glb.ts";
 import { type Spoken, itemsOf } from "./landmarks.ts";
@@ -37,6 +38,8 @@ import { type WorldLoad, WorldView } from "./world.ts";
 
 export interface CanvasOptions {
   port: CanvasPort;
+  /** The cards of the thread this is the canvas of. */
+  cards: Cards;
   thread: string;
   live?: boolean;
   /** Whether others are seated in this thread. */
@@ -167,7 +170,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const stack = el("div", { class: "cv-stack", hidden: "" });
   const alone = el("div", { class: "cv-alone", hidden: "" });
   const acts = el("div", { class: "cv-acts", role: "dialog", "aria-label": "Everyone who used this", hidden: "" });
-  const body = el("div", { class: "cv-body" }, stage, stack, alone, acts);
+  const opened = el("div", { class: "cv-acts", role: "dialog", "aria-label": "A card of this thread", hidden: "" });
+  const body = el("div", { class: "cv-body" }, stage, stack, alone, acts, opened);
   /** Which way the canvas is walked: as the board, or as a world. */
   const lens = () => options.appearance?.get().lens ?? "studio";
   const follow = el("input", { type: "checkbox" });
@@ -268,6 +272,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   const drawing: Drawing = {
     store,
+    cards: options.cards,
     palette,
     ledger: viewports.ledger,
     name,
@@ -281,6 +286,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       options.askAqua(view.pointing() ?? about);
     },
     showActs,
+    showCard,
     lastAct,
     readLastAct: (node) => {
       lastActs.delete(node);
@@ -515,6 +521,25 @@ export function canvasView(options: CanvasOptions): CanvasView {
     return undefined;
   }
 
+  /** The card of the thread that is open over the board, and what ends its drawing. */
+  let openCard: CardView | undefined;
+  function closeCard(): void {
+    openCard?.end?.();
+    openCard = undefined;
+    opened.hidden = true;
+    opened.replaceChildren();
+  }
+  /** Opens a card of the thread whole, where all of it is read and it is answered or dismissed. */
+  function showCard(card: string): void {
+    closeCard();
+    acts.hidden = true;
+    openCard = cardView(options.cards, card, { aqua: (person) => aquaOf(drawing, person) });
+    const close = button("Close", closeCard);
+    opened.replaceChildren(openCard.element, close);
+    opened.hidden = false;
+    close.focus();
+  }
+
   /** Counts the lists that were asked for: one that is read for an earlier asking is drawn into nothing. */
   let listing = 0;
   /** Whose users the open list is of. */
@@ -742,6 +767,14 @@ export function canvasView(options: CanvasOptions): CanvasView {
     made.element.classList.toggle("cv-cut", !!rect && cut.length > 0 && ((cut[0] as number) + (cut[2] as number) >= rect.h || (cut[1] as number) + (cut[3] as number) >= rect.w));
   }
 
+  /** A mounting of a node is over, and all it holds is let go of: the place of its scene, the surface of its chart, and what its card hears of the home. */
+  function unmount(node: NodeId): void {
+    const held = mounted.get(node);
+    mounted.delete(node);
+    viewports.hide(node);
+    held?.made.end?.();
+  }
+
   /** One node as elements: made anew where its view is another, and left alone under an input method. */
   function shown(of: NodeView): Mounted {
     const why = refusal(of);
@@ -759,8 +792,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     if (held) {
       made.inside.append(...held.made.inside.children);
       held.made.element.replaceWith(made.element);
-      viewports.hide(of.node);
-      held.made.plot?.end();
+      unmount(of.node);
     }
     mounted.set(of.node, { view: of, why, made });
     return made;
@@ -834,10 +866,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     }
     for (const [node, { made }] of mounted) {
       if (wanted.has(node)) continue;
-      if (kindOf(mounted.get(node)?.view as NodeView) === "scene") viewports.hide(node);
-      made.plot?.end();
+      unmount(node);
       made.element.remove();
-      mounted.delete(node);
       old.delete(node);
     }
     for (const node of [...lastActs.keys()]) if (!store.view(node)) lastActs.delete(node);
@@ -1124,6 +1154,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       // A canvas nobody looks at draws nothing anew, and reads nothing for it.
       if (ended) return;
       for (const { made } of mounted.values()) made.attributed();
+      openCard?.named();
       if (!acts.hidden && actsOf !== undefined) void showActs(actsOf);
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
       world.changed();
@@ -1153,7 +1184,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
       store.end();
       presence.end();
       viewports.end();
-      for (const plot of plots) plot.end();
+      for (const node of [...mounted.keys()]) unmount(node);
+      closeCard();
       for (const of of [...pictures.keys()]) dropPicture(of);
     },
   };

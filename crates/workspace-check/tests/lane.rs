@@ -51,6 +51,7 @@ const FRAGMENTS: [&str; 5] = [
 
 /// Where every family is written together, for the native client.
 const NATIVE: &str = "apps/prism/host/src/gen/catalog.rs";
+const PRISM_ARGUMENTS: &str = "web/prism/test/generated/call-arguments.json";
 
 fn workspace() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
@@ -202,8 +203,12 @@ fn an_aqua_family_in_all_five_outputs_is_fast() {
     repository.commit();
     assert_eq!(repository.lane(), before);
 
-    // A bound is of the wire, so the digest moved in each place that has it.
-    for path in [NATIVE, "crates/cyfrd/src/gen/catalog_digest.rs"] {
+    // A wire bound changes both the digest and the test argument schemas.
+    for path in [
+        NATIVE,
+        "crates/cyfrd/src/gen/catalog_digest.rs",
+        PRISM_ARGUMENTS,
+    ] {
         let line = format!("fast      {path}: generated, of every family\n");
         assert!(before.1.contains(&line), "{}", before.1);
     }
@@ -225,7 +230,7 @@ fn an_aqua_family_in_all_five_outputs_is_fast() {
 
 #[test]
 fn a_fragment_edited_by_hand_has_no_lane() {
-    for path in FRAGMENTS.into_iter().chain([NATIVE]) {
+    for path in FRAGMENTS.into_iter().chain([NATIVE, PRISM_ARGUMENTS]) {
         let name = path.replace('/', "-");
         let repository = Repository::new(&name);
         let text = std::fs::read_to_string(repository.0.join(path)).unwrap();

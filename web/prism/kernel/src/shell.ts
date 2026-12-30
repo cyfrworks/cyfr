@@ -162,7 +162,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     },
     browser.clock,
   );
-  const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave);
+  const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave, (card) => layer.anew(card));
   for (const event of ["online", "focus"]) globalThis.addEventListener?.(event, sync.wake);
   const { guard } = browser;
   const forms = new Forms(confirmations, () => layer.open, guard);
@@ -174,6 +174,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
       return undefined;
     },
+    isAgain: ({ card }) => confirmations.isAgain(card),
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
       if (open) return;
@@ -237,7 +238,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     cards = sync.sub("system.cards", {}, {
       ev(_seq, item) {
         const card = layer.take(item);
-        if (card) void confirmations.heard(card);
+        if (card) confirmations.heard(card);
       },
       end(reason) {
         cards = undefined;

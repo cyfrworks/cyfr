@@ -8,6 +8,8 @@
 import type { AssetBytes } from "../src/kernel.ts";
 import type { Clock } from "../src/canvas/presence.ts";
 import type { Asset, Batch, CanvasPort, Hears, Kind, ModelFacts, NodeView, Streams } from "../src/canvas/types.ts";
+import { checkedCall } from "../../test/checked-calls.ts";
+import { refusal } from "./home.ts";
 
 type Json = Record<string, any>;
 
@@ -21,6 +23,7 @@ export class FakeHome implements CanvasPort {
   readonly calls: [op: string, args: Json][] = [];
   readonly reading = new Map<string, { on: Hears<any>; cursor: string | undefined; stopped: boolean }>();
   readonly files = new Map<string, AssetBytes>();
+  assetAnswer?: CanvasPort["asset"];
   /** The facts of each file it told of last. */
   readonly #facts = new Map<string, Asset>();
   /** What each operation answers, or how it does. */
@@ -32,11 +35,18 @@ export class FakeHome implements CanvasPort {
 
   async call(op: string, args: Json): Promise<any> {
     this.calls.push([op, args]);
+    const why = checkedCall(op, args);
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
     const answer = this.answers[op];
     const said = await (typeof answer === "function" ? answer(args) : answer);
     if (said === undefined || said instanceof Error) throw said ?? new Error(`no answer to ${op}`);
     for (const asset of (said as Json).canvas?.assets ?? []) this.#facts.set(asset.asset, asset);
     return said;
+  }
+
+  /** A canvas's home is followed for the cards of its thread changing, and says nothing of them here. */
+  follow(): () => void {
+    return () => {};
   }
 
   asked(op: string): Json[] {
@@ -66,12 +76,15 @@ export class FakeHome implements CanvasPort {
     if (held && !held.stopped) held.on.end(reason);
   }
 
-  async asset(_thread: string, blob: string): Promise<AssetBytes> {
+  readonly asset: CanvasPort["asset"] = async (thread, blob, signal) => {
     this.calls.push(["asset", { blob }]);
+    const why = checkedCall("canvas.asset", { thread, blob });
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
+    if (this.assetAnswer) return this.assetAnswer(thread, blob, signal);
     const file = this.files.get(blob);
     if (!file) throw new Error("not_found");
     return file;
-  }
+  };
 }
 
 /** A node as a home tells it. */

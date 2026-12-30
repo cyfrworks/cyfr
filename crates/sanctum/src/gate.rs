@@ -10,8 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use arca::{
-    Access, AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime,
-    WriteTx,
+    AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json::{self, Members};
@@ -1010,7 +1009,7 @@ impl Core {
         }
         let found = &basis.found;
         let standing = self.judge.stands(&self.rows(tx), basis)?;
-        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, standing);
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of
             // anyone else is not among them.
@@ -1135,7 +1134,7 @@ impl Core {
         claim: Execution,
     ) -> Result<AthanorGrant<'x>, Refusal> {
         let found = self.judge.whose(&self.rows(tx), person, None)?;
-        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, Access::Own, found.standing);
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, found.standing);
         if self.fences.holds(&tx.read_athanor(&grant), claim)? {
             Ok(grant)
         } else {
@@ -1183,6 +1182,7 @@ pub(crate) const NOBODY: Refusal = Refusal::new(
 .at(Stage::Who);
 const MALFORMED: Reason = Reason::new("arguments_malformed");
 const OUT_OF_BOUNDS: Reason = Reason::new("argument_out_of_bounds");
+const MESSAGE_EMPTY: Reason = Reason::new("message_empty");
 
 pub(crate) const fn malformed() -> Refusal {
     Refusal::new(
@@ -1196,7 +1196,7 @@ pub(crate) const fn malformed() -> Refusal {
 /// What a call is refused with whose arguments are none of its operation's:
 /// it says which argument, by its label among `labels` or else by its name,
 /// and what it may be, and never what it is.
-pub(crate) fn misread(labels: &[(&str, &str)], why: &Misread) -> Refusal {
+fn misread(labels: &[(&str, &str)], why: &Misread, chat: bool) -> Refusal {
     let called = |argument: &str| {
         let label = labels.iter().find(|(name, _)| *name == argument);
         format!("“{}”", label.map_or(argument, |(_, label)| label))
@@ -1208,6 +1208,14 @@ pub(crate) fn misread(labels: &[(&str, &str)], why: &Misread) -> Refusal {
             let message = format!("{} is not written as it has to be.", called(argument));
             (MALFORMED, message)
         }
+        Misread::OutOfBounds(out) if out.rule == Bound::MessageEmpty => (
+            MESSAGE_EMPTY,
+            if chat {
+                "Write something to send in this chat.".to_owned()
+            } else {
+                bounded(&called(out.argument), out)
+            },
+        ),
         Misread::OutOfBounds(out) => (OUT_OF_BOUNDS, bounded(&called(out.argument), out)),
     };
     Refusal {
@@ -1240,6 +1248,7 @@ fn bounded(argument: &str, out: &OutOfBounds) -> String {
         Bound::Least(Number, n) => format!("{what} is too small: at least {n}."),
         Bound::Most(Number, n) => format!("{what} is too large: at most {n}."),
         Bound::NotObject => format!("{what} is no JSON object."),
+        Bound::MessageEmpty => "Write a message or attach a file.".to_owned(),
     }
 }
 
@@ -1255,7 +1264,8 @@ fn shaped<A: DeserializeOwned + Bounded>(
         Plane::External => labels,
         Plane::Run | Plane::Turn => &[],
     };
-    prima::op::read(text.get()).map_err(|why| misread(labels, &why))
+    prima::op::read(text.get())
+        .map_err(|why| misread(labels, &why, matches!(caller, Caller::Standing(_))))
 }
 
 /// Whether the home's catalog has it, answers it, and offers it where the
@@ -1656,9 +1666,9 @@ pub struct Admitted<O: Operation> {
     /// Its row, until its ending is written.
     working: Option<Working>,
     footing: Arc<Footing>,
-    /// What its person let it do, for a turn's: with a credential of theirs,
-    /// if with any.
-    allowed: Arc<OnceLock<Option<EntryId>>>,
+    /// What its person let it do, for a turn's: with a credential of theirs as
+    /// it was at that revision, if with any.
+    allowed: Arc<OnceLock<Option<(EntryId, u64)>>>,
     core: Arc<Core>,
 }
 
@@ -1713,7 +1723,7 @@ impl<O: Operation> Admitted<O> {
     }
 
     /// Its person let it do what it asks, from `tx`'s commit on.
-    pub(crate) fn allows(&self, tx: &WriteTx<'_>, credential: Option<EntryId>) {
+    pub(crate) fn allows(&self, tx: &WriteTx<'_>, credential: Option<(EntryId, u64)>) {
         let allowed = self.allowed.clone();
         tx.after_commit(move || {
             // Asked twice in one call, it is one thing it was allowed.
@@ -1721,10 +1731,10 @@ impl<O: Operation> Admitted<O> {
         });
     }
 
-    /// Whether its person let this very call go out with `credential`, or
-    /// with none.
-    pub(crate) fn goes_with(&self, credential: Option<EntryId>) -> bool {
-        self.allowed.get() == Some(&credential)
+    /// What its person let this very call go out with, if they let it: a
+    /// credential as it was at that revision, or none.
+    pub(crate) fn goes_with(&self) -> Option<Option<(EntryId, u64)>> {
+        self.allowed.get().copied()
     }
 
     /// The standing the call was made by (`Caller::standing`): a chat's own,

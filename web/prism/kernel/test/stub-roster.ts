@@ -9,7 +9,7 @@ type Json = Record<string, any>;
 
 export const ME = "usr_01a09fee-045b-770b-b745-a62792bb8701";
 export const OTHER_PERSON = "usr_01a09fee-045b-770b-b745-a62792bb8702";
-const RUN = "run_01a09fee-045b-770b-b745-a62792bb8798";
+export const RUN = "exec_01a09fee-045b-770b-b745-a62792bb8798";
 const STANDING = "std_01a09fee-045b-770b-b745-a62792bb8798";
 const SHARE = "shr_01a09fee-045b-770b-b745-a62792bb8798";
 const DIGEST = `sha256:${"ab".repeat(32)}`;
@@ -85,7 +85,7 @@ export function reads(op: string, args: Json): Json | undefined {
     case "program.refusals":
       return { refusals: { refusals: [{ host: "raw.githubusercontent.com", reason: "not_named", at: AT }] } };
     case "share.list":
-      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "t:local.board", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "r:local.http", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
+      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8791", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8792", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
     case "channel.list":
       return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
     case "session.list":

@@ -15,6 +15,7 @@ import { Page as AppPage, type Ground } from "../src/parts.ts";
 import { servers } from "../src/servers.ts";
 import { aqua } from "../src/settings/aqua.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
+import { fixtureDigest } from "../../test/fixture-names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { type Page, page, settle } from "./page.ts";
 
@@ -594,7 +595,7 @@ test("a build that was asked for before its form was closed is said to stand as 
 test("a tool that is being called is not called again by whoever comes back to it, and is said to have failed where it did", async () => {
   const returned = later();
   const { kernel, ground } = setup({
-    "toolserver.list": ({ server, tool }: Json) => (tool ? { tool: { tool, declared: "sha256:0", input_schema: {} } } : server ? { tools: { tools: [{ tool: "pay" }, { tool: "look" }] } } : { servers: { servers: [{ server: "bank", reached: { program: "bank" }, state: "connected", tools: 2, revision: 1 }] } }),
+    "toolserver.list": ({ server, tool }: Json) => (tool ? { tool: { tool, declared: fixtureDigest(1), input_schema: {} } } : server ? { tools: { tools: [{ tool: "pay" }, { tool: "look" }] } } : { servers: { servers: [{ server: "bank", reached: { program: "bank" }, state: "connected", tools: 2, revision: 1 }] } }),
     "toolserver.call": () => returned.promise,
   });
   let view: Page;

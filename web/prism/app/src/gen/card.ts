@@ -15,6 +15,7 @@ export interface CardListArgs {
   after?: ThreadCardId;
   card?: ThreadCardId;
   closed?: boolean;
+  inside?: ThreadCardId;
   thread?: ThreadRef;
 }
 export type CardListAnswer = { cards: { cards: Array<Card>; next?: ThreadCardId } };
@@ -47,16 +48,19 @@ export interface Card {
   after: Array<ThreadCardId>;
   answer?: Answered;
   asks: "none" | "one" | "many" | "words";
+  by: PersonId;
   card: ThreadCardId;
   card_kind: string;
   choices?: Array<string>;
   closed_at?: Time;
   cut?: boolean;
+  holds: Holds;
   inside?: ThreadCardId;
   key: string;
   made_at: Time;
   mark: "open" | "done" | "dropped";
   params?: Params;
+  question?: Question;
   revision: Revision;
   stands: "open" | "done" | "dropped";
   text: Text;
@@ -72,7 +76,11 @@ export interface Change {
 
 export interface Dismiss {
   card: ThreadCardId;
+  holds: Holds;
+  seen: Revision;
 }
+
+export type Holds = string;
 
 export interface Now {
   card: ThreadCardId;
@@ -80,6 +88,8 @@ export interface Now {
 }
 
 export type Params = string;
+
+export type PersonId = string;
 
 export type Question = string;
 
@@ -130,6 +140,7 @@ export const operations = {
         "after": "After",
         "card": "Card",
         "closed": "Closed ones",
+        "inside": "Inside",
         "thread": "Thread"
       },
       "title": "Cards"

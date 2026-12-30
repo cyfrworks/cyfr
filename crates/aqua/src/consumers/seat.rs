@@ -5,7 +5,7 @@
 //! beside that thread. What they remember of it needs no deleting: without
 //! a seat nothing of the thread is read.
 
-use aqua_core::StopReason;
+use aqua_core::{StopReason, TurnEvent};
 use arca::{Consumer, ConsumerSpec, Delivered, Reaction, Value, WriteTx};
 use prima::{Class, Refusal};
 use sanctum::{Execution, SEAT_CHANGED, SeatChanged};
@@ -59,7 +59,7 @@ impl Consumer for Seats {
             let rows = tx.athanor(&grant);
             engine
                 .turns(tx, &rows)
-                .give_up(live.turn, StopReason::SeatLost)?;
+                .give_up(live.turn, TurnEvent::Stop(StopReason::SeatLost))?;
         }
         Ok(Reaction::Done)
     }
