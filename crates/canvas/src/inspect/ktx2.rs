@@ -56,10 +56,10 @@ pub(super) fn read(bytes: &[u8]) -> Result<Picture, Refusal> {
     }
 
     let [described, noted] = header.stretches;
-    let (model, transfer) = described_as(whole(described.0, described.1)?).ok_or(TEXTURE)?;
+    let described = Described::read(whole(described.0, described.1)?).ok_or(TEXTURE)?;
     notes(whole(noted.0, noted.1)?)?;
     let (offset, length) = header.shared;
-    let encoding = match (header.format, header.scheme, model) {
+    let encoding = match (header.format, header.scheme, described.model) {
         (0, 1, ETC1S) => {
             // What every level is unpacked with.
             let shared = stretch(bytes, offset, length);
@@ -70,6 +70,10 @@ pub(super) fn read(bytes: &[u8]) -> Result<Picture, Refusal> {
         (0, 2, UASTC) => Encoding::UastcZstd,
         _ => return Err(ENCODING),
     };
+    // A block of UASTC is one sample, whether or not it has alpha.
+    if described.has_two && encoding != Encoding::Etc1s {
+        return Err(TEXTURE);
+    }
 
     let mut rest = header.rest;
     let mut taken = 0_u64;
@@ -95,7 +99,7 @@ pub(super) fn read(bytes: &[u8]) -> Result<Picture, Refusal> {
         media: Media::Ktx2,
         edges: (width, height),
         bytes: taken,
-        is_srgb: transfer == SRGB,
+        is_srgb: described.transfer == SRGB,
     })
 }
 
@@ -170,22 +174,39 @@ impl Level {
     }
 }
 
-/// The colour model and the transfer function a data format descriptor names.
-/// It is its own length and one block after it, the basic one of Khronos: 24
-/// bytes, and 16 for each of its samples. A picture has one of colour, and may
-/// have one of alpha.
-fn described_as(descriptor: &[u8]) -> Option<(u8, u8)> {
-    let (size, block) = take_u32(descriptor)?;
-    let (0, rest) = take_u32(block)? else {
-        return None;
-    };
-    // The version it is of, and how long it is.
-    let (word, rest) = take_u32(rest)?;
-    let is_whole = usize::try_from(size) == Ok(descriptor.len())
-        && usize::try_from(word >> 16) == Ok(block.len())
-        && matches!(block.len(), 40 | 56);
-    let ([model, _, transfer], _) = take(rest)?;
-    is_whole.then_some((model, transfer))
+/// What a data format descriptor says of a texture.
+struct Described {
+    /// Its colour model and its transfer function.
+    model: u8,
+    transfer: u8,
+    /// Whether it has two samples: one of colour, and one of alpha.
+    has_two: bool,
+}
+
+impl Described {
+    /// A descriptor is its own length and one block after it, the basic one of
+    /// Khronos: 24 bytes, and 16 for each of its samples.
+    fn read(descriptor: &[u8]) -> Option<Self> {
+        let (size, block) = take_u32(descriptor)?;
+        let (0, rest) = take_u32(block)? else {
+            return None;
+        };
+        // The version it is of, and how long it is.
+        let (word, rest) = take_u32(rest)?;
+        let is_whole = usize::try_from(size) == Ok(descriptor.len())
+            && usize::try_from(word >> 16) == Ok(block.len());
+        let has_two = match block.len() {
+            40 => false,
+            56 => true,
+            _ => return None,
+        };
+        let ([model, _, transfer], _) = take(rest)?;
+        is_whole.then_some(Self {
+            model,
+            transfer,
+            has_two,
+        })
+    }
 }
 
 /// Holds what is said beside the texture to what a screen draws by: its

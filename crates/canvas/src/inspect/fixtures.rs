@@ -414,6 +414,7 @@ pub(super) const FAULTS: &[Fault] = &[
 /// that keeps it comes. Both are kept, so that every reader is held to both.
 struct Rule {
     reason: &'static str,
+    /// It may be one of those that are there as a file of its kind.
     kept: &'static str,
     broken: &'static str,
     made: fn(bool) -> Vec<u8>,
@@ -455,20 +456,19 @@ fn coated(name: &str, said: Value) -> Vec<u8> {
 }
 
 const RULES: &[Rule] = &[
-    // Beside pieces that morph there may be some that do not, and those that
-    // do morph between as many shapes.
+    // The pieces of a mesh morph between as many shapes, all of them.
     rule(
         "asset_malformed",
+        "pieces_morph_alike.glb",
         "one_piece_morphs.glb",
-        "unequal_shapes.glb",
         |broken| {
             plate(|file| {
                 let pieces = file.json["meshes"][0]["primitives"].as_array_mut().unwrap();
                 pieces.push(pieces[0].clone());
                 let shape = json!({ "POSITION": 1 });
                 pieces[0]["targets"] = json!([shape]);
-                if broken {
-                    pieces[1]["targets"] = json!([shape, shape]);
+                if !broken {
+                    pieces[1]["targets"] = json!([shape]);
                 }
             })
         },
@@ -570,6 +570,21 @@ const RULES: &[Rule] = &[
             file.done()
         },
     ),
+    // Joints say which set they are. Under a name of the file's own they are
+    // no joints.
+    rule(
+        "asset_malformed",
+        "joints_of_its_own.glb",
+        "joints_of_no_set.glb",
+        |broken| {
+            let mut file = skinned();
+            let joints = file.octets("VEC4", &[2; 16]);
+            let piece = &mut file.json["meshes"][0]["primitives"][0];
+            let name = if broken { "JOINTS" } else { "_JOINTS" };
+            piece["attributes"][name] = json!(joints);
+            file.done()
+        },
+    ),
     // The joints of every set are the skeleton's, whichever set is drawn by.
     rule(
         "asset_index_beyond",
@@ -586,7 +601,8 @@ const RULES: &[Rule] = &[
             file.done()
         },
     ),
-    // A fraction is itself, though it is said to be a share.
+    // glTF has no fraction said to be a share. Files say it all the same, and
+    // are drawn: a fraction is itself.
     rule(
         "asset_malformed",
         "held_by_fractions.glb",
@@ -722,7 +738,7 @@ const RULES: &[Rule] = &[
     // A description begins with its first word, and no mark before it.
     rule(
         "asset_description_unreadable",
-        "unmarked.glb",
+        "plate.glb",
         "marked.glb",
         |broken| {
             let mark = if broken { "\u{feff}" } else { "" };
@@ -731,10 +747,10 @@ const RULES: &[Rule] = &[
     ),
     rule(
         "asset_picture_unreadable",
-        "dot.png",
+        "orange.png",
         "header_of_twelve.png",
         |broken| {
-            let mut file = png(1, 1, [0; 3]);
+            let mut file = png(3, 2, [0xd9, 0x77, 0x57]);
             file[11] = if broken { 12 } else { 13 };
             file
         },
@@ -767,12 +783,25 @@ const RULES: &[Rule] = &[
             file
         },
     ),
-    // What says how a texture is encoded is one block, of one sample or two.
+    // What says how a texture is encoded is one block, of one sample. ETC1S
+    // has another where it has alpha, and UASTC never has.
     rule(
         "asset_texture_broken",
-        "two_samples.ktx2",
+        "one_sample.ktx2",
         "short_descriptor.ktx2",
-        |broken| texture(|it| it.described = if broken { 14 } else { 60 }),
+        |broken| texture(|it| it.described = if broken { 14 } else { 44 }),
+    ),
+    rule(
+        "asset_texture_broken",
+        "basis_with_alpha.ktx2",
+        "uastc_of_two.ktx2",
+        |broken| {
+            if broken {
+                texture(|it| it.described = 60)
+            } else {
+                Ktx2::basis_with_alpha().done()
+            }
+        },
     ),
     // A note is a word, a nul and what is said of it, which may be nothing.
     rule(
@@ -1103,11 +1132,15 @@ fn folder() -> BTreeMap<String, Vec<u8>> {
     let broken = FAULTS
         .iter()
         .filter_map(|it| Some((it.file?, (it.made)(true))));
-    let held = RULES
-        .iter()
-        .flat_map(|it| [(it.kept, (it.made)(false)), (it.broken, (it.made)(true))]);
-    let files = whole().into_iter().chain(broken).chain(held);
-    let files: Vec<(&str, Vec<u8>)> = files.collect();
+    let mut files: Vec<(&str, Vec<u8>)> = whole().into_iter().chain(broken).collect();
+    for rule in RULES {
+        let kept = (rule.made)(false);
+        match files.iter().find(|(name, _)| *name == rule.kept) {
+            Some((name, there)) => assert!(*there == kept, "{name}"),
+            None => files.push((rule.kept, kept)),
+        }
+        files.push((rule.broken, (rule.made)(true)));
+    }
     let verdicts: Vec<String> = files
         .iter()
         .map(|(name, bytes)| {

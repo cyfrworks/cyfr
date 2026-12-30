@@ -282,9 +282,10 @@ fn a_shape_begins_as_far_as_the_file_says() {
     assert_eq!(depth(&still), [0; 2]);
     let found = facts(&whole);
     assert_eq!((found.morphs, found.plays), (1, 3));
-    // A primitive that does not morph may stand beside one that does.
+    // A shape that says nothing leaves a primitive where it is, beside one it
+    // moves.
     let mut beside = whole.clone();
-    let primitive = json!({ "attributes": { "POSITION": 0 } });
+    let primitive = json!({ "attributes": { "POSITION": 0 }, "targets": [{}] });
     let primitives = beside.json["meshes"][0]["primitives"].as_array_mut();
     primitives.unwrap().push(primitive.clone());
     assert_eq!(depth(&beside), [0, 500_000]);
@@ -476,6 +477,33 @@ fn a_model_is_put_together_as_gltf_says() {
             ("/images", json!([{}])),
         ],
     );
+    // Its pieces morph between as many shapes, none of them left out.
+    let piece = whole.json["meshes"][0]["primitives"][0].clone();
+    for (shapes, found) in [
+        ([1, 1], "none"),
+        ([0, 0], "none"),
+        ([1, 0], "asset_malformed"),
+        ([0, 1], "asset_malformed"),
+        ([1, 2], "asset_malformed"),
+    ] {
+        let pieces = shapes.map(|count| {
+            let mut piece = piece.clone();
+            if count > 0 {
+                piece["targets"] = json!(vec![json!({ "POSITION": 1 }); count]);
+            }
+            piece
+        });
+        let file = with(&whole, "/meshes/0/primitives", json!(pieces));
+        assert_eq!(reason(&file.done()), found, "{shapes:?}");
+    }
+    // Joints and weights each say which set they are, by its number.
+    for set in ["", "_", "_x", "_00", "_01", "_+1", "_-1"] {
+        let mut file = skinned();
+        let attributes = &mut file.json["meshes"][0]["primitives"][0]["attributes"];
+        attributes[format!("JOINTS{set}")] = attributes["JOINTS_0"].clone();
+        attributes[format!("WEIGHTS{set}")] = attributes["WEIGHTS_0"].clone();
+        assert_eq!(reason(&file.done()), "asset_malformed", "{set}");
+    }
     each_taken(
         &whole,
         &[
@@ -650,7 +678,7 @@ fn a_picture_counts_once_for_each_way_it_is_read() {
     };
     let unlit = json!({ "KHR_materials_unlit": {} });
     let coated = json!({ "KHR_materials_clearcoat": { "clearcoatTexture": { "index": 2 } } });
-    let third = json!({ "index": 2, "texCoord": 1, "extensions": { "KHR_texture_transform": { "texCoord": 2 } } });
+    let third = json!({ "index": 2, "texCoord": 1, "extensions": { "KHR_texture_transform": { "texCoord": 4 } } });
     let (png, basis) = (32, 16);
     for (materials, png_times, basis_times) in [
         (json!([]), 1, 1),
@@ -670,7 +698,7 @@ fn a_picture_counts_once_for_each_way_it_is_read() {
         ),
         (json!([more(colour(0), "extensions", coated)]), 2, 1),
         // What nothing lights is drawn by its colour alone, and nothing is by
-        // a third set of places.
+        // a fifth set of places.
         (
             json!([more(
                 more(colour(0), "normalTexture", json!({ "index": 2 })),
@@ -1407,16 +1435,21 @@ fn a_texture_is_as_its_header_says_in_every_level() {
         other[at] ^= 1;
         assert_eq!(reason(&other), "asset_texture_broken", "{at}");
     }
-    // It is of one sample or of two, and of nothing more.
-    for (long, found) in [
-        (28, "asset_texture_broken"),
-        (43, "asset_texture_broken"),
-        (44, "none"),
-        (60, "none"),
+    // It is of one sample, and of one more only where ETC1S has alpha.
+    for (long, uastc, etc1s) in [
+        (28, "asset_texture_broken", "asset_texture_broken"),
+        (43, "asset_texture_broken", "asset_texture_broken"),
+        (44, "none", "none"),
+        (60, "asset_texture_broken", "none"),
     ] {
-        let mut file = Ktx2::uastc(4, 4, 1);
-        file.described = long;
-        assert_eq!(reason(&file.done()), found, "{long}");
+        for (mut file, found) in [
+            (Ktx2::uastc(4, 4, 1), uastc),
+            (Ktx2::zstd(4, 4, 1), uastc),
+            (Ktx2::basis_with_alpha(), etc1s),
+        ] {
+            file.described = long;
+            assert_eq!(reason(&file.done()), found, "{long}");
+        }
     }
     // A note is a word, a nul and what is said of it.
     let mut unsaid = Ktx2::uastc(4, 4, 1);

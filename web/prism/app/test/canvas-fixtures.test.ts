@@ -75,7 +75,7 @@ async function draws(file: Inspected): Promise<void> {
   root.traverse((object) => {
     if (!(object instanceof Mesh)) return;
     // A shader knows a set of texture places only by a list that is sent with the mesh.
-    for (const texture of Object.values(object.material as object)) if (texture instanceof Texture) assert.ok(object.geometry.getAttribute(["uv", "uv1"][texture.channel] ?? "none"), `it lays a texture by set ${texture.channel}`);
+    for (const texture of Object.values(object.material as object)) if (texture instanceof Texture) assert.ok(object.geometry.getAttribute(["uv", "uv1", "uv2", "uv3"][texture.channel] ?? "none"), `it lays a texture by set ${texture.channel}`);
   });
   dispose();
   model.dispose();

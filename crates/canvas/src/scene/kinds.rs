@@ -173,6 +173,24 @@ pub(crate) const fn made_of(kind: OutlinedKind) -> &'static [&'static str] {
     }
 }
 
+/// What a person is shown of the parameter `param` on a control that moves it,
+/// but for where it stands.
+pub(crate) fn shown_of(param: &Json) -> Map<String, Json> {
+    let shown = ["key", "label", "least", "most", "step", "decimals", "unit"];
+    param
+        .as_object()
+        .map_or_else(Map::new, |it| members(it, &shown))
+}
+
+/// The members `names` of `held` that it has.
+pub(crate) fn members(held: &Map<String, Json>, names: &[&str]) -> Map<String, Json> {
+    let there = names.iter().filter_map(|name| {
+        let value = held.get(*name)?;
+        Some(((*name).to_owned(), value.clone()))
+    });
+    there.collect()
+}
+
 /// Whether anything can be inside it.
 pub(crate) const fn is_container(kind: OutlinedKind) -> bool {
     matches!(kind, Card | Group | Scene)

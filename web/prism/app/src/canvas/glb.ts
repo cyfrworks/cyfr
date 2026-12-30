@@ -163,8 +163,8 @@ function elementBytes(type: string, width: number): number {
   const [columns, rows] = type === "MAT2" ? [2, 2] : type === "MAT3" ? [3, 3] : type === "MAT4" ? [4, 4] : [1, own(TYPE, type) ?? unfit("It holds data of a kind glTF has none of.")];
   return columns === 1 ? rows * width : columns * Math.ceil((rows * width) / 4) * 4;
 }
-/** What a renderer draws by of a file's attributes, each by the name it is drawn under. Of what a mesh says in several sets, it draws by the first, and of texture places by the first two. */
-export const ATTRIBUTES: Record<string, string> = { POSITION: "position", NORMAL: "normal", TANGENT: "tangent", TEXCOORD_0: "uv", TEXCOORD_1: "uv1", COLOR_0: "color", JOINTS_0: "skinIndex", WEIGHTS_0: "skinWeight" };
+/** What a renderer draws by of a file's attributes, each by the name it is drawn under. Of what a mesh says in several sets, it draws by the first, and of texture places by the first four. */
+export const ATTRIBUTES: Record<string, string> = { POSITION: "position", NORMAL: "normal", TANGENT: "tangent", TEXCOORD_0: "uv", TEXCOORD_1: "uv1", TEXCOORD_2: "uv2", TEXCOORD_3: "uv3", COLOR_0: "color", JOINTS_0: "skinIndex", WEIGHTS_0: "skinWeight" };
 /** How the numbers of a list are laid: in which of glTF's types, as which kind of number, and whether they are whole ones. Any other integer is a share of a whole, and is said to be. */
 interface Form {
   type: string[];
@@ -197,11 +197,10 @@ const PATHS: Record<string, Form> = {
   scale: { type: ["VEC3"], component: NUMBERS },
   weights: { type: ["SCALAR"], component: EITHER_WAY },
 };
-/** What an attribute says of a point, and which set of it that is, where its name has one. */
-function named(name: string): [kind: string, set: string | undefined] {
-  const at = name.indexOf("_");
-  return at < 0 ? [name, undefined] : [name.slice(0, at), name.slice(at + 1)];
-}
+/** What an attribute says of a point, whichever set of it that is. */
+const kindOf = (name: string): string => name.split("_", 1)[0] as string;
+/** Which set of joints or of weights a name is of: it says one, as the number that is and nothing before it. */
+const numbered = (name: string): string => /^[A-Z]+_(0|[1-9][0-9]*)$/.exec(name)?.[1] ?? unfit("One of its meshes has joints or weights and does not say which set of them.");
 
 const BAD = "It is not put together as a glTF file is.";
 const isHeld = (value: unknown): value is Held => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -404,11 +403,11 @@ function structure(said: unknown, binary: number): Gltf {
       const points = count(formed(attributes.POSITION, FORMS.POSITION as Form, "the points of a mesh").count);
       for (const [name, index] of Object.entries(attributes)) {
         // A name a file writes is looked up among the attributes there are, and among nothing every object has.
-        const [kind, set] = named(name);
+        const kind = kindOf(name);
         const form = own(FORMS, kind);
         const accessor = form ? formed(index, form, "what a mesh is made of") : (accessors[within(index, accessors.length, "data")] as Held);
         if (accessor.count !== points) unfit("One of its meshes says more of some points than of others.");
-        const beside = set === undefined ? undefined : kind === "JOINTS" ? `WEIGHTS_${set}` : kind === "WEIGHTS" ? `JOINTS_${set}` : undefined;
+        const beside = kind === "JOINTS" ? `WEIGHTS_${numbered(name)}` : kind === "WEIGHTS" ? `JOINTS_${numbered(name)}` : undefined;
         if (beside !== undefined && attributes[beside] === undefined) unfit("One of its meshes names its joints without their weights, or the weights without the joints.");
       }
       if (primitive.indices !== undefined) formed(primitive.indices, PLACES, "the order of a mesh's points");
@@ -416,16 +415,15 @@ function structure(said: unknown, binary: number): Gltf {
       among(primitive.mode, [0, 1, 2, 3, 4, 5, 6]);
       for (const target of list(primitive.targets as unknown[]).map(held)) {
         for (const [name, index] of Object.entries(target)) {
-          const form = own(MOVED, named(name)[0]);
+          const form = own(MOVED, kindOf(name));
           const accessor = form ? formed(index, form, "a shape of a mesh") : (accessors[within(index, accessors.length, "data")] as Held);
           if (accessor.count !== points) unfit("One of its meshes says more of some points than of others.");
         }
       }
     }
-    // Those that morph do so between as many shapes, and the others stay as they are.
-    const counts = primitives.map((primitive) => list(primitive.targets as unknown[]).length);
-    const targets = counts.find((count) => count > 0) ?? 0;
-    if (counts.some((count) => count !== 0 && count !== targets)) unfit("The pieces of one of its meshes morph between different numbers of shapes.");
+    // All of them morph between as many shapes, or none does.
+    const targets = list(primitives[0]?.targets as unknown[]).length;
+    if (primitives.some((primitive) => list(primitive.targets as unknown[]).length !== targets)) unfit("The pieces of one of its meshes morph between different numbers of shapes.");
     if (mesh.weights !== undefined) figures(mesh.weights, targets);
     shapes.push(targets);
   }
@@ -882,7 +880,7 @@ function corners(glb: Glb, placed: readonly Placing[], greatest: (index: number)
     } else {
       const joints = jointsOf(node.skin);
       // Every set of joints is the skeleton's, though what is drawn hangs by the first alone.
-      for (const { attributes } of mesh.primitives) for (const [name, index] of Object.entries(attributes)) if (named(name)[0] === "JOINTS" && greatest(index) >= joints.length) unfit("One of its meshes hangs on a joint its skeleton does not have.");
+      for (const { attributes } of mesh.primitives) for (const [name, index] of Object.entries(attributes)) if (kindOf(name) === "JOINTS" && greatest(index) >= joints.length) unfit("One of its meshes hangs on a joint its skeleton does not have.");
       for (const [nth, points] of shape.entries()) hang(glb, mesh.primitives[nth] as GltfPrimitive, points, joints, found);
     }
   }

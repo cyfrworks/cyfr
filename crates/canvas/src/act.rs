@@ -21,7 +21,7 @@ use crate::ops::{CanvasAct, CanvasActAnswer};
 use crate::rows::{self, load, sound};
 use crate::scene::act::{Effect, effect};
 use crate::scene::batch::{self, Outcome, Writing};
-use crate::scene::doc::{By, Node, Used};
+use crate::scene::doc::{By, Used};
 use crate::scene::{digests, kinds, refusals};
 use crate::tables::{
     ADD_ACT, ActRow, DROP_ACT, HAS_ACTED, OLDEST_ACT, SET_ACT, There, integer, json,
@@ -150,7 +150,7 @@ fn uses(
     let moved = node.holds.iter().filter_map(|it| doc.get(it));
     moved.for_each(|it| source_scopes.absorb(&it.sources));
     source_scopes.absorb(&sources);
-    let drawn_by = drawn_by(&node);
+    let drawn_by = digests::drawn_by(&doc, &node);
     let told = Told {
         at: tx.now().0,
         person,
@@ -202,15 +202,6 @@ fn uses(
         goes,
     };
     Ok(Some((Drawn::by_hand(*done, hand), act)))
-}
-
-/// Who wrote what the control `node` is made of, the last of it.
-fn drawn_by(node: &Node) -> By {
-    let made_of = kinds::made_of(node.kind);
-    let marks = node.bag.held().marks.iter();
-    let marks = marks.filter(|(what, _)| made_of.contains(&kinds::list_of(what)));
-    let last = marks.map(|(_, mark)| mark).max_by_key(|mark| mark.at);
-    last.map_or(node.by, |mark| mark.by)
 }
 
 impl Act {

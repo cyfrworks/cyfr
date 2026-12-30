@@ -367,11 +367,10 @@ fn meshes<'b, 'a>(
         PRIMITIVES.holds(primitives)?;
         let read = said.iter().map(|it| primitive(it, accessors, materials));
         let primitives = read.collect::<Read<Vec<_>>>()?;
-        // Those that morph do so between as many shapes, and the others
-        // stay as they are.
+        // All of them morph between as many shapes, or none does.
         let mut counts = primitives.iter().map(|it| it.shapes.len());
-        let morphs = counts.clone().max().unwrap_or(0);
-        if !counts.all(|count| count == 0 || count == morphs) {
+        let morphs = counts.clone().next().unwrap_or(0);
+        if !counts.all(|count| count == morphs) {
             return Err(MALFORMED);
         }
         meshes.push(Mesh {
@@ -421,6 +420,14 @@ fn kind_of(name: &str) -> &str {
     name.split_once('_').map_or(name, |(kind, _)| kind)
 }
 
+/// Which set of joints or of weights `name` is of. It says one, as the number
+/// that is and nothing before it.
+fn set_of(name: &str) -> Option<&str> {
+    let (_, set) = name.split_once('_')?;
+    let is_number = !set.is_empty() && set.bytes().all(|it| it.is_ascii_digit());
+    (is_number && (set == "0" || !set.starts_with('0'))).then_some(set)
+}
+
 fn is_attribute(name: &str, accessor: &Accessor<'_>) -> bool {
     const SHARES: &[Number] = &[Number::F32, Number::U8, Number::U16];
     match kind_of(name) {
@@ -463,12 +470,12 @@ fn primitive<'b, 'a>(
         }
         // Which joints hold a point is nothing without how much, nor that
         // without which.
-        let beside = match name.split_once('_') {
-            Some(("JOINTS", set)) => {
+        let beside = match kind_of(name) {
+            "JOINTS" => {
                 last_joint = last_joint.max(attribute.greatest());
-                format!("WEIGHTS_{set}")
+                format!("WEIGHTS_{}", needed(set_of(name))?)
             }
-            Some(("WEIGHTS", set)) => format!("JOINTS_{set}"),
+            "WEIGHTS" => format!("JOINTS_{}", needed(set_of(name))?),
             _ => continue,
         };
         needed(attributes.get(&beside))?;

@@ -7,10 +7,10 @@
 
 use prima::digest::Digest;
 use prima::json;
-use serde_json::{Map, Value as Json, json};
+use serde_json::{Value as Json, json};
 
 use crate::ops::canvas::OutlinedKind;
-use crate::scene::doc::{Doc, Node};
+use crate::scene::doc::{By, Doc, Mark, Node};
 use crate::scene::kinds;
 
 /// Of `value`, which holds no number a language here would write otherwise.
@@ -19,15 +19,6 @@ pub(crate) fn of(value: &Json) -> Digest {
     let read = json::read(text.as_bytes()).ok();
     let whole = read.and_then(|value| Digest::of_json(&value).ok());
     whole.unwrap_or_else(|| Digest::of(text.as_bytes()))
-}
-
-/// The members `names` of `held` that it has.
-fn members(held: &Map<String, Json>, names: &[&str]) -> Map<String, Json> {
-    let there = names.iter().filter_map(|name| {
-        let value = held.get(*name)?;
-        Some(((*name).to_owned(), value.clone()))
-    });
-    there.collect()
 }
 
 /// What a result of the model `node` is made from: its generator, its script
@@ -66,7 +57,7 @@ pub(crate) fn geometry(node: &Node) -> Option<Digest> {
         OutlinedKind::Voxels => &["edge", "fills"],
         _ => return None,
     };
-    let shape = members(node.props(), made_of);
+    let shape = kinds::members(node.props(), made_of);
     Some(of(&json!({ kinds::word(node.kind): shape })))
 }
 
@@ -77,19 +68,34 @@ pub(crate) fn face(doc: &Doc, node: &Node) -> Option<Digest> {
     if made_of.is_empty() {
         return None;
     }
-    let mut face = members(node.props(), made_of);
+    let mut face = kinds::members(node.props(), made_of);
     face.insert("node".to_owned(), node.id.as_str().into());
     face.insert("made".to_owned(), node.made.into());
     face.insert("kind".to_owned(), kinds::word(node.kind).into());
     if let Some((model, param)) = moved(doc, node) {
-        let shown = ["key", "label", "least", "most", "step", "decimals", "unit"];
-        let param = param.as_object().map(|it| members(it, &shown));
+        let param = kinds::shown_of(param);
         face.insert(
             "moves".to_owned(),
             json!({ "node": model.id.as_str(), "made": model.made, "param": param }),
         );
     }
     Some(of(&Json::Object(face)))
+}
+
+/// Who wrote anything last of what the face of the control `node` is of. Whoever
+/// moved the parameter it moves is not among them.
+pub(crate) fn drawn_by(doc: &Doc, node: &Node) -> By {
+    let made_of = kinds::made_of(node.kind);
+    let marks = node.bag.held().marks.iter();
+    let marks = marks.filter(|(what, _)| made_of.contains(&kinds::list_of(what)));
+    let own = marks.map(|(_, mark)| (mark.at, mark.by));
+    let param = moved(doc, node).and_then(|(model, param)| {
+        let key = kinds::key_of("params", param)?;
+        model.mark(&format!("params.{key}"))
+    });
+    let all = own.chain(param.map(Mark::shaped));
+    let last = all.max_by_key(|(at, _)| *at);
+    last.map_or(node.by, |(_, by)| by)
 }
 
 /// The model a control moves a parameter of, and that parameter as it stands.

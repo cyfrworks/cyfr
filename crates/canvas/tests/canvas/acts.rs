@@ -230,6 +230,44 @@ async fn whoever_shaped_a_control_last_is_told_to_have_drawn_it() {
     }
 }
 
+/// What a control moves is as much of its face: whoever wrote how far that
+/// goes, or in what, drew it. Whoever moves it, or writes its value, did not.
+#[tokio::test]
+async fn whoever_shaped_what_a_control_moves_is_told_to_have_drawn_it() {
+    let home = Home::new().await;
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    let gap = |value: u64, unit: &str| json!([{ "key": "gap", "value": value, "decimals": 1, "unit": unit }]);
+    let model = json!({ "add": { "node": "m", "at": { "inside": "s" }, "is": { "model": {
+        "recipe": { "made_with": "g", "source": "" }, "params": gap(25, "mm") } } } });
+    let scene = json!({ "add": { "node": "s", "is": { "scene": {} } } });
+    let moves = json!({ "label": "Gap", "tells": true, "moves": { "node": "m", "param": "gap" } });
+    let slider = json!({ "add": { "node": "gap", "is": { "slider": moves } } });
+    home.apply(&turn, batch(home.own, 0, json!([scene, model, slider])))
+        .await
+        .is("applied");
+    let set =
+        |params: Json| json!([{ "set": { "node": "m", "to": { "model": { "params": params } } } }]);
+    let moved = async |value: u64| {
+        let did = json!({ "moved": value });
+        let moved = act(&home, &home.alice, home.own, "gap", did).await;
+        let at = moved.is("acted")["revision"].as_u64().unwrap();
+        takes(&home, at).await.unwrap().drawn_by_hand
+    };
+    // However often she moves it, and where she writes that it stands.
+    assert_eq!([moved(30).await, moved(31).await], [false, false]);
+    let stands = json!([{ "key": "gap", "value": 40 }]);
+    home.draws(&home.alice, home.own, set(stands)).await;
+    assert!(!moved(41).await);
+    home.draws(&home.alice, home.own, set(gap(41, "cm"))).await;
+    assert_eq!([moved(42).await, moved(43).await], [true, true]);
+    // Her Aqua writes the unit anew, and has drawn it again.
+    let base = home.revision(&home.alice, home.own).await;
+    home.apply(&turn, batch(home.own, base, set(gap(43, "mm"))))
+        .await
+        .is("applied");
+    assert!(!moved(44).await);
+}
+
 /// A slider that moves a parameter is told in its unit and by its digits,
 /// and so from whatever those were written from.
 #[tokio::test]

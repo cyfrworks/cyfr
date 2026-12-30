@@ -230,7 +230,8 @@ pub(super) struct Ktx2 {
     pub(super) faces: u32,
     pub(super) scheme: u32,
     pub(super) model: u8,
-    /// How long what says how it is encoded is: 44 bytes for one sample.
+    /// How long what says how it is encoded is: 44 bytes for one sample, and
+    /// 60 for one more, of alpha.
     pub(super) described: usize,
     pub(super) notes: Vec<(&'static str, &'static str)>,
     /// What its levels share.
@@ -352,6 +353,18 @@ impl Ktx2 {
         }
     }
 
+    /// The same with a slice of alpha beside that of its colours.
+    pub(super) fn basis_with_alpha() -> Self {
+        let mut file = Self::basis();
+        // Where in the level the second slice is and how long, which is what
+        // the first of its pictures says last.
+        let said = 4 + 4 * 4 + 3 * 4;
+        file.shared[said..said + 8].copy_from_slice(&[1_u32, 1].map(u32::to_le_bytes).concat());
+        file.levels = vec![(vec![0, 0], 0)];
+        file.described = 60;
+        file
+    }
+
     pub(super) fn done(&self) -> Vec<u8> {
         let notes: Vec<u8> = self
             .notes
@@ -373,7 +386,8 @@ impl Ktx2 {
         described.extend([0; 8]);
         described.extend([0, 0, bits, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         described.extend([0xff; 4]);
-        described.extend_from_within(28..);
+        described.extend([bits + 1, 0, bits, 15, 0, 0, 0, 0, 0, 0, 0, 0]);
+        described.extend([0xff; 4]);
         described.truncate(self.described);
 
         let described_at = 80 + 24 * self.levels.len();

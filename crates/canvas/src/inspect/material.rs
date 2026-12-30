@@ -222,7 +222,7 @@ const SLOTS: [(&str, &str, bool); 13] = [
 ];
 const METAL_OF: &str = "pbrMetallicRoughness";
 /// How many sets of texture places a screen draws by, the first ones.
-const SETS: u64 = 2;
+const SETS: u64 = 4;
 
 /// How a texture is read, by glTF's own numbers, and whether as a colour.
 type Way = ([u64; 4], bool);

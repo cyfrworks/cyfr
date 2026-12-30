@@ -12,8 +12,8 @@ const HEADER_BYTES = 80;
 const LEVEL_BYTES = 24;
 /** The most levels there are. */
 export const KTX2_LEVELS = 13;
-/** How long a data format descriptor is: its own length, and one basic block of 24 bytes and 16 for each of its samples. A picture has one of colour, and may have one of alpha. */
-const DESCRIPTORS = [44, 60];
+/** How long a data format descriptor is: its own length, and one basic block of 24 bytes and 16 for each of its samples. There is one, and one more where ETC1S has alpha: a block of UASTC is one whether or not it does. */
+const [ONE_SAMPLE, TWO_SAMPLES] = [44, 60];
 /** The colour models of a Basis Universal texture, as its data format descriptor names them. */
 const ETC1S = 163;
 const UASTC = 166;
@@ -70,7 +70,7 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
 
   const [dfdAt, dfdLength, kvdAt, kvdLength] = [u32(48), u32(52), u32(56), u32(60)];
   within(dfdAt, dfdLength);
-  if (!DESCRIPTORS.includes(dfdLength) || u32(dfdAt) !== dfdLength || u32(dfdAt + 4) !== 0 || u32(dfdAt + 8) >>> 16 !== dfdLength - 4) unfit("Its texture does not say how it is encoded.");
+  if ((dfdLength !== ONE_SAMPLE && dfdLength !== TWO_SAMPLES) || u32(dfdAt) !== dfdLength || u32(dfdAt + 4) !== 0 || u32(dfdAt + 8) >>> 16 !== dfdLength - 4) unfit("Its texture does not say how it is encoded.");
   const [model, transfer] = [bytes[dfdAt + 12], bytes[dfdAt + 14]];
   held(bytes.subarray(within(kvdAt, kvdLength), kvdAt + kvdLength), view, kvdAt);
 
@@ -83,6 +83,7 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
   } else if (scheme === 0 && model === UASTC) encoding = "uastc";
   else if (scheme === 2 && model === UASTC) encoding = "uastc_zstd";
   else unfit("Its texture is encoded in a way that is not drawn here.");
+  if (encoding !== "etc1s" && dfdLength !== ONE_SAMPLE) unfit("Its texture does not say how it is encoded.");
 
   const blocks: number[] = [];
   for (let level = 0; level < levels; level++) {

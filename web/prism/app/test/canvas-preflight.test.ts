@@ -238,6 +238,26 @@ test("a list of none names no byte, whether or not the file holds any", () => {
   assert.match(refusedBy(glb({ ...empty, accessors: [{ ...empty.accessors[0], count: 1 }] })), /reaches past its end/);
 });
 
+test("the pieces of a mesh morph between as many shapes, none of them left out", () => {
+  const morphing = (...counts: number[]) => square((file) => {
+    const [mesh] = file.json.meshes;
+    const [piece] = mesh.primitives;
+    mesh.primitives = counts.map((count) => ({ ...piece, ...(count > 0 ? { targets: Array(count).fill({ POSITION: piece.attributes.POSITION }) } : {}) }));
+  });
+  for (const counts of [[0, 0], [1, 1], [2, 2]]) assert.equal(refusedBy(morphing(...counts)), "", counts.join());
+  for (const counts of [[1, 0], [0, 1], [1, 2]]) assert.match(refusedBy(morphing(...counts)), /different numbers of shapes/, counts.join());
+});
+
+test("joints and weights each say which set they are, by its number", () => {
+  const skinned = (set: string) => square((file) => {
+    const { attributes } = file.json.meshes[0].primitives[0];
+    Object.assign(attributes, { JOINTS_0: file.list(new Uint8Array(16), "VEC4"), WEIGHTS_0: file.list(new Float32Array(16), "VEC4") });
+    Object.assign(attributes, { [`JOINTS${set}`]: attributes.JOINTS_0, [`WEIGHTS${set}`]: attributes.WEIGHTS_0 });
+  });
+  for (const set of ["_0", "_1", "_12"]) assert.equal(refusedBy(skinned(set)), "", set);
+  for (const set of ["", "_", "_x", "_00", "_01", "_+1", "_-1"]) assert.match(refusedBy(skinned(set)), /which set of them/, set);
+});
+
 const readsKtx2 = (bytes: Uint8Array, edge = 4096) => checked(() => readKtx2(bytes, edge));
 const whyNot = (bytes: Uint8Array, edge = 4096): string => {
   const read = readsKtx2(bytes, edge);

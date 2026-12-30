@@ -84,13 +84,24 @@ test("a file's picture is charged once for each texture the graphics card makes 
   assert.deepEqual([file.pictures[0]?.uploads, file.texture_bytes], [1, once]);
 });
 
-test("a texture laid by a set of places that is not drawn by is left out, said to be, and charged as one that nothing is drawn with", async () => {
-  const colour = (more: object) => ({ pbrMetallicRoughness: { baseColorTexture: { index: 0, ...more } }, emissiveTexture: { index: 0 } });
+test("a texture is laid by any of a mesh's first four sets of places, and by another is left out, said to be, and charged as one that nothing is drawn with", async () => {
   const moved = (texCoord: number) => ({ extensions: { KHR_texture_transform: { texCoord } } });
-  for (const [more, drawn] of [[{ texCoord: 1 }, 2], [{ texCoord: 2 }, 1], [{ texCoord: 8 }, 1], [{ texCoord: 8, ...moved(1) }, 2], [moved(8), 1]] as const) {
-    const { file, model } = await made(square([png(8, 8)], { textures: [{ source: 0 }] }, [colour(more)]));
-    assert.deepEqual([textures(model).length, model.missing], [drawn, drawn === 2 ? [] : ["A picture of it is laid in a way that is not drawn here."]], JSON.stringify(more));
+  const laid = (more: object) => {
+    const file = new GlbFile();
+    file.mesh(SQUARE.positions, SQUARE.indices, { primitive: { material: 0 } });
+    const { attributes } = file.json.meshes[0].primitives[0];
+    for (let set = 0; set < 6; set++) attributes[`TEXCOORD_${set}`] = file.list(new Float32Array(8).fill(set / 8), "VEC2");
+    Object.assign(file.json, { images: [{ bufferView: file.bytes(png(8, 8)) }], textures: [{ source: 0 }], materials: [{ pbrMetallicRoughness: { baseColorTexture: { index: 0, ...more } } }] });
+    return made(file.done());
+  };
+  for (const [more, set] of [[{}, 0], [{ texCoord: 1 }, 1], [{ texCoord: 2 }, 2], [{ texCoord: 3 }, 3], [{ texCoord: 4 }], [{ texCoord: 5 }], [{ texCoord: 5, ...moved(2) }, 2], [moved(3), 3], [moved(4)]] as [object, number?][]) {
+    const { file, model } = await laid(more);
+    const what = JSON.stringify(more);
+    assert.deepEqual([textures(model).map(({ channel }) => channel), model.missing], [set === undefined ? [] : [set], set === undefined ? ["A picture of it is laid in a way that is not drawn here."] : []], what);
     assert.equal(file.pictures[0]?.uploads, 1);
+    // Each set it can be laid by is sent with the mesh, as its file has it.
+    const [mesh] = model.instance().root.getObjectsByProperty("isMesh", true) as Mesh[];
+    assert.deepEqual(["uv", "uv1", "uv2", "uv3", "uv4"].map((name) => mesh?.geometry.getAttribute(name)?.getX(0)), [0, 1 / 8, 2 / 8, 3 / 8, undefined], what);
   }
 });
 
