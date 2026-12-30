@@ -294,10 +294,20 @@ test("a form is sent by a press of its key, or by Enter in a field as it comes u
   keys.enter(what, true, send);
   keys.release(what, "Enter");
   assert.equal(sent, 0);
+  // A value of several words is typed: a space in a field is a letter, and no press of anything.
+  keys.space(what);
+  keys.release(what, " ");
   // Enter in a field sends it as it comes up, and not while it is down.
   keys.enter(what, false, send);
   assert.equal(sent, 0);
   keys.release(what, "Enter");
+  assert.equal(sent, 1);
+  // Held until it repeats, it sends nothing more.
+  keys.space(what);
+  keys.enter(what, false, send);
+  keys.enter(what, true, send);
+  keys.release(what, "Enter");
+  keys.release(what, " ");
   assert.equal(sent, 1);
   keys.down(send);
   keys.up(send);

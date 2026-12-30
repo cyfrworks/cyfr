@@ -588,9 +588,9 @@ test("an answer is pressed by a pointer that went down on it once it was armed a
   assert.deepEqual(asked(), ["allow_once"]);
 });
 
-test("each key and each pointer is a press of its own: one that comes up, or is taken away, ends no other", () => {
+test("there is one press at a time: whatever else goes down in between ends it, and what comes up then presses nothing", () => {
   const { layer, button, home, wait, hand } = layered();
-  const asked = () => home.sent.filter(({ t }) => t === "call").length;
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
   layer.take(line);
   // Enter is down, and the mouse goes down inside the guard. Enter coming up does not make the mouse's press a new one.
   hand.enter(button("Deny"));
@@ -599,24 +599,56 @@ test("each key and each pointer is a press of its own: one that comes up, or is 
   hand.release(button("Deny"), "Enter");
   wait(GUARD_MS);
   hand.up(button("Allow once"));
-  assert.equal(asked(), 0);
-  // Nor does a finger that is taken away, or one that comes up, beside a mouse that went down too soon.
+  assert.deepEqual(asked(), []);
+  // Once armed: a second finger, a finger that is taken away, a key. Each ends the press that was there, and is none itself.
+  const between: [goes: () => unknown, comes: () => unknown][] = [
+    [() => hand.down(button("Deny"), 7), () => hand.up(button("Deny"), 7)],
+    [() => (hand.down(button("Deny"), 7), hand.off(button("Deny"), 7, "pointercancel")), () => {}],
+    [() => hand.enter(button("Deny")), () => hand.release(button("Deny"), "Enter")],
+    [() => hand.space(button("Deny")), () => hand.release(button("Deny"), " ")],
+  ];
+  for (const [goes, comes] of between) {
+    hand.down(button("Allow once"));
+    goes();
+    hand.up(button("Allow once"));
+    comes();
+    assert.deepEqual(asked(), []);
+  }
+  // The two Enter keys are two keys. One that went down too soon is not let go by the other, in either order.
   layer.take({ ...line, revision: 2 });
-  wait(100);
-  hand.down(button("Allow once"));
-  hand.down(button("Deny"), 7);
-  hand.off(button("Deny"), 7, "pointercancel");
-  hand.down(button("Deny"), 8);
-  hand.off(button("Always allow"), 8);
+  hand.enter(button("Allow once"));
   wait(GUARD_MS);
-  hand.up(button("Allow once"));
-  assert.equal(asked(), 0);
-  // Two fingers that each went down and came up on an answer once it was armed: the first that comes up answers.
-  hand.down(button("Allow once"), 7);
-  hand.down(button("Always allow"), 8);
-  hand.up(button("Always allow"), 8);
-  hand.up(button("Allow once"), 7);
-  assert.deepEqual(home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict), ["allow_always"]);
+  hand.enter(button("Allow once"), false, button("Allow once"), "NumpadEnter");
+  hand.release(button("Allow once"), "Enter");
+  hand.release(button("Allow once"), "Enter", "NumpadEnter");
+  hand.enter(button("Allow once"));
+  hand.enter(button("Allow once"), false, button("Allow once"), "NumpadEnter");
+  hand.release(button("Allow once"), "Enter", "NumpadEnter");
+  hand.release(button("Allow once"), "Enter");
+  assert.deepEqual(asked(), []);
+  // With everything let go, one press of either answers.
+  hand.enter(button("Allow once"), false, button("Allow once"), "NumpadEnter");
+  hand.release(button("Allow once"), "Enter", "NumpadEnter");
+  assert.deepEqual(asked(), ["allow_once"]);
+});
+
+test("the middle button answers no card, and a touch that is over leaves nothing in the way", () => {
+  const { layer, dialog, button, home, wait, hand } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+  layer.take(line);
+  wait(GUARD_MS);
+  hand.down(button("Allow once"), 1, 1);
+  assert.equal(hand.up(button("Allow once"), 1, 1).defaultPrevented, false);
+  assert.deepEqual(asked(), []);
+  // Fingers on what is no control, each a new one, and then a finger on an answer.
+  const title = dialog.querySelectorAll("h2")[0] as FakeElement;
+  for (let finger = 10; finger < 15; finger++) {
+    hand.down(title, finger);
+    hand.off(title, finger);
+  }
+  hand.down(button("Deny"), 15);
+  hand.up(button("Deny"), 15);
+  assert.deepEqual(asked(), ["deny"]);
 });
 
 test("Enter answers as it comes up, where it went down once the card was armed, and a key that is held answers nothing", async () => {
@@ -710,51 +742,90 @@ test("a press that something came over, or that the window lost the focus under,
   assert.equal(asked(), 1);
 });
 
+test("a window that takes the focus for a moment, between two looks of the guard, is heard of by the page all the same", () => {
+  const { layer, button, home, wait, hand, window } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").length;
+  layer.take(line);
+  wait(GUARD_MS);
+  // Gone and back before the page could see where the focus went.
+  window.blur();
+  wait(3);
+  window.focus();
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+  // Gone long enough to be seen with another window, and back before the guard looked again.
+  wait(GUARD_MS);
+  window.away = true;
+  window.blur();
+  window.soon();
+  wait(18);
+  window.away = false;
+  window.focus();
+  wait(GUARD_MS - 1);
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 0);
+  wait(1);
+  hand.down(button("Allow once"));
+  hand.up(button("Allow once"));
+  assert.equal(asked(), 1);
+});
+
 test("a key or a button whose coming up was never heard stands in nobody's way, and presses nothing if it comes up after all", () => {
   for (const comesUp of [false, true]) {
     const { layer, button, home, wait, hand, window } = layered();
     const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
     layer.take(line);
     wait(GUARD_MS);
-    // Space and the mouse go down on an answer, and their person turns to another window, where both come up.
+    // Space goes down on an answer, and its person turns to another window, where it comes up. The mouse does the same after.
     hand.space(button("Allow once"));
-    hand.down(button("Always allow"));
     window.away = true;
-    window.look();
+    window.blur();
+    window.soon();
     window.away = false;
-    window.look();
+    window.focus();
     wait(GUARD_MS);
     if (comesUp) {
-      // Held all the while and let go here, they press nothing.
+      // Held all the while and let go here, it presses nothing.
       hand.release(button("Allow once"), " ");
-      hand.up(button("Always allow"));
       assert.deepEqual(asked(), []);
     }
-    // What reads the page to its person clicks the very answer Space went down on, as before.
+    // What reads the page to its person clicks the very answer Space went down on, as before, and a mouse presses it.
+    hand.down(button("Always allow"));
+    window.away = true;
+    window.blur();
+    window.soon();
+    window.away = false;
+    window.focus();
+    wait(GUARD_MS);
+    if (comesUp) assert.equal(hand.up(button("Always allow")).defaultPrevented, true);
     button("Allow once").click();
     assert.deepEqual(asked(), ["allow_once"]);
   }
 });
 
 test("the focus going to the application's frame and back is no leaving of the window, and a script there keeps no window's leaving from the guard", () => {
-  const { guard, page, window, hand, wait, document } = layered();
+  const { guard, window, hand, wait, document } = layered();
   let pressed = 0;
   const control = guard.on(document.createElement("a") as unknown as HTMLElement, () => void pressed++) as unknown as FakeElement;
   /** A press on the control, as the page hears of its own focus coming back with it. */
   const back = () => {
     hand.down(control);
-    page.dispatch("focus");
+    window.focus();
     return hand.up(control).defaultPrevented;
   };
   guard.arm();
   wait(GUARD_MS);
   // Its person works in the application, whose frame has the focus: the window has it all the while, and the press that comes back answers the bar.
-  page.dispatch("blur");
+  window.blur();
+  window.soon();
   window.look();
   assert.equal(back(), false);
   assert.equal(pressed, 1);
   // With the focus in the frame, by its person or by a script of the application, another window takes it and gives it back. The page hears of neither, and the press that comes back is none.
-  page.dispatch("blur");
+  window.blur();
+  window.soon();
   window.away = true;
   wait(10 * GUARD_MS);
   window.look();

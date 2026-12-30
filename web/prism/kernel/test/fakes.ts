@@ -268,10 +268,29 @@ export class FakeDocument {
   };
 }
 
-/** A window a guard watches: what `heard` hears of it, and whether it is `away`, without the focus. `look()` is the guard looking whether it is, as it does again and again. */
+/**
+ * A window a guard watches: what `heard` hears of it, and whether it is
+ * `away`, without the focus. `look()` is the guard looking whether it is,
+ * as it does again and again, and `soon()` what it put off for a moment.
+ * `blur()` and `focus()` are the window's own, as a browser tells of them.
+ */
 export function watchedBy(heard: FakeElement) {
   const looks: (() => void)[] = [];
-  const window = { away: false, addEventListener: (type: string, run: (event: Event) => void) => heard.addEventListener(type, run as unknown as Listener), setInterval: (run: () => void) => looks.push(run), look: () => looks.forEach((run) => run()) };
+  let later: (() => void)[] = [];
+  const window = {
+    away: false,
+    addEventListener: (type: string, run: (event: Event) => void) => heard.addEventListener(type, run as unknown as Listener),
+    setInterval: (run: () => void) => looks.push(run),
+    setTimeout: (run: () => void) => later.push(run),
+    look: () => looks.forEach((run) => run()),
+    soon() {
+      const due = later;
+      later = [];
+      for (const run of due) run();
+    },
+    blur: () => void heard.dispatch("blur", { target: window }),
+    focus: () => void heard.dispatch("focus", { target: window }),
+  };
   return window;
 }
 
@@ -281,7 +300,7 @@ export function watchedBy(heard: FakeElement) {
  * the click a browser makes of it.
  */
 export function hand(watched: FakeElement) {
-  const key = (type: string, on: FakeElement, key: string, repeat = false) => watched.dispatch(type, { target: on, key, repeat });
+  const key = (type: string, on: FakeElement, key: string, code: string, repeat = false) => watched.dispatch(type, { target: on, key, code, repeat });
   return {
     /** A pointer goes down on `on`: the mouse's left button, unless it is another pointer or the middle button (1). */
     down: (on: FakeElement, pointerId = 1, button = 0) => void watched.dispatch("pointerdown", { target: on, pointerId, button }),
@@ -292,17 +311,17 @@ export function hand(watched: FakeElement) {
     },
     /** It comes up somewhere else, or is taken away: a browser clicks nothing. */
     off: (on: FakeElement, pointerId = 1, type = "pointerup") => void watched.dispatch(type, { target: on, pointerId, button: 0 }),
-    /** Enter goes down on `on`, or is still down: a browser clicks a button at each. `clicks` is what it clicks, where that is another: a form's key, for a field. */
-    enter(on: FakeElement, repeat = false, clicks = on): Json {
-      key("keydown", on, "Enter", repeat);
+    /** Enter goes down on `on`, or is still down: a browser clicks a button at each. `clicks` is what it clicks, where that is another: a form's key, for a field. `code` is which Enter key it is. */
+    enter(on: FakeElement, repeat = false, clicks = on, code = "Enter"): Json {
+      key("keydown", on, "Enter", code, repeat);
       return clicks.dispatch("click", { pointerId: -1, detail: 0 });
     },
     /** Space goes down on `on`, or is still down. */
-    space: (on: FakeElement, repeat = false) => void key("keydown", on, " ", repeat),
-    /** A key comes up over `on`, which a browser clicks as Space does. */
-    release(on: FakeElement, pressed: "Enter" | " ") {
-      key("keyup", on, pressed);
-      if (pressed === " ") on.dispatch("click", { pointerId: -1, detail: 0 });
+    space: (on: FakeElement, repeat = false) => void key("keydown", on, " ", "Space", repeat),
+    /** A key comes up over `on`. A browser clicks a button that Space comes up on. */
+    release(on: FakeElement, pressed: "Enter" | " ", code = pressed === " " ? "Space" : "Enter") {
+      key("keyup", on, pressed, code);
+      if (pressed === " " && on.tagName === "button") on.dispatch("click", { pointerId: -1, detail: 0 });
     },
   };
 }

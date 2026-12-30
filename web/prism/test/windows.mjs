@@ -96,6 +96,33 @@ async function slice() {
   });
   step("nor one beneath which a script of the application took the focus for its frame");
 
+  // Another window that has the focus for a few milliseconds only, between two looks of the guard.
+  await page.call(KERNEL, () => void addEventListener("blur", (event) => void (event.target === window && (globalThis.left = (globalThis.left ?? 0) + 1))));
+  const brief = home.raise({ title: "Send a fourth?", ...LINE });
+  await page.waitFor(KERNEL, "the card", says, CARD, "Send a fourth?");
+  const on = await spot("dialog.system button", "Allow once");
+  let went = false;
+  for (let tries = 0; tries < 8 && !went; tries++) {
+    await sleep(GUARD_MS + 100);
+    const before = await page.call(KERNEL, () => globalThis.left ?? 0);
+    const { targetId } = await page.devtools("Target.createTarget", { url: "about:blank", newWindow: true, width: 300, height: 200 });
+    await Promise.all([page.devtools("Target.activateTarget", { targetId }), page.devtools("Page.bringToFront")]);
+    await press(on);
+    await sleep(150);
+    await page.devtools("Page.bringToFront");
+    went = (await page.call(KERNEL, () => globalThis.left ?? 0)) > before;
+    // A window that never took the focus shows nothing: the press was an ordinary one, and the card is asked again.
+    if (!went) assert.equal(await within(brief, "the card's answer at the home"), "allow_once");
+    if (!went) throw new Error("the other window never took the focus");
+    await page.devtools("Target.closeTarget", { targetId });
+  }
+  assert.equal(await asked("Send a fourth?"), true, "a press right after a window that had the focus for a moment is not taken");
+  await sleep(GUARD_MS + 100);
+  await press(on);
+  assert.equal(await within(brief, "the card's answer at the home"), "allow_once");
+  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
+  step("nor after another window had the focus for a moment only, between two looks of the guard");
+
   // ── the bar, from the application ──────────────────────────
   home.say({ message: { id: "b1", at: Date.now(), author: { aqua: "usr_01a09fee-045b-770b-b745-a62792bb8701" }, body: `[the docs](${home.accounts}/probe/docs)` } });
   await page.waitFor(APP, "the link", () => document.querySelector("button.link") !== null);
