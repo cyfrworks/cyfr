@@ -136,6 +136,8 @@ export class Choices {
 /** What is there where a form writes, and the revision it is of. */
 export interface There {
   revision: number;
+  /** The thing itself, for whoever makes the call of what was filled in. */
+  is?: unknown;
   /** What its person is shown before it is written over: a sentence, the thing itself, and what writing over it is called. None where nothing is there. With no `send` it is not written over from here. */
   now?: { says: string; shown: Node[]; send?: string };
 }
@@ -271,12 +273,13 @@ export class Page implements View {
    * sends anything more, and the one that is there then says how it ended. Where the home answers that the thing was
    * changed elsewhere, that is said at once, and what was filled in stays.
    * `over` then finds what is there: only once its person was shown that is
-   * it written over, and `args` is given the very revision they were shown.
+   * it written over, and `args` is given the very revision they were shown,
+   * and what was shown (`There.is`): never what a later look found.
    */
   form<Name extends Operation>(
     op: Name,
     fields: Field[],
-    args: (filled: Filled, over?: number) => Args<Name> | Promise<Args<Name>>,
+    args: (filled: Filled, over?: number, is?: any) => Args<Name> | Promise<Args<Name>>,
     then: (done: Done<Name>) => unknown = () => {},
     title = words(op).title,
     sentence = words(op).sentence,
@@ -317,13 +320,13 @@ export class Page implements View {
       saidOf = key;
       return { key, isShown: folded.isConnected, isRead: folded.open && folded.isConnected };
     };
-    let shown: number | undefined;
+    let shown: There | undefined;
     /** What is asked about, or nothing any more: another name, another look, or a form that was closed ends it. */
     let asked: There | undefined;
     /** Says what stands in the way, or nothing. Only with what is there on the screen may it be written over. */
     const stands = (says = "", there?: There) => {
       asked = there;
-      shown = there?.now?.send === undefined ? undefined : there.revision;
+      shown = there?.now?.send === undefined ? undefined : there;
       trouble.textContent = says;
       send.textContent = there?.now?.send ?? label;
       current.replaceChildren(...(there?.now?.shown ?? []));
@@ -373,13 +376,13 @@ export class Page implements View {
           if (isOver()) return undefined;
           if (there.now) return stands(there.now.says, there);
           stands();
-          seen = there.revision;
+          seen = there;
         }
         if (before !== undefined) {
           current.replaceChildren(el("p", { class: "feedback", role: "status" }, before));
           current.hidden = false;
         }
-        const asking = args(filled, seen);
+        const asking = args(filled, seen?.revision, seen?.is);
         // Sent as it is pressed, unless something is looked at first.
         const call = asking instanceof Promise ? await asking : asking;
         if (isOver()) return undefined;
@@ -523,16 +526,14 @@ export class Missing extends Refused {
 
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
 export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" | "pair_form" | "share_form", then: Listing) =>
-  button(
-    label,
-    async () => {
-      const filled = await page.does(() => kernel.form(act));
-      if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
-      if (filled?.state === "done") await then.again();
-    },
-    { class: "primary" },
-  );
+  button(label, () => fills(page, () => kernel.form(act), () => then.again()), { class: "primary" });
 
+/** Has the kernel's own form that `opens` filled in, says where it waits for a signature, and goes on with `then` once it is done. */
+export async function fills(page: Page, opens: () => ReturnType<Kernel["form"]>, then: () => unknown): Promise<void> {
+  const filled = await page.does(opens);
+  if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
+  if (filled?.state === "done") await then();
+}
 
 /** One thing in a list: what it is, how it stands, and what can be done with it. */
 export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
@@ -575,9 +576,6 @@ export function bytes(count: number): string {
   if (count === 1) return "1 byte";
   return `${at === 0 ? count : (count / 1000 ** at).toFixed(1)} ${units[at]}`;
 }
-
-/** The parts of a list a person typed: by commas, spaces or lines. */
-export const several = (typed: string): string[] => typed.split(/[\s,]+/).filter(Boolean);
 
 /** How many are looked through by eye. Where there are more, some of what one is called finds it. */
 const MANY = 12;
@@ -638,8 +636,11 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
   const element =
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
   element.value = kind === "choice" ? first || (options[0]?.[0] ?? "") : first;
+  // What nobody touched is read as it was given, whatever the control made of it.
+  const shown = element.value;
   const read = (): Value => {
-    const typed = kind === "long" || exact ? element.value : element.value.trim();
+    const isLeft = kind !== "choice" && element.value === shown;
+    const typed = isLeft ? first : kind === "long" || exact ? element.value : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
     if (kind !== "json") return typed;

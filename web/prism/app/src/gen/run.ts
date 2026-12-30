@@ -8,7 +8,7 @@ export interface RunGetArgs {
   from?: number;
   run: RunId;
 }
-export type RunGetAnswer = { run: { input?: string; next?: number; output?: string; run: Run; uncertain: Array<Uncertain> } };
+export type RunGetAnswer = { run: { changes?: Record<string, unknown>; input?: string; next?: number; output?: string; run: Run; uncertain: Array<Uncertain> } };
 
 /** Your runs, the last one started first. */
 export interface RunListArgs {

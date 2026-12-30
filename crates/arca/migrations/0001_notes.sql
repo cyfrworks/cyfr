@@ -46,6 +46,20 @@ CREATE TABLE note_offers (
     PRIMARY KEY (shared_thread_id, offer)
 ) STRICT;
 
+-- What one of them asks another, until it is taken or over, with a picture.
+CREATE TABLE note_asks (
+    shared_thread_id TEXT    NOT NULL,
+    ask              TEXT    NOT NULL,
+    asker            TEXT    NOT NULL,
+    asked            TEXT    NOT NULL,
+    state            TEXT    NOT NULL CHECK (state IN ('open', 'taken', 'over')),
+    begun_at         INTEGER NOT NULL,
+    due_at           INTEGER NOT NULL,
+    picture          TEXT,
+    holder           TEXT,
+    PRIMARY KEY (shared_thread_id, ask)
+) STRICT;
+
 CREATE TABLE note_cursors (
     consumer TEXT    NOT NULL PRIMARY KEY,
     seq      INTEGER NOT NULL

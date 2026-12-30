@@ -18,6 +18,7 @@ mod asking;
 mod builds;
 mod bundle;
 mod component;
+mod defaults;
 mod entries;
 mod events;
 mod handlers;
@@ -61,7 +62,8 @@ pub use builds::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, BuildState, BuildView, Builds, Library,
     Output, Plan, Toolchain,
 };
-pub use entries::{Activation, Entries, EntryView, Forked, Runnable};
+pub use defaults::Moved;
+pub use entries::{Activation, Began, Entries, EntryView, Forked, Runnable};
 pub use events::{
     BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED,
     EntryActivated, EntryDeactivated, EntryRemoved,
@@ -164,13 +166,36 @@ impl Core {
     }
 
     /// The version `entry` names in `rows`, or the refusal of one that is
-    /// not there.
+    /// not there, or that is switched off where it names none.
     fn held(&self, rows: &impl arca::ScopedRead, entry: &EntryRef) -> Result<rows::Held, Refusal> {
         #[cfg(feature = "testkit")]
         if let Some(shelf) = &self.listed {
             return shelf.held(entry).ok_or(rows::NOT_FOUND);
         }
-        rows::find(rows, entry)?.ok_or(rows::NOT_FOUND)
+        if let Some(held) = rows::find(rows, entry)? {
+            return Ok(held);
+        }
+        let is_there = entry.version().is_none() && rows::origin(rows, entry)?.is_some();
+        Err(if is_there {
+            rows::NOT_ACTIVE
+        } else {
+            rows::NOT_FOUND
+        })
+    }
+
+    /// What the person of `rows` changed of the defaults of `entry`, which is
+    /// of every version of it.
+    fn changes(
+        &self,
+        rows: &impl arca::ScopedRead,
+        entry: &EntryRef,
+    ) -> Result<Option<rows::Changes>, Refusal> {
+        #[cfg(feature = "testkit")]
+        if self.listed.is_some() {
+            return Ok(None);
+        }
+        let active = rows::activated(rows, entry)?;
+        Ok(rows::last(rows, entry, active.as_ref())?.changes)
     }
 
     /// The bytes some row of this crate's said it holds.

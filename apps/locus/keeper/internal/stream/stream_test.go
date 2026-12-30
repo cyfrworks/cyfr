@@ -78,7 +78,7 @@ func text(n int, seed uint64) []byte {
 // where it is asked to.
 func echo(a *Asked) {
 	ctx := context.Background()
-	b, _, err := a.Question(ctx, 1<<30)
+	b, err := a.Question(ctx, func() {})
 	if err != nil {
 		return
 	}
@@ -393,7 +393,7 @@ func TestAQuestionNobodyWaitsForIsNotReadShort(t *testing.T) {
 	_, theirs, _ := raw(t, func(a *Asked) {
 		<-goes
 		<-a.Gone()
-		_, _, err := a.Question(context.Background(), 100)
+		_, err := a.Question(context.Background(), func() {})
 		read <- err
 	})
 	go func() { _, _ = io.Copy(io.Discard, theirs) }()
@@ -526,11 +526,8 @@ func TestGuestsLeaveTheReservedExchangesFree(t *testing.T) {
 	asks.Wait()
 }
 
-func TestAQuestionPastItsBoundIsAnsweredUnread(t *testing.T) {
+func TestAQuestionIsAnsweredUnread(t *testing.T) {
 	h, _ := pair(t, nil, func(a *Asked) {
-		if _, fits, err := a.Question(context.Background(), 1000); fits || err != nil {
-			t.Errorf("a question past its bound: %v, %v", fits, err)
-		}
 		_ = a.Answer(context.Background(), 413, []byte("too long"))
 	})
 	ctx := within(t, 20*time.Second)
@@ -603,4 +600,39 @@ func TestAStreamEndsWithItsNumbers(t *testing.T) {
 		t.Errorf("one past the last: %v", err)
 	}
 	<-h.Over()
+}
+
+// An end lends no more than it says at once, whatever it could spare, and what it
+// says may change as it goes.
+func TestAnEndLendsNoMoreThanItSays(t *testing.T) {
+	const each = 48 << 10
+	h, l := pair(t, nil, func(*Asked) {})
+	l.mu.Lock()
+	most := uint64(each)
+	l.o.Lends = func() uint64 { return most }
+	l.mu.Unlock()
+	h.o.Serve = nil
+	lent := func() uint64 {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		return ls.Spare - l.spare
+	}
+	l.mu.Lock()
+	it := l.newExchange(2)
+	l.mu.Unlock()
+	for range 10 {
+		l.mu.Lock()
+		it.window += min(it.window, ls.ExchangeCredit-it.window, l.lends())
+		l.spare = ls.Spare - (it.window - ls.ExchangeFirst)
+		l.mu.Unlock()
+	}
+	if n := lent(); n != each {
+		t.Errorf("it lent %d of the %d it says", n, each)
+	}
+	most = 0
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if n := l.lends(); n != 0 {
+		t.Errorf("it would lend %d more than it says", n)
+	}
 }

@@ -282,6 +282,44 @@ async fn a_model_that_does_not_say_it_takes_a_picture_is_told_that_it_sees_none(
     }
 }
 
+/// Whether a model is shown a picture follows from what its reagent says it
+/// takes, or that it says nothing. Whatever that was read from, the turn has
+/// read before the model is asked, and so has the run that asks it, whoever
+/// carries the turn by then.
+#[tokio::test]
+async fn what_says_whether_a_picture_is_shown_is_read_before_the_model_is_asked() {
+    let studio = ScopeId::Shared(prima::SharedThreadId::mint(1, [9; 10]));
+    let read = ScopeSet::from_iter([ScopeId::Athanor(athanor_of(me())), studio]);
+    for says_so in [
+        takes(&["image/png"]),
+        takes(&[]),
+        ended(&json!({ "ok": {} })),
+    ] {
+        let script = Scripted::default()
+            .then(looks_at(PATH))
+            .then_having_read(says_so, ScopeSet::from_iter([studio]))
+            .then(Ok(RunState::Running));
+        let (home, ..) = home_of(script).await;
+        testing::resident(&home.sanctum, me()).await;
+        let thread = home.say("k1", "Look").await;
+        let id = turn(&home, thread).await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        let asked = home.runs.started().pop().unwrap();
+        assert_eq!(asked.function, CHAT);
+        assert_eq!(home.runs.view(asked.run).unwrap().read_scopes, read);
+        assert_eq!(home.drawn(id, 1).await, read);
+
+        drop(carried);
+        aqua::testkit::recovers(&home.aqua).await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        home.answers(2, &says("A bracket.")).await;
+        assert_eq!(carried.await, Exit::Done);
+        assert_eq!(home.drew(id).await, read);
+    }
+}
+
 /// `me` does `what` to the picture once it was looked at, before it is read.
 fn meanwhile(home: &Home, what: &'static str) -> Meanwhile {
     let (opus, sanctum) = (home.opus.clone(), home.sanctum.clone());

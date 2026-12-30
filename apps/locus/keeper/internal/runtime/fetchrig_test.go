@@ -13,10 +13,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/workerauth"
@@ -31,26 +29,21 @@ var openEgress = map[string]any{
 	"schemes": []any{"http", "https"}, "private_ips": []any{},
 }
 
-// answering is the runtime role's answering figure, the bound of a rig's
-// count.
-var answering = int64(locusroles.Runtime.Memory.Answering)
-
 // newFetchRig is a relay rig whose attempt's edge admits the test hosts,
-// and whose host pins api.test and its subdomains to loopback, on a count
-// of answering bytes.
+// and whose host pins api.test and its subdomains to loopback.
 func newFetchRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	return fetchRigOn(t, runtimetest.Start(t), count.New(answering), options...)
+	return fetchRigOn(t, runtimetest.Start(t), options...)
 }
 
-// fetchRigOn is newFetchRig's rig on host and count.
-func fetchRigOn(t *testing.T, host *runtimetest.Host, answering *count.Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+// fetchRigOn is newFetchRig's rig on host.
+func fetchRigOn(t *testing.T, host *runtimetest.Host, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
 	all := append([]func(*runtimetest.AttemptOptions){func(o *runtimetest.AttemptOptions) {
 		o.Egress = openEgress
 	}}, options...)
 	host.Pins(map[string]string{"api.test": "127.0.0.1", "other.test": "127.0.0.1"}, time.Minute)
-	return relayOn(t, host, answering, all...)
+	return relayOn(t, host, all...)
 }
 
 // ask is the number the rig's next guarded call takes.
@@ -87,14 +80,18 @@ func (r *relayRig) pin(url, purpose, from string) string {
 	return pin["id"].(string)
 }
 
-// fetch sends the runner's pinned fetch, and answers its seq.
+// fetch sends the runner's pinned fetch, the first piece of its body with it, and
+// answers its seq.
 func (r *relayRig) fetch(pin, method, path string, headers [][2]string, body []byte) uint64 {
 	r.t.Helper()
 	if headers == nil {
 		headers = [][2]string{}
 	}
-	return r.frame(runnerwire.Frame{Kind: runnerwire.KindFetch, Attempt: r.attempt.Assignment.Attempt,
-		Pin: pin, Method: method, Path: path, Headers: headers, Body: body})
+	n := min(len(body), runnerwire.MaxPieceBytes)
+	seq := r.frame(runnerwire.Frame{Kind: runnerwire.KindFetch, Attempt: r.attempt.Assignment.Attempt,
+		Pin: pin, Method: method, Path: path, Headers: headers, Left: uint64(len(body) - n), Body: body[:n]})
+	r.end.bodies[seq] = body[n:]
+	return seq
 }
 
 // attached sends the runner's attached fetch under a number of its own,
@@ -139,6 +136,7 @@ type fetched struct {
 func (r *relayRig) read(re uint64, grant bool) fetched {
 	r.t.Helper()
 	var got fetched
+	var frameLeft uint64
 	for {
 		f := r.until("the fetch's next frame", func(f runnerwire.Frame) bool { return f.Re == re && f.Kind != runnerwire.KindHostAnswer })
 		switch f.Kind {
@@ -154,13 +152,21 @@ func (r *relayRig) read(re uint64, grant bool) fetched {
 				}
 			}
 		case runnerwire.KindAttachedFrame:
-			got.frames = append(got.frames, f.Frame)
+			if n := len(got.frames); frameLeft > 0 {
+				got.frames[n-1] = append(got.frames[n-1], f.Frame...)
+			} else {
+				got.frames = append(got.frames, f.Frame)
+			}
+			frameLeft = f.Left
 			if grant {
 				r.credit(re, len(f.Frame))
 			}
 		case runnerwire.KindAttachedRefusal:
-			refusal := f
-			got.refusal = &refusal
+			if refusal := f; got.refusal == nil {
+				got.refusal = &refusal
+			} else {
+				got.refusal.Body = append(got.refusal.Body, f.Body...)
+			}
 		case runnerwire.KindFetchEnd:
 			got.end = f.Error
 			return got

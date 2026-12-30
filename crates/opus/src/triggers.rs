@@ -22,7 +22,7 @@ use compendium::Start;
 use prima::digest::Digest;
 use prima::json;
 use prima::task::{Exit, Work};
-use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, StandingId};
+use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, ScopeSet, StandingId};
 use sanctum::asking::{About, Doing};
 use sanctum::cards::Fact;
 use sanctum::{CallKey, StandingLive};
@@ -427,6 +427,7 @@ pub(crate) fn about(
             on,
             entry,
             registry: None,
+            elsewhere: false,
         },
         facts,
     })
@@ -611,6 +612,7 @@ impl<'t, 'x> Acts<'t, 'x> {
                 entry,
                 function,
                 input,
+                drew_on: &ScopeSet::new(),
                 key: None,
             };
             self.opus.begin(&self.rows, new)
