@@ -143,8 +143,9 @@ func (e *Standbys) begins(id string, there []string) error {
 		e.box.Doubt(id, appoint)
 		return nil
 	}
-	// Another one may be over where the home is, and not here yet. It is asked again.
-	if err := e.Rows.Alone(row.Home); err != nil {
+	// Another one may be over where the home is, and not here yet, and so may a transfer of
+	// the home to this node. It is asked again.
+	if err := errors.Join(e.Rows.Alone(row.Home), e.Rows.Stays(row.Home)); err != nil {
 		return err
 	}
 	// What is kept here of the home may be by the word of one that had it before.
@@ -311,13 +312,7 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 		return e.waits(ctx, t, func(row store.Stand) bool { return row.State.Finished() })
 	}
 	defer done()
-	if err := e.leavable(ctx, row); err != nil {
-		return err
-	}
 	if err := e.leaves(ctx, t, row, "that node's operator has it stand by no more"); err != nil {
-		if e.row(t).State == store.StandbyLeaving {
-			err = fmt.Errorf("it is written down. What is left goes by itself, or as this is typed again while a restore is under way: %w", err)
-		}
 		return err
 	}
 	if err := e.refuses(e.row(t)); err != nil {

@@ -1007,6 +1007,41 @@ func TestAHomeThatIsThisNodesSinceIsNotTakenAwayByAnOldStandby(t *testing.T) {
 	}
 }
 
+// hostd.db is put back to when this node stood by, and the home's own node, which had nobody
+// stand by after that, has handed the home to this one since. What it said then is there still,
+// and takes nothing away: what this node has of the home may be all there is of its keys. Once
+// the claim hands it to nobody it goes as it was to.
+func TestAHomeThatIsHandedToThisNodeIsNotTakenAwayByAnOldWord(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	b.stops()
+	if err := a.Clear(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it is said", func() bool {
+		return slices.ContainsFunc(lettersIn(bucket), func(key string) bool { return strings.HasSuffix(key, "/"+dismiss) })
+	}, a)
+	a.stops()
+	changes(t, bucket, home, func(claim *replica.Claim) { claim.OfferedTo = b.key.ID() })
+	has := b.keyring(home)
+	b.starts()
+	eventually(t, "it is known why it waits, or it is over", func() bool {
+		return b.stand(home).State.Finished() || strings.Contains(b.listed(home).Why, "handed to this node")
+	}, b)
+	if err := b.Clear(t.Context(), home); err == nil || !strings.Contains(err.Error(), "handed to this node") {
+		t.Errorf("it is cleared: %v", err)
+	}
+	if is := b.stand(home); is.State != store.StandbyStanding {
+		t.Errorf("it is %s", is.State)
+	}
+	if is := b.keyring(home); is == "" || is != has {
+		t.Errorf("its teller has %q, and had %q", is, has)
+	}
+	changes(t, bucket, home, func(claim *replica.Claim) { claim.OfferedTo = "" })
+	a.starts()
+	clears(t, &sides{bucket, a, b, home})
+}
+
 // held is stuck for as long as it is to be.
 type held struct {
 	homes.Rows

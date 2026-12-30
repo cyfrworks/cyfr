@@ -297,6 +297,54 @@ func TestAHomeComesToTheNodeThatStoodByOnceThatIsOver(t *testing.T) {
 	b.ends(b.terminate)
 }
 
+// The other way round: a transfer is given up, and the node that the home was to go to is not
+// done with that yet, for the same reason. The home's own node has that one stand by meanwhile,
+// which it does once it is, and nothing that is done for the transfer takes that away.
+func TestANodeStandsByOnceATransferToItIsOver(t *testing.T) {
+	t.Parallel()
+	bucket, first, second := replicatest.New(t), daemons(t), daemons(t)
+	args, _ := keeps(t, first, bucket)
+	others, _ := keeps(t, second, bucket)
+	a, b := must(t, first, args...), must(t, second, others...)
+	home, _ := creates(t, first, "home.example")
+	to := knows(t, first, second)
+	knows(t, second, first)
+	does(t, first, "home", "replicate", home)
+	a.ask("home.example")
+	bucket.Breaks(func(r *http.Request) int {
+		if r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, "/bundle") {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	id := transfers(t, first, home, to)
+	eventually(t, "it is on its way there", func() bool { return stateOf(t, second, home) == "moving" })
+	stays := filepath.Join(second, "certs", "other.example")
+	if err := os.MkdirAll(filepath.Join(stays, "x"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	does(t, first, "transfer", "abandon", id)
+	bucket.Breaks(nil)
+	eventually(t, "the home is gone there", func() bool { return stateOf(t, second, home) == "" })
+	does(t, first, "standby", "set", home, "--to", to)
+	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(50 * time.Millisecond) {
+		if is := stateOf(t, second, home); is != "" {
+			is, why := state(t, second, id)
+			t.Fatalf("it stands by, and the transfer is %s there: %s", is, why)
+		}
+	}
+	if err := os.RemoveAll(stays); err != nil {
+		t.Fatal(err)
+	}
+	a.ask("home.example")
+	current(t, first, second)
+	if is, _ := state(t, second, id); is != "abandoned" {
+		t.Errorf("the transfer is %s", is)
+	}
+	a.ends(a.terminate)
+	b.ends(b.terminate)
+}
+
 // frozen stops the process and all that it started, and is what has them go on: a
 // machine that is cut off, and comes back as it was.
 func frozen(t *testing.T, pids ...int) (thaw func()) {

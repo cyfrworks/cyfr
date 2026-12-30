@@ -151,10 +151,14 @@ func (s *Store) Appoint(b Stand, key ed25519.PublicKey) error {
 // StandBy writes down, in one step, a home of another node's that this one stands
 // by for, and that it does. Its users, its name and its folder are its own by that,
 // and nobody opens it. The node that has the home is known by the key, or it is
-// ErrUntrusted. kept and shown are as Expect has them.
+// ErrUntrusted. kept and shown are as Expect has them. It is ErrTransferring while a transfer
+// of the home is not over here: one by which it does not come takes away whatever is here of it.
 func (s *Store) StandBy(h Home, kept bool, shown [][]byte, b Stand, key ed25519.PublicKey) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := isTrusted(tx, b.Primary, key); err != nil {
+			return err
+		}
+		if err := staysPut(tx, h.ID); err != nil {
 			return err
 		}
 		if err := add(tx, h); err != nil {

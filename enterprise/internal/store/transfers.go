@@ -165,6 +165,11 @@ func isFree(tx *sql.Tx, home string) error {
 	return err
 }
 
+// Stays is ErrTransferring while a transfer of the home is not over here.
+func (s *Store) Stays(home string) error {
+	return s.write(func(tx *sql.Tx) error { return staysPut(tx, home) })
+}
+
 // staysPut fails while a transfer of the home is not over.
 func staysPut(tx *sql.Tx, home string) error {
 	return isNone(tx, ErrTransferring, "SELECT 1 FROM transfers WHERE home_id = ? AND state NOT IN ('done', 'abandoned')", home)

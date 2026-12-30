@@ -75,8 +75,10 @@ type Rows interface {
 	// Appoint and StandBy are of a node that is trusted by the key as they are
 	// written.
 	Appoint(b store.Stand, key ed25519.PublicKey) error
-	// Alone fails while another standby of the home is not over here.
+	// Alone fails while another standby of the home is not over here, and Stays while a
+	// transfer of it is not.
 	Alone(home string) error
+	Stays(home string) error
 	StandBy(home store.Home, kept bool, shown [][]byte, b store.Stand, key ed25519.PublicKey) error
 	// AddStand is of one that is over before anything was made by it.
 	AddStand(store.Stand) error
@@ -765,12 +767,8 @@ func heeds(row store.Stand, now *said) (store.Stand, bool) {
 // stands is what there is to do on the node that stands by.
 func (e *Standbys) stands(ctx context.Context, t *under, row store.Stand) error {
 	if row.State == store.StandbyLeaving {
-		// It was begun, and this node ended, or not all of it went. Where hostd.db was put back
-		// that may have been long ago, and the home be this node's since. The other node is
-		// told once it is over (clears), if it does not know.
-		if err := e.leavable(ctx, row); err != nil {
-			return err
-		}
+		// It was begun, and this node ended, or not all of it went. The other node is told
+		// once it is over (clears), if it does not know.
 		return e.leaves(ctx, t, row, "")
 	}
 	claim, version, err := e.looksAt(ctx, t, row.Home)
@@ -950,11 +948,15 @@ func (e *Standbys) awaits(ctx context.Context, t *under, row store.Stand) (err e
 }
 
 // leaves takes away what is here of a home that this node is not to stand by for
-// any more, which the caller knows not to be this node's. That it does is on the disk
+// any more, whoever says so, and nothing where the home may be this node's (leavable): the
+// word may be from before it was, as where hostd.db was put back. That it does is on the disk
 // first: nobody takes the home over from then on, and where this ends in the middle it goes
 // on by itself, with a home that may be gone by then. Asked again of one that is leaving it
 // is over since why it was at first.
 func (e *Standbys) leaves(ctx context.Context, t *under, row store.Stand, why string) error {
+	if err := e.leavable(ctx, row); err != nil {
+		return err
+	}
 	if row.State != store.StandbyLeaving {
 		row.State, row.Pinned = store.StandbyLeaving, ""
 		if err := e.is(t, row); err != nil {
@@ -965,7 +967,7 @@ func (e *Standbys) leaves(ctx context.Context, t *under, row store.Stand, why st
 		e.mu.Unlock()
 	}
 	if err := e.Homes.Withdraw(ctx, row.Home); err != nil {
-		return fmt.Errorf("this node stands by no more, and not all that it made for the home is gone: %w", err)
+		return fmt.Errorf("this node stands by no more, and not all that it made for the home is gone. What is left goes by itself, or as `cyfr-hostd standby clear` is typed again while a restore is under way: %w", err)
 	}
 	row.State = store.StandbyCleared
 	e.mu.Lock()

@@ -219,3 +219,27 @@ func TestAHomeComesOnlyOnceItsStandbyIsOver(t *testing.T) {
 	must(t, s.MoveStand(by))
 	must(t, errors.Join(s.Alone(one.ID), s.Expect(one, false, nil, comes, public("one"))))
 }
+
+// The other way round it is the same: a node stands by for a home only once a transfer of that
+// to it is over there.
+func TestAStandbyBeginsOnlyOnceATransferOfItsHomeIsOver(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	trusts(t, s, "one", "two")
+	one, by := home(1), stand("s1", home(1).ID)
+	one.Replicated, one.State, by.State = true, Standby, StandbyStanding
+	came := transfer("t1", one.ID)
+	must(t, s.AddTransfer(came))
+	for _, state := range unfinished {
+		came.State = state
+		must(t, s.MoveTransfer(came))
+		if err := s.Stays(one.ID); !errors.Is(err, ErrTransferring) {
+			t.Errorf("%s: it stays: %v", state, err)
+		}
+		if err := s.StandBy(one, false, nil, by, public("one")); !errors.Is(err, ErrTransferring) || len(rows(t, s)) != 0 || len(stands(t, s)) != 0 {
+			t.Errorf("%s: a node stands by for it: %v, and there are %+v", state, err, rows(t, s))
+		}
+	}
+	came.State = TransferAbandoned
+	must(t, s.MoveTransfer(came))
+	must(t, errors.Join(s.Stays(one.ID), s.StandBy(one, false, nil, by, public("one"))))
+}
