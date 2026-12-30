@@ -20,6 +20,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
+	"github.com/cyfr/locus/keeper/internal/admission"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 )
@@ -235,6 +236,40 @@ func TestASlowReaderTakesEveryByteAfterItsLeaderExits(t *testing.T) {
 			t.Fatalf("`released` came with %d of the connection's %d bytes taken or in the reader's socket: the relay still held some", releasedAt, r.taken)
 		}
 		t.Logf("%d bytes written; %d in the reader's socket when it began; %d of the connection's bytes taken", wrote, atStart, r.taken)
+	})
+}
+
+// A relay that ends while its leader runs on gives the pool its room back then: a
+// start that lacks no more than that is admitted beside the leader.
+func TestARelayThatEndsBeforeItsLeaderFreesItsRoom(t *testing.T) {
+	eachSpawn(t, func(t *testing.T, k *keeper, spawn start) {
+		allowance := admission.Allowance(admission.Kinds[k.kind()])
+		k.s.mu.Lock()
+		k.s.ledger = admission.New(2*allowance+admission.RelayBytes, false)
+		k.s.mu.Unlock()
+		spawnID, rc := spawn("first", "exec sleep 60")
+		athanor := ""
+		if k.kind() == protocol.KindProgram {
+			athanor = "ath_second"
+		}
+		k.s.handle(k.c, parsed(t, placeLine("second", k.kind(), athanor, "")))
+		admitted := func() bool {
+			k.s.mu.Lock()
+			defer k.s.mu.Unlock()
+			p := k.c.places["second"]
+			return p != nil && p.entry.Admitted()
+		}
+		if told := k.toldSoFar(t); len(told) != 0 || admitted() {
+			t.Fatalf("a start whose relay has no room was admitted, or told %v", told)
+		}
+		rc.conn.Close()
+		vmEventually(t, "the second start's room once the relay had ended", admitted)
+		k.s.mu.Lock()
+		sp := k.s.spawns[spawnID]
+		k.s.mu.Unlock()
+		if sp == nil || sp.leader.reaped() {
+			t.Fatal("the leader did not run on")
+		}
 	})
 }
 
