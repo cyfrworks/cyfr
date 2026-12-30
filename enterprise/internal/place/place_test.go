@@ -764,9 +764,7 @@ func TestANodeIsTrustedNoMoreUntilAllOfItIsGone(t *testing.T) {
 	if got := own.place(question{node: a.self}); got.Is != placed || !strings.Contains(k.lociOf(third), "loc_a") {
 		t.Fatalf("its own is told %+v, and its teller knows %q", got, k.lociOf(third))
 	}
-	at := filepath.Join(k.locus.Folder, "homes", home+".json")
-	kept := at + ".kept"
-	must(t, errors.Join(os.Rename(at, kept), os.MkdirAll(filepath.Join(at, "x"), 0o700)))
+	mends := k.stuck(home)
 	for range 2 {
 		var left *Left
 		if err := k.Pool.Untrust(t.Context(), a.self); !errors.As(err, &left) || !slices.Equal(left.Homes, []string{home}) || !strings.Contains(err.Error(), home+" (") {
@@ -782,7 +780,7 @@ func TestANodeIsTrustedNoMoreUntilAllOfItIsGone(t *testing.T) {
 			t.Errorf("a home of this node's own is there still: %s", is)
 		}
 	}
-	must(t, errors.Join(os.RemoveAll(at), os.Rename(kept, at)))
+	mends()
 	must(t, k.Pool.Untrust(t.Context(), a.self))
 	if k.knows(home) != "" || k.knows(another) == "" {
 		t.Error("its home is known still, or another node's is not")
