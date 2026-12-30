@@ -699,7 +699,6 @@ fn enters(app: &mut App) {
     };
     let page = Page::Secret {
         kinds: vec![prima::teller::CredentialKind::ApiKey],
-        providers: Vec::new(),
     };
     let now = app.now();
     let acts = app.homes.open_form(asker, page, now);

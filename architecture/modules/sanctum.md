@@ -324,7 +324,7 @@ A share is one owner's explicit grant of access to a single resource, and is the
 
 - **Audience:** One person, the members currently seated in one shared thread, or everyone admitted to the home. Thread membership is evaluated live on every use.
 - **Single owner:** A share never outlives its owner's standing, and only its owner can modify or revoke it. Shared threads cannot own shares.
-- **Vault sharing restrictions:** A vault entry can be shared only when it is not disclosable, is not an OAuth account, and its destination names both allowed HTTP methods and paths. A share never discloses secrets.
+- **Vault sharing restrictions:** A vault entry can be shared only when it is an `api_key`, is not disclosable, and its destination names both allowed HTTP methods and paths. A share never discloses secrets.
 - **Usage caps:** Daily caps apply per person and across all users combined. An omitted cap means unlimited; zero disables use.
 - **Owner visibility:** The owner can view how often each person used the share, but cannot read what it was used for.
 - **Approval routing:** A shared reagent routes all its authority cards to its owner. The recipient receives only its execution results.
@@ -357,7 +357,7 @@ Sanctum owns vault metadata, sealed envelopes, and intake coordination, delegati
 | Operation | Behavior | Teller call | Fresh confirmation |
 |---|---|---|---|
 | `vault.intake` | Answers `{home, athanor, kid, public_key}`: Teller's current intake key, and whose vault a secret sealed to it goes in. A host asks for every seal | `hello` | No |
-| `vault.put` | Takes `{entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` in one call; creates an entry or a new revision, committing the envelope and row together | `seal` | `credential_entry` |
+| `vault.put` | Takes `{entry, revision, name, kind, provider?, client?, destination?, disclosable, sealed: {kid, enc, ciphertext}}` in one call; creates an entry or a new revision, committing the envelope and row together | `seal` | `credential_entry` |
 | `vault.providers` | The providers the home has a client at, which is where an account can be connected | None | No |
 | `vault.authorize` | Takes `returns` (`browser` or `native`) beside the entry it connects, and answers `authorizing {entry, url, expires_at}`. Starts a provider grant, which the callback completes to create or update an OAuth entry (below) | `exchange` | `credential_entry` |
 | `vault.update` | Renames an entry, sets a default, or **narrows** its destination | `rewrap` when narrowing | No |
@@ -367,14 +367,24 @@ Sanctum owns vault metadata, sealed envelopes, and intake coordination, delegati
 `vault.intake`, `vault.put`, and `vault.authorize` are `kernel_only`: only a trusted host's own code calls them, from its secret page ([Prism](prism.md) §4.7).
 
 - **Either trusted host seals.** The browser host's kernel document and the native host build the same message for every kind a person can enter, and `teller_intake.json` holds both to it ([Teller](teller.md) §4.3). The host generates the entry ID upfront so it knows the complete binding before sealing.
-- **The binding is not the arguments.** `vault.put` rebuilds the binding **from the call's own arguments**—`entry`, `revision`, `kind`, `destination`, and `disclosable`, with `home` and `athanor` as the home itself knows them, and `oauth` from `client` for an `oauth_client` alone—and sends both to Teller. `name`, `provider`, and `client` are arguments alone. If what the host sealed for and what was sent differ by a single byte, Teller refuses to open it.
+- **The binding is not the arguments.** `vault.put` rebuilds the binding **from the call's own arguments**—`entry`, `revision`, `kind`, `destination`, and `disclosable`, with `home` and `athanor` as the home itself knows them, `Destination::nowhere()` for what is sent nowhere, and `oauth` from `client` for an `oauth_client` alone—and sends both to Teller. `name`, `provider`, and `client` are arguments alone. If what the host sealed for and what was sent differ by a single byte, Teller refuses to open it.
 - The confirmation preview carries the binding digest, ensuring what the person signs, what they saw, and what Sanctum stores are identical.
 - Replacing a secret creates a new revision of the same entry under the same binding, unless the person also changed where it may be sent.
-- **A rotated intake key.** Teller opens a message sealed to its current intake key, and to the one before it for one day after a rotation ([Teller](teller.md) §4.3). `vault.intake` asks Teller each time and keeps no answer, and a confirmation waits five minutes for its signature, so what a host sealed opens when its signed `vault.put` arrives. Sanctum decides nothing by `kid` itself: it hands every `vault.put` to `seal`.
+- **A rotated intake key.** `vault.intake` asks Teller each time and keeps no answer. Sanctum decides nothing by `kid` itself: it hands every `vault.put` to `seal`, and [Teller](teller.md) §4.3 says how long a message opens and what becomes of one that comes too late.
 - **An `oauth` entry is never sealed by a host.** Teller seals what it redeemed.
-- **What is disclosable.** Only an `api_key` or a `bundle` may be stored as disclosable. Any other kind that asks for it is refused before its person is asked to sign.
-- **Nobody signs for what cannot be done.** A client that no administrator stores and an account at a provider the home has no client at are refused before a card is raised, and again in the commit.
-- **Used first.** Of the credentials used for the same thing at one provider, one at most is the default. Credentials that name no provider are compared by where they go: two are alike where one host is in both destinations. Making one the default takes it only from those alike.
+- **What each kind is for** decides what is stored of it. Anything else is refused before its person is asked to sign:
+
+  | `kind` | Where it is sent | Whether code may see it |
+  |---|---|---|
+  | `api_key` | Where its person says, attached to requests | As its person says |
+  | `bundle` | Nowhere: no request is given one | Always: that is what it is for |
+  | `chat`, `registry` | Where its person says | Never |
+  | `signing` | Nowhere: signatures are compared with it | Never |
+  | `oauth_client` | Where its provider trades it | Never |
+
+- **The card says what becomes of it.** A `vault.put` shows who can read what is stored: nobody, or code its person allows on a card, which can send it anywhere that code may reach, whatever addresses it is bound to. A client's card says that it serves everyone in the home. An account's card shows the client's sign-in page, the address its tokens come from, and whether its person or an administrator set the two, and the commit refuses a client that says other addresses by then.
+- **Nobody signs for what the vault refuses as it stands.** A revision that is not the next, a name that is taken, a client that no administrator stores, and an account at a provider the home has no client at are refused before a card is raised, and again in the commit.
+- **Used first.** Making a credential the default takes that from those it can stand in for, and from no other: both go with a request to one host, or code may be shown both, or both are the home's client. Both say the same provider, or neither says one. A credential that is narrowed in the same call is compared as it is narrowed.
 
 **Provider grants.** `vault.authorize` connects an account its person signs in to at a provider. One shape serves both hosts, pinned by `oauth_return.json`, and the provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback` ([Prism](prism.md) §4.8, [Emissary](emissary.md) §4.8):
 

@@ -50,7 +50,7 @@ export function fill(kind, name, secret, hosts) {
   const [named, typed, to] = document.querySelectorAll("dialog.form input");
   named.value = name;
   typed.value = secret;
-  to.value = hosts;
+  if (to) to.value = hosts;
   document.querySelector("dialog.form form").requestSubmit();
 }
 

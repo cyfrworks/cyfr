@@ -90,7 +90,7 @@ pub mod vault {
             args_schema: None,
             title: "Connect this account",
             sentence: Some(
-                "What it lets CYFR do is sent only to the addresses below, and nobody can read it back.",
+                "Below is where CYFR uses it, and where its tokens come from.",
             ),
         };
         type Args = VaultAuthorizeArgs;
@@ -317,7 +317,12 @@ pub mod vault {
             skip_serializing_if = "Option::is_none"
         )]
         pub client: Option<Client>,
-        pub destination: ::prima::dest::Destination,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub destination: Option<::prima::dest::Destination>,
         pub disclosable: bool,
         pub entry: ::prima::EntryId,
         pub kind: CredentialKind,
@@ -342,7 +347,9 @@ pub mod vault {
             if let Some(value) = &self.client {
                 ::prima::op::Bounded::check(value)?;
             }
-            ::prima::op::Bounded::check(&self.destination)?;
+            if let Some(value) = &self.destination {
+                ::prima::op::Bounded::check(value)?;
+            }
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             if let Some(value) = &self.provider {
@@ -401,9 +408,7 @@ pub mod vault {
             summary: "Store a credential, or replace what one holds.",
             args_schema: None,
             title: "Store this credential",
-            sentence: Some(
-                "It is sent only to the addresses below, and nobody can read it back.",
-            ),
+            sentence: Some("Below is where CYFR sends it, and who can read it."),
         };
         type Args = VaultPutArgs;
         type Answer = VaultPutAnswer;
@@ -617,7 +622,12 @@ pub mod vault {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Entry {
         pub default: bool,
-        pub destination: ::prima::dest::Destination,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub destination: Option<::prima::dest::Destination>,
         pub disclosable: bool,
         pub entry: ::prima::EntryId,
         pub kind: EntryKind,
@@ -639,7 +649,9 @@ pub mod vault {
     }
     impl ::prima::op::Bounded for Entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.destination)?;
+            if let Some(value) = &self.destination {
+                ::prima::op::Bounded::check(value)?;
+            }
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
             ::prima::op::check_text("name", &self.name, 1, 80)?;
             if let Some(value) = &self.provider {
@@ -727,7 +739,7 @@ pub mod vault {
     impl ::prima::op::Bounded for Listed {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_written("entry", &self.entry, 40, 40)?;
-            ::prima::op::check_len("hosts", self.hosts.len(), 1, 16)?;
+            ::prima::op::check_len("hosts", self.hosts.len(), 0, 16)?;
             for item in &self.hosts {
                 ::prima::op::check_text("hosts", item, 1, 255)?;
             }

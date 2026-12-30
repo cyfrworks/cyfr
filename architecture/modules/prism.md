@@ -199,7 +199,7 @@ type FromSystem =
 
 | `page` | `Page`, from the host | `Submit`, from the document |
 |---|---|---|
-| `secret` | `kinds: CredentialKind[]`, `providers: string[]` (`vault.providers`) | `name`, `kind`, `hosts: string[]`, `paths: string[]`, `methods: string[]`, `disclosable: boolean`, `provider?`, `client?: {id, sign_in_url, exchange_url}`, `fields: {key: string; value: string}[]` |
+| `secret` | `kinds: CredentialKind[]` | `name`, `kind`, `hosts: string[]`, `paths: string[]`, `methods: string[]`, `disclosable: boolean`, `provider?`, `client?: {id, sign_in_url, exchange_url}`, `fields: {key: string; value: string}[]` |
 | `pair` | `platforms: string[]`, `credentials: {entry, name, platform}[]` | `platform`, `entry`, `opened_with?`, `signed_with?` |
 | `share` | `subject: {kind, ref, name}`, `people: {person, name}[]`, `threads: {thread, title}[]` | `audience`: `{person}`, `{thread}`, or `{everyone: {}}` |
 | `security` | `devices`, `answers`, `suspended`: each `{id, name, facts: Fact[]}[]`; `may_invite: boolean` | `act`: `{settle_device: {id, verdict}}`, `{readmit: {id}}`, `{forget: {id}}`, `{broaden: {id}}`, `{reenable: {id}}`, `{invite: {}}`, or `{sign_out: {}}` |
@@ -396,7 +396,7 @@ Host pages are not cards. Entering a secret, pairing a chat, choosing a share's 
 | `info` | `cyfr-teller/v1/intake` followed by the `kid` |
 | Associated data | The canonical JSON of the `Binding` (`prima::teller`): `{home, athanor, entry, revision, kind, destination, disclosable}`, and `oauth` for an `oauth_client` alone |
 | Plaintext | The canonical JSON of the kind's own document, below |
-| Sent | `vault.put {entry, revision, name, kind, provider?, client?, destination, disclosable, sealed: {kid, enc, ciphertext}}` |
+| Sent | `vault.put {entry, revision, name, kind, provider?, client?, destination?, disclosable, sealed: {kid, enc, ciphertext}}` |
 
 | `kind` | Document that is sealed | `oauth` in the binding |
 |---|---|---|
@@ -406,8 +406,10 @@ Host pages are not cards. Entering a secret, pairing a chat, choosing a share's 
 
 An `oauth` entry, an account its person signed in to, is never sealed by a host: Teller seals what it redeemed (§4.8).
 
-- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
-- **Rotation.** A message is sealed once. The host asks for the key as the form is sent, a confirmation waits five minutes for its signature, and Teller opens what was sealed to a superseded key for a day, so none outlives its key while its person signs. A `vault.put` refused before anyone is asked to sign leaves the page open with what was typed. Once a card asks for the signature, the page is closed and the plaintext gone.
+- **The binding is not the arguments.** `home` and `athanor` come from `vault.intake` and are in the binding alone. `name`, `provider`, and `client` are arguments alone. `entry`, `revision`, `kind`, `destination`, and `disclosable` are both, and the host writes each once and uses that one value in both places. `destination` is in `prima::dest`'s one form. A `bundle` and a `signing` secret are sent nowhere: their call names no destination, and the binding says `prima::dest`'s `nowhere`, with no host, method, or path. The home builds the same binding from the arguments it receives, so a message sealed for anything else does not open.
+- **The page asks for what the home uses of a kind**, and says what becomes of it ([sanctum.md](sanctum.md) §4.9): no addresses for a `bundle` or a `signing` secret, whether code may see it for an `api_key` alone, and whom an `oauth_client` serves. What the kind's document cannot hold (a space in a key) is said before anything is sent.
+- **One submission is of one moment.** Nothing on the page can be changed while its call is on its way, and only Cancel can be pressed. A `vault.put` refused before a card is raised leaves the page open with what was typed. Once there is a card, what was typed is gone, also where the host could not keep the call the card is for.
+- **Rotation.** A message is sealed once, to the key asked for as the page is sent. [Teller](teller.md) §4.3 says how long it opens and what becomes of one that comes too late.
 - **The field** disables autofill, prediction, and spell-check.
 - **Where plaintext exists.** Only in the system surface's field and, natively, in the one message that carries it to `prism-host`, which seals it and overwrites its own copy. Neither the application nor `cyfrd` ever holds it ([teller.md](teller.md)). §4.9 states what cannot be guaranteed erased.
 

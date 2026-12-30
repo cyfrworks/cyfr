@@ -35,8 +35,8 @@ const INTAKE_LASTS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 /// How long what was sealed to it before then still opens.
 const PREVIOUS_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
 
-// A secret is sealed to the key of that moment, and opened once its person
-// has signed for it: none outlives its key while they are asked.
+// A secret is sealed to the key of that moment and opened once its person has
+// signed for it, which they have far less time for.
 const _: () = assert!(PREVIOUS_LASTS.as_millis() > 12 * LIFETIME_MS as u128);
 
 /// The bytes of a public key's digest its name is made of.

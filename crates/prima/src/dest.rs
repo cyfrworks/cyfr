@@ -219,6 +219,17 @@ impl Destination {
             && (self.paths.is_empty() || self.paths.iter().any(|path| path.covers(target.path)))
     }
 
+    /// What goes to no host by no method: a secret that is sent nowhere.
+    pub const fn nowhere() -> Self {
+        Self {
+            hosts: Vec::new(),
+            scheme: Scheme::Https,
+            port: 443,
+            methods: Vec::new(),
+            paths: Vec::new(),
+        }
+    }
+
     /// Whether every request this covers, `other` covers too. Narrowing a
     /// credential is this and nothing else.
     pub fn is_within(&self, other: &Self) -> bool {
@@ -403,6 +414,14 @@ mod tests {
             &[Post],
             &[]
         )));
+    }
+
+    #[test]
+    fn nowhere_covers_nothing_and_nothing_is_within_it() {
+        let nowhere = Destination::nowhere();
+        assert!(!nowhere.covers(&post("a.example", "/")));
+        let somewhere = to(&["a.example"], &[Method::Post], &["/v1"]);
+        assert!(!somewhere.is_within(&nowhere));
     }
 
     #[test]

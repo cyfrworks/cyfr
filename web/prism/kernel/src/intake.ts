@@ -25,11 +25,15 @@ export type Destination = ReturnType<typeof destinationOf>;
 /** What this CYFR is at a provider, beside the client's secret. */
 export type Client = { id: string; sign_in_url: string; exchange_url: string };
 
+/** How a binding says that a secret is sent nowhere (`Destination::nowhere` of `prima::dest`). */
+const NOWHERE = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] };
+
 /** What the person typed beside the secret. */
 export type Credential = {
   name: string;
   kind: "api_key" | "bundle" | "chat" | "signing" | "registry" | "oauth_client";
-  destination: Destination;
+  /** None for a bundle and for a secret that signs: CYFR sends neither anywhere. */
+  destination?: Destination;
   /** Whether code may be shown it, once its person says so on a card. */
   disclosable: boolean;
   provider?: string;
@@ -84,6 +88,26 @@ export function newEntry(now: number = Date.now()): string {
 /** What a secret of `kind` is sealed as: its teller reads the kind's own members and no other. A bundle's are its person's. */
 export const documentOf = (kind: Exclude<Credential["kind"], "bundle">, secret: string) => (kind === "oauth_client" ? { client_secret: secret } : { value: secret });
 
+/** The most bytes of one secret, and of all that a credential is sealed as. */
+const [MAX_VALUE_BYTES, MAX_DOCUMENT_BYTES] = [8 * 1024, 16 * 1024];
+/** What each kind's secret is made of, where it is not anything at all: what a header, a path or a form takes. */
+const MADE_OF: Partial<Record<Credential["kind"], RegExp>> = {
+  api_key: /^[!#-[\]-~]*$/,
+  registry: /^[!#-[\]-~]*$/,
+  chat: /^[A-Za-z0-9\-._~!$&'()*+,=:@]*$/,
+  signing: /^[ -~]*$/,
+  oauth_client: /^[ -~]*$/,
+};
+
+/** Why `document` is no credential of `kind`, or nothing. Its teller holds it to the same (`Document::read` of `crates/teller`), but only once its person signed for it. */
+export function unfit(kind: Credential["kind"], document: Record<string, string>): string | undefined {
+  const values = Object.values(document);
+  if (values.includes("")) return "Type the secret.";
+  if (values.some((value) => utf8(value).length > MAX_VALUE_BYTES) || utf8(canonical(document)).length > MAX_DOCUMENT_BYTES) return "That is longer than a secret may be.";
+  if (values.some((value) => MADE_OF[kind]?.test(value) === false)) return "That has a character such a secret never has, a space perhaps. Copy it again.";
+  return undefined;
+}
+
 /**
  * The arguments of `vault.put` for `document`: sealed to the intake key under
  * `cyfr-teller/v1/intake` and the key's id, with the canonical form of the
@@ -91,9 +115,9 @@ export const documentOf = (kind: Exclude<Credential["kind"], "bundle">, secret: 
  */
 export async function sealedPut(intake: Intake, typed: Credential, document: Record<string, string>, entry: string = newEntry()) {
   const { name, provider, client, kind, destination, disclosable } = typed;
-  const fixed = { entry, revision: 1, kind, destination, disclosable };
+  const fixed = { entry, revision: 1, kind, disclosable };
   const oauth = client && { client_id: client.id, token_endpoint: client.exchange_url };
-  const binding = { home: intake.home, athanor: intake.athanor, ...fixed, ...(oauth ? { oauth } : {}) };
+  const binding = { home: intake.home, athanor: intake.athanor, ...fixed, destination: destination ?? NOWHERE, ...(oauth ? { oauth } : {}) };
   const { enc, ciphertext } = await seal(
     fromBase64Url(intake.public_key) as Uint8Array<ArrayBuffer>,
     utf8(`cyfr-teller/v1/intake${intake.kid}`),
@@ -101,5 +125,5 @@ export async function sealedPut(intake: Intake, typed: Credential, document: Rec
     utf8(canonical(document)),
   );
   const sealed = { kid: intake.kid, enc: toBase64Url(enc), ciphertext: toBase64Url(ciphertext) };
-  return { ...fixed, name, ...(provider ? { provider } : {}), ...(client ? { client } : {}), sealed };
+  return { ...fixed, name, ...(destination ? { destination } : {}), ...(provider ? { provider } : {}), ...(client ? { client } : {}), sealed };
 }

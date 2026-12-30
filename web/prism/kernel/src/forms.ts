@@ -8,9 +8,9 @@
 // where its person has to sign.
 
 import type { Guard } from "./cards.ts";
-import type { Asked, Confirmations } from "./confirm.ts";
+import { type Asked, type Confirmations, NOT_KEPT } from "./confirm.ts";
 import { button, el, trapFocus } from "./dom.ts";
-import { type Credential, destinationOf, documentOf, list, newEntry, readIntake, sealedPut, tradedAt } from "./intake.ts";
+import { type Credential, destinationOf, documentOf, list, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
@@ -23,16 +23,34 @@ export const CHATS: Record<string, [name: string, beside?: [arg: string, label: 
   whatsapp: ["WhatsApp", ["signed_with", "Signed with", "signing"]],
 };
 
-/** What a credential may be: the methods it is sent with unless its person says others. An account is none that is typed: its person signs in at its provider. */
-const KINDS: Record<Credential["kind"] | "oauth", [label: string, methods: string]> = {
+/** What a credential may be, and the methods it is sent with unless its person says others: none for what CYFR sends nowhere. An account is none that is typed: its person signs in at its provider. */
+const KINDS: Record<Credential["kind"] | "oauth", [label: string, methods?: string]> = {
   api_key: ["API key", "POST"],
-  bundle: ["Bundle of secrets", "POST"],
+  bundle: ["Bundle of secrets for code"],
   chat: ["Chat bot token", "POST"],
-  signing: ["Signing secret", "POST"],
+  signing: ["Signing secret"],
   registry: ["Registry login", "GET, HEAD"],
   oauth: ["Account you sign in to", "GET, POST"],
-  oauth_client: ["Client at a provider, for administrators", "POST"],
+  oauth_client: ["Client at a provider, for everyone here"],
 };
+
+/** What becomes of a credential of each kind, as the card that is signed for it says it too. `seen` is whether code may see a key. */
+function becomes(of: keyof typeof KINDS, seen: boolean): string {
+  switch (of) {
+    case "bundle":
+      return "It is for code to see. Code that you allow on a card can send it anywhere it may reach. CYFR sends it nowhere itself.";
+    case "signing":
+      return "CYFR compares signatures with it and sends it nowhere. Nobody can read it back.";
+    case "oauth":
+      return "You sign in at the provider. What it allows is used at the addresses you name. The card shows where its tokens come from.";
+    case "oauth_client":
+      return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator stores one. Give the provider this address to send people back to: ${location.origin}/auth/oauth/callback`;
+    default:
+      return seen
+        ? "CYFR sends it to the addresses you name. Code that you allow on a card sees it, and can send it anywhere it may reach."
+        : "CYFR sends it to the addresses you name and nowhere else. Nobody can read it back.";
+  }
+}
 
 const NO_PROVIDER = "This CYFR has no client at any provider yet. An administrator adds one first.";
 
@@ -42,6 +60,7 @@ const BUNDLED = 16;
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
 
+type Control = HTMLInputElement | HTMLSelectElement | HTMLButtonElement;
 const field = (label: string, control: HTMLElement) => el("label", {}, el("span", {}, label), control);
 /** A field for one line of text, which nothing but its person fills in. */
 const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
@@ -66,7 +85,7 @@ export class Forms {
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
     this.dialog.addEventListener("cancel", () => this.end());
-    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<HTMLElement>("input, select, button")]);
+    trapFocus(this.dialog, () => [...this.dialog.querySelectorAll<Control>("input, select, button")].filter(({ disabled }) => !disabled));
   }
 
   /** Asks for a new secret, seals it and stores it, or for an account its person signs in to at its provider. */
@@ -82,38 +101,51 @@ export class Forms {
     const [id, page, exchange] = [line({ required: "", maxlength: "255" }), line({ required: "", type: "url", maxlength: "512" }), line({ required: "", type: "url", maxlength: "512" })];
     const scopes = line();
     const at = choice([]);
-    let bundled: [key: HTMLInputElement, value: HTMLInputElement][] = [];
+    const note = el("p");
+    let bundled: { key: HTMLInputElement; value: HTMLInputElement }[] = [];
     const goes = () => [field("Hosts it may be sent to", hosts), field("Paths", paths), field("Methods", methods)];
-    const shown = () => [field("Provider (optional)", provider), el("label", { class: "check" }, seen, el("span", {}, "Code may see it, once you allow that on a card"))];
-    /** One more secret of a bundle, with the name code asks for it by. */
+    const whose = () => field("Provider (optional)", provider);
+    /** One more secret of a bundle, with the name code asks for it by. Any but the first can be taken away again. */
     const another = () => {
-      const pair: [HTMLInputElement, HTMLInputElement] = [line({ required: "", maxlength: "64" }), hidden()];
-      bundled.push(pair);
-      more.before(field("Name of this secret", pair[0]), field("Secret", pair[1]));
+      const [key, value] = [line({ required: "", maxlength: "64" }), hidden()];
+      const one = { key, value };
+      bundled.push(one);
+      const away = button("Take away", () => {
+        key.value = value.value = "";
+        bundled = bundled.filter((it) => it !== one);
+        row.remove();
+        more.disabled = false;
+      });
+      const row = el("div", {}, field("Name of this secret", key), field("Secret", value), ...(bundled.length > 1 ? [away] : []));
+      more.before(row);
       more.disabled = bundled.length === BUNDLED;
     };
     const more = button("Add another", another);
     const rest = el("div");
     const chosen = () => kind.value as keyof typeof KINDS;
+    const says = () => void (note.textContent = becomes(chosen(), seen.checked));
     const asks = () => {
       const of = chosen();
       // What is asked for no more is kept nowhere.
       for (const left of rest.querySelectorAll("input")) if (left !== hosts && left !== paths) left.value = "";
-      [bundled, seen.checked, methods.value] = [[], false, KINDS[of][1]];
+      [bundled, seen.checked, methods.value] = [[], false, KINDS[of][1] ?? ""];
       provider.required = of === "oauth_client";
       this.status.textContent = "";
-      rest.replaceChildren(
-        ...(of === "bundle"
-          ? [more, ...goes(), ...shown()]
-          : of === "oauth_client"
-            ? [el("p", {}, `Give the provider this address to send people back to: ${location.origin}/auth/oauth/callback`), field("Provider", provider), field("Client ID", id), field("Secret", secret), field("Its sign-in page", page), field("Where it trades a code for tokens", exchange)]
-            : of === "oauth"
-              ? [field("Provider", at), ...goes(), field("What to ask it for (scopes)", scopes)]
-              : [field("Secret", secret), ...goes(), ...(of === "api_key" ? shown() : [])]),
-      );
+      says();
+      const fields: Record<typeof of, () => HTMLElement[]> = {
+        api_key: () => [field("Secret", secret), ...goes(), whose(), el("label", { class: "check" }, seen, el("span", {}, "Code may see it, once you allow that on a card"))],
+        bundle: () => [more, whose()],
+        chat: () => [field("Secret", secret), ...goes()],
+        signing: () => [field("Secret", secret)],
+        registry: () => [field("Secret", secret), ...goes()],
+        oauth: () => [field("Provider", at), ...goes(), field("What to ask it for (scopes)", scopes)],
+        oauth_client: () => [field("Provider", provider), field("Client ID", id), field("Secret", secret), field("Its sign-in page", page), field("Where it trades a code for tokens", exchange)],
+      };
+      rest.replaceChildren(note, ...fields[of]());
       if (of === "bundle") another();
       if (of === "oauth") void this.#providers(at, () => chosen() === "oauth");
     };
+    seen.addEventListener("change", says);
     kind.addEventListener("change", asks);
     /** The destination as it is bound: the form says it so, and what is sealed or signed is what is shown. */
     const said = () => {
@@ -125,7 +157,7 @@ export class Forms {
     };
     const filled = this.ask(
       "Add a credential",
-      "It is sealed here, sent only over HTTPS to the addresses you name, and nobody can read it back.",
+      "It is sealed here, before it leaves this page.",
       [field("Name", name), field("Kind", kind), rest],
       async (live) => {
         const of = chosen();
@@ -136,16 +168,18 @@ export class Forms {
           return this.#confirmations.call("vault.authorize", { entry: newEntry(), revision: 1, name: named, provider: at.value, destination: said(), ...(asked.length > 0 ? { scopes: asked } : {}) });
         }
         const client = of === "oauth_client" ? { id: id.value.trim(), sign_in_url: page.value.trim(), exchange_url: exchange.value.trim() } : undefined;
-        const destination = client ? tradedAt(client.exchange_url) : said();
-        if (!destination) return { refusal: refused("invalid_argument", "client_addresses_refused", "Say where it trades a code for tokens as an https address.") };
-        const names = bundled.map(([key]) => key.value.trim());
+        const destination = client ? tradedAt(client.exchange_url) : KINDS[of][1] ? said() : undefined;
+        if (client && !destination) return { refusal: refused("invalid_argument", "client_addresses_refused", "Say where it trades a code for tokens as an https address.") };
+        const names = bundled.map(({ key }) => key.value.trim());
         if (new Set(names).size < names.length) return { refusal: refused("invalid_argument", "fields_alike", "Give each secret of the bundle a name of its own.") };
+        const document = of === "bundle" ? Object.fromEntries(bundled.map(({ value }, nth) => [names[nth], value.value])) : documentOf(of, secret.value);
+        const why = unfit(of, document);
+        if (why) return { refusal: refused("invalid_argument", "secret_unfit", why) };
+        const typed: Credential = { name: named, kind: of, disclosable: of === "bundle" || seen.checked, provider: provider.value.trim(), ...(destination ? { destination } : {}), ...(client ? { client } : {}) };
         const answer = await this.#confirmations.call("vault.intake", {});
         if (!live() || "refusal" in answer) return answer;
         const intake = readIntake(answer.ok);
         if (!intake) return { refusal: unreadable() };
-        const document = of === "bundle" ? Object.fromEntries(bundled.map(([, value], nth) => [names[nth], value.value])) : documentOf(of, secret.value);
-        const typed: Credential = { name: named, kind: of, destination, disclosable: seen.checked, provider: provider.value.trim(), ...(client ? { client } : {}) };
         const args = await sealedPut(intake, typed, document);
         // Cancelled while it was sealed: nothing of it is sent.
         if (!live()) return answer;
@@ -270,13 +304,19 @@ export class Forms {
     form.addEventListener("submit", (event) => {
       event.preventDefault();
       if (!submit || send.disabled) return;
-      send.disabled = true;
+      // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
+      const at = document.activeElement as Partial<HTMLElement> | null;
+      const held = [...form.querySelectorAll<Control>("input, select, button")].filter((it) => it !== close && !it.disabled);
+      for (const it of held) it.disabled = true;
       void submit(live).catch((): Outcome => ({ refusal: refused("internal", "not_done", "That could not be done here. Nothing was sent.") })).then((outcome) => {
         // Its answer is this form's alone: one that was closed since hears nothing of it, and neither does the next.
         if (!live()) return;
-        send.disabled = false;
+        for (const it of held) it.disabled = false;
+        at?.focus?.();
         if (!("refusal" in outcome)) return this.end("done");
         if (outcome.refusal.class === "confirmation_required") return this.end("signing");
+        // Its card is there all the same, and was the end of what was typed for it.
+        if (outcome.refusal.reason === NOT_KEPT) for (const it of form.querySelectorAll("input")) if (it.getAttribute("type") === "password") it.value = "";
         this.status.textContent = outcome.refusal.message;
       });
     });

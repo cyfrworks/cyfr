@@ -16,8 +16,9 @@ function fill(kind, name, secret, hosts, methods) {
   const [named, typed, to, , by] = document.querySelectorAll("dialog.form input");
   named.value = name;
   typed.value = secret;
-  to.value = hosts;
-  by.value = methods;
+  // A signing secret is sent nowhere, and its form asks for no address.
+  if (to) to.value = hosts;
+  if (by) by.value = methods;
   document.querySelector("dialog.form form").requestSubmit();
 }
 

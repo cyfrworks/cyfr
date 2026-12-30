@@ -803,7 +803,7 @@ fn a_state_moves_only_as_its_machine_says() {
 /// is made here as well.
 #[test]
 fn every_operation_of_sanctums_declares_who_may_call_it() {
-    let roster: [(&str, &str); 48] = [
+    let roster: [(&str, &str); 49] = [
         (
             "athanor.erase",
             "person home destructive external fresh reduces",

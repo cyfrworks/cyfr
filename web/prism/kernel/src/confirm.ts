@@ -28,6 +28,9 @@ export type Handoff = Door | { kind: "confirm"; card: string; revision: number }
 /** Which of the home's doors lets its person in, with what the link to it held. */
 export type Door = { kind: "sign_in" } | { kind: "setup"; token: string } | { kind: "invite"; code: string };
 
+/** The reason of a call whose card is raised and that this tab could not keep: it is not made again. */
+export const NOT_KEPT = "not_kept";
+
 /** The operations the home answers once only (`replay: never`): never sent twice. */
 export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "session.unlock", "vault.authorize"]);
 
@@ -82,7 +85,7 @@ export class Confirmations {
         this.#keep({ ...this.#waiting(), [outcome.refusal.card]: { op, args, idem } });
       } catch {
         // The home has it and asks for a signature, which would be for nothing: this tab could not make the call again.
-        return { refusal: refused("unavailable", "not_kept", "Your CYFR asks you to sign for this, but this browser could not remember what for. Cancel what it asks, and try again.") };
+        return { refusal: refused("unavailable", NOT_KEPT, "Your CYFR asks you to sign for this, but this browser could not remember what for. Cancel what it asks, and try again.") };
       }
     }
     return outcome;

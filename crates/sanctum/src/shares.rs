@@ -359,9 +359,10 @@ pub(crate) fn offered(
 /// that is bound to methods and paths.
 fn may_be_shared(entry: &EntryRow) -> Result<(), Refusal> {
     match entry.kind {
-        CredentialKind::ApiKey | CredentialKind::Bundle => {}
+        CredentialKind::ApiKey => {}
         CredentialKind::Oauth => return Err(AN_ACCOUNT),
-        CredentialKind::OauthClient
+        CredentialKind::Bundle
+        | CredentialKind::OauthClient
         | CredentialKind::Registry
         | CredentialKind::Chat
         | CredentialKind::Signing => return Err(ATTACHES_NOWHERE),

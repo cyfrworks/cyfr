@@ -323,14 +323,14 @@ export async function stubHome(options: Options): Promise<StubHome> {
       case "vault.intake":
         return { ok: { intake: { home: HOME, athanor: ATHANOR, kid: KID, public_key: intakeKey } } };
       case "vault.put": {
-        const waits = fresh(frame, "Store this credential", "It is sent only to the addresses below, and nobody can read it back.", [
+        const waits = fresh(frame, "Store this credential", "Below is where CYFR sends it, and who can read it.", [
           fact("Name", args.name),
           fact("Kind", args.kind),
-          fact("Where it may be sent", args.destination.hosts.join(", ")),
+          ...(args.destination ? [fact("Where it may be sent", args.destination.hosts.join(", "))] : []),
           fact("Whether code may see it", args.disclosable ? "Yes" : "No"),
         ]);
         if (waits) return waits;
-        const { entry, revision, kind, destination, disclosable, client, sealed } = args;
+        const { entry, revision, kind, destination = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] }, disclosable, client, sealed } = args;
         const oauth = client ? { oauth: { client_id: client.id, token_endpoint: client.exchange_url } } : {};
         const binding = { home: HOME, athanor: ATHANOR, entry, revision, kind, destination, disclosable, ...oauth };
         try {

@@ -2836,10 +2836,10 @@ async fn a_session_that_is_over_is_told_so_before_anything_else() {
 
 /// sanctum.md §5: nobody is told why something of another's is not theirs. A
 /// credential that is stored under the id of somebody else's is refused as
-/// anything of theirs is.
+/// anything of theirs is, before anyone is asked to sign for it.
 #[tokio::test]
 async fn an_id_that_is_anothers_credential_is_told_to_nobody() {
-    let (home, signer) = (a_home(), Signer(alice()));
+    let home = a_home();
     let me = home.alice().await;
     let (owner, _) = lodger(&home.sanctum, 1_000, false).await;
     let owner = home.session_of(owner).await;
@@ -2848,11 +2848,10 @@ async fn an_id_that_is_anothers_credential_is_told_to_nobody() {
     let mut came = Vec::new();
     for entry in [theirs.entry, EntryId::mint(9, numbered(9))] {
         let args = a_key("Mine", "api_key", &entry.to_string(), 2);
-        let card = home.signed_for(&signer, &me, "vault.put", &args).await;
-        let call = with(card.unwrap(), args);
-        came.push(why_not(&home.asks(&me, "vault.put", call).await));
+        came.push(why_not(&home.asks(&me, "vault.put", raw(args)).await));
     }
-    assert_eq!(came[0], came[1]);
+    let not_next = at(Class::Stale, "revision_not_next", Stage::Fresh);
+    assert_eq!(came, [Some(not_next.clone()), Some(not_next)]);
 }
 
 /// `replay: keyed`: whoever makes a call again under its key is answered

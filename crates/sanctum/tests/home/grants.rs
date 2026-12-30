@@ -452,8 +452,9 @@ async fn an_account_that_was_not_made_holds_no_name() {
     // be back once it is free.
     home.stores(&me, a_key("Mail", "api_key", KEY, 1)).await;
     assert_eq!(home.back(&me, &second).await, Err(no_grant()));
-    let taken = at(Class::Conflict, "entry_taken", Stage::Handler);
-    let asked = home.asks_for(&me, &alice(), an_account(ACCOUNT, 1)).await;
+    // Nobody is asked to sign for a name that is taken.
+    let taken = at(Class::Conflict, "entry_taken", Stage::Fresh);
+    let asked = home.authorize(&me, raw(an_account(ACCOUNT, 1))).await;
     assert_eq!(why(asked), taken);
 }
 
@@ -497,25 +498,28 @@ async fn an_account_that_was_narrowed_waits_for_nobody() {
     assert_eq!(narrowed["revision"], 2);
 }
 
-/// Words that are no scope, and more of them than an address holds, are
-/// refused before the change is made.
+/// Words that are no scope are refused before anyone signs for them, and more
+/// of them than an address holds before the change is made.
 #[tokio::test]
 async fn scopes_that_cannot_be_asked_for_are_refused() {
     let home = home();
     let me = home.alice().await;
     home.stores(&me, a_client(1)).await;
-    let long = "s".repeat(255);
-    for (scopes, reason) in [
-        (vec!["mail read"], "scope_malformed"),
-        (vec!["mail\\"], "scope_malformed"),
-        (vec![long.as_str(); 20], "scopes_too_long"),
-    ] {
+    let for_ = |scopes: &[&str]| {
         let mut args = an_account(ACCOUNT, 1);
         args["scopes"] = json!(scopes);
-        let refused = why(home.asks_for(&me, &alice(), args).await);
-        let expected = at(Class::InvalidArgument, reason, Stage::Handler);
-        assert_eq!(refused, expected);
+        args
+    };
+    for scope in ["mail read", "mail\\"] {
+        let refused = why(home.authorize(&me, raw(for_(&[scope]))).await);
+        let malformed = at(Class::InvalidArgument, "scope_malformed", Stage::Fresh);
+        assert_eq!(refused, malformed, "{scope}");
     }
+    let long = "s".repeat(255);
+    let many = for_(&[long.as_str(); 20]);
+    let refused = why(home.asks_for(&me, &alice(), many).await);
+    let too_long = at(Class::InvalidArgument, "scopes_too_long", Stage::Handler);
+    assert_eq!(refused, too_long);
 }
 
 /// An account that is authorized again stays as it is until its person is
@@ -568,7 +572,8 @@ async fn an_account_is_as_it_was_until_it_is_connected_again() {
 }
 
 /// What is there under an id is authorized again as what it is: an account
-/// at the same provider, at its next revision.
+/// at the same provider, at its next revision. Nobody is asked to sign for
+/// anything else.
 #[tokio::test]
 async fn only_an_account_of_the_same_provider_is_authorized_again() {
     let home = home();
@@ -583,19 +588,16 @@ async fn only_an_account_of_the_same_provider_is_authorized_again() {
         let mut args = an_account(entry, revision);
         args["name"] = json!("It");
         args["provider"] = json!(provider);
-        why(home.asks_for(&me, &alice(), args).await)
+        why(home.authorize(&me, raw(args)).await)
     };
-    let another = at(Class::Conflict, "another_credential", Stage::Handler);
+    let another = at(Class::Conflict, "another_credential", Stage::Fresh);
     assert_eq!(asks(ACCOUNT, 2, "Other").await, another);
     assert_eq!(asks(KEY, 2, "Example").await, another);
-    let not_next = at(Class::Stale, "revision_not_next", Stage::Handler);
+    let not_next = at(Class::Stale, "revision_not_next", Stage::Fresh);
     assert_eq!(asks(ACCOUNT, 1, "Example").await, not_next);
     assert_eq!(asks(SECOND, 2, "Example").await, not_next);
-    // Nobody is asked to sign for one at a provider there is no client at.
-    let mut nobodys = an_account(SECOND, 1);
-    nobodys["provider"] = json!("Nobody");
     let nowhere = at(Class::SetupRequired, "oauth_client_required", Stage::Fresh);
-    assert_eq!(why(home.authorize(&me, raw(nobodys)).await), nowhere);
+    assert_eq!(asks(SECOND, 1, "Nobody").await, nowhere);
 }
 
 /// Everyone here is told where an account can be connected: each provider that
@@ -721,6 +723,50 @@ async fn a_client_is_shown_whole_before_it_is_signed_for() {
     for said in ["Example", "client-1", PAGE, EXCHANGE, "id.example"] {
         assert!(values.contains(&said), "{said} in {values:?}");
     }
+    // Whoever stores it is told whom it serves.
+    let serves = shown.facts.iter().find(|it| it.label == "Whom it serves");
+    assert!(serves.unwrap().value.starts_with("Everyone in this CYFR"));
+}
+
+/// Whoever connects an account is shown where they sign in, where its tokens
+/// come from and who set those, and connects it through nothing else: a client
+/// that was given another address once they signed is another.
+#[tokio::test]
+async fn an_account_is_connected_through_the_client_its_person_was_shown() {
+    let home = home();
+    let me = home.alice().await;
+    testing::let_in(&home.sanctum, &bob()).await;
+    let other = home.signs_in(&bob()).await.unwrap().0;
+    home.stores(&me, a_client(1)).await;
+    let shows = async |caller: &Caller| {
+        let asks = home.authorize(caller, raw(an_account(ACCOUNT, 1))).await;
+        let shown = home.card(caller, asked(asks)).await;
+        [
+            "You sign in at",
+            "Its tokens come from",
+            "Who set those two addresses",
+        ]
+        .map(|label| {
+            let fact = shown.facts.iter().find(|it| it.label == label);
+            fact.unwrap().value.clone()
+        })
+    };
+    let by = "An administrator of this CYFR";
+    assert_eq!(shows(&other).await, [PAGE, EXCHANGE, by]);
+    assert_eq!(shows(&me).await, [PAGE, EXCHANGE, "You"]);
+
+    let card = asked(home.authorize(&other, raw(an_account(ACCOUNT, 1))).await);
+    answer(home.signs(&other, &bob(), card).await);
+    let mut elsewhere = a_client(2);
+    elsewhere["client"]["exchange_url"] = json!("https://id.example/token/of/another");
+    home.stores(&me, elsewhere).await;
+    home.tells(Answer::Begun {
+        attempt: Envelope("an attempt".to_owned()),
+        challenge: CHALLENGE.to_owned(),
+    });
+    let changed = home.authorize(&other, with(card, an_account(ACCOUNT, 1)));
+    let refused = at(Class::Stale, "oauth_client_changed", Stage::Handler);
+    assert_eq!(why(changed.await), refused);
 }
 
 /// A client that changed while a person was at the page opens no attempt

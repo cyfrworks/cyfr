@@ -235,7 +235,8 @@ impl Entered {
             provider: Option<&'a str>,
             #[serde(skip_serializing_if = "Option::is_none")]
             client: Option<&'a Client>,
-            destination: &'a Destination,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            destination: Option<&'a Destination>,
             disclosable: bool,
             sealed: Sealed,
         }
@@ -254,7 +255,7 @@ impl Entered {
             kind: binding.kind,
             provider: self.provider.as_deref(),
             client: self.typed.client(),
-            destination: &binding.destination,
+            destination: Some(&binding.destination).filter(|it| !it.hosts.is_empty()),
             disclosable: binding.disclosable,
             sealed,
         };
@@ -451,6 +452,14 @@ mod tests {
                 "athanor": "ath_01a09fee-045b-770b-b745-a62792bb8798"});
             for name in ["entry", "revision", "kind", "destination", "disclosable"] {
                 binding[name] = args[name].take();
+            }
+            // What is sent nowhere is so by its kind, which the home knows.
+            assert_eq!(
+                binding["destination"].is_null(),
+                binding["kind"] == "signing" || binding["kind"] == "bundle"
+            );
+            if binding["destination"].is_null() {
+                binding["destination"] = json!(Destination::nowhere());
             }
             assert_eq!(client.is_null(), binding["kind"] != "oauth_client");
             if !client.is_null() {

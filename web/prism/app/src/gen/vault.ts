@@ -41,7 +41,7 @@ export interface Destination {
 
 export interface Entry {
   default: boolean;
-  destination: Destination;
+  destination?: Destination;
   disclosable: boolean;
   entry: EntryId;
   kind: EntryKind;

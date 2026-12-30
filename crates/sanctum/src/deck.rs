@@ -852,6 +852,7 @@ pub(crate) fn fresh(
     crate::handlers::may_be_entered(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
+    let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
         let row = current(&rows, row, now).map_err(read)?;
@@ -874,6 +875,7 @@ pub(crate) fn fresh(
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
     also.extend(broadening);
     also.extend(naming);
+    also.extend(through);
     let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     let preview = preview(home.clone(), athanor.name, decl, asked, &called, also)
         .map_err(|why| unshowable(&why))?;

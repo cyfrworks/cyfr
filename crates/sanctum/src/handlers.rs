@@ -19,4 +19,4 @@ mod vault;
 
 #[cfg(feature = "testkit")]
 pub(crate) use share::audience_of;
-pub(crate) use vault::{BINDING, called, may_be_entered, narrows, shown_too};
+pub(crate) use vault::{BINDING, called, may_be_entered, narrows, read, shown_too};
