@@ -858,6 +858,7 @@ summary::-webkit-details-marker { display: none; }
 .new-thread > summary::after { margin-inline-start: auto; }
 .new-thread .form-panel { padding: var(--space-2); }
 .new-thread :is(select, input, button) { width: 100%; }
+.new-thread .chosen button { width: auto; }
 .manage > summary.icon { justify-content: center; width: var(--control-height); padding: 0; }
 .manage > summary.icon::after { content: none; }
 .page-actions .form-panel, .manage .form-panel {

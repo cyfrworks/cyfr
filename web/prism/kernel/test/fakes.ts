@@ -9,6 +9,8 @@ import type { Clock, Dial, Heard, Hooks, Posted, Ready } from "../src/sync.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { Sync } from "../src/sync.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
+import { OTHER_PERSON, reads } from "./stub-roster.ts";
 
 export type Json = Record<string, any>;
 
@@ -142,6 +144,27 @@ export const settle = () => new Promise<void>((resolve) => setImmediate(resolve)
 export async function until(check: () => boolean): Promise<void> {
   for (let tries = 0; tries < 2000 && !check(); tries++) await new Promise((resolve) => setTimeout(resolve, 1));
   if (!check()) throw new Error("it never came true");
+}
+
+/** What a home holds that the share form chooses from: two keys, one that code may see and one that is a bot's, somebody else, and a thread with them. */
+export const LENT = fixtureId("ent", 1);
+export const LENT_IN = fixtureId("sth", 1);
+const key = (nth: number, more: Json) => ({ entry: fixtureId("ent", nth), revision: 1, kind: "api_key", hosts: ["api.openai.com"], disclosable: false, default: false, state: "live", ...more });
+const SHAREABLE: Json = {
+  "vault.list": { entries: { more: false, entries: [key(1, { name: "OpenAI" }), key(2, { name: "OpenAI" }), key(3, { name: "Seen", disclosable: true }), key(4, { name: "Bot", kind: "chat" }), key(5, { name: "Old", state: "revoked" })] } },
+  "athanor.get": reads("athanor.get", {}),
+  "shared_thread.everyone": reads("shared_thread.everyone", {}),
+  "shared_thread.list": { threads: { more: false, threads: [{ thread: LENT_IN, kind: "group", title: "Plans", others: [OTHER_PERSON], seated: 2, archived: false, aqua_listens: true }] } },
+};
+
+/** Answers what the share form asked before it opens, once each, with `more` in place of what is there. */
+export async function opensShare(home: FakeHome, more: Json = {}): Promise<void> {
+  const held: Json = { ...SHAREABLE, ...more };
+  for (const op of Object.keys(held)) {
+    const asked = home.sent.findLast((frame) => frame.op === op);
+    if (asked) home.say({ t: "ret", id: asked.id, ...(held[op] === undefined ? { refusal: { class: "unavailable", reason: "unavailable", message: "No.", stage: "handler" } } : { ok: held[op] }) });
+  }
+  await settle();
 }
 
 // ── a document ───────────────────────────────────────────────
