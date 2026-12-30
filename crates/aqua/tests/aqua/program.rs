@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use aqua::ops::thread::Unanswered;
-use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
+use aqua::ops::{CrewHandlers, CrewInspect, CrewInspectAnswer, CrewSet, CrewSetAnswer};
 use aqua::ports::Capture;
 use opus::ops::{ProgramCreate, ProgramHandlers};
 use opus::testkit::locus::backends::{Code, FakeBackends, Operation};
@@ -85,8 +85,14 @@ async fn has_second(home: &Home) {
 
 /// `me` has their Aqua think with the program they call `name`.
 async fn thinks_with(home: &Home, name: &str, key: &str) {
-    let with = json!({ "name": "aqua", "brain": { "program": { "name": name } } });
     let caller = person(me());
+    let look = raw(&json!({ "name": "aqua" }), &format!("look-{key}"));
+    let look = home.sanctum.gate().admit::<CrewInspect>(&caller, look);
+    let CrewInspectAnswer::Crew { crew } = CrewHandlers::inspect(&*home.aqua, look.await.unwrap())
+        .await
+        .unwrap();
+    let brain = json!({ "program": { "name": name } });
+    let with = json!({ "name": "aqua", "seen": crew.revision, "release": crew.release.revision, "brain": brain });
     let call = home
         .sanctum
         .gate()
@@ -548,7 +554,7 @@ async fn a_program_that_does_not_start_says_what_would_have_it_start() {
 #[tokio::test]
 async fn a_program_that_is_not_there_is_said_to_be_missing() {
     let (home, _, _service) = thinking(|_| None).await;
-    let with = json!({ "name": "aqua", "brain": { "program": { "name": "another" } } });
+    let with = json!({ "name": "aqua", "seen": 1, "brain": { "program": { "name": "another" } } });
     let caller = person(me());
     let call = home.sanctum.gate();
     let call = call.admit::<CrewSet>(&caller, raw(&with, "c2")).await;

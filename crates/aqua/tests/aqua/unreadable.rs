@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 
 use aqua::ops::thread::ThreadEvent;
 use aqua::ops::{
-    CrewHandlers, CrewSet, CrewSetAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers,
+    CrewHandlers, CrewInspect, CrewInspectAnswer, CrewSet, CrewSetAnswer, ThreadCreate,
+    ThreadCreateAnswer, ThreadHandlers,
 };
 use aqua::testkit::delivers;
 use arca::testkit::by_hand;
@@ -128,7 +129,11 @@ async fn nobody_answers_for_one_who(breaks: &str, mends: &str) {
     home.send(&caller, "k2", says).await.unwrap();
     assert_eq!(answers(&home, thread, 1).await.as_deref(), Some("ada"));
     home.stop(me(), thread).await.unwrap();
-    sets(&home, json!({ "name": "ada", "retired": true })).await;
+    sets(
+        &home,
+        json!({ "name": "ada", "text": "You are Ada.", "retired": true }),
+    )
+    .await;
     let more = json!({ "body": "And 3+3?", "thread": thread });
     home.send(&caller, "k3", more).await.unwrap();
     assert_eq!(answers(&home, thread, 2).await, None);
@@ -433,8 +438,16 @@ async fn answers(home: &Home, thread: ThreadId, nth: usize) -> Option<String> {
     }
 }
 
-/// `me` changes their crew.
-async fn sets(home: &Home, args: serde_json::Value) {
+/// `me` changes what `args` says of one of their crew, and leaves the rest.
+async fn sets(home: &Home, mut args: serde_json::Value) {
+    let looks = json!({ "name": args["name"] });
+    let looks = admitted::<CrewInspect>(home, me(), "i", &looks).await;
+    let stands = CrewHandlers::inspect(&*home.aqua, looks).await.ok();
+    let stands = stands.map(|CrewInspectAnswer::Crew { crew }| crew);
+    args["seen"] = stands.as_ref().map_or(0, |it| it.revision).into();
+    if let (None, Some(text)) = (args.get("text"), stands.and_then(|it| it.text)) {
+        args["text"] = text.into();
+    }
     let call = admitted::<CrewSet>(home, me(), "s", &args).await;
     let set = CrewHandlers::set(&*home.aqua, call).await;
     assert!(matches!(set, Ok(CrewSetAnswer::Set { .. })), "{args}");

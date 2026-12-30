@@ -23,7 +23,6 @@ use sanctum::{Admitted, CallKey, Event, Grant, Repeat, Sanctum, Source};
 use canvas::Canvas;
 
 use crate::Aqua;
-use crate::Crew;
 use crate::ops::thread::{Author, PostedMessage, Thread, ThreadEvent, ThreadKind};
 use crate::ops::{
     MessageAttachment, MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer,
@@ -172,12 +171,6 @@ pub fn shared_message<'x>(
     let mut said = crate::messages::latest(&rows, thread, 1_000)?;
     let first = said.pop().ok_or(crate::threads::NO_THREAD)?;
     Ok(first.id)
-}
-
-/// Has the person of `rows` change their rules to `text`, and answers the
-/// revision that is.
-pub fn changes_rules(rows: &AthanorTx<'_, '_>, text: &str) -> Result<u64, Refusal> {
-    Crew::changes_rules(rows, text)
 }
 
 /// Aqua's tables as its first four migrations leave a home, whose crew has
@@ -333,10 +326,9 @@ pub fn stands(rows: &impl ScopedRead, name: &str) -> Result<Option<Stands>, Refu
     let Some(row) = rows.one::<_, CrewRow>(CREW_ONE, [("name", name)])? else {
         return Ok(None);
     };
-    let offered: Option<OfferedRow> = rows.one(CREW_ONE, [("name", name)])?;
-    let offered = match offered.and_then(|it| it.0) {
+    let offered = match row.offered {
         Some(at) => {
-            let at = [("name", name), ("revision", arca::Value::Integer(at))];
+            let at = [("name", name), ("revision", crate::tables::integer(at))];
             rows.one::<_, CrewRow>(CREW_AT, at)?.map(|row| row.text)
         }
         None => None,
@@ -347,14 +339,6 @@ pub fn stands(rows: &impl ScopedRead, name: &str) -> Result<Option<Stands>, Refu
         content: row.text,
         offered,
     }))
-}
-
-struct OfferedRow(Option<i64>);
-
-impl Record for OfferedRow {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        crate::tables::unless_null(row, "offered", || row.integer("offered")).map(Self)
-    }
 }
 
 /// Where a thread's rows would be: in its person's scope, or in one of its

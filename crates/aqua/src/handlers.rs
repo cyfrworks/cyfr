@@ -27,12 +27,12 @@ use crate::ops::note::{Note, NoteBy as Wrote};
 use crate::ops::thread::{Thread, ThreadEvent, ThreadKind as Kind};
 use crate::ops::{
     CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardListArgs, CardOpenLink,
-    CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewList,
-    CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer,
-    MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd, NoteAddAnswer, NoteHandlers,
-    NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer,
-    ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
-    ThreadUpdate, ThreadUpdateAnswer,
+    CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewInspect,
+    CrewInspectAnswer, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment,
+    MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd,
+    NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
+    ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
+    ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
@@ -384,6 +384,17 @@ impl CrewHandlers for Aqua {
             let rows = tx.athanor(&call.enter(tx)?);
             let (members, next) = Crew::list(&rows, call.args().after.as_deref())?;
             Ok(CrewListAnswer::Crew { members, next })
+        }))
+    }
+
+    fn inspect(
+        &self,
+        call: Admitted<CrewInspect>,
+    ) -> BoxFuture<'_, Result<CrewInspectAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let crew = Crew::inspect(&rows, &call.args().name)?;
+            Ok(CrewInspectAnswer::Crew { crew })
         }))
     }
 
@@ -1051,11 +1062,16 @@ mod tests {
         me: prima::PersonId,
         brain: crate::ops::crew::Brain,
     ) {
+        let name = crate::crew::SOUL.to_owned();
+        let looks = crate::ops::CrewInspectArgs { name: name.clone() };
+        let looks = admitted::<CrewInspect>(sanctum, &person(me), &looks).await;
+        let CrewInspectAnswer::Crew { crew } = CrewHandlers::inspect(aqua, looks).await.unwrap();
         let args = crate::ops::CrewSetArgs {
             brain: Some(brain),
-            name: crate::crew::SOUL.to_owned(),
+            name,
+            release: None,
             retired: None,
-            seen: None,
+            seen: crew.revision,
             text: None,
             tools: None,
         };
