@@ -903,7 +903,7 @@ const LATER_TABLES: [(&str, &str); 2] = [
     (
         "compendium_changes",
         "athanor_id TEXT NOT NULL, entry TEXT NOT NULL, changes TEXT NOT NULL,
-         stored_bytes INTEGER NOT NULL, PRIMARY KEY (athanor_id, entry)",
+         source_scopes TEXT NOT NULL, stored_bytes INTEGER NOT NULL, PRIMARY KEY (athanor_id, entry)",
     ),
 ];
 

@@ -1270,12 +1270,12 @@ async fn a_changed_default_says_what_it_was_written_from() {
     let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
     home.has_read(shared);
     let sources = async || {
-        let shared = shared;
+        let at = shared;
         let read = home.home.read(athanor_of(me()), move |compendium, rows| {
             let runs = compendium
                 .entries()
                 .runnable(rows, &entry("r:local.sends:1.0.0"))?;
-            Ok(runs.sources.contains(&shared))
+            Ok(runs.sources.contains(&at))
         });
         read.await.unwrap()
     };
