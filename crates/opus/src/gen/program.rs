@@ -261,6 +261,121 @@ pub mod program {
             None
         }
     }
+    /// Install a program your Aqua thinks with, or bring it up to date.
+    pub struct ProgramInstall;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramInstallArgs {
+        pub program: String,
+    }
+    ::prima::object_only!(ProgramInstallArgs);
+    impl ::std::fmt::Debug for ProgramInstallArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramInstallArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramInstallArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum ProgramInstallDoneDid {
+        #[serde(rename = "installed")]
+        Installed,
+        #[serde(rename = "updated")]
+        Updated,
+        #[serde(rename = "unchanged")]
+        Unchanged,
+        #[serde(rename = "unknown")]
+        Unknown,
+    }
+    ::prima::name_only!(ProgramInstallDoneDid);
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum ProgramInstallNotDoneWhy {
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "signed_out")]
+        SignedOut,
+        #[serde(rename = "unsupported")]
+        Unsupported,
+    }
+    ::prima::name_only!(ProgramInstallNotDoneWhy);
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramInstallAnswer {
+        #[serde(rename = "done")]
+        Done {
+            did: ProgramInstallDoneDid,
+            program: String,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            version: Option<String>,
+        },
+        #[serde(rename = "not_done")]
+        NotDone { program: String, says: String, why: ProgramInstallNotDoneWhy },
+    }
+    ::prima::object_only!(ProgramInstallAnswer);
+    impl ::std::fmt::Debug for ProgramInstallAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramInstallAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramInstall {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.install");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Execute,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Keyed,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            summary: "Install a program your Aqua thinks with, or bring it up to date.",
+            args_schema: None,
+            title: "Install or update this program",
+            sentence: None,
+        };
+        type Args = ProgramInstallArgs;
+        type Answer = ProgramInstallAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    impl ::prima::op::Keyed for ProgramInstall {}
     /// Your programs, and the sessions they have open.
     pub struct ProgramList;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -1121,6 +1236,22 @@ pub mod program {
             '_,
             Result<ProgramInspectAnswer, ::prima::Refusal>,
         >;
+        /// Install a program your Aqua thinks with, or bring it up to date.
+        fn install(
+            &self,
+            call: ::sanctum::Admitted<ProgramInstall>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ProgramInstallAnswer, ::prima::Refusal>,
+        >;
+        /// What `install` answered the same call before, from the caller's own rows.
+        fn install_repeat(
+            &self,
+            call: ::sanctum::Repeat<ProgramInstall>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ProgramInstallAnswer, ::prima::Refusal>,
+        >;
         /// Your programs, and the sessions they have open.
         fn list(
             &self,
@@ -1168,6 +1299,7 @@ pub mod program {
             .with::<ProgramCreate>()
             .with::<ProgramDelete>()
             .with::<ProgramInspect>()
+            .with::<ProgramInstall>()
             .with::<ProgramList>()
             .with::<ProgramSession>()
             .with::<ProgramUpdate>()
@@ -1177,8 +1309,8 @@ pub mod program {
 pub use program::{
     ProgramCreate, ProgramCreateAnswer, ProgramCreateArgs, ProgramDelete,
     ProgramDeleteAnswer, ProgramDeleteArgs, ProgramHandlers, ProgramInspect,
-    ProgramInspectAnswer, ProgramInspectArgs, ProgramList, ProgramListAnswer,
-    ProgramListArgs, ProgramOutput, ProgramOutputSubject, ProgramSession,
-    ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate, ProgramUpdateAnswer,
-    ProgramUpdateArgs,
+    ProgramInspectAnswer, ProgramInspectArgs, ProgramInstall, ProgramInstallAnswer,
+    ProgramInstallArgs, ProgramList, ProgramListAnswer, ProgramListArgs, ProgramOutput,
+    ProgramOutputSubject, ProgramSession, ProgramSessionAnswer, ProgramSessionArgs,
+    ProgramUpdate, ProgramUpdateAnswer, ProgramUpdateArgs,
 };

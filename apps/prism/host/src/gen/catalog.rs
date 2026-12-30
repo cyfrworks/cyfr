@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:f5280b5aaf741c2ef8236d4e1f9004a640d268efe30624449ea067a0ae8e8749";
+    "sha256:b5ff667d2cb6d05bd4b323dbd72dbb917632dfe1f4cf9c905d615d656aab6c26";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -397,6 +397,12 @@ pub const OPERATIONS: &[Operation] = &[
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
+    },
+    Operation {
+        name: "program.install",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Keyed,
     },
     Operation {
         name: "program.list",

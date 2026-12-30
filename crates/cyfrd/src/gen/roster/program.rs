@@ -49,6 +49,25 @@ pub(super) mod program {
                 }
             });
         table
+            .keyed::<
+                ::opus::ops::ProgramInstall,
+            >(
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.install(call).await })
+                    }
+                },
+                {
+                    let owner = owner.clone();
+                    move |call| {
+                        let owner = owner.clone();
+                        Box::pin(async move { owner.install_repeat(call).await })
+                    }
+                },
+            );
+        table
             .operation::<
                 ::opus::ops::ProgramList,
             >({
@@ -112,6 +131,7 @@ pub(super) mod program {
         held.operation::<::opus::ops::ProgramCreate>().await;
         held.operation::<::opus::ops::ProgramDelete>().await;
         held.operation::<::opus::ops::ProgramInspect>().await;
+        held.operation::<::opus::ops::ProgramInstall>().await;
         held.operation::<::opus::ops::ProgramList>().await;
         held.operation::<::opus::ops::ProgramSession>().await;
         held.operation::<::opus::ops::ProgramUpdate>().await;

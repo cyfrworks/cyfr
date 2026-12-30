@@ -5,20 +5,24 @@
 //! stands, to update itself, and to forget a session of its own. Each is a
 //! process of its own beside whatever else runs of it.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use arca::Lane;
 use prima::{Class, Generation, Reason, Refusal};
+use sanctum::Admitted;
 use tokio::time::{Instant, sleep_until};
 
-use super::{BROKEN, BrainAnswer, BrainModels, BrainStatus, BrainUpdated, UNFIT, words};
+use super::{BROKEN, BrainAnswer, BrainModels, BrainNo, BrainStatus, BrainUpdated, UNFIT, words};
 use crate::core::session::Over;
+use crate::core::tools;
 use crate::locus::backends::client::Undone;
 use crate::locus::brain::command::{Command, Forget, Query};
 use crate::locus::brain::event::Event;
 use crate::locus::brain::session::{Exchange, Told};
 use crate::locus::brain::value::Id;
-use crate::ops::program::Way;
+use crate::ops::program::{ProgramInstallDoneDid, ProgramInstallNotDoneWhy, Way};
+use crate::ops::{ProgramInstall, ProgramInstallAnswer};
 use crate::programs::held::Holds;
 use crate::programs::output::Line;
 use crate::programs::rows::{self, Session as Row};
@@ -28,6 +32,10 @@ use crate::programs::{NOT_KNOWN, ProgramUser, Programs};
 /// How long a program may take to start and to answer, beyond what its
 /// driver gives it.
 const BEYOND_MS: u64 = 60_000;
+
+/// The most a person is told of a version, and of what a program said.
+const MAX_VERSION_CHARS: usize = 128;
+const MAX_SAID_CHARS: usize = 1_024;
 
 const SILENT: Refusal = Refusal::new(
     Class::Timeout,
@@ -76,6 +84,49 @@ impl Programs<'_> {
         answer(event, |event| match event {
             Event::Status(status) => Some(status.into()),
             _ => None,
+        })
+    }
+
+    /// Installs the program `op` names, or brings it up to date, as `updates`
+    /// does.
+    pub async fn install(
+        &self,
+        op: Admitted<ProgramInstall>,
+    ) -> Result<ProgramInstallAnswer, Refusal> {
+        let op = Arc::new(op);
+        let program = op.args().program.clone();
+        let updated = self.updates(&ProgramUser::of_call(&op), &program).await?;
+        let refused = match updated {
+            BrainAnswer::Answered(did) => {
+                let (did, version) = match did {
+                    BrainUpdated::Installed { now } => (ProgramInstallDoneDid::Installed, now),
+                    BrainUpdated::Changed { now, .. } => (ProgramInstallDoneDid::Updated, now),
+                    BrainUpdated::Unchanged { version } => {
+                        (ProgramInstallDoneDid::Unchanged, version)
+                    }
+                    BrainUpdated::Unknown => (ProgramInstallDoneDid::Unknown, None),
+                };
+                let version = version.map(|it| tools::line(&it, MAX_VERSION_CHARS));
+                return Ok(ProgramInstallAnswer::Done {
+                    program,
+                    did,
+                    version: version.filter(|it| !it.is_empty()),
+                });
+            }
+            BrainAnswer::Refused(refused) => refused,
+        };
+        let why = match refused.how {
+            BrainNo::Uncertain => return Err(NOT_KNOWN),
+            BrainNo::Unsupported => ProgramInstallNotDoneWhy::Unsupported,
+            BrainNo::NotDone {
+                signed_out: true, ..
+            } => ProgramInstallNotDoneWhy::SignedOut,
+            BrainNo::NotDone { .. } | BrainNo::Skipped => ProgramInstallNotDoneWhy::Failed,
+        };
+        Ok(ProgramInstallAnswer::NotDone {
+            program,
+            why,
+            says: tools::line(&refused.says, MAX_SAID_CHARS),
         })
     }
 

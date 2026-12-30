@@ -50,8 +50,8 @@ use arca::testkit::{Clock, opening_in};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
-    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramInspect, ProgramList, ProgramOutput,
-    ProgramSession, ProgramUpdate, program::Written,
+    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramInspect, ProgramInstall, ProgramList,
+    ProgramOutput, ProgramSession, ProgramUpdate, program::Written,
 };
 use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};

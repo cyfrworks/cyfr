@@ -426,6 +426,23 @@ test("a program that can no longer be used says so, and is there to be removed",
   view.end?.();
 });
 
+test("a program for thinking is installed from its row, and what came of it is said", async () => {
+  const { made, kernel, end } = await programming();
+  const install = async (answer: unknown) => {
+    kernel.answers["program.install"] = answer;
+    made.button("Install or update").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return ["feedback", "trouble"].map((name) => made.classed(name).map(({ textContent }) => textContent).join(""));
+  };
+  assert.deepEqual(await install({ done: { program: "shell", did: "installed", version: "1.3.0" } }), ["It is installed: 1.3.0.", ""]);
+  assert.deepEqual(kernel.asked("program.install"), [{ program: "shell" }]);
+  const [, why] = await install({ not_done: { program: "shell", why: "failed", says: "Failed to fetch package information" } });
+  assert.match(why ?? "", /^It was not installed\. .* It said: “Failed to fetch package information”$/);
+  // It is signed in to where it is typed to.
+  assert.ok(made.button("Sign in at its terminal"));
+  end();
+});
+
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
   const { ground: on, kernel } = await ground({ "program.session": ({ act }: Json) => ("open" in act ? { opened: { session: "s1" } } : { done: { session: "s1" } }) });
   const view = automation(on);

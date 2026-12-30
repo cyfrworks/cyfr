@@ -27,6 +27,12 @@ export interface ProgramInspectArgs {
 }
 export type ProgramInspectAnswer = { program: { command: Command; environment: Environment; folder: Folder; hosts?: Hosts; keys: Keys; program: Name; revision: Revision; way: Way } };
 
+/** Install a program your Aqua thinks with, or bring it up to date. */
+export interface ProgramInstallArgs {
+  program: Name;
+}
+export type ProgramInstallAnswer = { done: { did: "installed" | "updated" | "unchanged" | "unknown"; program: Name; version?: string } } | { not_done: { program: Name; says: string; why: "failed" | "signed_out" | "unsupported" } };
+
 /** Your programs, and the sessions they have open. */
 export type ProgramListArgs = Record<string, never>;
 export type ProgramListAnswer = { programs: { programs: Array<Program> } };
@@ -158,6 +164,7 @@ export interface Operations {
   "program.create": { args: ProgramCreateArgs; answer: ProgramCreateAnswer };
   "program.delete": { args: ProgramDeleteArgs; answer: ProgramDeleteAnswer };
   "program.inspect": { args: ProgramInspectArgs; answer: ProgramInspectAnswer };
+  "program.install": { args: ProgramInstallArgs; answer: ProgramInstallAnswer };
   "program.list": { args: ProgramListArgs; answer: ProgramListAnswer };
   "program.session": { args: ProgramSessionArgs; answer: ProgramSessionAnswer };
   "program.update": { args: ProgramUpdateArgs; answer: ProgramUpdateAnswer };
@@ -201,6 +208,15 @@ export const operations = {
         "program": "Program"
       },
       "title": "How this program is set up"
+    }
+  },
+  "program.install": {
+    "replay": "keyed",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "Install or update this program"
     }
   },
   "program.list": {

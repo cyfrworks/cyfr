@@ -35,6 +35,13 @@ const environmentOf = (filled: Record<string, string>[]) =>
 const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", value: is.text } : { name, kind: "entry", value: is.credential.entry, field: is.credential.field ?? "" }));
 const keysOf = (filled: Record<string, string>[]) => filled.map(({ provider = "", entry = "", url }) => ({ provider, entry, url: url || (PROVIDERS[provider] ?? "") }) as Keys[number]);
 
+const DID = { installed: "It is installed", updated: "It is up to date now", unchanged: "It was up to date", unknown: "It was done, and the program does not say which version it is" };
+const NOT_DONE = {
+  failed: "It was not installed. See that it may reach its maker's hosts and that its folder has room, and try again.",
+  signed_out: "It wants to be signed in to first. Sign in at its terminal, and try again.",
+  unsupported: "It cannot be installed or updated from here. Do it at its terminal, by its maker's own instructions.",
+};
+
 /** The programs a person added, and the terminal of each. */
 export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement {
   const { kernel } = ground;
@@ -42,6 +49,22 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   let close = () => {};
   ends.push(() => close());
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
+  /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands apart, as its own. */
+  const installs = (program: string, again: () => unknown) => {
+    const label = "Install or update";
+    const made = button(label, async () => {
+      made.disabled = true;
+      made.textContent = "Installing, which may take minutes…";
+      const answer = await page.does(() => kernel.call("program.install", { program }));
+      made.disabled = false;
+      made.textContent = label;
+      if (!answer) return;
+      void again();
+      if ("done" in answer) page.feedback(`${DID[answer.done.did]}${answer.done.version ? `: ${answer.done.version}` : ""}.`);
+      else page.say(`${NOT_DONE[answer.not_done.why]}${answer.not_done.says ? ` It said: “${answer.not_done.says}”` : ""}`);
+    });
+    return made;
+  };
   const list: Listing = page.list(
     async () => ({ items: (await kernel.call("program.list", {})).programs.programs }),
     (program, again) => {
@@ -49,7 +72,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       return row(
         name,
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`),
-        way === "terminal" && button("Open a terminal", () => open(name)),
+        way === "brain" && installs(name, again),
+        way && way !== "mcp" && button(way === "brain" ? "Sign in at its terminal" : "Open a terminal", () => open(name)),
         ...sessions.map(({ session }) => button(`Watch ${session}`, () => watch(name, session))),
         way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),

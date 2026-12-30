@@ -7,8 +7,9 @@ use sanctum::{Admitted, Event, Grant, Repeat, Source};
 
 use crate::ops::{
     ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramHandlers,
-    ProgramInspect, ProgramInspectAnswer, ProgramList, ProgramListAnswer, ProgramOutput,
-    ProgramSession, ProgramSessionAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
+    ProgramInspect, ProgramInspectAnswer, ProgramInstall, ProgramInstallAnswer, ProgramList,
+    ProgramListAnswer, ProgramOutput, ProgramSession, ProgramSessionAnswer, ProgramUpdate,
+    ProgramUpdateAnswer, program,
 };
 use crate::{Acted, Opus, Programs};
 
@@ -64,6 +65,22 @@ impl ProgramHandlers for Opus {
             let rows = tx.athanor(&call.enter(tx)?);
             Programs::inspected(&rows, &call)
         }))
+    }
+
+    fn install(
+        &self,
+        call: Admitted<ProgramInstall>,
+    ) -> BoxFuture<'_, Result<ProgramInstallAnswer, Refusal>> {
+        Box::pin(async move { self.programs().install(call).await })
+    }
+
+    /// What it came to was said once and is kept nowhere.
+    fn install_repeat(
+        &self,
+        call: Repeat<ProgramInstall>,
+    ) -> BoxFuture<'_, Result<ProgramInstallAnswer, Refusal>> {
+        drop(call);
+        Box::pin(async { Err(Repeat::<ProgramInstall>::unanswerable()) })
     }
 
     fn list(

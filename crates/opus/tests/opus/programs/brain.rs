@@ -918,6 +918,53 @@ async fn an_update_ends_what_rests_of_the_program() {
     assert_eq!(program.heard("start").len(), 2);
 }
 
+impl Home {
+    async fn installs(&self, program: &str) -> Result<Value, GateRejection> {
+        let (first, again) = (self.opus.clone(), self.opus.clone());
+        let answered = self.sanctum.gate().answer::<ProgramInstall>(
+            &self.who,
+            raw(&json!({ "program": program })),
+            |call| Box::pin(async move { ProgramHandlers::install(&*first, call).await }),
+            |call| Box::pin(async move { again.install_repeat(call).await }),
+        );
+        Ok(read(answered.await?.get()))
+    }
+}
+
+/// Its person has a program for thinking installed by the driver, and is told
+/// what came of it. A program that no driver starts has no such thing.
+#[tokio::test]
+async fn a_person_has_a_program_for_thinking_installed() {
+    let (home, program) = Home::with_brain().await;
+    let _speaks = home.speaks();
+    let done = home.installs("thinker").await.unwrap();
+    let expected =
+        json!({ "done": { "program": "thinker", "did": "updated", "version": "1.3.0" } });
+    assert_eq!(done, expected);
+    assert_eq!(program.heard("update").len(), 1);
+    home.creates(&shell()).await.unwrap();
+    assert!(home.installs("shell").await.is_err());
+    assert_eq!(program.heard("update").len(), 1);
+}
+
+/// A program that was not installed says why in its own words, apart from why
+/// that is to the home.
+#[tokio::test]
+async fn a_program_that_is_not_installed_says_why() {
+    let (home, _) = Home::thinking(|told| {
+        let refused = json!({
+            "t": "refused", "id": told["id"], "reason": "Failed to fetch package information",
+        });
+        (told["t"] == "update").then(|| vec![refused])
+    })
+    .await;
+    let _speaks = home.speaks();
+    let answer = home.installs("thinker").await.unwrap();
+    assert_eq!(answer["not_done"]["why"], "failed");
+    let says = answer["not_done"]["says"].as_str().unwrap();
+    assert_eq!(says, "Failed to fetch package information");
+}
+
 /// An update or a removal nobody heard the end of may have been done, and a
 /// question never was.
 #[tokio::test(start_paused = true)]

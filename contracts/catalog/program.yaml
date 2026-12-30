@@ -175,6 +175,49 @@ operations:
       sentence: Its sessions end, and what it kept in its folder is gone, its sign-in too.
       labels: { program: Program }
 
+  # The program's own updater, or its maker's installer where it is missing,
+  # in the folder it keeps. It takes as long as that does. One whose answer
+  # was lost may have been done, and is not done again.
+  program.install:
+    summary: Install a program your Aqua thinks with, or bring it up to date.
+    effect: execute
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      done:
+        type: object
+        additionalProperties: false
+        required: [program, did]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          # Unknown where it ended well and the program then named no version.
+          did: { type: string, enum: [installed, updated, unchanged, unknown] }
+          version: { type: string, minLength: 1, maxLength: 128 }
+      # The program did not do it, and this is why, with what it said itself.
+      not_done:
+        type: object
+        additionalProperties: false
+        required: [program, why, says]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          why: { type: string, enum: [failed, signed_out, unsupported] }
+          says: { type: string, maxLength: 1024 }
+    words:
+      title: Install or update this program
+      labels: { program: Program }
+
   # One act of a person at a program's terminal. program.output streams what
   # the program writes there. An act whose answer was lost is not done
   # again: what was opened is answered as it was, and of anything else that
