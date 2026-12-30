@@ -15,9 +15,9 @@ use sanctum::cards::{Defining, Definition};
 use sanctum::{BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::Programs;
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
+use crate::{EgressPolicy, Programs};
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -255,8 +255,10 @@ impl ToolProxy for ToolTable {
     }
 }
 
-/// What a person defined here, as their rows have it.
-pub struct DefinitionTable;
+/// What a person defined here, as their rows have it, and where it may be.
+pub struct DefinitionTable {
+    pub egress: EgressPolicy,
+}
 
 impl Definitions for DefinitionTable {
     fn shows(
@@ -266,7 +268,7 @@ impl Definitions for DefinitionTable {
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
     ) -> Result<Defining, Refusal> {
-        let shown = match crate::toolservers::shows(rows, operation, args, lost)? {
+        let shown = match crate::toolservers::shows(&self.egress, rows, operation, args, lost)? {
             None => Programs::shows(rows, operation, args, lost)?,
             of_a_server => of_a_server,
         };
