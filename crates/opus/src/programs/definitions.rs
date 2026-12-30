@@ -307,7 +307,7 @@ impl Programs<'_> {
                 .ends_all(tx, &rows, &program.server, &Over::EMPTIED)?;
             rows::set_folder(&rows, &program.name, &another)?;
             // What it did in the one it had is held against it no more.
-            rows::has_faults(&rows, &program.server, Faults::default())?;
+            rows::has_faults(&rows, &program.server, program.faults.forgiven())?;
             let home = tx.home::<OpusTables>();
             rows::add_folder(&home, &another, owner.athanor())?;
             opus.programs().leaves(tx, Some(had))?;

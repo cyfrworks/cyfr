@@ -202,7 +202,7 @@ export class Page implements View {
 
   /**
    * A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before; one that is `anew` is of another list than the pieces before it, and stands in their place.
-   * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first.
+   * What it `says` stands below the items, or for them where there are none, for as long as a look later may find it otherwise. Retry then does what it `asks` first. Where reading failed it reads that piece again, and does nothing else.
    */
   list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined; anew?: boolean; says?: string | undefined; asks?: (() => Promise<unknown>) | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
@@ -218,11 +218,13 @@ export class Page implements View {
     let reading = 0;
     const read = async (next?: string, before?: () => Promise<unknown>) => {
       const mine = ++reading;
+      let asked = !before;
       message.textContent = before ? "Asking again…" : "";
       more.disabled = retry.disabled = true;
       rows.setAttribute("aria-busy", "true");
       try {
         await before?.();
+        asked = true;
         if (mine !== reading) return;
         const page = await load(next);
         if (mine !== reading) return;
@@ -238,6 +240,7 @@ export class Page implements View {
       } catch (error) {
         if (mine !== reading) return;
         failed = next;
+        if (asked) asks = undefined;
         retry.hidden = false;
         message.textContent = failure(error, "This list could not be read.");
         more.hidden = true;
@@ -261,6 +264,15 @@ export class Missing extends Refused {
   constructor(message: string) {
     super({ class: "invalid_argument", reason: "missing", message, stage: "surface" });
   }
+}
+
+/** Turns at one place of a page. Whoever takes one is told, as often as it asks, whether nobody has taken another since: what comes late of an earlier one changes nothing there. */
+export function turns(): () => () => boolean {
+  let last = 0;
+  return () => {
+    const mine = ++last;
+    return () => mine === last;
+  };
 }
 
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */

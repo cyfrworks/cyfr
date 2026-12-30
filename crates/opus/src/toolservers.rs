@@ -34,6 +34,7 @@ use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
 use prima::dest::{Method, Scheme, Target};
 use prima::json;
 use prima::net;
+use prima::task::{Canceller, Token};
 use prima::teller::Template;
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Confirmed, Defined, Defining};
@@ -175,6 +176,9 @@ const ASKED_OF_LATE_MS: u64 = 60_000;
 pub(crate) struct Links {
     greeted: Mutex<BTreeMap<RunId, (u64, Greeted)>>,
     at_work: Mutex<BTreeMap<RunId, usize>>,
+    /// The last that each was asked what it offers, by its number, and what is
+    /// cancelled as that is over.
+    looks: Mutex<BTreeMap<RunId, (u64, Token)>>,
     numbers: AtomicU64,
 }
 
@@ -197,6 +201,37 @@ impl Links {
         lock(&self.greeted).remove(&ask);
     }
 
+    /// Nobody has this server any more.
+    fn drops(&self, ask: RunId) {
+        self.forgets(ask);
+        lock(&self.looks).remove(&ask);
+    }
+
+    /// It is asked what it offers from here on, for as long as this is held.
+    fn looks(self: &Arc<Self>, ask: RunId) -> Look {
+        let (ends, over) = Token::new();
+        let mut looks = lock(&self.looks);
+        let number = looks.get(&ask).map_or(1, |(last, _)| last + 1);
+        looks.insert(ask, (number, over));
+        Look {
+            links: self.clone(),
+            ask,
+            number,
+            ends,
+        }
+    }
+
+    /// Waits until nobody asks it what it offers.
+    async fn is_looked_at(&self, ask: RunId) {
+        loop {
+            let last = lock(&self.looks).get(&ask).map(|(_, over)| over.clone());
+            match last.filter(|over| !over.is_cancelled()) {
+                Some(over) => over.cancelled().await,
+                None => return,
+            }
+        }
+    }
+
     fn begins(self: &Arc<Self>, ask: RunId) -> Result<AtWork, Refusal> {
         let mut held = lock(&self.at_work);
         let uses = held.entry(ask).or_default();
@@ -206,6 +241,30 @@ impl Links {
         *uses += 1;
         let links = self.clone();
         Ok(AtWork { links, ask })
+    }
+}
+
+/// One time that a server is asked what it offers. Of several at once the one
+/// that began last is heard, and what came of any other changes nothing.
+struct Look {
+    links: Arc<Links>,
+    ask: RunId,
+    number: u64,
+    ends: Canceller,
+}
+
+impl Look {
+    fn is_last(&self) -> bool {
+        let looks = lock(&self.links.looks);
+        looks
+            .get(&self.ask)
+            .is_some_and(|(last, _)| *last == self.number)
+    }
+}
+
+impl Drop for Look {
+    fn drop(&mut self) {
+        self.ends.cancel();
     }
 }
 
@@ -504,7 +563,7 @@ impl ToolServers<'_> {
             Ok::<_, Refusal>(server)
         });
         let gone = gone.await?;
-        self.opus.links.forgets(gone.ask);
+        self.opus.links.drops(gone.ask);
         Ok(gone.name)
     }
 

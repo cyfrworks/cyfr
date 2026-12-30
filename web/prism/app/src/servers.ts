@@ -6,7 +6,7 @@
 
 import { button, el } from "./dom.ts";
 import type { At, FailingFor, Patterns, ServerState } from "./gen/toolserver.ts";
-import { type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns } from "./parts.ts";
 import { type NamedWords, named } from "./rows.ts";
 
 const TOOLS: NamedWords = { all: "Every tool it offers", only: "Only these", one: "A tool", like: "search, or read_* for each that begins so" };
@@ -62,18 +62,25 @@ const toolsOf = ({ tools }: Record<string, any>): { tools?: Patterns } => (tools
 export function servers(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const shown = el("div", { class: "setting-detail" });
-  let choice = 0;
+  const turn = turns();
   /** The server whose tools are shown, as it stood when they were read. */
   let offers: { server: string; stands?: Stands; list: Listing } | undefined;
   /** What says of each server in the list how it stands. */
   const standing = new Map<string, (stands: Stands) => void>();
+  /** What each server is asked now, by its person: whoever reads of it meanwhile waits for what comes of that. */
+  const checks = new Map<string, Promise<unknown>>();
+  const check = (server: string): Promise<unknown> => {
+    const going = checks.get(server) ?? kernel.call("toolserver.check", { server }).finally(() => checks.delete(server));
+    checks.set(server, going);
+    return going;
+  };
   /** Something is chosen to be shown here. What still comes for what was chosen before is neither shown nor said. */
   const chooses = () => {
-    const mine = ++choice;
+    const isMine = turn();
     offers = undefined;
     return {
-      shows: (...what: Node[]) => void (mine === choice && shown.replaceChildren(...what)),
-      says: (sentence: string) => void (mine === choice && page.say(sentence)),
+      shows: (...what: Node[]) => void (isMine() && shown.replaceChildren(...what)),
+      says: (sentence: string) => void (isMine() && page.say(sentence)),
     };
   };
   const list = page.list(
@@ -116,26 +123,29 @@ export function servers(ground: Ground, page: Page): void {
   const offered = (server: string) => {
     /** Which list the pieces on the page are of, and how the server stood as it said that. */
     let first: { of: string | undefined; stands: Stands } | undefined;
-    let reads = 0;
+    const reads = turns();
     const reading = async (after?: string) => {
       const answer = await kernel.call("toolserver.list", { server, ...(after ? { after } : {}) });
       if (!("tools" in answer)) throw new Missing("Its tools could not be read.");
       const { tools, next, of, state, reason, count } = answer.tools;
       return { tools, next, of, stands: { state, reason, count } };
     };
-    const list = page.list(
+    const list: Listing = page.list(
       async (after) => {
-        const mine = ++reads;
+        const isLast = reads();
+        await checks.get(server)?.catch(() => {});
         let piece = await reading(after);
         const anew = after !== undefined && (piece.of !== first?.of || !isSame(piece.stands, first?.stands ?? piece.stands));
         if (anew) piece = await reading();
         const { tools, next, of, stands } = piece;
-        if (mine === reads) {
+        if (isLast()) {
           if (anew || after === undefined) first = { of, stands };
           if (offers?.list === list) offers.stands = stands;
-          standing.get(server)?.(stands);
+          // Where its tools are shown anew, that says how it stands.
+          if (offers?.server !== server || offers.list === list) standing.get(server)?.(stands);
         }
-        return { items: tools, next, anew, says: unsettled(stands), asks: () => kernel.call("toolserver.check", { server }) };
+        const says = unsettled(stands);
+        return { items: tools, next, anew, says, asks: says === undefined ? undefined : () => check(server) };
       },
       ({ tool, description }) => row(tool, description, button("Try it", () => tried(server, tool))),
       "This server offers no tools, or none of those it may.",

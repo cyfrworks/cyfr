@@ -688,7 +688,7 @@ test("a program for thinking is installed from its row, and what came of it is s
     made.button(label).click();
     await settle();
   }
-  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 100, rows: 30, sign_in: true }, { columns: 100, rows: 30 }]);
+  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 100, rows: 30, sign_in: 3 }, { columns: 100, rows: 30 }]);
   end();
 });
 
@@ -723,6 +723,40 @@ test("the folder a program keeps is looked at and emptied from its row", async (
   view.end?.();
 });
 
+test("a folder that is emptied late takes no terminal that is typed at meanwhile", async () => {
+  const program = (name: string, more: Json = {}) => ({ program: name, way: "terminal", command: "bash", revision: 1, folder: { kept: { megabytes: 64 } }, environment: [], keys: [], sessions: [], ended: [], ...more });
+  const programs = [program("shell"), program("other", { sessions: [{ session: "s9", way: "terminal", state: "open", opened_at: 1 }] })];
+  let empties = () => {};
+  const { ground: on, kernel } = await ground({
+    "program.list": { programs: { programs } },
+    "program.folder": { folder: { program: "shell", folder: "fld_1", megabytes: 64 } },
+    "program.empty": () => new Promise((resolve) => void (empties = () => resolve({ emptied: { program: "shell" } }))),
+  });
+  const view = automation(on);
+  const made = await shown(view);
+  const below = () => made.classed("terminal")[0] as Page;
+  const asks = async () => {
+    made.button("Its folder").click();
+    await settle();
+    await twice(made, "Empty its folder");
+  };
+  await asks();
+  made.button("Watch s9").click();
+  (below().tagged("input")[0] as Page).value = "make al";
+  empties();
+  await settle();
+  assert.equal(below().tagged("input")[0]?.value, "make al");
+  assert.ok(kernel.reading.has("program.output"));
+  // Closed meanwhile, it stays so.
+  await asks();
+  made.classed("terminal")[0]?.button("Close").click();
+  const looked = kernel.asked("program.folder").length;
+  empties();
+  await settle();
+  assert.deepEqual([below().tagged("h3"), kernel.asked("program.folder").length], [[], looked]);
+  view.end?.();
+});
+
 test("what runs of a program at no terminal is ended from its row, and what a tool said as it crashed is shown", async () => {
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { scratch: {} }, environment: [], keys: [], sessions: [{ session: "s1", way: "mcp", state: "open", opened_at: 1 }, { session: "s2", way: "terminal", state: "open", opened_at: 1 }], ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": { done: { session: "s1" } }, "program.errors": { said: { program: "tools", at: 1, text: "boom: no such file" } } });
@@ -748,7 +782,7 @@ test("what is answered late of one program leaves alone what is looked at since"
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { kept: { megabytes: 16 } }, environment: [], keys: [], sessions: ["s1", "s2"].map((session) => ({ session, way: "terminal", state: "open", opened_at: 1 })), ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
   let answers = (_: unknown) => {};
   const later = () => new Promise((resolve) => void (answers = resolve));
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": later, "program.errors": later });
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program, { ...program, program: "shell", way: "terminal", sessions: [], ended: [] }] } }, "program.session": later, "program.errors": later });
   const view = automation(on);
   const made = await shown(view);
   const says = () => made.classed("terminal")[0]?.classed("log")[0]?.getAttribute("aria-label");
@@ -759,6 +793,17 @@ test("what is answered late of one program leaves alone what is looked at since"
   await settle();
   assert.equal(says(), "What tools writes");
   assert.ok(kernel.reading.has("program.output"));
+  // One that opens late is watched by whoever still wants to.
+  made.button("Open a terminal").click();
+  const opens = answers;
+  made.button("What it wrote as it ended").click();
+  answers({ unshown: { program: "tools", at: 1 } });
+  await settle();
+  const reads = kernel.asked("program.list").length;
+  opens({ opened: { session: "s3" } });
+  await settle();
+  assert.match(made.classed("terminal")[0]?.textContent ?? "", /could not be looked through .* They are shown to nobody\./);
+  assert.equal(kernel.asked("program.list").length, reads + 1);
   made.button("What it wrote as it ended").click();
   made.button("Watch s1").click();
   answers({ withheld: { program: "tools", at: 1, bytes: 26 } });
@@ -1041,6 +1086,7 @@ async function offering(is: Json, more: Json = {}) {
   const stands = { state: "connected", names: [] as string[], ...is };
   const { ground: on, kernel } = await ground({
     "toolserver.list": ({ server, after }: Json) => {
+      if (after && (stands as Json).busy) return refusal("busy", "Your CYFR is busy. Try again.");
       const { state, reason, names, count = names.length } = stands as Json;
       if (!server) return { servers: { servers: [{ server: "search", reached: { url: MCP }, state, reason, tools: count, revision: 1 }] } };
       const from = after ? names.indexOf(after) + 1 : 0;
@@ -1092,6 +1138,49 @@ test("more of a server's tools stands with those before it only where they are o
   Object.assign(stands, { state: "connected", reason: undefined, names: [] });
   const none = await presses("More");
   assert.deepEqual([none.rows, none.pill, none.retry, none.empty], [0, "Connected", false, "This server offers no tools, or none of those it may."]);
+});
+
+test("while a server is asked again it is said one thing of, however its tools are looked at meanwhile", async () => {
+  let ends = () => {};
+  const { stands, view, says, presses } = await offering({ state: "failing", reason: "unreachable" }, {
+    "toolserver.check": () => new Promise((resolve) => void (ends = () => resolve({ checked: { server: "search", state: "connected" } }))),
+  });
+  const comesBack = async () => {
+    Object.assign(stands, { state: "connected", reason: undefined, names: ["search"] });
+    ends();
+    for (let turn = 0; turn < 8; turn++) await settle();
+    const { pill, rows, notice, retry } = says();
+    assert.deepEqual([pill, rows, notice, retry], ["Connected", 1, "", false]);
+  };
+  for (const meanwhile of [() => presses("Its tools"), async () => (view.reach?.(false, false), view.reach?.(true, true))]) {
+    Object.assign(stands, { state: "failing", reason: "unreachable", names: [] });
+    view.reach?.(true, true);
+    for (let turn = 0; turn < 5; turn++) await settle();
+    await presses("Its tools");
+    await presses("Retry");
+    await meanwhile();
+    await comesBack();
+  }
+});
+
+test("Retry reads again the piece that could not be read, and asks the server nothing", async () => {
+  const names = Array.from({ length: 65 }, (_, n) => `t${String(n).padStart(2, "0")}`);
+  const { stands, kernel, presses } = await offering({ names, busy: true }, { "toolserver.check": { checked: { server: "search", state: "connected" } } });
+  await presses("Its tools");
+  const busy = await presses("More");
+  assert.deepEqual([busy.rows, busy.retry, busy.notice], [64, true, "Your CYFR is busy. Try again."]);
+  stands.busy = false;
+  const all = await presses("Retry");
+  assert.deepEqual([all.rows, all.retry], [65, false]);
+  assert.deepEqual(kernel.asked("toolserver.check"), []);
+  assert.deepEqual(kernel.asked("toolserver.list").slice(-2), Array(2).fill({ server: "search", after: "t63" }));
+  // A check that could not be made is made again.
+  Object.assign(stands, { state: "failing", reason: "troubled" });
+  await presses("Its tools");
+  kernel.answers["toolserver.check"] = refusal("busy", "Your CYFR is busy. Try again.");
+  assert.equal((await presses("Retry")).notice, "Your CYFR is busy. Try again.");
+  await presses("Retry");
+  assert.equal(kernel.asked("toolserver.check").length, 2);
 });
 
 test("what is shown of a server is read again once the home is back", async () => {

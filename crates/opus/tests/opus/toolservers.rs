@@ -1720,6 +1720,36 @@ async fn a_server_is_asked_again_while_it_is_used_and_ever_later_while_it_fails(
     rounds(0, 22).await;
 }
 
+/// Asked again while it was asked already, what it says to the later is what is
+/// kept: the earlier may have been lost, and changes nothing once it is.
+#[tokio::test]
+async fn of_several_times_a_server_is_asked_at_once_the_last_is_kept() {
+    let home = Home::open();
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    let (_, stalled) = home.custody.clone().stalls(None);
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    let person = async {
+        while home.custody.asked().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        home.offers(json!([tool("get")]));
+        assert_eq!(home.checks("github").await, connected);
+        tokio::time::pause();
+        tokio::time::advance(std::time::Duration::from_secs(16)).await;
+        stalled.cancelled().await;
+        tokio::time::resume();
+    };
+    tokio::join!(home.round(), person);
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        (&stands["state"], &stands["tools"]),
+        (&json!("connected"), &json!(1))
+    );
+}
+
 #[tokio::test]
 async fn nobody_is_asked_for_who_may_do_nothing_here_any_more() {
     let home = Home::open();

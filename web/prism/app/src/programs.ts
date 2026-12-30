@@ -6,7 +6,7 @@
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el, sure } from "./dom.ts";
 import type { Environment, Keys, ProgramCreateArgs, ProgramInspectAnswer } from "./gen/program.ts";
-import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, when } from "./parts.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, bytes, metadata, part, row, turns, when } from "./parts.ts";
 import { reading } from "./reading.ts";
 import { type Column, type NamedWords, named, rows } from "./rows.ts";
 
@@ -48,8 +48,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const { kernel } = ground;
   const terminal = el("div", { class: "terminal" });
   let close = () => {};
-  /** Which look at a program was asked for last: what comes late for another shows and ends nothing of this one. */
-  let looks = 0;
+  /** Turns at what is shown of one program, below the list. */
+  const turn = turns();
   ends.push(() => close());
   const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
   /** Ends a session of a program that is at no terminal. */
@@ -58,21 +58,22 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   });
   /** What a server of tools wrote of its errors, as its own words. */
   async function wrote(program: string): Promise<void> {
-    const mine = ++looks;
-    const answer = await page.does(() => kernel.call("program.errors", { program }), undefined, (sentence) => void (mine === looks && page.say(sentence)));
-    if (!answer || mine !== looks) return;
+    const isMine = turn();
+    const answer = await page.does(() => kernel.call("program.errors", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
+    if (!answer || !isMine()) return;
     close();
     const says =
       "said" in answer ? [el("p", { class: "quiet" }, `The end of its errors, ${when(answer.said.at)}:`), el("pre", { class: "log", tabindex: "0" }, answer.said.text)]
       : "withheld" in answer ? [el("p", {}, `It wrote ${bytes(answer.withheld.bytes)} of errors, ${when(answer.withheld.at)}. They are not shown and not kept: it has a folder of its own, and they may be of what you signed in with there.`)]
+      : "unshown" in answer ? [el("p", {}, `It wrote errors, ${when(answer.unshown.at)}, that could not be looked through for what your vault gives it. They are shown to nobody.`)]
       : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
     terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
   }
   /** The folder a program keeps: how full it is, as far as that is known, and the way to empty it, which is of this one alone. */
   async function keeps(program: string, emptied = false): Promise<void> {
-    const mine = ++looks;
-    const answer = await page.does(() => kernel.call("program.folder", { program }), undefined, (sentence) => void (mine === looks && page.say(sentence)));
-    if (!answer || mine !== looks) return;
+    const isMine = turn();
+    const answer = await page.does(() => kernel.call("program.folder", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
+    if (!answer || !isMine()) return;
     close();
     const { megabytes, folder, bytes: holds } = answer.folder;
     // In the megabytes the limit is said in.
@@ -80,7 +81,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     terminal.replaceChildren(
       el("h3", {}, `The folder of ${program}`),
       el("p", { role: "status" }, `${emptied ? "What was in it is gone. " : ""}It keeps up to ${megabytes.toLocaleString()} megabytes. ${held}`),
-      el("div", { class: "acts" }, page.act("program.empty", { program, seen: folder }, () => (void keeps(program, true), list.again())), button("Close", () => terminal.replaceChildren())),
+      el("div", { class: "acts" }, page.act("program.empty", { program, seen: folder }, () => (isMine() && void keeps(program, true), list.again())), button("Close", () => (turn(), terminal.replaceChildren()))),
     );
   }
   /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands apart, as its own. */
@@ -108,7 +109,7 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         name,
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`, thinks && !kept && "It keeps no folder, so nothing can be installed in it and no sign-in stays. Change it to keep one."),
         thinks && kept && installs(name, revision, again),
-        thinks && kept && button("Sign in", () => open(name, { sign_in: true })),
+        thinks && kept && button("Sign in", () => open(name, { sign_in: revision })),
         way && way !== "mcp" && button("Open a terminal", () => open(name)),
         ...sessions.map(({ session, way: used }) => (used === "terminal" ? button(`Watch ${session}`, () => watch(name, session)) : ending(name, session, again))),
         way === "mcp" && ended.length > 0 && button("What it wrote as it ended", () => wrote(name)),
@@ -135,12 +136,11 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
     ...(hosts === "all" ? {} : { hosts }),
   });
   const changing = el("div", {});
-  let choice = 0;
+  const chosen = turns();
   async function change(program: string): Promise<void> {
-    // Which one was asked for last: what comes late of another is neither shown nor said.
-    const mine = ++choice;
-    const inspected = await page.does(() => kernel.call("program.inspect", { program }), undefined, (sentence) => void (mine === choice && page.say(sentence)));
-    if (!inspected || mine !== choice) return;
+    const isMine = chosen();
+    const inspected = await page.does(() => kernel.call("program.inspect", { program }), undefined, (sentence) => void (isMine() && page.say(sentence)));
+    if (!inspected || !isMine()) return;
     const is = inspected.program;
     const form = page.form("program.update", fields(is), (filled) => ({ ...given(filled), program, seen: is.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program}`);
     form.setAttribute("open", "");
@@ -148,13 +148,15 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   }
   const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()));
 
-  async function open(program: string, as: { sign_in?: true } = {}): Promise<void> {
+  async function open(program: string, as: { sign_in?: number } = {}): Promise<void> {
+    const isMine = turn();
     const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { ...size, ...as } } }));
-    if (answer && "opened" in answer) watch(program, answer.opened.session);
+    // Opened late it is there to be watched, in its row.
+    if (answer && "opened" in answer && isMine()) watch(program, answer.opened.session);
     void list.again();
   }
   function watch(program: string, session: string): void {
-    looks++;
+    turn();
     close();
     const shown = el("pre", { class: "log", "aria-label": `What ${program} writes`, tabindex: "0" });
     const typed = el("input", { "aria-label": `Type to ${program}`, autocomplete: "off", placeholder: "Type a line, and press Enter" });

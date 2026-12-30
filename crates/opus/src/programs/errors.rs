@@ -6,7 +6,9 @@
 //! The service says the end of it, masked, as it says how the process ended,
 //! and so of no other process. It is held here for its person until the program
 //! ends so again, is removed, or the home stops, and is stored and logged
-//! nowhere. Of a program that keeps a folder it is only known how much it was:
+//! nowhere. Of a program that is given a credential it passes the teller's mask
+//! first, as all does that such a program writes, and what cannot be masked is
+//! shown to nobody. Of a program that keeps a folder it is only known how much it was:
 //! that may be of what its person signed in with there.
 
 use std::collections::BTreeMap;
@@ -17,30 +19,30 @@ use sanctum::Admitted;
 
 use super::held::{Live, lock};
 use super::{NO_PROGRAM, Programs, rows};
-use crate::locus::backends::answer::Reported;
-use crate::ops::program::Way;
 use crate::ops::{ProgramErrors, ProgramErrorsAnswer};
 
-/// It, or that there was none, and when the process ended.
-struct Wrote {
-    at: u64,
-    errors: Option<Reported>,
+/// What is known of it.
+pub(super) enum Errors {
+    /// The end of it, as it may be shown.
+    Said(String),
+    /// How many bytes, of a program that keeps a folder.
+    Kept(u64),
+    /// There is some that could not be masked, and that nobody is shown.
+    Unshown,
+    Nothing,
 }
 
-/// The last of each program, by whose it is and what the service knows it by.
+/// The last of each program and when it ended, by whose it is and what the
+/// service knows it by.
 #[derive(Default)]
-pub(super) struct Errors(Mutex<BTreeMap<(AthanorId, String), Wrote>>);
+pub(super) struct Wrote(Mutex<BTreeMap<(AthanorId, String), (Errors, u64)>>);
 
-impl Errors {
-    /// The process of `live` wrote `errors`, and ended by itself, which is heard
+impl Wrote {
+    /// The process of `live` wrote `errors`, and ended by itself, which was heard
     /// at `at`.
-    pub(super) fn wrote(&self, live: &Live, errors: Option<Reported>, at: u64) {
-        // At its terminal its person sees what a program writes, and a brain's
-        // driver says why it ended.
-        if live.way == Way::Mcp {
-            let of = (live.athanor, live.server.clone());
-            lock(&self.0).insert(of, Wrote { at, errors });
-        }
+    pub(super) fn wrote(&self, live: &Live, errors: Errors, at: u64) {
+        let of = (live.athanor, live.server.clone());
+        lock(&self.0).insert(of, (errors, at));
     }
 
     /// The program is another now, or there is none any more.
@@ -68,22 +70,23 @@ impl Programs<'_> {
         });
         let (program, of) = named.await?;
         let known = lock(&self.opus.held.errors.0);
-        let wrote = known.get(&of);
-        let wrote = wrote.and_then(|it| Some((it.at, it.errors.as_ref()?)));
-        Ok(match wrote {
-            Some((at, Reported::Scratch { stderr_tail })) if !stderr_tail.trim().is_empty() => {
+        Ok(match known.get(&of) {
+            Some((Errors::Said(text), at)) if !text.trim().is_empty() => {
                 ProgramErrorsAnswer::Said {
                     program,
-                    at,
-                    text: stderr_tail.clone(),
+                    at: *at,
+                    text: text.clone(),
                 }
             }
-            Some((at, Reported::Kept { stderr_bytes })) => ProgramErrorsAnswer::Withheld {
+            Some((Errors::Kept(bytes), at)) => ProgramErrorsAnswer::Withheld {
                 program,
-                at,
-                bytes: *stderr_bytes,
+                at: *at,
+                bytes: *bytes,
             },
-            Some((_, Reported::Scratch { .. })) | None => ProgramErrorsAnswer::Nothing { program },
+            Some((Errors::Unshown, at)) => ProgramErrorsAnswer::Unshown { program, at: *at },
+            Some((Errors::Said(_) | Errors::Nothing, _)) | None => {
+                ProgramErrorsAnswer::Nothing { program }
+            }
         })
     }
 }

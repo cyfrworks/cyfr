@@ -363,6 +363,15 @@ operations:
           program: { $ref: "#/$defs/Name" }
           at: { $ref: "#/$defs/Time" }
           bytes: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      # It wrote some, and nobody could look through it for a credential that
+      # the program is given.
+      unshown:
+        type: object
+        additionalProperties: false
+        required: [program, at]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          at: { $ref: "#/$defs/Time" }
       nothing:
         type: object
         additionalProperties: false
@@ -644,8 +653,9 @@ $defs:
         maxItems: 64
         items: { type: string, maxLength: 4096 }
       # Its maker's own sign-in in its place, for one that your Aqua thinks
-      # with. No words go with it.
-      sign_in: { type: boolean }
+      # with and that keeps a folder, as it was at this revision. No words go
+      # with it.
+      sign_in: { $ref: "#/$defs/Revision" }
   Write:
     type: object
     additionalProperties: false

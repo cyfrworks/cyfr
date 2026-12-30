@@ -13,7 +13,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{AthanorGrant, Head, Lane, ScopedRead, Tx, WriteTx};
-use prima::digest::Digest;
 use prima::json::Value;
 use prima::task::{Exit, Work};
 use prima::{Class, Generation, PersonId, Reason, Refusal, RunId};
@@ -25,7 +24,7 @@ use super::rows::{self, Server};
 use super::{NO_SERVER, ToolServers, is_a_program, unanswered};
 use crate::Opus;
 use crate::core::tools::{self, Declared, Taking};
-use crate::mcp::client::{Client, schema_of};
+use crate::mcp::client::{Client, Greeted, schema_of};
 use crate::ops::toolserver::{At, FailingFor, ServerState};
 use crate::ops::{ToolserverCheck, ToolserverCheckAnswer};
 use crate::runs::undecided;
@@ -100,8 +99,9 @@ pub(super) fn entered<'x>(
 impl ToolServers<'_> {
     /// Asks the server of `ask` what it offers, for `person`, and keeps it.
     /// Why it does not answer as it should is kept too, and what it offered
-    /// before stays.
+    /// before stays. Asked again meanwhile, it is that which is kept.
     pub(super) async fn asks(&self, ask: RunId, person: PersonId, revision: u64) {
+        let look = Arc::new(self.opus.links.looks(ask));
         let (opus, store) = (self.opus.clone(), self.opus.sanctum.store());
         let begun = store.write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&entered(&opus, tx, person, ask, revision)?);
@@ -122,16 +122,20 @@ impl ToolServers<'_> {
             }
         };
         let offers = self.offers(&server, person).await;
-        let opus = self.opus.clone();
+        let (offers, greeted) = match offers {
+            Ok((tools, greeted)) => (Ok(tools), Some(greeted)),
+            Err(why) => (Err(why), None),
+        };
+        let (opus, last, runs) = (self.opus.clone(), look.clone(), server.runs.clone());
         let kept = store.write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&entered(&opus, tx, person, ask, revision)?);
             let found = rows::asked(&rows, ask, revision)?.ok_or(GONE)?;
             // What a program said, or did, is not of the one it is by now.
-            if found.runs != server.runs {
+            if found.runs != runs || !last.is_last() {
                 return Err(GONE);
             }
             match &offers {
-                Ok((tools, digest)) => rows::connected(&rows, &found, tools, *digest)?,
+                Ok(tools) => rows::connected(&rows, &found, tools, tools::digest_of(tools))?,
                 Err(why) => rows::failing(&rows, &found, failing_for(why, &found.at))?,
             }
             let now = tx.now().0;
@@ -144,10 +148,16 @@ impl ToolServers<'_> {
             })?;
             Ok::<_, Refusal>(())
         });
-        // It, or the program it is, was changed or removed meanwhile, or the
-        // home let go of whoever it was asked for.
-        if kept.await.is_err() {
-            self.opus.links.forgets(ask);
+        let kept = kept.await;
+        if !look.is_last() {
+            return;
+        }
+        match (kept, greeted) {
+            (Ok(()), Some(greeted)) => self.opus.links.greets(&server, greeted),
+            (Ok(()), None) => {}
+            // It, or the program it is, was changed or removed meanwhile, or
+            // the home let go of whoever it was asked for.
+            (Err(_), _) => self.opus.links.forgets(ask),
         }
     }
 
@@ -172,6 +182,7 @@ impl ToolServers<'_> {
         });
         let server = found.await?;
         self.asks(server.ask, op.person(), server.revision).await;
+        self.opus.links.is_looked_at(server.ask).await;
         let stands = store.read(move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let server = rows::server(&rows, &op.args().server)?.ok_or(NO_SERVER)?;
@@ -206,12 +217,12 @@ impl ToolServers<'_> {
         Ok(())
     }
 
-    /// What `server` says it offers, and the digest of all of it.
+    /// What `server` says it offers, and how it greeted CYFR.
     async fn offers(
         &self,
         server: &Server,
         person: PersonId,
-    ) -> Result<(Vec<Declared>, Digest), Refusal> {
+    ) -> Result<(Vec<Declared>, Greeted), Refusal> {
         let until = Instant::now() + ASK_WITHIN;
         let transport = self.opus.reaches(server, Whose::Asking(person))?;
         let client = Client {
@@ -227,10 +238,7 @@ impl ToolServers<'_> {
             let listed = client.tools(&greeted, until, &mut takes);
             listed.await.map_err(unanswered)?;
         }
-        self.opus.links.greets(server, greeted);
-        let tools = taking.kept();
-        let digest = tools::digest_of(&tools);
-        Ok((tools, digest))
+        Ok((taking.kept(), greeted))
     }
 
     /// Has the server of `ask` be asked no more until somebody uses it, if

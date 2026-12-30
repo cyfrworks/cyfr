@@ -146,10 +146,9 @@ impl Told {
                         Some("hold") => Vec::new(),
                         Some("die") => vec![Does::Exits(1)],
                         Some("crash") => {
-                            vec![
-                                Does::Complains(b"boom: no such file\n".to_vec()),
-                                Does::Exits(1),
-                            ]
+                            let why = said["params"]["arguments"]["why"].as_str();
+                            let why = why.unwrap_or("boom: no such file\n").to_owned();
+                            vec![Does::Complains(why.into_bytes()), Does::Exits(1)]
                         }
                         // It answers once it was answered itself.
                         Some("consult") => {
@@ -365,6 +364,41 @@ async fn a_session_of_a_server_of_tools_is_ended_by_its_person() {
     home.closes("tools", session).await.unwrap();
     home.backends.until_running(0).await;
     assert_eq!(home.stands().await.0, "ended");
+}
+
+/// What a tool says as it breaks down goes to the teller as all does that a
+/// program writes which is given a credential: written another way it is the
+/// teller alone that knows it. What it cannot look through nobody is shown.
+#[tokio::test(start_paused = true)]
+async fn what_a_program_says_of_its_end_is_shown_without_its_credential() {
+    let home = Home::showing(prima::teller::CredentialKind::ApiKey, server()).await;
+    let told = Told::default();
+    told.plays(&home);
+    home.connects().await.unwrap();
+    let encoded = super::teller::encoded(1);
+    let crash = |why: &str| json!({ "do": "crash", "why": why });
+    let why = format!("no {encoded} there\n");
+    home.uses(crash(&why)).await.unwrap_err();
+    let said = home.errors_of("tools").await;
+    assert_eq!(said["said"]["text"], "no [REDACTED] there\n");
+
+    // As much as is ever told was cut, maybe within one: it begins with a line.
+    home.clock.advance_ms(2_000);
+    let long = format!("{}\n{why}", "x".repeat(9_000));
+    home.uses(crash(&long)).await.unwrap_err();
+    let said = home.errors_of("tools").await;
+    assert_eq!(said["said"]["text"], "no [REDACTED] there\n");
+    home.clock.advance_ms(10_000);
+    home.uses(crash(&"x".repeat(9_000))).await.unwrap_err();
+    let unshown = home.errors_of("tools").await;
+    assert_eq!(unshown["unshown"]["program"], "tools");
+
+    home.clock.advance_ms(60_000);
+    home.uses(json!({})).await.unwrap();
+    home.teller().is_down(true);
+    home.uses(crash(&why)).await.unwrap_err();
+    let unshown = home.errors_of("tools").await;
+    assert_eq!(unshown["unshown"]["program"], "tools");
 }
 
 /// A tool of a person's own that breaks down says why in its own words, to

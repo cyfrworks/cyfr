@@ -32,7 +32,7 @@ export type ProgramEmptyAnswer = { emptied: { program: Name } };
 export interface ProgramErrorsArgs {
   program: Name;
 }
-export type ProgramErrorsAnswer = { nothing: { program: Name } } | { said: { at: Time; program: Name; text: string } } | { withheld: { at: Time; bytes: number; program: Name } };
+export type ProgramErrorsAnswer = { nothing: { program: Name } } | { said: { at: Time; program: Name; text: string } } | { unshown: { at: Time; program: Name } } | { withheld: { at: Time; bytes: number; program: Name } };
 
 /** How full the folder is that a program of yours keeps. */
 export interface ProgramFolderArgs {
@@ -136,7 +136,7 @@ export interface Open {
   arguments?: Array<string>;
   columns: Columns;
   rows: Rows;
-  sign_in?: boolean;
+  sign_in?: Revision;
 }
 
 export interface Program {
