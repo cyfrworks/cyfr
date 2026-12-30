@@ -280,7 +280,7 @@ func TestOnlyAHomeThatNeverOpenedIsQuoted(t *testing.T) {
 		},
 	} {
 		on(t, func(b bench) {
-			visit, err := b.node.Enter(b.Context(), host)
+			visit, err := b.node.Enter(b.Context(), host, someone)
 			if err == nil {
 				visit.Leave()
 			}

@@ -140,13 +140,15 @@ impl Drop for Folder {
 }
 
 /// A build of Prism's as `web/prism/build.mjs` leaves one, with a word or two
-/// where each file's own would be.
+/// where each file's own would be. One of them, `stage.js`, is longer than
+/// what a connection holds of an answer that nobody reads.
 pub fn prism() -> Folder {
     static MADE: AtomicUsize = AtomicUsize::new(0);
     let nth = MADE.fetch_add(1, Ordering::Relaxed);
     let name = format!("cyfr-prism-{}-{nth}", std::process::id());
     let folder = Folder(std::env::temp_dir().join(name));
-    let app = "_app/cbda3d0c2aa0939b";
+    let app = "_app/d5f8d387d67793f9";
+    let stage = "0;".repeat(512 * 1024);
     let files = [
         (
             "manifest.json".to_owned(),
@@ -156,8 +158,8 @@ pub fn prism() -> Folder {
                 "script": "_k/404fabe7b6d099cf.js", "gzip_bytes": 1
               },
               "app": {
-                "hash": "cbda3d0c2aa0939b", "root": "_app/cbda3d0c2aa0939b/",
-                "files": ["app.css", "app.js", "index.html", "inventory.json", "nunito.woff2"]
+                "hash": "d5f8d387d67793f9", "root": "_app/d5f8d387d67793f9/",
+                "files": ["app.css", "app.js", "index.html", "inventory.json", "nunito.woff2", "stage.js"]
               }
             }"#,
         ),
@@ -173,6 +175,7 @@ pub fn prism() -> Folder {
         (format!("{app}/index.html"), "<!doctype html><p>"),
         (format!("{app}/inventory.json"), "{}"),
         (format!("{app}/nunito.woff2"), "wOF2 fixture"),
+        (format!("{app}/stage.js"), &stage),
     ];
     for (name, text) in files {
         let path = folder.0.join(name);

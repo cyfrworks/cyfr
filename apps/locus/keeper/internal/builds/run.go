@@ -377,7 +377,11 @@ func (r *run) on(ev spawnEvent) bool {
 		r.refused(e)
 		return e.SpawnID == ""
 	case keeperclient.EventRelayFault:
-		r.stop(unavailable("cyfr-locus could not run the build (relay_protocol)"))
+		if e.Code == keeperclient.RelayStdinTimeout {
+			r.stop(stdinTimeout())
+		} else {
+			r.stop(unavailable("cyfr-locus could not run the build (relay_protocol)"))
+		}
 	case keeperclient.EventReleased:
 		return true
 	case keeperclient.EventChannelLost:
