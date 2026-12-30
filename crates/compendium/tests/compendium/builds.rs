@@ -81,6 +81,7 @@ async fn stands(home: &Home, named: &str) -> (Option<(BuildState, Option<String>
     let args = EntryInspectArgs {
         entry: entry(named),
         after: None,
+        digest: None,
         file: None,
         from: None,
         functions: None,
@@ -113,6 +114,7 @@ async fn log(home: &Home, build: RunId) -> String {
     let args = EntryInspectArgs {
         entry: entry("r:local.made"),
         after: None,
+        digest: None,
         file: None,
         from: None,
         functions: None,
@@ -201,6 +203,7 @@ async fn two_athanors_build_the_same_version_with_other_bytes() {
     let whole = |named: &str| EntryInspectArgs {
         entry: entry(named),
         after: None,
+        digest: None,
         file: None,
         from: None,
         functions: None,

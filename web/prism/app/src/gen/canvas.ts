@@ -28,7 +28,7 @@ export interface CanvasAssetArgs {
 }
 export type CanvasAssetAnswer = { piece: { base64: string; media: Media; next?: Bytes; size: Bytes } };
 
-/** What is on a thread's canvas. */
+/** What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances. */
 export interface CanvasReadArgs {
   after?: PlaceIn;
   of?: Look;
@@ -294,6 +294,7 @@ export interface Model {
 }
 
 export interface ModelFacts {
+  drawn: Count;
   geometry_bytes: Bytes;
   high: Vector;
   joints: Count;
@@ -304,7 +305,6 @@ export interface ModelFacts {
   parts: Count;
   plays: Count;
   surfaces: boolean;
-  triangles: Count;
   vertices: Count;
 }
 
@@ -668,7 +668,7 @@ export const turns = {
   "canvas.read": {
     "approval": "none",
     "effect": "read",
-    "summary": "What is on a thread's canvas.",
+    "summary": "What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.",
     "title": "Canvas"
   }
 } as const;

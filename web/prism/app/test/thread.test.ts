@@ -56,7 +56,7 @@ test("a reader that fell behind reads the thread anew, and one who lost their se
   kernel.says(SHARED, message("m2", "new", { person: "usr_2" }), 900);
   assert.deepEqual(bodies(thread.state), [[900, false, "new"]]);
   kernel.reading.get(SHARED)?.end("revoked");
-  assert.equal(thread.state.trouble, "You are in this thread no more.");
+  assert.equal(thread.state.trouble, "You may read this thread no more. Ask someone who can to let you in again.");
 });
 
 test("what others say in a shared thread is theirs, and a card stands where it was put", () => {

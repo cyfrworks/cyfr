@@ -58,7 +58,7 @@ async fn a_program_is_added_listed_changed_and_removed() {
     let made = home.update(raw(&changed)).await.unwrap();
     assert_eq!(
         made["updated"],
-        json!({ "program": "github", "revision": 2 })
+        json!({ "program": "github", "revision": 3 })
     );
     let listed = &home.lists().await[0];
     // What is left out is as it is for a new one, and how it is used stays.
@@ -79,6 +79,27 @@ async fn a_program_is_added_listed_changed_and_removed() {
     assert_eq!(
         home.update(raw(&changed)).await.unwrap_err().class(),
         Class::NotFound
+    );
+}
+
+/// A program that is removed and added anew under its name is another: nothing
+/// that was opened for the first changes it.
+#[tokio::test]
+async fn nothing_that_was_opened_for_a_program_changes_the_next_of_its_name() {
+    let home = Home::open().await;
+    let made = home.creates(&shell()).await.unwrap();
+    let old = json!({ "program": "shell", "seen": made["created"]["revision"], "command": "sh",
+        "folder": { "scratch": {} } });
+    home.deletes("shell").await.unwrap();
+    let again = home.creates(&shell()).await.unwrap();
+    let revision = &again["created"]["revision"];
+    assert_ne!(revision, &made["created"]["revision"]);
+    let no = home.update(raw(&old)).await.unwrap_err();
+    assert_eq!(refused(&no), (Class::Conflict, "program_changed"));
+    let left = &home.lists().await[0];
+    assert_eq!(
+        (&left["revision"], &left["command"]),
+        (revision, &shell()["command"])
     );
 }
 
@@ -237,7 +258,7 @@ async fn a_program_s_folder_is_removed_once_the_program_is() {
     home.until_folders(&[&kept]).await;
     // One that keeps none any more leaves the folder it had.
     let changes =
-        json!({ "program": "other", "seen": 1, "command": "x", "folder": { "scratch": {} } });
+        json!({ "program": "other", "seen": 2, "command": "x", "folder": { "scratch": {} } });
     home.update(raw(&changes)).await.unwrap();
     home.until_folders(&[]).await;
     speaks.cancel();

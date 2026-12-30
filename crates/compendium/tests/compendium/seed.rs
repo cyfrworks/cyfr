@@ -572,6 +572,7 @@ async fn an_athanor_is_filled_as_it_is_made_and_never_again() {
         let call = RawCall::of(&EntryInspectArgs {
             entry: entry("r:local.http"),
             after: None,
+            digest: None,
             file: None,
             from: None,
             functions: None,
