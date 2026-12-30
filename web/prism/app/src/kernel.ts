@@ -168,9 +168,9 @@ export class Kernel {
     return "copied" in ((await this.#ask({ t: "host", act: "copy", arg: text })) as object);
   }
 
-  /** Asks the host to pick local files. A cancelled picker gives no files. */
-  async pick(arg: { accept: string[]; many: boolean }): Promise<PickedFile[]> {
-    const answer = (await this.#ask({ t: "host", act: "pick", arg })) as { picked?: PickedFile[] };
+  /** Asks the host to pick local files, until `called` calls it off. A cancelled picker gives no files. */
+  async pick(arg: { accept: string[]; many: boolean }, called?: AbortSignal): Promise<PickedFile[]> {
+    const answer = (await this.#ask({ t: "host", act: "pick", arg }, called)) as { picked?: PickedFile[] };
     return answer.picked ?? [];
   }
 

@@ -7,8 +7,10 @@
 import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./blobs.ts";
 import { type View, button, el } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
+import { type Kernel, Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
 import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, several, when } from "./parts.ts";
+import { why } from "./thread.ts";
 import { shared } from "./threads.ts";
 
 /** Where a person's files begin. */
@@ -47,14 +49,40 @@ function folder(ground: Ground, at: string): View {
     },
     "This folder is empty.",
   );
-  let over = false;
+  const left = new AbortController();
+  const waiting = el("div", { class: "rows" });
+  /** Puts `files` here, and what did not get here in a row of its own, which says why and asks what is to become of it. */
+  const place = async (...files: Placed[]): Promise<void> => {
+    page.feedback("");
+    for (const file of files) {
+      const asks = (says: string, act: string, ...shown: Node[]) => {
+        const over = (): void => {
+          asked.remove();
+          put.focus();
+        };
+        const asked: HTMLElement = el("div", {}, row(file.name, says, button(act, () => (over(), place(file))), button("Leave it out", over)), ...shown);
+        waiting.append(asked);
+        page.feedback("Not every file was put here: see below.");
+      };
+      try {
+        if (await write(kernel, file)) continue;
+        // Another is there than was seen: it is replaced once its person was shown it, and then that very one.
+        const now = await begins(kernel, file.path);
+        file.seen = now?.revision ?? 0;
+        if (now) asks(`There is one here already, ${bytes(now.size)}. It was not replaced.`, "Replace it", ...now.shown);
+        else asks("The one that was here is gone, and this one was not put here.", "Put it here");
+      } catch (error) {
+        asks(`${file.isPart ? "Only a part of it was put here." : "It was not put here."} ${why(error, "")}`.trim(), "Try again");
+      }
+    }
+    if (!left.signal.aborted) await list.again();
+  };
   const put = button("Put files here", async () => {
     put.disabled = true;
-    const chosen = await page.does(() => kernel.pick({ accept: [], many: true }), "Files could not be picked.");
-    if (over) return;
-    for (const one of chosen ?? []) if (!(await page.does(() => write(ground, `${at}${one.name}`, one.bytes)))) break;
+    // A question about a page that was left is about nothing any more: it is taken back.
+    const chosen = await page.does(() => kernel.pick({ accept: [], many: true }, left.signal), "Files could not be picked.");
+    if (chosen?.length) await place(...chosen.map(({ name, bytes }) => ({ name, path: `${at}${name}`, content: new Uint8Array(bytes), seen: 0, isPart: false })));
     put.disabled = false;
-    if (!over && chosen?.length) void list.again();
   }, { class: "primary" });
   page.actions(put);
   page.add(
@@ -67,29 +95,60 @@ function folder(ground: Ground, at: string): View {
           at !== ROOT && button("Up", () => go({ page: "files", path: parentOf(at) }), { class: "back-link" }),
           el("code", {}, at),
         ),
+        waiting,
         list.element,
         el(
           "div",
           { class: "part-actions" },
-          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md" }, { name: "content", kind: "long" }], ({ path, content }) => ({ path: `${at}${path}`, content: { text: content } }), () => list.again(), "New text file"),
+          page.form("file.write", [{ name: "path", label: "Called", like: "notes.md", names: true }, { name: "content", kind: "long" }], ({ path, content }, over = 0) => ({ path: `${at}${path}`, content: { text: content }, seen: over }), () => list.again(), "New text file", undefined, {
+            async there({ path }) {
+              const now = await begins(kernel, `${at}${path}`);
+              if (!now) return { revision: 0 };
+              const says = `There is a ${path} here already, ${bytes(now.size)}. Nothing was written, and what you typed is still here. Give this one another name, or replace that one.`;
+              return { revision: now.revision, now: { says, shown: now.shown, send: "Replace it" } };
+            },
+          }),
           page.form("file.move", [{ name: "path", value: at }, { name: "to", value: at }], ({ path, to }) => ({ path, to }), () => list.again(), "Move or rename"),
         ),
       ),
       offers(ground, page, at),
     ),
   );
-  return { element: page.element, end: () => void (over = true) };
+  return { element: page.element, end: () => left.abort() };
 }
 
-/** Writes `from` at `path`, a piece behind the other. Resolves to true once all of it is written. */
-async function write({ kernel }: Ground, path: string, from: ArrayBuffer): Promise<true> {
-  const content = new Uint8Array(from);
-  let seen: number | undefined;
+/** What is at `path`, as far as its first piece shows it, or nothing where nothing is there. */
+async function begins(kernel: Kernel, path: string): Promise<{ revision: number; size: number; shown: Node[] } | undefined> {
+  try {
+    const { content, next, revision, size } = (await kernel.call("file.read", { path })).piece;
+    const text = "text" in content ? content.text : textOf(fromBase64(content.base64), next !== undefined);
+    return { revision, size, shown: text === undefined ? [el("p", { class: "quiet" }, "It is not text.")] : [el("p", { class: "quiet" }, next === undefined ? "As it is now:" : "How it begins now:"), el("pre", { class: "log" }, text)] };
+  } catch (error) {
+    if (error instanceof Refused && error.refusal.reason === "file_not_found") return undefined;
+    throw error;
+  }
+}
+
+/** A file on its way to its place. */
+interface Placed {
+  name: string;
+  path: string;
+  content: Uint8Array;
+  /** The revision that is there as far as its person was shown, or 0 for none: over another nothing is written. */
+  seen: number;
+  /** What is there is a beginning of it. */
+  isPart: boolean;
+}
+
+/** Writes `file` a piece behind the other. Resolves to whether all of it is written: what is there where it is not is another than was seen. */
+async function write(kernel: Kernel, file: Placed): Promise<boolean> {
+  const { path, content } = file;
   for (let behind = 0; behind === 0 || behind < content.length; behind += PIECE) {
     const piece = { base64: toBase64(content.subarray(behind, behind + PIECE)) };
-    const answer = await kernel.call("file.write", { path, content: piece, ...(behind > 0 ? { behind } : {}), ...(seen === undefined ? {} : { seen }) });
-    if (!("written" in answer)) throw new Error("changed");
-    seen = answer.written.revision;
+    const answer = await kernel.call("file.write", { path, seen: file.seen, content: piece, ...(behind > 0 ? { behind } : {}) });
+    if (!("written" in answer)) return (file.isPart = false);
+    file.seen = answer.written.revision;
+    file.isPart = behind + PIECE < content.length;
   }
   return true;
 }

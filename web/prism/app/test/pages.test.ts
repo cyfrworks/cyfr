@@ -242,7 +242,7 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   made.button("Put files here").click();
   for (let turn = 0; turn < 20; turn++) await settle();
   assert.deepEqual(kernel.picks, [{ accept: [], many: true }]);
-  assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, undefined, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
+  assert.deepEqual(kernel.asked("file.write").map(({ path, behind, seen, content }) => [path, behind, seen, Buffer.from(content.base64, "base64").length]), [["data/big.bin", undefined, 0, 180_000], ["data/big.bin", 180_000, 9, 180_000], ["data/big.bin", 360_000, 9, 40_000]]);
 
   const [held, revoked]: [Blob[], string[]] = [[], []];
   t.mock.method(URL, "createObjectURL", (blob: Blob) => (held.push(blob), `blob:null/${held.length}`));
@@ -261,6 +261,89 @@ test("files are read, put here in pieces and downloaded by the kernel, and a pic
   assert.equal(long.tagged("pre")[0]?.textContent.length, 50_000);
   long.button("Its folder").click();
   assert.deepEqual(gone.at(-1), { page: "files", path: "data/reports/" });
+});
+
+/** A home that holds files as one does: over another revision than was seen it writes nothing. */
+function holding(held: Record<string, { revision: number; text: string }>) {
+  const read = ({ path }: Json) => {
+    const there = held[path];
+    return there ? { piece: { content: { text: there.text }, revision: there.revision, size: there.text.length } } : refusal("file_not_found", "There is no such file.", "not_found");
+  };
+  const write = ({ path, seen, behind, content }: Json) => {
+    const there = held[path];
+    const at = { revision: there?.revision ?? 0, size: there?.text.length ?? 0 };
+    if (seen !== undefined && seen !== at.revision) return { changed: at };
+    const text = content.text ?? Buffer.from(content.base64, "base64").toString();
+    held[path] = { revision: at.revision + 1, text: behind ? there?.text + text : text };
+    return { written: { revision: at.revision + 1, size: held[path].text.length } };
+  };
+  return { "file.read": read, "file.write": write };
+}
+const picked = (name: string, text: string) => ({ name, media: "", size: text.length, bytes: new Uint8Array(Buffer.from(text)).buffer });
+
+test("a new text file never takes the place of one that is there unless its person says so, and another name is a new file", async () => {
+  const held: Json = { "data/notes.md": { revision: 4, text: "old" } };
+  const { ground: on } = await ground(holding(held as never));
+  const made = await shown(files(on));
+  const open = form(made, "New text file");
+  await fill(made, "New text file", { Called: "notes.md", Content: "typed" });
+  assert.deepEqual([held["data/notes.md"].text, open.tagged("textarea")[0]?.value], ["old", "typed"]);
+  assert.match(open.classed("trouble")[0]?.textContent ?? "", /^There is a notes\.md here already, 3 bytes\./);
+  assert.equal(open.tagged("pre")[0]?.textContent, "old");
+
+  // The yes was asked for that file: another name takes the question back, and is asked of anew.
+  const name = open.tagged("input")[0] as Page;
+  name.value = "mine.md";
+  name.dispatch("input");
+  assert.equal(open.classed("trouble")[0]?.textContent, "");
+  held["data/mine.md"] = { revision: 2, text: "also old" };
+  open.button("New text file").click();
+  await shown({ element: made as never });
+  assert.equal(held["data/mine.md"].text, "also old");
+  open.button("Replace it").click();
+  await shown({ element: made as never });
+  assert.deepEqual([held["data/mine.md"], held["data/notes.md"].text], [{ revision: 3, text: "typed" }, "old"]);
+});
+
+test("a file put here never takes the place of one that is there unless its person says so, and none is lost in silence", async () => {
+  const held: Json = { "data/notes.md": { revision: 4, text: "old" } };
+  const writes = holding(held as never);
+  let away = false;
+  const { ground: on, kernel } = await ground({ ...writes, "file.write": (args: Json) => (away && (args.path === "data/late.txt" || args.behind) ? refusal("unavailable", "Your CYFR is out of reach.") : writes["file.write"](args)) });
+  const view = files(on);
+  const made = await shown(view);
+  const waits = () => made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => [row.tagged("strong")[0]?.textContent, row.classed("quiet")[0]?.textContent]);
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 20; turn++) await settle();
+  };
+  const big = "b".repeat(200_000);
+  away = true;
+  kernel.picked = [picked("notes.md", "new"), picked("late.txt", "late"), picked("big.bin", big), picked("free.txt", "free")];
+  await press("Put files here");
+  assert.deepEqual(waits(), [
+    ["notes.md", "There is one here already, 3 bytes. It was not replaced."],
+    ["late.txt", "It was not put here. Your CYFR is out of reach."],
+    ["big.bin", "Only a part of it was put here. Your CYFR is out of reach."],
+  ]);
+  assert.deepEqual([held["data/notes.md"].text, held["data/free.txt"].text], ["old", "free"]);
+  assert.ok(made.tagged("pre").some((shown) => shown.textContent === "old"), "what would be replaced is shown");
+  assert.equal(made.classed("feedback")[0]?.textContent, "Not every file was put here: see below.");
+
+  // What was there changed again since it was asked: that is asked too.
+  held["data/notes.md"] = { revision: 5, text: "newer" };
+  await press("Replace it");
+  assert.deepEqual([held["data/notes.md"].text, waits().at(-1)], ["newer", ["notes.md", "There is one here already, 5 bytes. It was not replaced."]]);
+  await press("Replace it");
+  away = false;
+  await press("Try again");
+  await press("Try again");
+  assert.deepEqual([held["data/notes.md"].text, held["data/late.txt"].text, held["data/big.bin"].text === big, waits()], ["new", "late", true, []]);
+
+  // A page that is left asks for no files any more: what would be chosen then would go nowhere.
+  assert.equal(kernel.picking?.aborted, false);
+  view.end?.();
+  assert.equal(kernel.picking?.aborted, true);
 });
 
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
