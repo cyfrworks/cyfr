@@ -875,7 +875,7 @@ func TestANodeSaysThatItIsDrainedOnlyWhenItIs(t *testing.T) {
 		t.Errorf("it is %s, %v", is, err)
 	}
 	// What was left of a home where a disk failed in the middle is taken away as well.
-	must(t, n.locus.Give(other, strings.Repeat("0b", 32), func() error { return nil }))
+	must(t, n.locus.Give(other, strings.Repeat("0b", 32)))
 
 	must(t, n.Drained(t.Context(), n.self))
 	must(t, a.Drained(t.Context(), n.self))

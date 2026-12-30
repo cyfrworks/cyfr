@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
@@ -181,7 +182,7 @@ func disks(t *testing.T) (bucket *replicatest.Bucket, a, b *side, home string) {
 		one.host.Locus = locus
 		one.starts()
 	}
-	if err := errors.Join(b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1, Live: true}, a.key.Public(), false, nil), b.host.Locus.(*locusdir.Locus).Give(home, secret, func() error { return nil })); err != nil {
+	if err := errors.Join(b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1, Live: true}, a.key.Public(), false, nil), b.host.Locus.(*locusdir.Locus).Give(home, secret)); err != nil {
 		t.Fatal(err)
 	}
 	return bucket, a, b, home
@@ -421,6 +422,65 @@ func TestAHomeDoesNotComeByAnOlderWordOfWhereItKeepsSomething(t *testing.T) {
 	bucket.Put(page, now)
 	arrives(t, bucket, a, b, home, id, was)
 	if got := b.credentials(home); len(got) != 1 || got[0].Node != k {
+		t.Errorf("it holds %+v", got)
+	}
+}
+
+// A home comes back to where it was, and whoever has the storage's key puts back what that node
+// wrote there itself in the home's first stay. That is no more taken for the last word than
+// anybody else's is, and what the node wrote for this move is, also where it ended before it
+// had written down here that it did.
+func TestAHomeThatComesBackKnowsWhereItKeptSomethingMeanwhile(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	k := strings.Repeat("a", 32)
+	page := "group/places/" + home
+	if err := a.book.Adds(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	old := bytes.Clone(bucket.Get(page))
+	was := a.is(host)
+	arrives(t, bucket, a, b, home, begins(t, a, b, home, false), was)
+	if err := b.rows.Inherit(home, b.key.ID(), []string{k}); err != nil {
+		t.Fatal(err)
+	}
+	was = b.is(host)
+	var writes atomic.Bool
+	a.wraps = func(rows Rows) Rows {
+		return between{Rows: rows, begins: func() {}, moves: func(row store.Transfer) error {
+			if row.State == store.TransferHandedOff && !writes.Load() {
+				return errors.New("the disk says no")
+			}
+			return nil
+		}}
+	}
+	a.again()
+	free := holds(bucket, func(method, key string, _ []byte) bool {
+		return method == http.MethodGet && strings.HasSuffix(key, "/"+handedOff) && bucket.Get("group/"+key) != nil
+	})
+	id := begins(t, b, a, home, false)
+	eventually(t, "it is handed over", func() bool { return bucket.Get("group/transfers/"+id+"/"+handedOff) != nil }, b)
+	now := bytes.Clone(bucket.Get(page))
+	bucket.Put(page, old)
+	free()
+	eventually(t, "it says why", func() bool { return strings.Contains(a.why(id), replica.ErrPutBack.Error()) }, a, b)
+	if row := a.transfer(id); row.State != store.TransferPreparing || len(a.credentials(home)) != 0 || !bytes.Equal(bucket.Get(page), old) {
+		t.Errorf("it is %s, and holds %+v", row.State, a.credentials(home))
+	}
+	bucket.Put(page, now)
+	eventually(t, "it is not written down", func() bool { return strings.Contains(a.why(id), "the disk says no") }, a, b)
+	taken := bytes.Clone(bucket.Get(page))
+	if bytes.Equal(taken, now) || a.transfer(id).State != store.TransferPreparing {
+		t.Errorf("it is %s, before it is this node's word", a.transfer(id).State)
+	}
+	a.again()
+	eventually(t, "it is not written down again", func() bool { return strings.Contains(a.why(id), "the disk says no") }, a, b)
+	if !bytes.Equal(bucket.Get(page), taken) {
+		t.Error("it is written twice")
+	}
+	writes.Store(true)
+	arrives(t, bucket, b, a, home, id, was)
+	if got := a.credentials(home); len(got) != 1 || got[0].Node != k || got[0].By != a.key.ID() {
 		t.Errorf("it holds %+v", got)
 	}
 }

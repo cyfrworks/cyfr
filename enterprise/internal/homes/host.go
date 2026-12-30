@@ -146,9 +146,10 @@ type Host struct {
 	// own (LociFile), which names those of other nodes too.
 	Locus      Locus
 	Identities string
-	// Placed is whether the Locus knows the home of that id by the word of another node, which
-	// has it: that is not this one's to end. It is nil where no other node places any.
-	Placed func(id string) (bool, error)
+	// Unplaced has do done unless the Locus knows the home of that id by the word of another
+	// node, which has it: that is not this one's to end. It is nil where no other node places
+	// any.
+	Unplaced func(id string, do func()) error
 	// Witness is this node's, which no home opens without.
 	Witness Witness
 	// Pool is where homes may be placed, or nil where they have the node's Locus alone,
@@ -231,7 +232,7 @@ func (h *Host) Recall(ctx context.Context, row store.Home) (own bool, err error)
 
 // Unmake takes the home's groups and folders away with what is in them, what object
 // storage has of it, and where disks says so what its programs keep in the node's Locus. Else
-// that stays, and what the Locus has of the home where it is Placed.
+// that stays, and what the Locus has of the home unless it is Unplaced.
 // Object storage is first: what is left of a home is found by its row, nobody opens one of
 // which something is gone, and one that is not known to be removed there keeps its disks.
 func (h *Host) Unmake(ctx context.Context, row store.Home, disks bool) error {
@@ -270,17 +271,15 @@ func (h *Host) Clear(ctx context.Context, row store.Home) error {
 	return place(row.Folder).forgets()
 }
 
-// dismisses has the Locus know the home no more, unless it is Placed.
+// dismisses has the Locus know the home no more, where it is Unplaced.
 func (h *Host) dismisses(row store.Home) error {
-	if h.Locus == nil {
-		return nil
+	switch {
+	case h.Locus == nil:
+	case h.Unplaced == nil:
+		h.Locus.Dismiss(row)
+	default:
+		return h.Unplaced(row.ID, func() { h.Locus.Dismiss(row) })
 	}
-	if h.Placed != nil {
-		if is, err := h.Placed(row.ID); err != nil || is {
-			return err
-		}
-	}
-	h.Locus.Dismiss(row)
 	return nil
 }
 

@@ -299,10 +299,9 @@ func (r *runs) provisions(c store.Credential, public ed25519.PublicKey, q ask) r
 		return is
 	}
 	delete(r.ended, c.Home)
-	if err := r.Locus.Give(c.Home, string(q.Secret), r.still(c.Home)); errors.Is(err, store.ErrOwn) {
-		return reply{Is: own}
-	} else if err != nil {
-		return r.refuses(c.Home, c.By, err)
+	err = r.Rows.While(c, func() error { return r.Locus.Give(c.Home, string(q.Secret)) })
+	if is := r.counts(c, err, func(err error) reply { return r.refuses(c.Home, c.By, err) }); is.Is != done {
+		return is
 	}
 	r.promises(c.Home, q.Memory)
 	return reply{Is: done, Host: r.host, Identities: who}
@@ -363,32 +362,27 @@ func (r *runs) revokes(c store.Credential, public ed25519.PublicKey, shown [][]b
 	if is := r.heeds(c, public, kept, shown, wrong); is.Is != done {
 		return is
 	}
-	if err := r.forgets(c.Home); err != nil {
-		return wrong(err)
-	}
-	return reply{Is: done}
+	return r.counts(c, r.forgets(c), wrong)
 }
 
-func (r *runs) forgets(home string) error {
+// forgets has the home be known here no more, which was withdrawn as c has it, unless it is
+// this node's own by now, or known by a later word (store.While).
+func (r *runs) forgets(c store.Credential) error {
+	r.frees(c.Home)
+	c.Live = false
+	return r.Rows.While(c, func() error { return r.Locus.Take(c.Home) })
+}
+
+// frees holds room for the home no more.
+func (r *runs) frees(home string) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	delete(r.promised, home)
-	r.mu.Unlock()
-	// What it is known by once it is this node's own is of its own opening.
-	if err := r.Locus.Take(home, r.still(home)); !errors.Is(err, store.ErrOwn) {
-		return err
-	}
-	return nil
 }
 
-// still is whether the home is another node's yet, and store.ErrOwn where it is this one's.
-func (r *runs) still(home string) func() error {
-	return func() error {
-		own, err := r.isOwn(home)
-		if err == nil && own {
-			err = store.ErrOwn
-		}
-		return err
-	}
+// isPast is whether nothing was done since the home is another matter by now.
+func isPast(err error) bool {
+	return errors.Is(err, store.ErrOwn) || errors.As(err, new(*store.Elses)) || errors.As(err, new(*store.Behind))
 }
 
 // drains has nothing new come to the node from now on.
@@ -518,12 +512,14 @@ func (r *runs) letsGo() error {
 		return err
 	}
 	for _, home := range known {
-		if err := r.forgets(home); err != nil {
+		// The Locus is shut, so none of these is of an opening of this node's own.
+		r.frees(home)
+		if err := r.Locus.Take(home); err != nil {
 			return err
 		}
 	}
-	for _, home := range live {
-		if err := r.Rows.Ended(home, r.self); err != nil {
+	for _, c := range live {
+		if err := r.Rows.Ended(c.Home, r.self); err != nil {
 			return err
 		}
 	}
@@ -558,10 +554,10 @@ func (r *runs) isOwn(home string) (bool, error) {
 	return mine[home], err
 }
 
-// theirs are the homes of other nodes that may be known here, of those whose credential
-// is such a one. A home that this node has itself by now is none: what it is known by
-// here is of its own opening.
-func (r *runs) theirs(such func(store.Credential) bool) (homes []string, err error) {
+// theirs is what homes of other nodes may be known here by, of what is such a credential. A
+// home that this node has itself by now has none: what it is known by here is of its own
+// opening.
+func (r *runs) theirs(such func(store.Credential) bool) (known []store.Credential, err error) {
 	all, err := r.Rows.Credentials()
 	if err != nil {
 		return nil, err
@@ -572,8 +568,8 @@ func (r *runs) theirs(such func(store.Credential) bool) (homes []string, err err
 	}
 	for _, c := range all {
 		if c.Node == r.self && c.Live && !mine[c.Home] && such(c) {
-			homes = append(homes, c.Home)
+			known = append(known, c)
 		}
 	}
-	return homes, nil
+	return known, nil
 }

@@ -165,8 +165,8 @@ func (r *runs) erases(c store.Credential, public ed25519.PublicKey, shown [][]by
 	if is := r.heeds(c, public, kept, shown, wrong); is.Is != done {
 		return is
 	}
-	if err := r.forgets(c.Home); err != nil {
-		return wrong(err)
+	if is := r.counts(c, r.forgets(c), wrong); is.Is != done {
+		return is
 	}
 	// Since when that is so is counted from when this process first knew it, by a clock
 	// that nobody sets.
@@ -178,8 +178,9 @@ func (r *runs) erases(c store.Credential, public ed25519.PublicKey, shown [][]by
 	if r.Now().Sub(since) < locusdir.GoneWithin {
 		return reply{Is: ending}
 	}
-	if err := r.Locus.Erase(c.Home); err != nil {
-		return wrong(err)
+	err = r.Locus.Erase(c.Home, func(do func() error) error { return r.Rows.While(c, do) })
+	if is := r.counts(c, err, wrong); is.Is != done {
+		return is
 	}
 	delete(r.ended, c.Home)
 	r.Log.Info("what a home of another node kept here is deleted, by that node's word", "home", c.Home, "node", c.By)
@@ -187,10 +188,17 @@ func (r *runs) erases(c store.Credential, public ed25519.PublicKey, shown [][]by
 }
 
 // heeds writes down what the node says of the home's credential, and is done where it may
-// be done.
+// be done. By the time that it is something else may count: that is asked again as it is done
+// (store.While).
 func (r *runs) heeds(c store.Credential, public ed25519.PublicKey, kept bool, shown [][]byte, wrong func(error) reply) reply {
+	return r.counts(c, r.Rows.Heed(c, public, kept, shown), wrong)
+}
+
+// counts is done where err is nil, and else the answer to the node whose word does not count,
+// or does no more.
+func (r *runs) counts(c store.Credential, err error, wrong func(error) reply) reply {
 	var last *store.Behind
-	switch err := r.Rows.Heed(c, public, kept, shown); {
+	switch {
 	case errors.As(err, &last):
 		return reply{Is: behind, Epoch: last.Epoch}
 	case errors.As(err, new(*store.Elses)):
@@ -208,6 +216,7 @@ type Binding interface {
 	Unbind(home, node, to string) (store.Credential, error)
 	Rebind(home, node, to string) error
 	Bind(home, node, to string) error
+	While(c store.Credential, do func() error) error
 }
 
 // Rebind has a home of another node be known at this one, self, by the word of the node to
@@ -218,12 +227,13 @@ func Rebind(ctx context.Context, rows Binding, locus *locusdir.Locus, self, home
 	if to == self {
 		return errors.New("that is this node itself, and the home is to be another's")
 	}
+	owns := errors.New("the home is this node's own: `cyfr-hostd home list` shows it")
 	was, err := rows.Unbind(home, self, to)
 	switch {
 	case errors.Is(err, store.ErrUntrusted):
 		return fmt.Errorf("the node %s: %w", to, err)
 	case errors.Is(err, store.ErrOwn):
-		return errors.New("the home is this node's own: `cyfr-hostd home list` shows it")
+		return owns
 	case errors.Is(err, store.ErrUnknown):
 		if kept, failed := locus.KeepsOf(home); failed == nil && kept {
 			return rows.Bind(home, self, to)
@@ -232,7 +242,15 @@ func Rebind(ctx context.Context, rows Binding, locus *locusdir.Locus, self, home
 	case err != nil || was.By == to:
 		return err
 	}
-	if err := locus.Ends(ctx, home); err != nil {
+	was.Live = false
+	err = rows.While(was, func() error { return locus.Take(home) })
+	if errors.Is(err, store.ErrOwn) {
+		return owns // It came meanwhile.
+	}
+	if err == nil {
+		err = locus.Ends(ctx, home)
+	}
+	if err != nil {
 		return fmt.Errorf("the home is known here by the word of the node %s still, and to its Locus no more: %w", was.By, err)
 	}
 	return rows.Rebind(home, self, to)
@@ -255,7 +273,10 @@ func (p *Pool) Rebind(ctx context.Context, home, to string) error {
 	if err != nil || known.Live {
 		return err
 	}
-	return p.runs.forgets(home)
+	if err := p.runs.forgets(known); !isPast(err) {
+		return err
+	}
+	return nil
 }
 
 // Kept are the homes of which something is kept at the node self, this one, by the word of

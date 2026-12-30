@@ -423,7 +423,7 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			b.starts()
 			// The home's own node has it run there.
 			secret := strings.Repeat("0a", 32)
-			if err := errors.Join(b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1, Live: true}, a.key.Public(), false, nil), locus.Give(home, secret, func() error { return nil })); err != nil {
+			if err := errors.Join(b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1, Live: true}, a.key.Public(), false, nil), locus.Give(home, secret)); err != nil {
 				t.Fatal(err)
 			}
 			has := func(when string) {

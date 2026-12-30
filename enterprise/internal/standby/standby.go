@@ -91,7 +91,7 @@ type Book interface {
 	// take it over. Takes has it be known here of a home that was, and Passes signs one
 	// over that was taken over from here.
 	Adds(ctx context.Context, home string, nodes ...string) error
-	Takes(ctx context.Context, home, from string, opening int64) error
+	Takes(ctx context.Context, home, from string, opening int64, handed bool) error
 	Passes(ctx context.Context, home, to string, opening int64) error
 	Handovers(ctx context.Context, home string) ([][]byte, error)
 }
@@ -933,8 +933,9 @@ func (e *Standbys) opens(ctx context.Context, t *under, row store.Stand, version
 	if err := e.Homes.Claim(ctx, row.Home, version); err != nil {
 		return err
 	}
-	// It is this node's by its claim, and nothing of it is placed anywhere before this.
-	if err := e.Book.Takes(ctx, row.Home, row.Primary, 0); err != nil {
+	// It is this node's by its claim, and nothing of it is placed anywhere before this. It was
+	// taken over after the opening that the row has (needs), which changes no more by then.
+	if err := e.Book.Takes(ctx, row.Home, row.Primary, row.Covers, false); err != nil {
 		return fmt.Errorf("the home is open here, and where it keeps something on other nodes is not known yet: %w", err)
 	}
 	if err := e.Homes.Settle(row.Home); err != nil {

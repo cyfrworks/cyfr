@@ -128,6 +128,8 @@ type node struct {
 	// that asks at the last socket.
 	dials  string
 	ending func() error
+	// wraps has something be done as its rows are written, or is nil.
+	wraps func(*store.Store) Rows
 }
 
 // buckets are the object storage of each test, which all its nodes share.
@@ -204,6 +206,9 @@ func (n *node) opens() {
 	config := Config{Key: n.key, Rows: n.rows, Locus: n.locus, Log: says, Places: true, Host: n.name + ".example", Now: n.clock.now, Book: n.books(says)}
 	if n.gauge != nil {
 		config.Gauge = n.gauge
+	}
+	if n.wraps != nil {
+		config.Rows = n.wraps(n.rows)
 	}
 	must(n.T, Hold(n.rows, n.locus))
 	n.Pool, err = New(config)

@@ -378,6 +378,19 @@ func TestAHomeIsAnothersUntilItIsHandedToThisNode(t *testing.T) {
 		if is, _, err := s.Known(other, "here"); err != nil || is.Live != one.theirs {
 			t.Errorf("%s: it is known by the other's word: %v, %v", what, is.Live, err)
 		}
+		// What was heeded before is done still, and nobody clears it away, where it counts.
+		did, cleared := false, false
+		is := Credential{Home: other, Node: "here", By: node("one").ID, Epoch: 1, Live: true}
+		if err := s.While(is, func() error { did = true; return nil }); did != one.theirs || !one.theirs && !errors.Is(err, ErrOwn) {
+			t.Errorf("%s: what was heeded is done: %v, %v", what, did, err)
+		}
+		is.By = node("two").ID
+		if err := s.While(is, func() error { return nil }); err == nil {
+			t.Errorf("%s: a third's is done", what)
+		}
+		if err := s.Unplaced(other, "here", func() { cleared = true }); err != nil || cleared == one.theirs {
+			t.Errorf("%s: it is cleared away: %v, %v", what, cleared, err)
+		}
 		if err := heeds(s, other, "one", 2, true); one.theirs != (err == nil) || err != nil && !errors.Is(err, ErrOwn) {
 			t.Errorf("%s: the other's word is heeded: %v", what, err)
 		}

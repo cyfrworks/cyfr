@@ -79,6 +79,7 @@ type Rows interface {
 	Withdraw(home, node string, after int64) (epoch int64, err error)
 	Ended(home, node string) error
 	Heed(c store.Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error
+	While(c store.Credential, do func() error) error
 	Forgot(home, node, by string) error
 	Whose(home, node, by string, kept bool, shown [][]byte) error
 	Binding
@@ -964,8 +965,10 @@ func (p *Pool) untrusts(ctx context.Context, node string) error {
 	if err := Untrust(ctx, p.Rows, p.Book, node); err != nil {
 		return err
 	}
-	for _, home := range known {
-		err = errors.Join(err, p.runs.forgets(home))
+	for _, c := range known {
+		if failed := p.runs.forgets(c); !isPast(failed) {
+			err = errors.Join(err, failed)
+		}
 	}
 	return err
 }

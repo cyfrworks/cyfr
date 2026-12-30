@@ -26,33 +26,6 @@ func (l *Locus) says(t *testing.T, text string) {
 	}
 }
 
-// theirs is of a home that is another node's yet.
-func theirs() error { return nil }
-
-// What another node says of a home comes as the home becomes this node's own: it neither has
-// the Locus know the home by that one's secret, nor takes away what it opened by here.
-func TestWhatIsSaidOfAHomeThatBecameThisNodesOwnChangesNothing(t *testing.T) {
-	l, _ := of(t)
-	if err := l.Give(one.ID, strings.Repeat("0a", 32), theirs); err != nil {
-		t.Fatal(err)
-	}
-	own := l.Admit(one)
-	ours := errors.New("it is this node's own")
-	still := func() error { return ours }
-	if err := l.Give(one.ID, strings.Repeat("0b", 32), still); !errors.Is(err, ours) {
-		t.Errorf("it is known by another's: %v", err)
-	}
-	if err := l.Take(one.ID, still); !errors.Is(err, ours) {
-		t.Errorf("it is known no more: %v", err)
-	}
-	if is, err := l.Own(one.ID); err == nil && (is == nil || is.Secret != own.Secret) {
-		t.Errorf("it is known by %+v", is)
-	}
-	if text, err := os.ReadFile(l.credential(one.ID)); err != nil || !strings.Contains(string(text), string(own.Secret)) {
-		t.Errorf("it is known by %s, %v", text, err)
-	}
-}
-
 // contracts/vectors/locus_homes.json has what a home takes for its Locus's word, and
 // what it knows a home by.
 func TestWhatIsReadAndWrittenHereIsAsTheContractHasIt(t *testing.T) {
@@ -73,7 +46,7 @@ func TestWhatIsReadAndWrittenHereIsAsTheContractHasIt(t *testing.T) {
 	}
 	l, _ := of(t)
 	for _, one := range c.Homes {
-		if err := l.Give(other.ID, one.Secret, theirs); err != nil {
+		if err := l.Give(other.ID, one.Secret); err != nil {
 			t.Error(err)
 		}
 		if is, err := os.ReadFile(l.credential(other.ID)); err != nil || string(is) != one.Text {
@@ -120,31 +93,31 @@ func TestWhoTheLocusIsIsReadByNoLink(t *testing.T) {
 
 func TestAHomeOfAnotherNodeIsKnownForAsLongAsItIsGiven(t *testing.T) {
 	l, _ := of(t)
-	if err := l.Give(one.ID, given, theirs); err != nil {
+	if err := l.Give(one.ID, given); err != nil {
 		t.Fatal(err)
 	}
 	if about, err := os.Lstat(l.credential(one.ID)); err != nil || about.Mode() != 0o400 {
 		t.Errorf("it is %v, %v", about, err)
 	}
 	for _, wrong := range [][2]string{{"../" + one.ID[3:], given}, {"", given}, {one.ID, ""}, {one.ID, given[:62]}, {one.ID, strings.ToUpper(given)}, {one.ID, "../" + given[3:]}} {
-		if l.Give(wrong[0], wrong[1], theirs) == nil {
+		if l.Give(wrong[0], wrong[1]) == nil {
 			t.Errorf("%q is known by %q", wrong[0], wrong[1])
 		}
 	}
 	if err := l.Sweep(one.ID); err != nil || !there(l.credential(one.ID)) {
 		t.Errorf("it went with those that nobody has: %v", err)
 	}
-	if l.Take("../public/locus", theirs) == nil {
+	if l.Take("../public/locus") == nil {
 		t.Error("something else is taken away")
 	}
 	for range 2 {
-		if err := l.Take(one.ID, theirs); err != nil || there(l.credential(one.ID)) {
+		if err := l.Take(one.ID); err != nil || there(l.credential(one.ID)) {
 			t.Errorf("it is known still: %v", err)
 		}
 	}
 	// A disk that does not hold it has nobody be told that it does.
 	syncs(t, errors.New("the disk says no"))
-	if err := l.Give(one.ID, given, theirs); err == nil || there(l.credential(one.ID)) {
+	if err := l.Give(one.ID, given); err == nil || there(l.credential(one.ID)) {
 		t.Errorf("it is there: %v", err)
 	}
 }
@@ -152,7 +125,7 @@ func TestAHomeOfAnotherNodeIsKnownForAsLongAsItIsGiven(t *testing.T) {
 func TestALocusThatIsShutLetsNoHomeIn(t *testing.T) {
 	l, wrote := of(t)
 	l.Shut(true)
-	if err := l.Give(one.ID, given, theirs); !errors.Is(err, ErrShut) {
+	if err := l.Give(one.ID, given); !errors.Is(err, ErrShut) {
 		t.Errorf("another node's: %v", err)
 	}
 	if told := l.Admit(one); told != nil || !strings.Contains(wrote.String(), "is drained") {
@@ -162,7 +135,7 @@ func TestALocusThatIsShutLetsNoHomeIn(t *testing.T) {
 		t.Errorf("there is %v, %v", all, err)
 	}
 	l.Shut(false)
-	if err := l.Give(one.ID, given, theirs); err != nil || l.Admit(other) == nil {
+	if err := l.Give(one.ID, given); err != nil || l.Admit(other) == nil {
 		t.Errorf("it is shut still: %v", err)
 	}
 }
@@ -197,7 +170,7 @@ func TestTheLocusIsEmptyOnceItHasEndedAllItHad(t *testing.T) {
 		t.Errorf("two are known: %v", err)
 	}
 	l.Dismiss(one)
-	if err := l.Take(other.ID, theirs); err != nil {
+	if err := l.Take(other.ID); err != nil {
 		t.Fatal(err)
 	}
 	soon := func() error {
@@ -220,5 +193,51 @@ func TestTheLocusIsEmptyOnceItHasEndedAllItHad(t *testing.T) {
 	l.ago(t, -time.Hour)
 	if err := soon(); err == nil {
 		t.Error("a clock that was put back is believed")
+	}
+}
+
+// What a home keeps is at its name no more in one moment, which whoever asks may refuse, and
+// is deleted after that. What was ended in between goes with the next, or as the node starts.
+func TestWhatIsKeptIsAtTheHomesNameNoMoreBeforeItIsDeleted(t *testing.T) {
+	l, _ := of(t)
+	at, half := l.kept(one), filepath.Join(filepath.Dir(l.kept(one)), gone+one.ID)
+	keep := func(path string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(path, "vlt_a", "disk"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	does := func(do func() error) error { return do() }
+	keep(at)
+	no := errors.New("it is another's by now")
+	if err := l.Erase(one.ID, func(func() error) error { return no }); !errors.Is(err, no) || !there(at) {
+		t.Errorf("it is refused with %v, and is there: %v", err, there(at))
+	}
+	if err := l.Erase(one.ID, func(do func() error) error {
+		err := do()
+		if there(at) || !there(filepath.Join(half, "vlt_a", "disk")) {
+			t.Error("it is not put aside whole")
+		}
+		return errors.Join(err, no)
+	}); !errors.Is(err, no) || !there(half) {
+		t.Errorf("it was ended in the middle with %v, and is there: %v", err, there(half))
+	}
+	if disks, err := l.Disks(); err != nil || disks != 1 {
+		t.Errorf("there are %d disks, %v", disks, err)
+	}
+	keep(at)
+	if err := l.Erase(one.ID, does); err != nil || there(at) || there(half) {
+		t.Errorf("asked again: %v", err)
+	}
+	keep(half)
+	keep(l.kept(other))
+	if err := l.Sweep(); err != nil || there(half) || !there(l.kept(other)) {
+		t.Errorf("as the node starts: %v", err)
+	}
+	if err := l.Give(other.ID, strings.Repeat("0a", 32)); err != nil {
+		t.Fatal(err)
+	}
+	if err := l.Erase(other.ID, does); err == nil || !there(l.kept(other)) {
+		t.Errorf("of a home that is known still: %v", err)
 	}
 }

@@ -135,10 +135,7 @@ func (s *side) starts() {
 	}
 	s.witness = &witnesses.Witness{Rows: rows, Log: log}
 	s.host.Witness = s.witness
-	s.host.Placed = func(home string) (bool, error) {
-		is, _, err := rows.Known(home, s.key.ID())
-		return is.Live, err
-	}
+	s.host.Unplaced = func(home string, do func()) error { return rows.Unplaced(home, s.key.ID(), do) }
 	config := homes.Config{
 		Root: s.root, Rows: rows, Machine: &s.host, Users: homes.DefaultUsers, Known: homes.Known, MostOpen: 8,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: homes.Quiet, Log: log,
