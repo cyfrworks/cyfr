@@ -319,3 +319,51 @@ func TestAReaderThatClosesItsConnectionCutsTheRelay(t *testing.T) {
 		})
 	})
 }
+
+// An exit says whose end it was: the keeper's where the leader ran as its
+// release came, whatever its grace, and its own where another had killed it by
+// then, though the keeper had not yet heard of that.
+func TestAnExitSaysWhoseEndItWas(t *testing.T) {
+	eachSpawn(t, func(t *testing.T, k *keeper, spawn start) {
+		for i, c := range []struct {
+			name    string
+			grace   int64
+			another bool
+			signal  string
+		}{
+			{"its release killed it", 0, false, "SIGKILL"},
+			{"its release asked it", 5000, false, "SIGTERM"},
+			{"another had killed it", 0, true, "SIGKILL"},
+			{"another had killed it, and its release has a grace", 5000, true, "SIGKILL"},
+		} {
+			spawnID, rc := spawn(strconv.Itoa(i+1), "echo up; exec sleep 60")
+			rc.readUntil(t, func() bool { return strings.Contains(string(rc.got[frame.StreamStdout]), "up\n") })
+			grace := time.Duration(c.grace) * time.Millisecond
+			k.s.mu.Lock()
+			sp := k.s.spawns[spawnID]
+			if c.another {
+				// The reaper waits for the lock, so the retirement comes to a
+				// leader that has ended and of which nobody has heard.
+				err := unix.Kill(sp.leader.pid, unix.SIGKILL)
+				if err == nil {
+					err = unix.Waitid(unix.P_PID, sp.leader.pid, nil, unix.WEXITED|unix.WNOWAIT, nil)
+				}
+				if err != nil {
+					k.s.mu.Unlock()
+					t.Fatalf("%s: %v", c.name, err)
+				}
+				k.s.endLeader(sp, grace)
+			}
+			k.s.mu.Unlock()
+			k.s.retire(sp, grace, true)
+			if exited := within(t, k.nextReply(), 20*time.Second, "exit"); exited["type"] != protocol.TypeExited || exited["spawn_id"] != spawnID ||
+				exited["signal"] != c.signal || exited["retired"] != !c.another {
+				t.Fatalf("%s: %v", c.name, exited)
+			}
+			rc.readUntil(t, func() bool { return false })
+			if released := within(t, k.nextReply(), 20*time.Second, "release"); released["type"] != protocol.TypeReleased || released["spawn_id"] != spawnID {
+				t.Fatalf("%s: after the exit came %v", c.name, released)
+			}
+		}
+	})
+}

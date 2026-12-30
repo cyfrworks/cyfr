@@ -13,7 +13,7 @@ import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { Cards, cardView } from "./cards.ts";
 import { words } from "./catalog.ts";
-import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
+import { type Child, type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
 import { givenAt } from "../../shared/src/names.ts";
 import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
@@ -29,6 +29,8 @@ import { help } from "./help.ts";
 import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { UNANSWERED } from "./unanswered.ts";
 
+/** What a window hears as its person comes back to it. */
+const SEEN = ["focus", "visibilitychange"];
 /** The most files a message carries. */
 const FILES = 2;
 
@@ -55,12 +57,21 @@ export interface Kept extends Stands {
 }
 
 /** One thing of a thread as it is drawn, and what ends with it. */
-type Shown = View & { item: Item; said?: Dated };
+interface Shown extends View {
+  item: Item;
+  said?: Dated;
+  /** Says anew whose it is: it is known by now, or they are called something else. */
+  named(): void;
+  /** Says anew when it was made, by the time zone there is now. */
+  dated(): void;
+}
 /** When a message was said, as the home has it: its day, and the way to show that with its time or its time alone. */
 interface Dated {
   day: string;
   begins(isFirst: boolean): void;
 }
+
+const zoneNow = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
 export interface ThreadView extends View {
@@ -87,8 +98,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const isKnown = () => (is.answers ?? "known") === "known";
   /** Who answers what is said here next: the one of the crew it is with, as long as they are there. Nobody is named before that is known. */
   const answering = () => (!isKnown() || (named !== undefined && !is.listed) ? undefined : is.listed?.member !== undefined && is.listed.retired !== true ? is.listed.member : "your Aqua");
-  /** Who said or placed `item`, of those that are not this page's person. In a thread with one of the crew that is nobody's before it is known whose. */
-  const signs = ({ member, unsigned }: Item, author: Author | undefined) => (unsigned && is.listed?.member !== undefined && author && "aqua" in author ? "" : people.by(author, member));
+  /** Whether one of the crew may answer here: so it is in a thread of the person's own that is of no day, for as long as the home has not said that it is with nobody. */
+  const mayBeCrews = () => named !== undefined && !isShared(named) && (is.listed ? is.listed.member !== undefined : is.day === undefined);
+  /** Who said or placed `item`, of those that are not this page's person. Where one of the crew may have, that is nobody's before it is known whose. */
+  const signs = ({ member, unsigned }: Item, author: Author | undefined) => (unsigned && mayBeCrews() && author && "aqua" in author ? "" : people.by(author, member));
   /** Who answers what was said here last. */
   const answered = () => thread.state.turn?.member ?? "Your Aqua";
   /** The thread where what was asked here of the person's Aqua alone is answered, followed for how that goes. */
@@ -122,6 +135,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   const sentHere = new Map<string, readonly Attachment[]>();
   /** Each thing in the thread as it is drawn: what did not change is not drawn anew. */
   let shown = new Map<number, Shown>();
+  /** The time zone that the times are shown in. */
+  let zone = zoneNow();
   /** The thread's cards, once it is known which thread this is: the thread and its canvas draw the same ones. */
   let cards: Cards | undefined;
   let known = named;
@@ -266,7 +281,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     if (attached !== many > 0) canvas?.attached((attached = many > 0));
     const waits = before !== undefined && sending === before;
     unsent.hidden = !waits && desk.unsent.length === 0;
-    unsent.replaceChildren(...(waits ? [el("p", { class: "quiet", role: "status" }, `On its way: ${brief(before)}`)] : []), ...desk.unsent.map(drawUnsent));
+    unsent.replaceChildren(...(waits ? [el("div", { role: "status" }, ...brief(before, "On its way: "))] : []), ...desk.unsent.map(drawUnsent));
     trouble.textContent = thread.state.trouble ?? last?.why ?? "";
     send.disabled = sending !== undefined || picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
   }
@@ -278,12 +293,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     again.disabled = desk.sending !== undefined || !isKnown();
     return el("div", { role: "group", "aria-label": "Not sent" },
       el("p", { role: "alert" }, el("strong", {}, "Not sent."), ` ${one.why}`),
-      el("p", { class: "quiet" }, whom && el("strong", {}, whom), brief(one.draft)),
+      ...brief(one.draft, whom && el("strong", {}, whom)),
       el("div", { class: "acts" }, again, button("Discard", () => desk.drop(one))),
     );
   }
 
-  const brief = ({ text, files }: Draft): string => [text, ...files.map(({ name }) => name)].filter(Boolean).join(" · ");
+  /** What one is, after `says`: its words, of which the first are shown where they are many, and below them how many files go with it, and which. */
+  const brief = ({ text, files }: Draft, says: Child): HTMLElement[] => {
+    const carried = files.length > 0 && `${files.length === 1 ? "1 file" : `${files.length} files`}: ${files.map(({ name }) => name).join(", ")}`;
+    return [text, carried].filter((line) => line !== false && line !== "").map((line, nth) => el("p", { class: "quiet" }, nth === 0 && says, line));
+  };
 
   function showHistory(state: State): void {
     const hasItems = state.items.length > 0;
@@ -370,6 +389,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     for (const [place, held] of shown) if (now.get(place) !== held) held.end?.();
     shown = now;
+    const here = zoneNow();
+    if (zone !== here) for (const { dated } of now.values()) dated();
+    zone = here;
     let before: string | undefined;
     for (const { said } of now.values()) {
       if (!said) continue;
@@ -438,6 +460,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
   }
 
+  /** No browser says that its time zone is another: it is looked at as its person comes back to the page, and with whatever is drawn. */
+  const moved = () => void (zone !== zoneNow() && draw(thread.state));
+
   const drawItem = (item: Item): Shown => ("said" in item ? { item, ...drawSaid(item.said, item) } : { item, ...drawCard(item.card, item) });
 
   function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {
@@ -448,22 +473,38 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
     const hasWords = messageSendHasWords(message.body);
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
-    const whole = when(at);
     const line = el("li", { class: cls }, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
-    people.says(line, () => {
+    let whole = when(at);
+    const named = () => {
       const who = mine ? "You" : signs(item, author);
       if (by) by.textContent = who;
       else line.setAttribute("data-by", who);
       line.setAttribute("title", [who, whole].filter(Boolean).join(", "));
-    });
-    if (at === undefined) return { element: line };
-    // A thread is drawn with each thing that comes, and long ones are long: the words are made once.
-    const time = new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
-    let shows: boolean | undefined;
-    const begins = (isFirst: boolean) => {
-      if (shows !== isFirst) (by ?? line).setAttribute("data-at", (shows = isFirst) ? whole : time);
     };
-    return { element: line, said: { day: new Date(at).toDateString(), begins } };
+    people.says(line, named);
+    if (at === undefined) return { element: line, named, dated() {} };
+    // A thread is drawn with each thing that comes, and long ones are long: the words are made once, for as long as the time zone is the same.
+    const made = () => ({ day: new Date(at).toDateString(), time: new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" }) });
+    let { day, time } = made();
+    let shows: boolean | undefined;
+    return {
+      element: line,
+      named,
+      dated() {
+        whole = when(at);
+        ({ day, time } = made());
+        shows = undefined;
+        named();
+      },
+      said: {
+        get day() {
+          return day;
+        },
+        begins(isFirst) {
+          if (shows !== isFirst) (by ?? line).setAttribute("data-at", (shows = isFirst) ? whole : time);
+        },
+      },
+    };
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
@@ -501,12 +542,13 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   /** A card where it was put, as the home has it now. A card is heard of in a thread that is known. */
-  function drawCard(card: PlacedCard, item: Item): View {
+  function drawCard(card: PlacedCard, item: Item): Omit<Shown, "item"> {
     const view = cardView(cards as Cards, card.id, { aqua: (person) => signs(item, { aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: () => signs(item, card.author) } });
-    const attributes = { class: "card", "aria-label": `Card: ${card.title}`, title: when(card.at) };
-    const element = el("li", attributes, view.element);
+    const element = el("li", { class: "card", "aria-label": `Card: ${card.title}` }, view.element);
+    const dated = () => element.setAttribute("title", when(card.at));
+    dated();
     people.says(element, view.named);
-    return { element, end: () => view.end?.() };
+    return { element, named: view.named, dated, end: () => view.end?.() };
   }
 
   /** Sends what is written, or `again` one that did not go. */
@@ -627,13 +669,19 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   draw(thread.state);
   if (known) draws(known);
   addEventListener("resize", looked);
+  for (const seen of SEEN) addEventListener(seen, moved);
   // What the canvas says of who drew, used or spoke is said anew with their names.
   people.says(element, () => canvas?.named());
   return {
     element,
     adopt: (of) => thread.adopt(of),
     stands(now) {
+      const might = mayBeCrews();
       is = now;
+      if (might !== mayBeCrews()) {
+        for (const { named } of shown.values()) named();
+        canvas?.named();
+      }
       // Today's is empty for as long as there is none.
       if (named === undefined) empty = is.empty !== undefined && thread.state.items.length === 0;
       if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)));
@@ -656,6 +704,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       over = true;
       desk.closes();
       removeEventListener("resize", looked);
+      for (const seen of SEEN) removeEventListener(seen, moved);
       tools?.reach(false, false);
       thread.end();
       elsewhere?.thread.end();
@@ -818,7 +867,7 @@ function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElemen
     if (name.value === title) name.value = now;
     title = now;
     ({ archived } = is);
-    putAway.textContent = archived ? "Bring back" : "Put away";
+    putAway.textContent = archived === undefined ? "Put away or bring back" : archived ? "Bring back" : "Put away";
     // A change is of what is shown: nothing more is asked while one is on its way.
     rename.disabled = is.asks === true;
     putAway.disabled = is.asks === true || archived === undefined;

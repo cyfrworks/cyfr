@@ -499,7 +499,7 @@ async function hostile() {
   step(`the form for a secret is typed in from the moment it is there, with the kernel busy and the application taking the focus all the while: all ${LETTERS.length} letters are the kernel's, and the application comes back on the page its person was on`);
 
   // A card. The application takes the focus and gives it back at once, or keeps it. Its person types from the moment the card is there, and answers it with Enter once it is armed.
-  for (const [back, most] of [[true, 0], [false, 1]]) {
+  for (const back of [true, false]) {
     await page.waitFor(APP, "the application's pages", () => document.querySelector("nav.rail button") !== null);
     await rail("Threads", "thread");
     await page.waitFor(APP, "the thread view", () => document.querySelector("textarea") !== null);
@@ -510,11 +510,17 @@ async function hostile() {
     await page.waitFor(KERNEL, "the card", (selector, title) => document.querySelector(selector)?.textContent === title, CARD, back ? "Send a request?" : "Send another?");
     await page.type("0123456789");
     assert.deepEqual(await page.call(KERNEL, () => [document.querySelectorAll("iframe").length, document.querySelector("dialog.system .notice").textContent]), [0, "What was open beneath took the keyboard, so it was closed. It opens again when you are done here."]);
+    // The application is taken down as it grabs the focus, which may be in the instant a key is on its way: that key goes to nobody. What matters is that the application hears none, and that the card hears whatever is typed from then on: a first key that nobody heard is typed again, and heard.
+    const first = await typed();
+    assert.ok("0123456789".length - first.length <= 1, `the kernel heard ${first} of 0123456789`);
+    assert.equal(caught(), "xy", `the application caught a key under the card: the kernel heard ${first}`);
+    if (first.length < 10) {
+      await page.type("0");
+      assert.equal(await typed(), `${first}0`, "a key typed once the application is down is the card's");
+    }
     await sleep(GUARD_MS);
     await page.type("\n");
     assert.equal(await within(answered, "the card's answer"), "deny");
-    const heard = await typed();
-    assert.ok("0123456789".length - heard.length <= most, `the kernel heard ${heard} of 0123456789`);
     await page.waitFor(KERNEL, "the application loaded anew", () => document.querySelectorAll("iframe").length === 1 && document.querySelector("dialog.system .notice").hidden);
     await page.waitFor(APP, "the package with the port in its hands", () => globalThis.hostile?.epoch !== undefined);
   }

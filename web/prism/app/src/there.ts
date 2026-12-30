@@ -67,6 +67,9 @@ export async function whole(piece: (from: number) => Promise<Piece>, isWanted: (
   throw new Error("changed as it was read");
 }
 
+/** What a home says of a file that is not there, and of one whose entry has no source, or is gone itself. */
+const NOTHING = ["file_not_found", "entry_not_found"];
+
 /** Reads what is there, or nothing where there is no file. */
 export async function there({ piece, says, send, unshown }: Reads): Promise<There | undefined> {
   try {
@@ -77,7 +80,7 @@ export async function there({ piece, says, send, unshown }: Reads): Promise<Ther
     if (text !== undefined) return { revision, now: { says: says(size), shown: [el("p", { class: "quiet" }, "All of it, as it is now:"), el("pre", { class: "log" }, text)], send } };
     return { revision, now: { says: says(size), ...(await unshown(bytes ? "It is not text" : "It is too long to show here", size, revision)) } };
   } catch (error) {
-    if (error instanceof Refused && error.refusal.reason === "file_not_found") return undefined;
+    if (error instanceof Refused && NOTHING.includes(error.refusal.reason)) return undefined;
     throw error;
   }
 }

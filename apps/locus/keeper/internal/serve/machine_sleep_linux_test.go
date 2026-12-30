@@ -729,7 +729,7 @@ func TestASessionReleasedWhileItsVMSleepsWakesNothing(t *testing.T) {
 		t.Helper()
 		ms := int64(5000)
 		k.s.handle(k.c, &protocol.Request{V: protocol.Version, Type: protocol.TypeRelease, SpawnID: id, GraceMs: &ms})
-		if m := k.expect(t, "exited"); m["spawn_id"] != id || m["signal"] != "SIGKILL" {
+		if m := k.expect(t, "exited"); m["spawn_id"] != id || m["signal"] != "SIGKILL" || m["retired"] != true {
 			t.Fatalf("released asleep, the session exited %v", m)
 		}
 		if m := k.expect(t, "released"); m["spawn_id"] != id {
@@ -1441,7 +1441,7 @@ func TestAVMThatEndsAsItsCheckpointIsPublishedLeavesNone(t *testing.T) {
 						}
 						vmEventually(t, "its VMM's end", f.ended)
 						sp.unheld() // as one whose guest is lost to it
-						sp.gone(nil)
+						sp.gone(nil, false)
 						select {
 						case <-sp.retired:
 						case <-time.After(20 * time.Second):

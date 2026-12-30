@@ -44,7 +44,6 @@ use arca::{AthanorTx, Blobs, Quota, Store};
 use prima::task::BoxFuture;
 use prima::{Refusal, Revision, Seq, ThreadId};
 use sanctum::{Admitted, Event, Grant, Repeat, Sanctum, Source};
-use tokio::sync::Semaphore;
 
 use asset::Line;
 use ops::canvas::{Change, Present};
@@ -65,9 +64,6 @@ pub const DOMAIN: arca::DomainSpec = arca::DomainSpec::of::<tables::CanvasTables
     .emitting(&[ACTED])
     .consuming(&[<purge::Purge as arca::Consumer>::SPEC]);
 
-/// How many files are looked into at once: each is held whole meanwhile.
-const INSPECTED_AT_ONCE: usize = 2;
-
 /// Every thread's canvas.
 #[derive(Clone)]
 pub struct Canvas {
@@ -80,7 +76,7 @@ struct Parts {
     files: Arc<dyn Files>,
     threads: Arc<dyn OwnThreads>,
     blobs: Blobs,
-    inspecting: Arc<Semaphore>,
+    computing: apply::Slots,
     line: Arc<Line>,
     presence: Arc<Presence>,
 }
@@ -107,7 +103,7 @@ impl Canvas {
                 files,
                 threads,
                 blobs,
-                inspecting: Arc::new(Semaphore::new(INSPECTED_AT_ONCE)),
+                computing: apply::Slots::default(),
                 line: Arc::default(),
                 presence: Arc::default(),
             }),

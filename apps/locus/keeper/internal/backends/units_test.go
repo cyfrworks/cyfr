@@ -375,7 +375,7 @@ func TestAStdinTimeoutRefusesTheSendAndDoesNotCountACrash(t *testing.T) {
 
 	sp.released()
 	sp.push(t,
-		keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Signal: ptr("SIGKILL")}},
+		keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Signal: ptr("SIGKILL"), Retired: true}},
 		keeperclient.Event{Kind: keeperclient.EventReleased, SpawnID: sp.spawnID},
 	)
 	status := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
@@ -388,23 +388,23 @@ func TestAStdinTimeoutRefusesTheSendAndDoesNotCountACrash(t *testing.T) {
 	}
 }
 
-func TestAStdinTimeoutKeepsAnExitTheKeeperAlreadyReported(t *testing.T) {
+func TestAStdinTimeoutKeepsAnExitCodeOfTheProgramsOwn(t *testing.T) {
 	r := newOwnerRig(t, given{})
 	owner := r.theOwner()
 	r.sync(t, owner, 600_000, program("scratch", nil))
 	id := r.open(t, owner, 1, nil)
 	sp := r.spawnOf(t, id)
 	sp.push(t,
-		keeperclient.Event{Kind: keeperclient.EventRelayFault, Code: keeperclient.RelayStdinTimeout, ExitAlreadyReported: true},
+		keeperclient.Event{Kind: keeperclient.EventRelayFault, Code: keeperclient.RelayStdinTimeout},
 		keeperclient.Event{Kind: keeperclient.EventExited, SpawnID: sp.spawnID, Exit: protocol.Exited{Code: ptr(7)}},
 	)
 	status := r.c.Control(t, "status", map[string]any{"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}}})
 	if status.Status != 200 || !strings.Contains(status.Raw, `"restarts":1`) {
-		t.Fatalf("the keeper's earlier exit did not count as a crash: %s", status.Raw)
+		t.Fatalf("the program's own exit did not count as a crash: %s", status.Raw)
 	}
 	got := r.c.Session(t, owner, "recv", map[string]any{"session": id, "after": 0, "max_wait_ms": 0})
 	if got.Status != 200 || got.Body["running"] != false || !strings.Contains(got.Raw, `"exit_code":7`) || got.Body["ended_by"] != nil {
-		t.Fatalf("the reader after the earlier exit got %s", got.Raw)
+		t.Fatalf("the reader after the program's own exit got %s", got.Raw)
 	}
 }
 
@@ -416,7 +416,8 @@ func TestAStdinTimeoutKeepsAnIndependentCrashReportedAfterTheFault(t *testing.T)
 		want string
 	}{
 		{"leader exit", false, protocol.Exited{Code: ptr(7)}, "exited code=7 signal=null"},
-		{"line too long", true, protocol.Exited{Signal: ptr("SIGKILL")}, "line too long"},
+		{"killed by another", false, protocol.Exited{Signal: ptr("SIGKILL")}, "exited code=null signal=SIGKILL"},
+		{"line too long", true, protocol.Exited{Signal: ptr("SIGKILL"), Retired: true}, "line too long"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			r := newOwnerRig(t, given{})

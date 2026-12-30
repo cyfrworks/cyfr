@@ -112,8 +112,24 @@ interface Shareable {
   thread: readonly Choice[];
 }
 
+/** What an invitation made at an address of this computer's own is told. */
+const LOCAL = "This address opens on this computer alone. Make the invitation at an address the other person can reach.";
+/** Whom an invitation's link lets in, said wherever one is made or shown. */
+const ONE = "It lets in one person: whoever signs in with it first. Anyone who has the link can use it, so send it to them privately.";
+/** Whether `host` is an address that only this computer answers at: `localhost` and every name under it, and the loopback addresses. */
+const isOwn = (host: string): boolean => host === "localhost" || host.endsWith(".localhost") || /^127(\.\d+){3}$/.test(host) || host === "[::1]";
+/** What the forms have of the page they are in. */
+export interface Host {
+  /** Takes the application down, so that nothing of it is there while a secret is typed. */
+  alone(): void;
+  /** A form is shown, now: who is signed in is read anew for it. */
+  shown(): void;
+  /** Writes text to the clipboard, within the press that asked for it. */
+  copy(text: string): Promise<void>;
+}
+
 export class Forms {
-  readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
+  readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title", "aria-describedby": "form-whose" });
   readonly #confirmations: Confirmations;
   /** Whether a card waits for its person: nothing is opened over one. */
   readonly asked: () => boolean;
@@ -121,15 +137,16 @@ export class Forms {
   readonly status = el("p", { class: "status", role: "status" });
   /** What the kernel says of itself while a form is open: nothing of what the form asked. */
   readonly notice = el("div", { class: "notice", role: "status", hidden: "" });
+  /** Which CYFR asks, and of which account: the kernel's own line, above whatever a form says. */
+  readonly whose = el("div", { class: "whose", id: "form-whose", role: "status" });
   readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
 
-  /** Takes the application down, so that nothing of it is there while a secret is typed. */
-  readonly #alone: () => void;
+  readonly #host: Host;
 
-  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, alone: () => void) {
-    [this.#confirmations, this.asked, this.guard, this.#alone] = [confirmations, asked, guard, alone];
+  constructor(confirmations: Confirmations, asked: () => boolean, guard: Guard, host: Host) {
+    [this.#confirmations, this.asked, this.guard, this.#host] = [confirmations, asked, guard, host];
     // A browser says a form closed after the fact: by then another may be open, and this is not its end.
     this.dialog.addEventListener("close", () => void (this.dialog.open || this.end()));
     // Escape closes a form before the browser says so: it is ended as it is pressed, and what it began goes no further.
@@ -149,7 +166,7 @@ export class Forms {
       if (!isObject(said)) return this.ask("That cannot be replaced", ("refusal" in answer ? answer.refusal : unreadable()).message, [], undefined, called);
       held = said as Held;
     }
-    this.#alone();
+    this.#host.alone();
     const name = line({ required: "", maxlength: "80" });
     const kind = choice(Object.entries(KINDS).map(([of, [label]]) => [of, label]));
     const secret = hidden();
@@ -177,12 +194,12 @@ export class Forms {
         bundled = bundled.filter((it) => it !== one);
         row.remove();
         more.disabled = false;
-      }, {}, true);
+      }, {}, "nothing");
       const row = el("div", {}, field("Name of this secret", key), field("Secret", value), ...(bundled.length > 1 ? [away] : []));
       more.before(row);
       more.disabled = bundled.length === BUNDLED;
     };
-    const more = this.guard.button("Add another", another, {}, true);
+    const more = this.guard.button("Add another", another, {}, "nothing");
     const rest = el("div");
     const chosen = () => held?.kind ?? (kind.value as keyof typeof KINDS);
     const says = () => void (note.textContent = becomes(chosen(), seen.checked));
@@ -442,12 +459,12 @@ export class Forms {
       if (!URL.canParse(url) || new URL(url).protocol !== "https:") return this.done(asked, { refusal: unreadable() });
       return void this.ask(`Sign in at ${asked.args.provider}`, `Allow there what you asked for, at ${new URL(url).host}. You come back here after it.`, [], undefined, undefined, ["Continue", () => this.#confirmations.visit(url)]);
     }
+    if (asked?.op === "invitation.create" && typeof given.code === "string") return this.#invited(given.code, given.expires_at);
     const said: Record<string, [title: string, what: unknown]> = {
       "vault.put": ["Stored", asked?.args.name],
       "share.create": ["Shared", "It can be used from now on. What you share is listed in Settings under Shares, and you can end it there."],
       "channel.pair": ["Send this code to your bot", given.code],
       "channel.create": [`Give this token to ${asked?.args.label}. It is shown once`, given.token],
-      "invitation.create": ["Send them this link. It is shown once", given.code && `${location.origin}/invite#${given.code}`],
     };
     const [became] = isObject(outcome.ok) ? Object.keys(outcome.ok) : [];
     const [title, what] = said[asked?.op ?? ""] ?? [signed, BECAME[became ?? ""]];
@@ -468,12 +485,25 @@ export class Forms {
     if (title && what) void this.ask(title, String(what), posts);
   }
 
+  /** Shows an invitation's link, once: with what limits it, and a key that copies it. */
+  #invited(code: string, until: unknown): void {
+    const link = `${location.origin}/invite#${code}`;
+    const day = Number.isSafeInteger(until) ? ` It works until ${new Date(until as number).toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })}.` : "";
+    // What was copied is said of the link it was pressed for: another page that is open by then is told nothing of it.
+    const copies = () => {
+      const form = this.#open?.form;
+      const says = (said: string) => void (form !== undefined && this.#open?.form === form && (this.status.textContent = said));
+      void this.#host.copy(link).then(() => says("Copied."), () => says("This browser did not let that be copied. Select the link and copy it."));
+    };
+    void this.ask("Send them this link", "It is shown once.", [el("p", { class: "link" }, link), el("p", {}, `${ONE}${day}`), ...(isOwn(new URL(location.origin).hostname) ? [el("p", { class: "warning" }, LOCAL)] : [])], undefined, undefined, ["Copy", copies]);
+  }
+
   /** Asks who an invitation is for, and says its link once. */
   async invite(): Promise<void> {
     const label = el("input", { required: "", maxlength: "80", autocomplete: "off" });
     let invited: Outcome | undefined;
     const send = async () => (invited = await this.#confirmations.call("invitation.create", { label: label.value.trim() }));
-    const { state } = await this.ask("Invite someone", "Whoever opens the link first joins this CYFR.", [field("Who it is for", label)], send);
+    const { state } = await this.ask("Invite someone", `You get a link to send them. ${ONE}`, [field("Who it is for", label)], send);
     if (state === "done" && invited) this.done({ op: "invitation.create", args: {}, idem: "" }, invited);
   }
 
@@ -483,9 +513,9 @@ export class Forms {
     this.status.textContent = "";
     const live = () => this.#open?.form === form && this.dialog.open;
     called?.addEventListener("abort", () => void (live() && this.end()));
-    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, true);
+    const close = this.guard.button(submit ? "Cancel" : "Close", () => void (live() && this.end()), { class: "safe" }, "nothing");
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
-    const more = next ? [this.guard.button(...next, { class: "approve" }, true)] : submit && fields.length > 0 ? [send] : [];
+    const more = next ? [this.guard.button(...next, { class: "approve" }, "nothing")] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
     // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
     form.addEventListener("submit", (event) => event.preventDefault());
@@ -508,11 +538,12 @@ export class Forms {
         if (outcome.refusal.reason === NOT_KEPT) for (const it of form.querySelectorAll("input")) if (it.getAttribute("type") === "password") it.value = "";
         this.status.textContent = outcome.refusal.message;
       });
-    }, false, form);
-    this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
+    }, "all", form);
+    this.dialog.replaceChildren(this.whose, el("h2", { id: "form-title" }, title), ...(sentence ? [el("p", {}, sentence)] : []), form, this.notice);
     if (!this.dialog.open) this.dialog.showModal();
-    // Where there is nothing to fill in, a key that was on its way presses nothing but this.
-    if (!submit) close.focus();
+    this.#host.shown();
+    // Where there is nothing to fill in, a key that was on its way presses nothing but this. It is not scrolled to: the form is read from its beginning.
+    if (!submit) close.focus({ preventScroll: true });
     return new Promise((resolve) => void (this.#open = { form, resolve }));
   }
 

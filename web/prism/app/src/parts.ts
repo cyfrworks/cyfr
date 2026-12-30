@@ -11,6 +11,7 @@ import { type Child, type View, button, el, sure } from "./dom.ts";
 import { help } from "./help.ts";
 import { type Kernel, Refused } from "./kernel.ts";
 import type { Posture } from "./layout.ts";
+import { endedAs, fielded } from "./lines.ts";
 import type { Asks } from "./markdown.ts";
 import type { People } from "./people.ts";
 import type { Place } from "./places.ts";
@@ -60,6 +61,8 @@ export interface Field {
   exact?: boolean;
   /** Told what stands there whenever that was changed, for another field that hangs on it. */
   typed?(text: string): void;
+  /** Told that its person wrote there, whatever stands there then. */
+  wrote?(): void;
   /** A control of its own, of several parts, in the place of one of `kind`. */
   make?(): Control;
 }
@@ -664,11 +667,12 @@ export function bytes(count: number): string {
   return `${at === 0 ? count : (count / 1000 ** at).toFixed(1)} ${units[at]}`;
 }
 
-/** Writes `text` into `field`, and reads what stands there. While nobody changed it that is `text` to the letter: a field of several lines ends each its own way, and one of a single line leaves the ends out. */
+/** Writes `text` into `field`, and reads what stands there. While nobody changed it that is `text` to the letter, and a text of several lines keeps the ends of its own: a field of several lines ends each its own way, and one of a single line leaves the ends out. */
 export function holds(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement, text: string): () => string {
   field.value = text;
   const begun = field.value;
-  return () => (field.value === begun ? text : field.value);
+  const isOfLines = begun === fielded(text);
+  return () => (field.value === begun ? text : isOfLines ? endedAs(text, field.value) : field.value);
 }
 
 /** How many are looked through by eye. Where there are more, some of what one is called finds it. */
@@ -784,7 +788,7 @@ export function offersPeople({ people }: Ground, choices: Choices, folded: HTMLD
   people.says(folded, () => void ((folded.open || choices.state === "whole") && choices.anew()));
 }
 
-function control({ kind = "text", value, options = [], choices, optional, like, exact, typed: tells, make }: Field, label: string): Control {
+function control({ kind = "text", value, options = [], choices, optional, like, exact, typed: tells, wrote, make }: Field, label: string): Control {
   if (make) return make();
   const first = value === undefined ? "" : String(value);
   if (choices) return picker(label, choices, { value: first, ...(optional ? { optional } : {}) });
@@ -796,6 +800,7 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
   const element =
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
   if (tells) element.addEventListener("change", () => tells(element.value));
+  if (wrote) element.addEventListener("input", wrote);
   const stands = holds(element, kind === "choice" ? first || (options[0]?.[0] ?? "") : first);
   const read = (): Value => {
     // What nobody touched is read as it was given, whatever the control made of it.

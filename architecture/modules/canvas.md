@@ -245,7 +245,7 @@ Canvas registers its tables with `arca::domain!` under the `canvas_` prefix, `af
 | Table | Scope | Holds |
 |---|---|---|
 | `canvas_scenes` | `Either` | `thread_id` → revision, and running totals of every bound in §4.4 |
-| `canvas_nodes` | `Either` | `(thread_id, node)`: kind, container, order, properties as canonical JSON, the revision and writer of each property, the `made` of each keyed entry, `geometry`, laid-out rectangle, `made`, `changed` and its writer, `source_scopes` |
+| `canvas_nodes` | `Either` | `(thread_id, node)`: kind, container, order, properties as canonical JSON, the revision and writer of each property, the `made` of each keyed entry, the revision up to which what was taken out is remembered no more (§4.4), `geometry`, laid-out rectangle, `made`, `changed` and its writer, `source_scopes` |
 | `canvas_gone` | `Either` | `(thread_id, node)`: the revision that removed it last. Kept while that revision is among the newest 500 |
 | `canvas_log` | `Either` | `(thread_id, revision)`: writer, time, and the IDs touched. The newest 500, always |
 | `canvas_history` | `Either` | `(thread_id, revision)`: what undoes it, with the `source_scopes` each value had. The newest 1,000 or 16 MiB, whichever is less |
@@ -342,9 +342,11 @@ A canvas is a flat set of nodes. Each has:
 
 **A scene is right-handed and Y-up, in metres at the asset boundary**, as glTF defines it: one metre in an asset is 1,000,000 here. `pose.turn` applies about X, then Y, then Z, each about the node's own turned axes. `scene.unit` chooses only the unit a length is shown in.
 
-**Lists whose entries have a key merge by it.** `rows`, `columns`, `fields`, `series`, `params`, and `blocks` go by `key`, and `parts` by `node_index`. A `set` changes the entries it names and the members it gives, each entry has its own revision (`params.hole_spacing`), and `without: ["rows.r7"]` takes one out. Two people editing two parameters both keep their edit. Every other value is replaced whole.
+**Lists whose entries have a key merge by it.** `rows`, `columns`, `fields`, `series`, `params`, and `blocks` go by `key`, and `parts` by `node_index`. A `set` changes the entries it names and the members it gives, each entry has its own revision (`params.hole_spacing`), and `without: ["rows.r7"]` takes one out. A part's key is its place in the file, written one way (`parts.3`, never `parts.03`), and any other is refused. Two people editing two parameters both keep their edit. Every other value is replaced whole.
 
 **What holds on to a node goes when it goes.** A `connector`, `annotation`, `measure`, or `inspector` that names a removed node, and a `slider` or `toggle` that moves a removed node's parameter or a parameter that is taken out, is removed in the same batch. A table row's `about`, an `align_to`, and a scene's `opens_at` are cleared instead. No accepted batch leaves a name that names nothing.
+
+**A movement is one of the file that is shown.** Whenever a batch or an undo leaves a model with another `asset` or another `plays`, the two are held together as they stand then. A batch that would leave a movement the file has none of is answered `changed`, naming `plays`: its writer says another, or `without: ["plays"]`, with the file.
 
 ### 4.2 The kinds
 
@@ -451,22 +453,26 @@ Every bound is checked against the whole canvas as the batch would leave it. A b
 | People whose acts one node keeps | 1,000, the newest |
 | Scenes; nodes in one; lights in one | 8; 1,000; 8 |
 | `voxels`: fills; edge length in blocks; blocks left standing | 300; 256; 262,144 |
+| Rows of blocks that all fills of one batch go over, with those there are at the end | 20,000,000 |
 | Copies made by one `again`; by one scene | 10,000; 50,000 |
 | Assets of a canvas; their bytes together | 64; 200 MB |
+| Files looked into and batches' fills worked out at once, in the home; for one person | 2; 1 |
 | One asset; one picture's edge | 20 MB; 4,096 pixels |
 | Rendering cost and vertices of one asset; rendering cost in one scene | 1,000,000 and 1,000,000; 3,000,000 |
 | Texture memory once decoded, of one asset; of one scene | 192 MiB; 256 MiB |
-| Geometry memory, of one asset; of one scene | 96 MiB; 256 MiB (morph shapes counted per primitive; other attributes once per accessor) |
+| Geometry memory, of one asset; of one scene | 96 MiB; 256 MiB (what a desk holds of it, below) |
 | glTF nodes; joints of a skin; movements; morph targets of a mesh; part names total | 4,096; 256; 64; 128; 256 KiB |
 
-A triangle costs two. Each drawn index of a point or line primitive costs one, as does each vertex of an unindexed point or line primitive. The count includes each node that draws a mesh, each solid copy, each standing block's visible faces, and every use of an asset. Scene memory counts each blob once. The 3D figures are Prism's desk budgets, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
+**What was taken out is remembered as far as there is room**, so that whoever writes it from an older reading is told that it went. Each node keeps 2 KiB of such marks beside its 24 KiB, the newest first. Of the others it keeps one revision, up to which anything may have been taken out: a batch or an undo that goes by something older, and names what is not there and has no mark, is told that it changed, at revision 0, as of a node nobody remembers. What undoes a removal keeps no more of them than the node does. The marks count toward no bound, and no batch is refused for them. Taking out what is not there leaves none.
+
+A triangle costs two. Each drawn index of a point or line primitive costs one, as does each vertex of an unindexed point or line primitive. The count includes each node that draws a mesh, each solid copy, each standing block's visible faces, and every use of an asset. Scene memory counts each blob once. The 3D figures are Prism's desk budgets, and both sides hold a file to them by one count, so a desk draws whatever a home accepts, and a handheld decides from an asset's facts before it asks for a byte. Text refuses control characters other than line feed and tab, and refuses bidirectional overrides.
 
 ### 4.5 One batch
 
 ```text
- decode ─► check ─► read and inspect each `bring`, stage its copy ─► one write transaction ─► signal
+ decode ─► check ─► fills ─► read, inspect and stage each `bring` ─► one write transaction ─► signal
  closed     scene::check,        outside any transaction;               │
- schema     no row read          bytes hashed and copied                │
+ schema     no row read          fills worked out, bytes copied         │
                                                                         ├ enter: live right, live fence, this thread (below)
                                                                         ├ each brought file still that revision and hash
                                                                         ├ everything the batch touches, against `base` and locks
@@ -572,7 +578,7 @@ A file lives in its person's athanor, so bringing one in from a turn draws on th
 1. **It answers what was on the screen.** Every control has a `face`: a digest over its ID, `made`, and kind, everything it shows or asks (labels, title, fields, choices, range, step, unit), whether it `tells`, and, where it `moves` a parameter, that node's ID and `made` and the parameter's key, label, range, step, and unit. Its current value is not part of it. `seen` is the `face` the person had in front of them. If the control has another now, or none, the call is answered `changed`, and nothing is recorded or told.
 2. **A form is private until it is sent.** What a person types or picks stays on their screen. No operation carries a half-filled form, presence included. `sent` carries every field at once. A `field` that is `needed` and missing, a choice there is none of, or a value of another type refuses the whole.
 3. **It commits as a batch.** A slider or toggle writes its value, or the model parameter it `moves`; that write is undone like any other. A control that `moves` a parameter keeps no value of its own.
-4. **It is told, or it stands.** In an own thread, a press or a sent form writes a `Told` and emits `canvas.acted`. `aqua.wake` takes the `Told` in the transaction that passes the record, posts a home note naming the person, the control's label as they saw it, who drew it, and the values, and a turn begins. A slider or toggle does so only with `tells: true`. In a shared thread nobody's Aqua is started: the act stands on the node, attributed, and an Aqua asked beside the thread reads it with `Look.acts`.
+4. **It is told, or it stands.** In an own thread, a press or a sent form writes a `Told` and emits `canvas.acted`. `aqua.wake` takes the `Told` in the transaction that passes the record, posts a home note naming the person, the control's label as they saw it, who drew it (the last to write anything the `face` takes in, a parameter's label, range, step, and unit among it; moving that parameter is none of it), and the values, and a turn begins. A slider or toggle does so only with `tells: true`. In a shared thread nobody's Aqua is started: the act stands on the node, attributed, and an Aqua asked beside the thread reads it with `Look.acts`.
 
 A `Told` waits for as long as its record does. A wake that comes after the control was changed, removed, or trimmed from history still says what the person read when they pressed it.
 
@@ -685,7 +691,8 @@ A model or picture enters a canvas one way, whoever made it: it is a file of the
 - **Starting shapes.** Morphed positions are computed once for each mesh and distinct set of starting weights. The bounds come from placing each morphed point by its node or by the joints that hold it. One file takes at most 8,000,000 position adjustments, one per point per active position target each time a morphed shape is computed.
 - **Structure.** The node graph is a tree. At most 1,024 meshes, 2,048 primitives, 256 materials, 128 textures, 64 pictures, 32 skins, 4,096 animation channels, and 1,000,000 keyframes in all. A VRM has at most 256 springs, 1,024 spring joints, and 256 colliders.
 - **Pictures.** PNG, JPEG, and WebP sizes are read from their headers and counted as 4 bytes a pixel and a third more for smaller copies.
-- **KTX2.** A 2D picture (`pixelDepth` 0, `layerCount` 0, `faceCount` 1) of 1 to 13 levels, no more than its longer edge can have, with both edges a multiple of 4. `vkFormat` is undefined, `KTXorientation` is `rd` or absent, and `KTXswizzle` is `rgba` or absent. A level is `max(1, w >> level)` by `max(1, h >> level)` pixels and `⌈w ÷ 4⌉ × ⌈h ÷ 4⌉` blocks, and its bytes lie inside the file. The rest goes by the encoding, and any other is refused:
+- **What a renderer does not draw by.** A movement's channel without a node, a set of texture places after the fourth, and an attribute of the file's own are taken, and draw nothing.
+- **KTX2.** A 2D picture (`pixelDepth` 0, `layerCount` 0, `faceCount` 1) of 1 to 13 levels, no more than its longer edge can have, with both edges a multiple of 4. `vkFormat` is undefined, `KTXorientation` is `rd` or absent, and `KTXswizzle` is `rgba` or absent. Its data format descriptor is one basic block of one sample, or of two where ETC1S has alpha. A level is `max(1, w >> level)` by `max(1, h >> level)` pixels and `⌈w ÷ 4⌉ × ⌈h ÷ 4⌉` blocks, and its bytes lie inside the file. The rest goes by the encoding, and any other is refused:
 
 | Encoding | `supercompressionScheme` | Every level's `uncompressedByteLength` |
 |---|---|---|
@@ -693,7 +700,15 @@ A model or picture enters a canvas one way, whoever made it: it is a file of the
 | UASTC, plain | 0 | Its blocks × 16, and `byteLength` the same |
 | UASTC under Zstandard | 2 | Its blocks × 16. What unpacks it stops at that size, and refuses a stream that is longer or shorter |
 
-`texture_bytes` counts a KTX2 picture at 16 bytes a block over all its levels, the most a block-compressed format takes. Which format it becomes is each device's to pick, so a renderer charges the actual bytes of the format it picked: 8 or 16 bytes a block for compressed formats, or 4 bytes a pixel across its uploaded levels where it falls back to plain RGBA.
+`texture_bytes` counts a picture once for each way the materials of its file read it (its sampler, and whether as a colour), since a graphics card holds one for each, and once where none does. It counts a KTX2 picture at 16 bytes a block over all its levels, the most a block-compressed format takes. Which format it becomes is each device's to pick, so a renderer charges the actual bytes of the format it picked: 8 or 16 bytes a block for compressed formats, or 4 bytes a pixel across its uploaded levels where it falls back to plain RGBA.
+
+**`geometry_bytes` is what a desk holds of a file's geometry**, and the home (`inspect::model::geometry`) and Prism (`geometryBytes`) come to the same sum:
+
+- each accessor once, `count` times the size of its element, whether or not a part names it, but for those that only morph targets name;
+- for each primitive and each of its targets, 16 bytes a point for where it goes, where any target says `POSITION` or `NORMAL`, and 16 more for how it turns, where any says `NORMAL`;
+- for a strip or a fan, the triangles it is written out to, at three places of 2 bytes each, or of 4 past 65,535 points.
+
+What depends on the graphics card, the rows it fills up in a texture of shapes, is in neither sum. A renderer's ledger is charged for it, and no file is refused for it.
 
 **The glTF extensions there are**, and no others:
 
@@ -941,7 +956,7 @@ No Canvas test needs Locus, a browser, or a GPU.
 | `canvas_pointing.json` | Rust, TypeScript | Parts of a glTF file with repeated, empty, and misleading names; `surface` from whole and broken tags; each outcome of §4.10 |
 | `canvas_layout.json` | Rust, TypeScript | A document and every node's rectangle. The home works them out; Prism asserts that it draws them |
 | `canvas::testkit::FakeCanvas` | Aqua, `cyfrd` | The real `scene` rules over memory, behind the handler trait: read, apply, and act with no store, a scripted second writer, and a scripted `asked` |
-| `tests/fixtures/canvas_assets/` | Every suite, as files: Rust and TypeScript read them by path, and no crate depends on another for them | Small valid `.glb`, `.vrm`, and `.ktx2` files, one broken file for each refusal, and `index.json` with the verdict and facts of each |
+| `tests/fixtures/canvas_assets/` | Every suite, as files: Rust and TypeScript read them by path, and no crate depends on another for them | Small valid `.glb`, `.vrm`, and `.ktx2` files, one broken file for each refusal, one that keeps and one that breaks each rule that two readers could take otherwise, and `index.json` with the verdict and facts of each |
 
 **What Canvas takes from its neighbours, and what stands in for each in its tests:**
 

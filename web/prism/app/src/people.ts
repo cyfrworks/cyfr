@@ -40,8 +40,9 @@ export class People {
   readonly #nameless = new Set<string>();
   /** What says a name, each with what it is drawn on. */
   #says: { on: { isConnected?: boolean }; say: () => void }[] = [];
-  /** The reading that goes on, and what it failed by. */
-  #reading: Promise<{ failed?: unknown }> | undefined;
+  /** The reading that was begun last, and what it failed by. */
+  #reading: Promise<{ failed?: unknown }> = Promise.resolve({});
+  #isReading = false;
   /** Whether the home was away, or did not say who is here, since that was read last. */
   #wasLost = false;
   /** Which reading is the last. */
@@ -67,30 +68,33 @@ export class People {
    * Whatever says a name says it anew, once, if any is another, or if the
    * home was away meanwhile: what could not be read then is read by it. With
    * `anew`, as after somebody came or went, a reading that is under way counts
-   * for nothing: it may be of before.
+   * for nothing: it may be of before, and whoever waits for it waits for this one.
    */
   async refresh(anew = false): Promise<void> {
     await this.#refreshed(anew);
   }
 
   #refreshed(anew = false): Promise<{ failed?: unknown }> {
-    if (this.#reading && !anew) return this.#reading;
+    if (this.#isReading && !anew) return this.#reading;
     const mine = ++this.#nth;
     const isLast = () => mine === this.#nth;
+    this.#isReading = true;
     return (this.#reading = this.#everyone()
       .then(
         (names) => {
-          if (isLast()) this.#keep(names);
+          if (!isLast()) return this.#reading;
+          this.#keep(names);
           return {};
         },
         (failed: unknown) => {
-          if (isLast()) this.#wasLost = true;
+          if (!isLast()) return this.#reading;
+          this.#wasLost = true;
           return { failed };
         },
       )
       .finally(() => {
         if (!isLast()) return;
-        this.#reading = undefined;
+        this.#isReading = false;
         this.#again();
       }));
   }
@@ -193,7 +197,7 @@ export class People {
     if (this.#nameless.has(person)) return;
     this.#nameless.add(person);
     this.#soon = 0;
-    if (!this.#reading && this.#calledOff) this.#again();
+    if (!this.#isReading && this.#calledOff) this.#again();
   }
 
   /** Of the `all` others who sit somewhere, the first few of `some` and how many more there are, as one line: none where nobody else does. */

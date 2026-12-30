@@ -6,6 +6,7 @@
 
 use std::time::{Duration, Instant};
 
+use arca::testkit::{by_hand, read_by_hand};
 use prima::ThreadRef;
 use sanctum::Caller;
 use serde_json::{Value as Json, json};
@@ -77,6 +78,77 @@ async fn a_full_canvas_is_drawn_on_and_read_whole() {
     let (count, pages) = reads(&home, &home.carol, home.shared).await;
     assert_eq!(count, NODES);
     assert!(pages.len() > 10);
+}
+
+/// Up to when anything may have been taken out of a node is kept with it.
+#[tokio::test]
+async fn what_nobody_remembers_is_told_as_that() {
+    let home = Home::new().await;
+    let rows = |keys: &str| -> Json {
+        let keys = (0..100).map(|nth| json!({ "key": format!("{keys}{nth}") }));
+        keys.collect()
+    };
+    let is = |keys: &str| json!({ "table": { "columns": [{ "key": "c" }], "rows": rows(keys) } });
+    let add = json!({ "add": { "node": "t", "is": is("a") } });
+    let read = home.draws(&home.alice, home.own, json!([add])).await;
+    let anew = json!([
+        { "set": { "node": "t", "without": ["rows"] } },
+        { "set": { "node": "t", "to": is("b") } },
+    ]);
+    home.draws(&home.alice, home.own, anew).await;
+    // Something else is written, which reads its marks and keeps them.
+    let name = json!([{ "set": { "node": "t", "name": "Today" } }]);
+    home.draws(&home.alice, home.own, name).await;
+    let late = json!([{ "set": { "node": "t", "to": { "table": { "rows": rows("a") } } } }]);
+    let came = home
+        .apply(&home.alice, batch(home.own, read, late))
+        .await
+        .is("applied");
+    // All but those that are remembered are told at revision 0.
+    let told = came["replaced"].as_array().unwrap();
+    let unknown = told.iter().filter(|it| it["revision"] == 0).count();
+    assert!(unknown > 0, "{came}");
+    assert_eq!(told.len() as u64 + came["more"].as_u64().unwrap(), 100);
+}
+
+/// A table that is kept with any number of marks of what was taken out of it
+/// is removed, and neither that nor anything before it is past undoing.
+#[tokio::test]
+async fn an_old_table_that_is_removed_takes_no_history_with_it() {
+    let folder = Folder::new();
+    let home = Home::in_folder(&folder.0).await;
+    let is = json!({ "table": { "columns": [{ "key": "c" }] } });
+    let ops = json!([note("n", "first"), { "add": { "node": "t", "is": is } }]);
+    home.draws(&home.alice, home.own, ops).await;
+    let said = home
+        .draws(&home.alice, home.own, json!([text("n", "second")]))
+        .await;
+    let marks = read_by_hand(&folder.0, "SELECT marks FROM canvas_nodes WHERE node = 't'");
+    let marks = marks[0][0].1.strip_suffix('}').unwrap();
+    let person = person_of(&home.alice);
+    let old = (0..240_000).map(|nth| {
+        let at = 3 + nth / 6_000;
+        format!(r#","rows.r{nth}":[{at},"hand","{person}",{at}]"#)
+    });
+    let old: String = old.collect();
+    by_hand(
+        &folder.0,
+        &format!(
+            "UPDATE canvas_nodes SET marks = '{marks}{old}}}', changed = 42 WHERE node = 't';
+             UPDATE canvas_scenes SET revision = 42;"
+        ),
+    );
+    let gone = home
+        .draws(&home.alice, home.own, json!([{ "remove": "t" }]))
+        .await;
+    for undone in [gone, said] {
+        let undo = json!([{ "undo": undone }]);
+        let came = home.apply(&home.alice, batch(home.own, gone, undo)).await;
+        assert_eq!(came.is("applied")["replaced"], json!([]));
+    }
+    let node = home.node(&home.alice, home.own, "n").await;
+    assert_eq!(node["is"]["note"]["text"], "first");
+    home.node(&home.alice, home.own, "t").await;
 }
 
 /// It says nothing of a build that is not optimised, or of a machine that is
@@ -264,9 +336,13 @@ async fn all_of_a_canvas_is_removed_and_comes_back_in_time() {
         let shape = json!({ "add": { "node": format!("v{nth}"), "is": { "voxels": is } } });
         within("yard", shape)
     };
-    let all: Vec<Json> = (0..shapes).map(shape).collect();
-    for ops in all.chunks(5) {
-        home.draws(caller, home.other, json!(ops)).await;
+    // Each is as much as one batch fills, and one person draws so often a
+    // minute.
+    for nth in 0..shapes {
+        if nth % 50 == 0 {
+            home.clock.advance_ms(60_000);
+        }
+        home.draws(caller, home.other, json!([shape(nth)])).await;
     }
     let bytes = done_and_undone(&home, home.other, json!([{ "remove": "yard" }])).await;
     let clears = |nth: usize| json!({ "set": { "node": format!("v{nth}"), "without": ["fills"] } });

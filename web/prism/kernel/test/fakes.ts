@@ -6,6 +6,7 @@
 // of a document as the kernel touches.
 
 import type { Clock, Dial, Heard, Hooks, Posted, Ready } from "../src/sync.ts";
+import type { Guard } from "../src/cards.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { Sync } from "../src/sync.ts";
 import { checkedCall } from "../../test/checked-calls.ts";
@@ -49,6 +50,8 @@ export const BUILT = { catalog: CATALOG_DIGEST, release: "2.0.0" };
 export class FakeHome {
   readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean; refused: Set<number> }[] = [];
   readonly #malformedCalls: readonly string[];
+  /** Who this home says is signed in, to whoever asks who they are. A test that leaves it unset answers that itself. */
+  who: Json | undefined;
 
   constructor(malformedCalls: readonly string[] = []) {
     this.#malformedCalls = malformedCalls;
@@ -78,6 +81,9 @@ export class FakeHome {
         if (refusal) {
           socket.refused.add(frame.id);
           queueMicrotask(() => heard.message(JSON.stringify({ t: "ret", id: frame.id, refusal })));
+        } else if (frame.op === "athanor.get" && this.who) {
+          const athanor = this.who;
+          queueMicrotask(() => socket.closed || heard.message(JSON.stringify({ t: "ret", id: frame.id, ok: { athanor } })));
         }
       },
       close: () => void (socket.closed = true),
@@ -151,6 +157,14 @@ export const unguarded = () => {
   let now = 0;
   return () => (now += 1000);
 };
+
+/** Whoever a fake home says is signed in, where a test says nobody else. */
+export const SAM = { person: "usr_01a09fee-045b-770b-b745-a62792bb87f3", name: "sam", name_read: true, administrator: true, athanor: "ath_01a09fee-045b-770b-b745-a62792bb87f3", state: "live", bytes: 0 };
+/** What the kernel's own line says of them, at the origin a fake document has. */
+export const WHOSE = "https://home.example @sam (…92bb87f3)";
+
+/** `guard`, with who is signed in said: what approves and sends waits for that. */
+export const known = (guard: Guard): Guard => (guard.sure(true), guard);
 
 /** Lets every promise that is ready run. */
 export const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
@@ -394,7 +408,7 @@ export function watchedBy(heard: FakeElement) {
  * the click a browser makes of it, where the page did not prevent that.
  */
 export function hand(watched: FakeElement) {
-  const key = (type: string, on: FakeElement, key: string, code: string, repeat = false) => watched.dispatch(type, { target: on, key, code, repeat });
+  const key = (type: string, on: FakeElement, key: string, code: string, repeat = false, metaKey = false) => watched.dispatch(type, { target: on, key, code, repeat, metaKey });
   return {
     /** A pointer goes down on `on`: the mouse's left button, unless it is another pointer or the middle button (1). */
     down: (on: FakeElement, pointerId = 1, button = 0) => void watched.dispatch("pointerdown", { target: on, pointerId, button }),
@@ -405,9 +419,9 @@ export function hand(watched: FakeElement) {
     },
     /** It comes up somewhere else, or is taken away: a browser clicks nothing. */
     off: (on: FakeElement, pointerId = 1, type = "pointerup") => void watched.dispatch(type, { target: on, pointerId, button: 0 }),
-    /** Enter goes down on `on`, or is still down: a browser clicks a button at each. `clicks` is what it clicks, where that is another: a form's key, for a field. `code` is which Enter key it is. */
-    enter(on: FakeElement, repeat = false, clicks = on, code = "Enter"): Json {
-      const went = key("keydown", on, "Enter", code, repeat);
+    /** Enter goes down on `on`, or is still down: a browser clicks a button at each. `clicks` is what it clicks, where that is another: a form's key, for a field. `code` is which Enter key it is, and `metaKey` whether the command key is held with it. */
+    enter(on: FakeElement, repeat = false, clicks = on, code = "Enter", metaKey = false): Json {
+      const went = key("keydown", on, "Enter", code, repeat, metaKey);
       if (!went.defaultPrevented) clicks.dispatch("click", { pointerId: -1, detail: 0 });
       return went;
     },
