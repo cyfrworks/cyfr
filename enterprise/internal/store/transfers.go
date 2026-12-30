@@ -125,7 +125,7 @@ func (s *Store) MoveTransfer(t Transfer) error {
 }
 
 func moveTransfer(tx *sql.Tx, t Transfer) error {
-	if t.State == TransferHandedOff || t.State == TransferRouted {
+	if t.State == TransferHandedOff || t.State == TransferClaimed || t.State == TransferRouted {
 		if _, err := tx.Exec("UPDATE homes SET held = 0 WHERE id = ? AND state = ?", t.Home, Moving); err != nil {
 			return err
 		}

@@ -85,10 +85,10 @@ func (e *Standbys) settles(ctx context.Context, t *under, row store.Stand, word 
 		if err := e.Rows.Follows(row.Home, e.self, is.Node, is.Opening, true); err != nil {
 			return err
 		}
-		return over(store.StandbyTaken, putBack+"this node handed the home over to the node "+is.Node+": `cyfr-hostd home remove` takes away what is here of it")
+		return over(store.StandbyTaken, putBack+"this node handed the home over to the node "+is.Node+". "+restored.Removes)
 	case restored.Elsewhere:
 		// The claim alone says so. Nothing opens here by that, and nothing is signed by it.
-		return over(store.StandbyTaken, putBack+is.Why+": `cyfr-hostd home remove` takes away what is here of it")
+		return over(store.StandbyTaken, putBack+is.Why+". "+restored.Removes)
 	case restored.Offered:
 		return over(store.StandbyCleared, putBack+"the home is on its way to the node "+is.Node+": `cyfr-hostd transfer list` says how far it is")
 	}
@@ -158,6 +158,15 @@ func (e *Standbys) again(ctx context.Context, t *under, row store.Stand) error {
 			return err
 		}
 		return errors.New("hostd.db was put back, and what the home is by now was not known here until now: `cyfr-hostd standby list` says it, and whether this node stands by for the home still")
+	}
+	// It is on the disk that this node has the home before it opens, as of any that is taken over.
+	_, version, err := e.looksAt(ctx, t, row.Home)
+	if err != nil {
+		return err
+	}
+	row.State, row.Pinned = store.StandbyTaking, version
+	if err := e.is(t, row); err != nil {
+		return err
 	}
 	return e.opens(ctx, t, row, "")
 }

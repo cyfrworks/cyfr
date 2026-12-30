@@ -351,7 +351,8 @@ func types(t *testing.T, root string, args ...string) (out, said string, exit in
 // line that writes it down, where no cyfr-hostd serves that would, and what
 // it tells its operator of what cannot be undone.
 var beside = []string{`"msg":"command"`, "cyfr-hostd: a barred home opens again by", "cyfr-hostd: whoever opens this link administers", "is deleted here once it is open there",
-	"cyfr-hostd: hostd.db was put back", "cyfr-hostd: trusted again", "cyfr-hostd: no other node is trusted yet", "has to do with no other node before it is started again"}
+	"cyfr-hostd: hostd.db was put back", "cyfr-hostd: trusted again", "cyfr-hostd: no other node is trusted yet", "has to do with no other node before it is started again",
+	"cyfr-hostd: this cyfr-hostd has no object storage to ask", "and no restore of it is declared"}
 
 // does is types, of a command that is done, and that says nothing else.
 func does(t *testing.T, root string, args ...string) string {

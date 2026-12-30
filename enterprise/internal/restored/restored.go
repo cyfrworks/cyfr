@@ -30,6 +30,8 @@ const (
 	// stood by for.
 	Came
 	Stood
+	// Alone is of one that this node had, and with which nothing was under way.
+	Alone
 )
 
 // What is what a home is by now.
@@ -63,17 +65,35 @@ type Is struct {
 	Node string
 	// Opening is the last that the home had here, of Theirs and Offered.
 	Opening int64
+	// Claimed is whether there is a claim of the home, by which it is kept in object storage.
+	Claimed bool
 	// Why is what the claim says, and what this node signed, in words.
 	Why string
 }
+
+// Removes is what an operator is told of a home that is another node's by its claim, and of which
+// something is here: that may be the last there is.
+const Removes = "Look on the node that its claim names (`cyfr-hostd home list`): where the home is there, `cyfr-hostd home remove` takes away what is here of it. Where that node was put back to before it had the home, it says so itself, and `cyfr-hostd transfer list` has a transfer of the home here, whose `cyfr-hostd transfer abandon` has it open here again"
 
 // Of is what the home is for the node self. other is the other node of the row, and last the
 // last opening of the home that is known here. claim is nil where there is none, and signed is
 // nothing where this node signed the home over to nobody, or has had it since.
 func Of(self string, was Was, other string, last int64, claim *replica.Claim, signed identity.Handover) Is {
-	is := Is{Why: says(self, claim, signed)}
+	is := Is{Why: says(self, claim, signed), Claimed: claim != nil}
 	if claim != nil {
 		is.Node = claim.Owner
+	}
+	if was == Alone {
+		is.Why = claimed(self, claim) // Which is all that decides it.
+		// One without a claim is in no object storage. Of one that is offered to another it is
+		// known only by what was signed what is left to do: a transfer of it has a row again.
+		switch {
+		case claim == nil || claim.Owner == self && !claim.Retired && claim.OfferedTo == "":
+			is.What = Ours
+		case claim.Owner != self || claim.Retired:
+			is.What = Elsewhere
+		}
+		return is
 	}
 	// What it signed before the last opening that is known here is of an earlier stay.
 	over := signed.To != "" && signed.Opening >= last
@@ -112,27 +132,31 @@ func Of(self string, was Was, other string, last int64, claim *replica.Claim, si
 	return is
 }
 
-func says(self string, claim *replica.Claim, signed identity.Handover) string {
-	named := func(node string) string {
-		if node == self {
-			return "this node"
-		}
-		return "the node " + node
-	}
-	is := ""
+// claimed is what the claim says, in words.
+func claimed(self string, claim *replica.Claim) string {
 	switch {
 	case claim == nil:
-		is = "there is no claim of the home"
+		return "there is no claim of the home"
 	case claim.Retired:
-		is = "the home is removed by its claim"
-	default:
-		is = fmt.Sprintf("the home's claim names %s, by opening %d", named(claim.Owner), claim.Generation)
-		if claim.OfferedTo != "" {
-			is += ", and offers the home to " + named(claim.OfferedTo)
-		}
+		return "the home is removed by its claim"
 	}
+	is := fmt.Sprintf("the home's claim names %s, by opening %d", named(self, claim.Owner), claim.Generation)
+	if claim.OfferedTo != "" {
+		is += ", and offers the home to " + named(self, claim.OfferedTo)
+	}
+	return is
+}
+
+func named(self, node string) string {
+	if node == self {
+		return "this node"
+	}
+	return "the node " + node
+}
+
+func says(self string, claim *replica.Claim, signed identity.Handover) string {
 	if signed.To == "" {
-		return is + ", and this node has signed it over to nobody"
+		return claimed(self, claim) + ", and this node has signed it over to nobody"
 	}
-	return is + fmt.Sprintf(", and this node signed it over to %s after opening %d", named(signed.To), signed.Opening)
+	return claimed(self, claim) + fmt.Sprintf(", and this node signed it over to %s after opening %d", named(self, signed.To), signed.Opening)
 }

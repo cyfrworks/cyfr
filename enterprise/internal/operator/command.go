@@ -279,6 +279,11 @@ it be opened again. It prints the restore's id for each
 (CYFR_RESTORE_ID=home:restore), and last how many were declared
 (CYFR_RESTORE_DECLARED=). Where there are homes and nothing is held, it fails.
 
+The object storage is asked first whose each home is by now, also one that was put
+there only since the backup, and has to answer. One that is another node's is not
+declared and does not open here, and is named. That node is asked whether it has it once
+cyfr-hostd is started again: ` + "`transfer list`" + ` says what it answers.
+
 Held are the homes that ` + "`node bar`" + ` barred, and every home of a hostd.db that was
 put back, one too that was on its way to another node: it is on it still, and this
 is run if it stays. Held too is the trust in every node that such a hostd.db names: one
@@ -458,7 +463,9 @@ either of the two.
 On the node that the home was to leave it is refused once the home was handed over:
 the node that it went to alone may open it by then. Where that node says that it does
 not have the home, as one that was put back since does, the home stays all the same,
-and opens here again by what object storage has of it. ` + "`transfer list`" + ` says so.
+and opens here again by what object storage has of it. ` + "`transfer list`" + ` says so. That is
+so too of a home that the other node took over, or that went there long ago, if
+something of it is here still: there is a transfer of it by itself then.
 
 On the node that the home was to come to it is refused once the home was claimed there.
 Before that the home is given back, and what was made of it here is deleted.

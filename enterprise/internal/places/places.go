@@ -93,8 +93,9 @@ var (
 	// ErrNoPage is of what is at a home's page and is none, or not of the node that it
 	// is to be of.
 	ErrNoPage = errors.New("what the object storage has of where the home keeps something is not the word of the node that had it last")
-	errBusy   = errors.New("where the home keeps something is written by another node at the same time")
-	errNone   = errors.New("where the home keeps something is not in the object storage")
+	// ErrNone is of a home that has no page, and that is to have come from another node.
+	ErrNone = errors.New("where the home keeps something is not in the object storage")
+	errBusy = errors.New("where the home keeps something is written by another node at the same time")
 )
 
 // attempts is how often a page is read again that another node wrote meanwhile.
@@ -311,7 +312,7 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64, hand
 		case claim == nil || claim.Retired || claim.OfferedTo != b.self() && (claim.Owner != b.self() || claim.OfferedTo != ""):
 			return nil, replica.ErrElsewhere
 		case p == nil:
-			return nil, errNone
+			return nil, ErrNone
 		case p.signer() == b.self():
 			said, err := b.lists(p, b.self())
 			if err == nil && said.Came != this {
@@ -345,6 +346,10 @@ func (b *Book) Takes(ctx context.Context, home, from string, opening int64, hand
 // taken it, which it may have before the claim names it: then the handover alone is added,
 // also where this node was ended in between and does it again. Of a home that is no more
 // nothing is signed.
+//
+// One that it signed for another node after the same opening is of an offer that was not taken,
+// if the claim offers the home to this one by now, or names it: no two nodes have the home after
+// one opening. So that goes, and this is in its place.
 func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error {
 	signed, err := b.Key.HandsOver(home, to, opening)
 	if err != nil {
@@ -369,11 +374,13 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 			}
 			own = err != nil || said.Came.From != b.self() || said.Came.Opening < opening
 		}
-		// What it signed after that opening, or a later one, stands, and the list with it: the two
-		// are written at once. No two moves are of the same opening: it is this very one, or this
-		// node was put back since.
-		if p != nil && b.signed(p).Opening >= opening {
-			return nil, nil
+		// This very one stands, and the list with it: the two are written at once. So does one
+		// after a later opening: this node was put back since.
+		if p != nil {
+			was, has := b.signed(p), claim.Owner == to || mine
+			if was.Opening > opening || was.Opening == opening && (was.To == to || !has) {
+				return nil, nil
+			}
 		}
 		if p == nil {
 			p = &page{Home: home}
@@ -395,6 +402,43 @@ func (b *Book) Passes(ctx context.Context, home, to string, opening int64) error
 		}
 		return p, nil
 	})
+}
+
+// Stays has nothing stand there that this node signed over, of a home that is its own by its
+// claim, and that it offers to nobody any more: who was to have it did not take it, and is not
+// to be taken for the one that has it.
+func (b *Book) Stays(ctx context.Context, home string) error {
+	return b.turns(ctx, home, false, func(p *page, claim *replica.Claim) (*page, error) {
+		if p == nil || claim == nil || claim.Retired || claim.Owner != b.self() || claim.OfferedTo != "" {
+			return nil, nil
+		}
+		b.drops(p)
+		return p, nil
+	})
+}
+
+// Had are the nodes that had the home before this one, by what stands there: the one that the
+// home came here from, and each that signed it over. Whoever of them has something of it still
+// may have it back, where nothing of it is here. It is nobody's word, and is only whom to tell.
+func (b *Book) Had(ctx context.Context, home string) (nodes []string, err error) {
+	p, _, err := b.read(ctx, home)
+	if errors.Is(err, ErrNoPage) || err == nil && p == nil {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	nodes = append(nodes, p.signer())
+	if is, err := b.lists(p, b.self()); err == nil {
+		nodes = append(nodes, is.Came.From)
+	}
+	for _, text := range p.Handovers {
+		if one, err := identity.Says(text); err == nil {
+			nodes = append(nodes, one.From)
+		}
+	}
+	slices.Sort(nodes)
+	return slices.DeleteFunc(slices.Compact(nodes), func(id string) bool { return id == b.self() || !identity.IsID(id) }), nil
 }
 
 // shortens takes the handover away that is from longest ago.
