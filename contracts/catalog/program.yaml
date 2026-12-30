@@ -32,6 +32,7 @@ operations:
         hosts: { $ref: "#/$defs/Hosts" }
     answers:
       created: { $ref: "#/$defs/Made" }
+    comes_to: { created: done }
     words:
       title: Add this program
       sentence: It runs whatever it was written to do, with what you give it here.
@@ -73,6 +74,7 @@ operations:
         hosts: { $ref: "#/$defs/Hosts" }
     answers:
       updated: { $ref: "#/$defs/Made" }
+    comes_to: { updated: done }
     words:
       title: Change this program
       sentence: It runs whatever it was written to do, with what you give it here.
@@ -205,6 +207,7 @@ operations:
         required: [program]
         properties:
           program: { $ref: "#/$defs/Name" }
+    comes_to: { deleted: done }
     words:
       title: Remove this program
       sentence: Its sessions end, and what it kept in its folder is gone, its sign-in too.
@@ -246,6 +249,7 @@ operations:
         required: [session]
         properties:
           session: { $ref: "#/$defs/SessionName" }
+    comes_to: { opened: done, done: done }
     words:
       title: Program
       labels: { program: Program, act: Do }

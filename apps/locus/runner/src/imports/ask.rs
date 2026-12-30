@@ -134,8 +134,10 @@ async fn decided(
 /// Wait on the question numbered `ask_no`, a guarded call's, under the
 /// call's `ticket` until it is decided: none once the person, or a
 /// permission of theirs, allowed or denied it, the call to be posted again
-/// under its number for CYFR to answer as decided; otherwise what ended the
-/// wait, a wait answered no decision being lost.
+/// under its number for CYFR to answer as decided; otherwise CYFR's word for
+/// what ended the wait. The call was not posted again, so nothing of it was
+/// done, whatever became of the wait's own answer: one that is no decision,
+/// or that did not come, is a home that could not say, `unavailable`.
 pub async fn waited(
     host: &crate::attempt::Host,
     ask_no: u64,
@@ -143,8 +145,8 @@ pub async fn waited(
 ) -> wasmtime::Result<Option<Outcome>> {
     Ok(match decided(host, ask_no, ticket).await? {
         Ok(Some(Answer::Allowed | Answer::Denied)) => None,
-        Ok(_) => Some(Outcome::Lost),
-        Err(outcome) => Some(outcome),
+        Err(refused @ Outcome::Answered(Reading::Refused(_))) => Some(refused),
+        Ok(_) | Err(_) => Some(Outcome::Answered(Reading::Refused("unavailable"))),
     })
 }
 

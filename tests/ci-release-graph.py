@@ -28,7 +28,10 @@
 # digest this run pushed. The merge takes its image's two digests by exact
 # name and attests what it printed; the CLI release packs the scaffold and
 # writes release.json from the merged digests, validates it, signs it and
-# then runs GoReleaser; and the tags name the merged digests.
+# then runs GoReleaser, which publishes, as its last step: what comes after
+# begins from the published checksums in a job of its own, so that a release
+# is made once however often the rest is tried (check_retries); and the tags
+# name the merged digests.
 #
 # Beside it: that each job of suites.yml that runs an image of this tree's
 # runs the one release.yml pushed when it is a release's, by the artifact the
@@ -252,6 +255,13 @@ echo "version=$declared" >> "$GITHUB_OUTPUT"
 # release.json for GoReleaser to publish as the release's notes.
 NOTE_CHECK_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"'
 NOTE_WRITE_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"'
+# The schema's archive, of the image that the release publishes and the
+# fingerprint release.json has, before anything is signed.
+SCHEMA_RUN = """set -euo pipefail
+cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
+schema=$(jq -r .schema_fingerprint "$RUNNER_TEMP/release/release.json")
+python3 -I scripts/release/schema-archive.py make . "$GITHUB_REF_NAME" "$REGISTRY/cyfr@$cyfr" "$schema" "$RUNNER_TEMP/release/cyfr-schema.tar.gz"
+"""
 PRISM_KERNEL_RUN = (
     'python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" '
     '"$RUNNER_TEMP/release/prism-kernel.js"'
@@ -326,6 +336,7 @@ NAME_RUN = 'scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/di
 # safe to repeat, and a transparency log too slow to answer fails one run.
 SCAFFOLD_GLOB = "cyfr-scaffold.tar.gz"
 PRISM_KERNEL_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
+SCHEMA_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/cyfr-schema.tar.gz"
 SCAFFOLD_RUN = """set -euo pipefail
 cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
 locus=$(cat "$RUNNER_TEMP/merged/cyfr-locus/digest")
@@ -350,16 +361,22 @@ SIGN_RUN = (
     '--bundle "$RUNNER_TEMP/release/release.json.sigstore.json" '
     '"$RUNNER_TEMP/release/release.json"'
 )
-HASH_RUN = """set -euo pipefail
-checksum_file=$(echo "$ARTIFACTS" | jq -r '.[] | select(.type=="Checksum") | .path')
-echo "hashes=$(cat "apps/codex/$checksum_file" | base64 -w0)" >> "$GITHUB_OUTPUT"
-"""
-GORELEASER_STEP = {"id": "goreleaser", "uses": "goreleaser/goreleaser-action", "with": {
+# What comes after the publication begins from what was published, once it
+# verifies (scripts/ci/published-checksums.sh).
+PUBLISHED_RUN = 'scripts/ci/published-checksums.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt"'
+HASH_RUN = 'hashes=$(base64 -w0 < "$RUNNER_TEMP/checksums.txt")\necho "hashes=$hashes" >> "$GITHUB_OUTPUT"\n'
+GORELEASER_STEP = {"uses": "goreleaser/goreleaser-action", "with": {
     "version": "v2.20.4", "args": "release --clean --release-notes ${{ runner.temp }}/release/notes.md", "workdir": "apps/codex"},
     "env": {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "RELEASE_MANIFEST_DIR": "${{ runner.temp }}/release"}}
 # Tag-pinned on purpose: the SLSA verifier resolves the reusable builder by
 # its release tag.
 PROVENANCE = "slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0"
+
+
+# And whether the release that the suites were proved against is still the last
+# one: GitHub keeps the suites' answer too.
+STILL_LAST = {"env": {"GH_TOKEN": "${{ github.token }}"},
+              "run": 'scripts/ci/proved-against.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/proved/proved-against"'}
 
 
 def on_a_runner(needs, permissions, steps, runs_on="ubuntu-latest", when=HERE, **more):
@@ -404,20 +421,25 @@ JOBS = {
         artifact_up("merged-${{ matrix.image }}", "merged/digest"),
     ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
     "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {
-        "actions": "read", "contents": "write", "id-token": "write", "attestations": "write"}, [
+        "actions": "read", "contents": "write", "id-token": "write"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}},
         {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
-        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, MAY_RELEASE, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
+        artifact_down("proved-against", "${{ runner.temp }}/proved"),
+        {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, MAY_RELEASE, STILL_LAST, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
         {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
-        {"uses": "actions/attest-build-provenance", "with": {"subject-path": "apps/codex/dist/checksums.txt"}},
-        {"id": "hash", "env": {"ARTIFACTS": "${{ steps.goreleaser.outputs.artifacts }}"}, "run": HASH_RUN},
+    ], when=FOR_A_TAG),
+    "attest": on_a_runner(["release", *CHECKS], {"contents": "read", "id-token": "write", "attestations": "write"}, [
+        CHECKOUT, {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
+        {"run": PUBLISHED_RUN},
+        {"uses": "actions/attest-build-provenance", "with": {"subject-path": "${{ runner.temp }}/checksums.txt"}},
+        {"id": "hash", "run": HASH_RUN},
     ], when=FOR_A_TAG, outputs={"hashes": "${{ steps.hash.outputs.hashes }}"}),
     "provenance": {
-        "if": FOR_A_TAG, "needs": ["release", *CHECKS],
+        "if": FOR_A_TAG, "needs": ["attest", *CHECKS],
         "permissions": {"actions": "read", "id-token": "write", "contents": "write"}, "uses": PROVENANCE,
-        "with": {"base64-subjects": "${{ needs.release.outputs.hashes }}", "upload-assets": True}},
+        "with": {"base64-subjects": "${{ needs.attest.outputs.hashes }}", "upload-assets": True}},
     # The last there is: no public name leads to an image before the release
     # that names it by its digest is published.
     "tags": on_a_runner(["merge", "release", "provenance", *CHECKS], {"contents": "read", "packages": "write"}, [
@@ -538,6 +560,11 @@ RUNS_NONE = {
     "rings", "update-plan",
     # These two build an older commit's, which is no release's.
     "update-old-home", "update-old-locus"}
+# What the update proof wrote down of the last release, which the release job
+# reads: once it held, and from the last time that it was run.
+PROVED_AGAINST = {"uses": "actions/upload-artifact", "with": {
+    "name": "proved-against", "path": "${{ runner.temp }}/proved-against", "if-no-files-found": "error",
+    "retention-days": "${{ inputs.candidate && 30 || 1 }}", "overwrite": True}}
 # The steps of those jobs that test something and name no image: what they
 # read is no program of ours, or what the step before took out of the image.
 NAMES_NONE = {
@@ -604,6 +631,10 @@ def check_candidate(suites, action):
               for name, job in suites["jobs"].items() for step in job.get("steps", []) if proof in str(step.get("run"))]
     if proofs != [(proof, name, HOSTS) for proof, name in HOSTING_PROOFS.items()]:
         return f"suites.yml proves the hosting daemon by {proofs}, not each of {sorted(HOSTING_PROOFS)} once, on {HOSTS}"
+    its = [{k: v for k, v in step.items() if k != "name"} for step in suites["jobs"]["update"]["steps"]]
+    reason = len(its) < 2 or '--record "$RUNNER_TEMP/proved-against"' not in str(its[-2].get("run")) or step_differs(its[-1], PROVED_AGAINST)
+    if reason:
+        return f"suites.yml's update does not end by handing on which release it was proved against: {reason}"
     steps = action["runs"]["steps"]
     for step, want in zip(steps, CANDIDATE_STEPS):
         reason = step_differs(step, want)
@@ -691,8 +722,43 @@ def check_tokens(wf):
     return None
 
 
+# --- a release that is tried again ---
+
+# What makes a release: its manifest signed, and GoReleaser, which publishes.
+MAKES_IT = ("cosign sign-blob", "goreleaser/goreleaser-action")
+
+
+def run_again(wf, failed):
+    """The jobs that `gh run rerun --failed` runs when this one failed: it, and
+    each that waits for it, which was passed over."""
+    again = {failed}
+    while more := {j for j, job in wf["jobs"].items() if j not in again and again & set(needs_of(job))}:
+        again |= more
+    return again
+
+
+def check_retries(wf):
+    """A release is signed and published once. Its publication is the last step of
+    one job, so that what fails after it is of a later job, and that one is run
+    again with none that makes the release, and with nothing of its own to begin
+    from but what is kept: what was published, or a job's artifact or output."""
+    makes = {j for j, job in wf["jobs"].items() for step in job.get("steps", [])
+             if any(it in str(step.get("run")) + str(step.get("uses")) for it in MAKES_IT)}
+    if len(makes) != 1:
+        return f"the release is made in {sorted(makes)}, not in one job"
+    maker = makes.pop()
+    if "goreleaser-action" not in str(wf["jobs"][maker]["steps"][-1].get("uses")):
+        return f"{maker} goes on once the release is published, and what fails then can only be tried again by publishing twice"
+    if wf["jobs"][maker].get("outputs"):
+        return f"{maker} hands on {sorted(wf['jobs'][maker]['outputs'])}, which is not of what was published"
+    for job in run_again(wf, maker) - {maker}:
+        if maker in run_again(wf, job):
+            return f"{job}, tried again, makes the release again"
+    return None
+
+
 def refusal(wf, full):
-    return check_graph(wf) or check_failures_pass_nothing(wf) or check_tokens(wf) or check_workflow(wf, full)
+    return check_graph(wf) or check_retries(wf) or check_failures_pass_nothing(wf) or check_tokens(wf) or check_workflow(wf, full)
 
 
 def steps_using(job, action):
@@ -893,6 +959,7 @@ ATTACHED = [
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json",
     PRISM_KERNEL_GLOB,
+    SCHEMA_GLOB,
 ]
 # GoReleaser refuses a dirty tree, so what the job writes into the
 # checkout before it runs is ignored by git.
@@ -926,8 +993,8 @@ def check_goreleaser(config):
     # The scaffold names the images a CYFR runs, and is fetched by its
     # checksum: it is in the signed checksums.
     summed = [e.get("glob") for e in (config.get("checksum") or {}).get("extra_files") or []]
-    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB]:
-        return f".goreleaser.yml's checksums sum {summed}, not the scaffold and browser kernel"
+    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB, SCHEMA_GLOB]:
+        return f".goreleaser.yml's checksums sum {summed}, not the scaffold, the browser kernel and the schema's archive"
     # A release has nothing for Homebrew, whose tap this workflow holds no
     # token of.
     for key in ("homebrew_casks", "brews"):
@@ -2674,12 +2741,21 @@ MUTANTS = [
     ("the hosting image's schema not asked", replace_in_step("release", "manifest.sh", ' "$REGISTRY/cyfr-enterprise@$enterprise"', "")),
     ("the hosting image's schema read from a tag",
      replace_in_step("release", "manifest.sh", "cyfr-enterprise@$enterprise", "cyfr-enterprise:$GITHUB_REF_NAME")),
+    ("the schema not archived", remove_step("release", "schema-archive.py")),
+    ("the schema archived of a tag's image", replace_in_step("release", "schema-archive.py", '"$REGISTRY/cyfr@$cyfr"', '"$REGISTRY/cyfr:$GITHUB_REF_NAME"')),
+    ("the schema archived once the release is signed", move_step("release", "schema-archive.py", "release-note.sh")),
+    ("the schema archived without the manifest's fingerprint", replace_in_step("release", "schema-archive.py", '"$schema"', '"$(scripts/release/schema.sh)"')),
     ("no manifest validation", remove_step("release", "--manifest")),
     ("the manifest validation with an if:", put_on("release", "--manifest", if_="github.event_name == 'push'")),
     ("the manifest validated inside the checkout", replace_in_step("release", "--manifest", '"$RUNNER_TEMP/release/release.json"', "apps/codex/release.json")),
     ("the manifest signed before its validation", move_step("release", "sign-blob", "--manifest")),
     ("a release that is tried again on the answer of its first try", remove_step("release", "release-commit.sh")),
     ("the commit asked about once the manifest is signed", move_step("release", "release-commit.sh", "release-note.sh")),
+    ("a release that follows one its suites never saw", remove_step("release", "proved-against.sh")),
+    ("the last release asked about once the manifest is signed", move_step("release", "proved-against.sh", "release-note.sh")),
+    ("the last release asked about on the first try alone", put_on("release", "proved-against.sh", if_="github.run_attempt == 1")),
+    ("continue-on-error on the last release's question", put_on("release", "proved-against.sh", **MAY_FAIL)),
+    ("the last release compared with itself", replace_in_step("release", "proved-against.sh", '"$RUNNER_TEMP/proved/proved-against"', '<(scripts/ci/last-schema.sh schema)')),
     ("the commit asked about before the manifest is written", move_step("release", "release-commit.sh", "scaffold.sh")),
     ("the commit asked about again on the first try alone", put_on("release", "release-commit.sh", if_="github.run_attempt == 1")),
     ("continue-on-error on the commit's second proof", put_on("release", "release-commit.sh", **MAY_FAIL)),
@@ -2693,7 +2769,7 @@ MUTANTS = [
     ("the manifest signed once", replace_in_step("release", "sign-blob", "scripts/ci/retry.sh ", "")),
     ("the manifest's bundle under another name", replace_in_step("release", "sign-blob", "release.json.sigstore.json", "release.json.bundle")),
     ("the release note not written", remove_step("release", "release-note.sh")),
-    ("the release note written after GoReleaser", move_step("release", "release-note.sh", "attest-build-provenance")),
+    ("the release note written after GoReleaser", move_step("release", "release-note.sh", None)),
     ("GoReleaser before the manifest's signature", move_step("release", "goreleaser-action", "sign-blob")),
     ("GoReleaser without the release note", give("release", "goreleaser-action", args="release --clean")),
     ("GoReleaser's notes from another file", give("release", "goreleaser-action", args="release --clean --release-notes ${{ runner.temp }}/release/other.md")),
@@ -2701,8 +2777,19 @@ MUTANTS = [
     ("no RELEASE_MANIFEST_DIR on GoReleaser", change_step("release", "goreleaser-action", lambda s: s["env"].pop("RELEASE_MANIFEST_DIR"))),
     ("a RELEASE_MANIFEST_DIR that is not the manifest's",
      change_step("release", "goreleaser-action", lambda s: s["env"].update(RELEASE_MANIFEST_DIR="${{ runner.temp }}"))),
-    ("no attestation of the checksums", remove_step("release", "attest-build-provenance")),
-    ("the provenance of other files", replace_in_step("release", "checksum_file", '"Checksum"', '"Archive"')),
+    # What comes after the publication.
+    ("the checksums attested by the job that publishes", lambda wf: wf["jobs"]["release"]["steps"].append(wf["jobs"]["attest"]["steps"].pop(3))),
+    ("the digests told by the job that publishes", on_job("release", lambda j: j.update(outputs={"hashes": "x"}))),
+    ("the release published once more to attest it", add_step("attest", {"uses": "goreleaser/goreleaser-action@" + "0" * 40})),
+    ("the attestation before the release", lambda wf: (needs_dropped("attest", "release")(wf), wf["jobs"]["release"]["needs"].append("attest"))),
+    ("no attestation of the checksums", remove_step("attest", "attest-build-provenance")),
+    ("checksums attested that nobody verified", replace_in_step(
+        "attest", "published-checksums.sh", PUBLISHED_RUN, 'gh release download "$GITHUB_REF_NAME" --pattern checksums.txt --output "$RUNNER_TEMP/checksums.txt"')),
+    ("the checksums of another release", replace_in_step("attest", "published-checksums.sh", '"$GITHUB_REF_NAME"', '"$(scripts/ci/published-releases.sh | head -n 1)"')),
+    ("the attestation of what this run has and did not publish", give("attest", "attest-build-provenance", subject_path="apps/codex/dist/checksums.txt")),
+    ("the provenance of other files", replace_in_step("attest", "hashes=", "checksums.txt", "other.txt")),
+    ("contents: write on the attestation", on_job("attest", lambda j: j["permissions"].update(contents="write"))),
+    ("a check dropped from the attestation's needs", needs_dropped("attest", "security")),
     # The provenance.
     ("the provenance of another job's output", on_job("provenance", lambda j: j["with"].update({"base64-subjects": "x"}))),
     ("another provenance generator", on_job("provenance", lambda j: j.update(uses=PROVENANCE.replace("v2.1.0", "main")))),
@@ -2827,6 +2914,11 @@ CANDIDATE_MUTANTS = [
     ("the hosting machine's image made again for a release", add("homes", {"run": IN_ITS_PLACE[HOSTS]["run"]}, -1)),
     ("the hosting machine's image made for a release, in its place", swap("hosting", lambda s: "hosting-image.sh" in str(s.get("run")), {"run": IN_ITS_PLACE[HOSTS]["run"]})),
     *[(f"the release's hosting image not set out, in {job}", on_suite(job, lambda j: j["steps"].remove(step_of(j, lambda s: HOSTS in str(s.get("with")))))) for job in ("hosting", "homes")],
+    ("which release was proved against not handed on", on_suite("update", lambda j: j["steps"].pop())),
+    ("which release was proved against not written down", on_suite("update", lambda j: j["steps"][-2].update(
+        run=j["steps"][-2]["run"].replace(' --record "$RUNNER_TEMP/proved-against"', "")))),
+    ("which release was proved against handed on though the proof failed", on_suite("update", lambda j: j["steps"][-1].update({"if": "always()"}))),
+    ("which release was proved against gone when the release is tried again", on_suite("update", lambda j: j["steps"][-1]["with"].update({"retention-days": 1}))),
     ("suites that are a release's unless they are not", lambda suites, action: suites["on" if "on" in suites else True]["workflow_call"]["inputs"]["candidate"].update(default=True)),
     ("the candidate by a tag of the registry's", on_candidate(lambda steps: steps[1].update(run='docker pull "ghcr.io/cyfrworks/$IMAGE:latest" && docker tag "ghcr.io/cyfrworks/$IMAGE:latest" "$TAG"'))),
     ("the candidate by amd64's digest on both", on_candidate(lambda steps: steps[0]["with"].update(name="digest-${{ inputs.image }}-amd64"))),
@@ -2871,7 +2963,8 @@ def attach(change):
 
 GORELEASER_MUTANTS = [
     ("the scaffold not summed", lambda c: c["checksum"].pop("extra_files")),
-    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop()),
+    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop(1)),
+    ("the schema's archive not summed", lambda c: c["checksum"]["extra_files"].pop()),
     ("a file more summed", lambda c: c["checksum"]["extra_files"].append({"glob": "dist/other"})),
     ("the changelog disabled", lambda c: c.update(changelog={"disable": True})),
     ("the changelog disabled by a template", lambda c: c.update(changelog={"disable": "{{ true }}"})),

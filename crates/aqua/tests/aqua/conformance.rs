@@ -16,7 +16,7 @@ use aqua::ops::{
     ThreadList, ThreadStop, ThreadUpdate,
 };
 use arca::AthanorRead;
-use prima::op::{Bounded, CallerClass, Effect, ScopeClass, TurnApproval};
+use prima::op::{Bounded, CallerClass, Effect, Reduces, ScopeClass, TurnApproval};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId,
@@ -400,6 +400,11 @@ fn the_six_families_keep_to_their_ceiling_and_to_what_a_turn_and_a_chat_may_call
     assert_eq!(
         named(&|decl| decl.effect == Effect::Destructive),
         these(&["note.remove"])
+    );
+    // What only takes away is let through though the disk is nearly full.
+    assert_eq!(
+        named(&|decl| decl.reduces_authority != Reduces::No),
+        these(&["thread.stop"])
     );
 }
 

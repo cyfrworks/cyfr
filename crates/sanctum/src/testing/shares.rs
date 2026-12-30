@@ -209,16 +209,42 @@ pub async fn resident(sanctum: &Sanctum, person: PersonId) {
 /// All of `person`'s waits from here on, as once their account could not be
 /// read for too long.
 pub async fn pauses(sanctum: &Sanctum, person: PersonId) {
+    paused(sanctum, person, crate::rows::Paused::All).await;
+}
+
+/// The same, of somebody nobody else reaches but by a chat or a webhook: what
+/// comes by those waits, and they themselves go on.
+pub async fn pauses_from_outside(sanctum: &Sanctum, person: PersonId) {
+    paused(sanctum, person, crate::rows::Paused::Reached).await;
+}
+
+async fn paused(sanctum: &Sanctum, person: PersonId, how: crate::rows::Paused) {
     let core = sanctum.core.clone();
     let paused = sanctum.core.store.write(Lane::Control, move |tx| {
         let rows = core.rows_mut(tx);
         if let Some(mut row) = rows.person(person)? {
-            row.paused = crate::rows::Paused::All;
+            row.paused = how;
             rows.set_person(&row)?;
         }
         Ok::<_, Refusal>(())
     });
     paused.await.expect("the person's row is written");
+}
+
+/// `person`'s account is read again and believed, and what waited goes on.
+pub async fn resumes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let resumed = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        match rows.person(person)? {
+            Some(mut row) => {
+                row.read_at = tx.now().0;
+                crate::people::resume(&rows, row)
+            }
+            None => Ok(()),
+        }
+    });
+    resumed.await.expect("the person's row is written");
 }
 
 /// The home last read `person`'s account `ago_ms` before now.
@@ -248,6 +274,7 @@ async fn admitted(sanctum: &Sanctum, person: PersonId, account: String, log: Str
             log,
             read_at: now,
             paused: crate::rows::Paused::No,
+            closed_after: None,
         })?;
         rows.add_athanor(&AthanorRow {
             id: athanor_of(person),

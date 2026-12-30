@@ -8,7 +8,7 @@ use std::net::IpAddr;
 
 use prima::confirm::Reference;
 use prima::teller::CredentialKind;
-use prima::{EntryId, Reason, ShareId, SharedThreadId};
+use prima::{EntryId, Reason, SessionId, ShareId, SharedThreadId};
 use sanctum::Client;
 use sanctum::ops::{
     AthanorErase, AthanorGet, ChannelCreate, ChannelList, ChannelRevoke, ChannelUpdate,
@@ -239,7 +239,7 @@ async fn every_operation(
         PairingRemove: json!({ "device": "a" }),
         PairingSettle: json!({ "device": "a", "verdict": "refuse" }),
         PairingWaiting: json!({}),
-        SessionEnd: json!({}),
+        SessionEnd: json!({ "session": SessionId::mint(1, [1; 10]) }),
         SessionList: json!({}),
         SessionLock: json!({ "proof": {} }),
         SessionUnlock: json!({}),
