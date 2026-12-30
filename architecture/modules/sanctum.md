@@ -161,6 +161,7 @@ impl Foundation {
 pub struct Ports {
     pub catalog: Catalog,
     pub entries: Arc<dyn EntryFacts>,       pub tools: Arc<dyn ToolProxy>,
+    pub definitions: Arc<dyn Definitions>,
     pub fences: Arc<dyn ExecutionFences>,   pub handlers: Arc<dyn Handlers>,
     pub directory: Arc<dyn DirectoryTransport>,
     pub custody: Custody,                   pub tasks: Arc<dyn Tasks>,
@@ -174,6 +175,7 @@ Each port in `Ports` is supplied by a higher layer or by `cyfrd` during startup 
 | `catalog` | Generated catalog table (`cyfrd`) | Closed set of generated operations and streams the Gate will admit |
 | `EntryFacts` | `compendium::ports::Facts` | Whether a release exists here, and its manifest digest. Reads only through the `AthanorRead` it receives and holds no state |
 | `ToolProxy` | `opus::ports::ToolTable` | The declaration of a tool offered by an external server, looked up by name. Reads only through the supplied transaction and holds no state |
+| `Definitions` | `opus::ports::DefinitionTable` | What a change to something a person defined adds, and how each part of it stood, for its confirmation; or why that change cannot be made (§4.10). It is asked for the `program_definition` row of the confirmation table alone. Reads only through the supplied transaction and holds no state |
 | `ExecutionFences` | `cyfrd` over stateless `opus::ports::Fences` and `aqua::ports::Fences` | `holds(&AthanorRead, Execution) -> Result<bool, Refusal>`: verifies that a claimed run attempt or turn step fence is still live inside the caller's transaction. From the same row, `read_scopes(rows, execution)` answers what the execution has drawn on so far, and `place(rows, execution)` answers a turn's own thread and its `beside` (§4.12) |
 | `Handlers` | `cyfrd`'s roster | Routes an admitted call or stream subscription by name to its owning domain handler/stream source and returns the outcome |
 | `DirectoryTransport` | `cyfrd` | Fetches raw account directory log bytes over the pinned transport |
@@ -200,7 +202,7 @@ Every Sanctum table lives in the `Security` scope, so no other crate can query i
 | `sanctum_vault_envelopes` | *athanor*. Entry, revision, sealed bytes (multiple revisions coexist while an active attempt's disclosure references an older revision) |
 | `sanctum_shares` | *athanor* (the owner's). Subject (a vault entry or a reagent), audience (a person, a shared thread's seated members, or everyone in the home), caps, state |
 | `sanctum_share_uses` | *athanor* (the owner's). Share, person, day, usage count |
-| `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, audience revision for an `aloud` line, revision, state, verdict, deadline |
+| `sanctum_cards` | *athanor*. Every authority card: kind, requester and its call number, digest, preview, how what a definition is of stood, audience revision for an `aloud` line, revision, state, verdict, deadline |
 | `sanctum_answers` | *athanor*. Standing answers only: caller, line digest, allow or deny verdict, entry or share, expiry (`until`) |
 | `sanctum_disclosures` | *athanor*. Attempt, entry, revision, field—written before the disclosed value leaves |
 | `sanctum_decisions` | Actor, operation, scope, class, payload sizes, digests, idempotency key, persisted `read_scopes` for keyed replay, start and end timestamps (kept 30 days, by the one retention constant of §4.12; anonymous refusals are counted in memory with zero database writes) |
@@ -279,7 +281,7 @@ Every person admitted to a home has one private athanor that tracks their lifecy
 - An athanor is created with its person in a single transaction and belongs to them permanently. No operation transfers ownership, adds another member, or creates a second athanor for the same person.
 - No operation takes an athanor ID as an argument; the athanor is always derived from the caller. The only cross-athanor mechanism is an explicit share (§4.6).
 - An administrator can archive a person's athanor, inspect its storage size, and erase it unread after the retention period, but cannot open or read it.
-- Purging runs via `sanctum.athanor.purging` ([Arca](arca.md) §4.4): every domain deletes its own data first, and Sanctum deletes the athanor record last.
+- Purging runs via `sanctum.athanor.purging` ([Arca](arca.md) §4.4): every domain deletes its own data first, and Sanctum deletes the athanor record last. The person stays known to the door, whose list then says `erased` of them: the home has nothing they kept any more. The disk of their programs is not waited for. Opus asks Locus to remove it once its own rows are gone, and asks again until Locus has ([Opus](opus.md)), so it may still be there while Locus is away. Whether they are let in is said apart from that: somebody let in again has nothing here until they sign in.
 
 ### 4.4 Shared threads
 
@@ -411,6 +413,8 @@ Every card follows one lifecycle state machine:
 
 - **Commit before stream:** Raising a card commits its row inside the requester's transaction and emits the `sanctum.card.raised` signal. The `system.cards` stream on the system lane reads those rows and delivers them to every surface that person has open; surfaces connecting later catch up from the open rows.
 - **Card payload and untrusted text:** A card holds its kind, owning person, requester, digest of what is asked, a preview of at most 32 labeled facts of at most 512 characters each, revision, and deadline. Prompt wording comes strictly from the catalog or manifest; external text lives in a dedicated untrusted field and is rendered inert.
+- **What a change of a definition shows** *(Not built yet for a program)*: What the change adds stands first, each part of it whole and apart from the next. Then come the rest, with what leaving an argument out allows said as well, and how each part that changes stood until now. What stays or stood may be shortened to one fact; what is added never is. The thing's owner says all of this for the revision the change was made from, through `Definitions`, and a change it would refuse is refused before anyone signs. A credential its person took back, or changed, is given again only by a card that says so. A card keeps a digest of what it said first and of how each credential the change gives stood then: which secret its person entered or which account they authorized, and all they said of it. An account whose tokens were only renewed stands as it did. The digest is compared once more as the call is let in, and in the transaction that makes the change. Where it is another, nothing is written and another card is asked for.
+- **What is removed takes its cards with it:** As a definition is removed, each confirmation that waits for it is withdrawn, and one that was signed and not used lets nothing on (`Cards::removed`).
 - **Single settlement operation:** Any card settles via `system.settle {card, revision, verdict}`, with `signed` beside a *sign*. The first settlement wins; a later attempt returns `conflict` with the recorded verdict.
 - **Strict ownership:** Only the person who owns the run, turn, or change may settle the card (for a shared resource, that is its owner). Nobody else—including an administrator—can view or settle it.
 - **One action, one card:** A person is never asked twice for the same action.

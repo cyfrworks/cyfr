@@ -11,8 +11,8 @@ use arca::{Lane, ReadTx, StandingRev, WriteTx};
 use prima::op::{CallerClass, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
-    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, SharedThreadId, Stage,
-    StandingId, StreamDecl,
+    Class, GateRejection, OpDecl, PersonId, Reason, Refusal, Revision, ScopeSet, SharedThreadId,
+    Stage, StandingId, StreamDecl,
 };
 
 use crate::Core;
@@ -327,24 +327,33 @@ fn written(why: &Refusal) -> Option<String> {
     serde_json::to_string(why).ok()
 }
 
+/// Why a call is refused, and what that is told from.
+type Why = (Refusal, ScopeSet);
+
 /// What an earlier call under the same key says of this one.
-fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Recorded, Refusal> {
+fn again(core: &Core, earlier: &DecisionRow, row: &DecisionRow) -> Result<Recorded, Why> {
+    let nothing = ScopeSet::new;
     if earlier.named != row.named || earlier.digest != row.digest {
-        return Err(KEY_TAKEN);
+        return Err((KEY_TAKEN, nothing()));
     }
     if earlier.ended_at.is_none() {
         let at_work = core.at_work.has(RecordId(earlier.id));
-        return Err(if at_work { STILL_AT_WORK } else { NOT_KNOWN });
+        let why = if at_work { STILL_AT_WORK } else { NOT_KNOWN };
+        return Err((why, nothing()));
     }
+    let read = earlier.read_scopes.as_deref();
+    let read: Option<ScopeSet> = read.and_then(|text| serde_json::from_str(text).ok());
     match &earlier.refusal {
         None => {
-            let read = earlier.read_scopes.as_deref();
-            let read = read.and_then(|text| serde_json::from_str(text).ok());
-            let read = read.ok_or(NOT_KNOWN)?;
+            let read = read.ok_or_else(|| (NOT_KNOWN, nothing()))?;
             Ok(Recorded::Again(RecordId(earlier.id), read))
         }
-        // Its owner refused it, and refuses it so again.
-        Some(why) => Err(serde_json::from_str(why).unwrap_or(NOT_KNOWN)),
+        // Its owner refused it, and refuses it so again: from what that was
+        // told from, which a refusal of before this was kept does not say.
+        Some(why) => {
+            let why = serde_json::from_str(why).unwrap_or(NOT_KNOWN);
+            Err((why, read.unwrap_or_default()))
+        }
     }
 }
 
@@ -385,7 +394,7 @@ fn record(
     refused: Option<Refusal>,
     tried: Option<Tried>,
     (once, recorded): (bool, bool),
-) -> Result<Result<Recorded, Refusal>, Refusal> {
+) -> Result<Result<Recorded, GateRejection>, Refusal> {
     let (rows, now) = (core.rows_mut(tx), tx.now().0);
     row.at = now;
     let counted = match tried.filter(|_| is_counted(refused.as_ref())) {
@@ -398,7 +407,7 @@ fn record(
         _ => None,
     };
     let decided = match (refused, held) {
-        (Some(why), _) => Err(why),
+        (Some(why), _) => Err((why, ScopeSet::new())),
         (None, Some(earlier)) => match again(core, &earlier, &row) {
             Ok(repeat) => return Ok(Ok(repeat)),
             Err(why) => Err(why),
@@ -406,7 +415,7 @@ fn record(
         (None, None) => Ok(()),
     };
     match decided {
-        Err(why) => {
+        Err((why, read)) => {
             // A call that was refused holds no key, and none is kept of it:
             // whoever is refused writes no text of their own choosing into
             // the home.
@@ -414,7 +423,7 @@ fn record(
             row.refusal = written(&why);
             row.ended_at = Some(now);
             rows.add_decision(&mut row)?;
-            Ok(Err(why))
+            Ok(Err(GateRejection::from(why).told_from(read)))
         }
         Ok(()) if !recorded => Ok(Ok(Recorded::First(None))),
         // A subscription is decided and has no answer to wait for.
@@ -468,14 +477,14 @@ impl Judge for Live {
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
-        found: &'a Found,
+        basis: &'a Basis,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         let (held, members) = (core.clone(), asked.0.clone());
         let change = deck::Drawn::new().map(|drawn| deck::Change {
             decl,
             digest: met.digest,
-            found: *found,
+            basis: basis.clone(),
             session: met.caller.session().map(|session| session.id()),
             device: met.caller.device().map(|device| device.home().clone()),
             confirmation: met.confirmation,
@@ -571,10 +580,8 @@ impl Judge for Live {
                 row.ended_at = Some(tx.now().0);
                 row.answer_bytes = ended.bytes as u64;
                 // Told to whoever makes the call again.
-                let repeats = row.keyed && ended.refused.is_none();
-                row.read_scopes = repeats
-                    .then(|| serde_json::to_string(&ended.read).ok())
-                    .flatten();
+                let read = row.keyed.then(|| serde_json::to_string(&ended.read).ok());
+                row.read_scopes = read.flatten();
                 rows.set_decision(&row).map_err(Refusal::from)
             });
             // An ending that is not written is what `uncertain` is said of.

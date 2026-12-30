@@ -252,6 +252,23 @@ async fn a_refusal_names_what_its_owner_said_it_was_told_from() {
         assert_eq!(*refused.read(), ScopeSet::from_iter(read));
     }
 
+    // Refused again under its key, it is told from the same.
+    let unanswerable = |finds: Option<ScopeId>| {
+        move |call: Admitted<Note>| -> Answer {
+            call.drew_on(finds.expect("it is asked once"));
+            Box::pin(async { Err(Repeat::<Note>::unanswerable()) })
+        }
+    };
+    let gate = sanctum.gate();
+    let mut told = Vec::new();
+    for finds in [Some(lent), None] {
+        let refused =
+            gate.answer::<Note>(&me, keyed("k0", "none"), unanswerable(finds), notes.again());
+        told.push(refused.await.unwrap_err());
+    }
+    assert_eq!(*told[0].read(), ScopeSet::from_iter([lent]));
+    assert_eq!(told[0], told[1]);
+
     // One who may not be told an answer again is told that there was one.
     let first = |call: Admitted<Note>| {
         call.drew_on(lent);

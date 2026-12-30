@@ -34,6 +34,7 @@ mod replica;
 mod reserve;
 mod schema;
 mod sql;
+mod storage;
 mod store;
 #[cfg(feature = "testkit")]
 pub mod testkit;
@@ -44,7 +45,7 @@ mod witness;
 pub use aside::{Holder, schema_fingerprint};
 pub use blob::{BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, Quota, StagedBlob};
 pub use domain::{
-    BlobColumn, Change, Domain, DomainSpec, Export, Migration, Query, SearchIndex, Shape,
+    BlobColumn, Change, Domain, DomainSpec, Export, Migration, Query, RowBytes, SearchIndex, Shape,
     Statement, Statements, Table, TableScope,
 };
 pub use error::StoreError;
@@ -53,6 +54,7 @@ pub use event::{
     RECORDS_KEPT, Reaction, RecordKind, unheard,
 };
 pub use replica::{Replica, Upkeep};
+pub use storage::{RowQuota, StorageAllowance, StorageCeiling};
 pub use store::{
     FileStanding, Lane, LeaseKeeper, LeaseLost, OpenError, Opening, ReserveState, Store, Waits,
     WallTime,
