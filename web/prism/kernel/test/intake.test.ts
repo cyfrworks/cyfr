@@ -941,7 +941,7 @@ test("the share form offers what can be shared and with whom by what each is cal
   assert.equal(dialog.open, false);
   await opensShare(home);
   // Only a key that no code sees can be shared, and two of one name are told apart. Nobody shares with themself.
-  assert.deepEqual(words("What"), [["", "Choose one"], [fixtureId("ent", 1), "OpenAI, sent to api.openai.com (1 of 2)"], [fixtureId("ent", 2), "OpenAI, sent to api.openai.com (2 of 2)"]]);
+  assert.deepEqual(words("What"), [["", "Choose one"], [fixtureId("ent", 1), "OpenAI (1 of 2), sent to api.openai.com"], [fixtureId("ent", 2), "OpenAI (2 of 2), sent to api.openai.com"]]);
   // One that the home would refuse as it is stands beside them with what it lacks, and what it never shares is not there.
   assert.deepEqual(dialog.querySelectorAll("li").map((one) => one.textContent), ["Wide, sent to api.openai.com"]);
   assert.match(dialog.textContent, /Name a path below \/ for it under Credentials first, such as \/v1\./);

@@ -14,7 +14,7 @@ import { type Credential, type Destination, type Held, destinationOf, documentOf
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
-import { type Choice, type Lendable, type Names, type Sits, apart, called as calledHere, lendable, sharedThreads } from "../../shared/src/names.ts";
+import { type Choice, type Names, type Sits, apart, called as calledHere, lendable, sharedThreads } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
@@ -314,7 +314,9 @@ export class Forms {
     const names: Names = new Map(everyone.map(({ person, name }) => [String(person), typeof name === "string" ? name : undefined]));
     const name = (person: string) => calledHere(person, names, mine);
     // The home says of each whether it can be shared. One that has to be narrowed first is shown with that, and is no choice.
-    const offered = apart(lendable(entries.filter(({ shareable }) => shareable !== undefined) as unknown as Lendable[]), [CHOOSE]);
+    const lent = entries.filter(({ shareable }) => shareable !== undefined);
+    const called = new Map(lendable(lent.map(({ entry, name }) => [String(entry), String(name)])));
+    const offered = lent.map(({ entry, hosts }): Choice => [String(entry), `${called.get(String(entry))}, sent to ${(hosts as string[]).join(", ")}`]);
     const isWide = (of: string) => entries.some(({ entry, shareable }) => entry === of && shareable !== "now");
     return {
       what: offered.filter(([of]) => !isWide(of)),

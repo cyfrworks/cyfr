@@ -248,7 +248,7 @@ async fn a_share_is_signed_for_and_made_once() {
         [
             ("Shared with", &*someone),
             ("Uses a day", "2 for each person, 5 in all"),
-            ("What", "OpenAI, sent to api.example.com"),
+            ("What", "OpenAI"),
             ("Sent to", "https://api.example.com:443"),
             ("With the methods", "POST"),
             ("Under the paths", "/v1"),
@@ -396,8 +396,7 @@ async fn a_share_is_asked_about_as_it_is_now() {
     Does::Renames.to(&home, &me).await;
     let anew = asked(home.share_call(&me, raw(args)).await);
     assert_ne!(anew, card);
-    home.shows(&me, anew, &["Another, sent to api.example.com"])
-        .await;
+    home.shows(&me, anew, &["Another"]).await;
     let waiting = home.waiting(&me).await;
     assert_eq!(waiting.iter().map(|it| it.card).collect::<Vec<_>>(), [anew]);
 }
@@ -462,8 +461,7 @@ async fn whom_a_share_is_with_is_changed_from_what_it_was() {
     let to = |audience: Value| json!({ "share": share, "audience": audience });
     let signed = async |args: &Value| {
         let card = asked(home.audience_call(&me, raw(args.clone())).await);
-        home.shows(&me, card, &["OpenAI, sent to api.example.com", "/v1"])
-            .await;
+        home.shows(&me, card, &["OpenAI", "/v1"]).await;
         answer(home.signs(&me, &alice(), card).await);
         card
     };
@@ -508,8 +506,7 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
     let with_them = json!({ "thread": thread });
     let args = json!({ "subject": KEY, "audience": with_them });
     let card = asked(home.share_call(&me, raw(args)).await);
-    home.shows(&me, card, &["OpenAI, sent to api.example.com", &group])
-        .await;
+    home.shows(&me, card, &["OpenAI", &group]).await;
 
     let share = home.lends_key(owner, KEY, json!({ "person": bob })).await;
     let mut before = end(bob);
@@ -524,10 +521,7 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
             let fact = shown.facts.iter().find(|it| it.label == label);
             fact.map(|it| it.value.clone())
         };
-        assert_eq!(
-            says("What").as_deref(),
-            Some("OpenAI, sent to api.example.com")
-        );
+        assert_eq!(says("What").as_deref(), Some("OpenAI"));
         assert_eq!(says("Shared with"), Some(now.clone()));
         assert_eq!(says("Shared until now with"), Some(before));
         let limits = "No limit, for each person and in all";
@@ -573,24 +567,21 @@ async fn what_reads_alike_is_told_apart_as_where_it_was_chosen() {
         home.update(&me, json!({ "entry": KEY, "name": "Café" }))
             .await,
     );
-    assert_eq!(what(KEY).await, "Café, sent to api.example.com");
+    assert_eq!(what(KEY).await, "Café");
     let spare = lendable("Cafe\u{301}\u{200b}", SPARE, 1);
     testing::store(&home.sanctum, owner, CredentialKind::ApiKey, spare).await;
-    assert_eq!(what(KEY).await, "Café, sent to api.example.com (1 of 2)");
-    assert_eq!(what(SPARE).await, "Café, sent to api.example.com (2 of 2)");
+    assert_eq!(what(KEY).await, "Café (1 of 2)");
+    assert_eq!(what(SPARE).await, "Café (2 of 2)");
     // As it is where whom one is shared with changes.
     let share = home.lends_key(owner, SPARE, json!({ "person": bob })).await;
     let args = json!({ "share": share, "audience": EVERYONE() });
     let changed = home.audience_call(&me, raw(args)).await;
-    assert_eq!(
-        fact(&home, &me, changed, "What").await,
-        "Café, sent to api.example.com (2 of 2)"
-    );
+    assert_eq!(fact(&home, &me, changed, "What").await, "Café (2 of 2)");
     // One that somebody called so themselves is another than the one that
     // was given that number.
     let named = lendable("Café (2 of 2)", NAMED, 1);
     testing::store(&home.sanctum, owner, CredentialKind::ApiKey, named).await;
-    let says = "Café (2 of 2), sent to api.example.com";
+    let says = "Café (2 of 2)";
     assert_eq!(what(NAMED).await, says);
     let share = home.lends_key(owner, NAMED, json!({ "person": bob })).await;
     let args = json!({ "share": share, "audience": EVERYONE() });
@@ -598,7 +589,7 @@ async fn what_reads_alike_is_told_apart_as_where_it_was_chosen() {
     assert_eq!(fact(&home, &me, changed, "What").await, says);
     // One that was thrown away is nothing to tell it from.
     answer(home.revoke(&me, KEY).await);
-    assert_eq!(what(SPARE).await, "Café, sent to api.example.com");
+    assert_eq!(what(SPARE).await, "Café");
 
     let (one, other) = (home.group(&me, &[bob]).await, home.group(&me, &[bob]).await);
     let mut said = Vec::new();
@@ -612,6 +603,53 @@ async fn what_reads_alike_is_told_apart_as_where_it_was_chosen() {
     ends.sort_unstable();
     assert_eq!(ends, ["(1 of 2)", "(2 of 2)"], "{said:?}");
     assert!(said.iter().all(|it| it.contains(", begun ")), "{said:?}");
+}
+
+/// Whatever a credential goes to and whatever people wrote, there is a card for
+/// it: every host is said whole, and a path or a title that has no room is
+/// shortened with a sign.
+#[tokio::test]
+async fn there_is_a_card_for_a_share_however_much_it_names() {
+    let (home, me, bob) = owned().await;
+    let label = "h".repeat(60);
+    let host = |nth: usize| format!("{nth}{label}.{label}.{label}.{label}.example");
+    let hosts: Vec<_> = (10..26).map(host).collect();
+    assert_eq!(hosts[0].len(), 253);
+    let paths = (10..22).map(|nth| format!("/{nth}{}", "p".repeat(400)));
+    let paths: Vec<_> = paths.collect();
+    let mut key = a_key(&"n".repeat(80), "api_key", KEY, 1);
+    key["destination"]["hosts"] = json!(hosts);
+    key["destination"]["paths"] = json!(paths);
+    home.stores(&me, key).await;
+
+    // A note is one character as it is written, and three as it is composed.
+    let mut threads = Vec::new();
+    for _ in 0..2 {
+        let thread = home.group(&me, &[bob]).await;
+        let title = json!({ "thread": thread, "title": "\u{1d160}".repeat(120) });
+        answer(home.asks(&me, "shared_thread.update", raw(title)).await);
+        threads.push(json!({ "thread": thread }));
+    }
+    let shows = async |card| {
+        let facts = home.card(&me, card).await.facts;
+        let said: Vec<_> = facts.iter().map(|it| &*it.value).collect();
+        let said = said.join(" ");
+        assert!(hosts.iter().all(|host| said.contains(&**host)));
+        assert!(paths.iter().all(|path| said.contains(&path[..254])));
+        let with = facts.iter().filter(|it| it.label.starts_with("Shared"));
+        assert!(with.clone().all(|it| it.value.contains("…”, begun ")));
+        with.count()
+    };
+    let args = json!({ "subject": KEY, "audience": threads[0] });
+    let card = asked(home.share_call(&me, raw(args.clone())).await);
+    assert_eq!(shows(card).await, 1);
+    answer(home.signs(&me, &alice(), card).await);
+    let shared = answer(home.share_call(&me, with(card, args)).await);
+    let args = json!({ "share": shared["shared"]["share"], "audience": threads[1] });
+    let card = asked(home.audience_call(&me, raw(args.clone())).await);
+    assert_eq!(shows(card).await, 2);
+    answer(home.signs(&me, &alice(), card).await);
+    answer(home.audience_call(&me, with(card, args)).await);
 }
 
 /// A card is for whom it names: once somebody else goes by that name, or the

@@ -13,6 +13,7 @@ use icu_normalizer::ComposingNormalizerBorrowed;
 use prima::words::{time, titled};
 use prima::{PersonId, SharedThreadId};
 
+use crate::deck::shortened;
 use crate::rows::{EntryRow, Kept, ThreadKind, ThreadState};
 use crate::shares::shareable;
 use crate::tables::Rows;
@@ -22,6 +23,9 @@ const TAIL: usize = 4;
 /// How many of those who sit somewhere one line names before it counts the
 /// rest.
 const FEW: usize = 3;
+/// The most of a title that is said, with a sign where it goes on: as much as
+/// somebody may write, some of which takes more once it is composed.
+const MOST_TITLE_CHARS: usize = 120;
 
 /// `words` as whoever reads them sees them: a letter looks the same however its
 /// accent is spelled.
@@ -167,6 +171,8 @@ pub(crate) fn thread(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) 
         return Ok("A thread you are not in".to_owned());
     };
     let (kind, title, few, all) = &this;
+    let title = title.as_ref();
+    let title = title.map(|title| shortened(title, MOST_TITLE_CHARS));
     let few = few.iter().map(|other| called(rows, *other, reader));
     let words = sitting(
         *kind,
@@ -192,25 +198,21 @@ pub(crate) fn thread(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) 
     Ok(shown.unwrap_or(words))
 }
 
-/// What each credential that can be shared is called where one is chosen, of
-/// its id, its name and the hosts it may be sent to.
-fn lendable(credentials: &[(String, String, Vec<String>)]) -> BTreeMap<String, String> {
-    let choices = credentials.iter().map(|(id, name, hosts)| {
-        let name = titled(name).unwrap_or_else(|| "No name".to_owned());
-        (id.clone(), format!("{name}, sent to {}", hosts.join(", ")))
-    });
+/// What each of `credentials`, an id and a name, is called where one is chosen
+/// to be shared: by its name, with a number where another reads alike. Where it
+/// may be sent is said beside that.
+fn lendable(credentials: &[(String, String)]) -> BTreeMap<String, String> {
+    let name = |name: &str| titled(name).unwrap_or_else(|| "No name".to_owned());
+    let choices = credentials.iter();
+    let choices = choices.map(|(id, it)| (id.clone(), name(it)));
     apart(&choices.collect::<Vec<_>>())
 }
 
-/// What the credential `entry`, which can be shared, is called to whose it is:
-/// the very words they chose it by.
+/// What the credential `entry`, which can be shared, is called to whose it is.
 pub(crate) fn credential(rows: &Rows<'_, '_>, entry: &EntryRow) -> Kept<String> {
     let entries = rows.entries(entry.athanor)?.into_iter();
     let entries = entries.filter(|row| shareable(row).is_some());
-    let credentials = entries.map(|row| {
-        let hosts = row.destination.hosts.iter().map(ToString::to_string);
-        (row.id.to_string(), row.name, hosts.collect())
-    });
+    let credentials = entries.map(|row| (row.id.to_string(), row.name));
     let mut shown = lendable(&credentials.collect::<Vec<_>>());
     Ok(shown.remove(&entry.id.to_string()).unwrap_or_default())
 }
@@ -265,13 +267,8 @@ mod tests {
             pairs.map(pair).collect()
         };
         for case in vectors.cases("credentials") {
-            let all = case["all"].as_array().unwrap().iter().map(|it| {
-                let hosts = it[2].as_array().unwrap().iter();
-                let hosts = hosts.map(|host| text(host).to_owned()).collect();
-                (text(&it[0]).to_owned(), text(&it[1]).to_owned(), hosts)
-            });
             let shown = pairs(&case["shown"]).into_iter().collect();
-            assert_eq!(lendable(&all.collect::<Vec<_>>()), shown, "{case}");
+            assert_eq!(lendable(&pairs(&case["all"])), shown, "{case}");
         }
         for case in vectors.cases("choices") {
             let shown = pairs(&case["shown"]).into_iter().collect();

@@ -16,7 +16,7 @@ use prima::{
 use super::read;
 use crate::called;
 use crate::cards::{Also, Arguments, Called, Says};
-use crate::deck::{self, Stands, inert};
+use crate::deck::{self, Stands, inert, shortened};
 use crate::gate::{CallKey, Found};
 use crate::ops::share::{
     Audience as Named, AudienceEveryone, Caps, Offered, Share, ShareAudienceArgs, ShareCreateArgs,
@@ -156,11 +156,12 @@ impl Lending<'_> {
             said.push(Also::says("joins", "Whoever joins later", JOINS));
         }
         said.extend(goes(&row.destination));
-        let sit = [Some(self.audience), self.by.map(|it| it.audience)].map(|of| match of {
-            Some(Audience::Thread(thread)) => seated(rows, thread),
-            _ => Ok(Vec::new()),
+        let [now, before] = [Some(self.audience), self.by.map(|it| it.audience)].map(|of| {
+            Ok::<_, Refusal>(match of {
+                Some(Audience::Thread(thread)) => Some(sits(rows, thread)?),
+                _ => None,
+            })
         });
-        let [now, before] = sit;
         let kept = (deck::bound(&row)?, &row.name, revision, since);
         let stands = Stands::of(said, &(kept, &what, &with, now?, before?))?;
         let lent = if self.by.is_some() {
@@ -174,10 +175,12 @@ impl Lending<'_> {
     }
 }
 
-/// Everybody who sits in `thread`, by their ids and in the order of them.
-fn seated(rows: &Rows<'_, '_>, thread: SharedThreadId) -> Kept<Vec<PersonId>> {
+/// The title of `thread`, whole, and everybody who sits there, by their ids and
+/// in the order of them.
+fn sits(rows: &Rows<'_, '_>, thread: SharedThreadId) -> Kept<(Option<String>, Vec<PersonId>)> {
+    let title = rows.thread(thread)?.map(|row| row.title);
     let seats = rows.seats(thread)?.into_iter();
-    Ok(seats.map(|seat| seat.person).collect())
+    Ok((title, seats.map(|seat| seat.person).collect()))
 }
 
 /// What a confirmation names whom something is shared with by, and whom it was.
@@ -203,6 +206,10 @@ fn limits(each: Option<u64>, all: Option<u64>) -> String {
     }
 }
 
+/// The most of a path that is said, with a sign where it goes on: any two fit
+/// one fact, so a card has room for the most that a credential goes to.
+const MOST_PATH_CHARS: usize = 255;
+
 /// Where what is lent is sent, and with which requests.
 fn goes(to: &Destination) -> [Also; 3] {
     let list = |name, label, items: Vec<String>| Also {
@@ -214,7 +221,8 @@ fn goes(to: &Destination) -> [Also; 3] {
     let hosts = to.hosts.iter();
     let hosts = hosts.map(|host| format!("{scheme}://{host}:{}", to.port));
     let methods = to.methods.iter().map(|method| method.word().to_owned());
-    let paths = to.paths.iter().map(|path| inert(&path.to_string()));
+    let paths = to.paths.iter();
+    let paths = paths.map(|path| shortened(&inert(&path.to_string()), MOST_PATH_CHARS));
     [
         list("hosts", "Sent to", hosts.collect()),
         list("methods", "With the methods", methods.collect()),
