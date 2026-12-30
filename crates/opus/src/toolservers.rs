@@ -306,7 +306,7 @@ pub(crate) fn shows(
         None => shown.push(every()),
         Some(patterns) => {
             let let_in = |it: &&String| {
-                tools::are_offered(was.patterns.as_deref(), std::slice::from_ref(*it))
+                tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(*it)))
             };
             let (before, new): (Vec<_>, Vec<_>) = patterns.iter().partition(let_in);
             if before.is_empty() {

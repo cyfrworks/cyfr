@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
-use arca::{AthanorGrant, Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
+use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
 use prima::chat::{Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::{Destination, Method, Target};
