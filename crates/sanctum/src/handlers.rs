@@ -20,7 +20,7 @@ mod vault;
 pub(crate) use door::called as whom;
 #[cfg(feature = "testkit")]
 pub(crate) use share::audience_of;
-pub(crate) use share::{lending, names as lent};
+pub(crate) use share::{lending, says_whom};
 pub(crate) use vault::{
     BINDING, called, kind_word, may_be_entered, narrows, read, replacing, shown_too, stays_first,
 };

@@ -2379,6 +2379,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
  "hpke",
+ "icu_normalizer",
  "p256",
  "prima",
  "sanctum",

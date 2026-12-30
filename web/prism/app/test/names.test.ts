@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Names, called, sharedThreads, titled } from "../../shared/src/names.ts";
+import { type Choice, type Names, apart, called, sharedThreads, titled } from "../../shared/src/names.ts";
 
 interface Case {
   why: string;
@@ -21,6 +21,7 @@ const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/n
   refused: string[];
   people: (Case & { person: string; says: string })[];
   threads: (Case & { kind: "group" | "pair"; others: string[]; seated: number; title?: string; says: string })[];
+  choices: { why: string; all: Choice[]; shown: Choice[] }[];
 };
 const names = ({ everyone }: Case): Names => new Map(everyone.map(([id, name]) => [id, name ?? undefined]));
 
@@ -36,6 +37,10 @@ test("a title has nothing in it that nobody sees, which is what a home takes out
   }
   for (const { written, shown } of vectors.titles) assert.equal(titled(written), shown);
   for (const written of vectors.refused) assert.equal(titled(written), undefined);
+});
+
+test("what reads alike is told apart as on a card of the home's", () => {
+  for (const { why, all, shown } of vectors.choices) assert.deepEqual(apart(all, []), shown, why);
 });
 
 test("people and threads are called as a card of the home's calls them", () => {

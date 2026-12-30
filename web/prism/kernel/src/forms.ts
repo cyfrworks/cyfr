@@ -346,7 +346,7 @@ export class Forms {
       const of = audience.value;
       this.status.textContent = "";
       if (of === "person") who.replaceChildren(held?.person.length ? field("Who", person) : el("p", {}, "Nobody else is here yet."));
-      else if (of === "thread") who.replaceChildren(held?.thread.length ? field("Which thread", thread) : el("p", {}, "You sit in no shared thread."));
+      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Whoever joins a group later can use it too, and reads what you call it then.")] : [el("p", {}, "You sit in no shared thread.")]));
       else who.replaceChildren();
     };
     const shows = (now: Shareable) => {

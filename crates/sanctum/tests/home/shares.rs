@@ -246,8 +246,7 @@ async fn a_share_is_signed_for_and_made_once() {
         shown,
         [
             ("Shared with", &*someone),
-            ("Uses a day: each_person", "2"),
-            ("Uses a day: everyone", "5"),
+            ("Uses a day", "2 for each person, 5 in all"),
             ("What", "OpenAI"),
             ("Sent to", "https://api.example.com:443"),
             ("With the methods", "POST"),
@@ -511,7 +510,7 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
     let share = home.lends_key(owner, KEY, json!({ "person": bob })).await;
     let mut before = end(bob);
     for (audience, now) in [
-        (with_them, group),
+        (with_them, group.clone()),
         (EVERYONE(), "Everyone in this CYFR".to_owned()),
     ] {
         let args = json!({ "share": share, "audience": audience });
@@ -524,6 +523,13 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
         assert_eq!(says("What").as_deref(), Some("OpenAI"));
         assert_eq!(says("Shared with"), Some(now.clone()));
         assert_eq!(says("Shared until now with"), Some(before));
+        let limits = "No limit, for each person and in all";
+        assert_eq!(says("Uses a day").as_deref(), Some(limits));
+        assert_eq!(says("Whoever joins later").is_some(), now == group);
+        // A title is what somebody wrote, and nothing else here is.
+        for fact in &shown.facts {
+            assert_eq!(fact.untrusted, fact.value == group, "{}", fact.label);
+        }
         let written = serde_json::to_string(&shown.facts).unwrap();
         for id in ["usr_", "sth_", "shr_", "ent_"] {
             assert!(!written.contains(id), "{written}");
@@ -537,13 +543,159 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
     let offered = home.share_list(&his, json!({})).await["shares"]["offered"].take();
     let expected = json!([{ "share": share, "subject": KEY, "name": "OpenAI", "owner": owner }]);
     assert_eq!(offered, expected);
+}
 
-    // Of two whose names read alike the card says which it is.
-    let spare = lendable("OpenAI\u{200b}", SPARE, 1);
+/// What one fact of the card says that `call` is asked for.
+async fn fact(home: &Home, me: &Caller, call: Outcome, label: &str) -> String {
+    let facts = home.card(me, asked(call)).await.facts;
+    let fact = facts.into_iter().find(|it| it.label == label);
+    fact.expect("the card says so").value
+}
+
+/// Choices that read alike are told apart on the card as in the list they are
+/// chosen from, and by nothing that is not there any more.
+#[tokio::test]
+async fn what_reads_alike_is_told_apart_as_where_it_was_chosen() {
+    let (home, me, bob) = keeping().await;
+    let owner = person_of(&me);
+    let what = async |entry: &str| {
+        let args = json!({ "subject": entry, "audience": EVERYONE() });
+        fact(&home, &me, home.share_call(&me, raw(args)).await, "What").await
+    };
+    answer(
+        home.update(&me, json!({ "entry": KEY, "name": "Café" }))
+            .await,
+    );
+    assert_eq!(what(KEY).await, "Café");
+    let spare = lendable("Cafe\u{301}\u{200b}", SPARE, 1);
     testing::store(&home.sanctum, owner, CredentialKind::ApiKey, spare).await;
-    let args = json!({ "subject": SPARE, "audience": EVERYONE() });
-    let card = asked(home.share_call(&me, raw(args)).await);
-    home.shows(&me, card, &[&format!("OpenAI ({SPARE})")]).await;
+    assert_eq!(what(KEY).await, "Café (1 of 2)");
+    assert_eq!(what(SPARE).await, "Café (2 of 2)");
+    // As it is where whom one is shared with changes.
+    let share = home.lends_key(owner, SPARE, json!({ "person": bob })).await;
+    let args = json!({ "share": share, "audience": EVERYONE() });
+    let changed = home.audience_call(&me, raw(args)).await;
+    assert_eq!(fact(&home, &me, changed, "What").await, "Café (2 of 2)");
+    // One that was thrown away is nothing to tell it from.
+    answer(home.revoke(&me, KEY).await);
+    assert_eq!(what(SPARE).await, "Café");
+
+    let (one, other) = (home.group(&me, &[bob]).await, home.group(&me, &[bob]).await);
+    let mut said = Vec::new();
+    for thread in [one, other] {
+        let args = json!({ "subject": SPARE, "audience": { "thread": thread } });
+        let call = home.share_call(&me, raw(args)).await;
+        said.push(fact(&home, &me, call, "Shared with").await);
+    }
+    let ends = said.iter().map(|it| &it[it.len() - 8..]);
+    let mut ends: Vec<_> = ends.collect();
+    ends.sort_unstable();
+    assert_eq!(ends, ["(1 of 2)", "(2 of 2)"], "{said:?}");
+    assert!(said.iter().all(|it| it.contains(", begun ")), "{said:?}");
+}
+
+/// A card is for whom it names: once somebody else goes by that name, or the
+/// thread is another by its title or by who sits there, nothing is shared by it
+/// and its owner is asked anew, whether or not they had signed.
+#[tokio::test(start_paused = true)]
+async fn a_card_holds_for_whom_it_names_and_for_nobody_else() {
+    let (home, me, bob) = keeping().await;
+    let thread = home.group(&me, &[bob]).await;
+    let third = testing::neighbour(&home.sanctum, 1003).await;
+    let args = json!({ "subject": KEY, "audience": { "thread": thread } });
+    let mut card = asked(home.share_call(&me, raw(args.clone())).await);
+    for (is_signed, renames) in [(false, true), (true, true), (false, false), (true, false)] {
+        if is_signed {
+            answer(home.signs(&me, &alice(), card).await);
+        }
+        if renames {
+            let title = format!("Weekly {is_signed}");
+            let title = json!({ "thread": thread, "title": title });
+            answer(home.asks(&me, "shared_thread.update", raw(title)).await);
+        } else if is_signed {
+            answer(home.removes(&me, thread, third).await);
+        } else {
+            answer(home.adds(&me, thread, third).await);
+        }
+        let anew = asked(home.share_call(&me, with(card, args.clone())).await);
+        assert_ne!(anew, card, "signed {is_signed}, renamed {renames}");
+        card = anew;
+    }
+
+    let [her, him] = [1001, 1002].map(|nth| testing::neighbour(&home.sanctum, nth));
+    let (her, him) = (her.await, him.await);
+    for person in [her, him] {
+        testing::comes(&home.sanctum, person).await;
+    }
+    home.directory.names("neighbour-1001.dir.test", "first");
+    testing::reads_names(&home.sanctum).await;
+    home.clock.advance_ms(DAY_MS - 1_000);
+    let me = home.alice().await;
+    let args = json!({ "subject": KEY, "audience": { "person": her } });
+    let card = asked(home.share_call(&me, raw(args.clone())).await);
+    home.shows(&me, card, &["@first"]).await;
+    answer(home.signs(&me, &alice(), card).await);
+    // The name goes to somebody else within the day.
+    home.directory.names("neighbour-1001.dir.test", "second");
+    home.directory.names("neighbour-1002.dir.test", "first");
+    home.clock.advance_ms(1_001);
+    testing::reads_names(&home.sanctum).await;
+    let anew = asked(home.share_call(&me, with(card, args)).await);
+    assert_ne!(anew, card);
+    home.shows(&me, anew, &["@second"]).await;
+    let none = json!({ "yours": [], "offered": [], "more": false });
+    assert_eq!(home.share_list(&me, json!({})).await["shares"], none);
+}
+
+/// The name of whoever was removed is an administrator's to read, and the owner
+/// of a share with them can have it be with others all the same.
+#[tokio::test(start_paused = true)]
+async fn whoever_was_removed_is_nobody_by_name_on_a_card() {
+    let home = home();
+    let admin = home.alice().await;
+    let owner = testing::let_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let other = testing::carol();
+    let her = testing::let_in(&home.sanctum, &other).await;
+    let share = home.lends(owner, json!({ "person": her })).await;
+    home.directory.names(&other.identifier, "former-member");
+    testing::comes(&home.sanctum, her).await;
+    testing::reads_names(&home.sanctum).await;
+    super::door::keeps_out(&home, &admin, &other).await;
+    let args = json!({ "share": share, "audience": EVERYONE() });
+    let card = asked(home.audience_call(&him, raw(args.clone())).await);
+    let facts = home.card(&him, card).await.facts;
+    let before = facts.iter().find(|it| it.label == "Shared until now with");
+    assert_eq!(before.unwrap().value, "Somebody who is not here any more");
+    answer(home.signs(&him, &bob(), card).await);
+    answer(home.audience_call(&him, with(card, args)).await);
+}
+
+/// Shares of one credential with one person are told apart by how often each
+/// may be used, which goes on with whomever it is shared with next.
+#[tokio::test]
+async fn a_change_of_whom_a_share_is_with_says_how_often_it_may_be_used() {
+    let (home, me, bob) = keeping().await;
+    for (caps, says) in [
+        (
+            json!({ "each_person": 1 }),
+            "1 for each person, no limit in all",
+        ),
+        (
+            json!({ "everyone": 5 }),
+            "No limit for each person, 5 in all",
+        ),
+        (json!({}), "No limit, for each person and in all"),
+    ] {
+        let args = json!({ "subject": KEY, "audience": { "person": bob }, "caps": caps });
+        let card = asked(home.share_call(&me, raw(args.clone())).await);
+        home.shows(&me, card, &[says]).await;
+        answer(home.signs(&me, &alice(), card).await);
+        let made = answer(home.share_call(&me, with(card, args)).await);
+        let args = json!({ "share": made["shared"]["share"], "audience": EVERYONE() });
+        let call = home.audience_call(&me, raw(args)).await;
+        assert_eq!(fact(&home, &me, call, "Uses a day").await, says);
+    }
 }
 
 /// A call with a key that was done is told what it did, whatever became of the

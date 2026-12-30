@@ -7,11 +7,14 @@
 //! same on the card. `contracts/vectors/names.json` holds both to them. Nothing
 //! is decided by any of it: a call names each by its id.
 
+use std::collections::{BTreeMap, BTreeSet};
+
+use icu_normalizer::ComposingNormalizerBorrowed;
 use prima::words::{time, titled};
 use prima::{PersonId, SharedThreadId};
 
-use crate::cards::Says;
 use crate::rows::{EntryRow, Kept, ThreadKind, ThreadState};
+use crate::shares::shareable;
 use crate::tables::Rows;
 
 /// The fewest letters of an id that tell apart two people nothing else does.
@@ -19,6 +22,43 @@ const TAIL: usize = 4;
 /// How many of those who sit somewhere one line names before it counts the
 /// rest.
 const FEW: usize = 3;
+
+/// `words` as whoever reads them sees them: a letter looks the same however its
+/// accent is spelled.
+fn composed(words: &str) -> String {
+    let nfc = ComposingNormalizerBorrowed::new_nfc();
+    nfc.normalize(words).into_owned()
+}
+
+/// `choices`, each an id and what it is called, with what each is called where
+/// no two may read alike: those that still would are numbered, by their ids.
+fn apart(choices: &[(String, String)]) -> BTreeMap<String, String> {
+    let mut alike: BTreeMap<Vec<u16>, (String, BTreeSet<&str>)> = BTreeMap::new();
+    for (id, words) in choices {
+        let words = composed(words);
+        let of = alike.entry(words.encode_utf16().collect());
+        of.or_insert_with(|| (words, BTreeSet::new())).1.insert(id);
+    }
+    // A number is given only where nothing else is called just that.
+    let mut taken: BTreeSet<_> = alike.values().map(|(words, _)| words.clone()).collect();
+    let mut shown = BTreeMap::new();
+    for (words, ids) in alike.values() {
+        for (nth, id) in (1..).zip(ids) {
+            let mut label = words.clone();
+            if ids.len() > 1 {
+                let numbered = format!("{words} ({nth} of {})", ids.len());
+                let mut more = (2..).map(|more| format!("{numbered} ({more})"));
+                label.clone_from(&numbered);
+                while taken.contains(&label) {
+                    label = more.next().unwrap_or_default();
+                }
+                taken.insert(label.clone());
+            }
+            shown.insert((*id).to_owned(), label);
+        }
+    }
+    shown
+}
 
 /// The letters of an id, which are ASCII, without what every id of its kind
 /// begins with.
@@ -47,10 +87,17 @@ fn whom(id: &str, name: Option<&str>, alike: &[String]) -> String {
     }
 }
 
+/// A title as it stands between marks, with none of them in it, so that whatever
+/// somebody wrote there is taken for no person. None where nothing of it is
+/// seen.
+fn as_title(text: &str) -> Option<String> {
+    let title = composed(&titled(text)?);
+    Some(title.replace(['“', '”', '„', '‟', '"'], "'"))
+}
+
 /// What a thread is called whose others are `all`, the first of them called
-/// `few`. A title stands between marks, and has none of them in it: whatever
-/// somebody wrote there is taken for no person.
-fn sitting(kind: ThreadKind, few: &[String], all: usize, title: &str) -> String {
+/// `few`.
+fn sitting(kind: ThreadKind, few: &[String], all: usize, title: Option<&str>) -> String {
     let named = few.join(", ");
     let who = match all.saturating_sub(few.len()) {
         _ if few.is_empty() => None,
@@ -61,18 +108,23 @@ fn sitting(kind: ThreadKind, few: &[String], all: usize, title: &str) -> String 
         ThreadKind::Pair => format!("With {} alone", who.as_deref().unwrap_or("one person")),
         ThreadKind::Group => format!("Group with {}", who.as_deref().unwrap_or("nobody else")),
     };
-    match titled(title) {
+    match title {
         None => sits,
-        Some(title) => format!(
-            "{sits}: “{}”",
-            title.replace(['“', '”', '„', '‟', '"'], "'")
-        ),
+        Some(title) => format!("{sits}: “{title}”"),
     }
 }
 
-/// What `person` is called to `reader`, who is taken for nobody else.
-pub(crate) fn person(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) -> Kept<String> {
-    let name = rows.name(person)?;
+/// Whether `words`, for whom something is shared with, have a title in them:
+/// it is somebody's text, and nothing else that is said of anybody stands
+/// between such marks.
+pub(crate) fn has_title(words: &str) -> bool {
+    words.contains('“')
+}
+
+/// What `person` is called to `reader`, who is taken for nobody else. The name
+/// of somebody the home lets in no more is told to nobody here.
+fn called(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) -> Kept<String> {
+    let name = rows.named(person)?.and_then(|row| row.name);
     let alike = rows.people_called(name.as_ref())?.into_iter();
     let alike = alike.filter(|other| *other != person && *other != reader);
     let alike: Vec<_> = alike.map(|other| other.to_string()).collect();
@@ -80,46 +132,85 @@ pub(crate) fn person(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) ->
     Ok(whom(&person.to_string(), name.as_deref(), &alike))
 }
 
-/// The same of the thread `id` before what tells it from another.
-fn sits(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) -> Kept<Option<String>> {
+/// The same of somebody by themselves, who may be here no more.
+pub(crate) fn person(rows: &Rows<'_, '_>, person: PersonId, reader: PersonId) -> Kept<String> {
+    match rows.named(person)? {
+        Some(_) => called(rows, person, reader),
+        None => Ok("Somebody who is not here any more".to_owned()),
+    }
+}
+
+/// What a thread is told from another by: what it is, its title as it is read,
+/// and whoever else sits there, the first few of them and how many.
+type Sits = (ThreadKind, Option<String>, Vec<PersonId>, usize);
+
+/// The thread `id` as `reader`, who sits there, tells it from another. None of
+/// one that is closed.
+fn sits(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) -> Kept<Option<Sits>> {
     let open = |state| state == ThreadState::Open;
     let Some(row) = rows.thread(id)?.filter(|row| open(row.state)) else {
         return Ok(None);
     };
-    let mut others = rows.seats(id)?;
-    others.retain(|seat| seat.person != reader);
-    let few = others.iter().take(FEW);
-    let few = few.map(|seat| person(rows, seat.person, reader));
-    let few = few.collect::<Kept<Vec<_>>>()?;
-    Ok(Some(sitting(row.kind, &few, others.len(), &row.title)))
+    let others = rows.seats(id)?.into_iter().map(|seat| seat.person);
+    let others: Vec<_> = others.filter(|other| *other != reader).collect();
+    let few = others.iter().take(FEW).copied().collect();
+    Ok(Some((row.kind, as_title(&row.title), few, others.len())))
 }
 
-/// What the thread `id` is called to `reader`, who sits there. One that reads
-/// as another of theirs does says when it was begun.
+/// What the thread `id` is called to `reader`, who sits there. Those of theirs
+/// that read alike say when they were begun, and are numbered where that is the
+/// same too.
 pub(crate) fn thread(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) -> Kept<String> {
-    let Some(words) = sits(rows, id, reader)? else {
-        return Ok("A thread that is there no more".to_owned());
+    let seats = rows.seats_of(reader)?.into_iter().map(|seat| seat.thread);
+    let mut alike: Vec<_> = seats.collect();
+    let Some(this) = sits(rows, id, reader)?.filter(|_| alike.contains(&id)) else {
+        return Ok("A thread you are not in".to_owned());
     };
-    for seat in rows.seats_of(reader)? {
-        if seat.thread != id && sits(rows, seat.thread, reader)?.as_ref() == Some(&words) {
-            return Ok(format!("{words}, begun {}", time(id.minted_at())));
+    let (kind, title, few, all) = &this;
+    let few = few.iter().map(|other| called(rows, *other, reader));
+    let words = sitting(
+        *kind,
+        &few.collect::<Kept<Vec<_>>>()?,
+        *all,
+        title.as_deref(),
+    );
+    let mut others = Vec::new();
+    for thread in alike.drain(..).filter(|thread| *thread != id) {
+        if sits(rows, thread, reader)?.as_ref() == Some(&this) {
+            others.push(thread);
         }
     }
-    Ok(words)
+    if others.is_empty() {
+        return Ok(words);
+    }
+    others.push(id);
+    let told = others.iter().map(|thread| {
+        let begun = time(thread.minted_at());
+        (thread.to_string(), format!("{words}, begun {begun}"))
+    });
+    let shown = apart(&told.collect::<Vec<_>>()).remove(&id.to_string());
+    Ok(shown.unwrap_or(words))
 }
 
-/// What the credential `entry` is called to whose it is. Its id says which it is
-/// beside a name that another of theirs has as well.
-pub(crate) fn credential(rows: &Rows<'_, '_>, entry: &EntryRow) -> Kept<Says> {
-    let shown = |name: &str| titled(name).unwrap_or_else(|| "No name".to_owned());
-    let name = shown(&entry.name);
-    let entries = rows.entries(entry.athanor)?;
-    let is_one = |other: &EntryRow| other.id == entry.id || shown(&other.name) != name;
-    Ok(if entries.iter().all(is_one) {
-        Says::Name(name)
-    } else {
-        Says::NameAndId(name)
-    })
+/// What the credential `entry` is called to whose it is. Of those they may
+/// share that have the same name and go to the same hosts, each has its number:
+/// where it goes stands beside it.
+pub(crate) fn credential(rows: &Rows<'_, '_>, entry: &EntryRow) -> Kept<String> {
+    let name =
+        |row: &EntryRow| titled(&row.name).map_or_else(|| "No name".to_owned(), |it| composed(&it));
+    let words = |row: &EntryRow| {
+        let hosts = row.destination.hosts.iter().map(ToString::to_string);
+        let hosts: Vec<_> = hosts.collect();
+        format!("{}, sent to {}", name(row), hosts.join(", "))
+    };
+    let entries = rows.entries(entry.athanor)?.into_iter();
+    let entries = entries.filter(|row| shareable(row).is_some());
+    let choices: Vec<_> = entries
+        .map(|row| (row.id.to_string(), words(&row)))
+        .collect();
+    let shown = apart(&choices).remove(&entry.id.to_string());
+    let number = shown.and_then(|it| it.strip_prefix(&*words(entry)).map(str::to_owned));
+    Ok(name(entry) + &number.unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -130,7 +221,7 @@ mod tests {
     use super::*;
 
     /// What `id` is called in `case`, as `person` finds it among the rows.
-    fn called(case: &Value, id: &str) -> String {
+    fn called_in(case: &Value, id: &str) -> String {
         let everyone = case["everyone"].as_array().unwrap();
         let name = |of: &str| {
             let found = everyone.iter().find(|one| text(&one[0]) == of);
@@ -148,21 +239,36 @@ mod tests {
     fn people_and_threads_are_called_as_the_pages_call_them() {
         let vectors = own_vectors("names");
         for case in vectors.cases("people") {
-            let says = called(case, text(&case["person"]));
+            let says = called_in(case, text(&case["person"]));
             assert_eq!(says, text(&case["says"]), "{case}");
         }
         for case in vectors.cases("threads") {
             let others = case["others"].as_array().unwrap().iter();
-            let few: Vec<_> = others.take(FEW).map(|id| called(case, text(id))).collect();
+            let few: Vec<_> = others
+                .take(FEW)
+                .map(|id| called_in(case, text(id)))
+                .collect();
             let kind = match text(&case["kind"]) {
                 "pair" => ThreadKind::Pair,
                 _ => ThreadKind::Group,
             };
             let all = case["seated"].as_u64().unwrap() as usize - 1;
-            let title = case["title"].as_str().unwrap_or_default();
-            let says = sitting(kind, &few, all, title);
+            let title = case["title"].as_str().and_then(as_title);
+            let says = sitting(kind, &few, all, title.as_deref());
             assert_eq!(says, text(&case["says"]), "{case}");
         }
-        vectors.assert_sections(&["people", "threads"], &["refused", "titles", "unseen"]);
+        for case in vectors.cases("choices") {
+            let pairs = |of: &Value| -> Vec<(String, String)> {
+                let pairs = of.as_array().unwrap().iter();
+                let pair = |it: &Value| (text(&it[0]).to_owned(), text(&it[1]).to_owned());
+                pairs.map(pair).collect()
+            };
+            let shown = pairs(&case["shown"]).into_iter().collect();
+            assert_eq!(apart(&pairs(&case["all"])), shown, "{case}");
+        }
+        vectors.assert_sections(
+            &["choices", "people", "threads"],
+            &["refused", "titles", "unseen"],
+        );
     }
 }

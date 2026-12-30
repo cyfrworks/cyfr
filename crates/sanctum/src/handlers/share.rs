@@ -9,8 +9,8 @@ use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::{
-    AthanorId, Class, EntryId, OpDecl, Operation as _, PersonId, Reason, Refusal, ScopeId, ShareId,
-    Stage,
+    AthanorId, Class, EntryId, OpDecl, OpName, Operation as _, PersonId, Reason, Refusal, ScopeId,
+    ShareId, Stage,
 };
 
 use super::read;
@@ -27,7 +27,7 @@ use crate::ops::{
     ShareListAnswer, ShareRevoke, ShareRevokeAnswer,
 };
 use crate::people::Belief;
-use crate::rows::{Audience, EntryRow, Kept, ShareRow};
+use crate::rows::{Audience, Kept, ShareRow, ThreadKind};
 use crate::shares::{self, NOT_SHARED};
 use crate::tables::Rows;
 use crate::{Admitted, Core, Repeat, Sanctum, entropy};
@@ -108,27 +108,86 @@ struct Lending<'a> {
     /// changes.
     by: Option<&'a ShareRow>,
     audience: Audience,
+    /// How often it may be used, as far as the call says it.
+    caps: Option<&'a Caps>,
 }
 
 impl Lending<'_> {
-    /// What the confirmation of it says beside what was asked for: where that
-    /// goes. What is lent stands as its person named, entered and narrowed it,
-    /// at the revision of its share, and since they sit in the thread it is
-    /// lent to. Fails for what is lent to nobody however it is signed.
+    /// What the confirmation of it calls what was asked for, and what it says
+    /// beside that: whom it was with, how often it may be used, and where it
+    /// goes. It holds for all of that, as its person reads it, and for what is
+    /// lent as they named, entered and narrowed it, at the revision of its
+    /// share, and since they sit in the thread it is lent to. Fails for what is
+    /// lent to nobody however it is signed.
     fn shown(
         &self,
         rows: &Rows<'_, '_>,
         (person, athanor): (PersonId, AthanorId),
-    ) -> Result<Stands, Refusal> {
+    ) -> Result<(Called, Stands), Refusal> {
         let row = shares::may_share(rows, athanor, self.entry)?;
         shares::may_share_with(rows, person, self.audience)?;
-        let seat = match self.audience {
-            Audience::Thread(thread) => rows.seat(thread, person)?,
-            Audience::Person(_) | Audience::Everyone => None,
-        };
+        let (mut seat, mut is_group) = (None, false);
+        if let Audience::Thread(thread) = self.audience {
+            seat = rows.seat(thread, person)?;
+            is_group = rows
+                .thread(thread)?
+                .is_some_and(|row| row.kind == ThreadKind::Group);
+        }
         let (revision, since) = (self.by.map(|it| it.revision), seat.map(|it| it.since));
-        let shown = goes(&row.destination).into();
-        Stands::of(shown, &(deck::bound(&row)?, &row.name, revision, since))
+        let what = called::credential(rows, &row)?;
+        let with = whom(rows, self.audience, person)?;
+        let limits = match self.by {
+            Some(share) => limits(share.cap_each, share.cap_all),
+            None => {
+                let caps = |of: fn(&Caps) -> Option<u64>| self.caps.and_then(of);
+                limits(caps(|it| it.each_person), caps(|it| it.everyone))
+            }
+        };
+        let mut said = Vec::new();
+        if let Some(share) = self.by {
+            let before = whom(rows, share.audience, person)?;
+            said.push(Also::says(UNTIL_NOW, "Shared until now with", before));
+        }
+        if self.caps.is_none() {
+            said.push(Also::says("caps", "Uses a day", &*limits));
+        }
+        if is_group {
+            said.push(Also::says("joins", "Whoever joins later", JOINS));
+        }
+        said.extend(goes(&row.destination));
+        let kept = (deck::bound(&row)?, &row.name, revision, since);
+        let stands = Stands::of(said, &(kept, &what, &with))?;
+        let lent = if self.by.is_some() {
+            "share"
+        } else {
+            "subject"
+        };
+        let called = [(lent, what), (AUDIENCE, with), ("caps", limits)];
+        let called = called.map(|(arg, words)| (arg, Says::Name(words)));
+        Ok((called.into(), stands))
+    }
+}
+
+/// What a confirmation names whom something is shared with by, and whom it was.
+const AUDIENCE: &str = "audience";
+const UNTIL_NOW: &str = "until_now";
+const JOINS: &str = "Can use it too, and reads what you call it then";
+
+/// Whether the detail `name` of a confirmation of `operation` says whom
+/// something is shared with.
+pub(crate) fn says_whom(operation: &OpName, name: &str) -> bool {
+    [ShareCreate::NAME, ShareAudience::NAME].contains(operation)
+        && [AUDIENCE, UNTIL_NOW].contains(&name)
+}
+
+/// How often what is lent may be used in a day, by `each` person and by `all`
+/// of them.
+fn limits(each: Option<u64>, all: Option<u64>) -> String {
+    let most = |most: Option<u64>| most.map_or("no limit".to_owned(), |most| most.to_string());
+    match (each, all) {
+        (None, None) => "No limit, for each person and in all".to_owned(),
+        (None, Some(all)) => format!("No limit for each person, {all} in all"),
+        (Some(each), _) => format!("{each} for each person, {} in all", most(all)),
     }
 }
 
@@ -151,14 +210,14 @@ fn goes(to: &Destination) -> [Also; 3] {
     ]
 }
 
-/// What a confirmation of `decl` shows of the credential that is lent by it
-/// (`Lending::shown`). Any other operation shows nothing of this.
+/// What a confirmation of `decl` calls and says of the credential that is lent
+/// by it (`Lending::shown`). Any other operation shows nothing of this.
 pub(crate) fn lending(
     rows: &Rows<'_, '_>,
     found: &Found,
     decl: &OpDecl,
     asked: Arguments<'_>,
-) -> Result<Stands, Refusal> {
+) -> Result<(Called, Stands), Refusal> {
     let whose = (found.person, found.athanor);
     let shown = if decl.name == ShareCreate::NAME {
         let args: ShareCreateArgs = read(asked)?;
@@ -166,6 +225,7 @@ pub(crate) fn lending(
             entry: args.subject,
             by: None,
             audience: audience_of(&args.audience),
+            caps: args.caps.as_ref(),
         };
         lent.shown(rows, whose)
     } else if decl.name == ShareAudience::NAME {
@@ -175,11 +235,12 @@ pub(crate) fn lending(
                 entry: row.entry,
                 by: Some(&row),
                 audience: audience_of(&args.audience),
+                caps: None,
             };
             lent.shown(rows, whose)
         })
     } else {
-        return Ok(Stands::default());
+        return Ok(Default::default());
     };
     shown.map_err(|why| why.at(Stage::Fresh))
 }
@@ -191,42 +252,6 @@ fn whom(rows: &Rows<'_, '_>, audience: Audience, whose: PersonId) -> Kept<String
         Audience::Thread(thread) => called::thread(rows, thread, whose),
         Audience::Everyone => Ok("Everyone in this CYFR".to_owned()),
     }
-}
-
-/// What a call of `decl` lends and whom to, each by what it is called to its
-/// owner, and whom a share was with until now. Who sits in a thread and what
-/// anybody is called may be otherwise as it is signed for, and it holds all the
-/// same: it is with whoever sits there at each use.
-pub(crate) fn names(
-    rows: &Rows<'_, '_>,
-    found: &Found,
-    decl: &OpDecl,
-    asked: Arguments<'_>,
-) -> Result<(Called, Option<Also>), Refusal> {
-    let (entry, by, audience) = if decl.name == ShareCreate::NAME {
-        let args: ShareCreateArgs = read(asked)?;
-        (args.subject, None, args.audience)
-    } else if decl.name == ShareAudience::NAME {
-        let args: ShareAudienceArgs = read(asked)?;
-        let row = own(rows, found.athanor, args.share)?;
-        (row.entry, Some(row.audience), args.audience)
-    } else {
-        return Ok((Called::new(), None));
-    };
-    let own = |row: &EntryRow| row.athanor == found.athanor;
-    let entry = rows.entry(entry)?.filter(own).ok_or(NOT_SHARED)?;
-    let what = if by.is_some() { "share" } else { "subject" };
-    let whose = found.person;
-    let named = Called::from([
-        (what, called::credential(rows, &entry)?),
-        (
-            "audience",
-            Says::Name(whom(rows, audience_of(&audience), whose)?),
-        ),
-    ]);
-    let until = by.map(|before| whom(rows, before, whose)).transpose()?;
-    let until = until.map(|before| Also::says("until_now", "Shared until now with", before));
-    Ok((named, until))
 }
 
 /// A share as its owner is shown it.
@@ -320,8 +345,9 @@ fn create(
         entry: args.subject,
         by: None,
         audience,
+        caps: args.caps.as_ref(),
     };
-    let shown = lent.shown(&rows, (call.person(), grant.athanor()))?;
+    let (_, shown) = lent.shown(&rows, (call.person(), grant.athanor()))?;
     call.consume_confirmation(tx)?.holds_for(&shown)?;
     let caps = args.caps.as_ref();
     let row = ShareRow {
@@ -384,8 +410,9 @@ impl ShareHandlers for Sanctum {
                 entry: row.entry,
                 by: Some(&row),
                 audience,
+                caps: None,
             };
-            let shown = lent.shown(&rows, (call.person(), grant.athanor()))?;
+            let (_, shown) = lent.shown(&rows, (call.person(), grant.athanor()))?;
             // Everything that could refuse the change has. The signature is
             // used up in the commit that makes it, and is good for what its
             // person was shown and nothing else.

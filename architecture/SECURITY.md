@@ -87,7 +87,7 @@ Homes have only two membership tiers—members and administrators—and zero rol
 | Role and context | Allowed | Forbidden |
 |---|---|---|
 | Person in their own athanor | Full control | Transferring ownership or letting another person act as them |
-| Anyone else toward that athanor | Using explicitly shared items | Discovering whether any unshared item exists |
+| Anyone else toward that athanor | Using explicitly shared items, and reading what their owner calls them | Discovering whether any unshared item exists |
 | Anyone admitted, toward everyone else admitted | Reading each one's id and the name their account holds (`shared_thread.everyone`), to write to them or seat them | Learning from the home anyone's account identifier, whether they administer the home, or anything they keep. A name leads to its account at the registry, which answers anyone who asks by name |
 | Seated member in a shared thread | Read, write, add/remove members, rename, draw on the canvas (all seats equal) | Closing the thread for remaining members |
 | Anyone unseated (including administrators) | Nothing—receives `not_found`, identical to a missing thread | Reading, writing, or listing membership |

@@ -705,7 +705,12 @@ pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
 fn details(preview: &Preview, labels: &[&(String, String)], are_filled: bool) -> Vec<system::Fact> {
     let labelled = labels.iter().filter_map(|(name, label)| {
         let values = values(preview.details.get(name)?, are_filled).into_iter();
-        Some(values.map(move |value| fact(label, value)))
+        // The title of a thread is what somebody wrote who sits there.
+        let is_whom = crate::handlers::says_whom(&preview.operation, name);
+        Some(values.map(move |value| system::Fact {
+            untrusted: is_whom && crate::called::has_title(&value),
+            ..fact(label, value)
+        }))
     });
     labelled.flatten().collect()
 }
@@ -1097,7 +1102,7 @@ pub(crate) fn fresh(
     let defining = defining.map_err(|why| why.at(Stage::Fresh))?;
     let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
     let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
-    let lending = crate::handlers::lending(&rows, found, decl, asked)?;
+    let (lent, lending) = crate::handlers::lending(&rows, found, decl, asked)?;
     // No operation is of more than one of the four.
     let stood = defining.stood.or(replacing.stood);
     let stood = stood.or(through.stood).or(lending.stood);
@@ -1151,9 +1156,7 @@ pub(crate) fn fresh(
     also.extend(lending.said);
     let mut called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     called.extend(crate::handlers::whom(&rows, decl, asked).map_err(read)?);
-    let (lent, until_now) = crate::handlers::lent(&rows, found, decl, asked)?;
     called.extend(lent);
-    also.extend(until_now);
     let asked = Content {
         args: asked,
         called: &called,
