@@ -1981,7 +1981,7 @@ def helper_failure(script):
         tagged = helper_git(repo, "rev-parse", f"{version}^{{commit}}")
         if status != 0 or tagged != head or helper_state(repo) != ("1", version, "?? notes.txt"):
             return f"release.sh of {version!r} exits {status}, tagging {tagged!r} and leaving {helper_state(repo)}: {output.strip()[-300:]}"
-        if helper_git(helper_origin(repo), "tag", "-l") or f"git push origin refs/tags/{version}:refs/tags/{version}" not in output:
+        if helper_git(helper_origin(repo), "tag", "-l") or f"git push --no-follow-tags origin refs/tags/{version}:refs/tags/{version}" not in output:
             return f"release.sh of {version!r} without --push pushed the tag, or does not say how to: {output.strip()[-300:]}"
         return tag_note_failure(repo, version)
 
@@ -2039,18 +2039,23 @@ def helper_failure(script):
         if status == 0 or helper_state(repo) != before or "the advisories could not be read, or name a crate" not in output:
             return f"release.sh went on over an advisory of {manifest}'s (exit {status}): {output.strip()[-300:]}"
     # Main may be ahead of the commit, and HEAD may move once it is proved:
-    # the tag names what was proved, and --push pushes it alone.
+    # the tag names what was proved, and --push pushes it alone: not main, and
+    # not the tag of a release before it that nobody pushed, which git takes
+    # along where it is told to follow tags.
     repo = helper_repo({RELEASE_SH: script}, at)
+    helper_git(repo, "config", "push.followTags", "true")
+    helper_git(repo, "tag", "-a", "0.5.0", "-m", "Release 0.5.0")
+    helper_git(repo, "commit", "-q", "--allow-empty", "-m", "the release")
     head = helper_git(repo, "rev-parse", "HEAD")
     helper_git(repo, "commit", "-q", "--allow-empty", "-m", "merged after")
-    helper_git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
+    helper_git(repo, "push", "-q", "--no-follow-tags", "origin", "HEAD:refs/heads/main")
     main = helper_git(repo, "rev-parse", "HEAD")
     helper_git(repo, "checkout", "-q", "--detach", head)
     status, output = run_helper(repo, at, args=["--push"], extra_env={"MEANWHILE": MOVES_HEAD})
     origin = helper_origin(repo)
-    pushed = helper_git(origin, "rev-parse", f"{at}^{{commit}}"), helper_git(origin, "rev-parse", "main")
-    if status != 0 or "Pushed: " not in output or pushed != (head, main):
-        return f"release.sh --push of a commit behind main exits {status}, its tag and main on origin {pushed}, not {(head, main)}: {output.strip()[-300:]}"
+    pushed = helper_git(origin, "rev-parse", f"{at}^{{commit}}"), helper_git(origin, "rev-parse", "main"), helper_git(origin, "tag", "-l")
+    if status != 0 or "Pushed: " not in output or pushed != (head, main, at):
+        return f"release.sh --push of a commit behind main exits {status}, its tag, main and every tag on origin {pushed}, not {(head, main, at)}: {output.strip()[-300:]}"
     repo = helper_repo({RELEASE_SH: script}, at)
     write(os.path.join(helper_origin(repo), "hooks", "update"), "#!/bin/sh\nexit 1\n", 0o755)
     status, output = run_helper(repo, at, args=["--push"])
@@ -2070,7 +2075,10 @@ RELEASE_SH_MUTANTS = [
     ("the native client's advisories unread",
      lambda t: t.replace("  ! cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories; then", "  false; then", 1)),
     ("the tag on what HEAD is by then", lambda t: t.replace('"$VERSION" "$HEAD_SHA" -F', '"$VERSION" HEAD -F', 1)),
-    ("main pushed beside the tag", lambda t: t.replace("PUBLISH=(git push origin ", 'PUBLISH=(git push --force origin "$HEAD_SHA:refs/heads/main" ', 1)),
+    ("main pushed beside the tag",
+     lambda t: t.replace("PUBLISH=(git push --no-follow-tags origin ", 'PUBLISH=(git push --no-follow-tags --force origin "$HEAD_SHA:refs/heads/main" ', 1)),
+    ("another release's tag taken along", lambda t: t.replace("PUBLISH=(git push --no-follow-tags ", "PUBLISH=(git push ", 1)
+     .replace('To publish it: ${PUBLISH[*]}', 'To publish it: git push --no-follow-tags ${PUBLISH[*]:2}', 1)),
     ("a failed push that passes", lambda t: t.replace("  echo \"  ${PUBLISH[*]}\"\n  exit 1\n", "  echo \"  ${PUBLISH[*]}\"\n", 1)),
     ("an empty note let through", lambda t: t.replace(""" || ! grep -q '[^[:space:]]' <<<"$NOTE"; then""", "; then", 1)),
     ("the tag without the note", lambda t: t.replace('-F "$TAG_MESSAGE"', '-m "Release $VERSION"')),

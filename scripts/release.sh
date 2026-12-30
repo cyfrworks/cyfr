@@ -89,10 +89,9 @@ scripts/ci/release-commit.sh "$HEAD_SHA" || exit 1
 # is in the key because one file can hold checks told apart by it:
 # host-nightly.yml's watchdog, by schedule, lands on main's head after a night
 # that reported red there by workflow_dispatch. A check run that no workflow
-# run of HEAD made (another app's) is a check of its own. A run of
-# one-check.yml is of whatever command somebody had there, and says nothing of
-# HEAD, so it is left out. Another workflow whose path filter kept it from running for HEAD is not among them; it runs
-# at the tag, if it gates one.
+# run of HEAD made (another app's) is a check of its own. Another workflow whose
+# path filter kept it from running for HEAD is not among them; it runs at the
+# tag, if it gates one.
 echo "Reading HEAD's check runs on GitHub ($HEAD_SHA)..."
 if ! RUNS="$(gh api "repos/{owner}/{repo}/commits/$HEAD_SHA/check-runs?per_page=100" --paginate \
     -q '.check_runs[] | "\(.id) \(.check_suite.id) \(.completed_at // "-") \(.status) \(.conclusion // "-") \(.name)"' 2>&1)"; then
@@ -121,7 +120,6 @@ VERDICTS="$(awk -v suites="$SUITES" '
     for (i = 1; i <= n; i++) { w = s[i]; id = w; sub(/ .*/, "", id); sub(/^[^ ]+ /, "", w); workflow[id] = w }
   }
   NF >= 6 {
-    if (($2 in workflow) && workflow[$2] ~ / \.github\/workflows\/one-check\.yml$/) next
     name = $0; for (i = 0; i < 5; i++) sub(/^[^ ]+ /, "", name)
     check = ($2 in workflow) ? workflow[$2] " " name : "run " $1
     line = $4 " " $5 " " name
@@ -162,7 +160,10 @@ fi
 git tag -a --cleanup=verbatim "$VERSION" "$HEAD_SHA" -F "$TAG_MESSAGE"
 echo "$VERSION is tagged at $HEAD_SHA."
 
-PUBLISH=(git push origin "refs/tags/$VERSION:refs/tags/$VERSION")
+# This tag and no other: with push.followTags git takes along each annotated one
+# that is here, on a commit before it, and was never pushed, and every tag that
+# arrives starts a release.
+PUBLISH=(git push --no-follow-tags origin "refs/tags/$VERSION:refs/tags/$VERSION")
 if [ -z "$PUSH" ]; then
   echo "To publish it: ${PUBLISH[*]}"
 elif "${PUBLISH[@]}"; then

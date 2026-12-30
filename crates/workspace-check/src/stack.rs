@@ -25,6 +25,10 @@ const IMAGES: [&str; 4] = [
     "scripts/release/enterprise.Dockerfile",
     BUILDERS,
 ];
+/// The one base that whoever builds an image names: a home's image, which a
+/// release gives by the digest it pushed (tests/ci-release-graph.py holds
+/// release.yml to it).
+const GIVEN: (&str, &str) = ("scripts/release/enterprise.Dockerfile", "${CYFR}");
 const COMPOSE: &str = "docker-compose.yml";
 const TOOLCHAIN: &str = "rust-toolchain.toml";
 
@@ -116,7 +120,8 @@ fn another_frontend(path: &str, text: &str, builders: &str) -> Option<String> {
 /// BuildKit reads the file by, and each base. The first comments may name the
 /// former, which BuildKit fetches and runs, and which then decides what is
 /// built of the rest; a file that names none is read by BuildKit itself. A base
-/// that is an argument is whoever builds the image's to name.
+/// by an argument has no digest here, whatever the argument is by itself, and is
+/// refused but for the one there is (`GIVEN`).
 fn unpinned(path: &str, text: &str) -> Vec<String> {
     let frontend = frontend(text).map(|image| ("read by", image.to_owned()));
     let mut stages = vec!["scratch".to_owned()];
@@ -127,7 +132,7 @@ fn unpinned(path: &str, text: &str) -> Vec<String> {
         };
         let words: Vec<&str> = from.split_whitespace().collect();
         let base = words.first().copied().unwrap_or_default().to_owned();
-        if !stages.contains(&base) && !base.starts_with("${") {
+        if !stages.contains(&base) && (path, &*base) != GIVEN {
             bases.push(("built from", base));
         }
         if let [.., name, stage] = words[..]
@@ -377,10 +382,12 @@ mod tests {
 
     #[test]
     fn an_image_that_is_built_by_what_may_move_is_refused() {
-        let refused = |how: &str| [format!("a file is {how}, which names no digest")];
+        let refused_in =
+            |path: &str, how: &str| [format!("{path} is {how}, which names no digest")];
+        let refused = |how: &str| refused_in("a file", how);
         for path in IMAGES {
             let real = real(path);
-            assert_eq!(unpinned("a file", &real), [] as [String; 0], "{path}");
+            assert_eq!(unpinned(path, &real), [] as [String; 0], "{path}");
             // Each base that has a digest, without it.
             for line in real
                 .lines()
@@ -389,11 +396,29 @@ mod tests {
                 let named = line.split(' ').nth(1).unwrap();
                 let moves = named.split('@').next().unwrap();
                 assert_eq!(
-                    unpinned("a file", &with(&real, line, &line.replace(named, moves))),
-                    refused(&format!("built from {moves}"))
+                    unpinned(path, &with(&real, line, &line.replace(named, moves))),
+                    refused_in(path, &format!("built from {moves}"))
+                );
+                // An argument in its place moves as well.
+                let argument = format!("ARG BASE={moves}\n{}", line.replace(named, "${BASE}"));
+                assert_eq!(
+                    unpinned(path, &with(&real, line, &argument)),
+                    refused_in(path, "built from ${BASE}")
                 );
             }
         }
+        // The home's image is given to the hosting machine's file, and to no other.
+        let (path, base) = GIVEN;
+        assert!(real(path).contains(&format!("\nFROM {base}\n")));
+        let given = with(
+            &real(IMAGE),
+            "FROM node:",
+            "FROM ${CYFR} AS given\nFROM node:",
+        );
+        assert_eq!(
+            unpinned(IMAGE, &given),
+            refused_in(IMAGE, "built from ${CYFR}")
+        );
         // What BuildKit reads a file by, as BuildKit finds it: in any case and
         // with spaces, after another line of the kind, and in the first comments
         // alone.
@@ -414,7 +439,7 @@ mod tests {
         for text in [
             "# syntax=x:1@sha256:0\nFROM scratch\n",
             "FROM scratch\n# syntax=x:1\n",
-            "# A comment\nFROM x@sha256:0 AS made\nFROM made\nFROM ${GIVEN}\n",
+            "# A comment\nFROM x@sha256:0 AS made\nFROM made\n",
         ] {
             assert_eq!(unpinned("a file", text), [] as [String; 0], "{text}");
         }
