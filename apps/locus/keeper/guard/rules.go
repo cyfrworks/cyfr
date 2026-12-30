@@ -162,8 +162,9 @@ const (
 )
 
 // azureResolver is the resolver of an Azure network, on the platform's own
-// address, which is a metadata one. Docker's resolver asks the host's from
-// this namespace where the host names one that is not on its loopback.
+// address, which is a metadata one. Docker's resolver asks it from this
+// namespace where the operator set it as Docker's own `dns`; one that the
+// host's resolv.conf names it asks from the host's.
 const azureResolver = "168.63.129.16:53"
 
 // rule is one static rule: the family's tool and its arguments.
