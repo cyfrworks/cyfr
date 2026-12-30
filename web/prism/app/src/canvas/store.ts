@@ -8,7 +8,7 @@
 // person types into a form stays here until they send it.
 
 import { Refused } from "../kernel.ts";
-import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
+import type { Add, Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
 import { readChange } from "./reads.ts";
 import { propsOf } from "./types.ts";
 
@@ -107,7 +107,9 @@ function carried(picked: readonly number[], from: readonly string[], to: readonl
   const [still, lost]: [number[], string[]] = [[], []];
   for (const at of picked) {
     const words = from[at];
-    const now = words === undefined ? -1 : to.indexOf(words);
+    // Choices that say the same are told apart by their place among those that do: the second of them is the second of them still.
+    const nth = from.slice(0, at).filter((other) => other === words).length;
+    const now = to.flatMap((other, place) => (other === words ? [place] : []))[nth] ?? -1;
     if (now >= 0 && !still.includes(now)) still.push(now);
     else lost.push(words ?? `Choice ${at + 1}`);
   }
@@ -485,6 +487,25 @@ export class CanvasStore {
       if (node !== undefined) this.#next.nodes.set(node, { made, nth: this.#held.get(node)?.nth ?? 0 });
     }
     if (this.#flying === undefined) void this.#fly();
+  }
+
+  /**
+   * Adds a node its person made by hand, in a write of its own, and resolves
+   * once the home has answered: to nothing where it was written, or to why
+   * it was not. Whoever asked keeps what was typed until then.
+   */
+  async add(add: Add): Promise<string | undefined> {
+    if (this.away) return AWAY;
+    if (this.standing !== "live") return "This canvas is not being followed. Nothing was added.";
+    const reading = this.#reading;
+    try {
+      const answer = await this.#port.call("canvas.apply", { thread: this.thread, base: this.revision, ops: [{ add }] });
+      if (reading !== this.#reading) return "This canvas was read anew meanwhile. Look whether it is there, then add it again.";
+      if ("applied" in answer) return undefined;
+      return "changed" in answer ? "This canvas changed as it was added. Add it again." : "It was not added.";
+    } catch (error) {
+      return why(error, "It could not be added.");
+    }
   }
 
   /** Takes what is queued for a node out of the batch that waits. */

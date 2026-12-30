@@ -243,12 +243,60 @@ test("a person puts a note of their own on a canvas, in their own thread and in 
     made.camera.x = 1200;
     made.camera.y = 640;
     adding.button("Add").click();
-    await settle();
+    await settle(8);
     const [{ thread, ops }] = home.asked("canvas.apply") as [{ thread: string; ops: { add: { node: string; is: object; rect: object } }[] }];
     assert.deepEqual([thread, ops.length, ops[0]?.add.is, ops[0]?.add.rect], [THREAD, 1, { note: { text: "Order the rooms by Friday" } }, { x: 1100, y: 540, w: 200, h: 200 }]);
     assert.match(ops[0]?.add.node ?? "", /^note-[0-9a-f]{8}$/);
     // What was written is on its way: the field is empty and put away.
     assert.deepEqual([(adding.tagged("textarea")[0] as Page).value, adding.open], ["", false]);
+  }
+});
+
+test("a note that was not written stays as it was typed, with why, and what is typed while it is on its way is kept", async () => {
+  const typed = (root: Page) => (root.classed("cv-add")[0]?.tagged("textarea")[0] as Page).value;
+  const why = (root: Page) => root.classed("cv-add")[0]?.classed("trouble")[0]?.textContent;
+  const adds = async (root: Page, text: string) => {
+    const adding = root.classed("cv-add")[0] as Page;
+    adding.open = true;
+    (adding.tagged("textarea")[0] as Page).value = text;
+    adding.button("Add").click();
+    await settle(8);
+    return adding;
+  };
+  // Refused, or met by a canvas that is another by now: the home was asked once, and the words are there to send again.
+  const refused = Object.assign(new Error("no"), { name: "Refused" });
+  for (const [answer, says] of [[refused, "It could not be added."], [{ changed: { revision: 9, newer: [], more: 0 } }, "This canvas changed as it was added. Add it again."]] as const) {
+    const { root, home } = await canvas([], { answers: { "canvas.apply": answer } });
+    const adding = await adds(root, "Order the rooms");
+    assert.deepEqual([home.asked("canvas.apply").length, typed(root), why(root), adding.open], [1, "Order the rooms", says, true]);
+  }
+  // Out of reach nothing is asked, and nothing is lost.
+  const away = await canvas([]);
+  away.made.reach(false);
+  await adds(away.root, "Order the rooms");
+  assert.deepEqual([away.home.asked("canvas.apply").length, typed(away.root)], [0, "Order the rooms"]);
+  assert.match(why(away.root) ?? "", /reach/i);
+
+  // Written after a while: what was typed meanwhile is still in the field, and what was written is not there twice.
+  const written = later<unknown>();
+  const slow = await canvas([], { answers: { "canvas.apply": () => written.promise } });
+  const adding = await adds(slow.root, "Order the rooms");
+  assert.deepEqual([typed(slow.root), adding.button("Add").disabled], ["Order the rooms", true]);
+  (adding.tagged("textarea")[0] as Page).value = "Order the rooms and then the bus";
+  written.resolve({ applied: { revision: 5, replaced: [], more: 0 } });
+  await settle(8);
+  assert.deepEqual([typed(slow.root), why(slow.root), adding.open, adding.button("Add").disabled], ["and then the bus", "", true, false]);
+});
+
+test("a note added at the edge of the board stays within its reach on both axes", async () => {
+  for (const [at, placed] of [[-1_000_000, -1_000_000], [1_000_000, 999_800]] as const) {
+    const { root, home, made } = await canvas([], { answers: { "canvas.apply": { applied: { revision: 5, replaced: [], more: 0 } } } });
+    made.camera.x = made.camera.y = at;
+    const adding = root.classed("cv-add")[0] as Page;
+    (adding.tagged("textarea")[0] as Page).value = "At the edge";
+    adding.button("Add").click();
+    await settle(8);
+    assert.deepEqual(home.asked("canvas.apply")[0]?.ops[0].add.rect, { x: placed, y: placed, w: 200, h: 200 });
   }
 });
 

@@ -536,3 +536,13 @@ test("a change is taken only with assets that are assets: one that is empty, or 
     assert.deepEqual([store.standing, store.revision, store.assets().length, store.view("a")?.changed], taken ? ["live", 5, 1, 5] : ["fault", 4, 0, 4], JSON.stringify(asset));
   }
 });
+
+test("two choices that say the same stay apart by their place when another question of the form changes", async () => {
+  const fields = (label: string): FormField[] => [{ key: "seat", label: "Seat", asks: "many", choices: ["Window", "Window", "Aisle"] }, { key: "note", label, asks: "words" }];
+  const { home, store } = opened({ "canvas.read": page(4, [form("face-1", fields("Note"))]) });
+  await settle();
+  store.fill("signup", seen(store, "signup"), "seat", { picked: [1, 2] });
+  // Another question is worded anew: the second window is still the second window, and nothing that was picked is lost.
+  home.says("canvas.changes", batch(5, [form("face-2", fields("Anything else"), { changed: 5 })]));
+  assert.deepEqual([store.draft("signup")?.values.get("seat"), store.draft("signup")?.unsent], [{ picked: [1, 2] }, []]);
+});

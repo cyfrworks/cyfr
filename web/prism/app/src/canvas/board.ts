@@ -15,7 +15,7 @@ import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
 import { LENSES } from "../themes.ts";
-import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
+import { Camera, Gestures, LEGIBLE, REACH, type Size, type Under, holds, meets } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
 import { type Drawing, ELEMENTS, type Mounted, called, mount, sliderFigure } from "./controls.ts";
@@ -180,7 +180,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const lenses = LENSES.map(({ id, name: called, kind }) => ({ id, press: button(called.split(" ")[0] as string, () => options.appearance?.setLens(id), { title: `${called} (${kind})`, "aria-label": `${called}, ${kind}` }) }));
   /** A note of a person's own hand: their words, put on the board where they look. */
   const words = el("textarea", { rows: "3", maxlength: String(NOTE_CHARS), "aria-label": "What the note says", placeholder: "Write a note" });
-  const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, el("div", { class: "form-actions" }, button("Add", addNote, { class: "send" })))));
+  const unadded = el("p", { class: "trouble", role: "alert" });
+  const add: HTMLButtonElement = button("Add", addNote, { class: "send" });
+  const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
   const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, flip);
 
   const store = new CanvasStore(port, thread, notice);
@@ -357,14 +359,28 @@ export function canvasView(options: CanvasOptions): CanvasView {
     faces: (blob, node_index) => viewports.faces(blob, node_index),
   });
 
-  /** Puts what was written on the board as a note, in the middle of what is looked at. What its home makes of it is told as any change is. */
-  function addNote(): void {
-    const text = words.value.trim();
+  /**
+   * Puts what was written on the board as a note, in the middle of what is
+   * looked at and within the board's reach. What was typed stays until the
+   * home has written it, and so does anything typed while it was on its way.
+   */
+  async function addNote(): Promise<void> {
+    const typed = words.value;
+    const text = typed.trim();
     if (text === "") return words.focus();
-    const rect = { x: Math.round(camera.x - NOTE_SIDE / 2), y: Math.round(camera.y - NOTE_SIDE / 2), w: NOTE_SIDE, h: NOTE_SIDE };
-    store.write([{ add: { node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect } }]);
+    const within = (middle: number) => Math.max(-REACH, Math.min(REACH - NOTE_SIDE, Math.round(middle - NOTE_SIDE / 2)));
+    unadded.textContent = "";
+    add.disabled = true;
+    const refused = await store.add({ node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect: { x: within(camera.x), y: within(camera.y), w: NOTE_SIDE, h: NOTE_SIDE } });
+    add.disabled = false;
+    if (ended) return;
+    if (refused !== undefined) return void (unadded.textContent = refused);
+    // What was typed since is still to be added: only what the home wrote is taken out of the field.
+    if (words.value !== typed) return void (words.value = words.value.startsWith(typed) ? words.value.slice(typed.length).trimStart() : words.value);
     words.value = "";
     adding.open = false;
+    // Whoever uses the keyboard stays at the control they used.
+    (adding.children[0] as HTMLElement).focus();
   }
 
   /** Begins the reading again, where it ended and nothing reads it. */
