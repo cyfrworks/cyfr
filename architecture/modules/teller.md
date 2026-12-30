@@ -205,7 +205,10 @@ Once connected, request and response bodies stream both ways within the job's li
 | Case | Behavior |
 |---|---|
 | Upstream echoes the credential | Masked in response headers and body; any header whose *name* contains the credential is dropped |
-| Credential splits across two chunks | The streaming masker holds back the longest tail that could begin a match and releases it at EOF |
+| Credential splits across two chunks | Masked as one. A byte of the body is passed on only once a set number of bytes came behind it, by when every form that begins at it has come whole; what is kept back follows at EOF |
+| Answer ends in the beginning of the credential | Passed on as any other answer of its length. The number of bytes kept back is the least power of two that the credential's longest form fits in, and at least 512: it follows from how long that form is, which is the credential's length times up to six by the characters it has. So how much of an answer has come through tells whoever chose its text which power of two that is and whether the credential holds a line feed, and nothing of what it begins with |
+| Upstream answers in lines and does not end its body | A line feed passes on everything up to it at once, where no form of the credential holds one: a form that begins before it does not go on behind it. Each line, and so each event of an event stream, reaches the home as it ends, whatever it says |
+| Body is not in lines, or the credential holds a line feed | Its last bytes, as many as are kept back, are passed on once the body ends. Until then the home has the answer short of them, and the job's deadline ends a body that does not end |
 | Compressed upstream response | Teller sends `accept-encoding: identity`; a response encoded anyway fails with `unmaskable` and closes |
 | `cyfrd` disconnects mid-request | The job ends and the upstream connection closes; the home marks the call `uncertain` |
 | Upstream never ends | The job's deadline and byte limit terminate it |
@@ -242,6 +245,7 @@ When a run or program session requires direct access to a disclosable credential
 - **Teller reads who the Locus is by itself.** `--locus-identities` names the `public/locus.json` that the Locus alone writes. On a hosting node whose homes may be placed on others it names a file of the same form that root writes for the one home, with the Locus of each node at which something of the home is, and no other ([enterprise.md](enterprise.md) §4.6). Each of those may sign for a runner, and for a session only where the session's service has the name that the file gives it. Teller opens the file for every `disclose` as a regular file, following no link and waiting for no writer, up to the bound every reader of it has. Nothing `cyfrd` sends has a part in that. With no such file, one that does not read, or no signature by a Locus it names, the answer is `recipient_refused`.
 - **A signature outlives what it was for; the opening does not.** A Locus's word for a key is good for ever, and a home may have kept it. So a recipient's own generation has to be the job's, which the floor holds to the home's present opening (§4.2): a runner or a session of an earlier one is `recipient_refused`, though its key was signed for.
 - **What this does not stop.** `cyfrd` decides who is shown what, so a compromised one can disclose a disclosable value to a run or a program it chose to give it away ([Security](../SECURITY.md) §1.3).
+- **What `mask` keeps back:** whoever writes the text was given the values, and may be answered line by line. So `mask` keeps back only an ending that could begin a value, until the next byte settles it. `cyfrd`, which passes the text on, is told by that where a disclosable value begins, and can so read one a byte at a time ([Security](../SECURITY.md) §5.2). A response to `send` is never passed on this way (§4.4).
 - **Stateless mask recovery:** `mask` rebuilds its match set from envelopes at session start—covering only fields that `disclose` may answer (for `oauth`, the access token alone, never the refresh token)—so a restarted Teller masks identically to the previous process. `cyfrd` names the envelopes from its disclosure rows.
 - **Masked forms:** Raw bytes; standard and URL-safe base64 (padded and unpadded); hex in both cases; JSON string content; and form and percent encoding—matched longest first. Secrets shorter than four bytes are masked raw only. These rules are pinned by the masking sections of `locus_backends.json`.
 
@@ -253,7 +257,7 @@ Discord requires sending its bot token inside an initial WebSocket *identify* me
 - **One frame, once:** The caller supplies a JSON text template holding `{}` exactly once inside a string value before opening the connection. When `cyfrd` sends `inject`, Teller fills the template, writes it as a single masked text frame of at most 4 KiB, and zeroes the token. A second `inject`—or one arriving after `30 s`—terminates the connection.
 - **Greeting passthrough:** Because the platform speaks first, `cyfrd` reads the greeting from the relayed bytes and tells Teller when to inject; Teller parses none of the platform's protocol messages.
 - **Byte relay:** Everything else flows as raw bytes in both directions. Reconnecting requires a new `socket` job.
-- **Inbound leak guard:** Inbound bytes are scanned for all masked forms of the credential. Because rewriting WebSocket bytes would break framing, any match closes the connection immediately.
+- **Inbound leak guard:** Inbound bytes are scanned for all masked forms of the credential. Because rewriting WebSocket bytes would break framing, any match closes the connection immediately. What a message says is passed on as a response body is (§4.4): a set length behind where it has come to, a line as it ends, and all of it once the message has ended. So how much of a message has passed tells the home nothing of what the token begins with.
 - **Awake lifetime:** An open `socket` job keeps Teller awake past the idle timer; a home without such a channel never holds one open.
 
 Slack's Socket Mode does not require `socket`: its token rides in an ordinary `send` request that returns a single-use URL `cyfrd` connects to directly.
@@ -338,7 +342,7 @@ These boundaries constrain what each compromise exposes:
 
 | Attacker | Can obtain | Cannot obtain |
 |---|---|---|
-| Compromised `cyfrd` | Requests sent to sealed destinations; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination; service for an older generation |
+| Compromised `cyfrd` | Requests sent to sealed destinations; a disclosable value given away by a run or program it starts for that; whether text it supplies holds a disclosable value or ends in the beginning of one, and by that the value (`mask`) | Any attach-only stored value; a disclosed value out of what it carries, or sealed to a key of its own; a wider destination; service for an older generation |
 | Hostile upstream | The credential bound to that destination | Any other credential |
 | Someone with the database only | Ciphertext envelopes and metadata | Any plaintext value |
 | Someone with both the database and `teller/` | Everything (equivalent to a full home snapshot) | — |
