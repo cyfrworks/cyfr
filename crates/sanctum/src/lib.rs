@@ -39,6 +39,7 @@ mod link;
 mod live;
 #[path = "gen.rs"]
 pub mod ops;
+mod outward;
 mod people;
 mod ports;
 mod projection;
@@ -94,6 +95,7 @@ pub use gate::{
 };
 pub use grants::{Addresses, CameBack};
 pub use link::{Channel as LinkChannel, LINK_REFUSED, Link, Reach, Resolved, Tracked};
+pub use outward::{OutwardHttp, Unattached};
 pub use people::{
     ATHANOR_MADE, AthanorMade, Challenge, Freshness, NewSession, People, SessionToken, SignInAnswer,
 };

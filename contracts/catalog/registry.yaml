@@ -38,6 +38,7 @@ operations:
       title: Registries
       labels: { registries: Registries, namespaces: Namespaces }
 
+  # Until an administrator says otherwise it is CYFR's own registry.
   registry.defaults:
     summary: The registries everyone here uses unless they choose others.
     effect: write
@@ -73,7 +74,9 @@ $defs:
     required: [address]
     properties:
       address: { $ref: "#/$defs/Address" }
-      # The vault's entry for it.
+      # The vault's entry for it: one kept for registries, which may be sent
+      # there. A registry without one is asked as anybody would ask it, which
+      # is enough to pull what is public.
       credential:
         type: string
         minLength: 40

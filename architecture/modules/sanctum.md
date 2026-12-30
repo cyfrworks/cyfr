@@ -124,7 +124,7 @@ pub struct Reactions;     // enter(tx, record): what a consumer may touch; purge
 pub struct Vault;         // put, narrow, revoke; answers envelopes to Custody alone
 pub struct Shares;        // create, audience, caps, revoke; enter(tx, person, share) -> SharedUse<'x>
 pub struct Flow;          // clear(tx, said) -> Clearance<'x>: may this be said here, now? (§4.11)
-pub mod cards;            // check(caller, Line) -> Allowed | Asked(CardId) | Refused; registry(&Admitted<O>, entry) -> Allowed; raise; settle; leave; withdraw; forgets
+pub mod cards;            // check(caller, Line) -> Allowed | Asked(CardId) | Refused; registry(&Admitted<O>, entry) -> Allowed; registry_bare(&Admitted<O>); raise; settle; leave; withdraw; forgets
 pub struct Custody;       // send, disclose, mask, verify, exchange, socket (seal is crate-private): the teller's one client
 
 impl Standings {
@@ -141,7 +141,7 @@ impl Custody {
 pub struct Verified { /* private: the standing and the body's digest. Not Clone */ }
 ```
 
-`Allowed` and `Confirmed` can be constructed only inside `cards`, and `Allowed` is not `Clone`. `Custody::send` and `Custody::disclose` take `Allowed` by value, ensuring one approval authorizes at most one call.
+`Allowed` and `Confirmed` can be constructed only inside `cards`, and `Allowed` is not `Clone`. `Custody::send` and `Custody::disclose` take `Allowed` by value, ensuring one approval authorizes at most one call. What carries no credential goes by the port `OutwardHttp`, which `cyfrd` implements, and never by Teller.
 
 ### 3.3 Two stages and ports
 

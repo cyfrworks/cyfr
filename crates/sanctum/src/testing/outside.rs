@@ -6,9 +6,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use prima::task::BoxFuture;
 use prima::{Class, Reason, Refusal};
-use sanctum::{Attached, Items, Source};
 
-use crate::ports::{OutwardHttp, Unattached};
+use crate::custody::Attached;
+use crate::outward::{OutwardHttp, Unattached};
+use crate::source::{Items, Source};
 
 /// What one request is answered: a status, its headers and its body in
 /// pieces.

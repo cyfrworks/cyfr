@@ -73,6 +73,16 @@ impl Asking for Allow {
         })
     }
 
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _address: &str,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn define<'x>(
         &self,
         _core: &Core,
@@ -212,6 +222,16 @@ impl Asking for Refuse {
         _athanor: AthanorId,
         _entry: EntryId,
     ) -> Result<Allowed, Refusal> {
+        Err(self.why.clone())
+    }
+
+    fn is_for_registry(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _entry: EntryId,
+        _address: &str,
+    ) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
 

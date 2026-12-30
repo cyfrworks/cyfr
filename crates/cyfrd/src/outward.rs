@@ -2,8 +2,9 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! Asking somebody outside something over HTTP, once: the account directory,
-//! and the servers of its people's tools that take no credential. One that
-//! takes one is asked by the teller. Nobody is followed to where they say.
+//! and the registries and the servers of its people's tools that are asked
+//! without a credential. One that is asked with one is asked by the teller.
+//! Nobody is followed to where they say.
 
 use std::convert::Infallible;
 use std::net::{IpAddr, SocketAddr};
@@ -17,7 +18,7 @@ use hyper::body::{Body as _, Bytes, Incoming};
 use hyper::client::conn::http1;
 use hyper::header::{ACCEPT_ENCODING, CONNECTION, HOST, HeaderName, HeaderValue};
 use hyper::{HeaderMap, Method, Request, StatusCode, Uri};
-use opus::{EgressPolicy, OutwardHttp, Unattached};
+use opus::EgressPolicy;
 use prima::dest;
 use prima::net::FRAMING_HEADERS;
 use prima::task::BoxFuture;
@@ -25,7 +26,7 @@ use prima::{Class, Reason, Refusal};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use sanctum::{Addresses, Attached, Items, Source};
+use sanctum::{Addresses, Attached, Items, OutwardHttp, Source, Unattached};
 use tokio::net::{TcpStream, ToSocketAddrs, lookup_host};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsConnector;

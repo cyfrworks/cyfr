@@ -35,8 +35,8 @@ use prima::{
     StandingId, TurnId,
 };
 use sanctum::testing::{
-    AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Parts, Rights,
-    Signatures, alice, answers_kept, athanor_of, people, person, revokes, store,
+    AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Outside,
+    Parts, Rights, Signatures, alice, answers_kept, athanor_of, people, person, revokes, store,
 };
 use sanctum::{
     Caller, Custody, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
@@ -203,6 +203,7 @@ impl Home {
         let compendium = Arc::new(Compendium::new(
             sanctum.clone(),
             Arc::new(FakeBuilds::default()),
+            Arc::new(Outside::default()),
             Arc::new(NoQuota),
             Vec::new(),
         ));

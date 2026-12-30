@@ -28,20 +28,20 @@ use prima::task::BoxFuture;
 use prima::teller::{Placement, RequestHead, SendLimits};
 use prima::{Class, PersonId, Reason, Refusal};
 use sanctum::cards::Allowed;
-use sanctum::{Attach, Attached as Answered};
+use sanctum::{Attach, Attached as Answered, Unattached};
 use tokio::time::{Instant, timeout, timeout_at};
 
 use super::allowed::Using;
 use super::asks::entered;
 use super::rows::{self, Server};
 use super::{TOOL_CHANGED, placed};
+use crate::Opus;
 use crate::core::Url;
 use crate::mcp::Transport;
 use crate::mcp::http::{Http, Post, Posts};
 use crate::ops::toolserver::{At, Attached};
 use crate::places::{Place, Use};
 use crate::programs::entering;
-use crate::{Opus, Unattached};
 
 /// How long the lookup of a host may take.
 const FOUND_WITHIN: Duration = Duration::from_secs(10);

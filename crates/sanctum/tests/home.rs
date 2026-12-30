@@ -3488,7 +3488,7 @@ async fn a_pull_is_allowed_the_registry_credential_its_person_keeps() {
     let registry = prima::teller::CredentialKind::Registry;
     assert_eq!(attached, Some((KEY.to_owned(), registry)));
 
-    let none = Err((Class::NotFound, "no_credential_fits".to_owned()));
+    let none = Err((Class::SetupRequired, "registry_credential_gone".to_owned()));
     assert_eq!(allowed(&home, &me, BOT).await.map(drop), none);
     let nobodys = "ent_01a09fee-045b-770b-b745-a62792bb8790";
     assert_eq!(allowed(&home, &me, nobodys).await.map(drop), none);

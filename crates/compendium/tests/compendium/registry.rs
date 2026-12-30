@@ -21,7 +21,7 @@ use prima::dest::Method;
 use prima::digest::Digest;
 use prima::teller::{Answer, CredentialKind, Job, Placement};
 use prima::{Class, EntryId, Refusal, RunId};
-use sanctum::testing::{Asked, FakeCustody, athanor_of};
+use sanctum::testing::{Asked, FakeCustody, Outside, athanor_of};
 
 use crate::seed::release;
 use crate::support::{Home, done, entry, me};
@@ -80,6 +80,17 @@ impl Shelf {
         script
     }
 
+    /// The same, where the registry is asked without a credential.
+    pub fn gives(&self, outside: &Outside, tag: &str) {
+        let image = self.tag(tag);
+        let named = ("docker-content-digest".to_owned(), image.to_string());
+        outside.answers(200, vec![named], Vec::new());
+        for digest in std::iter::once(image).chain(self.parts(tag)) {
+            let (one, two) = self.held[&digest].split_at(self.held[&digest].len() / 2);
+            outside.answers(200, Vec::new(), vec![one.to_vec(), two.to_vec()]);
+        }
+    }
+
     /// The parts of the image `tag` names, in the order a pull reads them.
     pub fn parts(&self, tag: &str) -> Vec<Digest> {
         let image: serde_json::Value = serde_json::from_slice(&self.held[&self.tag(tag)]).unwrap();
@@ -108,11 +119,20 @@ pub fn head(status: u16, headers: &[(&str, &dyn std::fmt::Display)]) -> Answer {
 }
 
 async fn settle(home: &Home, namespaces: Vec<Namespace>) -> RegistrySetAnswer {
+    uses(home, Some(credential()), namespaces).await
+}
+
+/// Its person uses the one registry, with `credential` or as anybody does.
+async fn uses(
+    home: &Home,
+    credential: Option<EntryId>,
+    namespaces: Vec<Namespace>,
+) -> RegistrySetAnswer {
     let args = RegistrySetArgs {
         namespaces: Some(namespaces),
         registries: Some(vec![Registry {
             address: AT.to_owned(),
-            credential: Some(credential()),
+            credential,
         }]),
     };
     let call = home.admit::<RegistrySet>(args).await;
@@ -472,6 +492,79 @@ async fn what_was_published_is_pulled_into_another_home_whole() {
     assert_eq!((from.to_string(), signature), (digest, None));
 }
 
+/// What a registry gives to anybody is got from it with no credential, and
+/// no teller has anything to do with it.
+#[tokio::test]
+async fn what_is_public_is_pulled_without_a_credential() {
+    let (shelf, digest) = published().await;
+    let custody = FakeCustody::default();
+    let home = Home::with(FakeBuilds::default(), &custody);
+    uses(&home, None, Vec::new()).await;
+    shelf.gives(&home.outside, "1.0.0");
+    let pulled = pull(&home, "r:alice.weather:1.0.0").await.unwrap();
+    let expected = EntryPullAnswer::Pulled {
+        digest,
+        entry: entry("r:alice.weather:1.0.0"),
+        registry: AT.to_owned(),
+        signed: false,
+    };
+    assert!(pulled == expected);
+    assert!(custody.asked().is_empty());
+    let sent = home.outside.sent();
+    assert_eq!(sent.len(), 2 + shelf.parts("1.0.0").len());
+    for request in sent {
+        let head = request.head;
+        assert!(matches!(head.method, Method::Get | Method::Head));
+        assert!(head.url.starts_with(&format!("{AT}{OF}/")), "{}", head.url);
+        assert_eq!(request.address.to_string(), "203.0.113.7:5000");
+        assert!(head.headers.iter().all(|(name, _)| name == "accept"));
+    }
+
+    // A registry that asks who it is says so, and that is what its person is
+    // told to mend.
+    for (status, reason) in [
+        (401, "registry_credential_missing"),
+        (403, "registry_credential_missing"),
+        (404, "registry_has_none"),
+        (503, "registry_unavailable"),
+        (307, "registry_answer_unknown"),
+    ] {
+        home.outside.answers(status, Vec::new(), Vec::new());
+        let refused = pull(&home, "r:alice.weather:2.0.0").await.map(drop);
+        assert_eq!(refused.unwrap_err().reason.as_str(), reason, "{status}");
+    }
+}
+
+/// Nobody publishes as anybody: it is refused at the first asking, before
+/// there is a release to agree to, and nothing leaves the home.
+#[tokio::test]
+async fn nothing_is_published_without_a_credential() {
+    let custody = FakeCustody::default();
+    let home = author(&custody).await;
+    uses(&home, None, Vec::new()).await;
+    let named = "r:alice.weather:1.0.0";
+    let shown = publish(&home, named, false, None).await.map(drop);
+    let digest = Some(format!("sha256:{}", "0".repeat(64)));
+    let agreed = publishes(
+        &home,
+        EntryPublishArgs {
+            digest,
+            entry: entry(named),
+            public: Some(true),
+            registry: None,
+            signature: None,
+        },
+    );
+    for refused in [shown, agreed.await.map(drop)] {
+        let refused = refused.unwrap_err();
+        assert_eq!(
+            (refused.class, refused.reason.as_str()),
+            (Class::SetupRequired, "registry_credential_missing")
+        );
+    }
+    assert!(custody.asked().is_empty() && home.outside.sent().is_empty());
+}
+
 #[tokio::test]
 async fn nothing_is_stored_unless_all_of_it_is_what_it_says() {
     let (shelf, _) = published().await;
@@ -781,17 +874,23 @@ async fn a_run_is_handed_no_registrys_credential() {
 #[tokio::test]
 async fn a_person_chooses_their_registries_and_the_home_the_rest() {
     let home = Home::new();
-    let defaults = RegistryDefaultsArgs {
-        namespaces: None,
-        registries: Some(vec!["https://CYFR.run/".to_owned()]),
-    };
     let administrator = sanctum::testing::person(sanctum::testing::people().administrator);
-    let call = home
-        .admit_as::<RegistryDefaults>(&administrator, defaults)
-        .await;
-    RegistryHandlers::defaults(&*home.compendium, call)
-        .await
-        .unwrap();
+    let holds = async |registries: &[&str]| {
+        let args = RegistryDefaultsArgs {
+            namespaces: None,
+            registries: Some(registries.iter().map(|it| (*it).to_owned()).collect()),
+        };
+        let call = home
+            .admit_as::<RegistryDefaults>(&administrator, args)
+            .await;
+        let set = RegistryHandlers::defaults(&*home.compendium, call).await;
+        set.map(drop).unwrap();
+    };
+    // A home whose administrator said nothing gets what it is asked for from
+    // CYFR's own.
+    let RegistrySetAnswer::Registries { defaults, .. } = settle(&home, Vec::new()).await;
+    assert_eq!(defaults.registries, ["https://registry.cyfr.run"]);
+    holds(&["https://CYFR.example/"]).await;
 
     let RegistrySetAnswer::Registries {
         registries,
@@ -799,7 +898,7 @@ async fn a_person_chooses_their_registries_and_the_home_the_rest() {
         ..
     } = settle(&home, signed_by(7)).await;
     assert_eq!(registries.len(), 1);
-    assert_eq!(defaults.registries, ["https://cyfr.run"]);
+    assert_eq!(defaults.registries, ["https://cyfr.example"]);
     // What a call leaves out stays, so one of nothing says what stands.
     let nothing = RegistrySetArgs {
         namespaces: None,
@@ -815,8 +914,17 @@ async fn a_person_chooses_their_registries_and_the_home_the_rest() {
         ..
     } = answer;
     assert!(still == registries && namespaces == signed_by(7));
-    // Nobody pulls from the home's own without a credential of theirs.
-    let refused = pull(&Home::new(), "r:alice.weather:1.0.0")
+    // An administrator who wants none has none, and nothing takes its place.
+    holds(&[]).await;
+    let nothing = RegistrySetArgs {
+        namespaces: Some(Vec::new()),
+        registries: Some(Vec::new()),
+    };
+    let call = home.admit::<RegistrySet>(nothing).await;
+    let none = RegistryHandlers::set(&*home.compendium, call).await;
+    let RegistrySetAnswer::Registries { defaults, .. } = none.unwrap();
+    assert!(defaults.registries.is_empty());
+    let refused = pull(&home, "r:alice.weather:1.0.0")
         .await
         .map(drop)
         .unwrap_err();

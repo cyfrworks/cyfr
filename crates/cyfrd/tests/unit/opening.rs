@@ -671,7 +671,7 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
     use std::sync::Arc;
 
     use compendium::testkit::{FakeBuilds, fill};
-    use sanctum::testing::{NoQuota, Parts};
+    use sanctum::testing::{NoQuota, Outside, Parts};
 
     let domains = DOMAINS.iter().map(|domain| match domain.prefix {
         "aqua_" => aqua::testkit::older(),
@@ -683,8 +683,13 @@ async fn with_a_crew_s_scroll(folder: &Folder, shipped: &std::path::Path) -> pri
     let store = opening.store.clone();
     let sanctum = Foundation::new(opening.store, opening.cap).open(Parts::default().ports());
     let builds = Arc::new(FakeBuilds::default());
-    let compendium =
-        compendium::Compendium::new(Arc::new(sanctum), builds, Arc::new(NoQuota), Vec::new());
+    let compendium = compendium::Compendium::new(
+        Arc::new(sanctum),
+        builds,
+        Arc::new(Outside::default()),
+        Arc::new(NoQuota),
+        Vec::new(),
+    );
     let compendium = Arc::new(compendium);
     let mut reagents = compendium::Shipped::all(shipped).unwrap();
     reagents.retain(|it| it.entry().kind == prima::entry::EntryKind::Reagent);

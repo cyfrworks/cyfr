@@ -5,8 +5,9 @@
 //! namespace comes from, and who has to have signed it.
 //!
 //! A person chooses for themselves, and the home's administrator for whoever
-//! chose nothing. No token is here: a registry's credential is an entry of
-//! the vault, and the teller attaches it.
+//! chose nothing. Until they do, it is CYFR's own. No token is here: a
+//! registry's credential is an entry of the vault, and the teller attaches
+//! it. A registry nobody chose one for is asked as anybody would ask it.
 
 mod client;
 mod oci;
@@ -35,6 +36,9 @@ use crate::tables::{
 /// The namespace that never leaves a home and is never pulled into one.
 pub(crate) const LOCAL: &str = "local";
 
+/// The registry a home uses until its administrator says otherwise.
+const CYFRS_OWN: &str = "https://registry.cyfr.run";
+
 const ADDRESS_INVALID: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("registry_address_invalid"),
@@ -54,11 +58,6 @@ const NO_REGISTRY: Refusal = Refusal::new(
     Class::SetupRequired,
     Reason::new("registry_missing"),
     "No registry is chosen for this namespace.",
-);
-const NO_CREDENTIAL: Refusal = Refusal::new(
-    Class::SetupRequired,
-    Reason::new("registry_credential_missing"),
-    "Choose the credential to use at this registry first.",
 );
 
 /// Where a registry answers: its scheme, its host and its port, in one
@@ -172,6 +171,18 @@ impl Settings {
         }
     }
 
+    /// What holds in a home whose administrator chose nothing.
+    fn shipped() -> Self {
+        let registry = Registry {
+            address: CYFRS_OWN.to_owned(),
+            credential: None,
+        };
+        Self {
+            registries: vec![registry],
+            namespaces: Vec::new(),
+        }
+    }
+
     fn defaults(self) -> Defaults {
         Defaults {
             registries: self.registries.into_iter().map(|it| it.address).collect(),
@@ -183,7 +194,9 @@ impl Settings {
 /// Where one call goes, and who has to have signed what comes from there.
 pub(crate) struct Place {
     pub(crate) address: Address,
-    pub(crate) credential: EntryId,
+    /// What the person keeps for it. None is a registry that is asked
+    /// without one.
+    pub(crate) credential: Option<EntryId>,
     pub(crate) signer: Option<Signer>,
 }
 
@@ -209,7 +222,7 @@ pub(crate) fn place(
     let signer = signer(theirs).or(signer(mine));
     Ok(Place {
         address,
-        credential: used.and_then(|it| it.credential).ok_or(NO_CREDENTIAL)?,
+        credential: used.and_then(|it| it.credential),
         signer: signer.as_deref().map(Signer::parse).transpose()?,
     })
 }
@@ -230,10 +243,17 @@ pub(crate) fn own(rows: &impl ScopedRead) -> Result<(Settings, Revision), Refusa
     Ok(kept.map_or_else(Default::default, |Kept(settings, at)| (settings, at)))
 }
 
+impl Kept {
+    /// What the home's administrator chose, or what holds until they do.
+    fn of_home(kept: Option<Self>) -> Self {
+        kept.unwrap_or_else(|| Self(Settings::shipped(), Revision(0)))
+    }
+}
+
 /// What holds for whoever chose nothing.
 pub(crate) fn defaults(home: &HomeRead<'_, '_, CompendiumTables>) -> Result<Settings, Refusal> {
-    let kept: Option<Kept> = home.one(DEFAULTS, ())?;
-    Ok(kept.map_or_else(Settings::default, |Kept(settings, _)| settings))
+    let Kept(settings, _) = Kept::of_home(home.one(DEFAULTS, ())?);
+    Ok(settings)
 }
 
 pub struct Registries {
@@ -246,17 +266,26 @@ impl Registries {
     }
 
     /// Changes which registries the caller uses, and answers what stands
-    /// with what holds where they chose nothing.
+    /// with what holds where they chose nothing. A credential they choose for
+    /// one is one they keep for it. One that was chosen before is let stand
+    /// whatever became of it, so that the rest can be changed.
     pub(crate) async fn set(
         &self,
         op: Admitted<RegistrySet>,
     ) -> Result<(Settings, Defaults), Refusal> {
+        let cards = self.core.sanctum.cards();
         let set = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let (before, at) = own(&rows)?;
             let args = op.args();
             let next = before.with(args.registries.clone(), args.namespaces.clone());
             let next = next.checked()?;
+            let chosen = next.registries.iter();
+            for registry in chosen.filter(|it| !before.registries.contains(it)) {
+                if let Some(credential) = registry.credential {
+                    cards.is_for_registry(tx, &op, credential, &registry.address)?;
+                }
+            }
             if next != before {
                 let document = serde_json::to_string(&next).map_err(|_| CORRUPT)?;
                 let document = ("document", Value::Text(&document));
@@ -264,8 +293,8 @@ impl Registries {
                 rows.run(ADD_REGISTRIES, [document, revision])?;
                 rows.run(DROP_REGISTRIES, [revision])?;
             }
-            let home: Option<Kept> = tx.home::<CompendiumTables>().one(DEFAULTS, ())?;
-            let home = home.map_or_else(Settings::default, |Kept(settings, _)| settings);
+            let home = tx.home::<CompendiumTables>();
+            let Kept(home, _) = Kept::of_home(home.one(DEFAULTS, ())?);
             Ok::<_, Refusal>((next, home.defaults()))
         });
         set.await
@@ -281,8 +310,7 @@ impl Registries {
             // The right they were let through by still stands.
             drop(op.enter(tx)?);
             let home = tx.home::<CompendiumTables>();
-            let kept: Option<Kept> = home.one(DEFAULTS, ())?;
-            let Kept(before, at) = kept.unwrap_or(Kept(Settings::default(), Revision(0)));
+            let Kept(before, at) = Kept::of_home(home.one(DEFAULTS, ())?);
             let args = op.args();
             let registry = |address: &String| Registry {
                 address: address.clone(),
@@ -378,12 +406,13 @@ mod tests {
         assert_eq!(at(&own, "carol", None).unwrap(), "https://mine.example");
         let asked = Some("https://mine.example");
         assert_eq!(at(&own, "acme.com", asked).unwrap(), "https://mine.example");
-        // Chosen by the home, and its person keeps no credential for it.
-        assert_eq!(at(&own, "bob", None), Err(NO_CREDENTIAL));
-        assert_eq!(
-            at(&own, "carol", Some("https://bare.example")),
-            Err(NO_CREDENTIAL)
-        );
+        assert_eq!(at(&own, "bob", None).unwrap(), "https://cyfr.run");
+        // What its person keeps for a registry goes there, however it was
+        // chosen, and to no other.
+        let with = |of: &str, asked| place(&own, &home, of, asked).unwrap().credential;
+        assert_eq!(with("alice", None), own.registries[1].credential);
+        assert_eq!(with("bob", None), None);
+        assert_eq!(with("carol", Some("https://bare.example")), None);
         let nothing = Settings::default();
         assert!(place(&nothing, &nothing, "carol", None).is_err_and(|why| why == NO_REGISTRY));
     }

@@ -165,7 +165,7 @@ impl Turned {
                     hosts: vec![HostPattern::parse(host).unwrap()],
                     scheme: Scheme::Https,
                     port,
-                    methods: vec![Method::Get],
+                    methods: vec![Method::Get, Method::Head],
                     paths: Vec::new(),
                 },
                 disclosable: false,
@@ -1342,8 +1342,8 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
             "local_stays_home",
         ),
         (
-            "entry.pull",
-            json!({ "entry": "r:alice.weather", "registry": "https://203.0.113.9" }),
+            "entry.publish",
+            json!({ "entry": "r:alice.sky:1.0.0", "registry": "https://203.0.113.9" }),
             "registry_credential_missing",
         ),
         (
@@ -1661,6 +1661,150 @@ async fn a_registry_is_asked_by_a_turn_once_its_person_let_it_and_not_before() {
     home.says(denied, "deny").await.unwrap();
     assert_eq!(home.refused("entry.pull", &args).await, "line_denied");
     assert_eq!(home.sent(sent.len()).len(), 1);
+}
+
+/// Where no credential goes with it, a turn's pull is asked about all the
+/// same, and leave to send one is no leave to send none.
+#[tokio::test]
+async fn a_turn_pulls_without_a_credential_once_its_person_let_it() {
+    let (shelf, _) = published().await;
+    let home = Turned::new().await;
+    let args = json!({ "entry": "r:alice.weather:1.0.0" });
+    let before = home.asked("entry.pull", &args).await;
+    home.says(before, "allow_always").await.unwrap();
+    home.does("registry.set", json!({ "registries": [{ "address": AT }] }))
+        .await;
+    let card = home.asked("entry.pull", &args).await;
+    let (title, _, facts) = home.shown(card).await;
+    assert_eq!(title, "Get this");
+    assert!(
+        facts
+            .iter()
+            .any(|it| it == &("Registry".to_owned(), AT.to_owned()))
+    );
+    assert!(facts.iter().all(|(label, _)| label != "Credential"));
+    assert!(home.home.outside.sent().is_empty());
+
+    home.says(card, "allow_once").await.unwrap();
+    shelf.gives(&home.home.outside, "1.0.0");
+    let pulled = home.goes("entry.pull", &args).await;
+    assert_eq!(pulled["pulled"]["entry"], "r:alice.weather:1.0.0");
+    let sent = home.home.outside.sent().len();
+    assert_eq!(sent, 2 + shelf.parts("1.0.0").len());
+    assert!(home.custody.asked().is_empty());
+    assert_eq!(home.state(card).await, "spent");
+    home.asked("entry.pull", &args).await;
+    assert_eq!(home.home.outside.sent().len(), sent);
+}
+
+/// A registry takes the credential its person keeps for it. Whatever else is
+/// chosen for one is refused as it is chosen, not once something is pulled.
+#[tokio::test]
+async fn a_registry_is_given_a_credential_for_registries_that_goes_there() {
+    let home = Turned::new().await;
+    let kept = |number: u8, host: &str, methods: Vec<Method>, live| VaultEntry {
+        entry: EntryId::mint(1, [number; 10]),
+        revision: 1,
+        name: format!("Number {number}"),
+        destination: Destination {
+            hosts: vec![HostPattern::parse(host).unwrap()],
+            scheme: Scheme::Https,
+            port: 443,
+            methods,
+            paths: Vec::new(),
+        },
+        disclosable: false,
+        live,
+        entered: 1,
+        expires_at: None,
+    };
+    let there = "203.0.113.9";
+    let reads = vec![Method::Get, Method::Head];
+    let other = testing::people().seated[1];
+    testing::known(&home.home.sanctum, &[&person(other)]).await;
+    for (whose, kind, entry) in [
+        (
+            me(),
+            CredentialKind::ApiKey,
+            kept(20, there, reads.clone(), true),
+        ),
+        (
+            me(),
+            CredentialKind::Registry,
+            kept(21, "203.0.113.10", reads.clone(), true),
+        ),
+        (
+            me(),
+            CredentialKind::Registry,
+            kept(22, there, vec![Method::Get], true),
+        ),
+        (
+            me(),
+            CredentialKind::Registry,
+            kept(23, there, reads.clone(), false),
+        ),
+        (
+            other,
+            CredentialKind::Registry,
+            kept(24, there, reads.clone(), true),
+        ),
+        (me(), CredentialKind::Registry, kept(25, there, reads, true)),
+    ] {
+        store(&home.home.sanctum, whose, kind, entry).await;
+    }
+    let at = format!("https://{there}");
+    let with = |number: u8| {
+        let credential = EntryId::mint(1, [number; 10]);
+        json!({ "registries": [{ "address": at, "credential": credential }] })
+    };
+    // Number 26 is nobody's.
+    for number in [20, 21, 22, 23, 24, 26] {
+        let refused = home.calls(&home.me, "registry.set", with(number)).await;
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(
+            refused.reason.as_str(),
+            "registry_credential_unfit",
+            "{number}"
+        );
+    }
+    let stands = home.does("registry.set", json!({})).await;
+    assert_eq!(
+        stands["registries"]["registries"].as_array().unwrap().len(),
+        2
+    );
+    home.does("registry.set", with(25)).await;
+
+    // One that is gone by now is said to be, where it is to be used, and
+    // keeps nothing else from being changed.
+    let sanctum = home.home.sanctum.clone();
+    let ends = home
+        .home
+        .sanctum
+        .store()
+        .write(arca::Lane::Normal, move |tx| {
+            let owner = arca::testkit::athanor(tx, athanor_of(me()));
+            sanctum
+                .vault()
+                .revoke(tx, &owner, EntryId::mint(1, [25; 10]))
+        });
+    ends.await.unwrap();
+    let mut more = with(25);
+    more["registries"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({ "address": AT }));
+    home.does("registry.set", more).await;
+    let pulls = json!({ "entry": "r:alice.weather:1.0.0", "registry": at });
+    let refused = home.calls(&home.me, "entry.pull", pulls.clone()).await;
+    assert_eq!(
+        refused.unwrap_err().reason.as_str(),
+        "registry_credential_gone"
+    );
+    assert_eq!(
+        home.refused("entry.pull", &pulls).await,
+        "registry_credential_gone"
+    );
+    assert!(home.custody.asked().is_empty() && home.home.outside.sent().is_empty());
 }
 
 #[tokio::test]

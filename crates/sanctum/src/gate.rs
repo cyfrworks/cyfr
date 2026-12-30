@@ -1493,9 +1493,10 @@ impl<O: Operation> Admitted<O> {
         });
     }
 
-    /// Whether its person let this very call go out with `credential`.
-    pub(crate) fn goes_with(&self, credential: EntryId) -> bool {
-        self.allowed.get() == Some(&Some(credential))
+    /// Whether its person let this very call go out with `credential`, or
+    /// with none.
+    pub(crate) fn goes_with(&self, credential: Option<EntryId>) -> bool {
+        self.allowed.get() == Some(&credential)
     }
 
     /// The standing the call was made by (`Caller::standing`): a chat's own,

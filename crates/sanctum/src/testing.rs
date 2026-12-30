@@ -68,6 +68,7 @@ mod conformance;
 mod consumers;
 mod devices;
 mod flow;
+mod outside;
 mod rates;
 mod reactions;
 pub mod recipient;
@@ -95,6 +96,7 @@ pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision
 pub use devices::{connected, has_device};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
+pub use outside::Outside;
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
 pub use shares::{lend, let_in, resident, seat, unseat};

@@ -95,7 +95,7 @@ fn from_registry(on: &str, exactly: &str, address: &str, entry: &str) -> About {
             entry: EntryRef::parse(on).ok(),
             registry: Some(Registry {
                 address: address.to_owned(),
-                credential: EntryId::parse(entry).unwrap(),
+                credential: Some(EntryId::parse(entry).unwrap()),
             }),
         },
         ..about(on, exactly)

@@ -332,7 +332,9 @@ The canonical route and admission table lives in [ARCHITECTURE.md](ARCHITECTURE.
 | Reagent run (with connection) | Same, intersected with credential's sealed binding | Opus decides and pins IP; Teller re-checks and dials |
 | Program session or build that names hosts | Those hosts by name, over TLS on port 443 of the addresses they resolved to at startup | `locus-guard`, by TLS SNI |
 | Program session or build that names none | Any public address | `locus-guard` |
-| `cyfrd` itself | Account directory, OCI registries, S3 | Fixed inventory in home description via pinned transport |
+| Registry (no credential) | The registry a person or the home's administrator chose, or CYFR's own where neither did; pulls alone | Compendium pins the IP; `cyfrd` checks it by the address policy and dials |
+| Registry (with credential) | The registry the credential was chosen for, intersected with its sealed binding | Compendium pins the IP; Teller checks it and dials |
+| `cyfrd` itself | Account directory, S3 | Fixed inventory in home description via pinned transport |
 | `cyfr-hostd` | The operator's object storage, the account directory, the certificate authority, and the nodes of its hosting group whose address and key an operator typed | Its own command line; no home can name a destination |
 | `cyfr-teller` | Ticket target, verified against envelope binding | Teller itself |
 
