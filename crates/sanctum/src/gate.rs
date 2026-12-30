@@ -14,8 +14,8 @@ use arca::{
     WriteTx,
 };
 use prima::digest::Digest;
-use prima::json;
-use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
+use prima::json::{self, Members};
+use prima::op::{Bounded, Fresh, IdempotencyKey, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl,
@@ -471,8 +471,8 @@ pub(crate) enum Named {
 }
 
 /// A call or a subscription as the Gate met it: what is decided on, and
-/// what is written down of it. It holds the digest of what was asked and
-/// never its text.
+/// what is written down of it. It holds the digest of what was asked, and
+/// its text for no longer than a change that defines something is made.
 #[derive(Clone)]
 pub(crate) struct Met {
     pub(crate) caller: Caller,
@@ -502,6 +502,9 @@ pub(crate) struct Met {
     /// that again is answered what it was.
     pub(crate) earlier: Option<Arc<DecisionRow>>,
     pub(crate) confirmation: Option<CardId>,
+    /// The arguments of a change that defines something: what its card said of
+    /// that is asked once more as the change is made. None for any other call.
+    pub(crate) defining: Option<Arc<Members>>,
     /// What the call is counted as. None for one that is not counted: a
     /// subscription, and a read that is not written down.
     pub(crate) tried: Option<Tried>,
@@ -544,6 +547,7 @@ impl Met {
             light: false,
             earlier: None,
             confirmation: None,
+            defining: None,
             tried: None,
         }
     }
@@ -766,6 +770,9 @@ pub(crate) struct Admission {
     /// entry says it has one. It changes nothing then, whatever room there is
     /// by the time it is answered.
     pub(crate) unwritten: bool,
+    /// The arguments of a change that defines something: what its card said of
+    /// that is asked once more as the change is made. None for any other call.
+    pub(crate) defining: Option<Arc<Members>>,
 }
 
 /// What an owner keeps and finds a call's answer by: the person the caller's
@@ -845,15 +852,16 @@ pub(crate) trait Judge:
     ) -> Result<Found, Refusal>;
 
     /// Fresh, asked of a change its person signs for. One without a
-    /// signature (`deck::is_signed`) is answered with the card that asks for
-    /// it, which shows what `asked` says (`cards::preview`). The card's row
-    /// keeps that, and no decision does.
+    /// signature is answered with the card that asks for it, which shows
+    /// what `asked` says (`cards::preview`). The card's row keeps that, and
+    /// no decision does. A call whose signature was used is not asked this
+    /// (`deck::is_used`).
     fn fresh<'a>(
         &'a self,
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
-        found: &'a Found,
+        basis: &'a Basis,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>>;
 
@@ -1245,6 +1253,7 @@ impl Gate {
                     key,
                     confirmation: met.confirmation,
                     unwritten,
+                    defining: met.defining.clone(),
                 },
                 working,
                 footing,
@@ -1282,11 +1291,10 @@ impl Gate {
             // What was done already takes nothing on by being asked again.
             let light = room::takes_nothing_on(O::DECL, reduces) || earlier.is_some();
             room::room(&core, &asked, reduces, light)?;
-            let is_signed =
-                O::DECL.fresh.is_some() && deck::is_signed(&rows, tx.now().0, &asked, &found)?;
-            Ok::<_, Refusal>((basis, light, earlier, is_signed))
+            let is_used = O::DECL.fresh.is_some() && deck::is_used(&rows, &asked, &found)?;
+            Ok::<_, Refusal>((basis, light, earlier, is_used))
         });
-        let (basis, light, earlier, is_signed) = found.await?;
+        let (basis, light, earlier, is_used) = found.await?;
         (met.light, met.earlier) = (light, earlier);
         // What only takes authority away is not counted.
         met.reduces = basis.reduces;
@@ -1295,12 +1303,13 @@ impl Gate {
         }
         let actor = met.caller.actor().ok_or(NOBODY)?;
         let judge = &self.core.judge;
-        if O::DECL.fresh.is_some() && !is_signed {
+        if O::DECL.fresh.is_some() && !is_used {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
-            judge
-                .fresh(&self.core, O::DECL, met, &basis.found, asked)
-                .await?;
+            if O::DECL.fresh == Some(Fresh::ProgramDefinition) {
+                met.defining = Some(Arc::new(asked.0.clone()));
+            }
+            judge.fresh(&self.core, O::DECL, met, &basis, asked).await?;
         }
         Ok((args, reach, basis, actor))
     }

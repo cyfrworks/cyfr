@@ -34,6 +34,7 @@ arca::domain! {
         opus_deliveries: Athanor,
         opus_feeds: Athanor,
         opus_feed_results: Athanor,
+        opus_definitions: Athanor,
         opus_programs: Athanor,
         opus_sessions: Athanor,
         opus_attached: Home,
@@ -501,12 +502,15 @@ arca::statements! { OpusTables;
     TOOL_SERVER_ASKED = query "SELECT s.name, s.ask_id, s.reached, s.patterns, s.revision, s.state, s.reason,
         s.tools_digest, s.answered_by, (SELECT count(*) FROM own_opus_tools t WHERE t.server = s.name) AS tools
         FROM own_opus_tool_servers s WHERE s.ask_id = :ask_id AND s.revision = :revision";
+    LAST_REVISION = query "SELECT d.revision FROM own_opus_definitions d";
+    ADD_DEFINITIONS = insert opus_definitions (revision);
+    REVISED_DEFINITIONS = update opus_definitions set "revision = :revision" where "revision < :revision";
     // The change a call made, while no other was made after it.
     TOOL_SERVER_CALLED = query "SELECT s.name, s.revision FROM own_opus_tool_servers s
         WHERE s.call_key = :call_key";
     ADD_TOOL_SERVER = insert opus_tool_servers (name, ask_id, reached, patterns, revision, state,
         reason, tools_digest, answered_by, call_key);
-    SET_TOOL_SERVER = update opus_tool_servers set "reached = :reached, patterns = :patterns, revision = revision + 1, state = 'unasked', reason = NULL, tools_digest = NULL, answered_by = NULL, call_key = :call_key"
+    SET_TOOL_SERVER = update opus_tool_servers set "reached = :reached, patterns = :patterns, revision = :revision, state = 'unasked', reason = NULL, tools_digest = NULL, answered_by = NULL, call_key = :call_key"
         where "name = :name AND revision = :seen";
     SET_TOOL_SERVER_STATE = update opus_tool_servers set "state = :state, reason = :reason, tools_digest = :tools_digest, answered_by = :answered_by"
         where "name = :name";
@@ -546,8 +550,8 @@ arca::statements! { OpusTables;
         faulted_at, fault_no, call_key);
     // From the revision its person changed it from, and from no other. What
     // it did as it was before is held against it no more.
-    SET_PROGRAM = update opus_programs set "definition = :definition, revision = revision + 1, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
-        where "name = :name AND revision = :revision";
+    SET_PROGRAM = update opus_programs set "definition = :definition, revision = :revision, epoch = epoch + 1, folder_id = :folder_id, faults = 0, faulted_at = 0, call_key = :call_key"
+        where "name = :name AND revision = :seen";
     DROP_PROGRAM = delete opus_programs where "name = :name";
     // Its next session is of another version than the last ones were.
     NEXT_VERSION = update opus_programs set "epoch = epoch + 1"
