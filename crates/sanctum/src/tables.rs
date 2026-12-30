@@ -71,14 +71,14 @@ arca::domain! {
 }
 
 arca::statements! { SanctumTables;
-    PERSON = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE person_id = :person_id";
-    PERSON_OF = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE account = :account";
+    PERSON = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_at FROM sanctum_people WHERE person_id = :person_id";
+    PERSON_OF = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_at FROM sanctum_people WHERE account = :account";
     PEOPLE = query "SELECT count(*) AS count FROM sanctum_people";
     ADMINISTRATORS = query "SELECT count(*) AS count FROM sanctum_people WHERE administrator = 1 AND state = 'admitted' AND NOT (paused = 2 AND read_at = 0)";
-    PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
-    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh JOIN sanctum_athanors a ON a.athanor_id = sh.athanor_id WHERE a.person_id = p.person_id AND sh.state = 'live') OR person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR administrator = 1 AND person_id IN (SELECT a.person_id FROM sanctum_vault_entries c JOIN sanctum_athanors a ON a.athanor_id = c.athanor_id WHERE c.kind = 'oauth_client' AND c.state = 'live')) ORDER BY person_id";
-    ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused);
-    SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at, paused = :paused" where "person_id = :person_id";
+    PEOPLE_AFTER = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_at FROM sanctum_people WHERE account > :after ORDER BY account LIMIT 101";
+    PEOPLE_HERE = query "SELECT person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_at FROM sanctum_people p WHERE state = 'admitted' AND (paused <> 0 OR EXISTS (SELECT 1 FROM sanctum_sessions s WHERE s.person_id = p.person_id AND s.ended = 0 AND s.expires_at > :now) OR EXISTS (SELECT 1 FROM sanctum_devices d WHERE d.person_id = p.person_id AND d.state <> 'removed') OR EXISTS (SELECT 1 FROM sanctum_standings st JOIN sanctum_athanors a ON a.athanor_id = st.athanor_id WHERE a.person_id = p.person_id AND st.state = 'active') OR EXISTS (SELECT 1 FROM sanctum_shares sh JOIN sanctum_athanors a ON a.athanor_id = sh.athanor_id WHERE a.person_id = p.person_id AND sh.state = 'live') OR person_id IN (SELECT by_person FROM sanctum_door WHERE kind = 'invitation' AND expires_at > :now) OR administrator = 1 AND person_id IN (SELECT a.person_id FROM sanctum_vault_entries c JOIN sanctum_athanors a ON a.athanor_id = c.athanor_id WHERE c.kind = 'oauth_client' AND c.state = 'live')) ORDER BY person_id";
+    ADD_PERSON = insert sanctum_people (person_id, account, administrator, state, security_rev, account_log, read_at, paused, closed_at);
+    SET_PERSON = update sanctum_people set "administrator = :administrator, state = :state, security_rev = :security_rev, account_log = :account_log, read_at = :read_at, paused = :paused, closed_at = :closed_at" where "person_id = :person_id";
 
     ATHANOR = query "SELECT athanor_id, person_id, name, state, security_rev, archived_at FROM sanctum_athanors WHERE athanor_id = :athanor_id";
     ATHANOR_OF = query "SELECT athanor_id, person_id, name, state, security_rev, archived_at FROM sanctum_athanors WHERE person_id = :person_id";
@@ -581,6 +581,7 @@ impl Record for PersonRow {
             log: read.text("account_log")?.to_owned(),
             read_at: read.number("read_at")?,
             paused: Paused::of(read.number("paused")?).ok_or(corrupt(read.table))?,
+            closed_at: read.number("closed_at")?,
         })
     }
 }
@@ -596,6 +597,7 @@ fn person(row: &PersonRow) -> Binds {
         ("account_log", text(&row.log)),
         ("read_at", number(row.read_at)),
         ("paused", number(row.paused.number())),
+        ("closed_at", number(row.closed_at)),
     ])
 }
 
@@ -1968,6 +1970,7 @@ impl RowsMut<'_, '_> {
             "account_log",
             "read_at",
             "paused",
+            "closed_at",
         ];
         self.run(SET_PERSON, person(row).only(&names))
     }

@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
-use arca::{Lane, ReadTx, StandingRev, WriteTx};
+use arca::{Lane, ReadTx, StandingRev, WallTime, WriteTx};
 use prima::op::{CallerClass, Reduces, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
@@ -437,13 +437,19 @@ fn record(
 
 /// What `found` comes to for work of `person`'s, started by `via` if it was
 /// by something that acts for them: a right that is gone is gone for it, and
-/// what waits for their account to be read waits.
+/// what waits for their account to be read waits. What was asked for `since` a
+/// time at which the account has been closed after is over for good.
 pub(crate) fn go_on(
     found: Result<Found, Refusal>,
     rows: &Rows<'_, '_>,
     person: PersonId,
     via: Option<StandingId>,
+    since: WallTime,
 ) -> Result<GoOn, Refusal> {
+    let closed_at = rows.person(person)?.map_or(0, |row| row.closed_at);
+    if closed_at > 0 && since.0 <= closed_at {
+        return Ok(GoOn::Never);
+    }
     match found.and_then(|_| people::unpaused(rows, person, via)) {
         Ok(()) => Ok(GoOn::Now),
         Err(why) if people::is_paused(&why) => Ok(GoOn::Later),
@@ -600,8 +606,9 @@ impl Judge for Live {
         rows: &Rows<'_, '_>,
         person: PersonId,
         via: Option<StandingId>,
+        since: WallTime,
     ) -> Result<GoOn, Refusal> {
-        go_on(whose(rows, person, via), rows, person, via)
+        go_on(whose(rows, person, via), rows, person, via, since)
     }
 
     fn administers(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {

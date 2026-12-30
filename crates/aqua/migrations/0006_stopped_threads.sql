@@ -14,3 +14,7 @@ ALTER TABLE aqua_turns DROP COLUMN stopped_at;
 
 -- Whoever takes over or ends a turn asks its own row what asked for it.
 ALTER TABLE aqua_live DROP COLUMN standing_id;
+
+-- What was said for somebody by something that has to wait, once a turn has
+-- answered what was said after it: it is to be answered still, in its place.
+ALTER TABLE aqua_messages ADD COLUMN waits INTEGER NOT NULL DEFAULT 0;

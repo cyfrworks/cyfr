@@ -46,7 +46,12 @@ const HEARD: &[(&str, &[&str])] = &[
     ),
     (
         "sanctum.standing.changed",
-        &["aqua.standing", "opus.standing", "opus.trigger"],
+        &[
+            "aqua.next",
+            "aqua.standing",
+            "opus.standing",
+            "opus.trigger",
+        ],
     ),
     ("sanctum.seat.changed", &["aqua.seat", "opus.offer"]),
     ("sanctum.person.resumed", &["aqua.next"]),

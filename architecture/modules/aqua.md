@@ -128,7 +128,7 @@ Each persistence crate declares its own crate-private `arca::Domain` marker and 
 | Table | Scope | Holds |
 |---|---|---|
 | `aqua_threads` | `Athanor` | Own threads only: ID, kind (`daily`, `workspace`, `crew`), title, day, archived flag, and the place up to which its person stopped it (`stopped_at`) |
-| `aqua_messages` | `Either` | Thread, seq, author (person, crew member, server), body, `pointing`, origin surface, `idem`, plus `turn_id` and `source_scopes` when written by Aqua |
+| `aqua_messages` | `Either` | Thread, seq, author (person, crew member, server), body, `pointing`, origin surface, `idem`, whether it `waits` though what came after it was answered (§4.4), plus `turn_id` and `source_scopes` when written by Aqua |
 | `aqua_turns` | `Athanor` | Thread, state, crew member & revision, admitted standing, `read_scopes`, the shared thread it was asked beside, fence, end reason, the chat it was stopped from (`stopped_by`), and program session tracking (`brain_session`, `brain_posts`, `brain_heard`, `brain_unheard`) |
 | `aqua_live` | `Athanor` | Single active turn carrier fence per own thread (CAS-enforced) |
 | `aqua_settled` | `Athanor` | Early card settlements held while an in-flight call may yet record its card; swept once no call is in flight |
@@ -177,7 +177,7 @@ Eleven outbox consumers run across the two persistence crates—eight in `crates
 | `aqua.card` | `crates/aqua` | `sanctum.card.settled` | Feeds `CardSettled` to the waiting turn, or starts a new turn for a card settled after its original turn ended |
 | `aqua.standing` | `crates/aqua` | `sanctum.standing.changed` | Stops turns started under a revoked or suspended standing |
 | `aqua.seat` | `crates/aqua` | `sanctum.seat.changed` | Ends that person's turns running beside the thread; recall requires no deletion (§4.10) |
-| `aqua.next` | `crates/aqua` | `aqua.turn.ended`, `sanctum.person.resumed` | Begins the turn its thread holds next, if none goes on there; once a person's account is read again, all that waited of theirs (§4.4) |
+| `aqua.next` | `crates/aqua` | `aqua.turn.ended`, `sanctum.person.resumed`, `sanctum.standing.changed` | Begins the turn its thread holds next, if none goes on there; what waits behind something whose standing was suspended or revoked; once a person's account is read again, all that waited of theirs (§4.4) |
 | `aqua.purge` | `crates/aqua` | `sanctum.athanor.purging`, `sanctum.shared_thread.purging` | Deletes every `AquaTables` row and blob reference for that scope under Arca's `PurgeCap<'x>`, then advances its cursor in `aqua_outbox_cursors`. Because the capability is deletion-only, bound to this transaction, reads no content, and needs no `SeatCheck`, a shared thread with no seated members is purged cleanly |
 | `aqua.memory` | `crates/aqua-memory` | `aqua.message.posted`, `aqua.turn.ended`, `opus.run.ended` | Calls `sanctum::Reactions::enter(tx, record)` inside the capturing `WriteTx<'x>` for a transaction-branded witness (skipping cleanly when a shared thread has no seated members or the source row is already purged), reads committed content and `source_scopes` through `CaptureSource` for Aqua records or Opus's scoped facade for `opus.run.ended` (capturing failures/uncertain ordinary runs and bounded top-level schedule/webhook results while skipping completed ordinary/model runs, sub-runs, and feeds), writes raw rows into `aqua_memory_items`, and advances `aqua_memory_outbox_cursors` in one transaction |
 | `aqua.memory.publish` | `crates/aqua-memory` | `aqua.message.posted`, `aqua.turn.ended`, `opus.run.ended` | Waits behind `aqua.memory`'s cursor (waking on capture commit or parked capture), embeds outside any transaction, and commits FTS5 and vector rows fenced by lease fence and base revision |
@@ -293,6 +293,10 @@ The one-hour deadline runs from the start of the turn. When a person answers a c
 **A stop holds back all the thread was told by then,** whether or not a turn is live: the place is kept with the thread. None of it begins a turn; it is told to the turn that answers what the person says next. A turn whose card they had said yes to is no part of that, and goes on.
 
 **One place asks whether a turn may begin.** `Turns::begin` asks `Sanctum::may_go_on` for the person and the standing that asked, in the transaction that begins the turn. Whose standing acts no more has it ended unanswered, and what comes after it is next. Whose account cannot be read ([sanctum.md](sanctum.md) §4.7) has it wait as it is, and so does a turn that is under way: its carrier leaves it, a home that opens passes it by, and `aqua.next` takes both up on `sanctum.person.resumed`. Ending a turn asks neither.
+
+**What has to wait holds up nobody else.** `Turns::begin` takes the oldest that may go on, of the settled turns first and then of what was said. A message it passes over, a chat's while its person's directory is unread, is marked on its own row (`waits`): it is told to no other turn, a later answer does not count as its answer, and it is answered in its place once it may be. A stop holds it back with the rest.
+
+**What can never go on lets the next go on.** A standing that is suspended or revoked while what it asked waits in a thread has `aqua.next` look at that thread again, also where no turn is live. An account that was closed ends all that was asked by then: `may_go_on` is told when the work was asked for or last taken up, and refuses for good what is no later than the closing ([sanctum.md](sanctum.md) §4.7), whoever reads the account since. What its person says, or allows on a card, after that begins as any other.
 
 ### 4.5 Crash recovery
 

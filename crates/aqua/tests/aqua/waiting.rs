@@ -289,6 +289,40 @@ async fn what_waits_for_the_thread_waits_for_its_persons_account_too() {
     assert_eq!(read[read.len() - 2..], ["aqua: Watered.", "Answered"]);
 }
 
+/// Her turn waits at a card as her account is closed. Her yes to it once she is
+/// back takes up nothing from before, though nobody has heard yet that her
+/// account is read again: the turn ends there.
+#[tokio::test]
+async fn a_yes_takes_up_no_turn_from_before_an_account_was_closed() {
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(Scripted::default().then(keeps_a_note()), parts, None);
+    testing::resident(&home.sanctum, me()).await;
+    asks_first(&home, card(5));
+    let thread = home.say("k1", "Water the plants").await;
+    home.carry().await;
+    let first = turn(&home, thread).await;
+    assert_eq!(home.fence(me(), first).await, Some(1));
+
+    clock.advance_ms(1);
+    let sanctum = home.sanctum.clone();
+    let closed = home.sanctum.store().write(arca::Lane::Control, move |tx| {
+        testing::closes_account(&sanctum, tx, &format!("of {}", me()))
+    });
+    closed.await.unwrap();
+    clock.advance_ms(1);
+    testing::resumes(&home.sanctum, me()).await;
+    settles(&home, card(5), true).await;
+    assert!(home.begun().is_none());
+    assert_eq!(stands(&home, first).await, "stopped");
+    hears(&home, "aqua.next").await;
+    assert!(home.begun().is_none());
+    assert_eq!(home.tools_asked(), ["note.add"]);
+}
+
 /// What a schedule asked for goes on by nobody once the schedule acts no more,
 /// though its person had said yes to it: it ends, and holds up nothing.
 #[tokio::test]

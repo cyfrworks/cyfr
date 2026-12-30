@@ -202,7 +202,9 @@ impl Engine {
             match self.read(turn, move |_, rows| turns::open(rows, id)).await {
                 Ok(Some(Some(_))) => return self.hand.take_alone(Doing::Carrying(id)),
                 Ok(Some(None) | None) => return None,
-                Err(why) if !may_pass(&why) => return None,
+                // Nobody waits here for its person's account: `aqua.next`
+                // takes it up once that is read.
+                Err(why) if sanctum::is_paused(&why) || !may_pass(&why) => return None,
                 Err(_) => {}
             }
             let wait = retry(failures)?;
