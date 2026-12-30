@@ -139,7 +139,7 @@ A program is a command of yours that Locus runs, each session in a sandbox of it
 | **A server of tools** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
 | **What your Aqua thinks with** | A coding program as a brain. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
 
-Say how many megabytes its folder keeps, or 0 for a folder that goes when the session ends. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: a program is installed in its own folder, by its maker's own installer. Name the hosts it may reach, or leave that empty for every public one. Never put a credential into the command: everything the program starts can read it there.
+Say how many megabytes its folder keeps, or 0 for a folder that goes when the session ends. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: a program is installed in its own folder, by its maker's own installer. Choose whether it may reach every public host, or only the hosts you name. Never put a credential into the command: everything the program starts can read it there.
 
 A coding program can ask its model with a key of yours instead of a sign-in. Keep the key in your vault, where it need never be shown to code, and name it under **Provider keys**: `anthropic=ent_…` for Claude Code, `openai=` for Codex, any of `anthropic`, `openai` and `xai` for OpenCode, and `xai=` for Grok. CYFR attaches the key as each request leaves, so the program never has it.
 

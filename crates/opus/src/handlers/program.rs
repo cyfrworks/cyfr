@@ -7,8 +7,8 @@ use sanctum::{Admitted, Event, Grant, Repeat, Source};
 
 use crate::ops::{
     ProgramCreate, ProgramCreateAnswer, ProgramDelete, ProgramDeleteAnswer, ProgramHandlers,
-    ProgramList, ProgramListAnswer, ProgramOutput, ProgramSession, ProgramSessionAnswer,
-    ProgramUpdate, ProgramUpdateAnswer, program,
+    ProgramInspect, ProgramInspectAnswer, ProgramList, ProgramListAnswer, ProgramOutput,
+    ProgramSession, ProgramSessionAnswer, ProgramUpdate, ProgramUpdateAnswer, program,
 };
 use crate::{Acted, Opus, Programs};
 
@@ -54,6 +54,16 @@ impl ProgramHandlers for Opus {
             let program = self.programs().delete(call).await?;
             Ok(ProgramDeleteAnswer::Deleted { program })
         })
+    }
+
+    fn inspect(
+        &self,
+        call: Admitted<ProgramInspect>,
+    ) -> BoxFuture<'_, Result<ProgramInspectAnswer, Refusal>> {
+        Box::pin(self.sanctum.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            Programs::inspected(&rows, &call)
+        }))
     }
 
     fn list(

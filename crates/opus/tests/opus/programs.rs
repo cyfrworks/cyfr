@@ -50,8 +50,8 @@ use arca::testkit::{Clock, opening_in};
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
-    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramList, ProgramOutput, ProgramSession,
-    ProgramUpdate, program::Written,
+    ProgramCreate, ProgramDelete, ProgramHandlers, ProgramInspect, ProgramList, ProgramOutput,
+    ProgramSession, ProgramUpdate, program::Written,
 };
 use opus::testkit::Outside;
 use opus::testkit::locus::backends::{Does, FakeBackends, Heard, Start};
@@ -74,7 +74,7 @@ use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
 use self::teller::Teller;
-use crate::support::{Runtime, SERVICE, signed_in, signs};
+use crate::support::{Runtime, SERVICE, raised, signed_in, signs};
 
 /// How the last session opened of `program` stands, as it is listed.
 fn stands(program: &Value) -> (String, Option<String>) {
@@ -294,6 +294,7 @@ impl Home {
             custody,
             fences: Arc::new(Open(turns.clone())),
             tools: Arc::new(opus::ports::ToolTable),
+            definitions: Arc::new(opus::ports::DefinitionTable),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
         };
@@ -380,6 +381,17 @@ impl Home {
             &self.who,
             raw(&json!({ "program": name })),
             |call| Box::pin(async move { ProgramHandlers::delete(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    async fn inspects(&self, name: &str) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramInspect>(
+            &self.who,
+            raw(&json!({ "program": name })),
+            |call| Box::pin(async move { ProgramHandlers::inspect(&*first, call).await }),
             sanctum::unrepeatable,
         );
         Ok(read(answered.await?.get()))

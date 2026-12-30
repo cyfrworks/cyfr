@@ -21,6 +21,12 @@ export interface ProgramDeleteArgs {
 }
 export type ProgramDeleteAnswer = { deleted: { program: Name } };
 
+/** What a program of yours runs, what it is given and where it may reach. */
+export interface ProgramInspectArgs {
+  program: Name;
+}
+export type ProgramInspectAnswer = { program: { command: Command; environment: Environment; folder: Folder; hosts?: Hosts; keys: Keys; program: Name; revision: Revision; way: Way } };
+
 /** Your programs, and the sessions they have open. */
 export type ProgramListArgs = Record<string, never>;
 export type ProgramListAnswer = { programs: { programs: Array<Program> } };
@@ -101,7 +107,7 @@ export interface Program {
   ended: Array<Ended>;
   environment: Array<string>;
   folder: Folder;
-  hosts: Hosts;
+  hosts?: Hosts;
   keys: Array<Provider>;
   program: Name;
   revision: Revision;
@@ -151,6 +157,7 @@ export type Written = { base64: string } | { missed: number } | { ended: { reaso
 export interface Operations {
   "program.create": { args: ProgramCreateArgs; answer: ProgramCreateAnswer };
   "program.delete": { args: ProgramDeleteArgs; answer: ProgramDeleteAnswer };
+  "program.inspect": { args: ProgramInspectArgs; answer: ProgramInspectAnswer };
   "program.list": { args: ProgramListArgs; answer: ProgramListAnswer };
   "program.session": { args: ProgramSessionArgs; answer: ProgramSessionAnswer };
   "program.update": { args: ProgramUpdateArgs; answer: ProgramUpdateAnswer };
@@ -187,6 +194,15 @@ export const operations = {
       "title": "Remove this program"
     }
   },
+  "program.inspect": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "How this program is set up"
+    }
+  },
   "program.list": {
     "replay": "safe",
     "words": {
@@ -213,8 +229,7 @@ export const operations = {
         "folder": "Folder",
         "hosts": "May reach",
         "keys": "Provider keys",
-        "program": "Called",
-        "seen": "Changed from"
+        "program": "Called"
       },
       "sentence": "It runs whatever it was written to do, with what you give it here.",
       "title": "Change this program"

@@ -2527,12 +2527,16 @@ fn shown_together(signed: &Confirmed<'_>, decl: &OpDecl, url: &str, entry: &str)
 }
 
 /// Whether any item of the list `signed` shows as `argument`, or one within
-/// it, `is_it`. What is shown under another argument was signed for as that.
+/// it, `is_it`, those that are new of it among them. What is shown under
+/// another argument was signed for as that.
 fn shows_an_item(signed: &Confirmed<'_>, argument: &str, is_it: impl Fn(&Members) -> bool) -> bool {
-    let Some(Detail::List(items)) = signed.details.get(argument) else {
-        return false;
-    };
-    let mut waiting: Vec<Value> = items.iter().map(|it| item_shown(it)).collect();
+    let shown = [argument.to_owned(), format!("new_{argument}")];
+    let lists = shown.iter().filter_map(|name| signed.details.get(name));
+    let items = lists.flat_map(|detail| match detail {
+        Detail::List(items) => items.as_slice(),
+        Detail::Text(_) => &[],
+    });
+    let mut waiting: Vec<Value> = items.map(|it| item_shown(it)).collect();
     while let Some(value) = waiting.pop() {
         let Value::Object(members) = &value else {
             if let Value::List(items) = value {

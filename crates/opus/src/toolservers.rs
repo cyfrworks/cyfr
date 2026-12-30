@@ -30,19 +30,17 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
-use prima::confirm::Detail;
+use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
 use prima::dest::{Method, Scheme, Target};
 use prima::json;
 use prima::net;
-use prima::op::Bounded;
 use prima::teller::Template;
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
-use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
+use sanctum::cards::{self, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
-use serde::de::DeserializeOwned;
 use tokio::time::Instant;
 
+use crate::card::{Listed, said, text};
 use crate::core::Url;
 use crate::core::tools::{self, Declared};
 use crate::locus::random;
@@ -261,22 +259,19 @@ pub(crate) fn shows(
     operation: &OpName,
     args: &str,
     lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
-) -> Result<Defining, Refusal> {
-    let text = |name, label, value: &str| Also {
-        name,
-        label,
-        value: Detail::Text(value.to_owned()),
-    };
-    let names = |name, label, patterns: Vec<&String>| Also {
-        name,
-        label,
-        value: Detail::List(patterns.into_iter().map(|it| tools::quoted(it)).collect()),
+) -> Result<Option<Defining>, Refusal> {
+    let named = Listed {
+        name: "tools",
+        label: "Tool",
+        new_name: "new_tools",
+        new_label: "New tool",
     };
     let gives = |at: &At, first| Defining {
         first,
         given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
     let every = || text("tools", "Tools", "Every tool it offers");
+    let written = |pattern: &String| tools::quoted(pattern);
     // One that is written as it stands is shown so with the other arguments.
     let alone = |at: &At| {
         let (_, attached) = reached(at);
@@ -293,39 +288,25 @@ pub(crate) fn shows(
         let args: ToolserverCreateArgs = said(args)?;
         let mut shown = match &args.tools {
             None => vec![every()],
-            Some(patterns) => vec![names("tools", "Tool", patterns.iter().collect())],
+            Some(patterns) => named.apart(patterns, |_| true, written),
         };
         shown.extend(alone(&args.at));
-        return Ok(gives(&args.at, shown));
+        return Ok(Some(gives(&args.at, shown)));
     }
     if *operation != ToolserverUpdate::NAME {
-        return Ok(Defining::default());
+        return Ok(None);
     }
     let args: ToolserverUpdateArgs = said(args)?;
     let was = rows::server(rows, &args.server)?.ok_or(NO_SERVER)?;
     if was.revision != args.seen {
         return Err(CHANGED_SINCE);
     }
-    let mut shown = Vec::new();
-    match &args.tools {
-        None => shown.push(every()),
-        Some(patterns) => {
-            let let_in = |it: &&String| {
-                tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(*it)))
-            };
-            let (before, new): (Vec<_>, Vec<_>) = patterns.iter().partition(let_in);
-            // One of the two has the argument's own name, which stands for the
-            // argument itself.
-            if before.is_empty() {
-                shown.push(names("tools", "New tool", new));
-            } else {
-                if !new.is_empty() {
-                    shown.push(names("new_tools", "New tool", new));
-                }
-                shown.push(names("tools", "Tool", before));
-            }
-        }
-    }
+    let let_in =
+        |it: &String| tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(it)));
+    let mut shown = match &args.tools {
+        None => vec![every()],
+        Some(patterns) => named.apart(patterns, let_in, written),
+    };
     if args.tools != was.patterns {
         let was = was.patterns.as_deref();
         let was = was.map_or("Every tool it offered".to_owned(), tools::shortened);
@@ -353,12 +334,7 @@ pub(crate) fn shows(
         shown.push(text("sent", "Credential", "None"));
     }
     shown.extend(alone(&args.at));
-    Ok(gives(&args.at, shown))
-}
-
-/// The arguments the Gate read already, as it wrote them down.
-fn said<A: DeserializeOwned + Bounded>(args: &str) -> Result<A, StoreError> {
-    prima::op::read(args).map_err(|_| StoreError::Internal)
+    Ok(Some(gives(&args.at, shown)))
 }
 
 /// Where a server is, for its person to read, and what it is given.

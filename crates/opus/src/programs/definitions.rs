@@ -11,19 +11,23 @@
 //! was given is given to nobody by it any more.
 
 use arca::{Lane, ScopedRead, ScopedTx, WriteTx};
-use prima::{Class, Operation, Reason, Refusal};
-use sanctum::cards::{self, Confirmed, Defined};
+use prima::confirm::Detail;
+use prima::{Class, EntryId, OpName, Operation, Reason, Refusal};
+use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Repeat};
+use serde::Serialize;
 
 use super::rows::{self, Program, Session};
 use super::sessions::{MAX_OVER, NO_USE, PROGRAMS_CHANGED, settle, written_down};
 use super::{NO_PROGRAM, Programs};
+use crate::card::{Listed, said, text, until_now};
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
 use crate::locus::random;
 use crate::ops::program::{self, Made, SessionState};
 use crate::ops::{
-    ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramUpdate, ProgramUpdateArgs,
+    ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramInspect, ProgramInspectAnswer,
+    ProgramUpdate, ProgramUpdateArgs,
 };
 use crate::revisions;
 use crate::tables::OpusTables;
@@ -44,6 +48,31 @@ const CHANGED_SINCE: Refusal = Refusal::new(
     Reason::new("program_changed"),
     "The program was changed meanwhile. Look at it again.",
 );
+
+const ENVIRONMENT: Listed = Listed {
+    name: "environment",
+    label: "Environment",
+    new_name: "new_environment",
+    new_label: "New in its environment",
+};
+const KEYS: Listed = Listed {
+    name: "keys",
+    label: "Provider keys",
+    new_name: "new_keys",
+    new_label: "New provider keys",
+};
+const HOSTS: Listed = Listed {
+    name: "hosts",
+    label: "May reach",
+    new_name: "new_hosts",
+    new_label: "May reach from now on",
+};
+const EVERY_HOST: &str = "Every public host";
+
+/// An item of a list as a card shows one that is several things together.
+fn written(item: &impl Serialize) -> String {
+    serde_json::to_string(item).unwrap_or_default()
+}
 
 /// The most programs of one person: a list of them is one answer.
 const MAX_PROGRAMS: usize = 32;
@@ -224,6 +253,95 @@ impl Programs<'_> {
         Ok(made(&changed))
     }
 
+    /// One program of `rows` as `update` takes it. One that can no longer be
+    /// used is not changed, and so begins no change.
+    pub(crate) fn inspected(
+        rows: &impl ScopedRead,
+        op: &Admitted<ProgramInspect>,
+    ) -> Result<ProgramInspectAnswer, Refusal> {
+        let it = rows::program(rows, &op.args().program)?.ok_or(NO_PROGRAM)?;
+        Ok(ProgramInspectAnswer::Program {
+            program: it.name,
+            revision: it.revision,
+            way: it.way.ok_or(NO_USE)?,
+            command: it.definition.command,
+            environment: it.definition.environment,
+            keys: it.definition.keys,
+            folder: it.definition.folder,
+            hosts: it.definition.hosts,
+        })
+    }
+
+    /// What a confirmation of a program shows first, and the credentials the
+    /// program is given. It shows what the program is given and where it may
+    /// reach, what of either is new apart from the rest, and that it is every
+    /// public host where none is named. How each part that changes was stands
+    /// behind that. `lost` says which credentials the
+    /// program is not given any more: one that its person took back is given
+    /// again by a change that names it. What could not be run so, or was
+    /// changed since they looked, is refused before they sign.
+    pub(crate) fn shows(
+        rows: &impl ScopedRead,
+        operation: &OpName,
+        args: &str,
+        lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
+    ) -> Result<Option<Defining>, Refusal> {
+        let (now, was) = if *operation == ProgramCreate::NAME {
+            let args: ProgramCreateArgs = said(args)?;
+            check_name(&args.program)?;
+            let definition = Definition::from(&args);
+            definition.check(args.way)?;
+            (definition, None)
+        } else if *operation == ProgramUpdate::NAME {
+            let args: ProgramUpdateArgs = said(args)?;
+            let was = rows::program(rows, &args.program)?.ok_or(NO_PROGRAM)?;
+            let way = was.way.ok_or(NO_USE)?;
+            if was.revision != args.seen {
+                return Err(CHANGED_SINCE);
+            }
+            let definition = Definition::from(&args);
+            definition.check(way)?;
+            (definition, Some(was))
+        } else {
+            return Ok(None);
+        };
+        let lost = match was.as_ref().map(Program::as_signed).transpose()?.flatten() {
+            Some(signed) => lost(&cards::Definition::Program(signed))?,
+            None => Vec::new(),
+        };
+        // Of one that is added all of it is new, and none of it is said to be.
+        let before = was.as_ref().map_or(&now, |was| &was.definition);
+        let mut shown = Vec::new();
+        shown.extend(ENVIRONMENT.apart(
+            &now.environment,
+            |it| before.environment.contains(it),
+            written,
+        ));
+        shown.extend(KEYS.apart(&now.keys, |it| before.keys.contains(it), written));
+        match &now.hosts {
+            None => shown.push(text("hosts", "May reach", EVERY_HOST)),
+            Some(hosts) => {
+                let there = |it: &String| before.hosts.as_ref().is_none_or(|was| was.contains(it));
+                shown.extend(HOSTS.apart(hosts, there, String::clone));
+            }
+        }
+        let again = now.given_again(before, &lost);
+        if !again.is_empty() {
+            shown.push(Also {
+                name: "given_again",
+                label: "Given again, after you took it back or changed it",
+                value: Detail::List(again),
+            });
+        }
+        shown.extend(until_now(&before.apart_from(&now)));
+        let variables = now.shown().map(|(entry, _)| entry);
+        let given = variables.chain(now.keys.iter().map(|key| key.entry));
+        Ok(Some(Defining {
+            first: shown,
+            given: given.collect(),
+        }))
+    }
+
     /// The programs of `rows`, each with every session of it that goes on and
     /// the last few that ended.
     pub(crate) fn listed(rows: &impl ScopedRead) -> Result<Vec<program::Program>, Refusal> {
@@ -243,7 +361,7 @@ impl Programs<'_> {
                 folder: it.definition.folder,
                 environment: environment.map(|variable| variable.name).collect(),
                 keys,
-                hosts: it.definition.hosts.unwrap_or_default(),
+                hosts: it.definition.hosts,
                 sessions: open.into_iter().map(program::Session::from).collect(),
                 ended: over.map(program::Ended::from).collect(),
             })

@@ -49,7 +49,7 @@ pub mod program {
             }
             ::prima::op::Bounded::check(&self.folder)?;
             if let Some(value) = &self.hosts {
-                ::prima::op::check_len("hosts", value.len(), 0, 12)?;
+                ::prima::op::check_len("hosts", value.len(), 1, 12)?;
                 for item in value {
                     ::prima::op::check_text("hosts", item, 1, 255)?;
                 }
@@ -180,6 +180,83 @@ pub mod program {
         };
         type Args = ProgramDeleteArgs;
         type Answer = ProgramDeleteAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// What a program of yours runs, what it is given and where it may reach.
+    pub struct ProgramInspect;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ProgramInspectArgs {
+        pub program: String,
+    }
+    ::prima::object_only!(ProgramInspectArgs);
+    impl ::std::fmt::Debug for ProgramInspectArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramInspectArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ProgramInspectArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("program", &self.program, 1, 40)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ProgramInspectAnswer {
+        #[serde(rename = "program")]
+        Program {
+            command: String,
+            environment: Vec<Variable>,
+            folder: Folder,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            hosts: Option<Vec<String>>,
+            keys: Vec<Key>,
+            program: String,
+            revision: u64,
+            way: Way,
+        },
+    }
+    ::prima::object_only!(ProgramInspectAnswer);
+    impl ::std::fmt::Debug for ProgramInspectAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ProgramInspectAnswer")
+        }
+    }
+    impl ::prima::Operation for ProgramInspect {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("program.inspect");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Read,
+            planes: &[::prima::Plane::External],
+            turn_approval: None,
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: false,
+            resource: Some(::prima::op::Resource {
+                arg: "program",
+                kind: "program",
+            }),
+            labels: &[("program", "Program")],
+            summary: "What a program of yours runs, what it is given and where it may reach.",
+            args_schema: None,
+            title: "How this program is set up",
+            sentence: None,
+        };
+        type Args = ProgramInspectArgs;
+        type Answer = ProgramInspectAnswer;
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -356,7 +433,7 @@ pub mod program {
             }
             ::prima::op::Bounded::check(&self.folder)?;
             if let Some(value) = &self.hosts {
-                ::prima::op::check_len("hosts", value.len(), 0, 12)?;
+                ::prima::op::check_len("hosts", value.len(), 1, 12)?;
                 for item in value {
                     ::prima::op::check_text("hosts", item, 1, 255)?;
                 }
@@ -416,7 +493,6 @@ pub mod program {
                 ("hosts", "May reach"),
                 ("keys", "Provider keys"),
                 ("program", "Called"),
-                ("seen", "Changed from"),
             ],
             summary: "Change what a program of yours runs and what it is given.",
             args_schema: None,
@@ -711,7 +787,12 @@ pub mod program {
         pub ended: Vec<Ended>,
         pub environment: Vec<String>,
         pub folder: Folder,
-        pub hosts: Vec<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub hosts: Option<Vec<String>>,
         pub keys: Vec<Provider>,
         pub program: String,
         pub revision: u64,
@@ -741,9 +822,11 @@ pub mod program {
                 ::prima::op::check_text("environment", item, 1, 64)?;
             }
             ::prima::op::Bounded::check(&self.folder)?;
-            ::prima::op::check_len("hosts", self.hosts.len(), 0, 12)?;
-            for item in &self.hosts {
-                ::prima::op::check_text("hosts", item, 1, 255)?;
+            if let Some(value) = &self.hosts {
+                ::prima::op::check_len("hosts", value.len(), 1, 12)?;
+                for item in value {
+                    ::prima::op::check_text("hosts", item, 1, 255)?;
+                }
             }
             ::prima::op::check_len("keys", self.keys.len(), 0, 3)?;
             ::prima::op::check_text("program", &self.program, 1, 40)?;
@@ -1030,6 +1113,14 @@ pub mod program {
             &self,
             call: ::sanctum::Admitted<ProgramDelete>,
         ) -> ::prima::task::BoxFuture<'_, Result<ProgramDeleteAnswer, ::prima::Refusal>>;
+        /// What a program of yours runs, what it is given and where it may reach.
+        fn inspect(
+            &self,
+            call: ::sanctum::Admitted<ProgramInspect>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ProgramInspectAnswer, ::prima::Refusal>,
+        >;
         /// Your programs, and the sessions they have open.
         fn list(
             &self,
@@ -1076,6 +1167,7 @@ pub mod program {
         catalog
             .with::<ProgramCreate>()
             .with::<ProgramDelete>()
+            .with::<ProgramInspect>()
             .with::<ProgramList>()
             .with::<ProgramSession>()
             .with::<ProgramUpdate>()
@@ -1084,8 +1176,9 @@ pub mod program {
 }
 pub use program::{
     ProgramCreate, ProgramCreateAnswer, ProgramCreateArgs, ProgramDelete,
-    ProgramDeleteAnswer, ProgramDeleteArgs, ProgramHandlers, ProgramList,
-    ProgramListAnswer, ProgramListArgs, ProgramOutput, ProgramOutputSubject,
-    ProgramSession, ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate,
-    ProgramUpdateAnswer, ProgramUpdateArgs,
+    ProgramDeleteAnswer, ProgramDeleteArgs, ProgramHandlers, ProgramInspect,
+    ProgramInspectAnswer, ProgramInspectArgs, ProgramList, ProgramListAnswer,
+    ProgramListArgs, ProgramOutput, ProgramOutputSubject, ProgramSession,
+    ProgramSessionAnswer, ProgramSessionArgs, ProgramUpdate, ProgramUpdateAnswer,
+    ProgramUpdateArgs,
 };

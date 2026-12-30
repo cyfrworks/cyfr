@@ -215,20 +215,71 @@ impl Definition {
     /// it was given of its person's vault: what it ran, a host it could reach,
     /// or room in a folder that was kept.
     pub(crate) fn takes_from(&self, was: &Self) -> bool {
-        let reaches = |host: &String| {
-            let hosts = self.hosts.as_ref();
-            hosts.is_none_or(|hosts| hosts.contains(host))
-        };
-        // Without a list it is every public one.
-        let is_narrower = match &was.hosts {
-            Some(hosts) => !hosts.iter().all(reaches),
-            None => self.hosts.is_some(),
-        };
         let room = |of: &Self| match &of.folder {
             Folder::Scratch(_) => 0,
             Folder::Kept(kept) => kept.megabytes,
         };
-        self.command != was.command || is_narrower || room(self) < room(was)
+        self.command != was.command || was.reaches_past(self) || room(self) < room(was)
+    }
+
+    /// Whether it may reach a host that `other` may not.
+    fn reaches_past(&self, other: &Self) -> bool {
+        match (&self.hosts, &other.hosts) {
+            // Without a list it is every public one.
+            (_, None) => false,
+            (None, Some(_)) => true,
+            (Some(hosts), Some(others)) => !hosts.iter().all(|host| others.contains(host)),
+        }
+    }
+
+    /// What of it that `before` had too is a credential among `lost`: a
+    /// variable by its name, and a key by its provider.
+    pub(crate) fn given_again(&self, before: &Self, lost: &[EntryId]) -> Vec<String> {
+        let variables = self.environment.iter().filter(|it| match &it.is {
+            VariableIs::Text(_) => false,
+            VariableIs::Credential(shown) => {
+                lost.contains(&shown.entry) && before.environment.contains(it)
+            }
+        });
+        let keys = self.keys.iter();
+        let keys = keys.filter(|it| lost.contains(&it.entry) && before.keys.contains(it));
+        let keys = keys.map(|it| format!("the key for {}", it.provider.wire().word()));
+        variables.map(|it| it.name.clone()).chain(keys).collect()
+    }
+
+    /// Each part of it that `now` has otherwise, and what it is called.
+    pub(crate) fn apart_from(&self, now: &Self) -> Vec<(&'static str, String)> {
+        let list = |names: Vec<&str>| match names.is_empty() {
+            true => "nothing".to_owned(),
+            false => names.join(", "),
+        };
+        let mut parts = Vec::new();
+        if self.command != now.command {
+            parts.push(("Command", self.command.clone()));
+        }
+        if self.environment != now.environment {
+            let names = self.environment.iter().map(|it| it.name.as_str());
+            parts.push(("Environment", list(names.collect())));
+        }
+        if self.keys != now.keys {
+            let names = self.providers().map(|it| it.wire().word());
+            parts.push(("Provider keys", list(names.collect())));
+        }
+        if self.folder != now.folder {
+            let folder = match &self.folder {
+                Folder::Scratch(_) => "none kept".to_owned(),
+                Folder::Kept(kept) => format!("{} megabytes kept", kept.megabytes),
+            };
+            parts.push(("Folder", folder));
+        }
+        if self.hosts != now.hosts {
+            let every = || "every public host".to_owned();
+            let hosts = self.hosts.as_ref();
+            let hosts =
+                hosts.map_or_else(every, |it| list(it.iter().map(String::as_str).collect()));
+            parts.push(("May reach", hosts));
+        }
+        parts
     }
 
     pub(crate) fn is_kept(&self) -> bool {

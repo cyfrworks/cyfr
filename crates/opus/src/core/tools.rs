@@ -11,6 +11,7 @@ use prima::digest::Digest;
 use prima::json::{self, Members, Value, object};
 use prima::{Class, Reason, Refusal};
 
+use crate::card::MAX_LINE_CHARS;
 use crate::core::Url;
 
 /// The most characters of a tool's name, of what it says of itself, and of
@@ -102,9 +103,6 @@ pub(crate) fn are_offered(patterns: Option<&[String]>, were: Option<&[String]>) 
         None => is_offered(Some(patterns), was),
     })
 }
-
-/// The most one line of a card holds.
-const MAX_LINE_CHARS: usize = 512;
 
 /// `pattern` as a card shows it: between quotes, so that a space at an end of
 /// it is seen. It is as it was written there: whoever writes the card down

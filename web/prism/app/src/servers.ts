@@ -6,8 +6,8 @@
 
 import { button, el } from "./dom.ts";
 import type { At, Patterns } from "./gen/toolserver.ts";
-import { type NamedWords, named } from "./named.ts";
 import { type Field, type Ground, Missing, Page, facts, part, pill, row } from "./parts.ts";
+import { type NamedWords, named } from "./rows.ts";
 
 const TOOLS: NamedWords = { all: "Every tool it offers", only: "Only these", one: "A tool", like: "search, or read_* for each that begins so" };
 

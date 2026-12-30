@@ -78,12 +78,48 @@ operations:
       sentence: It runs whatever it was written to do, with what you give it here.
       labels:
         program: Called
-        seen: Changed from
         command: Command
         environment: Environment
         keys: Provider keys
         folder: Folder
         hosts: May reach
+
+  # What a change replaces, whole and in its own words: `revision` goes back as
+  # `seen`. A credential is named by its entry, and its secret is never said.
+  program.inspect:
+    summary: What a program of yours runs, what it is given and where it may reach.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      program:
+        type: object
+        additionalProperties: false
+        required: [program, revision, way, command, environment, keys, folder]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          revision: { $ref: "#/$defs/Revision" }
+          way: { $ref: "#/$defs/Way" }
+          command: { $ref: "#/$defs/Command" }
+          environment: { $ref: "#/$defs/Environment" }
+          keys: { $ref: "#/$defs/Keys" }
+          folder: { $ref: "#/$defs/Folder" }
+          hosts: { $ref: "#/$defs/Hosts" }
+    words:
+      title: How this program is set up
+      labels: { program: Program }
 
   program.list:
     summary: Your programs, and the sessions they have open.
@@ -235,9 +271,11 @@ $defs:
             required: [megabytes]
             properties:
               megabytes: { type: integer, minimum: 1, maximum: 1048576 }
-  # The hosts it may reach. Without it, every public one.
+  # The hosts it may reach. Without it, every public one: none at all is no
+  # list of them.
   Hosts:
     type: array
+    minItems: 1
     maxItems: 12
     items: { type: string, minLength: 1, maxLength: 255 }
   Environment:
@@ -305,7 +343,7 @@ $defs:
   Program:
     type: object
     additionalProperties: false
-    required: [program, revision, command, folder, environment, keys, hosts, sessions, ended]
+    required: [program, revision, command, folder, environment, keys, sessions, ended]
     properties:
       program: { $ref: "#/$defs/Name" }
       # Without it, it can no longer be used: it is neither opened nor changed,

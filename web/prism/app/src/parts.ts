@@ -43,7 +43,7 @@ export interface Field {
   kind?: "text" | "long" | "number" | "check" | "json" | "choice";
   label?: string;
   value?: string | number | boolean;
-  options?: [value: string, label: string][];
+  options?: Choice[];
   optional?: boolean;
   /** What such a thing looks like. */
   like?: string;
@@ -59,6 +59,9 @@ export interface Control {
   clear(): void;
 }
 type Filled = Record<string, any>;
+
+/** One of the things to choose from: the value that is sent for it, and what it is called. */
+export type Choice = [value: string, words: string];
 
 /** A list on a page, which can be read again. */
 export interface Listing {

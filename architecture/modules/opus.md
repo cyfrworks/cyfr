@@ -91,7 +91,7 @@ Opus integrates with Compendium, Sanctum, Arca, and `cyfrd` through explicit por
 |---|---|---|
 | `compendium::BuildRunner` | Opus implements | Executes a build order on Locus's builds role |
 | `sanctum::ToolProxy` | Opus implements | Resolves tools from an external tool server during admission |
-| `sanctum::Definitions` | Opus implements | Says what a change to a tool server adds and how it stood, for its confirmation |
+| `sanctum::Definitions` | Opus implements | Says what a change to a program or a tool server adds and how it stood, for its confirmation |
 | `arca::ConsumerSpec` | Opus implements | Declares Opus's outbox consumers and their cursors |
 | `opus::OutwardHttp` | Opus declares, `cyfrd` implements | Sends unattached outbound HTTP requests for external tool servers without credentials |
 
@@ -264,6 +264,7 @@ The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
 Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `way` is `browser` is listed with no way: it is neither opened nor changed (`program_no_use`), and its person removes it.
 
+- **Definitions.** `program.update` replaces all of a program but how it is used, and begins from `program.inspect`, which answers all of it with its revision (§4.9). A program without a list of hosts may reach every public one, and its card says so: an empty list does not read. The card of a change shows what is new in its environment, its keys, and its hosts apart from the rest, which credentials are given again after their person took them back, and on one line how each part that changes was. What could not be run is refused before anyone signs.
 - **Sessions.** Each session belongs to one person on their disk and carries a durable generation; calls from an older generation are refused. One that waits goes on across its VM's sleep only by its Locus's word that the VM is the same (§4.17).
 - **Kept folders.** A kept folder belongs to the person inside Locus and is accessed by the control plane only for snapshot and restore; a program's own sign-in state lives there.
 - **Provider keys.** A brain's definition may name, for each provider (`anthropic`, `openai`, `xai`), a vault entry and the provider's base address (`keys`). Its person signs for the pair, as for a tool server's credential, and the entry need not be disclosable. `programs/keys.rs` passes on what the program asks:

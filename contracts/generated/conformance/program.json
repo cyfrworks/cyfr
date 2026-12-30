@@ -1426,7 +1426,7 @@
             "program": "a",
             "way": "terminal"
           },
-          "expect": "accepted",
+          "expect": "refused",
           "why": "hosts empty"
         },
         {
@@ -2137,6 +2137,150 @@
           "most": {
             "deleted": {
               "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "program": "a"
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "program": "a",
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {},
+          "expect": "refused",
+          "why": "program left out"
+        },
+        {
+          "args": {
+            "program": null
+          },
+          "expect": "refused",
+          "why": "program null"
+        },
+        {
+          "args": {
+            "program": ""
+          },
+          "expect": "refused",
+          "why": "program empty"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "refused",
+          "why": "program one character past its most"
+        },
+        {
+          "args": {
+            "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+          },
+          "expect": "accepted",
+          "why": "program at its most"
+        },
+        {
+          "args": {
+            "program": 1
+          },
+          "expect": "refused",
+          "why": "program a number"
+        }
+      ]
+    },
+    "program.inspect": {
+      "answers": {
+        "program": {
+          "least": {
+            "program": {
+              "command": "a",
+              "environment": [],
+              "folder": {
+                "scratch": {}
+              },
+              "keys": [],
+              "program": "a",
+              "revision": 1,
+              "way": "terminal"
+            }
+          },
+          "most": {
+            "program": {
+              "command": {
+                "$repeat": [
+                  "a",
+                  512
+                ]
+              },
+              "environment": {
+                "$repeat": [
+                  [
+                    {
+                      "is": {
+                        "credential": {
+                          "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                          "field": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                        }
+                      },
+                      "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  14
+                ]
+              },
+              "folder": {
+                "kept": {
+                  "megabytes": 1048576
+                }
+              },
+              "hosts": {
+                "$repeat": [
+                  [
+                    "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  ],
+                  12
+                ]
+              },
+              "keys": {
+                "$repeat": [
+                  [
+                    {
+                      "entry": "ent_01a09fee-07cc-791f-a598-e7f90608c9e2",
+                      "provider": "xai",
+                      "url": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    }
+                  ],
+                  3
+                ]
+              },
+              "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "revision": 9007199254740991,
+              "way": "brain"
             }
           }
         }
@@ -5010,7 +5154,7 @@
             "program": "a",
             "seen": 1
           },
-          "expect": "accepted",
+          "expect": "refused",
           "why": "hosts empty"
         },
         {

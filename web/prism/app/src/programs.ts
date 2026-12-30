@@ -5,19 +5,35 @@
 
 import { fromBase64, toBase64 } from "./blobs.ts";
 import { button, el } from "./dom.ts";
-import type { Program, ProgramCreateArgs } from "./gen/program.ts";
-import { type Ground, type Listing, type Page, metadata, part, row, several } from "./parts.ts";
+import type { Environment, Keys, ProgramCreateArgs, ProgramInspectAnswer } from "./gen/program.ts";
+import { type Field, type Ground, type Listing, Missing, type Page, metadata, part, row } from "./parts.ts";
+import { type Column, type NamedWords, named, rows } from "./rows.ts";
 
 /** Where each provider is asked, unless its key is one of another address. */
 const PROVIDERS: Record<string, string> = { anthropic: "https://api.anthropic.com", openai: "https://api.openai.com/v1", xai: "https://api.x.ai/v1" };
 
-/** The keys `text` gives, one to a line. A line that names no key is sent as it is, and turned away. */
-const keysOf = (text: string) =>
-  text.split("\n").filter((line) => line.trim() !== "").map((line) => {
-    const [provider = "", ...rest] = line.split("=");
-    const [entry = "", url] = rest.join("=").trim().split(/\s+/);
-    return { provider: provider.trim(), entry, url: url ?? PROVIDERS[provider.trim()] ?? "" };
+type Inspected = ProgramInspectAnswer["program"];
+
+const HOSTS: NamedWords = { all: "Every public host", only: "Only these hosts", one: "A host", like: "api.example.com" };
+const FIELDS_OF_A_VARIABLE: Column[] = [
+  { name: "name", label: "Variable", like: "NAME" },
+  { name: "kind", label: "What it is", options: [["text", "A text"], ["entry", "A credential"]] },
+  { name: "value", label: "Text or credential", like: "a text, or ent_…", long: true },
+  { name: "field", label: "Which of a bundle's", like: "a bundle's field" },
+];
+const FIELDS_OF_A_KEY: Column[] = [
+  { name: "provider", label: "Provider", options: Object.keys(PROVIDERS).map((provider) => [provider, provider]) },
+  { name: "entry", label: "Credential", like: "ent_…" },
+  { name: "url", label: "Its address", like: "the provider's own" },
+];
+
+const environmentOf = (filled: Record<string, string>[]) =>
+  filled.map(({ name = "", kind, value = "", field }) => {
+    if (kind === "text" && field) throw new Missing(`${name} is a text, and has no field.`);
+    return { name, is: kind === "text" ? { text: value } : { credential: { entry: value, ...(field && { field }) } } };
   });
+const environmentIs = (environment: Environment) => environment.map(({ name, is }) => ("text" in is ? { name, kind: "text", value: is.text } : { name, kind: "entry", value: is.credential.entry, field: is.credential.field ?? "" }));
+const keysOf = (filled: Record<string, string>[]) => filled.map(({ provider = "", entry = "", url }) => ({ provider, entry, url: url || (PROVIDERS[provider] ?? "") }) as Keys[number]);
 
 /** The programs a person added, and the terminal of each. */
 export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTMLElement {
@@ -35,44 +51,43 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
         metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`),
         way === "terminal" && button("Open a terminal", () => open(name)),
         ...sessions.map(({ session }) => button(`Watch ${session}`, () => watch(name, session))),
-        way && button("Change", () => changing.replaceChildren(change(program))),
+        way && button("Change", () => change(name)),
         page.act("program.delete", { program: name }, again),
       );
     },
     "You have no programs.",
   );
-  const [columns, rows] = [100, 30];
-  const fields = (program?: Program) => [
-    { name: "command", ...(program ? { value: program.command } : {}) },
-    // What each was given is not said back: a program changed here is given them anew.
-    { name: "environment", kind: "long" as const, optional: true, label: program?.environment.length ? `Environment (now ${program.environment.join(", ")}; written anew)` : "Environment", like: "NAME=value, or NAME=ent_… for a credential" },
-    { name: "keys", kind: "long" as const, optional: true, label: program?.keys.length ? `Provider keys (now ${program.keys.join(", ")}; written anew)` : "Provider keys", like: "anthropic=ent_…, or openai or xai; the program never sees the key" },
-    { name: "kept", kind: "number" as const, label: "Megabytes of a folder it keeps, or 0", value: program && "kept" in program.folder ? program.folder.kept.megabytes : 0 },
-    { name: "hosts", optional: true, ...(program ? { value: program.hosts.join(", ") } : {}), like: "Hostnames separated by commas" },
+  const size = { columns: 100, rows: 30 };
+  const fields = (is?: Inspected): Field[] => [
+    { name: "command", exact: true, value: is?.command ?? "" },
+    { name: "environment", make: () => rows(FIELDS_OF_A_VARIABLE, environmentIs(is?.environment ?? []), "Add a variable") },
+    { name: "keys", label: "Provider keys, which the program never sees", make: () => rows(FIELDS_OF_A_KEY, is?.keys.map((key) => ({ ...key })) ?? [], "Add a key") },
+    { name: "kept", kind: "number", label: "Megabytes of a folder it keeps, or 0", value: is && "kept" in is.folder ? is.folder.kept.megabytes : 0 },
+    named("hosts", "May reach", HOSTS, is && (is.hosts ?? "all")),
   ];
-  const given = ({ command, environment = "", keys = "", kept, hosts = "" }: Record<string, any>) => ({
+  const given = ({ command, environment, keys, kept, hosts }: Record<string, any>) => ({
     command,
-    ...(keys.trim() ? { keys: keysOf(keys) as NonNullable<ProgramCreateArgs["keys"]> } : {}),
+    environment: environmentOf(environment),
+    keys: keysOf(keys),
     folder: kept > 0 ? { kept: { megabytes: kept } } : { scratch: {} },
-    hosts: several(hosts),
-    environment: (environment as string)
-      .split("\n")
-      .filter((line) => line.includes("="))
-      .map((line) => {
-        const [name, value] = [line.slice(0, line.indexOf("=")).trim(), line.slice(line.indexOf("=") + 1).trim()];
-        return { name, is: /^ent_[0-9a-f-]{36}$/.test(value) ? { credential: { entry: value } } : { text: value } };
-      }),
+    ...(hosts === "all" ? {} : { hosts }),
   });
   const changing = el("div", {});
-  const change = (program: Program) => {
-    const form = page.form("program.update", fields(program), (filled) => ({ ...given(filled), program: program.program, seen: program.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program.program}`);
+  let choice = 0;
+  async function change(program: string): Promise<void> {
+    // Which one was asked for last: what comes late of another is neither shown nor said.
+    const mine = ++choice;
+    const inspected = await page.does(() => kernel.call("program.inspect", { program }), undefined, (sentence) => void (mine === choice && page.say(sentence)));
+    if (!inspected || mine !== choice) return;
+    const is = inspected.program;
+    const form = page.form("program.update", fields(is), (filled) => ({ ...given(filled), program, seen: is.revision }), () => (changing.replaceChildren(), list.again()), `Change ${program}`);
     form.setAttribute("open", "");
-    return form;
-  };
+    changing.replaceChildren(form);
+  }
   const add = page.form("program.create", [{ name: "program", like: "claude" }, { name: "way", kind: "choice", options: ways }, ...fields()], (filled) => ({ ...given(filled), program: filled.program, way: filled.way as ProgramCreateArgs["way"] }), ({ created }) => (page.feedback((created.warnings ?? []).join(" ")), list.again()));
 
   async function open(program: string): Promise<void> {
-    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: { columns, rows } } }));
+    const answer = await page.does(() => kernel.call("program.session", { program, act: { open: size } }));
     if (answer && "opened" in answer) watch(program, answer.opened.session);
     void list.again();
   }
