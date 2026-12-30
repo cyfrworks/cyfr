@@ -208,7 +208,7 @@ impl Opus {
             program.ok_or(NO_PROGRAM)
         });
         let program = found.await?;
-        (program.way == Way::Brain)
+        (program.way == Some(Way::Brain))
             .then_some(program)
             .ok_or(NO_BRAIN)
     }

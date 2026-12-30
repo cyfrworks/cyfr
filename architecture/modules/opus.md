@@ -43,7 +43,7 @@ Module visibility enforces three internal rings:
 
 ```
 opus::core     pure: state machines, budgets, schedule times. No I/O, no clock
-opus::locus    the wires: the home's stream, host calls, builds, backends, brain, browser framing. No table
+opus::locus    the wires: the home's stream, host calls, builds, backends, brain. No table
 opus::{runs, host, builds, schedules, webhooks, feeds, toolservers, programs, files, usage}   drivers: commit, then act
 ```
 
@@ -244,16 +244,17 @@ A single MCP client serves every external tool server, whether connected over a 
 
 ### 4.10 Programs
 
-A program is a user-defined command in an athanor that runs inside Locus using one of four communication ways:
+A program is a user-defined command in an athanor that runs inside Locus using one of three communication ways:
 
 | Way | Wire | Driver |
 |---|---|---|
 | Terminal | Backends session stream | none |
 | MCP | Opus's MCP client | none |
 | Brain | Brain wire 21 (`brain_wire.json`) | `cyfr-claude-code`, `cyfr-codex`, `cyfr-acp` (Antigravity, OpenCode, Grok Build) |
-| Browser | `browser_frames.json` | `cyfr-browser` |
 
 The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
+
+Aqua's use of a browser is *(Not built yet)*. A row of `opus_programs` whose `way` is `browser` is listed with no way: it is neither opened nor changed (`program_no_use`), and its person removes it.
 
 - **Sessions.** Each session belongs to one person on their disk and carries a durable generation; calls from an older generation are refused. One that waits goes on across its VM's sleep only by its Locus's word that the VM is the same (§4.17).
 - **Kept folders.** A kept folder belongs to the person inside Locus and is accessed by the control plane only for snapshot and restore; a program's own sign-in state lives there.
@@ -371,7 +372,7 @@ Anything else ends the session, as `unattested`, and is told to its person. The 
 
 A session that begins takes the disk as it is said to be then, except that no session begins with the disk of `opus_disks` at an earlier checkpoint than is written there. A node whose disks were put back from an older copy therefore runs nothing for the athanors whose VMs slept since that copy, and nothing here lifts that. A program outside of a VM is said nothing of and never sleeps. That is no answer for an athanor that has a place on a node, or whose programs were said to run in a VM at that start of the service: a session of which nothing is said is `unattested` then.
 
-A process may have ended before anything was said of its VM (`ended`). Of a brain, a server of tools, or a browser nothing is heard then: its session is over before it is spoken with, as `unattested`, or as the program's own end where its athanor's programs are not known to run in a VM. A terminal is given nothing, and shows what was left, which is asked for without waiting and is at most the 8 MiB a service keeps. If it has more, or five times neither more nor its end, it is `unattested` too.
+A process may have ended before anything was said of its VM (`ended`). Of a brain or a server of tools nothing is heard then: its session is over before it is spoken with, as `unattested`, or as the program's own end where its athanor's programs are not known to run in a VM. A terminal is given nothing, and shows what was left, which is asked for without waiting and is at most the 8 MiB a service keeps. If it has more, or five times neither more nor its end, it is `unattested` too.
 
 A session outlives neither its keeper and its service nor the opening of its home.
 

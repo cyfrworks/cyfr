@@ -138,7 +138,6 @@ A program is a command of yours that Locus runs, each session in a sandbox of it
 | **At its terminal** | A program you type to |
 | **A server of tools** | An MCP server that runs as a command, which you then add under **Settings → Tool servers** |
 | **What your Aqua thinks with** | A coding program as a brain. The command is its driver, then the program: `cyfr-claude-code claude` or `cyfr-codex codex`, say. The other drivers are `cyfr-antigravity`, `cyfr-opencode` and `cyfr-grok` |
-| **The browser your Aqua uses** | A browser |
 
 Say how many megabytes its folder keeps, or 0 for a folder that goes when the session ends. A program's sign-in lives in its folder, so one you sign in to needs a kept folder. Locus brings the drivers and none of the coding programs: a program is installed in its own folder, by its maker's own installer. Name the hosts it may reach, or leave that empty for every public one. Never put a credential into the command: everything the program starts can read it there.
 

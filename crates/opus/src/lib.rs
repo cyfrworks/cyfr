@@ -69,10 +69,8 @@ pub use programs::{
     BrainModels, BrainNo, BrainOption, BrainOver, BrainPost, BrainPosted, BrainProgram,
     BrainQuestion, BrainRefused, BrainReplied, BrainReply, BrainRun, BrainSaid, BrainSession,
     BrainStart, BrainStatus, BrainStop, BrainTakes, BrainTool, BrainToolKind, BrainUpdated,
-    BrainUse, BrainWoke, Browser, BrowserAct, BrowserAsk, BrowserFailed, BrowserFile, BrowserHears,
-    BrowserLeft, BrowserOver, BrowserPage, BrowserPerson, BrowserSaid, BrowserTabBy, BrowserTabs,
-    PROGRAM_PERMISSION_DENIED, PROGRAMS_CHANGED, ProgramUser, Programs, SESSION_ENDED,
-    SESSION_ENDS,
+    BrainUse, BrainWoke, PROGRAM_PERMISSION_DENIED, PROGRAMS_CHANGED, ProgramUser, Programs,
+    SESSION_ENDED, SESSION_ENDS,
 };
 pub use runs::{
     Origin, RUN_ENDED, RUN_ENDS, RUN_EVENTS, RUN_STARTED, RunEnd, RunEnded, RunEvent, RunState,

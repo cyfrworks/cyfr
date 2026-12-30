@@ -41,6 +41,11 @@ pub const SESSION_ENDED: Head = Head::of(SESSION_ENDS);
 /// Owed when a session of a program ends, in its athanor's scope.
 pub const SESSION_ENDS: RecordKind = sanctum::PROGRAM_SESSION_ENDED;
 
+pub(super) const NO_USE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_no_use"),
+    "This program can no longer be used. You can remove it.",
+);
 const OTHER_WAY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_other_way"),
@@ -55,11 +60,6 @@ const HELD_BACK: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("program_held_back"),
     "The program ended badly too often.",
-);
-const ALREADY_OPEN: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("program_already_open"),
-    "The browser is open already, and it is one at a time.",
 );
 const SUPERSEDED: Refusal = Refusal::new(
     Class::Stale,
@@ -366,7 +366,7 @@ impl Opus {
                 // At its terminal it is its person's to sign in.
                 asks: match wants.way {
                     Way::Brain => program.definition.keys.clone(),
-                    Way::Terminal | Way::Mcp | Way::Browser => Vec::new(),
+                    Way::Terminal | Way::Mcp => Vec::new(),
                 },
                 folder: program.folder,
                 process_key: key,
@@ -631,14 +631,12 @@ pub(super) fn stands(
 /// Whether one more session of `program` may be opened, used as `way`. Of
 /// those that are over the first that ended are forgotten for it.
 fn has_room(rows: &AthanorTx<'_, '_>, program: &Program, way: Way) -> Result<(), Refusal> {
-    if way != Way::Terminal && way != program.way {
+    let used = program.way.ok_or(NO_USE)?;
+    if way != Way::Terminal && way != used {
         return Err(OTHER_WAY);
     }
     let sessions = rows::sessions_of(rows, &program.server)?;
     let (over, open): (Vec<_>, Vec<_>) = sessions.iter().partition(|it| it.state == State::Ended);
-    if way == Way::Browser && open.iter().any(|it| it.way == way) {
-        return Err(ALREADY_OPEN);
-    }
     if open.len() >= MAX_OPEN {
         return Err(TOO_MANY);
     }
@@ -668,7 +666,7 @@ mod tests {
         let program = Program {
             name: "shell".to_owned(),
             server: "prg_1".to_owned(),
-            way: Way::Brain,
+            way: Some(Way::Brain),
             definition: serde_json::from_value(definition).unwrap(),
             revision: 1,
             epoch: 1,
@@ -684,7 +682,7 @@ mod tests {
                 person: people().seated[0],
                 standing: None,
                 program: &program,
-                way: program.way,
+                way: Way::Brain,
                 call_key: None,
                 opening: 1,
                 process_key: "one",

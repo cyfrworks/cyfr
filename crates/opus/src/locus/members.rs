@@ -8,12 +8,11 @@
 
 use prima::json::{self, Members, Value};
 
+/// The most one list holds: the brain wire's own bound.
+pub(super) const LISTED: usize = 1_000;
+
 /// A type a member is of: how a value of it is read and written.
 pub(super) trait Typed: Sized {
-    /// The most of it one list holds: the brain wire's own bound, and more
-    /// than a browser has windows or tabs.
-    const LISTED: usize = 1_000;
-
     fn read(value: Value) -> Option<Self>;
     fn write(&self) -> Value;
 }
@@ -74,7 +73,7 @@ impl Typed for Members {
 impl<T: Typed> Typed for Vec<T> {
     fn read(value: Value) -> Option<Self> {
         if let Value::List(items) = value {
-            let fits = items.len() <= T::LISTED;
+            let fits = items.len() <= LISTED;
             fits.then(|| items.into_iter().map(T::read).collect())?
         } else {
             None

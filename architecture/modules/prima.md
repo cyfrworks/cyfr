@@ -233,7 +233,6 @@ Each submodule in `crates/prima` owns a focused pure domain and pins its wire gr
 | `mac`, `seal` | HMAC-derived keys, AES-256-GCM envelopes, and wire headers | `worker_auth.json` |
 | `locus::{stream, identity}` | The home's stream to its Locus: frames, hello, fencing, and the credit ledger both ends hold each other to; and the Loci a home takes for its own | `locus_stream.json`, `locus_homes.json` |
 | `locus::{worker, host_api, builds, backends, pool, roles, keeper}` | Locus wire types and codecs | `worker_api.json`, `host_api.json`, `authority_wire.json`, `instance_wire.json`, `locus_builds.json`, `locus_backends.json`, `locus_pool.json`, `locus_roles.json`, `keeper_protocol.json` (reserved names and bounds) |
-| `locus::{brain, browser}` | Program and browser driver frames | `brain_wire.json`, `browser_frames.json` |
 | `locus::recipient` | Who a disclosed value is sealed to: what the Locus signs for a key, and what the value is bound to | `host_api.json`, `locus_backends.json` |
 | `teller` | Jobs, answers, refusals, `Binding`, `Placement`, and `Recipient` | `teller_wire.json` |
 | `identity`, `confirm` | Key logs, sign-in requests, and confirmation records | Identity group ([contracts.md](contracts.md) §4.4) |
