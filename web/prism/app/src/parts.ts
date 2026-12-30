@@ -40,10 +40,13 @@ type Value = unknown;
 export interface Field {
   /** The argument it fills in, whose word is the catalog's unless `label` says another. */
   name: string;
-  kind?: "text" | "long" | "number" | "check" | "json" | "choice";
+  kind?: "text" | "long" | "number" | "check" | "json" | "choice" | "pick";
   label?: string;
   value?: string | number | boolean;
-  options?: [value: string, label: string][];
+  /** For a `choice`: the few there ever are, the first of them chosen. */
+  options?: Choice[];
+  /** For a `pick`: what the page found to choose from. */
+  choices?: Choices;
   optional?: boolean;
   /** It names the thing that the form writes. */
   names?: true;
@@ -51,6 +54,45 @@ export interface Field {
   like?: string;
 }
 type Filled = Record<string, any>;
+
+/** One of the things to choose from: the value that is sent for it, and what it is called. */
+export type Choice = [value: string, words: string];
+
+/** What a person of this page can choose from, for every picker that is given it. The page hands it over as it reads it, as often as it does. */
+export class Choices {
+  now: readonly Choice[] = [];
+  /** What stands in the place of a list: that it is being read, was not, or is empty. */
+  says = "Loading…";
+  /** Whether `now` is what there is. */
+  known = false;
+  readonly #none: string;
+  readonly #shown: (() => void)[] = [];
+  #last: unknown;
+
+  /** `none` is said where there is nothing to choose. */
+  constructor(none: string) {
+    this.#none = none;
+  }
+
+  async offer(coming: Promise<readonly Choice[]>): Promise<void> {
+    this.#last = coming;
+    this.#tell([], "Loading…", false);
+    const [now, says, known] = await coming.then(
+      (now): [readonly Choice[], string, boolean] => [now, now.length === 0 ? this.#none : "", true],
+      (): [readonly Choice[], string, boolean] => [[], "This list could not be read.", false],
+    );
+    if (this.#last === coming) this.#tell(now, says, known);
+  }
+
+  watch(show: () => void): void {
+    this.#shown.push(show);
+  }
+
+  #tell(now: readonly Choice[], says: string, known: boolean): void {
+    Object.assign(this, { now, says, known });
+    for (const show of this.#shown) show();
+  }
+}
 
 /** What is there where a form writes, and the revision it is of. */
 export interface There {
@@ -156,7 +198,10 @@ export class Page implements View {
    */
   form<Name extends Operation>(op: Name, fields: Field[], args: (filled: Filled, over?: number) => Args<Name>, then: (done: Done<Name>) => unknown = () => {}, title = words(op).title, sentence = words(op).sentence, over?: Over): HTMLElement {
     const { labels } = words(op);
-    const made = fields.map((field) => ({ field, ...control(field) }));
+    const made = fields.map((field) => {
+      const label = field.label ?? labels[field.name] ?? field.name;
+      return { field, label, ...control(field, label) };
+    });
     const trouble = el("p", { class: "trouble", role: "alert" });
     const current = el("div", { hidden: "" });
     let attempt = 0;
@@ -176,9 +221,9 @@ export class Page implements View {
       waits(true);
       const filled: Filled = {};
       const done = await this.does(async () => {
-        for (const { field, read } of made) {
+        for (const { field, label, read } of made) {
           const value = read();
-          if (value === undefined && !field.optional) throw new Missing(`${field.label ?? labels[field.name] ?? field.name} is missing, or cannot be read.`);
+          if (value === undefined && !field.optional) throw new Missing(`${label} is missing, or cannot be read.`);
           if (value !== undefined) filled[field.name] = value;
         }
         let seen = shown;
@@ -217,7 +262,7 @@ export class Page implements View {
       summary.focus();
     };
     // No form element: a sandboxed page submits none.
-    const filling = el("div", { class: "filling" }, ...made.map(({ field, element }) => el("label", {}, el("span", {}, field.label ?? labels[field.name] ?? field.name), element)));
+    const filling = el("div", { class: "filling" }, ...made.map(({ label, element }) => el("label", {}, el("span", {}, label), element)));
     const folded = el(
       "details",
       { class: "form" },
@@ -351,8 +396,60 @@ export function bytes(count: number): string {
 /** The parts of a list a person typed: by commas, spaces or lines. */
 export const several = (typed: string): string[] => typed.split(/[\s,]+/).filter(Boolean);
 
-function control({ kind = "text", value, options = [], like }: Field): { element: HTMLElement; read(): Value; clear(): void } {
+/** How many are looked through by eye. Where there are more, some of what one is called finds it. */
+const MANY = 12;
+
+interface Control {
+  element: HTMLElement;
+  read(): Value;
+  clear(): void;
+}
+
+/** A choice of one among `choices`, by what they are called: no person types what stands for one. */
+export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Control & { read(): string | undefined } {
+  let value = first;
+  const find = el("input", { type: "search", "aria-label": `Find: ${label}`, placeholder: "Find", autocomplete: "off" });
+  const select = el("select", { "aria-label": label });
+  const element = el("span", { class: "picker" }, select);
+  const show = () => {
+    const { now, says, known } = choices;
+    const isListed = now.some(([of]) => of === value);
+    // What was chosen from another list is chosen no more. What the page itself began with stays until its person chooses.
+    if (known && !isListed && value !== first) value = "";
+    const asked = now.length > MANY ? find.value.trim().toLowerCase() : "";
+    const found = now.filter(([of, words]) => of === value || words.toLowerCase().includes(asked));
+    const nothing = says || (found.length === 0 ? "None is called that" : optional ? "None" : "Choose one");
+    const began: Choice[] = value !== "" && !isListed ? [[value, known ? "Not in this list any more" : says]] : [];
+    select.replaceChildren(...[["", nothing] as Choice, ...began, ...found].map(([of, words]) => el("option", { value: of }, words)));
+    select.value = value;
+    const isMany = now.length > MANY;
+    if (isMany === (find.parentElement === element)) return;
+    // A list to look through stands open under what finds in it.
+    if (isMany) select.setAttribute("size", "6");
+    else select.removeAttribute("size");
+    element.replaceChildren(...(isMany ? [find] : []), select);
+  };
+  find.addEventListener("input", show);
+  select.addEventListener("change", () => {
+    value = select.value;
+    chose();
+  });
+  choices.watch(show);
+  show();
+  return {
+    element,
+    read: () => value || undefined,
+    clear() {
+      value = first;
+      find.value = "";
+      show();
+    },
+  };
+}
+
+function control({ kind = "text", value, options = [], choices, optional, like }: Field, label: string): Control {
   const first = value === undefined ? "" : String(value);
+  if (choices) return picker(label, choices, { value: first, ...(optional ? { optional } : {}) });
   if (kind === "check") {
     const element = el("input", { type: "checkbox" });
     element.checked = value === true;

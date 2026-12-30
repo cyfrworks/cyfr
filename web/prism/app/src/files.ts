@@ -8,7 +8,8 @@ import { Pictures, fromBase64, joined, pictureType, textOf, toBase64 } from "./b
 import { type View, button, el } from "./dom.ts";
 import type { FileOffersAnswer } from "./gen/file.ts";
 import { drawn } from "./markdown.ts";
-import { type Ground, Page, bytes, part, pill, row, several, when } from "./parts.ts";
+import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, several, when } from "./parts.ts";
+import { shared } from "./threads.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
@@ -145,23 +146,42 @@ type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"]
 /** Copies offered in a shared thread: to someone, and to this person. */
 function offers(ground: Ground, page: Page, at: string): HTMLElement {
   const { kernel, people } = ground;
-  const thread = el("input", { "aria-label": "Shared thread, by its id", placeholder: "sth_…" });
+  const threads = new Choices("You share no threads.");
+  const seated = new Choices("Nobody else sits in this thread.");
+  const thread = picker("Shared thread", threads, {
+    chose: () => {
+      offer.hidden = thread.read() === undefined;
+      if (offer.hidden) return shown.replaceChildren();
+      void seated.offer(others());
+      return read();
+    },
+  });
+  void threads.offer(shared(ground).then((sits) => [...sits].map(([id, { title, seat }]) => [id, seat && seat !== title ? `${title}, with ${seat}` : title])));
+  const others = async () => {
+    const found: Choice[] = [];
+    const of = { thread: thread.read() as string };
+    for (let after: string | undefined, more = true; more; ) {
+      const { people: page } = await kernel.call("shared_thread.people", { ...of, ...(after ? { after } : {}) });
+      found.push(...page.people.filter(({ person }) => person !== people.me?.person).map(({ person }): Choice => [person, people.name(person)]));
+      after = page.people.at(-1)?.person;
+      more = page.more && after !== undefined;
+    }
+    return found;
+  };
   const shown = el("div", { class: "rows" });
+  let reading = 0;
   const read = async () => {
+    const mine = ++reading;
     const found: Offers = [];
-    const of = { thread: thread.value.trim() };
-    look.disabled = true;
+    const of = { thread: thread.read() as string };
     shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "Reading the offers…"));
     for (let before: string | undefined, more = true; more; more = before !== undefined) {
       const answer = await page.does(() => kernel.call("file.offers", { ...of, ...(before ? { before } : {}) }));
-      if (!answer) {
-        look.disabled = false;
-        return shown.replaceChildren();
-      }
+      if (mine !== reading) return;
+      if (!answer) return shown.replaceChildren(button("Try again", read));
       found.push(...answer.offers.offers);
       before = answer.offers.next;
     }
-    look.disabled = false;
     shown.replaceChildren(
       ...found.map(({ offer, files, from, to, state, expires_at }) => {
         const open = state === "offered";
@@ -173,12 +193,10 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),
     );
   };
-  const look = button("Look", read);
-  return part(
-    "Offered files",
-    el("p", { class: "quiet" }, "Look up the files offered in a shared thread."),
-    el("div", { class: "acts filter-bar" }, thread, look),
-    shown,
-    page.form("file.offer", [{ name: "thread", like: "sth_…" }, { name: "to", like: "usr_…" }, { name: "files", value: at }], ({ thread, to, files }) => ({ thread, to, files: several(files) }), () => page.feedback("Offered."), "Offer files to someone"),
-  );
+  const offer = page.form("file.offer", [{ name: "to", kind: "pick", choices: seated }, { name: "files", value: at }], ({ to, files }) => ({ thread: thread.read() as string, to, files: several(files) }), async () => {
+    await read();
+    page.feedback("Offered.");
+  }, "Offer files to someone");
+  offer.hidden = true;
+  return part("Offered files", el("p", { class: "quiet" }, "Choose a shared thread to see the files offered in it, or to offer some."), thread.element, shown, offer);
 }

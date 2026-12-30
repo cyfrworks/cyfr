@@ -15,7 +15,7 @@ import type { View } from "../src/dom.ts";
 import { el } from "../src/dom.ts";
 import { entries, entry } from "../src/entries.ts";
 import { files } from "../src/files.ts";
-import type { Ground } from "../src/parts.ts";
+import { type Choice, Choices, type Ground, picker } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
@@ -58,6 +58,7 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
     const control = field.tagged("input", "select", "textarea")[0] as Page;
     if (typeof value === "boolean") control.checked = value;
     else control.value = value;
+    control.dispatch("change");
   }
   made.button(title).click();
   for (let turn = 0; turn < 5; turn++) await settle();
@@ -440,6 +441,50 @@ test("a file of a source that was changed elsewhere is not removed, and the page
   assert.equal(kernel.asked("entry.inspect").length, read);
 });
 
+test("a picker shows what it is handed by its words, finds in a long list, and keeps no choice that is there no more", async () => {
+  page();
+  const choices = new Choices("You have none.");
+  let chosen = 0;
+  const free = picker("Thread", choices, { chose: () => void chosen++ });
+  const kept = picker("Thread", choices, { value: "gone", optional: true });
+  const [one, other] = [free, kept].map(({ element }) => element as unknown as Page) as [Page, Page];
+  const shows = (of: Page) => of.tagged("option").map((option) => option.textContent);
+  const pick = (value: string) => {
+    const select = one.tagged("select")[0] as Page;
+    select.value = value;
+    select.dispatch("change");
+  };
+  assert.deepEqual([shows(one), shows(other), kept.read()], [["Loading…"], ["Loading…", "Loading…"], "gone"]);
+
+  await choices.offer(Promise.resolve([["a", "Garden"], ["b", "Plans"]]));
+  assert.deepEqual([shows(one), shows(other)], [["Choose one", "Garden", "Plans"], ["None", "Not in this list any more", "Garden", "Plans"]]);
+  assert.deepEqual([free.read(), kept.read(), one.tagged("input")], [undefined, "gone", []]);
+  pick("b");
+  assert.deepEqual([free.read(), chosen], ["b", 1]);
+
+  const many = Array.from({ length: 20 }, (_, at): Choice => [`t${at}`, `Thread ${at}`]);
+  await choices.offer(Promise.resolve([...many, ["b", "Plans"]]));
+  assert.deepEqual([free.read(), shows(one).length], ["b", 22]);
+  const find = one.tagged("input")[0] as Page;
+  find.value = "THREAD 1";
+  find.dispatch("input");
+  // What is chosen stays in sight, whatever is looked for.
+  assert.deepEqual(shows(one), ["Choose one", "Thread 1", ...Array.from({ length: 10 }, (_, at) => `Thread ${at + 10}`), "Plans"]);
+  assert.equal(free.read(), "b");
+
+  // An older reading that comes late is not shown over a newer one, and one that failed does not say that there are none.
+  let late: (choices: Choice[]) => void = () => {};
+  const older = choices.offer(new Promise((come) => (late = come)));
+  await choices.offer(Promise.resolve([["a", "Garden"]]));
+  late([["b", "Plans"]]);
+  await older;
+  assert.deepEqual([shows(one), free.read()], [["Choose one", "Garden"], undefined]);
+  await choices.offer(Promise.reject(new Error("away")));
+  assert.deepEqual([shows(one), shows(other), kept.read()], [["This list could not be read."], ["This list could not be read.", "This list could not be read."], "gone"]);
+  await choices.offer(Promise.resolve([]));
+  assert.deepEqual([shows(one), kept.read()], [["You have none."], "gone"]);
+});
+
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {
   const chat = (platform: string, more: Json = {}) => ({ channel: `std_${platform}`, platform, state: "active", allow_once: false, made_at: 1, ...more });
   const channels = [...["telegram", "slack", "discord", "whatsapp"].map((platform) => chat(platform)), chat("external", { label: "Matrix" })];
@@ -618,13 +663,23 @@ test("publishing an entry and offering files are acknowledged in the quiet statu
   const { ground: on, kernel } = await ground({
     "entry.publish": { published: { entry: "t:local.weather-lookup:0.5.0", registry: "https://registry.example", digest: "sha256:0" } },
     "file.offer": { offered: { offer: "ofr_1", expires_at: 1 } },
+    "file.offers": { offers: { offers: [] } },
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED.replace("8798", "8799"), title: "Garden", archived: false }, { thread: SHARED, title: "Plans", archived: false, with: { person: OTHER_PERSON, account: "bob" } }, { thread: "sth_2", title: "Attic", archived: true }] } },
   });
   const published = await shown(entry(on, "t:local.weather-lookup"));
   published.button("Publish this").click();
   await settle();
 
   const offered = await shown(files(on));
-  await fill(offered, "Offer files to someone", { In: SHARED, To: OTHER_PERSON, Files: "data/notes.md" });
+  const thread = offered.tagged("select")[0] as Page;
+  assert.equal(form(offered, "Offer files to someone").hidden, true);
+  thread.value = SHARED;
+  thread.dispatch("change");
+  for (let turn = 0; turn < 5; turn++) await settle();
+  const to = form(offered, "Offer files to someone").tagged("select")[0] as Page;
+  // Everyone who sits there but the person themself, by what they are called and never by an id.
+  assert.deepEqual([thread, to].map((of) => of.tagged("option").map((option) => option.textContent)), [["Choose one", "Garden", "Plans, with bob"], ["Choose one", "bob"]]);
+  await fill(offered, "Offer files to someone", { To: OTHER_PERSON, Files: "data/notes.md" });
   assert.deepEqual(kernel.asked("entry.publish"), [{ entry: "t:local.weather-lookup:0.5.0" }]);
   assert.deepEqual(kernel.asked("file.offer"), [{ thread: SHARED, to: OTHER_PERSON, files: ["data/notes.md"] }]);
   for (const [made, words] of [[published, "Published."], [offered, "Offered."]] as const) {

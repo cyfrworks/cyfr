@@ -16,6 +16,22 @@ const DAY_MS = 86_400_000;
 type Shared = { title: string; seat?: string };
 const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
+/** Every shared thread the person sits in: by its title, or one of two people by who the other is. */
+export async function shared({ kernel, people }: Ground, archived = false): Promise<Map<string, Shared>> {
+  const sits = new Map<string, Shared>();
+  for (let after: string | undefined, more = true; more; ) {
+    const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
+    for (const { thread, title, with: other, ...how } of page.threads) {
+      if (other) people.learn(other);
+      const seat = other && people.name(other.person);
+      if (how.archived === archived) sits.set(thread, { title: title ?? seat ?? unnamed(thread), ...(seat !== undefined ? { seat } : {}) });
+    }
+    after = page.threads.at(-1)?.thread;
+    more = page.more && after !== undefined;
+  }
+  return sits;
+}
+
 export class Threads {
   readonly element = el("nav", { class: "threads", id: "thread-list", "aria-label": "Threads" });
   readonly #ground: Ground;
@@ -59,23 +75,6 @@ export class Threads {
     return thread === undefined ? undefined : this.#shared.get(thread)?.title;
   }
 
-  /** Every shared thread the person sits in: by its title, or one of two people by who the other is. */
-  async #sits(archived: boolean): Promise<Map<string, Shared>> {
-    const { kernel, people } = this.#ground;
-    const sits = new Map<string, Shared>();
-    for (let after: string | undefined, more = true; more; ) {
-      const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
-      for (const { thread, title, with: other, ...how } of page.threads) {
-        if (other) people.learn(other);
-        const seat = other && people.name(other.person);
-        if (how.archived === archived) sits.set(thread, { title: title ?? seat ?? unnamed(thread), ...(seat !== undefined ? { seat } : {}) });
-      }
-      after = page.threads.at(-1)?.thread;
-      more = page.more && after !== undefined;
-    }
-    return sits;
-  }
-
   /** Reads the list from its start, or `on` from where it ended. */
   async read(on = false): Promise<void> {
     const reading = ++this.#reading;
@@ -87,7 +86,7 @@ export class Threads {
         if (reading === this.#reading) this.#trouble.textContent = why(error, "The threads you share could not be read.");
         return this.#shared;
       };
-      const [{ threads }, sits] = await Promise.all([own, on ? this.#shared : this.#sits(this.#archived).catch(kept)]);
+      const [{ threads }, sits] = await Promise.all([own, on ? this.#shared : shared(this.#ground, this.#archived).catch(kept)]);
       if (reading !== this.#reading) return;
       this.#shared = sits;
       this.#names();
