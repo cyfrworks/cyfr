@@ -146,6 +146,7 @@ export function workspace(transport: Transport): void {
         ...(fresh && { fresh }),
         ...(sits?.title !== undefined && { title: sits.title }),
         ...(sits?.with !== undefined && { with: sits.with }),
+        ...(sits?.kind !== undefined && { kind: sits.kind }),
         known: () => void threads.read(),
         changed(change) {
           if (!named) return;

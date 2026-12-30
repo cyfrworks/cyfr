@@ -38,6 +38,8 @@ export interface Kept {
   title?: string;
   /** Of a thread of two people: who the other one is. */
   with?: string;
+  /** Of a shared one, where this page knows: whether it is two people's or a group's. */
+  kind?: "group" | "pair";
   /** Something was said in a thread nobody had named: this is it. */
   known(thread: string): void;
   /** It was renamed, put away or left. */
@@ -415,14 +417,15 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   // What someone titled it, which is never what the other of a pair is called.
   let titled = isToday ? undefined : (kept.listed?.title ?? kept.title);
   const heading = el("h1", {});
-  const withWhom = kept.with === undefined ? undefined : el("p", { class: "quiet with" });
+  // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one.
+  const isPair = kept.with !== undefined || kept.kind === "pair";
+  const kind = !isPair && kept.kind !== "group" ? undefined : el("p", { class: "quiet with" });
   function head(): void {
     const other = kept.with === undefined ? undefined : people.name(kept.with);
     const called = isToday ? "Today" : (titled ?? other ?? "Shared thread");
     heading.textContent = called;
     if (!isToday) heading.setAttribute("title", called);
-    // A pair that has a title says whom it is with beside it.
-    if (withWhom) [withWhom.textContent, withWhom.hidden] = [`With ${other}`, titled === undefined];
+    if (kind) kind.textContent = isPair ? (other === undefined ? "Two people" : `Two people · With ${other}`) : "Group";
   }
   people.says(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
@@ -432,7 +435,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     "section",
     { class: "thread" },
     el("header", { class: "thread-head" },
-      heading, withWhom, crew && el("p", { class: "quiet" }, crew), presence,
+      heading, kind, crew && el("p", { class: "quiet" }, crew), presence,
       tools?.element, panel,
     ),
     tabs,
@@ -458,8 +461,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   shows("talk");
   showHistory(thread.state);
   if (known) draws(known);
-  // What a world tells of who spoke is told anew with their names.
-  people.says(element, () => canvas?.spoke());
+  // What the canvas says of who drew, used or spoke is said anew with their names.
+  people.says(element, () => canvas?.named());
   return {
     element,
     adopt: (of) => thread.adopt(of),
@@ -532,7 +535,7 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
         more = page.more && page.people.length > 0;
       }
       seated = here;
-      presence.replaceChildren(symbol("shared"), el("span", {}, `${seated.length} here`));
+      presence.replaceChildren(symbol(kept.with !== undefined || kept.kind === "pair" ? "person" : "shared"), el("span", {}, `${seated.length} here`));
       presence.hidden = false;
       seats.replaceChildren(
         ...seated.map((person) => {

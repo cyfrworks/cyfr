@@ -106,3 +106,24 @@ test("what a page says of someone follows the home: a name that comes late, one 
   assert.deepEqual([said, waits.length], [3, 1]);
   assert.ok(kernel.asked("shared_thread.everyone").length < 12);
 });
+
+test("what says a name before it hangs in a page hears of the name that comes, and what hung there and hangs no more says nothing again", async () => {
+  let here = everyone([mira]);
+  const { people: who, later } = await people({ "shared_thread.everyone": () => here });
+  const [first, second] = [{ isConnected: false }, { isConnected: false }];
+  const said: string[] = [];
+  let [one, two] = ["", ""];
+  who.says(first, () => void said.push((one = who.name(BEN))));
+  who.says(second, () => void said.push((two = who.name(BEN))));
+  // Whoever drew them hangs them in the page after.
+  first.isConnected = second.isConnected = true;
+  here = everyone([mira, { person: BEN, name: "ben" }]);
+  await later();
+  assert.deepEqual([one, two, said.length], ["@ben", "@ben", 4]);
+  // One of them is taken off the page: it is told of nothing after the next reading.
+  first.isConnected = false;
+  await later();
+  here = everyone([mira, { person: BEN, name: "benedict" }]);
+  await later();
+  assert.deepEqual([one, two, said.length], ["@ben", "@benedict", 5]);
+});

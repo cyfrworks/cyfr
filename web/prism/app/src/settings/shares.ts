@@ -11,7 +11,7 @@ const usesToday = (count: number) => `${count.toLocaleString()} ${count === 1 ? 
 
 export function shares(ground: Ground, page: Page): void {
   const { kernel, people } = ground;
-  const whom = (audience: Audience) => ("person" in audience ? people.name(audience.person) : "thread" in audience ? `whoever sits in ${audience.thread}` : "everyone here");
+  const whom = (audience: Audience) => ("person" in audience ? people.shows(audience.person) : "thread" in audience ? `whoever sits in ${audience.thread}` : "everyone here");
   const uses = el("div", { class: "setting-detail" });
   const look = async (share: string) => {
     const answer = await page.does(() => kernel.call("share.list", { share }));
@@ -35,7 +35,7 @@ export function shares(ground: Ground, page: Page): void {
     ({ share, subject, audience, state, used_today }, again) =>
       row(
         subject,
-        el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), `${whom(audience)} · ${usesToday(used_today)}`),
+        el("span", { class: "setting-meta" }, pill(state === "live" ? "Live" : "Revoked"), whom(audience), ` · ${usesToday(used_today)}`),
         button("Who used it", () => look(share)),
         state === "live" && page.act("share.revoke", { share }, again),
       ),

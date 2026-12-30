@@ -233,12 +233,12 @@ async fn a_registry_that_is_out_is_asked_three_times_and_whoever_came_in_stays_l
     reads_names(&home.sanctum).await;
     let asked = home.directory.named();
     assert_eq!((asked.len(), asked.first()), (3, Some(&account)));
-    // Once it is back she is the first it is asked of, though what the home
-    // read of her is not a day old.
+    // Once it is back she is asked of, though what the home read of her is
+    // not a day old: after those it did not get to, since she was tried.
     home.directory.reachable(true);
     home.clock.advance_ms(1);
     reads_names(&home.sanctum).await;
-    assert_eq!(home.directory.named().first(), Some(&account));
+    assert_eq!(home.directory.named().len(), 6);
     let named = home.name_of(&me, person_of(&me)).await;
     assert_eq!(named.as_deref(), Some("alice"));
 }
@@ -406,4 +406,112 @@ async fn nobody_learns_an_account_by_the_ids_they_are_told() {
         assert!(!there.contains("account") && !there.contains("dir.test"));
         assert!(!sat.to_string().contains("dir.test"));
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn whoever_goes_before_they_are_answered_of_is_asked_of_no_more_and_keeps_what_was_read() {
+    let home = home();
+    let account = alice().identifier;
+    let me = home.alice().await;
+    let a = person_of(&me);
+    let stays = here(&home, 1).await;
+    home.directory.names(&account, "alice");
+    reads_names(&home.sanctum).await;
+    home.clock.advance_ms(DAY_MS);
+    home.directory.named();
+
+    // She comes in, the registry does not answer of her, and she goes.
+    home.alice().await;
+    home.directory.reachable(false);
+    reads_names(&home.sanctum).await;
+    assert!(home.directory.named().contains(&account));
+    testing::goes(&home.sanctum, a).await;
+    home.directory.reachable(true);
+    for _ in 0..2 {
+        home.clock.advance_ms(DAY_MS);
+        reads_names(&home.sanctum).await;
+        assert_eq!(home.directory.named(), ["neighbour-1.dir.test".to_owned()]);
+    }
+    let named = home.name_of(&by_device(stays), a).await;
+    assert_eq!(named.as_deref(), Some("alice"));
+
+    // Whoever goes while another is asked of is not asked of either.
+    here(&home, 2).await;
+    home.clock.advance_ms(DAY_MS);
+    let on_its_way = home.directory.slow();
+    let sanctum = home.sanctum.clone();
+    let looking = tokio::spawn(async move { reads_names(&sanctum).await });
+    let mut asked = Vec::new();
+    while asked.is_empty() {
+        tokio::task::yield_now().await;
+        asked = home.directory.named();
+    }
+    // The one that was never asked of comes first, and the other after.
+    assert_eq!(asked, ["neighbour-2.dir.test".to_owned()]);
+    testing::goes(&home.sanctum, stays).await;
+    on_its_way.cancel();
+    looking.await.unwrap();
+    assert!(home.directory.named().is_empty());
+}
+
+#[tokio::test(start_paused = true)]
+async fn three_accounts_that_are_never_answered_of_hold_up_nobody_behind_them() {
+    let home = home();
+    let me = home.alice().await;
+    reads_names(&home.sanctum).await;
+    let mut people = Vec::new();
+    for number in 1..=4 {
+        people.push(here(&home, number).await);
+        let account = format!("neighbour-{number}.dir.test");
+        match number {
+            4 => home.directory.names(&account, "four"),
+            _ => home.directory.never_answers_of(&account),
+        }
+    }
+    home.directory.named();
+    // The first three are tried, and the looking ends before the fourth.
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.directory.named().len(), 3);
+    assert_eq!(home.name_of(&me, people[3]).await, None);
+    // The next begins with whoever was not tried.
+    reads_names(&home.sanctum).await;
+    let asked = home.directory.named();
+    assert_eq!(
+        asked.first().map(String::as_str),
+        Some("neighbour-4.dir.test")
+    );
+    assert_eq!(home.name_of(&me, people[3]).await.as_deref(), Some("four"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn an_answer_that_is_none_leaves_whoever_came_in_to_be_asked_of_again() {
+    let home = home();
+    let account = alice().identifier;
+    let me = home.alice().await;
+    let a = person_of(&me);
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.name_of(&me, a).await, None);
+
+    // She took a name and comes in, and the registry answers what is none.
+    home.directory
+        .answers_of_name(&account, b"not JSON".to_vec());
+    home.alice().await;
+    home.directory.named();
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.directory.named(), std::slice::from_ref(&account));
+    assert_eq!(home.name_of(&me, a).await, None);
+    // It is asked again the next time, long before the day is over.
+    home.directory.names(&account, "alice");
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.directory.named(), std::slice::from_ref(&account));
+    assert_eq!(home.name_of(&me, a).await.as_deref(), Some("alice"));
+
+    // Three such answers in a row are a registry that does not answer.
+    for number in 1..=4 {
+        here(&home, number).await;
+        let account = format!("neighbour-{number}.dir.test");
+        home.directory.answers_of_name(&account, b"{}".to_vec());
+    }
+    reads_names(&home.sanctum).await;
+    assert_eq!(home.directory.named().len(), 3);
 }

@@ -382,10 +382,20 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   manage.button("Rename").click();
   await settle();
   assert.deepEqual(kernel.asked("shared_thread.update"), []);
-  // Once it has one, it says beside it whom it is with.
+  // Whatever it is titled, it says under its title that it is two people's, and with whom.
+  const kind = made.classed("with")[0] as Page;
+  assert.equal(kind.textContent, "Two people · With @bob");
   view.rename("Plans");
-  assert.deepEqual([heading.textContent, made.classed("with")[0]?.textContent, made.classed("with")[0]?.hidden], ["Plans", "With @bob", false]);
+  assert.deepEqual([heading.textContent, kind.textContent], ["Plans", "Two people · With @bob"]);
   view.end?.();
+});
+
+test("an open group that is titled as a pair is called never looks like the pair", async () => {
+  const { ground: on } = await ground();
+  const pair = await shown(threadView(on, { kind: "pair", with: OTHER_PERSON, known() {}, changed() {} }, SHARED));
+  const group = await shown(threadView(on, { kind: "group", title: "@bob", known() {}, changed() {} }, SHARED.replace(/.$/, "1")));
+  const says = (made: Page) => [made.tagged("h1")[0]?.textContent, made.classed("with")[0]?.textContent];
+  assert.deepEqual([says(pair), says(group)], [["@bob", "Two people · With @bob"], ["@bob", "Group"]]);
 });
 
 test("what is attached is read here, no more and no larger than a message carries, and shown again to whoever sent it", async (t) => {

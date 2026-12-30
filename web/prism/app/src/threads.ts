@@ -14,7 +14,7 @@ import { why } from "./thread.ts";
 
 const DAY_MS = 86_400_000;
 /** A shared thread as the list has it: what someone titled it, if anyone did, and of a pair who the other one is. The two are never one field. */
-export type Shared = { title?: string; with?: string };
+export type Shared = { title?: string; with?: string; kind?: "group" | "pair" };
 const unnamed = (thread: string) => `Shared thread (…${thread.slice(-4)})`;
 
 export class Threads {
@@ -68,7 +68,7 @@ export class Threads {
     for (let after: string | undefined, more = true; more; ) {
       const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
       for (const { thread, title, with: other, ...how } of page.threads) {
-        if (how.archived === archived) sits.set(thread, { ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
+        if (how.archived === archived) sits.set(thread, { kind: how.kind, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
       }
       after = page.threads.at(-1)?.thread;
       more = page.more && after !== undefined;
@@ -136,7 +136,8 @@ export class Threads {
         "aria-description": seat ? `With ${seat} alone` : undefined,
         "aria-current": current ? "page" : undefined,
       });
-      made.replaceChildren(symbol(picture), el("span", {}, label, seat && seat !== label && el("small", {}, `With ${seat}`)));
+      // Of what it says, the title alone is cut short: whom a pair is with always stands.
+      made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), seat && seat !== label && el("small", {}, `With ${seat}`)));
       if (current || this.#focused === undefined) this.#focused = made;
       return made;
     };
@@ -187,12 +188,13 @@ export class Threads {
       try {
         if (kind.value === "shared") {
           const { created } = await kernel.call("shared_thread.create", { title: called });
-          this.#shared.set(created.thread, { title: called });
+          this.#shared.set(created.thread, { kind: "group", title: called });
           return open(created.thread, true);
         }
         if (kind.value === "pair") {
           const { paired } = await kernel.call("shared_thread.pair", { person: whom });
-          this.#shared.set(paired.thread, { with: whom });
+          // One the two have already keeps what they titled it.
+          this.#shared.set(paired.thread, { ...this.#shared.get(paired.thread), kind: "pair", with: whom });
           return open(paired.thread);
         }
         const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: whom } : {}) });

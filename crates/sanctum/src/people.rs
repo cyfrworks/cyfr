@@ -1156,7 +1156,7 @@ impl Arrival {
         if let Some(peer) = self.peer.filter(|_| begins || self.setup.is_some()) {
             link::came_through(core, tx, &peer, id, None)?;
         }
-        names::arrives(core, tx, id);
+        names::arrives(core, tx, id)?;
         Ok((id, begins))
     }
 

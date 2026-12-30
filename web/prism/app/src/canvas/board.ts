@@ -80,6 +80,8 @@ export interface CanvasView extends View {
   pointing(): Pointing | undefined;
   /** Something was said in the thread. */
   spoke(): void;
+  /** What people are called is another: whatever says who drew, used or stands somewhere says it anew, in its place. */
+  named(): void;
   /** What is picked out goes with the person's next words, or was left out of them, or went with the last. */
   attached(goes: boolean): void;
   /** The home came into reach, anew or after it restarted, or went out of it. */
@@ -454,9 +456,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   /** Counts the lists that were asked for: one that is read for an earlier asking is drawn into nothing. */
   let listing = 0;
+  /** Whose users the open list is of. */
+  let actsOf: NodeId | undefined;
   async function showActs(node: NodeId): Promise<void> {
     const of = store.view(node);
     if (!of) return;
+    actsOf = node;
     const mine = ++listing;
     const list = el("ol", {});
     acts.replaceChildren(el("h3", {}, `Everyone who used ${of ? called(of) : "this"}`), list, button("Close", () => (acts.hidden = true)));
@@ -954,6 +959,12 @@ export function canvasView(options: CanvasOptions): CanvasView {
       told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
     },
     spoke: () => world.changed(),
+    named() {
+      for (const { made } of mounted.values()) made.attributed();
+      if (!acts.hidden && actsOf !== undefined) void showActs(actsOf);
+      told({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
+      world.changed();
+    },
     attached(now) {
       goes = now && selected.length > 0;
       world.pickedChanged(goes ? selected : []);

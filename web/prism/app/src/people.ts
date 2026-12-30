@@ -40,7 +40,7 @@ export class People {
   /** Whoever a page showed that the home had no name for. */
   readonly #nameless = new Set<string>();
   /** What says a name, each with what it is drawn on. */
-  #says: { on: { isConnected?: boolean }; say: () => void }[] = [];
+  #says: { on: { isConnected?: boolean }; say: () => void; hung: boolean }[] = [];
   #reading: Promise<void> | undefined;
   #soon = 0;
   #calledOff: (() => void) | undefined;
@@ -92,8 +92,9 @@ export class People {
   /** Reads the names again in a while: sooner, a few times, while someone shown has none. */
   #again(): void {
     this.#calledOff?.();
-    // What is on no page any more says nothing again.
-    this.#says = this.#says.filter(({ on }) => on.isConnected !== false);
+    // What hung in a page and hangs in none any more says nothing again. What was made and is not hung yet is kept: it hears of every name that comes.
+    this.#says = this.#says.filter((says) => !(says.hung && says.on.isConnected === false));
+    for (const says of this.#says) says.hung ||= says.on.isConnected === true;
     const soon = this.#nameless.size > 0 ? SOON_MS[this.#soon] : undefined;
     if (soon !== undefined) this.#soon++;
     this.#calledOff = this.#later(soon ?? AGAIN_MS, () => void this.refresh());
@@ -106,7 +107,7 @@ export class People {
    * and nothing else on the page is touched.
    */
   says(on: { isConnected?: boolean }, say: () => void): void {
-    this.#says.push({ on, say });
+    this.#says.push({ on, say, hung: false });
     say();
   }
 

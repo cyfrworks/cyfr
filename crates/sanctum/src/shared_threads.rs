@@ -262,22 +262,17 @@ impl SharedThreads {
         }
     }
 
-    /// What `person`, who sits in `thread`, knows it by: its title, or of two
-    /// people's the name the other one holds, where the home has read one.
+    /// What whoever sits in `thread` titled it, as `person`, who sits there,
+    /// has it: nothing for one nobody titled. Whom two people's is with is no
+    /// title, and is told by nothing here.
     pub fn title<'x>(
         &self,
         tx: &impl Tx<'x>,
         thread: SharedThreadId,
         person: PersonId,
     ) -> Result<String, Refusal> {
-        let rows = self.core.rows(tx);
-        let sits = self.core.judge.how(&rows, thread, person)?;
-        let other = match sits.with {
-            Some(other) if sits.title.is_none() => rows.named(other)?.and_then(|row| row.name),
-            _ => None,
-        };
-        let other = other.map(|name| format!("@{name}"));
-        Ok(sits.title.or(other).unwrap_or_default())
+        let sits = self.core.judge.how(&self.core.rows(tx), thread, person)?;
+        Ok(sits.title.unwrap_or_default())
     }
 
     /// `person`, as whom something they began in `thread` is ended once its

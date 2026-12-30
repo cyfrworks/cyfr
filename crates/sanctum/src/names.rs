@@ -12,7 +12,6 @@
 //! somebody is to whoever reads it, and nothing is ever decided by one: a
 //! call names a person by their id.
 
-use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
@@ -32,7 +31,7 @@ pub(crate) const LASTS_MS: u64 = 24 * 60 * 60 * 1_000;
 /// How long the home waits between any two names it asks for: a registry lets
 /// one address ask about once a second.
 pub(crate) const PACE_MS: u64 = 1_000;
-/// The most names one looking asks for. The rest wait for the next.
+/// The most people one looking asks of. The rest wait for the next.
 pub(crate) const MOST: usize = 100;
 /// How many requests in a row a registry leaves unanswered before a looking
 /// ends: one account it cannot answer of is not the registry being out.
@@ -81,12 +80,10 @@ fn name_in(answer: &[u8], account: &str, registry: &str) -> Option<Name> {
     said("handle").filter(|_| whole).and_then(Name::parse)
 }
 
-/// The one list of whose name is asked for, and when the registry was last
-/// asked anything.
+/// When the registry was last asked anything, and what wakes whoever asks.
+/// Whose name is asked for is in the rows alone: there is one queue.
 #[derive(Default)]
 pub(crate) struct Asking {
-    /// Who was let in since the names were last looked for.
-    arrived: Mutex<BTreeSet<PersonId>>,
     told: Notify,
     asked: Mutex<Option<Instant>>,
 }
@@ -95,91 +92,58 @@ fn lock<T>(held: &Mutex<T>) -> MutexGuard<'_, T> {
     held.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Has the name of `person`, whom `tx` lets in, read once `tx` has
-/// committed, if the home has none for them by then.
-pub(crate) fn arrives(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) {
+/// Has the name of `person`, to whom `tx` opens a session, asked for anew
+/// if the home has none for them: what it read of them counts as never
+/// answered from this commit on, until the registry answers of them.
+pub(crate) fn arrives(core: &Arc<Core>, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
+    core.rows_mut(tx).await_name(person)?;
     let core = core.clone();
-    tx.after_commit(move || {
-        lock(&core.asking.arrived).insert(person);
-        core.asking.told.notify_one();
-    });
-}
-
-/// Whose name is asked for in this looking, `MOST` of them at the most, each
-/// with whether they came in: whoever came in and has no name here, and then
-/// those the home follows whose name the registry never answered of or
-/// answered of longest ago, the ones it was asked of longest ago first.
-/// Whoever came in and is not among them waits for the next.
-async fn listed(core: &Arc<Core>) -> Result<Vec<(PersonId, bool)>, Refusal> {
-    let arrived = std::mem::take(&mut *lock(&core.asking.arrived));
-    let (held, came) = (core.clone(), arrived.clone());
-    let listed = core.store.read(move |tx| {
-        let rows = held.rows(tx);
-        let mut listed = Vec::new();
-        for person in came {
-            if rows.named(person)?.is_some_and(|row| row.name.is_none()) {
-                listed.push((person, true));
-            }
-        }
-        let now = tx.now().0;
-        for row in rows.names_due(now.saturating_sub(LASTS_MS), now, MOST as u64)? {
-            if !listed.contains(&(row.person, true)) {
-                listed.push((row.person, false));
-            }
-        }
-        Ok::<_, Refusal>(listed)
-    });
-    let mut listed = match listed.await {
-        Ok(listed) => listed,
-        Err(why) => {
-            lock(&core.asking.arrived).extend(arrived);
-            return Err(why);
-        }
-    };
-    let later = listed.split_off(listed.len().min(MOST));
-    keeps(core, later);
-    Ok(listed)
-}
-
-/// Keeps those of `listed` who came in on the list for the next looking.
-fn keeps(core: &Core, listed: impl IntoIterator<Item = (PersonId, bool)>) {
-    let came = listed.into_iter().filter(|(_, came)| *came);
-    lock(&core.asking.arrived).extend(came.map(|(person, _)| person));
+    tx.after_commit(move || core.asking.told.notify_one());
+    Ok(())
 }
 
 /// How asking for one name ended.
 enum Asked {
-    /// The registry answered, or the home lets the person in no more.
+    /// The registry answered of them.
     Answered,
-    /// It gave no answer.
+    /// It gave no answer of them that is one.
     Unanswered,
+    /// They were not asked of: by now the home does not follow them, or
+    /// nothing of theirs is due.
+    Left,
 }
 
-/// Asks the registry for the name of `person`, if the home lets them in at
-/// the moment it asks, no sooner than `PACE_MS` after it last asked anything,
-/// and keeps what it says. An answer that is not its own of that account
-/// leaves what the home has.
+/// Asks the registry for the name of `person`, no sooner than `PACE_MS`
+/// after it last asked anything, if their name is due at the moment it asks
+/// as it was when they were listed, and keeps what it says. An answer that
+/// is not its own of that account is none: it leaves what the home has.
 async fn ask(core: &Arc<Core>, person: PersonId) -> Result<Asked, Refusal> {
     let last = *lock(&core.asking.asked);
     if let Some(last) = last {
         sleep_until(last + Duration::from_millis(PACE_MS)).await;
     }
     let held = core.clone();
-    let known = core
-        .store
-        .read(move |tx| held.rows(tx).named(person).map_err(Refusal::from));
-    let Some(row) = known.await? else {
-        return Ok(Asked::Answered);
+    let due = core.store.read(move |tx| {
+        let now = tx.now().0;
+        let due = held
+            .rows(tx)
+            .name_due(person, now.saturating_sub(LASTS_MS), now);
+        due.map_err(Refusal::from)
+    });
+    let Some(row) = due.await? else {
+        return Ok(Asked::Left);
     };
     *lock(&core.asking.asked) = Some(Instant::now());
-    let said = core.directory.name(&row.account).await;
-    let (read, asked) = match said {
-        Ok(Naming::Nameless) => (Some(None), Asked::Answered),
+    let read = match core.directory.name(&row.account).await {
+        Ok(Naming::Nameless) => Some(None),
         Ok(Naming::Answer { registry, answer }) => {
-            let name = name_in(&answer, &row.account, &registry);
-            (name.map(Some), Asked::Answered)
+            name_in(&answer, &row.account, &registry).map(Some)
         }
-        Err(_) => (None, Asked::Unanswered),
+        Err(_) => None,
+    };
+    let asked = match read {
+        Some(_) => Asked::Answered,
+        None => Asked::Unanswered,
     };
     let held = core.clone();
     let kept = core.store.write(Lane::Normal, move |tx| {
@@ -196,35 +160,35 @@ async fn ask(core: &Arc<Core>, person: PersonId) -> Result<Asked, Refusal> {
     }
 }
 
-/// Looks once: asks for the name of everyone listed, one after another, and
-/// says whether the registry answers. Whoever came in and was not answered of
-/// stays on the list. An account that is not answered of holds up nobody
-/// behind it; after `GIVES_UP` of them in a row the registry is taken not to
-/// answer, and the looking ends.
+/// Looks once: asks for the name of at most `MOST` of those it is due for,
+/// whoever was asked of longest ago first, and says whether the registry
+/// answers. An account that is not answered of holds up nobody behind it,
+/// and comes last the next time; after `GIVES_UP` of them in a row the
+/// registry is taken not to answer, and the looking ends.
 pub(crate) async fn look(core: &Arc<Core>) -> Result<bool, Refusal> {
-    let mut listed = listed(core).await?.into_iter();
+    let held = core.clone();
+    let due = core.store.read(move |tx| {
+        let now = tx.now().0;
+        let due = held
+            .rows(tx)
+            .names_due(now.saturating_sub(LASTS_MS), now, MOST as u64);
+        due.map_err(Refusal::from)
+    });
     let mut unanswered = 0;
-    while let Some(one) = listed.next() {
-        match ask(core, one.0).await {
-            Ok(Asked::Answered) => unanswered = 0,
-            Ok(Asked::Unanswered) => {
-                keeps(core, [one]);
-                unanswered += 1;
-            }
-            Err(why) => {
-                keeps(core, [one].into_iter().chain(listed));
-                return Err(why);
-            }
+    for row in due.await? {
+        match ask(core, row.person).await? {
+            Asked::Answered => unanswered = 0,
+            Asked::Unanswered => unanswered += 1,
+            Asked::Left => {}
         }
         if unanswered == GIVES_UP {
-            keeps(core, listed);
             return Ok(false);
         }
     }
     Ok(true)
 }
 
-/// Looks when the home starts, whenever someone is let in, and every now and
+/// Looks when the home starts, whenever a session opens, and every now and
 /// then after, for as long as it is open. After a registry that does not
 /// answer it rests until the next time, whoever comes in meanwhile.
 pub(crate) async fn follows(core: Arc<Core>, token: Token) -> Exit {
