@@ -1054,7 +1054,14 @@ impl Core {
             return Err(ENDED);
         }
         let found = &basis.found;
-        let standing = self.judge.stands(&self.rows(tx), basis)?;
+        let standing = match self.judge.stands(&self.rows(tx), basis) {
+            // What waits for an account to be read again waits for nothing
+            // where that was closed since.
+            Err(why) if crate::people::is_paused(&why) && self.is_closed_on(tx, basis)? => {
+                return Err(ENDED);
+            }
+            standing => standing?,
+        };
         let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of
@@ -1080,6 +1087,23 @@ impl Core {
             taken::enters(self, tx, basis.taking.as_ref())?;
         }
         Ok(grant)
+    }
+
+    /// Whether the account of whoever `basis` found was closed since what they
+    /// do was asked for, of an attempt or a step that is open.
+    fn is_closed_on<'x>(&self, tx: &impl Tx<'x>, basis: &Basis) -> Result<bool, Refusal> {
+        let (Some(execution), found) = (basis.execution, &basis.found) else {
+            return Ok(false);
+        };
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, found.standing);
+        let rows = tx.read_athanor(&grant);
+        if !self.fences.holds(&rows, execution)? {
+            return Ok(false);
+        }
+        match self.fences.asked_by(&rows, execution)? {
+            Some(record) => crate::live::is_closed_since(&self.rows(tx), found.person, record),
+            None => Ok(false),
+        }
     }
 
     /// Where the step of a turn that calls may act, if all the right stands

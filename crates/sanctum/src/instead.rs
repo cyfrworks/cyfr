@@ -74,7 +74,7 @@ impl Was {
 
 /// All that is known of `row` beside its name, each detail as what was so
 /// until now.
-fn known(row: &EntryRow) -> [Was; 12] {
+fn known(row: &EntryRow) -> [Was; 13] {
     let (to, oauth) = (&row.destination, row.oauth.as_ref());
     let is_sent = !to.hosts.is_empty();
     let mut scopes = row.scopes.clone();
@@ -126,6 +126,10 @@ fn known(row: &EntryRow) -> [Was; 12] {
             to.methods.iter().map(|method| method.word()),
         ),
         Was::of("was_paths", "Until now: paths", paths),
+        Was {
+            none: "In no request",
+            ..Was::of("was_placement", "Until now: sent as", &row.placement)
+        },
         Was::of("was_scopes", "Until now: what it asked for", scopes),
         Was::of(
             "was_seen",

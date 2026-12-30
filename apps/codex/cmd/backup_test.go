@@ -384,7 +384,7 @@ func TestBackupWithNoRegionHoldsNone(t *testing.T) {
 			if err != nil || snap.parts[linkRegionPart] || snap.region != 0 {
 				t.Errorf("cyfr restore reads the backup as %v (%v), want no region part", snap, err)
 			}
-			if !s.hasCall("volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(s.project) + " --filter label=com.docker.compose.volume=" + linkStateVolume) {
+			if !s.hasCall("volume ls -q --filter label=com.docker.compose.project=" + projectName(s.project) + " --filter label=com.docker.compose.volume=" + linkStateVolume) {
 				t.Errorf("the backup did not ask docker for the link's volume:\n%s", strings.Join(s.log(), "\n"))
 			}
 			mounted := slices.ContainsFunc(s.log(), func(line string) bool { return strings.Contains(line, "type=volume") })

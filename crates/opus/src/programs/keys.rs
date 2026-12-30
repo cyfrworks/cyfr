@@ -31,7 +31,7 @@ use prima::dest::Method;
 use prima::digest::Digest;
 use prima::net;
 use prima::task::{BoxFuture, Canceller, Exit, Token};
-use prima::teller::{Placement, RequestHead, SendLimits, Template};
+use prima::teller::{RequestHead, SendLimits};
 use prima::{Class, PersonId, Refusal};
 use sanctum::cards::Allowed;
 use sanctum::{AUTHORITY_REDUCED, Attach, Attached, Execution};
@@ -46,7 +46,6 @@ use super::rows::CORRUPT;
 use super::sessions::{Enter, SESSION_OVER, entering, stands};
 use crate::Opus;
 use crate::core::Url;
-use crate::core::egress::{asks_for_a_part, is_a_part};
 use crate::core::session::Over;
 use crate::locus::brain::command::Command;
 use crate::locus::brain::event::Event;
@@ -514,7 +513,7 @@ impl Relay {
         let place = place.map_err(|_| Unsent::Busy)?;
         let own = request.headers.pairs().filter(|(name, _)| {
             let is_ours = net::is_credential(name) || net::is_framing_or_override(name);
-            !is_ours && !asks_for_a_part(name)
+            !is_ours && !net::asks_for_a_part(name)
         });
         let headers = own.map(|(name, value)| (name.to_owned(), value.to_owned()));
         let head = RequestHead {
@@ -522,9 +521,6 @@ impl Relay {
             url: format!("{}{}", key.url, request.path.as_str()),
             headers: headers.collect(),
         };
-        let (name, template) = key.provider.placed();
-        let (name, template) = (name.to_owned(), Template::parse(template));
-        let template = template.map_err(|_| Unsent::Broken)?;
         let of = serde_json::to_vec(&(&head, Digest::of(&body))).map_err(|_| Unsent::Broken)?;
         let line = Digest::of(&of);
         let refused = |why: Refusal| not_sent(&why);
@@ -543,8 +539,6 @@ impl Relay {
         let attach = Attach {
             line,
             address,
-            placement: Placement::Header { name, template },
-            field: None,
             limits: SendLimits {
                 request_bytes: body.len() as u64,
                 response_bytes: MAX_ANSWER_BYTES,
@@ -634,9 +628,8 @@ impl Relay {
     /// Passes `answered` on, no more of it than the driver takes.
     async fn passes(&self, request: &Request, came: &Came, mut answered: Attached) -> Unsaid {
         let status = Status::new(answered.status).ok_or(Unsent::Broken)?;
-        // It would have the program go elsewhere, with a key that is for here;
-        // and a key that is echoed in a part could be cut in two.
-        if (300..400).contains(&answered.status) || is_a_part(answered.status, &answered.headers) {
+        // It would have the program go elsewhere, with a key that is for here.
+        if (300..400).contains(&answered.status) {
             return Err(Unsent::Broken);
         }
         let headers = Headers::fitting(std::mem::take(&mut answered.headers));

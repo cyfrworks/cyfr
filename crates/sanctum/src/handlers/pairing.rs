@@ -8,7 +8,7 @@ use prima::Refusal;
 use prima::task::BoxFuture;
 
 use super::session::MAX_LISTED;
-use crate::devices::{is, lets_go, lets_in};
+use crate::devices::{is, is_removed, lets_in, refuses, removes};
 use crate::ops::pairing::{PairingSettleArgsVerdict as Verdict, Waiting};
 use crate::ops::{
     PairingHandlers, PairingReadmit, PairingReadmitAnswer, PairingRemove, PairingRemoveAnswer,
@@ -72,7 +72,7 @@ impl PairingHandlers for Sanctum {
             // it was given in may be one the device unlocked.
             drop(call.consume_confirmation(tx)?);
             let device = call.args().device.clone();
-            lets_go(&core, tx, call.person(), &device, DeviceState::Admitted)?;
+            removes(&core, tx, call.person(), &device)?;
             Ok(PairingRemoveAnswer::Removed { device })
         }))
     }
@@ -85,7 +85,7 @@ impl PairingHandlers for Sanctum {
         Box::pin(self.core.store.read(move |tx| {
             call.read(tx)?;
             let device = call.args().device.clone();
-            let is_out = is(&core.rows(tx), call.person(), &device, DeviceState::Removed)?;
+            let is_out = is_removed(&core.rows(tx), call.person(), &device)?;
             let answer = PairingRemoveAnswer::Removed { device };
             is_out
                 .then_some(answer)
@@ -101,10 +101,9 @@ impl PairingHandlers for Sanctum {
         Box::pin(self.core.store.write(call.lane(), move |tx| {
             drop(call.enter(tx)?);
             let (device, verdict) = (call.args().device.clone(), call.args().verdict);
-            let waiting = DeviceState::Waiting;
             match verdict {
-                Verdict::Admit => lets_in(&core, tx, &call, &device, waiting)?,
-                Verdict::Refuse => lets_go(&core, tx, call.person(), &device, waiting)?,
+                Verdict::Admit => lets_in(&core, tx, &call, &device, DeviceState::Waiting)?,
+                Verdict::Refuse => refuses(&core, tx, call.person(), &device)?,
             }
             Ok(settled(verdict, device))
         }))

@@ -106,7 +106,7 @@ jobs:
       # tests that call requireCompose (TestComposeTestsAreTheOnesCIRequires).
       - name: go test (the Docker Compose tests ran and passed)
         env:
-          COMPOSE_TESTS: TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred TestRestoreReadsTheConfigurationComposeThenRuns TestRestoreStagedReadSelectsAsTheEngine TestUpRecoversAnInterruptedSwitchThroughTheRealEngine TestAccessTailnetServesAClosedHomeAgainThroughTheRealEngine TestUpStartsOnThisMachineOnlyThroughTheRealEngine TestRestoreBarKeepsAMultilineValueWithAnEscapedQuoteWhole TestUpdateRefusesBeforeTheLockAndAnyRecovery
+          COMPOSE_TESTS: TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker TestARetryCutShortKeepsTheBarInRealCompose TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred TestRestoreReadsTheConfigurationComposeThenRuns TestRestoreStagedReadSelectsAsTheEngine TestUpRecoversAnInterruptedSwitchThroughTheRealEngine TestAccessTailnetServesAClosedHomeAgainThroughTheRealEngine TestUpStartsOnThisMachineOnlyThroughTheRealEngine TestRestoreBarKeepsAMultilineValueWithAnEscapedQuoteWhole TestUpdateRefusesBeforeTheLockAndAnyRecovery
         run: |
           set -euo pipefail
           docker compose version
@@ -170,7 +170,7 @@ jobs:
       - name: go test (the Windows lock and job tests ran and passed)
         shell: bash
         env:
-          WINDOWS_TESTS: TestPrivateFilesAreMadeAndKeptPrivate TestReplaceFileWaitsOutAReader TestWindowsDeadlineTerminatesTheJob TestWindowsJobKillsDockerChildrenWithTheirHolder TestWindowsLockFileExFailsImmediately
+          WINDOWS_TESTS: TestAFileIsPlacedOverNoOther TestPrivateFilesAreMadeAndKeptPrivate TestReplaceFileWaitsOutAReader TestWindowsDeadlineTerminatesTheJob TestWindowsJobKillsDockerChildrenWithTheirHolder TestWindowsLockFileExFailsImmediately
         run: |
           set -euo pipefail
           go test ./internal/access/ -race -count=1 -v -run "^(${WINDOWS_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/windows-tests.log"
@@ -202,8 +202,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          go test ./cmd/ -race -count=1 -v -run '^TestWriteDurable_ReplacesTheFileOnEveryPlatform$' 2>&1 | tee "$RUNNER_TEMP/durable-test.log"
-          grep -q -- "--- PASS: TestWriteDurable_ReplacesTheFileOnEveryPlatform " "$RUNNER_TEMP/durable-test.log" || { echo "::error::the restore's durable write test did not run and pass"; exit 1; }
+          go test ./cmd/ -race -count=1 -v -run '^TestAFolderFileIsReplacedOnEveryPlatform$' 2>&1 | tee "$RUNNER_TEMP/durable-test.log"
+          grep -q -- "--- PASS: TestAFolderFileIsReplacedOnEveryPlatform " "$RUNNER_TEMP/durable-test.log" || { echo "::error::the restore's durable write test did not run and pass"; exit 1; }
 
       # cyfr up and update write the scaffold, and the update's snapshot
       # reads it, through one os.Root of the project, which on Windows is
@@ -229,7 +229,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          BACKUP_TESTS="TestParseKeepsManagedSlashPathsOnEveryPlatform TestBackupAndRestoreOnEveryPlatform TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths TestSnapshotsArePrivateInAFolderOpenToAll TestARestoreOpensNoSettingToOthers TestARestoreKeepsWhoMayOpenAFile"
+          BACKUP_TESTS="TestParseKeepsManagedSlashPathsOnEveryPlatform TestBackupAndRestoreOnEveryPlatform TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths TestSnapshotsArePrivateInAFolderOpenToAll TestARestoreOpensNoSettingToOthers TestARestoreKeepsWhoMayOpenAFile TestTheSwitchTakesItsCaddyfileBackInAPrivateFolder"
           go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${BACKUP_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/backup-tests.log"
           for t in $BACKUP_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/backup-tests.log" || { echo "::error::the Windows backup test $t did not run and pass"; exit 1; }; done
           if grep -- "--- SKIP: " "$RUNNER_TEMP/backup-tests.log"; then echo "::error::a Windows backup test skipped"; exit 1; fi

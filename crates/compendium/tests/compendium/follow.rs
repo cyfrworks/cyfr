@@ -937,7 +937,7 @@ const GONE: (&str, &str) = ("compendium_activations", "changes");
 
 /// The columns that a later migration adds to the tables of the first, each
 /// with its type.
-const LATER: [(&str, &str); 6] = [
+const LATER: [(&str, &str); 7] = [
     ("compendium_versions", "scroll_files TEXT"),
     (
         "compendium_versions",
@@ -947,6 +947,7 @@ const LATER: [(&str, &str); 6] = [
     ("compendium_sources", SOURCES),
     ("compendium_builds", SOURCES),
     ("compendium_entries", "activation_revision INTEGER"),
+    ("compendium_orders", "record INTEGER NOT NULL DEFAULT 0"),
 ];
 const SOURCES: &str = "source_scopes TEXT NOT NULL DEFAULT '[]'";
 

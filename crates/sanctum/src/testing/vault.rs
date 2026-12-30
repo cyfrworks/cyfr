@@ -119,6 +119,7 @@ pub(super) fn sealed(home: prima::HomeId, row: &EntryRow) -> Held {
             revision: row.revision,
             kind: row.kind,
             destination: row.destination.clone(),
+            placement: row.placement.clone(),
             disclosable: row.disclosable,
             oauth: row.oauth.clone(),
         }),
@@ -151,6 +152,7 @@ pub async fn store(sanctum: &Sanctum, owner: PersonId, kind: CredentialKind, ent
             kind,
             provider: None,
             destination: entry.destination,
+            placement: entry.placement,
             disclosable: entry.disclosable,
             preferred: false,
             state: if entry.live {

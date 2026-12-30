@@ -1009,6 +1009,11 @@ test("a card that shows one of the thread's is read where it stands, says who pu
   const whole = root.classed("cv-acts").find((panel) => panel.getAttribute("aria-label") === "A card of this thread") as Page;
   assert.deepEqual([whole.hidden, whole.tagged("h3")[0]?.textContent, whole.classed("tc-choice").map((choice) => choice.textContent)], [false, "Where should it run?", ["Netlify", "Fly"]]);
   (whole.tagged("input")[1] as Page).checked = true;
+  // Whoever is called something else by now is said so in both drawings, and what was picked stays.
+  NAMES.per_ana = "Anna";
+  made.named();
+  NAMES.per_ana = "Ana";
+  assert.deepEqual([words(shown, "by"), words(whole, "by"), (whole.tagged("input")[1] as Page).checked], [["Anna’s Aqua"], ["Anna’s Aqua"], true]);
   whole.button("Answer").click();
   await settle(8);
   assert.deepEqual(home.asked("card.act"), [{ thread: THREAD, acts: [{ answer: { card: fixtureId("tcd", 1), question: "3f9a0c1d2e4b5a69", picked: [1] } }] }]);

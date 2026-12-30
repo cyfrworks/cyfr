@@ -173,6 +173,7 @@ async fn the_versions_of_an_erased_athanor_go_and_another_s_stay() {
                     ("standing", Value::Null),
                     ("generation", Value::Integer(1)),
                     ("scope", Value::Text(&scope)),
+                    ("record", Value::Integer(0)),
                 ];
                 tx.home::<CompendiumTables>().run(ADD_ORDER, order)?;
                 Ok::<_, Refusal>(())

@@ -4,9 +4,11 @@
 //! A chat platform's WebSocket, whose first message has the bot's token.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 use prima::mask::MIN_LAG_BYTES;
+use prima::placement::Placement;
 use prima::teller::{
     Answer, Control, CredentialKind, Flow, Frame, Job, MAX_DATA_BYTES, MAX_IN_FLIGHT_BYTES,
     RequestHead, TellerRefusal, Template,
@@ -25,12 +27,20 @@ const OPENED: &str = "HTTP/1.1 101 Switching Protocols\r\nconnection: Upgrade\r\
 fn gateway() -> prima::teller::Binding {
     let mut gateway = binding_of(CredentialKind::Chat, GATEWAY, false);
     gateway.destination.methods = vec![prima::dest::Method::Get];
+    gateway.placement = Some(Placement::declared(
+        "socket /d/token + authorization: Bot {}",
+    ));
     gateway
 }
 
 async fn job(rig: &Rig) -> Job {
+    job_of(rig, &gateway()).await
+}
+
+/// The same, by a token that is bound so.
+async fn job_of(rig: &Rig, binding: &prima::teller::Binding) -> Job {
     let held = rig
-        .hold(&gateway(), &format!("{{\"value\":\"{TOKEN}\"}}"))
+        .hold(binding, &format!("{{\"value\":\"{TOKEN}\"}}"))
         .await;
     let header = |name: &str, value: &str| (name.to_owned(), value.to_owned());
     Job::Socket {
@@ -54,6 +64,12 @@ async fn job(rig: &Rig) -> Job {
 /// A server's text frame.
 fn text(said: &str) -> Vec<u8> {
     [&[0x81, u8::try_from(said.len()).unwrap()], said.as_bytes()].concat()
+}
+
+/// A frame of the home's own, whose key is nothing.
+fn own(said: &str) -> Frame {
+    let head = [0x81, 0x80 | u8::try_from(said.len()).unwrap(), 0, 0, 0, 0];
+    Frame::Data([&head, said.as_bytes()].concat())
 }
 
 /// The text of the next frame of a client's.
@@ -128,28 +144,20 @@ fn a_token_goes_out_in_the_one_message_that_asks_for_it() {
         let authority = Authority::new();
         let server = platform(&authority, |mut stream| async move {
             stream.write_all(&text("hello")).await.unwrap();
-            let before = message(&mut *stream).await;
             let identify = message(&mut *stream).await;
             let after = message(&mut *stream).await;
             stream.write_all(&text("ready")).await.unwrap();
             // Until the home ends its side.
             assert_eq!(stream.read(&mut [0; 9]).await.unwrap(), 0);
             stream.shutdown().await.unwrap();
-            [before, identify, after]
+            [identify, after]
         })
         .await;
         let rig = Rig::new(Some(server.address), &authority);
         let mut client = opened(&rig).await;
         assert_eq!(exactly(&mut client, 7).await, text("hello"));
-        // Where among the home's own bytes it asks is where it goes: here a
-        // frame of the home's, whose key is nothing, on either side of it.
-        let own = |said: &str| {
-            let head = [0x81, 0x80 | u8::try_from(said.len()).unwrap(), 0, 0, 0, 0];
-            Frame::Data([&head, said.as_bytes()].concat())
-        };
-        client.say(own("one")).await;
         client.say(Flow::Inject).await;
-        client.say(own("two")).await;
+        client.say(own("after")).await;
         assert_eq!(exactly(&mut client, 7).await, text("ready"));
         client.say(Flow::End).await;
         assert!(client.hear_rest().await.is_empty());
@@ -169,7 +177,59 @@ fn a_token_goes_out_in_the_one_message_that_asks_for_it() {
         }
         assert!(!head.contains(TOKEN), "in no part of the request");
         let identify = format!(r#"{{"op":2,"d":{{"token":"{TOKEN}"}}}}"#);
-        assert_eq!(said, ["one", &identify, "two"]);
+        assert_eq!(said, [&identify, "after"]);
+    });
+}
+
+/// The message with the token is the first that a platform is sent: a home
+/// that sends anything before it, a whole message or one it leaves open for
+/// the token to fall into, breaks the wire's order. Not a byte is passed on,
+/// and neither is the token.
+#[test]
+fn nothing_of_the_homes_goes_before_the_token() {
+    run(async {
+        let authority = Authority::new();
+        for early in [own("one"), Frame::Data(vec![0x01, 0xfe, 0x7f, 0xff])] {
+            let server = platform(&authority, |mut stream| async move {
+                let mut said = Vec::new();
+                let _ = stream.read_to_end(&mut said).await;
+                said
+            })
+            .await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let mut client = opened(&rig).await;
+            for frame in [early, Flow::Inject.into()] {
+                let _ = client.stream.write_all(&frame.write().unwrap()).await;
+            }
+            assert!(client.hear().await.is_none());
+            assert_eq!(server.did.await.unwrap().1, b"");
+        }
+    });
+}
+
+/// A token opens a socket where its person was shown that it does: not one
+/// that goes in a header alone or in a path, and not one that goes in no
+/// request. The platform hears of none.
+#[test]
+fn a_token_that_is_not_bound_to_open_a_socket_opens_none() {
+    run(async {
+        let authority = Authority::new();
+        let server = platform(&authority, |_| async {}).await;
+        let rig = Rig::new(Some(server.address), &authority);
+        for placement in [Some("authorization: Bot {}"), Some("/bot{}"), None] {
+            let binding = prima::teller::Binding {
+                placement: placement.map(Placement::declared),
+                ..gateway()
+            };
+            let mut client = rig.connect();
+            client.say(job_of(&rig, &binding).await).await;
+            assert_eq!(
+                client.hear_refusal().await,
+                (TellerRefusal::KindRefused, false),
+                "{placement:?}"
+            );
+        }
+        assert_eq!(server.connected.load(Ordering::Relaxed), 0);
     });
 }
 
@@ -292,7 +352,7 @@ fn a_socket_ends_with_the_opening_that_asked_for_it() {
         let mut client = opened(&rig).await;
         // The same opening, greeting again.
         rig.open(1).await;
-        client.say(Frame::Data(vec![0])).await;
+        client.say(Flow::Inject).await;
         assert!(!server.did.await.unwrap().1, "it is still passed on");
 
         let server = platform(&authority, |mut stream| async move {
@@ -363,6 +423,39 @@ fn a_socket_with_an_extension_is_none() {
     });
 }
 
+/// An answer that is a part is none here either, whether it opens a socket or
+/// says that it opens none.
+#[test]
+fn a_platform_that_answers_with_a_part_is_not_heard() {
+    run(async {
+        let authority = Authority::new();
+        let ranged = OPENED.replace("\r\n\r\n", "\r\nContent-Range: bytes 0-9/20\r\n\r\n");
+        for text in [
+            "HTTP/1.1 206 Partial Content\r\ncontent-length: 0\r\n\r\n",
+            "HTTP/1.1 200 OK\r\ncontent-range: bytes 0-9/20\r\ncontent-length: 0\r\n\r\n",
+            &ranged,
+        ] {
+            let text = text.to_owned();
+            let server = upstream(&authority, GATEWAY, move |mut stream| {
+                let text = text.clone();
+                async move {
+                    request(&mut *stream).await;
+                    let _ = stream.write_all(text.as_bytes()).await;
+                    end_of(&mut *stream).await
+                }
+            });
+            let server = server.await;
+            let rig = Rig::new(Some(server.address), &authority);
+            let mut client = rig.connect();
+            client.say(job(&rig).await).await;
+            assert_eq!(
+                client.hear_refusal().await,
+                (TellerRefusal::Unmaskable, true)
+            );
+        }
+    });
+}
+
 /// What is no socket is let go of at once, and an answer that says so is one
 /// like any other.
 #[test]
@@ -399,7 +492,7 @@ fn a_platform_whose_socket_is_refused_is_reset() {
 fn a_socket_that_is_left_is_reset_whatever_was_on_its_way() {
     run(async {
         let authority = Authority::new();
-        let looked = std::sync::Arc::new(tokio::sync::Notify::new());
+        let looked = Arc::new(Notify::new());
         let look = looked.clone();
         let server = platform(&authority, move |mut stream| {
             let look = look.clone();
@@ -412,6 +505,7 @@ fn a_socket_that_is_left_is_reset_whatever_was_on_its_way() {
         let rig = Rig::new(Some(server.address), &authority);
         let port = server.address.port();
         let mut client = opened(&rig).await;
+        client.say(Flow::Inject).await;
         // Until the kernel has some of it that the platform has no room for.
         while held(port).1 == 0 {
             if client.exchange.room(prima::teller::End::Home) >= MAX_DATA_BYTES {
@@ -436,15 +530,17 @@ fn a_socket_that_is_left_is_reset_whatever_was_on_its_way() {
 fn a_socket_passes_long_messages_both_ways() {
     run(async {
         let authority = Authority::new();
-        let server = platform(&authority, |stream| async move {
+        let server = platform(&authority, |mut stream| async move {
+            message(&mut *stream).await;
             let (mut from, mut to) = tokio::io::split(stream);
-            // Every byte is sent back as it comes.
+            // Every byte after it is sent back as it comes.
             tokio::io::copy(&mut from, &mut to).await.unwrap();
             to.shutdown().await.unwrap();
         })
         .await;
         let rig = Rig::new(Some(server.address), &authority);
         let mut client = opened(&rig).await;
+        client.say(Flow::Inject).await;
         // Frames a server could have sent, since they come back as one's.
         let payload = vec![b'x'; 60_000];
         let head = [0x82, 126, 0xea, 0x60];
@@ -492,6 +588,7 @@ fn a_platform_that_hangs_up_is_heard_out() {
         let mut client = opened(&rig).await;
         // The platform is gone before any of this could be written to it.
         server.did.await.unwrap();
+        client.say(Flow::Inject).await;
         for _ in 0..MAX_IN_FLIGHT_BYTES / MAX_DATA_BYTES {
             client.say(Frame::Data(vec![0; MAX_DATA_BYTES])).await;
         }

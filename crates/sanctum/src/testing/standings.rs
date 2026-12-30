@@ -273,7 +273,9 @@ pub async fn stores(
     let stored = sanctum.core.store.write(Lane::Normal, move |tx| {
         let rows = core.rows_mut(tx);
         let athanor = rows.athanor_of(person)?.ok_or(NONE_OF_THEIRS)?.id;
-        let binding = attachable(&core, athanor, entry, kind, None).binding;
+        let placement = Placement::declared("authorization: Bearer {}");
+        let placement = Some(placement).filter(|placement| placement.takes(kind));
+        let binding = attachable(&core, athanor, entry, kind, None, placement).binding;
         rows.add_entry(&EntryRow {
             id: entry,
             athanor,
@@ -281,6 +283,7 @@ pub async fn stores(
             kind,
             provider: None,
             destination: binding.destination,
+            placement: binding.placement,
             disclosable: false,
             preferred: false,
             state: if live {

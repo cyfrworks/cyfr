@@ -283,7 +283,7 @@ pub async fn uses(
         let grant = arca::testkit::athanor(tx, athanor);
         let rows = tx.athanor(&grant);
         for used in scroll::active(&rows)? {
-            entries::removes(tx, &rows, &used.entry.unversioned())?;
+            entries::removes(&rows, &used.entry.unversioned())?;
         }
         Ok::<_, Refusal>(())
     });
@@ -305,7 +305,7 @@ pub async fn made_anew(
     let made = compendium.core.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
         let (rows, version) = (tx.athanor(&grant), &made.0.manifest);
-        entries::removes(tx, &rows, &version.entry.unversioned())?;
+        entries::removes(&rows, &version.entry.unversioned())?;
         rows::store(&rows, &made.0, put, &drew_on)?;
         let number = version.entry.version().unwrap_or_default();
         let next = Activated {

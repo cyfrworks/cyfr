@@ -142,7 +142,7 @@ arca::statements! { AquaTables;
         settled_call, settled_allowed, stopped_by, at, record, began_after
     );
     SAVE_TURN = update aqua_turns
-        set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
+        set "seq = :seq, asked = :asked, fence = :fence, live = :live, shown = :shown, state = :state,
             read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
             brain_began = :brain_began,
             brain_posts = :brain_posts, brain_heard = :brain_heard,

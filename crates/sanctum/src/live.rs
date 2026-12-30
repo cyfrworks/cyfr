@@ -582,7 +582,7 @@ impl Judge for Live {
                 };
             }
             if met.is_forgotten(core.store.now()) {
-                return Err(NOT_KNOWN);
+                return Err(NOT_KNOWN.into());
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);

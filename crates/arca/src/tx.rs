@@ -233,6 +233,9 @@ pub(crate) mod sealed {
     /// Which opening a transaction is of.
     pub trait Opened {
         fn opening(&self) -> crate::store::OpeningId;
+
+        /// The same as it reads.
+        fn reads(&self) -> super::ReadTx<'_>;
     }
 }
 use sealed::{Opened, Sealed};
@@ -331,6 +334,10 @@ impl<'x> WriteTx<'x> {
 }
 
 impl<'x> ReadTx<'x> {
+    pub(crate) fn engine(&self) -> &'x Engine {
+        self.engine
+    }
+
     pub(crate) fn begin(engine: &'x Engine) -> Self {
         Self {
             engine,
@@ -546,11 +553,27 @@ impl Opened for WriteTx<'_> {
     fn opening(&self) -> OpeningId {
         self.engine.opening
     }
+
+    fn reads(&self) -> ReadTx<'_> {
+        ReadTx {
+            engine: self.engine,
+            now: self.now,
+            _brand: PhantomData,
+        }
+    }
 }
 
 impl Opened for ReadTx<'_> {
     fn opening(&self) -> OpeningId {
         self.engine.opening
+    }
+
+    fn reads(&self) -> ReadTx<'_> {
+        ReadTx {
+            engine: self.engine,
+            now: self.now,
+            _brand: PhantomData,
+        }
     }
 }
 
@@ -688,6 +711,13 @@ impl<'t, 'x> AthanorRead<'t, 'x> {
 }
 
 impl AthanorTx<'_, '_> {
+    /// The place of the last record the home was given, as
+    /// `SecurityTx::last_record` has it: that of whatever is asked for in this
+    /// transaction.
+    pub fn last_record(&self) -> Result<Seq, StoreError> {
+        self.tx.engine.last_record()
+    }
+
     /// Writes a row whose table declares its charged byte column. The statement
     /// sets that column along with the data it accounts for.
     pub fn run_charged<D: Domain>(

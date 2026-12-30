@@ -3,7 +3,7 @@
 
 // The memory a person used, day by day, and what everyone else did.
 
-import { el } from "../dom.ts";
+import { type Child, el } from "../dom.ts";
 import { type Ground, type Page, empty, part } from "../parts.ts";
 
 const DAY_MS = 86_400_000;
@@ -21,7 +21,7 @@ export function usage(ground: Ground, page: Page): void {
     loading.remove();
     if (!answer) return;
     const { yours, others, people: theirs = [] } = answer.usage;
-    const table = (heads: string[], rows: string[][]) => {
+    const table = (heads: string[], rows: Child[][]) => {
       if (rows.length === 0) return empty("No memory use in this period.");
       const columns = heads.length - 1;
       return el(
@@ -37,7 +37,7 @@ export function usage(ground: Ground, page: Page): void {
     };
     shown.replaceChildren(
       part("Memory you used, day by day", table(["Day", "Source", "Memory use"], yours.map((used) => [day(used.day), used.program ?? used.kind, held(used.amount)]))),
-      part("Everyone else", theirs.length > 0 ? table(["Day", "Person", "Source", "Memory use"], theirs.map((used) => [day(used.day), people.name(used.person), used.kind, held(used.amount)])) : table(["Day", "Memory use"], others.map((used) => [day(used.day), held(used.amount)]))),
+      part("Everyone else", theirs.length > 0 ? table(["Day", "Person", "Source", "Memory use"], theirs.map((used) => [day(used.day), people.shows(used.person), used.kind, held(used.amount)])) : table(["Day", "Memory use"], others.map((used) => [day(used.day), held(used.amount)]))),
     );
   };
   page.add(shown);

@@ -860,6 +860,7 @@ async fn a_gate_that_lets_everyone_in_gives_a_definition_its_credentials() {
     use prima::EntryId;
     use prima::dest::Method;
     use prima::digest::Digest;
+    use prima::placement::Placement;
     use prima::teller::SessionOwner;
     use sanctum::Reader;
     use sanctum::cards::{Defined, Definition, EntryField, Program, ToolServer};
@@ -876,6 +877,7 @@ async fn a_gate_that_lets_everyone_in_gives_a_definition_its_credentials() {
         definition: Digest::of(b"docs"),
         url: "https://mcp.example/mcp".to_owned(),
         entry: EntryId::mint(1, [3; 10]),
+        placement: Placement::declared("authorization: Bearer {}"),
     };
     let held = |n: u8, field: &str| EntryField {
         entry: EntryId::mint(1, [n; 10]),

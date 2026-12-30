@@ -128,6 +128,8 @@ pub struct Opus {
     links: Arc<toolservers::Links>,
     /// Who may still wait for how a run ended.
     readers: Arc<dyn ports::RunReaders>,
+    /// Which runs somebody read of late.
+    lately: Arc<kept::Lately>,
     /// The room each person has at the teller.
     places: Arc<places::Places>,
 }
@@ -144,6 +146,7 @@ impl Opus {
     ) -> Self {
         let blobs = sanctum.store().blobs(quota);
         let loci = loci.into();
+        let lately = Arc::new(kept::Lately::opened(sanctum.store().now().0));
         let tree = Arc::new(files::run::Kept {
             sanctum: sanctum.clone(),
             blobs: blobs.clone(),
@@ -165,6 +168,7 @@ impl Opus {
             unsaid: Arc::default(),
             links: Arc::default(),
             readers,
+            lately,
             places: Arc::default(),
         }
     }

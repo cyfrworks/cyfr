@@ -52,8 +52,8 @@ func TestRestoreReplacesLiveEnvWithUnknownSettings(t *testing.T) {
 		t.Fatalf("restore answered %v\n%s\n%v", err, out, r.log())
 	}
 	path := filepath.Join(r.project, ".env")
-	if got := read(t, path); got != string(r.env) {
-		t.Fatal("restore did not put back the snapshot's .env")
+	if got := read(t, path); got != ofFolder(r.project, string(r.env)) {
+		t.Fatalf("restore put back %q, want the snapshot's .env, of this folder's project", got)
 	}
 	if err := access.CheckEnvFile(path); err != nil {
 		t.Fatalf("the restored .env does not pass a normal boot check: %v", err)
@@ -69,7 +69,7 @@ func TestRestoreReplacesLiveEnvWithUnknownSettings(t *testing.T) {
 func TestRestoreOfASnapshotOnTheDefaultNetworkRemovesTheProjectsOthers(t *testing.T) {
 	r := newRestoreScenario(t, withoutNetworks(t, shippedCompose(t)), nil, nil)
 	r.edit("docker-compose.yml", string(shippedCompose(t)))
-	project := access.ProjectName(r.project)
+	project := projectName(r.project)
 	r.answerNetworks("netd default", "net9 locus")
 	r.answer("network-ours-net9.out", "ctrlocus\n")
 	r.answer("network-all-net9.out", "ctrlocus\n")
@@ -227,7 +227,7 @@ func TestARestorePutsTheSnapshotsProfilesInPlaceWithItsComposeFile(t *testing.T)
 			out, err := r.restore(false)
 			got := read(t, own)
 			if c.refused {
-				if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "every file of CYFR's folder is as it was") {
+				if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") || !strings.Contains(err.Error(), "every file it had changed in CYFR's folder is as it was") {
 					t.Fatalf("restore answered %v\n%s", err, out)
 				}
 				if !c.projectHas && got != "<absent>" {
@@ -549,9 +549,9 @@ func TestRestoreSharesTheStacksLock(t *testing.T) {
 	}
 }
 
-// A snapshot's compose file that does not give the cyfr service .env
-// refuses before any part lands: nothing would bar a start. The two files
-// go back as they were, which lowers the bar.
+// A snapshot's compose file that gives cyfrd the bar from nowhere is refused
+// before any part lands: nothing would bar a start. The files go back as they
+// were, and the bar with them.
 func TestRestoreRefusesAConfigurationTheBarCannotReach(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	r.edit(".env", editedEnv)
@@ -559,7 +559,7 @@ func TestRestoreRefusesAConfigurationTheBarCannotReach(t *testing.T) {
 	r.answer("config.nobar", "")
 	before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "does not take CYFR_RESTORE_INCOMPLETE from .env") || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
+	if err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.stoppedUndeclared()
@@ -571,7 +571,8 @@ func TestRestoreRefusesAConfigurationTheBarCannotReach(t *testing.T) {
 
 // A snapshot's .env becomes the project's, so the restore refuses it as
 // the engine refuses a home's .env (access.CheckEnvFile), with its
-// sentence, before anything stops: a COMPOSE_* setting in any form, and a
+// sentence, before anything stops: a COMPOSE_* setting in any form but a
+// project's name that Docker takes, and a
 // head that does not boot, its CYFR_PUBLIC_URL not its host's, or no
 // CYFR_BROWSER at all.
 func TestRestoreRefusesASnapshotEnvTheEngineRefusesBeforeAnythingStops(t *testing.T) {
@@ -579,7 +580,7 @@ func TestRestoreRefusesASnapshotEnvTheEngineRefusesBeforeAnythingStops(t *testin
 	for name, edit := range map[string]func(env string) string{
 		"COMPOSE_FILE":                func(env string) string { return env + "COMPOSE_FILE=other.yml\n" },
 		"export COMPOSE_PROFILES":     func(env string) string { return env + "export COMPOSE_PROFILES=domain\n" },
-		"COMPOSE_PROJECT_NAME: other": func(env string) string { return env + "COMPOSE_PROJECT_NAME: other\n" },
+		"COMPOSE_PROJECT_NAME: Other": func(env string) string { return env + "COMPOSE_PROJECT_NAME: Other\n" },
 		"a public URL not the host's": func(env string) string {
 			return strings.Replace(env, "CYFR_PUBLIC_URL=https://cyfr.example.com\n", "CYFR_PUBLIC_URL=https://elsewhere.example.com\n", 1)
 		},
@@ -719,7 +720,7 @@ func TestARestoreLeftStoppedSaysTheBuildsAreNotStarted(t *testing.T) {
 	}
 }
 
-// restoreBarred reads the bar as compose gives it to cyfrd: the last assignment, in any form, quoted or not; withBarrier
+// restoreBarred reads .env's bar as compose gives it to cyfrd: the last assignment, in any form, quoted or not; withBarrier
 // takes every earlier assignment out, in any form, so the one it writes is
 // the only one.
 func TestRestoreBarReadsEveryAssignment(t *testing.T) {

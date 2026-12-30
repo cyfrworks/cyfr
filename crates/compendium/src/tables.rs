@@ -169,7 +169,9 @@ arca::statements! { CompendiumTables;
 
     ORDERS = query "SELECT o.build, o.person, o.standing, o.generation, o.lapsed FROM compendium_orders o ORDER BY o.build";
     ORDER = query "SELECT o.build, o.person, o.standing, o.generation, o.lapsed FROM compendium_orders o WHERE o.build = :build";
-    ADD_ORDER = insert compendium_orders (build, person, standing, generation, scope);
+    ADD_ORDER = insert compendium_orders (build, person, standing, generation, scope, record);
+    // What ordered a build, by its place among the home's records.
+    ASKED_BY = query "SELECT o.record AS n FROM compendium_orders o WHERE o.build = :build";
     SET_ORDER = update compendium_orders set "generation = :generation" where "build = :build";
     LAPSE_ORDER = update compendium_orders set "lapsed = 1" where "build = :build";
     DROP_ORDER = delete compendium_orders where "build = :build";

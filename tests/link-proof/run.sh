@@ -175,6 +175,8 @@ cleanup() {
   # Nothing of the project exists before its files do.
   if [ -f "$WORK/docker-compose.override.yml" ]; then
     cleanup_step "docker compose down --volumes" compose down --volumes --remove-orphans --timeout 30 || failed=1
+    # What says whose folder the project is of is cyfr's own, outside the file.
+    cleanup_step "docker volume rm ${RUN}_cyfr-folder" docker volume rm --force "${RUN}_cyfr-folder" || failed=1
   fi
   if [ -d "$WORK" ] && ! rm -rf "$WORK" 2>/dev/null; then
     # data/ is the programs' own users', and the stand-in wrote its
@@ -374,6 +376,10 @@ cp "$ROOT/.env.example" "$WORK/.env.example"
 cyfr_cli up --no-interactive --no-pull </dev/null >"$WORK/init.log" 2>&1 || fail "cyfr up's first run failed: $(tail -n 30 "$WORK/init.log")"
 [ -f "$WORK/.env" ] || fail "cyfr up's first run wrote no .env"
 [ -z "$(env_value CYFR_LINK)" ] || fail "cyfr up's first run turned the link on: CYFR_LINK=$(env_value CYFR_LINK)"
+[ -n "$(env_value COMPOSE_PROJECT_NAME)" ] || fail "cyfr up's first run wrote no COMPOSE_PROJECT_NAME"
+# The first run took the name it wrote; the project is the run's own instead.
+docker volume rm "$(env_value COMPOSE_PROJECT_NAME)_cyfr-folder" >/dev/null || fail "cyfr up's first run did not mark its project as the folder's"
+env_set COMPOSE_PROJECT_NAME "$RUN"
 # docker-compose.yml as scripts/release/scaffold.sh lays it down: the seccomp
 # profiles beside it, no project name of a checkout's, Locus in no profile.
 python3 -I - "$ROOT/docker-compose.yml" "$WORK/docker-compose.yml" "$PROOF_NET" <<'PY'

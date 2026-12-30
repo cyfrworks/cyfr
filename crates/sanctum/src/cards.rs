@@ -21,6 +21,7 @@ use prima::digest::Digest;
 use prima::flow::Widening;
 use prima::identity::grammar::Home;
 use prima::json::{self, Members, Value};
+use prima::placement::Placement;
 use prima::teller::{Binding, Envelope, SessionOwner};
 use prima::{
     Actor, AthanorId, CardId, Class, EntryId, EntryRef, Generation, HomeId, OpDecl, OpName,
@@ -29,11 +30,12 @@ use prima::{
 
 use crate::custody::Reader;
 use crate::deck::{self, Settlement};
+use crate::devices::is_by_passkey;
 use crate::gate::Admission;
 use crate::live::Live;
 use crate::ops::system::Verdict;
 use crate::ops::{SystemSettle, SystemSettleAnswer};
-use crate::people::signed_by;
+use crate::people::{SignedWith, signed_by};
 use crate::rows::{CardKind, DisclosureRow, Kept};
 use crate::tables::{Rows, RowsMut};
 use crate::vault::VaultEntry;
@@ -61,6 +63,9 @@ pub enum LineKind {
         /// Everywhere the manifest may send it, which is what a standing
         /// answer is for.
         destination: Destination,
+        /// Where in a request the manifest has it go. A credential that is
+        /// bound to go anywhere else in one does not fit.
+        placement: Placement,
         /// Where this request goes, which the credential has to cover.
         to: To,
     },
@@ -516,6 +521,8 @@ pub struct ToolServer {
     /// Where it is, as they were shown it.
     pub url: String,
     pub entry: EntryId,
+    /// Where in a request the server reads it.
+    pub placement: Placement,
 }
 
 /// A program its person added, as they signed for it.
@@ -544,6 +551,8 @@ pub struct ProgramKey {
     /// The provider's base address, as its person was shown it. It is attached
     /// to nothing that is not there or below it.
     pub url: String,
+    /// Where in a request the provider reads it.
+    pub placement: Placement,
 }
 
 /// Which one, and never where it goes.
@@ -919,8 +928,13 @@ impl Cards {
             }
             // The account's own key signed the very record the card
             // holds, at the address the card was raised at.
-            let (request, _) = deck::signing(&row)?;
-            signed_by(&core, found.person, &home, &request, &signed).await?;
+            let (request, record) = deck::signing(&row)?;
+            let by = if is_by_passkey(&record) {
+                SignedWith::Passkey
+            } else {
+                SignedWith::AnyKey
+            };
+            signed_by(&core, found.person, &home, &request, (&signed, by)).await?;
         }
         let (card, verdict) = (settlement.card, settlement.verdict);
         // While the home's storage is depleted any answer is taken where what
@@ -955,7 +969,8 @@ impl Cards {
     /// admitted by still stands in `tx`. The call is their own, made by
     /// themselves in a session or by a device, or a turn's that they let do
     /// this with this very credential (`Cards::turn`). The credential is one
-    /// of their own athanor. Whatever else acts for them is refused here: a
+    /// of their own athanor, and is bound to go in `placement`, where a
+    /// registry reads it. Whatever else acts for them is refused here: a
     /// chat, which answers cards and is handed no credential, and a run,
     /// which asks on a line of its own. Nothing else is taken for the call,
     /// so nobody who entered an athanor another way is allowed by this:
@@ -963,7 +978,8 @@ impl Cards {
     /// ```compile_fail,E0308
     /// fn act(cards: &sanctum::cards::Cards, tx: &arca::ReadTx<'_>, grant: &arca::AthanorGrant<'_>) {
     ///     let entry = prima::EntryId::mint(1, [1; 10]);
-    ///     let _ = cards.registry(tx, grant, entry);
+    ///     let placement = prima::placement::Placement::declared("x-key: {}");
+    ///     let _ = cards.registry(tx, grant, entry, &placement);
     /// }
     /// ```
     pub fn registry<'x, O: Operation>(
@@ -971,10 +987,11 @@ impl Cards {
         tx: &impl Tx<'x>,
         call: &Admitted<O>,
         entry: EntryId,
+        placement: &Placement,
     ) -> Result<Allowed, Refusal> {
         let (athanor, leave) = registry_asker(tx, call, Some(entry))?;
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
-        judge.registry(&self.core, &rows, athanor, (entry, leave))
+        judge.registry(&self.core, &rows, athanor, (entry, leave), placement)
     }
 
     /// The same of one request that carries no credential, to a registry that
@@ -991,17 +1008,19 @@ impl Cards {
 
     /// Fails unless `entry` is a credential `call`'s person keeps for the
     /// registry whose every request is below `api`: one of their own for
-    /// registries, in use, that something may be pulled with there.
+    /// registries, in use, that something may be pulled with there, and that
+    /// goes in `placement`, where that registry reads it.
     pub fn is_for_registry<'x, O: Operation>(
         &self,
         tx: &impl Tx<'x>,
         call: &Admitted<O>,
         entry: EntryId,
         api: &str,
+        placement: &Placement,
     ) -> Result<(), Refusal> {
         let athanor = call.enter(tx)?.athanor();
         let (rows, judge) = (self.core.rows(tx), &self.core.judge);
-        judge.is_for_registry(&rows, athanor, entry, api)
+        judge.is_for_registry(&rows, athanor, entry, (api, placement))
     }
 
     /// Whether `entry`, which `call`'s person keeps for a registry, may be sent
@@ -1251,6 +1270,7 @@ pub(crate) trait Asking: Send + Sync {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         entry: (EntryId, Option<u64>),
+        placement: &Placement,
     ) -> Result<Allowed, Refusal>;
 
     /// Whether a person keeps a credential for a registry
@@ -1260,7 +1280,7 @@ pub(crate) trait Asking: Send + Sync {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         entry: EntryId,
-        api: &str,
+        reads: (&str, &Placement),
     ) -> Result<(), Refusal>;
 
     /// Whether a registry's credential may read `url` (`Cards::registry_reads`).
@@ -1410,9 +1430,10 @@ impl Asking for Live {
         core: &Core,
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
-        (entry, leave): (EntryId, Option<u64>),
+        entry: (EntryId, Option<u64>),
+        placement: &Placement,
     ) -> Result<Allowed, Refusal> {
-        deck::registry(core, rows, athanor, entry, leave)
+        deck::registry(core, rows, athanor, entry, placement)
     }
 
     fn is_for_registry(
@@ -1420,9 +1441,9 @@ impl Asking for Live {
         rows: &Rows<'_, '_>,
         athanor: AthanorId,
         entry: EntryId,
-        api: &str,
+        (api, placement): (&str, &Placement),
     ) -> Result<(), Refusal> {
-        deck::is_for_registry(rows, athanor, entry, api)
+        deck::is_for_registry(rows, athanor, entry, api, placement)
     }
 
     fn registry_reads(

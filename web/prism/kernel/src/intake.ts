@@ -35,6 +35,8 @@ export type Credential = {
   kind: "api_key" | "bundle" | "chat" | "signing" | "registry" | "oauth_client";
   /** None for a bundle and for a secret that signs: CYFR sends neither anywhere. */
   destination?: Destination;
+  /** Where in a request it goes, for what the home sends with its requests (`isPlaced`). */
+  placement?: string;
   /** Whether code may be shown it, once its person says so on a card. */
   disclosable: boolean;
   provider?: string;
@@ -121,8 +123,8 @@ export function unfit(kind: Credential["kind"], document: Record<string, string>
  * entry's first revision, unless `as` says which it is.
  */
 export async function sealedPut(intake: Intake, typed: Credential, document: Record<string, string>, as = { entry: newEntry(), revision: 1 }) {
-  const { name, provider, client, kind, destination, disclosable } = typed;
-  const fixed = { ...as, kind, disclosable };
+  const { name, provider, client, kind, destination, placement, disclosable } = typed;
+  const fixed = { ...as, kind, ...(placement ? { placement } : {}), disclosable };
   const oauth = client && { client_id: client.id, token_endpoint: client.exchange_url };
   const binding = { home: intake.home, athanor: intake.athanor, ...fixed, destination: destination ?? NOWHERE, ...(oauth ? { oauth } : {}) };
   const { enc, ciphertext } = await seal(

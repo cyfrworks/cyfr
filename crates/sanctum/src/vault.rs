@@ -11,7 +11,8 @@ use std::sync::Arc;
 use arca::{AthanorGrant, Head, Tx, WriteTx};
 use prima::dest::Destination;
 use prima::digest::Digest;
-use prima::teller::Held;
+use prima::placement::Placement;
+use prima::teller::{CredentialKind, Held};
 use prima::{AthanorId, Class, EntryId, Reason, Refusal, SessionId};
 
 use crate::Core;
@@ -46,6 +47,17 @@ pub(crate) const NOT_NEXT: Refusal = Refusal::new(
     Class::Stale,
     Reason::new("revision_not_next"),
     "This credential changed. Look at it again.",
+);
+
+const PLACED_WRONGLY: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("placement_refused"),
+    "A credential of this kind does not go there in a request.",
+);
+const PLACED_NOWHERE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("placement_unsaid"),
+    "Say where in a request this credential goes.",
 );
 
 /// Whether `revision` is the one after what `athanor` holds of an entry: 1
@@ -105,6 +117,25 @@ pub(crate) fn make_room(
         .try_for_each(|row| Ok(rows.drop_entry(row.id)?))
 }
 
+/// Fails unless a credential of `kind` may be bound to go in `placement`: one
+/// that goes in the home's requests says where, and one that goes in none says
+/// nothing.
+pub(crate) fn is_placed(
+    kind: CredentialKind,
+    placement: Option<&Placement>,
+) -> Result<(), Refusal> {
+    let goes_in_none = matches!(
+        kind,
+        CredentialKind::OauthClient | CredentialKind::Signing | CredentialKind::Bundle
+    );
+    match placement {
+        Some(placement) if placement.takes(kind) => Ok(()),
+        Some(_) => Err(PLACED_WRONGLY),
+        None if goes_in_none => Ok(()),
+        None => Err(PLACED_NOWHERE),
+    }
+}
+
 /// Keeps `sealed` as what its entry holds from here on, and deletes the
 /// envelopes of the athanor's that this leaves nobody to read. The entry's
 /// row is of that revision already.
@@ -136,6 +167,9 @@ pub struct VaultEntry {
     pub name: String,
     /// Everywhere it may be sent.
     pub destination: Destination,
+    /// The one place of a request it goes in, or none for one that goes in
+    /// no request.
+    pub placement: Option<Placement>,
     /// Whether code may ever be shown it.
     pub disclosable: bool,
     /// Whether it may be attached now. One that a restore suspended waits
@@ -246,6 +280,7 @@ pub(crate) fn known(row: EntryRow) -> Option<VaultEntry> {
         revision: row.revision,
         name: row.name,
         destination: row.destination,
+        placement: row.placement,
         disclosable: row.disclosable,
         live,
         entered: row.entered,
