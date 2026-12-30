@@ -282,9 +282,10 @@ fn a_shape_begins_as_far_as_the_file_says() {
     assert_eq!(depth(&still), [0; 2]);
     let found = facts(&whole);
     assert_eq!((found.morphs, found.plays), (1, 3));
-    // A primitive that does not morph may stand beside one that does.
+    // A shape that says nothing leaves a primitive where it is, beside one it
+    // moves.
     let mut beside = whole.clone();
-    let primitive = json!({ "attributes": { "POSITION": 0 } });
+    let primitive = json!({ "attributes": { "POSITION": 0 }, "targets": [{}] });
     let primitives = beside.json["meshes"][0]["primitives"].as_array_mut();
     primitives.unwrap().push(primitive.clone());
     assert_eq!(depth(&beside), [0, 500_000]);
@@ -476,6 +477,33 @@ fn a_model_is_put_together_as_gltf_says() {
             ("/images", json!([{}])),
         ],
     );
+    // Its pieces morph between as many shapes, none of them left out.
+    let piece = whole.json["meshes"][0]["primitives"][0].clone();
+    for (shapes, found) in [
+        ([1, 1], "none"),
+        ([0, 0], "none"),
+        ([1, 0], "asset_malformed"),
+        ([0, 1], "asset_malformed"),
+        ([1, 2], "asset_malformed"),
+    ] {
+        let pieces = shapes.map(|count| {
+            let mut piece = piece.clone();
+            if count > 0 {
+                piece["targets"] = json!(vec![json!({ "POSITION": 1 }); count]);
+            }
+            piece
+        });
+        let file = with(&whole, "/meshes/0/primitives", json!(pieces));
+        assert_eq!(reason(&file.done()), found, "{shapes:?}");
+    }
+    // Joints and weights each say which set they are, by its number.
+    for set in ["", "_", "_x", "_00", "_01", "_+1", "_-1"] {
+        let mut file = skinned();
+        let attributes = &mut file.json["meshes"][0]["primitives"][0]["attributes"];
+        attributes[format!("JOINTS{set}")] = attributes["JOINTS_0"].clone();
+        attributes[format!("WEIGHTS{set}")] = attributes["WEIGHTS_0"].clone();
+        assert_eq!(reason(&file.done()), "asset_malformed", "{set}");
+    }
     each_taken(
         &whole,
         &[
@@ -582,7 +610,7 @@ fn a_file_holds_all_it_names_and_names_nothing_else() {
 #[test]
 fn a_shape_counts_for_every_primitive_that_morphs_to_it() {
     let bytes = |file: &Glb| facts(file).geometry_bytes;
-    let (points, plate) = (4 * 12, bytes(&Glb::plate()));
+    let (points, texels, plate) = (4 * 12, 4 * 16, bytes(&Glb::plate()));
     let morphs = |targets: Value| {
         let mut file = Glb::plate();
         let up = file.floats("VEC3", &[0., 0., 1.].repeat(4));
@@ -593,29 +621,27 @@ fn a_shape_counts_for_every_primitive_that_morphs_to_it() {
     for (targets, shapes) in [
         // One that nothing names counts as it is, and so does one that no
         // screen draws by.
-        (json!([]), 1),
-        (json!([{ "TANGENT": 3 }]), 1),
-        (json!([{ "POSITION": 3 }]), 1),
+        (json!([]), points),
+        (json!([{ "TANGENT": 3 }]), points),
+        (json!([{ "POSITION": 3 }]), texels),
         (
             json!([{ "POSITION": 3 }, { "POSITION": 3 }, { "POSITION": 3 }]),
-            3,
+            3 * texels,
         ),
-        // As soon as one of them says something, all of them have it.
-        (json!([{ "POSITION": 3, "NORMAL": 3 }, {}]), 4),
+        // As soon as one of them says something, all of them have it, and one
+        // that turns points has places for them besides.
+        (json!([{ "POSITION": 3, "NORMAL": 3 }, {}]), 4 * texels),
+        (json!([{ "NORMAL": 3 }]), 2 * texels),
         // What is named besides is held besides.
-        (json!([{ "POSITION": 1 }]), 2),
+        (json!([{ "POSITION": 1 }]), points + texels),
     ] {
-        assert_eq!(
-            bytes(&morphs(targets.clone())),
-            plate + shapes * points,
-            "{targets}"
-        );
+        assert_eq!(bytes(&morphs(targets.clone())), plate + shapes, "{targets}");
     }
     let mut twice = morphs(json!([{ "POSITION": 3 }]));
     let primitives = twice.json["meshes"][0]["primitives"].as_array_mut();
     let primitives = primitives.unwrap();
     primitives.push(primitives[0].clone());
-    assert_eq!(bytes(&twice), plate + 2 * points);
+    assert_eq!(bytes(&twice), plate + 2 * texels);
     // A small file is refused for what it would take, before any of it is
     // worked out: 128 shapes of 100,000 points, that are one accessor.
     let mut heavy = Glb::empty();
@@ -625,6 +651,88 @@ fn a_shape_counts_for_every_primitive_that_morphs_to_it() {
     heavy.add("meshes", json!({ "primitives": [primitive] }));
     heavy.add("nodes", json!({ "mesh": 0 }));
     assert_eq!(reason(&heavy.done()), "asset_geometry_memory");
+}
+
+/// A picture counts once for each way it is read, in which a screen makes a
+/// texture of its own of it, and once where nothing is drawn with it.
+#[test]
+fn a_picture_counts_once_for_each_way_it_is_read() {
+    let mut whole = Glb::plate();
+    whole.picture(&png(3, 2, [0; 3]));
+    whole.picture(&Ktx2::basis().done());
+    let basis = json!({ "KHR_texture_basisu": { "source": 1 } });
+    whole.json["textures"] = json!([
+        { "source": 0 }, { "source": 0, "sampler": 0 }, { "source": 0, "sampler": 1 },
+        { "source": 0, "extensions": basis },
+    ]);
+    whole.json["samplers"] = json!([
+        { "magFilter": 9729, "minFilter": 9987, "wrapS": 10497, "wrapT": 7 },
+        { "wrapT": 33071 },
+    ]);
+    let colour =
+        |index: u32| json!({ "pbrMetallicRoughness": { "baseColorTexture": { "index": index } } });
+    let more = |of: Value, name: &str, value: Value| {
+        let mut of = of;
+        of[name] = value;
+        of
+    };
+    let unlit = json!({ "KHR_materials_unlit": {} });
+    let coated = json!({ "KHR_materials_clearcoat": { "clearcoatTexture": { "index": 2 } } });
+    let third = json!({ "index": 2, "texCoord": 1, "extensions": { "KHR_texture_transform": { "texCoord": 4 } } });
+    let (png, basis) = (32, 16);
+    for (materials, png_times, basis_times) in [
+        (json!([]), 1, 1),
+        (json!([colour(0), colour(0)]), 1, 1),
+        // Alike, though one says so and the other nothing.
+        (json!([colour(0), colour(1)]), 1, 1),
+        (json!([colour(0), colour(2)]), 2, 1),
+        (
+            json!([more(colour(0), "normalTexture", json!({ "index": 0 }))]),
+            2,
+            1,
+        ),
+        (
+            json!([more(colour(0), "emissiveTexture", json!({ "index": 0 }))]),
+            1,
+            1,
+        ),
+        (json!([more(colour(0), "extensions", coated)]), 2, 1),
+        // What nothing lights is drawn by its colour alone, and nothing is by
+        // a fifth set of places.
+        (
+            json!([more(
+                more(colour(0), "normalTexture", json!({ "index": 2 })),
+                "extensions",
+                unlit
+            )]),
+            1,
+            1,
+        ),
+        (json!([more(colour(0), "normalTexture", third)]), 1, 1),
+        // The picture its extension names is the one that is shown.
+        (
+            json!([more(colour(3), "normalTexture", json!({ "index": 3 }))]),
+            1,
+            2,
+        ),
+    ] {
+        let found = taken(&with(&whole, "/materials", materials.clone()).done());
+        let expected = png * png_times + basis * basis_times;
+        assert_eq!(found.texture_bytes, expected, "{materials}");
+    }
+    // One that says its colours are linear is read alike as either.
+    let mut linear = Ktx2::basis().done();
+    let transfer = 80 + 24 + 14;
+    assert_eq!(linear[transfer], 2);
+    linear[transfer] = 1;
+    let mut file = Glb::plate();
+    file.picture(&linear);
+    file.add("textures", json!({ "source": 0 }));
+    file.add(
+        "materials",
+        more(colour(0), "normalTexture", json!({ "index": 0 })),
+    );
+    assert_eq!(taken(&file.done()).texture_bytes, basis);
 }
 
 #[test]
@@ -1326,6 +1434,22 @@ fn a_texture_is_as_its_header_says_in_every_level() {
         let mut other = whole.clone();
         other[at] ^= 1;
         assert_eq!(reason(&other), "asset_texture_broken", "{at}");
+    }
+    // It is of one sample, and of one more only where ETC1S has alpha.
+    for (long, uastc, etc1s) in [
+        (28, "asset_texture_broken", "asset_texture_broken"),
+        (43, "asset_texture_broken", "asset_texture_broken"),
+        (44, "none", "none"),
+        (60, "asset_texture_broken", "none"),
+    ] {
+        for (mut file, found) in [
+            (Ktx2::uastc(4, 4, 1), uastc),
+            (Ktx2::zstd(4, 4, 1), uastc),
+            (Ktx2::basis_with_alpha(), etc1s),
+        ] {
+            file.described = long;
+            assert_eq!(reason(&file.done()), found, "{long}");
+        }
     }
     // A note is a word, a nul and what is said of it.
     let mut unsaid = Ktx2::uastc(4, 4, 1);

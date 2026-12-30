@@ -20,9 +20,11 @@ mod live;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;
+use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use arca::testkit::opening_in;
 use compendium::Compendium;
 use compendium::testkit::FakeBuilds;
 use opus::ops::{
@@ -46,13 +48,13 @@ use sanctum::testing::{
     people, person, places, revokes, store,
 };
 use sanctum::{
-    Caller, Custody, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
-    TurnClaim, VaultEntry, unrepeatable,
+    Caller, Custody, Execution, ExecutionFences, Foundation, RawCall, RunClaim, Sanctum, ToolFacts,
+    ToolProxy, TurnClaim, VaultEntry, unrepeatable,
 };
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
-use crate::support::{Runtime, SERVICE, public, raised, root, signed_in, signs};
+use crate::support::{Folder, Runtime, SERVICE, public, raised, root, signed_in, signs};
 
 const HOST: &str = "tools.example";
 const URL: &str = "https://tools.example/mcp";
@@ -146,6 +148,23 @@ impl Home {
 
     /// One whose Gate lets in everybody who signs. It has no Locus.
     fn on(hosts: Hosts, egress: EgressPolicy) -> Self {
+        Self::opened(hosts, egress, AllowGate::sanctum)
+    }
+
+    /// The same in `folder`, whose rows have a thread of their own: whoever asks
+    /// for a transaction may be gone before it is done.
+    fn within(folder: &Path, hosts: Hosts) -> Self {
+        Self::opened(hosts, listed(&[]), |gate, parts| {
+            let opening = opening_in(folder, None, &parts.domains(), &parts.clock).unwrap();
+            gate.over(Foundation::new(opening.store, opening.cap), parts)
+        })
+    }
+
+    fn opened(
+        hosts: Hosts,
+        egress: EgressPolicy,
+        opens: impl FnOnce(AllowGate, Parts) -> Sanctum,
+    ) -> Self {
         let gate = AllowGate {
             signatures: Some(Signatures::default()),
             ..AllowGate::default()
@@ -157,7 +176,7 @@ impl Home {
             rights,
             decisions,
             ..Self::of(None, hosts, egress, FakeCustody::custody, |parts| {
-                gate.sanctum(parts)
+                opens(gate, parts)
             })
         }
     }
@@ -461,11 +480,16 @@ impl Home {
 
     /// One round of what Opus does by itself, to the end of what it began.
     async fn round(&self) {
+        self.begins_round().await;
+        self.tasks.settle().await;
+    }
+
+    /// The same up to where each server that is due is about to be asked.
+    async fn begins_round(&self) {
         self.opus.start();
         let (cancel, rounds) = self.tasks.take("opus.tool_servers").unwrap();
         cancel.cancel();
         rounds.await;
-        self.tasks.settle().await;
     }
 
     /// A home whose `github` offers `tools`, and has said so.
@@ -1810,8 +1834,8 @@ async fn a_server_that_was_changed_while_it_was_asked_is_not_said_to_be_checked(
         }
         let change = json!({ "server": "github", "seen": 1, "at": home.at(URL), "tools": ["x"] });
         home.changes(change).await.unwrap();
-        home.hosts.release(HOST);
     };
+    // Its host is not found yet: whoever waits is told all the same.
     let (checked, ()) = tokio::join!(home.checking("github"), changes);
     assert_eq!(why(checked), (Class::Stale, "server_changed".to_owned()));
     let stands = home.stands(home.me, "github").await;
@@ -1819,6 +1843,131 @@ async fn a_server_that_was_changed_while_it_was_asked_is_not_said_to_be_checked(
         (&stands["revision"], &stands["state"]),
         (&json!(2), &json!("unasked"))
     );
+}
+
+/// Whoever comes late to ask what a server was takes the place of nobody who
+/// asks what it is: that one's answer is kept, and is what is said.
+#[tokio::test]
+async fn an_asking_from_before_a_change_ends_none_from_after_it() {
+    let home = Home::on(hosts().holding(HOST), listed(&[]));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    // It is about to be asked as it was, and is changed first.
+    home.begins_round().await;
+    let change = json!({ "server": "github", "seen": 1, "at": home.at(URL), "tools": ["get"] });
+    home.changes(change).await.unwrap();
+    home.offers(json!([tool("get")]));
+    let late = async {
+        while home.hosts.looked_up().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        home.tasks.settle().await;
+        (0..2).for_each(|_| home.hosts.release(HOST));
+    };
+    let (checked, ()) = tokio::join!(home.checking("github"), late);
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    assert_eq!(checked.unwrap(), connected);
+    let stands = home.stands(home.me, "github").await;
+    assert_eq!(
+        (&stands["revision"], &stands["tools"]),
+        (&json!(2), &json!(1))
+    );
+}
+
+/// Whoever has a server asked is answered as soon as one who came later is:
+/// their own asking is not waited for.
+#[tokio::test]
+async fn an_asking_is_answered_by_a_later_one_that_ends_first() {
+    let home = Home::open();
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    let (_, stalled) = home.custody.clone().stalls(None);
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    let later = async {
+        while home.custody.asked().is_empty() {
+            tokio::task::yield_now().await;
+        }
+        home.offers(json!([tool("get")]));
+        home.checks("github").await
+    };
+    let both = async { tokio::join!(home.checks("github"), later) };
+    let within = std::time::Duration::from_secs(10);
+    let (first, later) = tokio::time::timeout(within, both).await.unwrap();
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    assert_eq!((&first, &later), (&connected, &connected));
+    // The first request was never answered, and is let go of.
+    stalled.cancelled().await;
+}
+
+/// `github` is asked by somebody who is gone once `so_far` is over, before
+/// they hear of anything that was done by then.
+async fn is_asked_in_vain(home: &Home, so_far: impl Future<Output = ()>) {
+    tokio::select! {
+        biased;
+        () = so_far => {}
+        _ = home.checking("github") => panic!("they are gone first"),
+    }
+}
+
+/// Waits until so many names were looked up.
+async fn looked_up(home: &Home, most: usize) {
+    while home.hosts.looked_up().len() < most {
+        tokio::task::yield_now().await;
+    }
+}
+
+/// What is kept is what counts: whoever asked for it may be gone as it is, and
+/// tells nobody.
+#[tokio::test]
+async fn what_is_kept_of_an_asking_is_known_though_whoever_asked_is_gone() {
+    let folder = Folder::new();
+    let home = Home::within(&folder, hosts());
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    // The first one's request is never answered.
+    let (_, stalled) = home.custody.clone().stalls(None);
+    home.asked.fetch_add(1, Ordering::Relaxed);
+    let sent = async |most: usize| {
+        while home.sent().len() < most {
+            tokio::task::yield_now().await;
+        }
+    };
+    let later = async {
+        sent(1).await;
+        home.offers(json!([tool("get")]));
+        is_asked_in_vain(&home, sent(3)).await;
+    };
+    let both = async { tokio::join!(home.checks("github"), later).0 };
+    let within = std::time::Duration::from_secs(10);
+    let first = tokio::time::timeout(within, both).await.unwrap();
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    assert_eq!(first, connected);
+    stalled.cancelled().await;
+}
+
+/// One that began later and comes to nothing takes nothing from the one before
+/// it, whose answer is kept.
+#[tokio::test]
+async fn a_later_asking_that_comes_to_nothing_costs_the_one_before_it_nothing() {
+    let home = Home::on(hosts().holding(HOST), listed(&[]));
+    home.connects(json!({ "server": "github", "at": home.at(URL) }))
+        .await
+        .unwrap();
+    let later = async {
+        looked_up(&home, 1).await;
+        is_asked_in_vain(&home, looked_up(&home, 2)).await;
+        home.answers(json!({ "capabilities": { "tools": {} } }));
+        // They had the second number, and sent nothing.
+        home.asked.fetch_add(1, Ordering::Relaxed);
+        home.answers(json!({ "tools": [tool("get")] }));
+        (0..2).for_each(|_| home.hosts.release(HOST));
+    };
+    let first = tokio::join!(home.checks("github"), later).0;
+    let connected = json!({ "checked": { "server": "github", "state": "connected" } });
+    assert_eq!(first, connected);
 }
 
 #[tokio::test]

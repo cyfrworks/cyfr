@@ -75,9 +75,9 @@ export async function newPasskey(env, identifier, name, exclude = []) {
  * whose response or read was lost reads first: when the log already holds
  * it, it is not sent again; otherwise the same bytes are, and the
  * directory's `exists` is success. An entry is worth sending again only
- * while its outcome is unknown: when the directory answers the append
- * with a refusal, `refused()` is called, so the caller drops it, and the
- * refusal is thrown.
+ * while its outcome is unknown, or the directory was asked too often to look
+ * at it: when it answers the append with any other refusal, `refused()` is
+ * called, so the caller drops it, and the refusal is thrown.
  */
 export async function appendOnce(dir, identifier, entry, retry, refused = () => {}) {
   if (retry) {
@@ -88,7 +88,7 @@ export async function appendOnce(dir, identifier, entry, retry, refused = () => 
   try {
     await dir.append(identifier, entry)
   } catch (error) {
-    if (error instanceof Refusal) refused()
+    if (error instanceof Refusal && error.reason !== "rate_limited") refused()
     throw error
   }
   return dir.read(identifier)

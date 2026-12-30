@@ -16,6 +16,7 @@
   "refused": [
     {"why": "a kind there is none of", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8720", "revision": 0, "kind": "prompt", "state": "open", "title": "Send a request", "facts": [], "verdicts": []}},
     {"why": "a time that is no number", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8731", "revision": 1, "kind": "line", "state": "left", "title": "Send a request", "facts": [], "verdicts": ["deny"], "asked_at": "noon"}},
+    {"why": "a time before any", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8732", "revision": 1, "kind": "line", "state": "left", "title": "Send a request", "facts": [], "verdicts": ["deny"], "asked_at": -1}},
     {"why": "no title", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8721", "revision": 0, "kind": "line", "state": "open", "title": "", "facts": [], "verdicts": []}},
     {"why": "a verdict there is none of", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8722", "revision": 0, "kind": "line", "state": "open", "title": "Send a request", "facts": [], "verdicts": ["allow"]}},
     {"why": "a fact that says nothing of who wrote it", "card": {"card": "card_01a09fee-045b-770b-b745-a62792bb8723", "revision": 0, "kind": "line", "state": "open", "title": "Send a request", "facts": [{"label": "To", "value": "example.com"}], "verdicts": []}},

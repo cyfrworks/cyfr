@@ -19,7 +19,7 @@ use sanctum::cards::Fact;
 
 use crate::Core;
 use crate::activation::{Active, Follows, Release};
-use crate::asking::{Acted, about};
+use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Files};
 use crate::defaults::{Elsewhere, Moved, Others, Sends};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
@@ -171,7 +171,19 @@ impl Entries {
             held.manifest.follows(changes)?;
         }
         let (changes, sources) = changes.map(|it| (it.text, it.sources)).unzip();
-        Self::given(rows, held, changes, sources.unwrap_or_default())
+        let mut sources = sources.unwrap_or_default();
+        sources.absorb(&held.drew_on);
+        Self::given(rows, held, changes, sources)
+    }
+
+    /// What all there is of `entry` in `rows` was made from, for whoever is
+    /// about to be told anything of it.
+    pub fn drew_on(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<ScopeSet, Refusal> {
+        #[cfg(feature = "testkit")]
+        if self.core.listed.is_some() {
+            return Ok(ScopeSet::new());
+        }
+        drew_on(rows, entry)
     }
 
     /// The reagent as a run began with it, whatever its person changed since.
@@ -257,6 +269,7 @@ impl Entries {
         let activated = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let entry = &op.args().entry;
+            has_read(&op, &drew_on(&rows, entry)?);
             let held = core.held(&rows, entry)?;
             let before = rows::activated(&rows, entry)?;
             let last = rows::last(&rows, entry, before.as_ref())?;
@@ -379,6 +392,7 @@ impl Entries {
             if entry.version().is_some() {
                 return Err(NOT_ONE_VERSION);
             }
+            has_read(&op, &drew_on(&rows, &entry)?);
             let cards = core.sanctum.cards();
             if let Some(before) = Whole::of(&rows, &entry)?.active {
                 let asks = deactivating(&entry, &before)?;
@@ -402,6 +416,7 @@ impl Entries {
             if entry.version().is_some() {
                 return Err(NOT_ALL);
             }
+            has_read(&op, &drew_on(&rows, &entry)?);
             let whole = Whole::of(&rows, &entry)?;
             builds::end_over(&core, tx, &rows)?;
             builds::none_runs(&rows, &entry)?;
@@ -448,7 +463,7 @@ impl Entries {
             let (core, op) = (core.clone(), op.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
-                let held = core.held(&rows, &from)?;
+                let held = core.held_for(&op, &rows, &from)?;
                 let blob = held.blob(&rows);
                 // Any other copy is of the version alone.
                 let source = match from.kind {
@@ -470,7 +485,7 @@ impl Entries {
         // The same fork again takes no room, and is asked of nobody.
         let stands = self.core.store().read({
             let (op, fork) = (op.clone(), fork.clone());
-            move |tx| fork.stands(&tx.athanor(&op.enter(tx)?))
+            move |tx| fork.stands(&op, &tx.athanor(&op.enter(tx)?))
         });
         if let Some(stands) = stands.await? {
             return Ok(Acted::Done(stands));
@@ -490,7 +505,7 @@ impl Entries {
             let (op, fork, asks) = (op.clone(), fork.clone(), asks.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
-                Ok(fork.stands(&rows)?.is_none().then_some(asks))
+                Ok(fork.stands(&op, &rows)?.is_none().then_some(asks))
             }
         });
         if let Some(card) = asked.await? {
@@ -504,16 +519,20 @@ impl Entries {
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             // It may have been made meanwhile.
-            if let Some(stands) = fork.stands(&rows)? {
+            if let Some(stands) = fork.stands(&op, &rows)? {
                 return Ok(Acted::Done(stands));
             }
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
                 return Ok(Acted::Asked(card));
             }
             let entry = fork.version.manifest.entry.clone();
-            rows::store(&rows, &fork.version, (artifact, keep))?;
-            let from = Some(&fork.from);
-            let source = tree.map(|tree| sources::add(&rows, &entry.unversioned(), tree, from));
+            // What it says it says of what it was made from, under a name that
+            // was chosen from whatever a turn has read.
+            let mut drew_on = op.read_scopes(tx)?;
+            drew_on.absorb(&fork.drew_on);
+            rows::store(&rows, &fork.version, (artifact, keep), &drew_on)?;
+            let (name, from) = (entry.unversioned(), Some(&fork.from));
+            let source = tree.map(|tree| sources::add(&rows, &name, tree, from, &drew_on));
             Ok(Acted::Done(Forked {
                 source: source.transpose()?,
                 entry,
@@ -562,6 +581,26 @@ pub struct Forked {
     pub entry: EntryRef,
     /// The revision of the source it is changed by, where it has one.
     pub source: Option<Revision>,
+}
+
+/// What all there is of `entry` was made from: every version of it, its source,
+/// its last build and what was changed of its defaults.
+pub(crate) fn drew_on(rows: &impl ScopedRead, entry: &EntryRef) -> Result<ScopeSet, Refusal> {
+    let mut all = ScopeSet::new();
+    for version in rows::versions(rows, entry)? {
+        all.absorb(&version.drew_on);
+    }
+    if let Some(source) = sources::find(rows, entry)? {
+        all.absorb(&source.drew_on);
+    }
+    if let Some(build) = builds::last(rows, entry)? {
+        all.absorb(&build.drew_on);
+    }
+    let active = rows::activated(rows, entry)?;
+    if let Some(changes) = rows::last(rows, entry, active.as_ref())?.changes {
+        all.absorb(&changes.sources);
+    }
+    Ok(all)
 }
 
 /// What a person changed, held to the version's defaults. Nothing changed is
@@ -754,6 +793,8 @@ struct Fork {
     from: EntryRef,
     /// Of that one's manifest.
     manifest: Digest,
+    /// What that one was made from.
+    drew_on: ScopeSet,
 }
 
 impl Fork {
@@ -763,6 +804,7 @@ impl Fork {
             version: forked(held, into, artifact)?,
             from: held.manifest.entry.clone(),
             manifest: held.manifest.digest,
+            drew_on: held.drew_on.clone(),
         })
     }
 
@@ -798,9 +840,15 @@ impl Fork {
     }
 
     /// The very same, where `rows` have it already. Its name is refused where
-    /// it is another entry's.
-    fn stands(&self, rows: &impl ScopedRead) -> Result<Option<Forked>, Refusal> {
+    /// it is another entry's. Whoever asks has read what is there under that
+    /// name, whichever they are told.
+    fn stands(
+        &self,
+        op: &Admitted<EntryFork>,
+        rows: &impl ScopedRead,
+    ) -> Result<Option<Forked>, Refusal> {
         let entry = &self.version.manifest.entry;
+        has_read(op, &drew_on(rows, entry)?);
         let source = sources::find(rows, entry)?.map(|it| it.revision);
         if let Some(there) = rows::find(rows, entry)? {
             let same = there.provenance == self.provenance() && rows::holds(rows, &self.version)?;
@@ -880,13 +928,14 @@ fn forked(held: &Held, into: &EntryRef, artifact: Vec<u8>) -> Result<Version, Re
     })
 }
 
-/// What `entry.search` finds, up to a page of it.
+/// What `entry.search` finds, up to a page of it, and the next one there is
+/// after that.
 pub(crate) fn search(
     rows: &impl ScopedRead,
     text: Option<&str>,
     kind: Option<EntryKind>,
     after: Option<&EntryRef>,
-) -> Result<(Vec<rows::Found>, bool), Refusal> {
+) -> Result<(Vec<rows::Found>, Option<rows::Found>), Refusal> {
     const PAGE: usize = 50;
     let words = text.unwrap_or_default().to_lowercase();
     let words: Vec<&str> = words.split_whitespace().collect();
@@ -904,13 +953,13 @@ pub(crate) fn search(
             at = entry.entry.to_string();
             if matches(&entry) {
                 if found.len() == PAGE {
-                    return Ok((found, true));
+                    return Ok((found, Some(entry)));
                 }
                 found.push(entry);
             }
         }
         if last {
-            return Ok((found, false));
+            return Ok((found, None));
         }
     }
 }

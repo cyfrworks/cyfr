@@ -333,16 +333,16 @@ func TestEveryLineThatAnswersNoRequestSpendsItsGuestsBudget(t *testing.T) {
 	pad := strings.Repeat("x", protocol.MaxLineBytes-256)
 	for name, lines := range map[string]func(guest string) []string{
 		"a line that does not read": func(string) []string {
-			junk := `{"v":20,"type":"exited","pad":"` + pad
+			junk := `{"v":21,"type":"exited","pad":"` + pad
 			return []string{junk, junk}
 		},
 		"a session's exit": func(guest string) []string {
-			exit := `{"v":20,"type":"exited","spawn_id":"` + guest + `","code":0,"pad":"` + pad + `"}`
+			exit := `{"v":21,"type":"exited","spawn_id":"` + guest + `","code":0,"pad":"` + pad + `"}`
 			return []string{exit, exit}
 		},
 		"a session's release": func(guest string) []string {
-			return []string{`{"v":20,"type":"released","spawn_id":"` + guest + `","pad":"` + pad + `"}`,
-				`{"v":20,"type":"released","spawn_id":"` + guest + `","pad":"` + pad + `"}`}
+			return []string{`{"v":21,"type":"released","spawn_id":"` + guest + `","pad":"` + pad + `"}`,
+				`{"v":21,"type":"released","spawn_id":"` + guest + `","pad":"` + pad + `"}`}
 		},
 	} {
 		t.Run(name, func(t *testing.T) {

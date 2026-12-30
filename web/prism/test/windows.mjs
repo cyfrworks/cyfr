@@ -147,6 +147,37 @@ async function slice() {
   await close();
   step("and by no press that comes back with the window's focus, after another window had it");
 
+  // A form with a list: Enter opens it, and comes up in the list. However the list is closed then, a press that a screen reader makes of the form's key, which no key and no pointer made, sends the form.
+  await page.call(APP, click, "button", "Pair a chat");
+  await page.waitFor(KERNEL, "the form with its list", () => document.querySelector("dialog.form[open] select") !== null);
+  await sleep(GUARD_MS + 300);
+  const key = async (key, code) => {
+    const text = key === "Enter" ? { text: "\r" } : {};
+    await page.devtools("Input.dispatchKeyEvent", { type: key === "Enter" ? "keyDown" : "rawKeyDown", key, code: key, windowsVirtualKeyCode: code, ...text });
+    await page.devtools("Input.dispatchKeyEvent", { type: "keyUp", key, code: key, windowsVirtualKeyCode: code });
+    await sleep(120);
+  };
+  /** Presses the form's key as a screen reader does, and says whether the form was sent: what it says under its fields is written anew then. */
+  const reads = async () => {
+    await page.call(KERNEL, () => {
+      document.querySelector("dialog.form .status").textContent = "untouched";
+      document.querySelector("dialog.form button[type=submit]").click();
+    });
+    await sleep(500);
+    return page.call(KERNEL, () => document.querySelector("dialog.form .status")?.textContent !== "untouched");
+  };
+  for (const [closed, keys] of [["Enter", [["Enter", 13], ["ArrowDown", 40], ["Enter", 13]]], ["Escape", [["Enter", 13], ["Escape", 27]]], ["Tab", [["Enter", 13], ["ArrowDown", 40], ["Tab", 9]]], ["a press beside it", [["Enter", 13]]]]) {
+    await key("Shift", 16);
+    await page.call(KERNEL, () => document.querySelector("dialog.form select").focus());
+    for (const [name, code] of keys) await key(name, code);
+    if (closed === "a press beside it") {
+      await press({ x: 640, y: 420 });
+      await sleep(200);
+    }
+    assert.equal(await reads(), true, `closed by ${closed}`);
+  }
+  step("a form whose list Enter opened is sent by a screen reader's press, however the list was closed");
+
   console.log(`\n${passed.length} steps passed`);
 }
 

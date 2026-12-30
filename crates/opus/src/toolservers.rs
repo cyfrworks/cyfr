@@ -33,7 +33,6 @@ use std::time::Duration;
 use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
 use prima::json;
 use prima::placement::Placement;
-use prima::task::{Canceller, Token};
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
 use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
@@ -151,6 +150,8 @@ const MAX_SERVERS: usize = 64;
 /// How many tools one answer lists, and how much each says of itself there.
 const AT_ONCE: u64 = 64;
 const MAX_LINE_CHARS: usize = 512;
+/// How long a server has to say what it offers.
+const ASK_WITHIN: Duration = Duration::from_secs(15);
 /// How long a tool may take.
 const USE_WITHIN: Duration = Duration::from_secs(110);
 /// How often one use greets a program that was started again since.
@@ -168,9 +169,6 @@ const ASKED_OF_LATE_MS: u64 = 60_000;
 pub(crate) struct Links {
     greeted: Mutex<BTreeMap<RunId, (u64, Greeted)>>,
     at_work: Mutex<BTreeMap<RunId, usize>>,
-    /// The last that each was asked what it offers, by its number, and what is
-    /// cancelled as that is over.
-    looks: Mutex<BTreeMap<RunId, (u64, Token)>>,
     numbers: AtomicU64,
 }
 
@@ -189,39 +187,20 @@ impl Links {
         lock(&self.greeted).insert(server.ask, (server.revision, greeted));
     }
 
-    fn forgets(&self, ask: RunId) {
-        lock(&self.greeted).remove(&ask);
+    /// `server`, as it is at its revision, is greeted anew by whoever is next.
+    fn forgets(&self, server: &Server) {
+        let mut held = lock(&self.greeted);
+        if held
+            .get(&server.ask)
+            .is_some_and(|it| it.0 == server.revision)
+        {
+            held.remove(&server.ask);
+        }
     }
 
     /// Nobody has this server any more.
     fn drops(&self, ask: RunId) {
-        self.forgets(ask);
-        lock(&self.looks).remove(&ask);
-    }
-
-    /// It is asked what it offers from here on, for as long as this is held.
-    fn looks(self: &Arc<Self>, ask: RunId) -> Look {
-        let (ends, over) = Token::new();
-        let mut looks = lock(&self.looks);
-        let number = looks.get(&ask).map_or(1, |(last, _)| last + 1);
-        looks.insert(ask, (number, over));
-        Look {
-            links: self.clone(),
-            ask,
-            number,
-            ends,
-        }
-    }
-
-    /// Waits until nobody asks it what it offers.
-    async fn is_looked_at(&self, ask: RunId) {
-        loop {
-            let last = lock(&self.looks).get(&ask).map(|(_, over)| over.clone());
-            match last.filter(|over| !over.is_cancelled()) {
-                Some(over) => over.cancelled().await,
-                None => return,
-            }
-        }
+        lock(&self.greeted).remove(&ask);
     }
 
     fn begins(self: &Arc<Self>, ask: RunId) -> Result<AtWork, Refusal> {
@@ -233,30 +212,6 @@ impl Links {
         *uses += 1;
         let links = self.clone();
         Ok(AtWork { links, ask })
-    }
-}
-
-/// One time that a server is asked what it offers. Of several at once the one
-/// that began last is heard, and what came of any other changes nothing.
-struct Look {
-    links: Arc<Links>,
-    ask: RunId,
-    number: u64,
-    ends: Canceller,
-}
-
-impl Look {
-    fn is_last(&self) -> bool {
-        let looks = lock(&self.links.looks);
-        looks
-            .get(&self.ask)
-            .is_some_and(|(last, _)| *last == self.number)
-    }
-}
-
-impl Drop for Look {
-    fn drop(&mut self) {
-        self.ends.cancel();
     }
 }
 
@@ -544,6 +499,8 @@ impl ToolServers<'_> {
                 asked_at: None,
                 due_at: Some(now),
                 failed: 0,
+                looks: 0,
+                heard: 0,
             };
             rows::add_ask(&home, owner.athanor(), &ask)?;
             home.signal(ASKS);
@@ -925,7 +882,7 @@ impl ToolServers<'_> {
             if used != Err(Unanswered::Forgotten) {
                 break;
             }
-            links.forgets(server.ask);
+            links.forgets(server);
             if let At::Url(_) = server.at {
                 return Err(SESSION_OVER);
             }

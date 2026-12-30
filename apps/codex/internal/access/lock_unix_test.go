@@ -81,10 +81,10 @@ func TestDockerChildKeepsTheLockAfterItsHolderDies(t *testing.T) {
 	h, state := binaryHome(t, false)
 	dir := t.TempDir()
 	st := readFakeState(t, state)
-	st.Pause = &fakePause{Match: "ps -a", Paused: filepath.Join(dir, "paused"), Release: filepath.Join(dir, "release")}
+	st.Pause = &fakePause{Match: "inspect held", Paused: filepath.Join(dir, "paused"), Release: filepath.Join(dir, "release")}
 	writeFakeState(t, state, st)
 	ready := filepath.Join(dir, "ready")
-	cmd := exec.Command(exeOrSkip(t), "-access.holder", h.dir, ready, "docker", "ps", "-a")
+	cmd := exec.Command(exeOrSkip(t), "-access.holder", h.dir, ready, "docker", "inspect", "held")
 	cmd.Env = childEnv("ACCESS_HOLDER_STATE=" + state)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

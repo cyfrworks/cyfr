@@ -23,7 +23,7 @@ use crate::ops::registry::Registry;
 use crate::registry;
 use crate::rows::{self, Activated, Changes, Held};
 use crate::scroll::{self, SCROLL_BOUNDS};
-use crate::seed::FETCHED;
+use crate::seed::{self, FETCHED};
 use crate::version::{Content, Provenance, Version, page_files};
 use crate::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Core, Output, Shipped,
@@ -134,6 +134,7 @@ fn list(manifest: Manifest, bytes: Vec<u8>) -> Listed {
             functions: None,
             scroll,
             provenance: Provenance::Seed {},
+            drew_on: ScopeSet::new(),
         },
         bytes: Arc::new(bytes),
     }
@@ -225,18 +226,17 @@ impl EntryFacts for Facts {
     }
 }
 
-/// Stores `shipped` in `athanor` and has each run there, as an athanor is
-/// filled when it is made.
+/// Stores `shipped` in `athanor`, and has each run there that nothing of its entry
+/// did before.
 pub async fn fill(
     compendium: &Arc<Compendium>,
     athanor: AthanorId,
     shipped: &[Shipped],
 ) -> Result<Vec<VersionId>, Refusal> {
     let filling = compendium.seed().stage(athanor, shipped).await?;
-    let of = compendium.clone();
     let filled = compendium.core.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
-        of.seed().fill(tx, &grant, filling)
+        seed::stores(tx, &tx.athanor(&grant), filling)
     });
     filled.await
 }
@@ -291,11 +291,12 @@ pub async fn uses(
 }
 
 /// Removes the entry of `made`, as its person does, and has `made` run by its
-/// name, as one they built again does.
+/// name, as one does that was built again from what `drew_on` names.
 pub async fn made_anew(
     compendium: &Arc<Compendium>,
     athanor: AthanorId,
     made: Shipped,
+    drew_on: ScopeSet,
 ) -> Result<(), Refusal> {
     let seeded = Provenance::Seed {};
     let put = compendium.core.stage_version(athanor, &made.0, seeded);
@@ -304,7 +305,7 @@ pub async fn made_anew(
         let grant = arca::testkit::athanor(tx, athanor);
         let (rows, version) = (tx.athanor(&grant), &made.0.manifest);
         entries::removes(&rows, &version.entry.unversioned())?;
-        rows::store(&rows, &made.0, put)?;
+        rows::store(&rows, &made.0, put, &drew_on)?;
         let number = version.entry.version().unwrap_or_default();
         let next = Activated {
             active: Active::shipped(number, Revision(0)),

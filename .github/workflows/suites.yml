@@ -250,10 +250,55 @@ jobs:
         run: cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
 
       # GTK and the rest of what the shell links are what it depends on.
+      - name: Set the Ubuntu image version for the package cache
+        id: webview-image
+        run: |
+          if [[ -n ${ImageOS:-} && -n ${ImageVersion:-} ]]; then
+            printf 'version=%s-%s\n' "$ImageOS" "$ImageVersion" >>"$GITHUB_OUTPUT"
+          fi
+
+      - name: Set out the cached WebView packages
+        id: webview-cache
+        if: steps.webview-image.outputs.version != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/prism-webview/*.deb
+          key: prism-webview-v1-${{ runner.arch }}-${{ steps.webview-image.outputs.version }}-${{ hashFiles('apps/prism/webview-packages.txt') }}
+
+      - name: Set aside the WebView packages from the mirror
+        if: steps.webview-image.outputs.version != '' && steps.webview-cache.outputs.cache-hit != 'true'
+        run: |
+          mapfile -t packages < <(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
+          archives="$RUNNER_TEMP/prism-webview"
+          mkdir -p "$archives"
+          scripts/ci/retry.sh sudo apt-get update
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends --download-only \
+            -o "Dir::Cache::archives=$archives" "${packages[@]}"
+
+      - name: Set aside the WebView package cache
+        if: steps.webview-image.outputs.version != '' && steps.webview-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/prism-webview/*.deb
+          key: ${{ steps.webview-cache.outputs.cache-primary-key }}
+
       - name: Set up the WebView library the shell is built with
         run: |
+          mapfile -t packages < <(sed '/^#/d; /^$/d' apps/prism/webview-packages.txt)
+          shopt -s nullglob
+          archives=("$RUNNER_TEMP"/prism-webview/*.deb)
+          # Let APT stage the local archives for dpkg with an empty source list.
+          offline_sources="$RUNNER_TEMP/prism-webview-offline"
+          mkdir -p "$offline_sources"
+          : >"$offline_sources/sources.list"
+          if sudo apt-get install -y --no-install-recommends \
+            -o "Dir::Etc::sourcelist=$offline_sources/sources.list" \
+            -o "Dir::Etc::sourceparts=$offline_sources" "${archives[@]}" "${packages[@]}"; then
+            echo 'WebView packages installed without contacting the mirror.'
+            exit 0
+          fi
           scripts/ci/retry.sh sudo apt-get update
-          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
+          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends "${packages[@]}"
 
       - name: Lint the host and the shell
         run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings

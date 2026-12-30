@@ -41,7 +41,7 @@ use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileLook, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
 use asks::{Came, Writing, asked};
-use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Stands, Whole, Wrote};
+use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Over, Stands, Whole, Wrote};
 
 pub(crate) use offers::LostSeats;
 
@@ -225,28 +225,39 @@ fn athanor(rows: &impl ScopedRead) -> Result<AthanorId, StoreError> {
     }
 }
 
-/// Tells the Gate what the answer to `call` draws on beside the rows it
-/// reached. Whoever is answered anything of a file, that it is there or what
-/// it is called, has read by it what the file drew on: whoever wrote it may
-/// have named it for that.
-fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
+/// Tells the Gate what `call` is told from beside the rows it reached.
+/// Whoever is told anything of a file, or of what was set to start by itself,
+/// that it is there or what it is called, has read by it what that drew on:
+/// whoever wrote it may have named it for that. A refusal tells as much, so
+/// this is said before there may be one.
+pub(crate) fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
     for scope in drew_on.iter() {
         call.drew_on(*scope);
     }
 }
 
+/// The same of what is at `path`, or in the way of a file there. Each look a
+/// write takes at its place says it: whether anything is written, and whether
+/// somebody is asked first, tells what was found there.
+fn has_met<O: Operation>(
+    call: &Admitted<O>,
+    rows: &impl ScopedRead,
+    path: &FilePath,
+) -> Result<(), Refusal> {
+    has_read(call, &tree::taken_by(rows, path)?.unwrap_or_default());
+    Ok(())
+}
+
 /// What a write comes to, before anything is stored for it.
 enum Comes {
-    /// The file is to have all this, in the place of the revision that was
-    /// seen or of whatever is there. The scopes are those that what stays of
-    /// the file drew on. What a turn that writes has read is added as it is
+    /// The file is to have all this. What it is from is found as it is
     /// written.
-    To(Vec<u8>, Option<u64>, ScopeSet),
+    To(Vec<u8>, Over),
     /// Nothing is to be written.
     Already(Wrote),
 }
 
-/// One file as it stood at the revision that was asked for.
+/// One file as it stands.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileAt {
     pub blob: BlobRef,
@@ -262,24 +273,17 @@ pub struct Files<'o> {
 }
 
 impl Files<'_> {
-    /// The file of `rows` at `path`, if it is at the revision `seen`: for
-    /// whoever copies it elsewhere. The rows are its whole right to it, and
-    /// its bytes are Arca's to read, outside the transaction. Nothing is held
-    /// by it: whoever commits a copy asks again in that transaction.
-    pub fn at(
-        &self,
-        rows: &AthanorRead<'_, '_>,
-        path: &str,
-        seen: Revision,
-    ) -> Result<FileAt, Refusal> {
+    /// The file of `rows` at `path`: for whoever copies it elsewhere, who
+    /// saw it at some revision and says themselves that it is at another. The
+    /// rows are its whole right to it, and its bytes are Arca's to read,
+    /// outside the transaction. Nothing is held by it: whoever commits a copy
+    /// asks again in that transaction.
+    pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str) -> Result<FileAt, Refusal> {
         let path = FilePath::parse(path).ok_or(PATH_INVALID)?;
         let held = tree::find(rows, &path)?.ok_or(NO_FILE)?;
-        if Revision(held.revision) != seen {
-            return Err(CHANGED);
-        }
         Ok(FileAt {
             blob: held.blob,
-            revision: seen,
+            revision: Revision(held.revision),
             size: held.size,
             drew_on: held.drew_on,
         })
@@ -298,8 +302,10 @@ impl Files<'_> {
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let after = call.args().after.as_deref().unwrap_or_default();
-            let (entries, drew_on) = tree::list(&rows, &folder, after, most)?;
-            has_read(&call, &drew_on);
+            let entries = tree::list(&rows, &folder, after, most)?;
+            if call.execution().is_some() {
+                has_read(&call, &tree::listed_from(&rows, &folder, &entries)?);
+            }
             let whole = match call.args().whole {
                 Some(true) => tree::leaves(&rows, &Path::Folder(folder), None)?,
                 _ => None,
@@ -352,14 +358,11 @@ impl Files<'_> {
                 tree::find(&rows, &named)?.ok_or(NO_FILE)
             });
             let held = found.await?;
+            has_read(&call, &held.drew_on);
             is_wanted(&held)?;
             match tree::bytes(&self.opus.blobs, &held).await {
                 Err(why) if why.class == Class::NotFound => {}
-                bytes => {
-                    let bytes = bytes?;
-                    has_read(&call, &held.drew_on);
-                    return Ok((held, bytes));
-                }
+                bytes => return Ok((held, bytes?)),
             }
         }
         Err(KEEPS_CHANGING)
@@ -403,6 +406,7 @@ impl Files<'_> {
             let (at, named) = (call.clone(), path.clone());
             let found = self.opus.sanctum.store().read(move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &named)?;
                 let there = tree::find(&rows, &named)?;
                 let may = match there {
                     Some(_) => Ok(()),
@@ -413,11 +417,11 @@ impl Files<'_> {
             let (own, there, may) = found.await?;
             let given = (given.as_slice(), asks.digest);
             let comes_to = self.comes_to(there.as_ref(), given, call.args());
-            let (whole, seen, stays) = match comes_to.await {
+            let (whole, over) = match comes_to.await {
                 // It was written again while it was read.
                 Err(why) if why.class == Class::NotFound => continue,
                 comes_to => match comes_to? {
-                    Comes::To(whole, seen, stays) => (whole, seen, stays),
+                    Comes::To(whole, over) => (whole, over),
                     Comes::Already(wrote) => return Ok(Came::Done(wrote)),
                 },
             };
@@ -427,7 +431,9 @@ impl Files<'_> {
             let (at, says) = (call.clone(), asks.clone());
             let cards = self.opus.sanctum.cards();
             let asking = cards.asks(call, move |tx| {
-                says.about(&tx.athanor(&at.enter(tx)?), seen, to)
+                let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &says.path)?;
+                says.about(&rows, over.seen(), to)
             });
             if let Some(card) = asking.await? {
                 return Ok(Came::Asked(card));
@@ -437,14 +443,14 @@ impl Files<'_> {
             let sanctum = self.opus.sanctum.clone();
             let wrote = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
-                let about = || says.about(&rows, seen, to);
+                has_met(&at, &rows, &says.path)?;
+                let about = || says.about(&rows, over.seen(), to);
                 if let Some(card) = asked((&sanctum, tx), &at, about)? {
                     return Ok(Came::Asked(card));
                 }
                 // A turn may have read on since it was admitted.
-                let mut drew_on = at.read_scopes(tx)?;
-                drew_on.absorb(&stays);
-                let wrote = tree::write(&rows, &says.path, seen, staged, &drew_on)?;
+                let drew_on = at.read_scopes(tx)?;
+                let wrote = tree::write(&rows, &says.path, over, staged, &drew_on)?;
                 Ok::<_, Refusal>(Came::Done(wrote))
             });
             let came = wrote.await?;
@@ -468,7 +474,7 @@ impl Files<'_> {
         let Some(after) = args.behind else {
             let same = there.is_some_and(|file| file.blob.digest == digest);
             return Ok(match met(stands.revision, same, args.seen) {
-                Met::Writes => Comes::To(given.to_vec(), args.seen, ScopeSet::new()),
+                Met::Writes => Comes::To(given.to_vec(), Over::All(args.seen)),
                 Met::Repeats => Comes::Already(Wrote::Had(stands)),
                 Met::Changed => Comes::Already(Wrote::Changed(stands)),
             });
@@ -478,7 +484,7 @@ impl Files<'_> {
             Behind::Writes => {
                 if met(stands.revision, false, args.seen) == Met::Writes {
                     let whole = tree::with(&self.opus.blobs, there, given).await?;
-                    return Ok(Comes::To(whole, Some(stands.revision), stands.drew_on));
+                    return Ok(Comes::To(whole, Over::Behind(stands.revision)));
                 }
                 false
             }
@@ -503,9 +509,9 @@ impl Files<'_> {
             let rows = tx.athanor(&call.enter(tx)?);
             let way = way.ok_or(PATH_INVALID)?;
             let with = way.allowed_with().map(str::to_owned);
-            let moving = Moving::of(&rows, way)?;
             // That it is there is said by the card too.
-            has_read(&call, &moving.files.drew_on);
+            has_read(&call, &tree::met_by(&rows, &way)?);
+            let moving = Moving::of(&rows, way)?;
             let about = || {
                 let whole = moving.whole(&rows)?;
                 let with = with.each_ref().map(String::as_str);
@@ -514,7 +520,8 @@ impl Files<'_> {
             if let Some(card) = asked((&sanctum, tx), &call, about)? {
                 return Ok(Came::Asked(card));
             }
-            Ok(Came::Done(moving.moves(&rows)?.files))
+            let read = call.read_scopes(tx)?;
+            Ok(Came::Done(moving.moves(&rows, &read)?.files))
         });
         moved.await
     }
@@ -541,6 +548,11 @@ impl Files<'_> {
             // It gives back what the disk has too little of.
             let deleted = self.opus.sanctum.store().write(Lane::Control, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
+                if let Path::File(path) = &path
+                    && let Some(file) = tree::find(&rows, path)?
+                {
+                    has_read(&at, &file.drew_on);
+                }
                 let about = || {
                     let whole = tree::leaves(&rows, &path, at.args().seen)?;
                     Ok(whole.map(|whole| {

@@ -256,7 +256,7 @@ func removeAfter(t *testing.T, dir, name string) {
 
 // removeMark removes the mark of the project named name from this computer's
 // Docker.
-func removeMark(name string) { exec.Command("docker", "volume", "rm", markOf(name)).Run() }
+func removeMark(name string) { exec.Command("docker", "volume", "rm", markOf(name, 1)).Run() }
 
 // ofItsOwn gives the folder dir, which is to be locked against this computer's
 // Docker, a project that no other run of these tests has, and takes its mark

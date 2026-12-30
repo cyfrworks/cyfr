@@ -9,8 +9,9 @@ use std::time::{Duration, Instant};
 use prima::Ingress;
 use sanctum::testing::{FakeCustody, SESSION_MS, deny};
 use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt as _;
 
-use crate::support::{BUILT, Heard, House, Kernel, ORIGIN, THREAD, WITHIN, of_asset, piece};
+use crate::support::{Ask, BUILT, Heard, House, Kernel, ORIGIN, THREAD, WITHIN, of_asset, piece};
 
 fn reads(id: u64, credit: u32) -> Value {
     json!({
@@ -637,8 +638,9 @@ async fn a_socket_has_its_place_until_its_connection_is_gone() {
 }
 
 /// Of a home that takes few connections of one peer one session has no more
-/// than half, sockets and calls together. Another finds the rest, and what
-/// ends that session is let through.
+/// than half, sockets and calls together, and its sockets leave it a place to
+/// read an asset by. Another finds the rest, and what ends that session is let
+/// through.
 #[tokio::test]
 async fn a_session_leaves_room_for_another_of_a_home_that_takes_few() {
     let house = House::taking(8, FakeCustody::default(), Vec::new());
@@ -649,23 +651,36 @@ async fn a_session_leaves_room_for_another_of_a_home_that_takes_few() {
     for _ in 0..3 {
         held.push(Kernel::ready(&house, &crowds).await);
     }
-    assert_eq!(
-        house.calls(&crowds, "thread.stop", &stops).await.status,
-        200
-    );
-    held.push(Kernel::ready(&house, &crowds).await);
-    let says = json!({ "body": "Hi" });
-    let refused = house.calls(&crowds, "message.send", &says).await;
-    assert_eq!(
-        (refused.status, refused.why().1.as_str()),
-        (429, "too_many_at_once")
-    );
     let ask = Kernel::asks().header("origin", ORIGIN);
     let mut one_more = Kernel::opens(&house, Ingress::Loopback, ask.header("cookie", &crowds))
         .await
         .unwrap();
     one_more.says(&json!({ "t": "hello", "v": 1 })).await;
     assert_eq!(one_more.next().await, Heard::Closed(Some(1013)));
+    let asset = house.calls(&crowds, "canvas.asset", &of_asset()).await;
+    assert_eq!((asset.status, asset.json()), (200, piece()));
+    // One call that waits for its body has that place.
+    let says = json!({ "body": "Hi" });
+    let waits = Ask::post("/api/v2/call/message.send", &says)
+        .header("origin", ORIGIN)
+        .header("idempotency-key", "k")
+        .header("cookie", &crowds);
+    let mut waiting = house.connects(Ingress::Loopback);
+    let head = format!("{}\r\n", waits.head());
+    waiting.write_all(head.as_bytes()).await.unwrap();
+    let until = tokio::time::Instant::now() + WITHIN;
+    while house.calls(&crowds, "message.send", &says).await.status == 200 {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "there is always a place more"
+        );
+        tokio::time::sleep(Duration::from_millis(2)).await;
+    }
+    let refused = house.calls(&crowds, "message.send", &says).await;
+    assert_eq!(
+        (refused.status, refused.why().1.as_str()),
+        (429, "too_many_at_once")
+    );
 
     let mut mine = Kernel::ready(&house, &other).await;
     let stopped = mine.calls(1, "thread.stop", stops.clone()).await;

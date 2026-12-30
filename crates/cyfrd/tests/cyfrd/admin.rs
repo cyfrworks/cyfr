@@ -214,6 +214,121 @@ fn a_home_that_is_open_is_told_of_and_nothing_else_is_done_to_it() {
     assert_eq!(json_of(&holders.out, "CYFR_LIVE_SLOTS="), nobody);
 }
 
+/// `cyfrd admin <what>` about the record `record`.
+fn sees_to(what: &str, record: &str, description: &Path) -> Came {
+    let mut asks = Command::new(env!("CARGO_BIN_EXE_cyfrd"));
+    asks.args(["admin", what, "--description"]).arg(description);
+    came(asks.args(["--record", record]))
+}
+
+/// Two records that a consumer gave up on before the home was opened: it says so
+/// as it opens. One is tried again and passed, the other is let go of, and the
+/// home says of both what was done.
+#[test]
+fn what_a_consumer_gave_up_on_is_told_of_and_seen_to() {
+    let place = Place::new();
+    let _teller = teller(&place.at("run/teller.sock"));
+    let description = place.describes(port(), &json!({ "status_fd": 5 }));
+    let started = Started::open(&place, &description);
+    started.tells(Signal::TERM);
+    assert_eq!(started.ended().0, 0);
+    let card = prima::CardId::mint(1, [1; 10]);
+    let planted = format!(
+        "INSERT INTO outbox (seq, kind, source_id, source_revision, payload, at) VALUES
+             (901, 'sanctum.card.settled', 'one', 1, '{{\"card\":\"{card}\",\"allowed\":false}}', 1),
+             (902, 'sanctum.card.settled', 'two', 1, '{{\"card\":\"{card}\",\"allowed\":false}}', 1);
+         INSERT INTO opus_cursors VALUES ('opus.card', 902)
+             ON CONFLICT (consumer) DO UPDATE SET seq = 902;
+         INSERT INTO opus_parked VALUES ('opus.card', 901, 1000), ('opus.card', 902, 2000);
+         INSERT INTO outbox_log (consumer, seq, kind, what, reason, at) VALUES
+             ('opus.card', 901, 'sanctum.card.settled', 'parked', 'store_corrupt', 1000),
+             ('opus.card', 902, 'sanctum.card.settled', 'parked', 'store_timeout', 2000);
+         INSERT INTO aqua_parked VALUES ('aqua.gone', 901, 3000);"
+    );
+    arca::testkit::by_hand(&place.at("home"), &planted);
+
+    let started = Started::open(&place, &description);
+    let dumps = |is: &dyn Fn(&Value) -> bool| {
+        let until = Instant::now() + WITHIN;
+        loop {
+            let told = asks("dump", &description).out;
+            let dump = serde_json::from_str::<Value>(&told).unwrap();
+            if is(&dump) {
+                return dump;
+            }
+            assert!(Instant::now() < until, "it never comes to it: {dump}");
+        }
+    };
+    let dump = dumps(&|dump| dump["given_up"] != json!([]));
+    let of = &dump["given_up"][0];
+    assert_eq!(
+        (&of["consumer"], &of["records"]),
+        (&json!("opus.card"), &json!(2))
+    );
+    assert_eq!(of["since"], "1970-01-01T00:00:01.000Z");
+    assert_eq!(of["first"][0]["reason"], "store_corrupt");
+    let undone = of["undone"].as_str().unwrap();
+
+    let again = sees_to("retry", "901", &description);
+    let said = "record 901 is tried again by:\n  opus.card\n";
+    assert_eq!((again.code, &*again.out, &*again.said), (0, said, ""));
+    let dump = dumps(&|dump| dump["seen_to"][0]["what"] == "passed");
+    assert_eq!(dump["given_up"][0]["records"], 1);
+    let gone = sees_to("dismiss", "902", &description);
+    let said = format!("record 902 is let go of, and this stays undone:\n  opus.card: {undone}\n");
+    assert_eq!((gone.code, &*gone.out, &*gone.said), (0, &*said, ""));
+    let dump = dumps(&|dump| dump["given_up"] == json!([]));
+    let done = dump["seen_to"].as_array().unwrap().iter();
+    let done: Vec<_> = done.map(|it| (&it["record"], &it["what"])).collect();
+    let [passed, retried] = [json!("passed"), json!("retried")];
+    let (one, two, dismissed) = (json!(901), json!(902), json!("dismissed"));
+    let expected = [
+        (&two, &dismissed),
+        (&one, &passed),
+        (&one, &retried),
+        (&one, &dismissed),
+    ];
+    assert_eq!(done, expected);
+
+    // Nothing is done twice, nor by what is no number of a record.
+    let none = sees_to("dismiss", "901", &description);
+    assert_eq!((none.code, &*none.out), (78, ""));
+    assert!(
+        none.said.contains("nobody has given up on that record"),
+        "{}",
+        none.said
+    );
+    for odd in ["0901", "all", "-1", ""] {
+        let odd = sees_to("retry", odd, &description);
+        assert_eq!((odd.code, &*odd.out), (78, ""));
+        assert!(odd.said.contains("usage"), "{}", odd.said);
+    }
+    started.tells(Signal::TERM);
+    let (code, said) = started.ended();
+    assert_eq!(code, 0);
+    let lines = said
+        .lines()
+        .filter(|line| line.contains("opus.card gave up on"));
+    let [line] = lines.collect::<Vec<_>>()[..] else {
+        panic!("{said}")
+    };
+    assert!(line.starts_with("cyfrd: opus.card gave up on 2 records at 1970-01-01T00:00:01.000Z"));
+    assert!(line.contains(undone), "{line}");
+    // What it says to type is what `asks` did.
+    let typed = format!("`cyfrd admin dump --description {}`", description.display());
+    assert!(line.contains(&typed), "{line}");
+    // One that nothing here takes is let go of by itself, and that is said once.
+    let gone = "cyfrd: this release lets go of a record that aqua.gone gave up on: nothing takes it \
+                any more";
+    assert_eq!(
+        said.lines().filter(|line| *line == gone).count(),
+        1,
+        "{said}"
+    );
+    let nobody = sees_to("retry", "901", &description);
+    assert_eq!((nobody.code, &*nobody.out), (75, ""));
+}
+
 /// One that was killed left its socket, which the next opening replaces.
 #[test]
 fn a_socket_that_a_killed_home_left_is_the_next_ones() {

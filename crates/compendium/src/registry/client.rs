@@ -30,10 +30,10 @@ use super::oci::{self, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
 use super::signature::MAX_BUNDLE_BYTES;
 use super::{Address, LOCAL, Place};
 use crate::Core;
-use crate::asking::{Acted, about, goes_out};
+use crate::asking::{Acted, about, goes_out, has_read};
 use crate::bundle;
 use crate::component::{self, MAX_FUNCTIONS_BYTES, MAX_REAGENT_BYTES, WIT_BOUNDS};
-use crate::entries::{NO_VERSION, publishable, tincture_files};
+use crate::entries::{NO_VERSION, drew_on, publishable, tincture_files};
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest};
 use crate::ops::{EntryPublish, EntryPull};
 use crate::rows::{self, CORRUPT};
@@ -694,7 +694,10 @@ pub(crate) async fn pull(
         let (op, version) = (op.clone(), version.clone());
         move |tx| {
             let grant = op.enter(tx)?;
-            let has = rows::holds(&tx.athanor(&grant), &version)?;
+            let rows = tx.athanor(&grant);
+            // It may be told that this version is stored already, or is another.
+            has_read(&op, &drew_on(&rows, &version.manifest.entry)?);
+            let has = rows::holds(&rows, &version)?;
             Ok::<_, Refusal>((grant.athanor(), has))
         }
     });
@@ -706,7 +709,11 @@ pub(crate) async fn pull(
     let staged = core.stage_version(athanor, &version, provenance).await?;
     let stored = core.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&op.enter(tx)?);
-        rows::store(&rows, &version, staged)
+        // The same, of what came meanwhile.
+        has_read(&op, &drew_on(&rows, &version.manifest.entry)?);
+        // Which one it is was chosen from whatever a turn has read.
+        let read = op.read_scopes(tx)?;
+        rows::store(&rows, &version, staged, &read)
     });
     stored.await?;
     Ok(Acted::Done(pulled))
@@ -800,7 +807,7 @@ pub(crate) async fn publish(
         let (core, op, entry) = (core.clone(), op.clone(), entry.clone());
         move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            let held = core.held(&rows, &entry)?;
+            let held = core.held_for(&op, &rows, &entry)?;
             let blob = held.blob(&rows);
             Ok::<_, Refusal>((held, blob))
         }
