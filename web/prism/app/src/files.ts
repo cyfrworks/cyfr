@@ -81,7 +81,7 @@ function folder(ground: Ground, at: string): View {
       try {
         if (await write(kernel, file)) continue;
         // Another is there than was seen: it is replaced once its person was shown it, and then that very one.
-        const now = await stood(file.name, (size) => `There is one here already, ${bytes(size)}. It was not replaced.`);
+        const now = await stood(file.name, (size) => `There is one here already, ${bytes(size)}. It was not replaced. If you replace it, it is gone at once, before all of yours is here.`);
         file.seen = now?.revision ?? 0;
         if (now?.now) asks(now.now.says, now.now.send ?? "Replace it", ...now.now.shown);
         else asks("The one that was here is gone, and this one was not put here.", "Put it here");
