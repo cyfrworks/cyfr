@@ -316,6 +316,7 @@ pub async fn lets_in(sanctum: &Sanctum, account: &Account) -> PersonId {
             log,
             read_at: 0,
             paused: crate::rows::Paused::No,
+            closed_at: 0,
         };
         rows.add_person(&person)?;
         rows.add_athanor(&AthanorRow {

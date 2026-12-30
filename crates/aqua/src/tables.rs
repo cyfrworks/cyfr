@@ -68,9 +68,9 @@ arca::statements! { AquaTables;
         ) OR EXISTS (
             SELECT 1 FROM own_aqua_messages m
             WHERE m.thread_id = t.thread_id AND m.author != 'aqua'
-                AND m.seq > coalesce(t.stopped_at, 0) AND m.seq > coalesce((
+                AND (m.waits = 1 OR m.seq > coalesce(t.stopped_at, 0) AND m.seq > coalesce((
                     SELECT max(a.asked) FROM own_aqua_turns a WHERE a.thread_id = t.thread_id
-                ), 0)
+                ), 0))
         )) ORDER BY t.thread_id";
 
     ADD_MESSAGE = insert aqua_messages (
@@ -91,11 +91,19 @@ arca::statements! { AquaTables;
     // What was said to its person's Aqua after `:answered`, and no turn began
     // for, the oldest first.
     UNANSWERED = query "SELECT m.* FROM own_aqua_messages m
-        WHERE m.thread_id = :thread AND m.seq > :answered AND m.author != 'aqua'
+        WHERE m.thread_id = :thread AND m.seq > :after AND m.author != 'aqua'
+            AND (m.seq > :answered OR m.waits = 1)
         ORDER BY m.seq LIMIT :limit";
+    // Whether what was said at `:seq` is still to be answered, though what was
+    // said after it is.
+    HOLD_MESSAGE = update aqua_messages set "waits = :waits"
+        where "thread_id = :thread AND seq = :seq";
+    // A stop holds all of that back too.
+    DROP_WAITS = update aqua_messages set "waits = 0" where "thread_id = :thread AND waits = 1";
     // All else that was said there, the newest first.
     ANSWERED = query "SELECT m.* FROM own_aqua_messages m
-        WHERE m.thread_id = :thread AND (m.seq <= :answered OR m.author = 'aqua')
+        WHERE m.thread_id = :thread
+            AND (m.author = 'aqua' OR m.seq <= :answered AND m.waits = 0)
         ORDER BY m.seq DESC LIMIT :limit";
 
     ADD_ATTACHMENT = insert aqua_attachments (
@@ -130,9 +138,9 @@ arca::statements! { AquaTables;
     LIVE_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 1";
     LIVE_TURNS = query "SELECT t.* FROM own_aqua_turns t WHERE t.live = 1 ORDER BY t.turn_id";
-    SETTLED_TURN = query "SELECT t.* FROM own_aqua_turns t
+    SETTLED_TURNS = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.settled_call IS NOT NULL
-        ORDER BY t.asked LIMIT 1";
+        ORDER BY t.asked";
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id
         FROM own_aqua_turns t WHERE t.turn_id = :turn AND t.live = 1";
     LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
