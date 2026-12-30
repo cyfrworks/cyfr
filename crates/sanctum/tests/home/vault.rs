@@ -276,8 +276,14 @@ async fn a_credential_fits_only_what_has_it_where_it_is_bound_to_go() {
     // What is always allowed is still for the one place.
     let there = home.checks(line(5, "authorization: Bearer {}")).await;
     assert!(matches!(there, Checked::Allowed(_)));
-    let refused = refused(home.checks(line(6, "x-note: {}")).await);
-    assert_eq!(refused, "no_credential_fits");
+    let Checked::Refused(why) = home.checks(line(6, "x-note: {}")).await else {
+        panic!("it is sent where the service would show it")
+    };
+    assert_eq!(why.reason.as_str(), "no_credential_fits");
+    // Its person is told what is needed, and where they add it.
+    for said in ["sent there as x-note: {}", "Credentials in Settings"] {
+        assert!(why.message.contains(said), "{}", why.message);
+    }
 }
 
 /// Another person's vault is one nobody else learns of: what is in it is what

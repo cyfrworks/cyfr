@@ -1997,8 +1997,8 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         let why = match &line.kind {
             LineKind::Credential { placement, .. } => Refusal {
                 message: format!(
-                    "No credential here may be sent there as {placement}. \
-                     Add one, or add yours again, sent so."
+                    "No credential here may be sent there as {placement}. Under Credentials in \
+                     Settings, add one that may, or add or connect yours again."
                 )
                 .into(),
                 ..NO_CREDENTIAL
@@ -2311,11 +2311,11 @@ fn placed(entry: &EntryRow, placement: &Placement) -> Result<(), Refusal> {
     let again = if entry.kind == CredentialKind::Oauth {
         "Connect that account again"
     } else {
-        "Add that credential again"
+        "Add that credential again, under Credentials in Settings"
     };
     let message = format!(
         "This needs a credential that is sent as {placement}, and the one it has is not. \
-         {again}, sent so, and use it here."
+         {again}. Have it sent so, and use it here."
     );
     Err(Refusal {
         message: message.into(),
