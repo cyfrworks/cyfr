@@ -23,9 +23,6 @@ use crate::ops::program::{Folder, Key, Provider, Variable, VariableIs, Way};
 /// What the backends service calls the one program of each owner.
 pub(crate) const PROGRAM: &str = "program";
 
-/// The field a credential that is no bundle is disclosed by.
-pub(crate) const WHOLE: &str = "value";
-
 const NAME: Refusal = refused(
     "program_name",
     "A program is called by lowercase letters, digits and -, and by a letter or a digit first and last.",
@@ -309,13 +306,12 @@ impl Definition {
         self.keys.iter().map(|key| key.provider)
     }
 
-    /// What of its person's vault its environment holds, in its order.
-    pub(crate) fn shown(&self) -> impl Iterator<Item = (EntryId, &str)> {
+    /// What of its person's vault its environment holds, in its order, and the
+    /// field of each that is named.
+    pub(crate) fn shown(&self) -> impl Iterator<Item = (EntryId, Option<&str>)> {
         self.environment.iter().filter_map(|it| match &it.is {
             VariableIs::Text(_) => None,
-            VariableIs::Credential(shown) => {
-                Some((shown.entry, shown.field.as_deref().unwrap_or(WHOLE)))
-            }
+            VariableIs::Credential(shown) => Some((shown.entry, shown.field.as_deref())),
         })
     }
 
@@ -625,7 +621,7 @@ mod tests {
         let program = said("run", json!([shown("C"), text("TZ", "UTC"), field]));
         let entry = EntryId::parse(ENTRY).unwrap();
         let fields: Vec<_> = program.shown().collect();
-        assert_eq!(fields, [(entry, WHOLE), (entry, "id")]);
+        assert_eq!(fields, [(entry, None), (entry, Some("id"))]);
         let sealed = &program.sealed_as()[PROGRAM];
         assert_eq!(sealed["C"], teller::Variable::Value(0));
         assert_eq!(sealed["B"], teller::Variable::Value(1));

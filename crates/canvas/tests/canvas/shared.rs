@@ -387,6 +387,303 @@ async fn a_file_that_is_brought_in_is_read_whatever_becomes_of_the_batch() {
     );
 }
 
+/// What falls away with a model's file is told by what that file calls its
+/// parts, and a model that goes takes its file along: a turn that swaps the
+/// one or removes the other has read what the file was made from, though
+/// neither has it any longer.
+#[tokio::test]
+async fn a_turn_that_takes_an_asset_away_has_read_what_that_was_made_from() {
+    let home = Home::new().await;
+    let own = home.athanor(&home.alice);
+    let store = home.sanctum.store();
+    let named = |name: &str| parts_named(std::iter::once(name.to_owned()));
+    let lent = ScopeSet::from_iter([ScopeId::Shared(shared_id(home.pair))]);
+    let files = &home.files;
+    let theirs = files.write(store, own, "data/theirs.glb", named("Tuesday"), lent);
+    let theirs = theirs.await;
+    let mine = files.write(store, own, "data/mine.glb", named("lid"), ScopeSet::new());
+    let mine = mine.await;
+    let model = |node: &str, scene: &str| {
+        let parts = json!([{ "node_index": 0, "hidden": true }]);
+        json!({ "add": { "node": node, "at": { "inside": scene },
+            "is": { "model": { "asset": "theirs", "parts": parts } } } })
+    };
+    // Its person put it there. So no node says where it comes from, and each
+    // stands alone: what is beside one is told with it.
+    let ops = json!([
+        { "add": { "node": "yard", "is": { "scene": {} } } },
+        { "add": { "node": "shed", "is": { "scene": {} } } },
+        { "bring": { "asset": "theirs", "file": "data/theirs.glb", "seen": theirs } },
+        model("swapped", "yard"),
+        model("removed", "shed"),
+    ]);
+    home.draws(&home.alice, home.own, ops).await;
+
+    let turn = home.turn(&home.alice, 1, home.own, None);
+    let all = scopes(&home, &[home.pair], true);
+    let swap = json!([
+        { "bring": { "asset": "mine", "file": "data/mine.glb", "seen": mine } },
+        { "set": { "node": "swapped", "to": { "model": { "asset": "mine" } } } },
+    ]);
+    for (at, ops, fell) in [
+        (1, swap, json!("parts.0")),
+        (2, json!([{ "remove": "removed" }]), Json::Null),
+    ] {
+        home.drew_on(&turn, &[]);
+        let came = home.apply(&turn, batch(home.own, at, ops)).await;
+        assert_eq!(came.is("applied")["replaced"][0]["what"], fell);
+        assert_eq!(came.1, all, "at {at}");
+    }
+}
+
+/// What is carried over as a model's file is replaced goes by what the old file
+/// calls its parts, and so does what falls away. Whoever is told of either later
+/// has read what that file was made from, though nothing shows it any more. A
+/// model of which nothing was said has nothing of it.
+#[tokio::test]
+async fn what_a_replaced_file_left_on_a_node_is_from_what_that_was_made_from() {
+    let home = Home::new().await;
+    let (own, store) = (home.athanor(&home.alice), home.sanctum.store());
+    let named = |names: &[&str]| parts_named(names.iter().map(|it| (*it).to_owned()));
+    let lent = ScopeSet::from_iter([ScopeId::Shared(shared_id(home.pair))]);
+    let files = &home.files;
+    let bytes = named(&["Tuesday", "gone"]);
+    let theirs = files.write(store, own, "data/theirs.glb", bytes, lent);
+    let theirs = theirs.await;
+    let bytes = named(&["lid", "Tuesday"]);
+    let mine = files.write(store, own, "data/mine.glb", bytes, ScopeSet::new());
+    let mine = mine.await;
+    let model = |node: &str, parts: Json| {
+        let mut is = json!({ "asset": "theirs" });
+        if parts != json!([]) {
+            is["parts"] = parts;
+        }
+        json!({ "add": { "node": node, "at": { "inside": format!("of_{node}") },
+            "is": { "model": is } } })
+    };
+    let scene =
+        |node: &str| json!({ "add": { "node": format!("of_{node}"), "is": { "scene": {} } } });
+    let points = |node: &str, at: &str, part: u64| {
+        let about = json!({ "node": at, "node_index": part, "point": { "x": 1, "y": 2, "z": 3 } });
+        json!({ "add": { "node": node, "at": { "inside": format!("of_{at}") },
+            "is": { "annotation": { "about": about, "text": "x" } } } })
+    };
+    // Its person puts them there and replaces the file: what a hand writes is
+    // from nothing by itself.
+    let ops = json!([
+        { "bring": { "asset": "theirs", "file": "data/theirs.glb", "seen": theirs } },
+        scene("carries"),
+        scene("falls"),
+        scene("held"),
+        scene("plain"),
+        model("carries", json!([{ "node_index": 0, "hidden": true }])),
+        model("falls", json!([{ "node_index": 1, "hidden": true }])),
+        model("held", json!([])),
+        model("plain", json!([])),
+        points("stays", "held", 0),
+        points("drops", "held", 1),
+    ]);
+    home.draws(&home.alice, home.own, ops).await;
+    let shows =
+        |node: &str| json!({ "set": { "node": node, "to": { "model": { "asset": "mine" } } } });
+    let ops = json!([
+        { "bring": { "asset": "mine", "file": "data/mine.glb", "seen": mine } },
+        shows("carries"),
+        shows("falls"),
+        shows("held"),
+        shows("plain"),
+    ]);
+    let swapped = home.draws(&home.alice, home.own, ops).await;
+
+    let later = home.turn(&home.alice, 1, home.own, None);
+    home.drew_on(&later, &[]);
+    let (all, mine) = (scopes(&home, &[home.pair], true), scopes(&home, &[], true));
+    for (node, from) in [
+        ("carries", &all),
+        ("falls", &all),
+        ("stays", &all),
+        ("drops", &all),
+        ("plain", &mine),
+    ] {
+        let of = json!({ "thread": home.own, "of": { "nodes": [node] } });
+        let told = home.read(&later, of).await;
+        assert_eq!(told.1, *from, "{node}");
+    }
+    let carried = home.node(&home.alice, home.own, "carries").await;
+    let part = &carried["is"]["model"]["parts"][0];
+    assert_eq!(part["node_index"], 1, "{carried}");
+
+    // Whoever goes by how it was is told that the part went.
+    let hides = json!([{ "set": { "node": "falls", "to": { "model": {
+        "parts": [{ "node_index": 1, "hidden": false }] } } } }]);
+    let came = home
+        .apply(&later, batch(home.own, swapped - 1, hides))
+        .await;
+    assert_eq!(came.is("changed")["newer"][0]["what"], "parts.1");
+    assert_eq!(came.1, all);
+}
+
+/// A model shows another file for a while, and then the first again. What was
+/// said of a part of it went by what that other file calls its parts, whether
+/// it stayed or fell away, and says so once the file is gone.
+#[tokio::test]
+async fn what_went_by_a_file_that_is_shown_no_more_is_from_what_that_was_made_from() {
+    let named = |names: &[&str]| parts_named(names.iter().map(|it| (*it).to_owned()));
+    for (is_override, other) in [
+        (true, ["base", "lid"]),
+        (true, ["base", "top"]),
+        (false, ["base", "lid"]),
+        (false, ["base", "top"]),
+    ] {
+        let home = Home::new().await;
+        let (own, store) = (home.athanor(&home.alice), home.sanctum.store());
+        let lent = ScopeSet::from_iter([ScopeId::Shared(shared_id(home.pair))]);
+        let files = &home.files;
+        let mine = files.write(
+            store,
+            own,
+            "data/mine.glb",
+            named(&["lid"]),
+            ScopeSet::new(),
+        );
+        let mine = mine.await;
+        let theirs = files.write(store, own, "data/theirs.glb", named(&other), lent);
+        let theirs = theirs.await;
+        let (mut model, mut ops) = (json!({ "asset": "mine" }), Vec::new());
+        if is_override {
+            model["parts"] = json!([{ "node_index": 0, "hidden": true }]);
+        } else {
+            let about = json!({ "node": "box", "node_index": 0,
+                "point": { "x": 1, "y": 2, "z": 3 } });
+            ops.push(json!({ "add": { "node": "note", "at": { "inside": "yard" },
+                "is": { "annotation": { "about": about, "text": "x" } } } }));
+        }
+        let mut draws = vec![
+            json!({ "bring": { "asset": "mine", "file": "data/mine.glb", "seen": mine } }),
+            json!({ "add": { "node": "yard", "is": { "scene": {} } } }),
+            json!({ "add": { "node": "box", "at": { "inside": "yard" },
+                "is": { "model": model } } }),
+        ];
+        draws.append(&mut ops);
+        home.draws(&home.alice, home.own, json!(draws)).await;
+        let shows = |asset: &str| json!({ "set": { "node": "box", "to": { "model": { "asset": asset } } } });
+        let brings = json!({ "bring": { "asset": "theirs", "file": "data/theirs.glb",
+            "seen": theirs } });
+        for ops in [json!([brings, shows("theirs")]), json!([shows("mine")])] {
+            home.draws(&home.alice, home.own, ops).await;
+        }
+
+        let later = home.turn(&home.alice, 1, home.own, None);
+        home.drew_on(&later, &[]);
+        let node = if is_override { "box" } else { "note" };
+        let of = json!({ "thread": home.own, "of": { "nodes": [node] } });
+        let told = home.read(&later, of).await;
+        let case = format!("override: {is_override}, {other:?}");
+        assert_eq!(told.1, scopes(&home, &[home.pair], true), "{case}");
+        let is = &told.is("canvas")["nodes"][0]["is"];
+        let part = if is_override {
+            &is["model"]["parts"][0]
+        } else {
+            &is["annotation"]["about"]
+        };
+        assert_eq!(part["node_index"] == 0, other[1] == "lid", "{case}: {is}");
+    }
+}
+
+/// A refusal says something of the file it is for, and of the asset that has
+/// the name another was to have: whoever is refused has read what those were
+/// made from.
+#[tokio::test]
+async fn a_refusal_for_a_file_or_an_asset_is_told_with_what_that_was_made_from() {
+    let home = Home::new().await;
+    let (turn, own) = (
+        home.turn(&home.alice, 1, home.own, None),
+        home.athanor(&home.alice),
+    );
+    let writes = async |path: &str, bytes: Vec<u8>, from: ThreadRef| {
+        let from = ScopeSet::from_iter([ScopeId::Shared(shared_id(from))]);
+        let store = home.sanctum.store();
+        home.files.write(store, own, path, bytes, from).await
+    };
+    let brings = |file: &str, seen: Revision| {
+        let bring = json!({ "bring": { "asset": "a", "file": file, "seen": seen } });
+        batch(home.own, 0, json!([bring]))
+    };
+    let words = writes("data/words.png", b"No picture.".to_vec(), home.pair).await;
+    let first = writes("data/a.png", png(10, 10), home.pair).await;
+    let from = |threads: &[ThreadRef]| scopes(&home, threads, true);
+
+    let came = home.apply(&turn, brings("data/a.png", Revision(9))).await;
+    assert_eq!(came.refused(), "file_changed");
+    assert_eq!(came.1, from(&[home.pair]));
+    let came = home.apply(&turn, brings("data/words.png", words)).await;
+    came.refused();
+    assert_eq!(came.1, from(&[home.pair]));
+
+    let came = home.apply(&turn, brings("data/a.png", first)).await;
+    came.is("applied");
+    let other = writes("data/b.png", png(20, 20), home.shared).await;
+    let mut taken = brings("data/b.png", other);
+    taken["base"] = json!(1);
+    let came = home.apply(&turn, taken).await;
+    assert_eq!(came.refused(), "asset_name_taken");
+    assert_eq!(came.1, from(&[home.pair, home.shared]));
+}
+
+/// A file that is brought in is looked at once more as the batch is written.
+/// What it was written from by then counts too: for a refusal, where it is
+/// another file, and for the asset, where the same bytes were written again
+/// from more.
+#[tokio::test]
+async fn a_file_that_is_written_again_meanwhile_counts_with_what_it_is_from_by_then() {
+    let home = Home::new().await;
+    let (turn, own) = (
+        home.turn(&home.alice, 1, home.own, None),
+        home.athanor(&home.alice),
+    );
+    let (one, both) = (
+        scopes(&home, &[home.pair], false),
+        scopes(&home, &[home.pair, home.shared], true),
+    );
+    let more = scopes(&home, &[home.shared], false);
+    let store = home.sanctum.store();
+    let writes = async |path: &str, edge: u32, from: &ScopeSet| {
+        let bytes = png(edge, edge);
+        home.files
+            .write(store, own, path, bytes, from.clone())
+            .await
+    };
+    let (seen, _, _) = (
+        writes("data/a.png", 8, &one).await,
+        writes("data/other.png", 9, &more).await,
+        writes("data/same.png", 8, &more).await,
+    );
+    let brings = |name: &str| {
+        let bring = json!({ "bring": { "asset": name, "file": "data/a.png", "seen": seen } });
+        batch(home.own, 0, json!([bring]))
+    };
+    home.files
+        .is_written_anew(own, "data/a.png", "data/other.png");
+    let came = home.apply(&turn, brings("a")).await;
+    assert_eq!(came.refused(), "file_changed");
+    assert_eq!(came.1, both);
+
+    writes("data/b.png", 8, &one).await;
+    home.files
+        .is_written_anew(own, "data/b.png", "data/same.png");
+    let mut same = brings("b");
+    same["ops"][0]["bring"]["file"] = json!("data/b.png");
+    let came = home.apply(&turn, same).await;
+    came.is("applied");
+    assert_eq!(came.1, both);
+    // The asset has all of it for whoever asks of it later.
+    let later = home.turn(&home.alice, 2, home.own, None);
+    home.drew_on(&later, &[]);
+    let blob = Digest::of(&png(8, 8)).to_string();
+    let of = json!({ "thread": home.own, "of": { "parts": blob } });
+    assert_eq!(home.read(&later, of).await.1, both);
+}
+
 /// What lets a batch in was given for that batch: it lets no other in, of the
 /// same turn and in the same transaction either.
 #[tokio::test]

@@ -207,6 +207,7 @@ export function credentials(ground: Ground, page: Page): void {
         state !== "revoked" && page.act("vault.revoke", { entry }, again),
       ),
     "You stored none.",
+    ({ entry }) => entry,
   );
   const change = async (entry: string, again: () => unknown) => {
     const answer = await page.does(() => kernel.call("vault.list", { entry }));

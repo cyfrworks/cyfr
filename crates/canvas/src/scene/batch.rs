@@ -755,12 +755,12 @@ impl Draft {
         for id in layout::lay(&mut self.doc, &self.touched) {
             self.is_seen_anew(&id);
         }
-        bounds::hold(&self.doc, &self.brings)?;
-        let pieces = self.undoing();
         // What came and went within the batch was never there to anyone.
         let touched = self.doc.before().into_iter();
         let touched = touched.filter(|(id, was)| was.is_some() || self.doc.has(id));
         let touched: BTreeSet<NodeId> = touched.map(|(id, _)| id.clone()).collect();
+        bounds::hold(&self.doc, &self.brings, &touched)?;
+        let pieces = self.undoing();
         for id in &touched {
             if let Some(node) = self.doc.get(id) {
                 bounds::fits(&self.doc, node)?;

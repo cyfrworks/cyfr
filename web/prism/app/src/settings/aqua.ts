@@ -322,6 +322,7 @@ export function aqua(ground: Ground, page: Page): void {
     },
     ({ note, body, by, at }, again) => row(body, `${by === "aqua" ? "your Aqua" : "you"}, ${when(at)}`, page.act("note.remove", { note }, again)),
     "No notes have been kept.",
+    ({ note }) => note,
   );
   const about = el("input", { type: "search", placeholder: "Find by what it is about", "aria-label": "Find what is remembered" });
   const memory = page.list(
@@ -334,6 +335,7 @@ export function aqua(ground: Ground, page: Page): void {
     ({ memory: named, text, kind, at, thread }, again) =>
       row(text, [REMEMBERED[kind], when(at), thread && "of a shared thread"].filter(Boolean).join(", "), page.act("memory.forget", { memory: named, ...(thread ? { thread } : {}) }, again)),
     "Your Aqua hasn’t kept any memories here.",
+    ({ memory }) => memory,
   );
   about.addEventListener("change", () => void memory.again());
   page.add(part("Crew", crew.element, rules.element, changing, add), part("Memory", el("div", { class: "acts" }, about), memory.element), part("Notes", notes.element, page.form("note.add", [{ name: "body", kind: "long" }], ({ body }) => ({ body }), () => notes.again())));

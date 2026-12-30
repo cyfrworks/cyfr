@@ -24,6 +24,7 @@ export function chats(ground: Ground, page: Page): void {
       return row(label ?? CHATS[platform], el("span", { class: "setting-meta" }, status, details), state !== "revoked" && page.act("channel.revoke", { channel }, again));
     },
     "No chat reaches your Aqua.",
+    ({ channel }) => channel,
   );
   page.actions(asks(ground, page, "Pair a chat", "pair_form", list)).add(part("Paired chats", list.element));
 }

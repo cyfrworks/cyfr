@@ -191,6 +191,7 @@ function everyone({ kernel, people: who }: Ground, page: Page, me: Me, again: ()
     },
     ({ invitation, label, expires_at }) => row(label, `until ${when(expires_at)}`, page.act("invitation.revoke", { invitation }, again)),
     "No invitations are waiting to be used.",
+    ({ invitation }) => invitation,
   );
   return {
     parts: [

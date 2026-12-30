@@ -160,14 +160,15 @@ fn a_canvas_holds_so_many_assets_and_each_picture_of_a_scene_once() {
     let mut board = Board::default();
     let bring = |nth: usize| json!({ "bring": { "asset": format!("a{nth}"), "file": format!("data/{nth}.png"), "seen": 1 } });
     for nth in 0..70 {
-        board.has_picture(&format!("data/{nth}.png"), 4_096, 4_096);
+        board.has_picture(&format!("data/{nth}.png"), 4_096, 4_095);
     }
     let shown = |node: &str, asset: usize| {
         let mut op = cube(node, "s");
         op["add"]["is"]["solid"]["material"] = json!({ "texture": format!("a{asset}") });
         op
     };
-    // 4,096 by 4,096 is 85 MiB once decoded, so three of them fit a scene.
+    // 4,096 by 4,095 is 85.3 MiB once decoded, so three of them just fit a
+    // scene.
     board
         .hand(json!([
             scene("s"),
@@ -202,6 +203,101 @@ fn a_canvas_holds_so_many_assets_and_each_picture_of_a_scene_once() {
         (0..10).flat_map(|nth| [bring(nth), image(nth)]).collect(),
     );
     assert_eq!(board.hand(json!([bring(10)])).refused(), "assets_too_large");
+}
+
+/// A scene of two large pictures, one of them on two solids, beside a note.
+fn pictured() -> Board {
+    let mut board = Board::default();
+    for name in ["brick", "oak"] {
+        board.has_picture(&format!("data/{name}.png"), 4_096, 4_096);
+    }
+    let bring = |name: &str| json!({ "bring": { "asset": name, "file": format!("data/{name}.png"), "seen": 1 } });
+    let first = json!([
+        scene("yard"),
+        bring("brick"),
+        bring("oak"),
+        shown("one", "brick"),
+        shown("two", "oak"),
+        shown("three", "oak"),
+        shown("four", "brick"),
+        note("n")
+    ]);
+    board.hand(first).applied();
+    board
+}
+
+fn shown(node: &str, asset: &str) -> Json {
+    let mut op = cube(node, "yard");
+    op["add"]["is"]["solid"]["material"] = json!({ "texture": asset });
+    op
+}
+
+/// How a scene's pictures are read takes asking every node of it, and nobody
+/// waits for that who writes beside it.
+#[test]
+fn a_scene_is_asked_nothing_by_what_is_written_beside_it() {
+    let mut board = pictured();
+    let asked = |board: &Board, ops: Json| {
+        let Ok(Outcome::Done(done)) = board.tries(By::hand(person(1)), board.revision(), &ops)
+        else {
+            panic!("{ops}")
+        };
+        let solids = ["one", "two", "three", "four"];
+        let read = solids.map(|node| done.doc.get(&id(node)).unwrap().bag.is_read());
+        read.into_iter().filter(|it| *it).count()
+    };
+    board.stored(|_, props| props);
+    assert_eq!(asked(&board, json!([text("n", "word")])), 0);
+    assert_eq!(asked(&board, json!([note("m"), { "remove": "n" }])), 0);
+    // One more in it, and all of them are.
+    assert_eq!(asked(&board, json!([shown("five", "oak")])), 4);
+}
+
+/// A scene that holds more than one may, since a home once counted less, keeps
+/// nobody from the rest of the canvas. Nothing is done to what stays in it, and
+/// it may be emptied bit by bit.
+#[test]
+fn a_scene_past_its_bound_holds_up_nothing_but_itself() {
+    let mut board = pictured();
+    board.stored(|node, props| {
+        if ["three", "four"].contains(&node.as_str()) {
+            return props.replace(r#"{"texture":"#, r#"{"blocky":true,"texture":"#);
+        }
+        props
+    });
+    for ops in [
+        json!([text("n", "word")]),
+        json!([note("m")]),
+        json!([{ "remove": "m" }]),
+        json!([{ "set": { "node": "yard", "name": "Yard", "rect": { "x": 9, "y": 9, "w": 640, "h": 400 } } }]),
+        json!([
+            scene("hall"),
+            inside(
+                "hall",
+                json!({ "add": { "node": "g", "is": { "group": {} } } })
+            )
+        ]),
+    ] {
+        board.hand(ops).applied();
+    }
+    let named = json!([{ "set": { "node": "one", "name": "One" } }]);
+    for ops in [named.clone(), json!([shown("five", "oak")])] {
+        assert_eq!(board.hand(ops).refused(), "scene_textures_too_large");
+    }
+    // Three times a picture is a little too much still.
+    board.hand(json!([{ "remove": "three" }])).applied();
+    assert_eq!(
+        board.hand(named.clone()).refused(),
+        "scene_textures_too_large"
+    );
+    board.hand(json!([{ "remove": "four" }])).applied();
+    board.hand(named).applied();
+    // What was taken out does not come back to where it is too much.
+    let at = board.revision() - 1;
+    assert_eq!(
+        board.hand(json!([{ "undo": at }])).refused(),
+        "scene_textures_too_large"
+    );
 }
 
 #[test]

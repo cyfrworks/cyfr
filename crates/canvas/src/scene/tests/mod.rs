@@ -26,7 +26,7 @@ use crate::inspect::Model;
 use crate::ops::canvas::{Media, ModelFacts, NodeView, Part, Vector};
 use crate::scene::batch::{self, Done, Kept, Outcome, Writing};
 use crate::scene::check::{self, Checked};
-use crate::scene::doc::{Asset, By, Called, Doc, Gone, Places};
+use crate::scene::doc::{Asset, Bag, By, Called, Doc, Gone, Places};
 use crate::scene::draft::News;
 use crate::scene::undo::Piece;
 use crate::scene::{pointing as pointed, view};
@@ -213,6 +213,21 @@ impl Board {
         assert!(!self.doc.is_corrupt());
     }
 
+    /// The canvas as its rows are read, of which nobody asked for any
+    /// property yet, each node with the properties that `keeps` has of it.
+    pub(super) fn stored(&mut self, keeps: impl Fn(&NodeId, String) -> String) {
+        let nodes = self.doc.nodes().cloned().map(|mut node| {
+            let (props, marks, folded) = node.bag.written().unwrap();
+            node.bag = Bag::stored(keeps(&node.id, props), marks, folded);
+            node
+        });
+        let nodes: Vec<_> = nodes.collect();
+        let assets: Vec<_> = self.doc.assets.values().cloned().collect();
+        let gone = std::mem::take(&mut self.doc.gone);
+        self.doc = Doc::new(self.revision(), nodes, assets);
+        self.doc.gone = gone;
+    }
+
     /// A person's own hand, on the canvas as it is now.
     pub(super) fn hand(&mut self, ops: Json) -> Came {
         self.does(By::hand(person(1)), self.revision(), ops)
@@ -306,7 +321,7 @@ impl Board {
             blob: Digest::of(path.as_bytes()),
             media: Media::Png,
             size: 1_000,
-            texture_bytes: width * height * 16 / 3,
+            texture_bytes: (width * height * 16).div_ceil(3),
             edges: Some((width, height)),
             model: None,
             parts: Places::default(),

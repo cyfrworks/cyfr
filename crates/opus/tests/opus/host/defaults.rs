@@ -5,7 +5,7 @@
 
 use opus::ops::{RunGet, RunGetAnswer, RunHandlers};
 use prima::locus::authority::Authority;
-use prima::{ScopeId, SharedThreadId};
+use prima::{ScopeId, ScopeSet, SharedThreadId};
 use sanctum::RawCall;
 use serde_json::value::to_raw_value;
 
@@ -244,7 +244,7 @@ async fn a_run_goes_on_with_nothing_made_since_by_the_same_name() {
         let (_, mut below) = above.child(&admitted);
         let (run, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
 
-        home.makes_anew("asks", says, &bytes).await;
+        home.makes_anew("asks", says, &bytes, &[]).await;
         let again = above.call(Callback::AdmitChild, &asks).await;
         assert_eq!(again.refused().0, "unavailable");
         for (runner, call) in [(&mut runner, CALL_ONE), (&mut below, CALL_TWO)] {
@@ -272,7 +272,7 @@ async fn a_run_ends_whose_entry_was_made_anew_or_removed() {
             home.holds_reagent("asks", addressed()).await;
             let (run, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
             if is_made_anew {
-                home.makes_anew("asks", addressed(), OTHER_BYTES).await;
+                home.makes_anew("asks", addressed(), OTHER_BYTES, &[]).await;
             } else {
                 home.removes(ASKS).await;
             }
@@ -327,6 +327,61 @@ async fn a_run_has_read_what_its_defaults_were_written_from() {
     assert!(has_read(root).await && has_read(child).await);
     let after = home.start(CHILD, "api#go", json!({})).await;
     assert!(!has_read(after).await);
+}
+
+/// Whoever runs an entry that was written from what others said is told that by
+/// what it does, and by whether it is run at all.
+#[tokio::test]
+async fn a_run_has_read_what_its_entry_was_made_from() {
+    let (home, mut worker) = family(vec![]).await;
+    let shared = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let sources = [ScopeId::Athanor(home.athanor), shared];
+    home.holds_reagent("told", json!({})).await;
+    for (from, is_told) in [(&[][..], false), (&sources, true)] {
+        home.makes_anew("told", json!({}), OTHER_BYTES, from).await;
+        let called = ("r:local.told", "api#go", json!({}));
+        let answered = home
+            .answers_start(&sanctum::testing::person(home.me), None, called)
+            .await;
+        let answered = answered.unwrap();
+        worker.started.recv().await.unwrap();
+        assert_eq!(answered.read.contains(&shared), is_told);
+        let started: serde_json::Value = serde_json::from_str(answered.get()).unwrap();
+        let run = serde_json::from_value(started["started"]["run"].clone()).unwrap();
+        let ran = home.run(run).await.unwrap();
+        assert_eq!(ran.read_scopes.contains(&shared), is_told);
+    }
+}
+
+/// Why an entry is not run says something of it as well. So a run that calls
+/// one and is refused has read what that was written from.
+#[tokio::test]
+async fn a_run_that_is_refused_another_has_read_what_that_was_made_from() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (own, shared) = (
+        ScopeId::Athanor(home.athanor),
+        ScopeId::Shared(SharedThreadId::mint(1, [7; 10])),
+    );
+    let mut plain = addressed();
+    plain["caps"]["egress"]["domains"] = json!(["api.openai.com"]);
+    plain["needs"]["key"]["hosts"] = json!(["api.openai.com"]);
+    home.holds_version("asks", "1.0.0", plain).await;
+    home.holds_version("asks", "2.0.0", addressed()).await;
+    let (old, new) = ("r:local.asks:1.0.0", "r:local.asks:2.0.0");
+    let calls = json!({ "dependencies": { "static": [old] } });
+    home.holds_reagent("calls", calls).await;
+    home.changes(new, json!({})).await;
+    let moved = json!({ "at": "https://example.com/v1" });
+    home.changed_from(new, moved, &[own, shared]).await;
+
+    let calls = "r:local.calls:1.0.0";
+    let (run, _, mut runner) = attached(&home, &mut worker, calls, "api#go").await;
+    let scopes = async || home.run(run).await.unwrap().read_scopes;
+    assert_eq!(scopes().await, ScopeSet::from_iter([own]));
+    let asks = asks_for("ck_1", old);
+    let refused = runner.call(Callback::AdmitChild, &asks).await;
+    assert_eq!(guest(refused), "dispatch_error");
+    assert_eq!(scopes().await, ScopeSet::from_iter([own, shared]));
 }
 
 /// What was changed is of every version. One that does not have it runs as it

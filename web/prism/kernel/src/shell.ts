@@ -61,8 +61,9 @@ const DEAD = {
 } as const;
 /** What is said where a sign-in did not come to an end for a reason that passes: the link is as good as it was. */
 const AGAIN = "That did not sign you in. Try again.";
-/** Whether `outcome` is the home's own no to a call that was signed for. Not what the kernel says itself: that it could not keep the call, that its answer did not read, or that another window did it. Nor that it may have been done, or that another card is asked for it. */
-const isRefused = (outcome: Outcome): boolean => "refusal" in outcome && outcome.refusal.stage !== "surface" && !["uncertain", "confirmation_required"].includes(outcome.refusal.class);
+/** Whether `outcome` is the home's own no to a call that was signed for: from where it reads a call on, or before that for being too busy or closing. Not what the kernel says itself: that it could not keep the call, that its answer did not read, or that another window did it. Nor that it may have been done, or that another card is asked for it. */
+const isRefused = (outcome: Outcome): boolean =>
+  "refusal" in outcome && (outcome.refusal.stage !== "surface" || [UNREAD, CLOSING].includes(outcome.refusal.reason)) && !["uncertain", "confirmation_required"].includes(outcome.refusal.class);
 /** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
 const CHECKED = "Whether it is still good is checked once you are signed in.";
 /** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it. */
@@ -89,6 +90,8 @@ const PAGE = "cyfr.page";
 const KEYS_MS = 50;
 /** What a home refuses for want of a place, before it reads what is posted. */
 const UNREAD = "too_many_at_once";
+/** What a home that is closing refuses everything new with. */
+const CLOSING = "home_closing";
 /** Said while the home takes no more from where this page is, which it is asked again. */
 const BUSY = "Your CYFR is busy. Trying again…";
 const STILL_BUSY = "Your CYFR is busy. Try again in a moment.";
@@ -209,6 +212,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         forms.end();
         confirmations.clear();
         layer.clear(true);
+        quiet();
         // The home serves the matching page. Reload once for this kernel's digest.
         if (reason === "mismatch" && browser.store.getItem(reason) !== CATALOG_DIGEST) {
           browser.store.setItem(reason, CATALOG_DIGEST);
@@ -301,11 +305,15 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     // What stands there already is left as it is: a card that is being answered is not drawn in again for nothing.
     if (said === says) return;
     said = says;
-    for (const said of [layer.whose, forms.whose]) {
+    for (const { dialog, whose: said } of [layer, forms]) {
       const row = el("span", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, "nothing")] : []));
+      // The button that asked again goes with what it stood in: the focus it had stays in its dialog.
+      const focused = said.contains(document.activeElement);
       said.replaceChildren(el("span", {}, location.origin), " ", row);
+      if (focused) dialog.focus({ preventScroll: true });
     }
     fits();
+    bar.sure(account !== undefined);
     if (account === stands) return;
     stands = account;
     guard.sure(account !== undefined);
@@ -445,12 +453,17 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     } catch {}
   }
 
+  /** Says no longer, in either dialog, that the application was closed for taking the keyboard. */
+  const quiet = () => {
+    for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = ["", true];
+  };
+
   /** Loads the application the home names, unless its person is asked or fills in something over the one shown. While the home is not there, nothing is asked of it: neither this nor a sign-out. */
   function load(): void {
-    if (taken && !layer.open && !forms.dialog.open) {
-      // Its person is done with what they were asked: what the application had open is over with it, and it is loaded anew.
-      for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = ["", true];
-      unload("epoch_over");
+    if (!layer.open && !forms.dialog.open) {
+      // Its person is done with what they were asked: nothing says any longer that the application took the keyboard, what it had open is over with it, and it is loaded anew.
+      quiet();
+      if (taken) unload("epoch_over");
     }
     hand();
     if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;

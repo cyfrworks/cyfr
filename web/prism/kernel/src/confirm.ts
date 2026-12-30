@@ -66,6 +66,8 @@ export function pagesOf(directory: string, kernel: string): string {
 }
 
 const WAITING = "cyfr.waiting";
+/** How far past its card's deadline, by this browser's clock, a kept call is thrown away unheard. */
+const LATE_MS = 60 * 60 * 1000;
 const HANDOFF = "cyfr.handoff";
 
 /** Why a card is not signed from a tab that did not ask for its change. */
@@ -94,8 +96,8 @@ export class Confirmations {
   readonly #waits = new Map<string, (signed: boolean) => void>();
   /** What each call on its way hears of the cards: one may be over before the call it was raised for is answered. */
   readonly #hears = new Set<Heard>();
-  /** The cards that wait for an answer, as far as the stream has said. */
-  readonly #open = new Set<string>();
+  /** The cards that wait for an answer, each as the stream last told it. */
+  readonly #open = new Map<string, Card>();
   /** Whether the cards are heard of now. */
   #hearing = false;
   /** The session there is, once the home named it. */
@@ -165,8 +167,13 @@ export class Confirmations {
       // The home has it and asks for a signature, which would be for nothing: this tab could not make the call again.
       if (card !== undefined) return { refusal: refused("unavailable", NOT_KEPT, "Your CYFR asks you to sign for this, but this browser could not remember what for. Cancel what it asks, and try again.") };
     }
-    // The card is this tab's own now, to sign or to cancel: where it is shown already it is drawn as that. One that is asked in the place of a signed one says so too.
-    if (card !== undefined) this.#anew(card);
+    if (card !== undefined) {
+      // The card may have been told before the call was answered with it: what it says of itself is kept with the call all the same.
+      const told = this.#open.get(card);
+      if (told) this.#note(told);
+      // The card is this tab's own now, to sign or to cancel: where it is shown already it is drawn as that. One that is asked in the place of a signed one says so too.
+      this.#anew(card);
+    }
     return outcome;
   }
 
@@ -275,15 +282,17 @@ export class Confirmations {
 
   /**
    * The cards are read from their start, and heard of from here on. A call
-   * whose card's deadline is past is thrown away: its card is over, though
-   * no page was there to hear it end. The browser's clock decides that for
-   * no call somebody came back to sign for.
+   * whose card's deadline is an hour past is thrown away: its card is over,
+   * though no page was there to hear it end. A browser's clock may be wrong
+   * by minutes, so one that is past by less is kept for the home to say.
+   * The browser's clock decides that for no call somebody came back to sign
+   * for.
    */
   hearing(): void {
     this.#hearing = true;
     this.#listed = false;
     const now = this.#now();
-    this.#prune((card, { deadline }) => card === this.#returning || deadline === undefined || now < deadline);
+    this.#prune((card, { deadline }) => card === this.#returning || deadline === undefined || now < deadline + LATE_MS);
     this.#began = new Set(Object.keys(this.#waiting()));
   }
 
@@ -327,7 +336,7 @@ export class Confirmations {
   heard(item: Card): void {
     const { card, state, verdict } = item;
     if (state === "open" || state === "left") {
-      this.#open.add(card);
+      this.#open.set(card, item);
       return this.#note(item);
     }
     this.#open.delete(card);

@@ -23,8 +23,9 @@ export function devices(ground: Ground, page: Page): void {
     },
     ({ device, name, calls_itself, state, at }, again) => row(name, el("span", { class: "setting-meta" }, pill(STANDS[state]), [state === "suspended" && "Let it back in under Security", calls_itself && `Calls itself ${calls_itself} now`, when(at)].filter(Boolean).join(" · ")), state !== "removed" && page.act("pairing.remove", { device }, again)),
     "No device of yours is paired.",
+    ({ device }) => device,
   );
-  const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ name, at }) => row(name, `asked ${when(at)}`), "No devices are waiting to be paired.");
+  const waiting = page.list(async () => ({ items: (await kernel.call("pairing.waiting", {})).waiting.devices }), ({ name, at }) => row(name, `asked ${when(at)}`), "No devices are waiting to be paired.", ({ device }) => device);
   page.add(
     part("Paired devices", list.element),
     part("Pairing requests", el("p", { class: "quiet" }, "Open Security in the CYFR bar to answer a pairing request."), waiting.element),

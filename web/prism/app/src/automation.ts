@@ -84,6 +84,7 @@ export function automation(ground: Ground): View {
         page.act("schedule.delete", { schedule }, again),
       ),
     "Nothing is scheduled.",
+    ({ schedule }) => schedule,
   );
   const schedule = page.form(
     "schedule.set",
@@ -104,6 +105,7 @@ export function automation(ground: Ground): View {
       page.act("feed.delete", { name }, again),
     ),
     "There are no feeds.",
+    ({ name }) => name,
   );
   const values = el("div", { class: "feed-values rows", hidden: "" });
   const held = new Map<string, HTMLElement>();
@@ -140,6 +142,7 @@ export function automation(ground: Ground): View {
       page.act("webhook.delete", { webhook }, again),
     ),
     "There are no webhooks.",
+    ({ webhook }) => webhook,
   );
   const webhook = page.form(
     "webhook.create",

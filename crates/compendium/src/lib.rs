@@ -50,7 +50,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, ScopeId};
-use sanctum::{OutwardHttp, Sanctum};
+use sanctum::{Admitted, OutwardHttp, Sanctum};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use keep::Keep;
@@ -73,7 +73,7 @@ pub use registry::{Published, Pulled, Registries, Unpublished};
 pub use scroll::{ActiveScroll, ScrollFile};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};
-pub use started::{DELIVERY_ARGUMENT, Start, described, takes_delivery};
+pub use started::{DELIVERY_ARGUMENT, Start, content, described, is_used, start, takes_delivery};
 pub use version::{Embedded, Origin, Provenance, VersionId};
 
 /// Compendium's tables, the records its commits owe and its own consumers,
@@ -165,22 +165,31 @@ impl Core {
         self.sanctum.store()
     }
 
-    /// The version `entry` names in `rows`, or the refusal of one that is
-    /// not there, or that is switched off where it names none.
+    /// The version `entry` names in `rows` (`rows::held`), or in a test the one
+    /// it lists.
     fn held(&self, rows: &impl arca::ScopedRead, entry: &EntryRef) -> Result<rows::Held, Refusal> {
         #[cfg(feature = "testkit")]
         if let Some(shelf) = &self.listed {
             return shelf.held(entry).ok_or(rows::NOT_FOUND);
         }
-        if let Some(held) = rows::find(rows, entry)? {
-            return Ok(held);
+        rows::held(rows, entry)
+    }
+
+    /// The same for `call`, whose caller has read what that version was written
+    /// from. One that is refused is told of what there is of the entry: that it
+    /// has no such version, or is switched off.
+    fn held_for<O: prima::Operation>(
+        &self,
+        call: &Admitted<O>,
+        rows: &impl arca::ScopedRead,
+        entry: &EntryRef,
+    ) -> Result<rows::Held, Refusal> {
+        let held = self.held(rows, entry);
+        match &held {
+            Ok(held) => asking::has_read(call, &held.drew_on),
+            Err(_) => asking::has_read(call, &entries::drew_on(rows, entry)?),
         }
-        let is_there = entry.version().is_none() && rows::origin(rows, entry)?.is_some();
-        Err(if is_there {
-            rows::NOT_ACTIVE
-        } else {
-            rows::NOT_FOUND
-        })
+        held
     }
 
     /// What the person of `rows` changed of the defaults of `entry`, which is

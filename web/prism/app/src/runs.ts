@@ -53,6 +53,7 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown): Listing
       );
     },
     "No runs match this view.",
+    ({ run }) => run,
   );
   entry.addEventListener("change", () => void list.again());
   going.addEventListener("change", () => void list.again());

@@ -304,7 +304,7 @@ impl Opus {
             process: asked.process.clone(),
             argv: live.argv.clone(),
             size: live.size,
-            packs: *lock(&live.packs),
+            packs: lock(&live.packs).as_ref().map(|given| given.name),
             apart: live.apart,
             nonce: nonce.clone(),
         };

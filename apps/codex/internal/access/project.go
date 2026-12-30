@@ -49,11 +49,11 @@ func folderName(dir string) string {
 	return strings.TrimLeft(b.String(), "_-")
 }
 
-// claim is the folder's own record of the project it took (claimFile), made in
-// the step that marks the project as the folder's (take). It goes where the
+// claim is the folder's own record of the project it took (claimFile), made once
+// Docker has marked the project as the folder's (take). It goes where the
 // folder goes, so a folder that is found at a path another has left is told from
-// that one, and folder, the path it had then, tells a copy from what it was
-// copied from.
+// that one. Folder, the path it had then, tells a copy from what it was copied
+// from. It gives the folder nothing: whose the project is, Docker's mark says.
 type claim struct {
 	Project string `json:"project"`
 	Folder  string `json:"folder"`

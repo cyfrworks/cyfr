@@ -129,21 +129,26 @@ impl Params for Given<'_> {
     }
 }
 
+/// A home of `domains` alone. What the rows of other domains and a `CHECK` ask
+/// of a row is not known here, so neither is asked.
+pub(super) fn opens(domains: &[DomainSpec]) -> Result<Engine, String> {
+    let terms = Terms {
+        // SQLite looks at the time once in many steps, and a statement of a
+        // few rows ends before it does.
+        budget: Some(Duration::from_millis(200)),
+        ..terms(&clock(), None, domains)
+    };
+    let rules = "PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON";
+    let opened = open::bench(&terms, rules).map_err(|fault| told(&fault))?;
+    Ok(opened.0)
+}
+
 impl Bench {
-    /// The first of `scopes` is the one it is about. What the rows of other
-    /// domains and a `CHECK` ask of a row is not known here, so neither is
-    /// asked.
+    /// The first of `scopes` is the one it is about.
     fn of(below: &[DomainSpec], spec: DomainSpec, scopes: &[ScopeId]) -> Result<Self, String> {
         let domains: Vec<_> = below.iter().copied().chain([spec]).collect();
         let tables = domains.iter().flat_map(|domain| domain.tables);
-        let terms = Terms {
-            // SQLite looks at the time once in many steps, and a statement
-            // of a few rows ends before it does.
-            budget: Some(Duration::from_millis(200)),
-            ..terms(&clock(), None, &domains)
-        };
-        let rules = "PRAGMA foreign_keys = OFF; PRAGMA ignore_check_constraints = ON";
-        let (engine, _) = open::bench(&terms, rules).map_err(|fault| told(&fault))?;
+        let engine = opens(&domains)?;
         let mut kinds = HashMap::new();
         for table in tables.clone() {
             let columns = schema::columns(&engine.db, table.name).expect("the table is there");
