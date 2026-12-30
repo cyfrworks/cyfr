@@ -30,7 +30,7 @@ use super::{
     BackendsKey, Code, ControlHeader, InvokeHeader, MAX_RECV_WAIT_MS, NO_BOOT, Operation,
     OwnerVersion, Route,
 };
-use crate::locus::{http, now_ms, random};
+use crate::locus::{Doubt, http, now_ms, random};
 
 /// Whose word a control message is: one opening of the home, to one start of
 /// the service.
@@ -100,15 +100,18 @@ pub struct Backends {
     /// The last control message's number. The service applies them in this
     /// order, whoever sent them.
     numbered: AtomicU64,
+    /// Whether it knows the home by the secret all of this comes of.
+    doubt: Doubt,
 }
 
 impl Backends {
-    pub(crate) fn new(home: HomeId, address: String, key: BackendsKey) -> Self {
+    pub(crate) fn new(home: HomeId, address: String, key: BackendsKey, doubt: Doubt) -> Self {
         Self {
             home,
             address,
             key,
             numbered: AtomicU64::new(0),
+            doubt,
         }
     }
 
@@ -132,7 +135,14 @@ impl Backends {
             within,
         );
         let (status, answer) = posted.await.map_err(|_| Undone::Lost)?;
-        heard(status, &answer)
+        let heard = heard(status, &answer);
+        // It says so of a header that came late as well, and never which.
+        if let Err(Undone::Refused(refused)) = &heard
+            && refused.code == Code::Unauthorized
+        {
+            self.doubt.arises();
+        }
+        heard
     }
 
     /// Whether the service is there. It says so to anybody.

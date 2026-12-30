@@ -18,11 +18,12 @@ fn before(many: usize, gone: &[&'static str]) -> DomainSpec {
         name,
         scope: TableScope::Security,
     });
-    // Nobody's name was kept yet.
-    let kept = now.tables.iter().copied();
-    let kept = kept.filter(|table| table.name != "sanctum_names");
+    let migrations = &now.migrations[..many];
+    // A table that a later one makes was not there yet.
+    let is_made = |table: &Table| migrations.iter().any(|it| it.sql.contains(table.name));
+    let kept = now.tables.iter().copied().filter(is_made);
     DomainSpec {
-        migrations: &now.migrations[..many],
+        migrations,
         tables: kept.chain(gone).collect::<Vec<_>>().leak(),
         statements: &[],
         ..now
