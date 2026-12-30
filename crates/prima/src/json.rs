@@ -333,6 +333,25 @@ impl Value {
         self.as_object()?.get(name)
     }
 
+    /// Whether whoever keeps numbers as doubles, a browser above all, writes
+    /// each number of it as it is written here, and reads no other as it.
+    pub fn is_exact_in_doubles(&self) -> bool {
+        match self {
+            Self::Null | Self::Bool(_) | Self::Text(_) => true,
+            Self::Integer(number) => {
+                let small = number.as_i64();
+                small.is_some_and(|n| {
+                    n.unsigned_abs() <= MAX_SAFE_INTEGER && n.to_string() == number.0
+                })
+            }
+            // A double without a fraction is spelled as an integer there, up to
+            // where it is spelled with an exponent.
+            Self::Float(number) => number.0.fract() != 0.0 || number.0.abs() >= 1e21,
+            Self::List(items) => items.iter().all(Self::is_exact_in_doubles),
+            Self::Object(members) => members.iter().all(|(_, it)| it.is_exact_in_doubles()),
+        }
+    }
+
     /// The most lists and objects nested in one another, itself among them.
     pub fn depth(&self) -> usize {
         let deepest = match self {
@@ -1232,6 +1251,37 @@ mod tests {
             }
         }
         true
+    }
+
+    /// As a browser reads each, and writes it again: `JSON.stringify` of what
+    /// `JSON.parse` made of it. A whole number past 2^53 − 1 is one of several
+    /// that it reads as the same, and none of them counts as coming back.
+    #[test]
+    fn what_a_browser_writes_back_as_it_was_is_known() {
+        for (text, comes_back) in [
+            ("0", true),
+            ("-0", false),
+            ("9007199254740991", true),
+            ("-9007199254740991", true),
+            ("9007199254740992", false),
+            ("9007199254740993", false),
+            ("100000000000000000000", false),
+            ("1.0", false),
+            ("-0.0", false),
+            ("1e2", false),
+            ("1e20", false),
+            ("1e21", true),
+            ("1.5e300", true),
+            ("0.1", true),
+            ("-0.5", true),
+            ("5e-324", true),
+        ] {
+            for within in [text.to_owned(), format!(r#"{{"a":[true,{{"b":{text}}}]}}"#)] {
+                let value = read(within.as_bytes()).unwrap();
+                assert_eq!(value.is_exact_in_doubles(), comes_back, "{within}");
+            }
+        }
+        assert!(read(br#"["1.0",null]"#).unwrap().is_exact_in_doubles());
     }
 
     #[test]

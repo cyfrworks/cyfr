@@ -27,8 +27,9 @@ use serde_json::value::to_raw_value;
 
 use super::*;
 use crate::ops::{
-    FeedDelete, FeedSet, FeedSetAnswer, ScheduleDelete, ScheduleList, ScheduleListAnswer,
-    ScheduleSet, ScheduleSetAnswer, WebhookCreate,
+    FeedDelete, FeedPause, FeedResume, FeedSet, FeedSetAnswer, ScheduleDelete, ScheduleList,
+    ScheduleListAnswer, SchedulePause, ScheduleResume, ScheduleResumeAnswer, ScheduleSet,
+    ScheduleSetAnswer, WebhookCreate,
 };
 use crate::rows;
 use crate::runs::{RunState, RunView};
@@ -212,6 +213,54 @@ impl Home {
             FeedSetAnswer::Set { feed, .. } => Ok(feed),
             FeedSetAnswer::Asked { card } => panic!("{card} is asked"),
         }
+    }
+
+    /// Pauses the schedule or the feed `id`, as its person does who has just
+    /// looked at it.
+    async fn pauses(&self, id: StandingId) {
+        match self.looks_at(id).await {
+            (None, seen) => {
+                let args = json!({ "schedule": id, "seen": seen });
+                let call = self.admits::<SchedulePause>(args).await;
+                self.opus.schedules().pause(call).await.map(drop)
+            }
+            (Some(name), seen) => {
+                let args = json!({ "name": name, "seen": seen });
+                let call = self.admits::<FeedPause>(args).await;
+                self.opus.feeds().pause(call).await.map(drop)
+            }
+        }
+        .unwrap();
+    }
+
+    /// Has it go on, and says when a schedule next starts something.
+    async fn resumes(&self, id: StandingId) -> Option<u64> {
+        match self.looks_at(id).await {
+            (None, seen) => {
+                let args = json!({ "schedule": id, "seen": seen });
+                let call = self.admits::<ScheduleResume>(args).await;
+                match self.opus.schedules().resume(call).await.unwrap() {
+                    ScheduleResumeAnswer::Resumed { next, .. } => next,
+                    ScheduleResumeAnswer::Asked { card } => panic!("{card} is asked"),
+                }
+            }
+            (Some(name), seen) => {
+                let args = json!({ "name": name, "seen": seen });
+                let call = self.admits::<FeedResume>(args).await;
+                self.opus.feeds().resume(call).await.unwrap();
+                None
+            }
+        }
+    }
+
+    /// The name of a feed, none of a schedule, and at which revision it is.
+    async fn looks_at(&self, id: StandingId) -> (Option<String>, u64) {
+        let there = self.among(move |rows| {
+            let feed = feeds::find(rows, id)?.map(|it| (Some(it.binding.name), it.revision));
+            let schedule = schedules::find(rows, id)?.map(|it| (None, it.revision));
+            Ok(feed.or(schedule))
+        });
+        there.await.unwrap()
     }
 
     /// At which revision the feed `name` is, if there is one.
@@ -898,11 +947,8 @@ async fn a_loss_that_is_heard_of_late_stops_nothing_that_began_since() {
     let [before] = home.claims().await[..] else {
         panic!("it is due");
     };
-    for paused in [true, false] {
-        let mut same = fetches(every_minute());
-        (same["schedule"], same["paused"]) = (json!(id), json!(paused));
-        home.sets(same).await.unwrap();
-    }
+    home.pauses(id).await;
+    home.resumes(id).await;
     home.clock.advance_ms(MINUTE);
     let [since] = home.claims().await[..] else {
         panic!("it goes on");
@@ -951,31 +997,32 @@ async fn a_person_who_is_let_in_again_keeps_what_they_began_since() {
 async fn a_single_time_is_not_lost_as_it_is_heard_of_late() {
     let home = Home::open().await;
     let at = home.clock.now().0 + 10 * MINUTE;
-    // Its person gives one back by setting it, which has it due, and the
-    // other as whoever signs after a restore does.
-    let mut set = fetches(json!({ "at": at }));
-    set["paused"] = json!(true);
-    let (by_set, _) = home.sets(set.clone()).await.unwrap();
-    let (by_standing, _) = home.sets(set.clone()).await.unwrap();
-    (set["schedule"], set["paused"]) = (json!(by_set), json!(false));
-    home.sets(set).await.unwrap();
+    // Its person resumes one, which has it due, and gives the other back as
+    // whoever signs after a restore does.
+    let set = fetches(json!({ "at": at }));
+    let (resumed, _) = home.sets(set.clone()).await.unwrap();
+    let (by_standing, _) = home.sets(set).await.unwrap();
+    for id in [resumed, by_standing] {
+        home.pauses(id).await;
+    }
+    assert_eq!(home.resumes(resumed).await, Some(at));
     home.turns(by_standing, StandingChange::Reenabled).await;
     home.clock.advance_ms(11 * MINUTE);
     home.hears_all().await;
-    for id in [by_set, by_standing] {
+    for id in [resumed, by_standing] {
         assert_eq!(home.next(id).await, Some(at));
     }
     assert_eq!(home.claims().await.len(), 2);
-    for id in [by_set, by_standing] {
+    for id in [resumed, by_standing] {
         home.turns(id, StandingChange::Suspended).await;
         home.turns(id, StandingChange::Reenabled).await;
     }
     home.hears_all().await;
     assert!(home.claims().await.is_empty());
 
-    let mut late = fetches(json!({ "at": home.clock.now().0 + MINUTE }));
-    late["paused"] = json!(true);
+    let late = fetches(json!({ "at": home.clock.now().0 + MINUTE }));
     let (late, _) = home.sets(late).await.unwrap();
+    home.pauses(late).await;
     home.clock.advance_ms(2 * MINUTE);
     home.turns(late, StandingChange::Reenabled).await;
     home.hears_all().await;
@@ -989,15 +1036,14 @@ async fn a_single_time_is_not_lost_as_it_is_heard_of_late() {
 #[tokio::test]
 async fn a_single_time_that_passed_in_a_pause_is_never_fired() {
     use StandingChange::{Reenabled, Suspended};
-    for by_setting in [true, false] {
+    for is_resumed in [true, false] {
         for given_back_before in [true, false] {
             let home = Home::open().await;
-            let mut set = fetches(json!({ "at": home.clock.now().0 + 10 * MINUTE }));
-            let (id, _) = home.sets(set.clone()).await.unwrap();
-            set["schedule"] = json!(id);
+            let set = fetches(json!({ "at": home.clock.now().0 + 10 * MINUTE }));
+            let (id, _) = home.sets(set).await.unwrap();
             let turns = async |to: StandingChange| {
-                if by_setting && to == Reenabled {
-                    home.sets(set.clone()).await.unwrap();
+                if is_resumed && to == Reenabled {
+                    home.resumes(id).await;
                 } else {
                     home.turns(id, to).await;
                 }
@@ -1011,7 +1057,7 @@ async fn a_single_time_that_passed_in_a_pause_is_never_fired() {
             turns(Suspended).await;
             home.clock.advance_ms(20 * MINUTE);
             turns(Reenabled).await;
-            let case = (by_setting, given_back_before);
+            let case = (is_resumed, given_back_before);
             assert!(home.acts(id).await, "{case:?}");
             assert_eq!(home.hears_as_it_claims().await, [], "{case:?}");
             assert_eq!(home.next(id).await, None, "{case:?}");
@@ -1020,27 +1066,25 @@ async fn a_single_time_that_passed_in_a_pause_is_never_fired() {
 }
 
 /// One that is still to come when its schedule is given back is fired, once:
-/// whoever gives it back, by setting it as it is or otherwise, and whether or
-/// not anybody heard that it was paused.
+/// whoever gives it back, by resuming it or otherwise, and whether or not
+/// anybody heard that it was paused.
 #[tokio::test]
 async fn a_single_time_that_is_still_to_come_after_a_pause_is_fired() {
-    for (by_setting, heard) in [(true, true), (true, false), (false, true), (false, false)] {
+    for (is_resumed, heard) in [(true, true), (true, false), (false, true), (false, false)] {
         let home = Home::open().await;
         let at = home.clock.now().0 + 10 * MINUTE;
-        let mut set = fetches(json!({ "at": at }));
-        let (id, _) = home.sets(set.clone()).await.unwrap();
+        let (id, _) = home.sets(fetches(json!({ "at": at }))).await.unwrap();
         home.turns(id, StandingChange::Suspended).await;
         if heard {
             home.hears_all().await;
         }
         home.clock.advance_ms(MINUTE);
-        if by_setting {
-            set["schedule"] = json!(id);
-            assert_eq!(home.sets(set).await, Ok((id, Some(at))));
+        if is_resumed {
+            assert_eq!(home.resumes(id).await, Some(at));
         } else {
             home.turns(id, StandingChange::Reenabled).await;
         }
-        let case = (by_setting, heard);
+        let case = (is_resumed, heard);
         assert!(home.acts(id).await, "{case:?}");
         assert_eq!(home.hears_as_it_claims().await, [], "{case:?}");
         assert_eq!(home.next(id).await, Some(at), "{case:?}");
@@ -1055,14 +1099,13 @@ async fn a_single_time_that_is_still_to_come_after_a_pause_is_fired() {
 #[tokio::test]
 async fn a_pause_before_a_return_is_heard_of_is_a_pause() {
     let home = Home::open().await;
-    let mut set = fetches(json!({ "at": home.clock.now().0 + 10 * MINUTE }));
-    let (id, _) = home.sets(set.clone()).await.unwrap();
+    let set = fetches(json!({ "at": home.clock.now().0 + 10 * MINUTE }));
+    let (id, _) = home.sets(set).await.unwrap();
     home.turns(id, StandingChange::Suspended).await;
     home.hears_all().await;
     assert_eq!(home.next(id).await, None);
     home.turns(id, StandingChange::Reenabled).await;
-    (set["schedule"], set["paused"]) = (json!(id), json!(true));
-    assert_eq!(home.sets(set).await, Ok((id, None)));
+    home.pauses(id).await;
     assert!(!home.acts(id).await);
     home.hears_all().await;
     assert_eq!(home.next(id).await, None);
@@ -1070,10 +1113,10 @@ async fn a_pause_before_a_return_is_heard_of_is_a_pause() {
     assert!(home.claims().await.is_empty());
 }
 
-/// A feed that is set as it is goes on, though nobody heard yet that it was
-/// paused.
+/// A feed that is resumed goes on, though nobody heard yet that it was paused.
+/// Set as it is already, it stays as it is.
 #[tokio::test]
-async fn a_feed_that_is_set_as_it_was_goes_on_after_a_pause_nobody_heard_of() {
+async fn a_feed_that_is_resumed_goes_on_after_a_pause_nobody_heard_of() {
     let home = Home::open().await;
     let id = home.feeds(counts("many", 5)).await.unwrap();
     let [run] = home.claims().await[..] else {
@@ -1083,6 +1126,8 @@ async fn a_feed_that_is_set_as_it_was_goes_on_after_a_pause_nobody_heard_of() {
     home.turns(id, StandingChange::Suspended).await;
     home.clock.advance_ms(MINUTE);
     assert_eq!(home.feeds(counts("many", 5)).await, Ok(id));
+    assert!(!home.acts(id).await);
+    home.resumes(id).await;
     assert!(home.acts(id).await);
     assert_eq!(home.hears_as_it_claims().await.len(), 1);
     assert!(home.next(id).await > Some(home.clock.now().0));
@@ -1224,33 +1269,56 @@ async fn what_is_said_again_before_a_return_is_heard_of_loses_no_time() {
     }
 }
 
-/// What its person says of a schedule since it was given back stands: one they
-/// set for what has passed is over, though Opus hears only then that it goes on.
+/// A time that has come and that nobody has started yet is not lost as
+/// something else of its schedule is changed, before its return was heard of or
+/// after: it starts, once, what it is set to by then.
 #[tokio::test]
-async fn a_schedule_that_was_set_since_it_was_given_back_is_due_as_it_was_set() {
-    let home = Home::open().await;
-    let mut set = fetches(json!({ "at": home.clock.now().0 + 10 * MINUTE }));
-    set["paused"] = json!(true);
-    let (id, _) = home.sets(set.clone()).await.unwrap();
-    (set["schedule"], set["paused"]) = (json!(id), json!(false));
-    home.sets(set.clone()).await.unwrap();
-    home.clock.advance_ms(20 * MINUTE);
-    set["starts"]["reagent"]["input"] = json!({ "url": "https://other.example/" });
-    assert_eq!(home.sets(set).await, Ok((id, None)));
-    home.hears_all().await;
-    assert_eq!(home.next(id).await, None);
-    assert!(home.claims().await.is_empty());
+async fn a_time_that_has_come_is_kept_as_its_schedule_is_called_something_else() {
+    let other = json!({ "url": "https://other.example/" });
+    for is_once in [true, false] {
+        for part in ["title", "input"] {
+            let home = Home::open().await;
+            let at = home.clock.now().0 + 10 * MINUTE;
+            let when = match is_once {
+                true => json!({ "at": at }),
+                false => every_minute(),
+            };
+            let mut set = fetches(when);
+            let (id, _) = home.sets(set.clone()).await.unwrap();
+            home.pauses(id).await;
+            let due = home.resumes(id).await;
+            home.clock.advance_ms(20 * MINUTE);
+            set["schedule"] = json!(id);
+            match part {
+                "title" => set["title"] = json!("Evenings"),
+                _ => set["starts"]["reagent"]["input"] = other.clone(),
+            }
+            let case = (is_once, part);
+            assert_eq!(home.sets(set.clone()).await, Ok((id, due)), "{case:?}");
+            home.hears_all().await;
+            assert_eq!(home.next(id).await, due, "{case:?}");
+            let [run] = home.claims().await[..] else {
+                panic!("{case:?}: it is due once");
+            };
+            let given = home.among(move |of| Ok(rows::input(of, run)?)).await;
+            let given = given.unwrap();
+            assert_eq!(given.contains("other.example"), part == "input", "{case:?}");
+            // Another time is what it is due at from then on.
+            let now = home.clock.now().0;
+            set["when"] = json!({ "at": now + 3 * MINUTE });
+            assert_eq!(home.sets(set).await, Ok((id, Some(now + 3 * MINUTE))));
+        }
+    }
 }
 
 /// One that was given back and fired before Opus hears of that is fired once.
 #[tokio::test]
 async fn a_single_time_that_fired_before_its_return_was_heard_of_is_fired_once() {
     let home = Home::open().await;
-    let mut set = fetches(json!({ "at": home.clock.now().0 + 10 * MINUTE }));
-    set["paused"] = json!(true);
-    let (id, _) = home.sets(set.clone()).await.unwrap();
-    (set["schedule"], set["paused"]) = (json!(id), json!(false));
-    home.sets(set).await.unwrap();
+    let set = fetches(json!({ "at": home.clock.now().0 + 10 * MINUTE }));
+    let (id, _) = home.sets(set).await.unwrap();
+    home.pauses(id).await;
+    home.resumes(id).await;
     home.clock.advance_ms(11 * MINUTE);
     let [run] = home.claims().await[..] else {
         panic!("it is due");
@@ -1271,11 +1339,8 @@ async fn what_began_between_two_losses_ends_and_what_began_since_goes_on() {
     for _ in 0..2 {
         home.clock.advance_ms(MINUTE);
         runs.extend(home.claims().await);
-        for paused in [true, false] {
-            let mut same = fetches(every_minute());
-            (same["schedule"], same["paused"]) = (json!(id), json!(paused));
-            home.sets(same).await.unwrap();
-        }
+        home.pauses(id).await;
+        home.resumes(id).await;
     }
     home.clock.advance_ms(MINUTE);
     runs.extend(home.claims().await);
@@ -1956,7 +2021,7 @@ async fn a_note_is_taken_as_it_was_when_it_fired() {
                 kind: crate::SCHEDULE_FIRED,
                 source_id,
                 source_revision: Revision(1),
-                payload: json!({}),
+                payload: json!({ "schedule": schedule, "due_at": now }),
             };
             let record = delivered(tx, Some(ScopeId::Athanor(athanor)), record);
             let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));

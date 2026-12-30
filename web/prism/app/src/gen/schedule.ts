@@ -13,7 +13,7 @@ export type ScheduleDeleteAnswer = { asked: { card: CardId } } | { deleted: { sc
 export interface ScheduleInspectArgs {
   schedule: StandingId;
 }
-export type ScheduleInspectAnswer = { schedule: { revision: Revision; schedule: StandingId; starts: Starts; state: ScheduleState; title: Title; when: When } };
+export type ScheduleInspectAnswer = { schedule: { exact: Exact; revision: Revision; schedule: StandingId; starts: Starts; state: ScheduleState; title: Title; when: When } };
 
 /** What starts at a time for you. */
 export interface ScheduleListArgs {
@@ -21,9 +21,22 @@ export interface ScheduleListArgs {
 }
 export type ScheduleListAnswer = { schedules: { next?: StandingId; schedules: Array<Schedule> } };
 
+/** Have a schedule start nothing until it is resumed. */
+export interface SchedulePauseArgs {
+  schedule: StandingId;
+  seen: Revision;
+}
+export type SchedulePauseAnswer = { asked: { card: CardId } } | { paused: { schedule: StandingId } };
+
+/** Have a schedule that is paused go on. */
+export interface ScheduleResumeArgs {
+  schedule: StandingId;
+  seen: Revision;
+}
+export type ScheduleResumeAnswer = { asked: { card: CardId } } | { resumed: { next?: Time; schedule: StandingId } };
+
 /** Start something at a time, or change when and what. */
 export interface ScheduleSetArgs {
-  paused?: boolean;
   schedule?: StandingId;
   seen?: Revision;
   starts: Starts;
@@ -40,6 +53,8 @@ export interface Cron {
 }
 
 export type Entry = string;
+
+export type Exact = boolean;
 
 export interface Last {
   at: Time;
@@ -92,6 +107,8 @@ export interface Operations {
   "schedule.delete": { args: ScheduleDeleteArgs; answer: ScheduleDeleteAnswer };
   "schedule.inspect": { args: ScheduleInspectArgs; answer: ScheduleInspectAnswer };
   "schedule.list": { args: ScheduleListArgs; answer: ScheduleListAnswer };
+  "schedule.pause": { args: SchedulePauseArgs; answer: SchedulePauseAnswer };
+  "schedule.resume": { args: ScheduleResumeArgs; answer: ScheduleResumeAnswer };
   "schedule.set": { args: ScheduleSetArgs; answer: ScheduleSetAnswer };
 }
 
@@ -127,11 +144,32 @@ export const operations = {
       "title": "Schedules"
     }
   },
+  "schedule.pause": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "schedule": "Schedule",
+        "seen": "The revision it is at"
+      },
+      "sentence": "It starts nothing until you resume it, and what it started that still runs is stopped.",
+      "title": "Pause this schedule"
+    }
+  },
+  "schedule.resume": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "schedule": "Schedule",
+        "seen": "The revision it is at"
+      },
+      "sentence": "It goes on under your name until you pause or end it, whether you are here or not.",
+      "title": "Resume this schedule"
+    }
+  },
   "schedule.set": {
     "replay": "keyed",
     "words": {
       "labels": {
-        "paused": "Paused",
         "schedule": "Schedule",
         "seen": "The revision it is changed from",
         "starts": "Starts",
@@ -159,6 +197,18 @@ export const turns = {
     "effect": "read",
     "summary": "What starts at a time for you.",
     "title": "Schedules"
+  },
+  "schedule.pause": {
+    "approval": "scoped",
+    "effect": "write",
+    "summary": "Have a schedule start nothing until it is resumed.",
+    "title": "Pause this schedule"
+  },
+  "schedule.resume": {
+    "approval": "scoped",
+    "effect": "execute",
+    "summary": "Have a schedule that is paused go on.",
+    "title": "Resume this schedule"
   },
   "schedule.set": {
     "approval": "scoped",

@@ -38,8 +38,8 @@ use crate::standing::Changes;
 use crate::tables::{
     ADD_ARMED, ADD_DUE, ADD_FIRES, ADD_NOTE, ADD_SLUG, AHEAD, ARMED, DROP_ARMED, DROP_DELIVERIES,
     DROP_DUE, DROP_FEED, DROP_FIRES, DROP_NOTE, DROP_NOTES_BEFORE, DROP_OCCURRENCES, DROP_SCHEDULE,
-    DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, EVERY_DUE, FEED_DEFINED, FIRES_ABOUT, FIRES_BEFORE,
-    FIRES_GO_ON, NOTE, OPEN_OF, OpusTables, SCHEDULE_DEFINED, SET_ARMED, TRIGGERS,
+    DROP_SLUG, DROP_WEBHOOK, DUE, DUE_AFTER, DUE_OF, EVERY_DUE, FEED_DEFINED, FIRES_ABOUT,
+    FIRES_BEFORE, FIRES_GO_ON, NOTE, OPEN_OF, OpusTables, SCHEDULE_DEFINED, SET_ARMED, TRIGGERS,
 };
 use crate::{Opus, feeds, revisions, schedules, webhooks};
 
@@ -433,8 +433,8 @@ pub(crate) fn acting<'x>(
 }
 
 /// Has the schedule or the feed `id` be at a revision of its own, now that it
-/// is set otherwise, or paused or not: whoever looked at it before changes
-/// nothing by what they saw. Says which.
+/// is set otherwise: whoever looked at it before changes nothing by what they
+/// saw. Says which.
 pub(crate) fn defined(rows: &AthanorTx<'_, '_>, id: StandingId) -> Read<u64> {
     let (id, revision) = (id.to_string(), revisions::next(rows)?);
     for one in [SCHEDULE_DEFINED, FEED_DEFINED] {
@@ -449,21 +449,18 @@ pub(crate) fn defined(rows: &AthanorTx<'_, '_>, id: StandingId) -> Read<u64> {
 
 /// Pauses `id`, as its person does. One that does not act stays as it is,
 /// for the reason it has. Whether its person waits for their account is not
-/// asked: this only takes away. Says at which revision it is since.
+/// asked: this only takes away.
 pub(crate) fn pause<'x>(
     opus: &Opus,
     tx: &WriteTx<'x>,
     owner: &AthanorGrant<'x>,
     id: StandingId,
-) -> Result<u64, Refusal> {
+) -> Result<(), Refusal> {
     match opus.sanctum.standings().suspend(tx, owner, id) {
         Err(why) if why.class != Class::Conflict => Err(why),
         Ok(()) | Err(_) => {
             silence(&tx.home::<OpusTables>(), id)?;
-            let rows = &tx.athanor(owner);
-            let revision = defined(rows, id)?;
-            schedules::moved(rows, id)?;
-            Ok(revision)
+            Ok(schedules::moved(&tx.athanor(owner), id)?)
         }
     }
 }
@@ -543,7 +540,7 @@ pub(crate) fn wake<'x>(
     } else {
         return Ok(());
     }
-    pause(opus, tx, owner, id).map(drop)
+    pause(opus, tx, owner, id)
 }
 
 /// Stops some of the runs `open` of this athanor. Whether there are more.
@@ -599,6 +596,40 @@ pub(crate) fn ending(
         Fact::written("Starts", starts),
     ];
     about(on, None, (id, set), facts)
+}
+
+/// What a turn's person is asked before `id` starts nothing, or goes on, which
+/// they call `called` and has start `starts`.
+pub(crate) fn turning(
+    (id, on): (StandingId, String),
+    called: &str,
+    starts: String,
+    goes_on: bool,
+) -> Read<About> {
+    let facts = vec![
+        Fact::written("Called", called),
+        Fact::written("Starts", starts),
+    ];
+    about(on, None, (id, goes_on), facts)
+}
+
+/// What a card shows of `text`, all of it: nobody is asked about what they are
+/// shown in part, and what is set by its person themselves is on no card.
+pub(crate) fn shown_whole(
+    label: &str,
+    text: &str,
+    is_by_a_turn: bool,
+) -> Result<Vec<Fact>, Refusal> {
+    const TOO_LONG: Refusal = Refusal::new(
+        Class::InvalidArgument,
+        Reason::new("proposal_too_long"),
+        "This is too long to be shown whole to the person who is asked about it. They can set it themselves.",
+    );
+    match Fact::whole(label, text) {
+        Some(facts) => Ok(facts),
+        None if is_by_a_turn => Err(TOO_LONG),
+        None => Ok(Vec::new()),
+    }
 }
 
 /// What `starts` names, as a card shows it.

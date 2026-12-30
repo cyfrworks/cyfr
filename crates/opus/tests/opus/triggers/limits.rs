@@ -15,9 +15,10 @@ async fn a_person_has_so_much_start_by_itself_and_no_more() {
     let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     let daily = || note(cron("0 8 * * *", 0));
     let (first, _) = sets(&home, Some("k1"), daily()).await.unwrap();
-    let mut paused = daily();
-    paused["paused"] = json!(true);
-    sets(&home, None, paused).await.unwrap();
+    let (paused, _) = sets(&home, None, daily()).await.unwrap();
+    pauses(&home, json!({ "schedule": paused }), None)
+        .await
+        .unwrap();
     feeds(&home, counts("many")).await.unwrap();
     for _ in 3..MOST {
         creates(&home, None, webhooks::noting()).await.unwrap();

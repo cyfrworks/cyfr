@@ -166,6 +166,7 @@
             "feed": {
               "entry": "r:local.http:2.0.4",
               "every_minutes": 1,
+              "exact": false,
               "feed": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
               "function": "a",
               "input": {},
@@ -180,6 +181,7 @@
             "feed": {
               "entry": "r:local.http:2.0.4",
               "every_minutes": 60,
+              "exact": true,
               "feed": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
               "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
               "input": {},
@@ -370,6 +372,320 @@
         }
       ]
     },
+    "feed.pause": {
+      "answers": {
+        "asked": {
+          "least": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          },
+          "most": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          }
+        },
+        "paused": {
+          "least": {
+            "paused": {
+              "name": "a"
+            }
+          },
+          "most": {
+            "paused": {
+              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "name": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 9007199254740991
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 1,
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            9007199254740991
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name left out"
+        },
+        {
+          "args": {
+            "name": null,
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name null"
+        },
+        {
+          "args": {
+            "name": "",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name empty"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name one character past its most"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "name at its most"
+        },
+        {
+          "args": {
+            "name": 1,
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name a number"
+        },
+        {
+          "args": {
+            "name": "a"
+          },
+          "expect": "refused",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": null
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 9007199254740992
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 1.5
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": "1"
+          },
+          "expect": "refused",
+          "why": "seen a text"
+        }
+      ]
+    },
+    "feed.resume": {
+      "answers": {
+        "asked": {
+          "least": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          },
+          "most": {
+            "asked": {
+              "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2"
+            }
+          }
+        },
+        "resumed": {
+          "least": {
+            "resumed": {
+              "name": "a"
+            }
+          },
+          "most": {
+            "resumed": {
+              "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        }
+      },
+      "calls": [
+        {
+          "args": {
+            "name": "a",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "well formed"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 9007199254740991
+          },
+          "expect": "accepted",
+          "why": "every argument at its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 1,
+            "x_unknown": 1
+          },
+          "expect": "refused",
+          "why": "with a member it does not have"
+        },
+        {
+          "args": [
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            9007199254740991
+          ],
+          "expect": "refused",
+          "why": "as a list of its members"
+        },
+        {
+          "args": {
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name left out"
+        },
+        {
+          "args": {
+            "name": null,
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name null"
+        },
+        {
+          "args": {
+            "name": "",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name empty"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name one character past its most"
+        },
+        {
+          "args": {
+            "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "seen": 1
+          },
+          "expect": "accepted",
+          "why": "name at its most"
+        },
+        {
+          "args": {
+            "name": 1,
+            "seen": 1
+          },
+          "expect": "refused",
+          "why": "name a number"
+        },
+        {
+          "args": {
+            "name": "a"
+          },
+          "expect": "refused",
+          "why": "seen left out"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": null
+          },
+          "expect": "refused",
+          "why": "seen null"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "seen one below its least"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 9007199254740992
+          },
+          "expect": "refused",
+          "why": "seen one past its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 1.5
+          },
+          "expect": "refused",
+          "why": "seen a fraction"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": "1"
+          },
+          "expect": "refused",
+          "why": "seen a text"
+        }
+      ]
+    },
     "feed.set": {
       "answers": {
         "asked": {
@@ -404,7 +720,7 @@
       "calls": [
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -417,13 +733,12 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 60,
             "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "input": {},
             "label": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            "paused": true,
             "seen": 9007199254740991,
             "shape": {}
           },
@@ -432,7 +747,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -446,13 +761,12 @@
         },
         {
           "args": [
-            "r:local.http",
+            "r:local.http:2.0.4",
             60,
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             {},
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-            true,
             9007199254740991,
             {}
           ],
@@ -512,7 +826,7 @@
         },
         {
           "args": {
-            "entry": "r:local.httpaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "entry": "r:local.http:2.0.4aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -551,7 +865,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "function": "a",
             "input": {},
             "label": "a",
@@ -563,7 +877,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": null,
             "function": "a",
             "input": {},
@@ -576,7 +890,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 0,
             "function": "a",
             "input": {},
@@ -589,7 +903,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 61,
             "function": "a",
             "input": {},
@@ -602,7 +916,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1.5,
             "function": "a",
             "input": {},
@@ -615,7 +929,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": "1",
             "function": "a",
             "input": {},
@@ -628,7 +942,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "input": {},
             "label": "a",
@@ -640,7 +954,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": null,
             "input": {},
@@ -653,7 +967,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "",
             "input": {},
@@ -666,7 +980,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "input": {},
@@ -679,7 +993,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "input": {},
@@ -692,7 +1006,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": 1,
             "input": {},
@@ -705,7 +1019,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "label": "a",
@@ -717,7 +1031,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": null,
@@ -730,7 +1044,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": "{}",
@@ -743,7 +1057,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": [],
@@ -756,7 +1070,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {
@@ -776,7 +1090,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -788,7 +1102,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -801,7 +1115,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -814,7 +1128,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -827,7 +1141,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -840,7 +1154,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -853,7 +1167,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -865,7 +1179,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -878,7 +1192,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -891,7 +1205,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -904,7 +1218,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -917,7 +1231,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -930,48 +1244,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
-            "every_minutes": 1,
-            "function": "a",
-            "input": {},
-            "label": "a",
-            "name": "a",
-            "shape": {}
-          },
-          "expect": "accepted",
-          "why": "paused left out"
-        },
-        {
-          "args": {
-            "entry": "r:local.http",
-            "every_minutes": 1,
-            "function": "a",
-            "input": {},
-            "label": "a",
-            "name": "a",
-            "paused": null,
-            "shape": {}
-          },
-          "expect": "refused",
-          "why": "paused null"
-        },
-        {
-          "args": {
-            "entry": "r:local.http",
-            "every_minutes": 1,
-            "function": "a",
-            "input": {},
-            "label": "a",
-            "name": "a",
-            "paused": "true",
-            "shape": {}
-          },
-          "expect": "refused",
-          "why": "paused a text"
-        },
-        {
-          "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -984,7 +1257,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -998,7 +1271,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -1012,7 +1285,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -1026,7 +1299,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -1040,7 +1313,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -1054,7 +1327,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -1066,7 +1339,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -1079,7 +1352,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -1092,7 +1365,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},
@@ -1105,7 +1378,7 @@
         },
         {
           "args": {
-            "entry": "r:local.http",
+            "entry": "r:local.http:2.0.4",
             "every_minutes": 1,
             "function": "a",
             "input": {},

@@ -97,6 +97,7 @@ pub mod schedule {
     pub enum ScheduleInspectAnswer {
         #[serde(rename = "schedule")]
         Schedule {
+            exact: bool,
             revision: u64,
             schedule: ::prima::StandingId,
             starts: Starts,
@@ -220,17 +221,171 @@ pub mod schedule {
             None
         }
     }
+    /// Have a schedule start nothing until it is resumed.
+    pub struct SchedulePause;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct SchedulePauseArgs {
+        pub schedule: ::prima::StandingId,
+        pub seen: u64,
+    }
+    ::prima::object_only!(SchedulePauseArgs);
+    impl ::std::fmt::Debug for SchedulePauseArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SchedulePauseArgs")
+        }
+    }
+    impl ::prima::op::Bounded for SchedulePauseArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("schedule", &self.schedule, 40, 40)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum SchedulePauseAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
+        #[serde(rename = "paused")]
+        Paused { schedule: ::prima::StandingId },
+    }
+    ::prima::object_only!(SchedulePauseAnswer);
+    impl ::std::fmt::Debug for SchedulePauseAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("SchedulePauseAnswer")
+        }
+    }
+    impl ::prima::Operation for SchedulePause {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("schedule.pause");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External, ::prima::Plane::Turn],
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::Yes,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "schedule",
+                kind: "schedule",
+            }),
+            labels: &[("schedule", "Schedule"), ("seen", "The revision it is at")],
+            summary: "Have a schedule start nothing until it is resumed.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"schedule\",\"seen\"],\"type\":\"object\"}",
+            ),
+            title: "Pause this schedule",
+            sentence: Some(
+                "It starts nothing until you resume it, and what it started that still runs is stopped.",
+            ),
+        };
+        type Args = SchedulePauseArgs;
+        type Answer = SchedulePauseAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// Have a schedule that is paused go on.
+    pub struct ScheduleResume;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct ScheduleResumeArgs {
+        pub schedule: ::prima::StandingId,
+        pub seen: u64,
+    }
+    ::prima::object_only!(ScheduleResumeArgs);
+    impl ::std::fmt::Debug for ScheduleResumeArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ScheduleResumeArgs")
+        }
+    }
+    impl ::prima::op::Bounded for ScheduleResumeArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_written("schedule", &self.schedule, 40, 40)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum ScheduleResumeAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
+        #[serde(rename = "resumed")]
+        Resumed {
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<u64>,
+            schedule: ::prima::StandingId,
+        },
+    }
+    ::prima::object_only!(ScheduleResumeAnswer);
+    impl ::std::fmt::Debug for ScheduleResumeAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("ScheduleResumeAnswer")
+        }
+    }
+    impl ::prima::Operation for ScheduleResume {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("schedule.resume");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Execute,
+            planes: &[::prima::Plane::External, ::prima::Plane::Turn],
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "schedule",
+                kind: "schedule",
+            }),
+            labels: &[("schedule", "Schedule"), ("seen", "The revision it is at")],
+            summary: "Have a schedule that is paused go on.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"schedule\",\"seen\"],\"type\":\"object\"}",
+            ),
+            title: "Resume this schedule",
+            sentence: Some(
+                "It goes on under your name until you pause or end it, whether you are here or not.",
+            ),
+        };
+        type Args = ScheduleResumeArgs;
+        type Answer = ScheduleResumeAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Start something at a time, or change when and what.
     pub struct ScheduleSet;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ScheduleSetArgs {
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub paused: Option<bool>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -313,7 +468,6 @@ pub mod schedule {
             recorded: true,
             resource: None,
             labels: &[
-                ("paused", "Paused"),
                 ("schedule", "Schedule"),
                 ("seen", "The revision it is changed from"),
                 ("starts", "Starts"),
@@ -322,7 +476,7 @@ pub mod schedule {
             ],
             summary: "Start something at a time, or change when and what.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"paused\":{\"description\":\"Paused\",\"type\":\"boolean\"},\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"starts\":{\"description\":\"Starts\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"reagent\":{\"additionalProperties\":false,\"properties\":{\"entry\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}},\"required\":[\"reagent\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"thread\":{\"additionalProperties\":false,\"properties\":{\"note\":{\"maxLength\":4096,\"minLength\":1,\"type\":\"string\"},\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"note\",\"thread\"],\"type\":\"object\"}},\"required\":[\"thread\"],\"type\":\"object\"}]},\"title\":{\"description\":\"Called\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"when\":{\"description\":\"When\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"cron\":{\"additionalProperties\":false,\"properties\":{\"expression\":{\"maxLength\":120,\"minLength\":9,\"type\":\"string\"},\"zone\":{\"maximum\":840,\"minimum\":-840,\"type\":\"integer\"}},\"required\":[\"expression\",\"zone\"],\"type\":\"object\"}},\"required\":[\"cron\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"at\"],\"type\":\"object\"}]}},\"required\":[\"starts\",\"title\",\"when\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"starts\":{\"description\":\"Starts\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"reagent\":{\"additionalProperties\":false,\"properties\":{\"entry\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}},\"required\":[\"reagent\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"thread\":{\"additionalProperties\":false,\"properties\":{\"note\":{\"maxLength\":4096,\"minLength\":1,\"type\":\"string\"},\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"note\",\"thread\"],\"type\":\"object\"}},\"required\":[\"thread\"],\"type\":\"object\"}]},\"title\":{\"description\":\"Called\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"when\":{\"description\":\"When\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"cron\":{\"additionalProperties\":false,\"properties\":{\"expression\":{\"maxLength\":120,\"minLength\":9,\"type\":\"string\"},\"zone\":{\"maximum\":840,\"minimum\":-840,\"type\":\"integer\"}},\"required\":[\"expression\",\"zone\"],\"type\":\"object\"}},\"required\":[\"cron\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"at\"],\"type\":\"object\"}]}},\"required\":[\"starts\",\"title\",\"when\"],\"type\":\"object\"}",
             ),
             title: "Schedule this",
             sentence: Some(
@@ -603,6 +757,19 @@ pub mod schedule {
             &self,
             call: ::sanctum::Admitted<ScheduleList>,
         ) -> ::prima::task::BoxFuture<'_, Result<ScheduleListAnswer, ::prima::Refusal>>;
+        /// Have a schedule start nothing until it is resumed.
+        fn pause(
+            &self,
+            call: ::sanctum::Admitted<SchedulePause>,
+        ) -> ::prima::task::BoxFuture<'_, Result<SchedulePauseAnswer, ::prima::Refusal>>;
+        /// Have a schedule that is paused go on.
+        fn resume(
+            &self,
+            call: ::sanctum::Admitted<ScheduleResume>,
+        ) -> ::prima::task::BoxFuture<
+            '_,
+            Result<ScheduleResumeAnswer, ::prima::Refusal>,
+        >;
         /// Start something at a time, or change when and what.
         fn set(
             &self,
@@ -620,11 +787,15 @@ pub mod schedule {
             .with::<ScheduleDelete>()
             .with::<ScheduleInspect>()
             .with::<ScheduleList>()
+            .with::<SchedulePause>()
+            .with::<ScheduleResume>()
             .with::<ScheduleSet>()
     }
 }
 pub use schedule::{
     ScheduleDelete, ScheduleDeleteAnswer, ScheduleDeleteArgs, ScheduleHandlers,
     ScheduleInspect, ScheduleInspectAnswer, ScheduleInspectArgs, ScheduleList,
-    ScheduleListAnswer, ScheduleListArgs, ScheduleSet, ScheduleSetAnswer, ScheduleSetArgs,
+    ScheduleListAnswer, ScheduleListArgs, SchedulePause, SchedulePauseAnswer,
+    SchedulePauseArgs, ScheduleResume, ScheduleResumeAnswer, ScheduleResumeArgs,
+    ScheduleSet, ScheduleSetAnswer, ScheduleSetArgs,
 };

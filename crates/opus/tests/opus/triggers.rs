@@ -11,10 +11,12 @@ use opus::ops::feed::{Feed, FeedState};
 use opus::ops::schedule::{Schedule, ScheduleState, Started};
 use opus::ops::webhook::{Webhook, WebhookState};
 use opus::ops::{
-    FeedDelete, FeedHandlers, FeedInspect, FeedList, FeedListAnswer, FeedSet, FeedSetAnswer,
-    FeedValues, ScheduleDelete, ScheduleHandlers, ScheduleInspect, ScheduleList,
-    ScheduleListAnswer, ScheduleSet, ScheduleSetAnswer, WebhookCreate, WebhookCreateAnswer,
-    WebhookDelete, WebhookHandlers, WebhookList, WebhookListAnswer,
+    FeedDelete, FeedHandlers, FeedInspect, FeedList, FeedListAnswer, FeedPause, FeedPauseAnswer,
+    FeedResume, FeedResumeAnswer, FeedSet, FeedSetAnswer, FeedValues, ScheduleDelete,
+    ScheduleHandlers, ScheduleInspect, ScheduleList, ScheduleListAnswer, SchedulePause,
+    SchedulePauseAnswer, ScheduleResume, ScheduleResumeAnswer, ScheduleSet, ScheduleSetAnswer,
+    WebhookCreate, WebhookCreateAnswer, WebhookDelete, WebhookHandlers, WebhookList,
+    WebhookListAnswer,
 };
 use opus::testkit::Hosts;
 use opus::{Origin, Received, RunEnd, RunState, SCHEDULE_FIRED};
@@ -98,6 +100,18 @@ async fn sets(
 /// What a change of the schedule or the feed `of` begins from, as `set` takes
 /// it: all that is said of it, and the revision it is seen at.
 async fn inspected(home: &Home, of: Value) -> Result<Value, GateRejection> {
+    let mut args = answered(home, of).await?;
+    let said = args.as_object_mut().unwrap();
+    let seen = said.remove("revision").unwrap();
+    for how in ["feed", "state", "exact"] {
+        said.remove(how);
+    }
+    said.insert("seen".to_owned(), seen);
+    Ok(args)
+}
+
+/// The same with all that is said of how it stands.
+async fn answered(home: &Home, of: Value) -> Result<Value, GateRejection> {
     let whole: Value = if of.get("schedule").is_some() {
         asks!(
             home,
@@ -109,19 +123,62 @@ async fn inspected(home: &Home, of: Value) -> Result<Value, GateRejection> {
     } else {
         asks!(home, &me(home), FeedInspect, of, FeedHandlers::inspect)?
     };
-    let (_, mut args) = whole
-        .as_object()
-        .unwrap()
-        .clone()
-        .into_iter()
-        .next()
-        .unwrap();
-    let said = args.as_object_mut().unwrap();
-    let (seen, state) = (said.remove("revision"), said.remove("state"));
-    said.remove("feed");
-    said.insert("seen".to_owned(), seen.unwrap());
-    said.insert("paused".to_owned(), json!(state == Some(json!("paused"))));
-    Ok(args)
+    let whole = whole.as_object().unwrap().clone();
+    Ok(whole.into_iter().next().unwrap().1)
+}
+
+/// Pauses the schedule or the feed `of`, as its person does who saw it at
+/// `seen`, or has just looked at it.
+async fn pauses(home: &Home, of: Value, seen: Option<&Value>) -> Result<(), GateRejection> {
+    let args = seen_at(home, &of, seen).await;
+    if of.get("schedule").is_some() {
+        let paused = asks!(
+            home,
+            &me(home),
+            SchedulePause,
+            args,
+            ScheduleHandlers::pause
+        )?;
+        assert!(matches!(paused, SchedulePauseAnswer::Paused { .. }));
+    } else {
+        let paused = asks!(home, &me(home), FeedPause, args, FeedHandlers::pause)?;
+        assert!(matches!(paused, FeedPauseAnswer::Paused { .. }));
+    }
+    Ok(())
+}
+
+/// Has it go on, and says when a schedule next starts something.
+async fn resumes(
+    home: &Home,
+    of: Value,
+    seen: Option<&Value>,
+) -> Result<Option<u64>, GateRejection> {
+    let args = seen_at(home, &of, seen).await;
+    if of.get("schedule").is_some() {
+        let gone = asks!(
+            home,
+            &me(home),
+            ScheduleResume,
+            args,
+            ScheduleHandlers::resume
+        )?;
+        let ScheduleResumeAnswer::Resumed { next, .. } = gone else {
+            panic!("nobody is asked");
+        };
+        return Ok(next);
+    }
+    let gone = asks!(home, &me(home), FeedResume, args, FeedHandlers::resume)?;
+    assert!(matches!(gone, FeedResumeAnswer::Resumed { .. }));
+    Ok(None)
+}
+
+async fn seen_at(home: &Home, of: &Value, seen: Option<&Value>) -> Value {
+    let mut args = of.clone();
+    args["seen"] = match seen {
+        Some(seen) => seen.clone(),
+        None => inspected(home, of.clone()).await.unwrap()["seen"].clone(),
+    };
+    args
 }
 
 /// Sets one, as its person does who has just looked at the one there is.
@@ -434,21 +491,15 @@ impl ParseEntry for str {
 }
 
 #[tokio::test]
-async fn a_schedule_is_changed_whole_and_goes_on_or_waits_as_it_is_told() {
+async fn a_schedule_is_changed_whole_and_is_paused_and_goes_on_by_itself() {
     let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     let first = note(cron("0 8 * * *", 0));
     let (id, next) = sets(&home, Some("k1"), first.clone()).await.unwrap();
     // The very same call again makes no other.
     assert_eq!(sets(&home, Some("k1"), first).await.unwrap(), (id, next));
-    let change = |paused: Option<bool>| {
-        let mut args = fetches(cron("30 9 * * *", 0));
-        args["schedule"] = json!(id);
-        if let Some(paused) = paused {
-            args["paused"] = json!(paused);
-        }
-        args
-    };
-    let (same, _) = sets(&home, None, change(None)).await.unwrap();
+    let mut change = fetches(cron("30 9 * * *", 0));
+    change["schedule"] = json!(id);
+    let (same, _) = sets(&home, None, change.clone()).await.unwrap();
     assert_eq!(same, id);
     let shown = async || {
         let (listed, _) = schedules_of(&home, json!({})).await;
@@ -461,28 +512,24 @@ async fn a_schedule_is_changed_whole_and_goes_on_or_waits_as_it_is_told() {
     assert_eq!((title.as_str(), state), ("Fetch", ScheduleState::Active));
     assert_eq!(next.unwrap() % (24 * 60 * MINUTE), (9 * 60 + 30) * MINUTE);
 
-    // Paused, it keeps its place and is due nothing. Set again without that,
-    // it goes on.
-    assert_eq!(
-        sets(&home, None, change(Some(true))).await.unwrap(),
-        (id, None)
-    );
-    assert_eq!(
-        sets(&home, None, change(Some(true))).await.unwrap(),
-        (id, None)
-    );
-    assert_eq!(
-        shown().await,
-        ("Fetch".to_owned(), ScheduleState::Paused, None)
-    );
+    // Paused, it keeps its place and is due nothing, however often it is, and
+    // set to what it is already, it stays so.
+    let it = || json!({ "schedule": id });
+    for _ in 0..2 {
+        pauses(&home, it(), None).await.unwrap();
+        let paused = ("Fetch".to_owned(), ScheduleState::Paused, None);
+        assert_eq!(shown().await, paused);
+        assert_eq!(sets(&home, None, change.clone()).await.unwrap(), (id, None));
+    }
     assert_eq!(home.opus.schedules().next_due().await, Ok(None));
-    assert_eq!(
-        sets(&home, None, change(Some(false))).await.unwrap(),
-        (id, next)
-    );
-    // One its person paused elsewhere goes on the same way.
+    for _ in 0..2 {
+        assert_eq!(resumes(&home, it(), None).await.unwrap(), next);
+    }
+    // One that was paused elsewhere goes on the same way.
     suspends(&home, id, false).await;
-    assert_eq!(sets(&home, None, change(None)).await.unwrap(), (id, next));
+    assert_eq!(shown().await.1, ScheduleState::Paused);
+    assert_eq!(resumes(&home, it(), None).await.unwrap(), next);
+    assert_eq!(shown().await, ("Fetch".to_owned(), state, next));
 }
 
 fn reason<T: std::fmt::Debug>(refused: Result<T, GateRejection>) -> String {
@@ -491,52 +538,57 @@ fn reason<T: std::fmt::Debug>(refused: Result<T, GateRejection>) -> String {
 
 /// What its person reads of a schedule is all there is to set of it, and goes
 /// back as it was read: one part is changed and nothing else is, and it stays
-/// paused or goes on as it did. A form that was opened before any change since,
-/// a pause among them, changes nothing.
+/// paused or goes on as it did. A form that was opened before any change since
+/// changes nothing.
 #[tokio::test]
 async fn a_schedule_is_changed_from_what_it_is_and_by_no_form_that_is_older() {
     let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
     for first in [note(cron("0 8 * * *", 480)), fetches(cron("0 8 * * *", 0))] {
         let (id, next) = sets(&home, None, first.clone()).await.unwrap();
-        let reads = async || inspected(&home, json!({ "schedule": id })).await.unwrap();
+        let it = || json!({ "schedule": id });
+        let reads = async || inspected(&home, it()).await.unwrap();
+        let state = async || answered(&home, it()).await.unwrap()["state"].clone();
         let is = reads().await;
         for part in ["title", "when", "starts"] {
             assert_eq!(is[part], first[part]);
         }
-        assert_eq!(is["paused"], json!(false));
+        assert_eq!(state().await, "active");
         assert_eq!(sets(&home, None, is.clone()).await.unwrap(), (id, next));
         assert_eq!(reads().await, is, "the same is no change");
 
-        let mut pauses = is.clone();
-        pauses["paused"] = json!(true);
-        assert_eq!(sets(&home, None, pauses.clone()).await.unwrap(), (id, None));
-        let paused = reads().await;
-        assert!(paused["seen"].as_u64() > is["seen"].as_u64());
-        // The first form would have it go on, and under another name.
-        let mut old = is.clone();
-        assert_eq!(
-            reason(sets(&home, None, old.clone()).await),
-            "schedule_changed"
-        );
-        old["title"] = json!("Older");
-        assert_eq!(
-            reason(sets(&home, None, old.clone()).await),
-            "schedule_changed"
-        );
-        assert_eq!(reads().await, paused);
-
-        // One that is paused is called something else and stays so.
-        let mut titled = paused.clone();
+        // It is the same schedule while it is paused, called something else
+        // or not, and stays so.
+        pauses(&home, it(), Some(&is["seen"])).await.unwrap();
+        assert_eq!(reads().await, is);
+        let mut titled = is.clone();
         titled["title"] = json!("Evenings");
         assert_eq!(sets(&home, None, titled).await.unwrap(), (id, None));
-        let mut goes_on = reads().await;
+        assert_eq!(state().await, "paused");
+        let now = reads().await;
+        assert!(now["seen"].as_u64() > is["seen"].as_u64());
         assert_eq!(
-            (&goes_on["title"], &goes_on["paused"]),
-            (&json!("Evenings"), &json!(true))
+            (&now["title"], &now["starts"]),
+            (&json!("Evenings"), &first["starts"])
         );
-        assert_eq!(goes_on["starts"], first["starts"]);
-        goes_on["paused"] = json!(false);
-        assert_eq!(sets(&home, None, goes_on).await.unwrap(), (id, next));
+
+        // The first form would have it called as it was.
+        let old = is.clone();
+        let changed = "schedule_changed";
+        assert_eq!(reason(sets(&home, None, old.clone()).await), changed);
+        assert_eq!(
+            reason(resumes(&home, it(), Some(&is["seen"])).await),
+            changed
+        );
+        assert_eq!(reads().await, now);
+        assert_eq!(
+            resumes(&home, it(), Some(&now["seen"])).await.unwrap(),
+            next
+        );
+        assert_eq!(
+            reason(pauses(&home, it(), Some(&is["seen"])).await),
+            changed
+        );
+        assert_eq!(state().await, "active");
 
         ends_schedule(&home, id).await.unwrap();
         assert_eq!(reason(sets(&home, None, old).await), "schedule_not_found");
@@ -585,18 +637,35 @@ async fn a_feed_is_changed_from_what_it_is_and_by_no_form_that_is_older() {
     other["every_minutes"] = json!(30);
     assert_eq!(reason(feeds(&home, other).await), "feed_exists");
 
-    let mut pauses = is.clone();
-    pauses["paused"] = json!(true);
-    assert_eq!(feeds(&home, pauses).await.unwrap(), id);
-    let paused = reads().await;
-    assert_eq!(paused["paused"], json!(true));
+    // Paused, it is changed and stays so, and goes on once it is resumed.
+    let state = async || answered(&home, named()).await.unwrap()["state"].clone();
+    pauses(&home, named(), Some(&is["seen"])).await.unwrap();
+    assert_eq!(reads().await, is);
+    let mut often = is.clone();
+    often["every_minutes"] = json!(30);
+    assert_eq!(feeds(&home, often).await.unwrap(), id);
     assert_eq!(home.opus.schedules().next_due().await, Ok(None));
-    assert_eq!(reason(feeds(&home, is.clone()).await), "feed_changed");
-    assert_eq!(reason(deletes(&is["seen"]).await), "feed_changed");
-    let mut goes_on = paused.clone();
-    (goes_on["paused"], goes_on["every_minutes"]) = (json!(false), json!(30));
-    assert_eq!(feeds(&home, goes_on).await.unwrap(), id);
+    assert_eq!(state().await, "paused");
+    let paused = reads().await;
+    let changed = "feed_changed";
+    assert_eq!(reason(feeds(&home, is.clone()).await), changed);
+    assert_eq!(reason(deletes(&is["seen"]).await), changed);
+    assert_eq!(
+        reason(resumes(&home, named(), Some(&is["seen"])).await),
+        changed
+    );
+    resumes(&home, named(), Some(&paused["seen"]))
+        .await
+        .unwrap();
+    assert_eq!(
+        reason(pauses(&home, named(), Some(&is["seen"])).await),
+        changed
+    );
     assert!(home.opus.schedules().next_due().await.unwrap().is_some());
+    assert_eq!(
+        (state().await, reads().await),
+        (json!("active"), paused.clone())
+    );
 
     let last = reads().await;
     deletes(&last["seen"]).await.unwrap();
@@ -604,7 +673,7 @@ async fn a_feed_is_changed_from_what_it_is_and_by_no_form_that_is_older() {
     let another = feeds(&home, counts("many")).await.unwrap();
     assert_ne!(another, id);
     let made = reads().await;
-    for old in [&is, &paused, &last] {
+    for old in [&is, &paused] {
         assert!(made["seen"].as_u64() > old["seen"].as_u64());
         let mut old = old.clone();
         old["label"] = json!("Older");
@@ -623,6 +692,187 @@ async fn a_feed_is_changed_from_what_it_is_and_by_no_form_that_is_older() {
     long["shape"] = json!({ "type": "object", "fields": most });
     assert!(long["shape"].to_string().len() < 16_384);
     assert_eq!(reason(feeds(&home, long).await), "feed_invalid");
+}
+
+/// Whoever paused or gave back what acts, elsewhere or as they sign for it
+/// after a restore, a form that was open since before changes none of that:
+/// whether or not anybody heard of it yet.
+#[tokio::test]
+async fn a_form_that_is_open_meanwhile_neither_pauses_nor_resumes() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    let (schedule, _) = sets(&home, None, fetches(cron("0 8 * * *", 0)))
+        .await
+        .unwrap();
+    let feed = feeds(&home, counts("many")).await.unwrap();
+    for (id, of, part) in [
+        (schedule, json!({ "schedule": schedule }), "title"),
+        (feed, json!({ "name": "many" }), "label"),
+    ] {
+        for goes_on in [false, true] {
+            suspends(&home, id, !goes_on).await;
+            let mut form = inspected(&home, of.clone()).await.unwrap();
+            suspends(&home, id, goes_on).await;
+            form[part] = json!(format!("Another, {goes_on}"));
+            match part {
+                "title" => drop(sets(&home, None, form.clone()).await.unwrap()),
+                _ => drop(feeds(&home, form.clone()).await.unwrap()),
+            }
+            let is = answered(&home, of.clone()).await.unwrap();
+            let state = if goes_on { "active" } else { "paused" };
+            assert_eq!((&is["state"], &is[part]), (&json!(state), &form[part]));
+        }
+    }
+}
+
+/// A single time that passed while its schedule was paused leaves it paused,
+/// and its person changes it without having it go on: only they say that. One
+/// that came to its end by itself goes on as it is given another time.
+#[tokio::test]
+async fn a_single_time_that_passed_in_a_pause_leaves_it_paused() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    let start = home.clock.now().0;
+    let (paused, _) = sets(&home, None, note(at(start + MINUTE))).await.unwrap();
+    pauses(&home, json!({ "schedule": paused }), None)
+        .await
+        .unwrap();
+    let (over, _) = sets(&home, None, note(at(start + MINUTE))).await.unwrap();
+    home.clock.advance_ms(2 * MINUTE);
+    let driver = drives(&home).await;
+    let state = async |id: StandingId| {
+        let is = answered(&home, json!({ "schedule": id })).await.unwrap();
+        is["state"].clone()
+    };
+    assert_eq!(
+        (state(paused).await, state(over).await),
+        (json!("paused"), json!("over"))
+    );
+    let next = start + 60 * MINUTE;
+    for (id, title, next) in [(paused, "Later", None), (over, "Again", Some(next))] {
+        let mut change = inspected(&home, json!({ "schedule": id })).await.unwrap();
+        change["title"] = json!(title);
+        let titled = sets(&home, None, change).await.unwrap();
+        assert_eq!(titled, (id, None));
+        let mut change = inspected(&home, json!({ "schedule": id })).await.unwrap();
+        change["when"] = at(start + 60 * MINUTE);
+        assert_eq!(sets(&home, None, change).await.unwrap(), (id, next));
+    }
+    assert_eq!(
+        (state(paused).await, state(over).await),
+        (json!("paused"), json!("active"))
+    );
+    let resumed = resumes(&home, json!({ "schedule": paused }), None).await;
+    assert_eq!(resumed.unwrap(), Some(next));
+    driver.abort();
+}
+
+/// Whoever keeps numbers as doubles is told where they would send another one
+/// back, and what is only paused is given what it was to the digit.
+#[tokio::test]
+async fn what_a_browser_cannot_keep_is_said_and_a_pause_leaves_it_as_it_is() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    let raw = |text: &str| serde_json::value::RawValue::from_string(text.to_owned()).unwrap();
+    for (number, exact) in [
+        ("9007199254740993", false),
+        ("-9007199254740992", false),
+        ("1.0", false),
+        ("9007199254740991", true),
+        ("-0.5", true),
+        ("0.25", true),
+    ] {
+        let input = format!(r#"{{"deep":[{{"n":{number}}}]}}"#);
+        let schedule = format!(
+            r#"{{"title":"Bill","when":{{"cron":{{"expression":"0 8 * * *","zone":0}}}},"starts":{{"reagent":{{"entry":"{HTTP}","function":"api#fetch","input":{input}}}}}}}"#
+        );
+        let set = asks!(
+            home,
+            &me(&home),
+            ScheduleSet,
+            None,
+            raw(&schedule),
+            ScheduleHandlers::set,
+            ScheduleHandlers::set_repeat
+        );
+        let ScheduleSetAnswer::Set { schedule: id, .. } = set.unwrap() else {
+            panic!("nobody is asked");
+        };
+        let name = "bill";
+        let feed = format!(
+            r#"{{"name":"{name}","label":"Bill","entry":"{HTTP}","function":"api#fetch","input":{input},"shape":{{"type":"string"}},"every_minutes":5}}"#
+        );
+        let set = asks!(home, &me(&home), FeedSet, raw(&feed), FeedHandlers::set);
+        assert!(matches!(set.unwrap(), FeedSetAnswer::Set { .. }));
+        for of in [json!({ "schedule": id }), json!({ "name": name })] {
+            let read = async || -> Box<serde_json::value::RawValue> {
+                match of.get("schedule") {
+                    Some(_) => asks!(
+                        home,
+                        &me(&home),
+                        ScheduleInspect,
+                        of,
+                        ScheduleHandlers::inspect
+                    ),
+                    None => asks!(home, &me(&home), FeedInspect, of, FeedHandlers::inspect),
+                }
+                .unwrap()
+            };
+            let is = answered(&home, of.clone()).await.unwrap();
+            assert_eq!(is["exact"], json!(exact), "{number}");
+            assert!(read().await.get().contains(&input), "{number}");
+            pauses(&home, of.clone(), Some(&is["revision"]))
+                .await
+                .unwrap();
+            assert!(read().await.get().contains(&input), "{number}");
+        }
+        ends_schedule(&home, id).await.unwrap();
+        ends_feed(&home, name).await.unwrap();
+    }
+}
+
+/// What starts by itself is paused though the disk is nearly full, and by whom
+/// has asked for as much as they may: it only takes away. Nothing of it starts
+/// from then on. To have it go on, or to change it, waits for room.
+#[tokio::test]
+async fn a_pause_waits_for_no_room() {
+    for is_full in [true, false] {
+        let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+        let (schedule, _) = sets(&home, None, fetches(cron("* * * * *", 0)))
+            .await
+            .unwrap();
+        feeds(&home, counts("many")).await.unwrap();
+        let both = [json!({ "schedule": schedule }), json!({ "name": "many" })];
+        let mut seen = Vec::new();
+        for of in &both {
+            seen.push(inspected(&home, of.clone()).await.unwrap()["seen"].clone());
+        }
+        let store = home.sanctum.store();
+        let room = |free: u64| {
+            home.clock.leave_free(free);
+            arca::testkit::look_at_disk(store);
+        };
+        let why = if is_full {
+            room(0);
+            "storage_depleted"
+        } else {
+            home.rights.too_often(home.me);
+            "rate_limited"
+        };
+        let mut other = counts("many");
+        (other["seen"], other["label"]) = (seen[1].clone(), json!("Another"));
+        assert_eq!(reason(feeds(&home, other).await), why);
+        for (of, seen) in both.iter().zip(&seen) {
+            pauses(&home, of.clone(), Some(seen)).await.unwrap();
+            assert_eq!(reason(resumes(&home, of.clone(), Some(seen)).await), why);
+        }
+        home.clock.advance_ms(10 * MINUTE);
+        room(u64::MAX);
+        assert_eq!(home.opus.schedules().next_due().await, Ok(None), "{why}");
+        if is_full {
+            for (of, seen) in both.iter().zip(&seen) {
+                resumes(&home, of.clone(), Some(seen)).await.unwrap();
+            }
+            assert!(home.opus.schedules().next_due().await.unwrap().is_some());
+        }
+    }
 }
 
 #[tokio::test]

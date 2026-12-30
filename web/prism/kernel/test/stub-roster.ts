@@ -106,9 +106,9 @@ export function reads(op: string, args: Json): Json | undefined {
     case "toolserver.list":
       return args.server ? { tools: { tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
     case "schedule.inspect":
-      return { schedule: { schedule: args.schedule, revision: 1, title: "Morning", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts: { reagent: { entry: "r:local.http", function: "api#fetch", input: {} } } } };
+      return { schedule: { schedule: args.schedule, revision: 1, title: "Morning", state: "active", when: { cron: { expression: "0 8 * * *", zone: 0 } }, starts: { reagent: { entry: "r:local.http", function: "api#fetch", input: {} } }, exact: true } };
     case "feed.inspect":
-      return { feed: { feed: STANDING, name: args.name, revision: 1, label: "Weather", state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", input: {}, shape: { type: "string" }, every_minutes: 15 } };
+      return { feed: { feed: STANDING, name: args.name, revision: 1, label: "Weather", state: "active", entry: "r:local.http:2.0.4", function: "api#fetch", input: {}, shape: { type: "string" }, every_minutes: 15, exact: true } };
     case "toolserver.inspect":
       return { server: { server: args.server, revision: 1, at: { url: { url: "https://mcp.example/mcp" } } } };
     case "registry.set":

@@ -165,7 +165,7 @@ These fields are the **authority fields**: changing any of them runs the fortres
 Every operation exposed on the `turn` plane declares `turn_approval`:
 
 - `none`: read-only or turn-safe operations that need no per-call user card.
-- `scoped`: workspace mutations (`file.write`, `file.move`, `source.write`, `entry.fork`, `entry.activate`, `entry.deactivate`, `entry.pull`, `build.compile`, `schedule.set`, `feed.set`) guarded by a standing-approvable `Line`. `entry.activate` of a scroll is the exception: `contracts/authority.json` restricts that `Line` to once, by the operation and the entry's kind.
+- `scoped`: workspace mutations (`file.write`, `file.move`, `source.write`, `entry.fork`, `entry.activate`, `entry.deactivate`, `entry.pull`, `build.compile`, `schedule.set`, `schedule.pause`, `schedule.resume`, `feed.set`, `feed.pause`, `feed.resume`) guarded by a standing-approvable `Line`. `entry.activate` of a scroll is the exception: `contracts/authority.json` restricts that `Line` to once, by the operation and the entry's kind.
 - `once_only`: irreversible or outward-publishing mutations (`file.delete`, `entry.remove`, `entry.publish`, `schedule.delete`, `webhook.delete`, `feed.delete`) guarded by a `Line` restricted to once: `allow_once` or `deny` only, never `allow_always`, and allowed on Prism's system surface alone. The restriction is a property of that `Line`, not another card kind ([sanctum.md](sanctum.md) §4.10).
 
 ### 3.4 What the generator refuses

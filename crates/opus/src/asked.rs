@@ -53,6 +53,28 @@ async fn feed(home: &Home) -> u64 {
     there.await.unwrap().unwrap().revision
 }
 
+/// What names a schedule of the sender's, or a feed, and the revision it is
+/// at, paused already or not.
+async fn stands(home: &Home, family: &str, is_paused: bool) -> serde_json::Value {
+    let me = by_device(home.sender);
+    let (of, set) = if family == "feed" {
+        let name = format!("turned{}", u8::from(is_paused));
+        let set = home.does(&me, "feed.set", counts(&name, 5)).await.unwrap();
+        (json!({ "name": name }), set)
+    } else {
+        let set = json!({ "title": "Mornings", "when": every_minute(), "starts": noting() });
+        let set = home.does(&me, "schedule.set", set).await.unwrap();
+        (json!({ "schedule": set["set"]["schedule"] }), set)
+    };
+    let mut args = of;
+    args["seen"] = set["set"]["revision"].clone();
+    if is_paused {
+        let pause = format!("{family}.pause");
+        home.does(&me, &pause, args.clone()).await.unwrap();
+    }
+    args
+}
+
 /// Has a server of the sender's offer the tool `get`, and says how it is
 /// declared.
 async fn offers_a_tool(home: &Home) -> Digest {
@@ -120,6 +142,10 @@ async fn each_operation_asks_a_turn_s_person_as_its_catalog_file_says() {
                 "title": "Mornings", "when": every_minute(), "starts": noting(),
             }),
             "feed.set" => counts("new", 5),
+            "schedule.pause" | "feed.pause" | "schedule.resume" | "feed.resume" => {
+                let (family, does) = named.split_once('.').unwrap();
+                stands(&home, family, does == "resume").await
+            }
             "toolserver.call" => json!({
                 "server": "github", "tool": "get", "arguments": {},
                 "declared": offers_a_tool(&home).await,
@@ -138,7 +164,7 @@ async fn each_operation_asks_a_turn_s_person_as_its_catalog_file_says() {
         );
         asked.push((named, approval, args, card));
     }
-    assert_eq!(asked.len(), 10, "{asked:?}");
+    assert_eq!(asked.len(), 14, "{asked:?}");
     let kept: Vec<_> = home.cards().await.iter().map(|card| card.card).collect();
     let cards: Vec<_> = asked.iter().map(|(.., card)| *card).collect();
     assert_eq!(kept, cards);
@@ -336,18 +362,6 @@ async fn a_turn_sets_a_schedule_as_its_person_allows() {
             ]
             .to_vec(),
         ),
-        (
-            json!({ "paused": true }),
-            &was[0].1,
-            [
-                ("Called", "Mornings"),
-                ("When", "* * * * * at UTC+00:00"),
-                ("Starts", &noted),
-                ("Says", "Good morning"),
-                ("Paused", "It starts nothing until it goes on"),
-            ]
-            .to_vec(),
-        ),
     ] {
         let before = set(&home).await;
         let asked = args(change.clone()).await;
@@ -389,6 +403,100 @@ async fn a_turn_sets_a_schedule_as_its_person_allows() {
         let back = args(json!({})).await;
         home.does(&me, "schedule.set", back).await.unwrap();
     }
+}
+
+/// A turn pauses what starts by itself, and has it go on, as its person allows,
+/// who is shown what it is called and what it starts. What is so already asks
+/// nobody. A change of one that is paused says that it stays so.
+#[tokio::test]
+async fn a_turn_pauses_and_resumes_as_its_person_allows() {
+    let home = shipped_home().await;
+    let turn = home.turn(home.sender);
+    let does = "api#fetch of r:local.http:2.0.4".to_owned();
+    let note = format!("A note in {}", ThreadId::mint(1, [1; 10]));
+    for (family, label, called, starts) in [
+        ("schedule", "Schedule", "Mornings", note),
+        ("feed", "Feed", "How many", does),
+    ] {
+        let args = stands(&home, family, false).await;
+        let of = args[if family == "feed" { "name" } else { "schedule" }].clone();
+        for (does, undoes) in [("pause", "resume"), ("resume", "pause")] {
+            let [does, undoes] = [does, undoes].map(|it| format!("{family}.{it}"));
+            let cards = home.cards().await.len();
+            home.does(&turn, &undoes, args.clone()).await.unwrap();
+            assert_eq!(
+                home.cards().await.len(),
+                cards,
+                "{undoes}: it is so already"
+            );
+            let before = set(&home).await;
+            let card = home.is_asked(&turn, &does, args.clone()).await;
+            assert_eq!(set(&home).await, before, "{does}");
+            let expected = [
+                (label, of.as_str().unwrap()),
+                ("Called", called),
+                ("Starts", &starts),
+            ];
+            assert_eq!(shown(&home).await, facts(&expected), "{does}");
+            home.says(card, Verdict::AllowOnce).await.unwrap();
+            home.does(&turn, &does, args.clone()).await.unwrap();
+            assert_ne!(set(&home).await, before, "{does}");
+        }
+    }
+    let mut args = stands(&home, "schedule", true).await;
+    args["title"] = json!("Evenings");
+    (args["when"], args["starts"]) = (every_minute(), noting());
+    home.is_asked(&turn, "schedule.set", args).await;
+    let says_so = ("Is now".to_owned(), "Paused, and stays so".to_owned());
+    assert!(shown(&home).await.contains(&says_so));
+}
+
+/// Nobody is asked about more than they can be shown: what a turn would have
+/// something started with, or hold to, is on the card to the last letter, or
+/// it is refused. Its person sets it themselves.
+#[tokio::test]
+async fn a_turn_asks_about_nothing_its_person_is_shown_in_part() {
+    let home = shipped_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    let fields = |many: usize| -> serde_json::Value {
+        let field = |n| (format!("field_{n}"), json!({ "type": "integer" }));
+        (0..many).map(field).collect()
+    };
+    let shaped = |many| {
+        let mut args = counts("many", 5);
+        let inner = json!({ "type": "object", "fields": fields(many) });
+        let both = json!({ "one": inner, "other": inner });
+        args["shape"] = json!({ "type": "object", "fields": both });
+        args
+    };
+    let given = |long: usize| {
+        let input = json!({ "url": "a".repeat(long) });
+        let reagent = json!({ "entry": "r:local.http", "function": "api#fetch", "input": input });
+        json!({ "title": "Fetch", "when": every_minute(), "starts": { "reagent": reagent } })
+    };
+    let says = |long: usize| {
+        let note = json!({ "thread": ThreadId::mint(1, [1; 10]), "note": "a".repeat(long) });
+        json!({ "title": "Say it", "when": every_minute(), "starts": { "thread": note } })
+    };
+    for (named, short, long, label) in [
+        ("feed.set", shaped(20), shaped(60), "Holds to"),
+        ("schedule.set", given(4_000), given(4_100), "With"),
+    ] {
+        home.is_asked(&turn, named, short).await;
+        let facts = shown(&home).await;
+        assert!(facts.iter().any(|(it, _)| it == label), "{label}");
+        assert!(!facts.iter().any(|(it, _)| it == "Not shown"), "{label}");
+        let cards = home.cards().await.len();
+        let refused = home.is_refused(&turn, named, long.clone()).await;
+        assert_eq!(refused, "proposal_too_long", "{label}");
+        assert_eq!(home.cards().await.len(), cards);
+        home.does(&me, named, long).await.unwrap();
+    }
+    // The longest note there may be has room.
+    home.is_asked(&turn, "schedule.set", says(4_096)).await;
+    let facts = shown(&home).await;
+    let said = facts.iter().filter(|(label, _)| label == "Says");
+    assert_eq!(said.map(|(_, note)| note.len()).sum::<usize>(), 4_096);
 }
 
 /// Whoever says again what is so already changes nothing, also of when it next
@@ -452,6 +560,7 @@ async fn a_schedule_allowed_for_good_is_of_what_it_starts_and_changes_no_other()
 /// is allowed for good is of its name and the reagent it is from.
 #[tokio::test]
 async fn a_turn_sets_a_feed_as_its_person_allows() {
+    const SHAPE: &str = r#"{"fields":{"n":{"nullable":false,"type":"integer"}},"nullable":false,"required":["n"],"type":"object"}"#;
     let home = shipped_home().await;
     let (turn, me) = (home.turn(home.sender), by_device(home.sender));
     let new = home.is_asked(&turn, "feed.set", counts("many", 5)).await;
@@ -463,6 +572,8 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
         ("Starts", of),
         ("Every", "5 minutes"),
         ("With", "{}"),
+        ("Holds to", SHAPE),
+        ("Runs", "At once"),
     ];
     assert_eq!(shown(&home).await, facts(&expected));
     home.does(&me, "feed.set", counts("many", 5)).await.unwrap();
@@ -485,12 +596,24 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
         ("Called", "many, from r:local.http"),
         ("Replaces", "How many"),
         ("Starts now", of),
+        ("Its last result", "Cleared"),
         ("Shown as", "How many"),
         ("Starts", of),
         ("Every", "1 minutes"),
         ("With", "{}"),
+        ("Holds to", SHAPE),
+        ("Runs", "At once"),
     ];
     assert_eq!(shown(&home).await, facts(&expected));
+    // Another shape alone is another question, and is shown.
+    let mut shaped = changed(1).await;
+    shaped["shape"]["fields"]["n"]["type"] = json!("string");
+    let other = home.is_asked(&turn, "feed.set", shaped).await;
+    assert_ne!(other, card);
+    let holds = |(label, value): &(String, String)| {
+        label == "Holds to" && value.contains(r#""type":"string""#)
+    };
+    assert!(shown(&home).await.iter().any(holds));
     home.says(card, Verdict::AllowAlways).await.unwrap();
     for minutes in [1, 2] {
         let otherwise = changed(minutes).await;

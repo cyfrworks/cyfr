@@ -1674,7 +1674,7 @@ impl<O: Operation> Admitted<O> {
     }
 
     /// Whether a step of a turn called, whose person may have to be asked.
-    pub(crate) fn is_by_a_turn(&self) -> bool {
+    pub fn is_by_a_turn(&self) -> bool {
         matches!(self.execution(), Some(Execution::Turn { .. }))
     }
 

@@ -31,9 +31,10 @@ use tokio::sync::oneshot;
 use super::{Files, tree};
 use crate::core::files::{FilePath, FolderPath};
 use crate::ops::{
-    FeedDelete, FeedHandlers, FeedSet, FileDelete, FileHandlers, FileMove, FileOffer,
-    FileOfferArgs, FileWrite, ScheduleDelete, ScheduleHandlers, ScheduleSet, ToolserverCall,
-    ToolserverHandlers, WebhookDelete, WebhookHandlers,
+    FeedDelete, FeedHandlers, FeedPause, FeedResume, FeedSet, FileDelete, FileHandlers, FileMove,
+    FileOffer, FileOfferArgs, FileWrite, ScheduleDelete, ScheduleHandlers, SchedulePause,
+    ScheduleResume, ScheduleSet, ToolserverCall, ToolserverHandlers, WebhookDelete,
+    WebhookHandlers,
 };
 use crate::triggers::tests::shipped;
 use crate::{EgressPolicy, LocusClient, Opus};
@@ -312,12 +313,16 @@ impl Home {
         }
         let answered = match named {
             "feed.delete" => by!(FeedDelete, FeedHandlers::delete),
+            "feed.pause" => by!(FeedPause, FeedHandlers::pause),
+            "feed.resume" => by!(FeedResume, FeedHandlers::resume),
             "feed.set" => by!(FeedSet, FeedHandlers::set),
             "file.delete" => by!(FileDelete, FileHandlers::delete),
             "file.move" => by!(FileMove, FileHandlers::r#move),
             "file.offer" => by!(FileOffer, FileHandlers::offer),
             "file.write" => by!(FileWrite, FileHandlers::write),
             "schedule.delete" => by!(ScheduleDelete, ScheduleHandlers::delete),
+            "schedule.pause" => by!(SchedulePause, ScheduleHandlers::pause),
+            "schedule.resume" => by!(ScheduleResume, ScheduleHandlers::resume),
             "schedule.set" => by!(ScheduleSet, ScheduleHandlers::set),
             "toolserver.call" => by!(ToolserverCall, ToolserverHandlers::call),
             "webhook.delete" => by!(WebhookDelete, WebhookHandlers::delete),

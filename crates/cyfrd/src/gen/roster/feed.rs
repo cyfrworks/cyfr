@@ -41,6 +41,26 @@ pub(super) mod feed {
             });
         table
             .operation::<
+                ::opus::ops::FeedPause,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.pause(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::opus::ops::FeedResume,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.resume(call).await })
+                }
+            });
+        table
+            .operation::<
                 ::opus::ops::FeedSet,
             >({
                 let owner = owner.clone();
@@ -65,6 +85,8 @@ pub(super) mod feed {
         held.operation::<::opus::ops::FeedDelete>().await;
         held.operation::<::opus::ops::FeedInspect>().await;
         held.operation::<::opus::ops::FeedList>().await;
+        held.operation::<::opus::ops::FeedPause>().await;
+        held.operation::<::opus::ops::FeedResume>().await;
         held.operation::<::opus::ops::FeedSet>().await;
         held.stream::<::opus::ops::FeedValues>().await;
     }

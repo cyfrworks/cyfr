@@ -209,16 +209,29 @@ impl Fact {
     /// The same of a text that may be long: in pieces, and how much there is
     /// past them.
     pub fn pieces(label: &str, text: &str) -> Vec<Self> {
+        let (mut facts, more) = Self::cut(label, text);
+        if more > 0 {
+            facts.push(Self::said("Not shown", format!("{more} more characters")));
+        }
+        facts
+    }
+
+    /// The same of one that is shown whole or not at all. None where it is too
+    /// long for that.
+    pub fn whole(label: &str, text: &str) -> Option<Vec<Self>> {
+        let (facts, more) = Self::cut(label, text);
+        (more == 0).then_some(facts)
+    }
+
+    /// As much of `text` as there is room for, and how many characters are
+    /// left.
+    fn cut(label: &str, text: &str) -> (Vec<Self>, usize) {
         let text = spelled(text);
         let mut left = text.chars();
         let piece = |_| -> String { left.by_ref().take(PIECE_CHARS).collect() };
         let pieces = (0..PIECES).map(piece).filter(|piece| !piece.is_empty());
-        let mut facts: Vec<_> = pieces.map(|piece| Self::written(label, piece)).collect();
-        match left.count() {
-            0 => {}
-            more => facts.push(Self::said("Not shown", format!("{more} more characters"))),
-        }
-        facts
+        let facts = pieces.map(|piece| Self::written(label, piece)).collect();
+        (facts, left.count())
     }
 }
 

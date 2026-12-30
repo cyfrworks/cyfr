@@ -6,7 +6,7 @@
 // programs they added.
 
 import { type View, button, el } from "./dom.ts";
-import type { Starts } from "./gen/schedule.ts";
+import type { Reagent, Starts } from "./gen/schedule.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
@@ -32,8 +32,7 @@ function time(typed = ""): number {
 }
 
 /** The version of `entry` that was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
-async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Record<string, any>): Promise<{ version?: string }> {
-  if (!called) throw new Missing("Which function it starts is missing.");
+async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Reagent): Promise<{ version?: string }> {
   const answer = await kernel.call("entry.inspect", { entry, webhook: called });
   if (!("webhook" in answer)) return {};
   const { is, version, fills, others } = answer.webhook;
@@ -41,7 +40,7 @@ async function hears(kernel: Ground["kernel"], { entry, function: called, input 
   if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
   if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
   if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
-  if (Object.hasOwn(input ?? {}, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
+  if (Object.hasOwn(input, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
   return version === undefined ? {} : { version };
 }
 
@@ -70,25 +69,26 @@ export function automation(ground: Ground): View {
   /** The same of a webhook, whose function is given what was sent. */
   const receiving = starting.map((field): Field => (field.name === "entry" ? { ...field, like: "r:local.mine" } : field.name === "function" ? { ...field, label: "Function that takes the delivery", like: "api#push" } : field));
   /** What it is to start, which is one of the two and all of it. */
-  const started = ({ entry, function: called, input = {}, thread, note }: Record<string, any>): Starts => {
+  const started = ({ entry, function: called, input, thread, note }: Record<string, any>): Starts => {
     if ((entry || called) && (thread || note)) throw new Missing("It starts a reagent's function, or a note in a thread: clear the other.");
+    if (entry && called && !input) throw new Missing("What the function is started with is missing. {} is nothing.");
     if (entry && called) return { reagent: { entry, function: called, input } };
     if (thread && note) return { thread: { thread, note } };
     if (entry || called) throw new Missing(entry ? "Which function of the reagent it starts is missing." : "Which reagent the function is of is missing.");
     if (thread || note) throw new Missing(thread ? "What the note says is missing." : "Which thread the note goes to is missing.");
     throw new Missing("What it starts is missing: a reagent and its function, or a thread and what the note says.");
   };
-  /** The fields of what is changed, each filled in as it `is`. */
-  const filledIn = (fields: Field[], is: Record<string, unknown>): Field[] => fields.map((field) => ({ ...field, exact: field.kind === undefined, value: field.name in is ? (field.kind === "json" ? JSON.stringify(is[field.name], null, 2) : (is[field.name] as string | number)) : field.kind === "json" ? "{}" : "" }));
-  /** Has what a row shows be paused, or go on: `sets` is the whole of it as it is, at the revision the row shows. */
-  const turns = (paused: boolean, sets: () => Promise<unknown>, again: () => unknown) => {
-    const made = button(paused ? "Pause" : "Resume", async () => {
-      made.disabled = true;
-      const done = await page.does(sets);
-      made.disabled = false;
-      if (done !== undefined) again();
-    });
-    return made;
+  /** The fields of what is changed, each filled in as it `is`. What nobody touches goes back as it was read. */
+  const filledIn = (fields: Field[], is: Record<string, unknown>): Field[] => fields.map((field) => {
+    const was = is[field.name];
+    if (was === undefined) return { ...field, value: field.kind === "json" ? "{}" : "" };
+    return { ...field, was, value: field.kind === "json" ? JSON.stringify(was, null, 2) : (was as string | number) };
+  });
+  /** What there is to change, read as its person opens it. It is not changed from here where a browser keeps a number of it otherwise than it is. */
+  const whole = async <Is extends { exact: boolean }>(reads: Promise<Is>): Promise<Is> => {
+    const is = await reads;
+    if (!is.exact) throw new Missing("It is given a number that this page cannot keep as it is written, so it is not changed from here. Ask your Aqua, or whoever set it.");
+    return is;
   };
 
   const timed: Field[] = [{ name: "title" }, { name: "cron", label: "At (minute hour day month weekday)", optional: true, like: "0 8 * * 1-5" }, { name: "at", label: "Or once, at", optional: true, like: "2027-01-31 08:00" }];
@@ -99,10 +99,9 @@ export function automation(ground: Ground): View {
       return { items: schedules.schedules, next: schedules.next };
     },
     ({ schedule, revision, title, state, starts: what, when: at, next, last }, again) => {
-      const whole = async () => (await kernel.call("schedule.inspect", { schedule })).schedule;
       const change = async () => {
         const { shows, says } = changing.chooses();
-        const is = await page.does(whole, undefined, says);
+        const is = await page.does(() => whole(kernel.call("schedule.inspect", { schedule }).then(({ schedule }) => schedule)), undefined, says);
         if (!is) return;
         const [cron, once] = "cron" in is.when ? [is.when.cron, undefined] : [undefined, is.when.at];
         const day = once === undefined ? undefined : typed(once);
@@ -113,21 +112,18 @@ export function automation(ground: Ground): View {
           if (line && at) throw new Missing("It starts again and again, or once: clear the other.");
           // What was not touched is what it was, to the millisecond.
           const when = line ? { cron: { expression: line, zone: Number(of ?? zone()) } } : { at: once !== undefined && at === day ? once : time(at) };
-          return { schedule, seen: is.revision, title, when, starts: started(rest), paused: is.state === "paused" };
-        }, () => (shows(), again()), `Change ${is.title}`);
+          return { schedule, seen: is.revision, title, when, starts: started(rest) };
+        }, () => (shows(), again()), `Change ${is.title}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
         form.setAttribute("open", "");
         shows(form);
-      };
-      const pauses = async (paused: boolean) => {
-        const { title, when, starts } = await whole();
-        return kernel.call("schedule.set", { schedule, seen: revision, title, when, starts, paused });
       };
       return row(
         title,
         metadata(statePill(state), starts(what), "at" in at ? "Once" : el("code", {}, at.cron.expression), next !== undefined && `Next ${when(next)}`, last && `Last ${when(last.at)}`),
         last?.run !== undefined && button("Last run", () => go({ page: "automation", run: last.run as string })),
         button("Change", change),
-        state !== "over" && turns(state === "active", () => pauses(state === "active"), again),
+        state === "active" && page.act("schedule.pause", { schedule, seen: revision }, again, "Pause"),
+        state === "paused" && page.act("schedule.resume", { schedule, seen: revision }, again, "Resume"),
         page.act("schedule.delete", { schedule }, again),
       );
     },
@@ -149,25 +145,21 @@ export function automation(ground: Ground): View {
       return { items: feeds.feeds, next: feeds.next };
     },
     ({ name, revision, label, state, entry, function: called, every_minutes, last }, again) => {
-      const whole = async () => (await kernel.call("feed.inspect", { name })).feed;
       const change = async () => {
         const { shows, says } = refreshing.chooses();
-        const is = await page.does(whole, undefined, says);
+        const is = await page.does(() => whole(kernel.call("feed.inspect", { name }).then(({ feed }) => feed)), undefined, says);
         if (!is) return;
-        const form = page.form("feed.set", filledIn(kept, { ...is }), (filled) => ({ ...filled, name, seen: is.revision, paused: is.state === "paused" }) as never, () => (shows(), again()), `Change ${is.label}`);
+        const runs = is.state === "paused" ? "It is paused, and runs again once you resume it." : "It then runs at once.";
+        const form = page.form("feed.set", filledIn(kept, { ...is }), (filled) => ({ ...filled, name, seen: is.revision }) as never, () => (shows(), again(), results.again()), `Change ${is.label}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
         form.setAttribute("open", "");
         shows(form);
-      };
-      const pauses = async (paused: boolean) => {
-        const { label, entry, function: called, input, shape, every_minutes } = await whole();
-        return kernel.call("feed.set", { name, seen: revision, label, entry, function: called, input, shape, every_minutes, paused });
       };
       return row(
         label,
         metadata(statePill(state), label !== name && name, el("code", {}, `${entry} ${called}`), `Every ${every_minutes} min`, last && `Last ${when(last.at)}`),
         button("Change", change),
-        turns(state === "active", () => pauses(state === "active"), again),
-        page.act("feed.delete", { name, seen: revision }, again),
+        state === "active" ? page.act("feed.pause", { name, seen: revision }, again, "Pause") : page.act("feed.resume", { name, seen: revision }, again, "Resume"),
+        page.act("feed.delete", { name, seen: revision }, () => (again(), results.again())),
       );
     },
     "There are no feeds.",
@@ -189,10 +181,12 @@ export function automation(ground: Ground): View {
   ends.push(() => results.end());
   const feed = page.form(
     "feed.set",
-    [{ name: "name", like: "weather" }, ...kept],
+    [{ name: "name", like: "weather", names: true }, ...kept],
     (filled) => filled as never,
     () => feeds.again(),
     "New feed",
+    undefined,
+    { of: ({ name = "" }) => name },
   );
 
   const webhooks = page.list(
@@ -212,8 +206,9 @@ export function automation(ground: Ground): View {
     "webhook.create",
     [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...receiving],
     async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
-      const looked = rest.entry ? await hears(kernel, rest) : {};
-      return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) };
+      const starts = started(rest);
+      const looked = "reagent" in starts ? await hears(kernel, starts.reagent) : {};
+      return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts };
     },
     () => webhooks.again(),
     "New webhook",

@@ -18,7 +18,7 @@ export class Page {
   /** That it opened or closed is about to be said. */
   #isTold = false;
   parentElement: Page | undefined;
-  value = "";
+  #value = "";
   disabled = false;
   inert = false;
   checked = false;
@@ -31,6 +31,14 @@ export class Page {
 
   constructor(tagName: string) {
     this.tagName = tagName;
+  }
+
+  get value(): string {
+    return this.#value;
+  }
+  /** A line for a text has no breaks, and a longer text has each of its breaks as one character: a browser drops and changes them as they are given. */
+  set value(text: string) {
+    this.#value = this.tagName === "input" ? text.replace(/[\r\n]/g, "") : this.tagName === "textarea" ? text.replace(/\r\n?/g, "\n") : text;
   }
 
   get innerHTML(): string {

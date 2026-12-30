@@ -1,9 +1,8 @@
 -- SPDX-License-Identifier: Apache-2.0
 -- Copyright 2026 CYFR Works Inc.
 
--- The revision of what its person set a schedule or a feed to, or paused it
--- at, of those their athanor gives (`opus_definitions`). What was here before
--- is at the first, which no other of its name is given.
+-- The revision of what its person set a schedule or a feed to, of those their
+-- athanor gives (`opus_definitions`). What was here before is at the first.
 ALTER TABLE opus_schedules ADD COLUMN defined INTEGER NOT NULL DEFAULT 1;
 ALTER TABLE opus_feeds ADD COLUMN defined INTEGER NOT NULL DEFAULT 1;
 

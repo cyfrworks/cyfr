@@ -104,6 +104,7 @@ pub mod feed {
         Feed {
             entry: ::prima::EntryRef,
             every_minutes: u64,
+            exact: bool,
             feed: ::prima::StandingId,
             function: String,
             input: ::prima::json::Document,
@@ -229,6 +230,158 @@ pub mod feed {
             None
         }
     }
+    /// Have a feed run no more until it is resumed.
+    pub struct FeedPause;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct FeedPauseArgs {
+        pub name: String,
+        pub seen: u64,
+    }
+    ::prima::object_only!(FeedPauseArgs);
+    impl ::std::fmt::Debug for FeedPauseArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FeedPauseArgs")
+        }
+    }
+    impl ::prima::op::Bounded for FeedPauseArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("name", &self.name, 1, 64)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum FeedPauseAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
+        #[serde(rename = "paused")]
+        Paused { name: String },
+    }
+    ::prima::object_only!(FeedPauseAnswer);
+    impl ::std::fmt::Debug for FeedPauseAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FeedPauseAnswer")
+        }
+    }
+    impl ::prima::Operation for FeedPause {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("feed.pause");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Write,
+            planes: &[::prima::Plane::External, ::prima::Plane::Turn],
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::Yes,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "name",
+                kind: "feed",
+            }),
+            labels: &[("name", "Feed"), ("seen", "The revision it is at")],
+            summary: "Have a feed run no more until it is resumed.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
+            ),
+            title: "Pause this feed",
+            sentence: Some(
+                "It runs no more until you resume it. What it last returned stays.",
+            ),
+        };
+        type Args = FeedPauseArgs;
+        type Answer = FeedPauseAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
+    /// Have a feed that is paused go on.
+    pub struct FeedResume;
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct FeedResumeArgs {
+        pub name: String,
+        pub seen: u64,
+    }
+    ::prima::object_only!(FeedResumeArgs);
+    impl ::std::fmt::Debug for FeedResumeArgs {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FeedResumeArgs")
+        }
+    }
+    impl ::prima::op::Bounded for FeedResumeArgs {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("name", &self.name, 1, 64)?;
+            ::prima::op::check_integer(
+                "seen",
+                i128::from(self.seen),
+                1,
+                9007199254740991,
+            )?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub enum FeedResumeAnswer {
+        #[serde(rename = "asked")]
+        Asked { card: ::prima::CardId },
+        #[serde(rename = "resumed")]
+        Resumed { name: String },
+    }
+    ::prima::object_only!(FeedResumeAnswer);
+    impl ::std::fmt::Debug for FeedResumeAnswer {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("FeedResumeAnswer")
+        }
+    }
+    impl ::prima::Operation for FeedResume {
+        const NAME: ::prima::OpName = ::prima::OpName::declared("feed.resume");
+        const DECL: &'static ::prima::OpDecl = &::prima::OpDecl {
+            name: Self::NAME,
+            owner: "opus",
+            effect: ::prima::op::Effect::Execute,
+            planes: &[::prima::Plane::External, ::prima::Plane::Turn],
+            turn_approval: Some(::prima::op::TurnApproval::Scoped),
+            caller: ::prima::op::CallerClass::Person,
+            scope: ::prima::op::ScopeClass::Athanor,
+            kernel_only: false,
+            door: ::prima::op::Door::Sync,
+            fresh: None,
+            replay: ::prima::op::Replay::Safe,
+            reduces_authority: ::prima::op::Reduces::No,
+            recorded: true,
+            resource: Some(::prima::op::Resource {
+                arg: "name",
+                kind: "feed",
+            }),
+            labels: &[("name", "Feed"), ("seen", "The revision it is at")],
+            summary: "Have a feed that is paused go on.",
+            args_schema: Some(
+                "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
+            ),
+            title: "Resume this feed",
+            sentence: Some(
+                "It runs now, and goes on under your name until you pause or end it, whether you are here or not.",
+            ),
+        };
+        type Args = FeedResumeArgs;
+        type Answer = FeedResumeAnswer;
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
+        }
+    }
     /// Keep what a reagent's function returns fresh, for a page to read by name.
     pub struct FeedSet;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
@@ -240,12 +393,6 @@ pub mod feed {
         pub input: ::prima::json::Document,
         pub label: String,
         pub name: String,
-        #[serde(
-            default,
-            deserialize_with = "::prima::op::present",
-            skip_serializing_if = "Option::is_none"
-        )]
-        pub paused: Option<bool>,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -326,13 +473,12 @@ pub mod feed {
                 ("input", "With"),
                 ("label", "Shown as"),
                 ("name", "Called"),
-                ("paused", "Paused"),
                 ("seen", "The revision it is changed from"),
                 ("shape", "Holds to"),
             ],
             summary: "Keep what a reagent's function returns fresh, for a page to read by name.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"paused\":{\"description\":\"Paused\",\"type\":\"boolean\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
             ),
             title: "Keep this fresh",
             sentence: Some(
@@ -545,6 +691,16 @@ pub mod feed {
             &self,
             call: ::sanctum::Admitted<FeedList>,
         ) -> ::prima::task::BoxFuture<'_, Result<FeedListAnswer, ::prima::Refusal>>;
+        /// Have a feed run no more until it is resumed.
+        fn pause(
+            &self,
+            call: ::sanctum::Admitted<FeedPause>,
+        ) -> ::prima::task::BoxFuture<'_, Result<FeedPauseAnswer, ::prima::Refusal>>;
+        /// Have a feed that is paused go on.
+        fn resume(
+            &self,
+            call: ::sanctum::Admitted<FeedResume>,
+        ) -> ::prima::task::BoxFuture<'_, Result<FeedResumeAnswer, ::prima::Refusal>>;
         /// Keep what a reagent's function returns fresh, for a page to read by name.
         fn set(
             &self,
@@ -566,12 +722,15 @@ pub mod feed {
             .with::<FeedDelete>()
             .with::<FeedInspect>()
             .with::<FeedList>()
+            .with::<FeedPause>()
+            .with::<FeedResume>()
             .with::<FeedSet>()
             .with_stream::<FeedValues>()
     }
 }
 pub use feed::{
     FeedDelete, FeedDeleteAnswer, FeedDeleteArgs, FeedHandlers, FeedInspect,
-    FeedInspectAnswer, FeedInspectArgs, FeedList, FeedListAnswer, FeedListArgs, FeedSet,
-    FeedSetAnswer, FeedSetArgs, FeedValues, FeedValuesSubject,
+    FeedInspectAnswer, FeedInspectArgs, FeedList, FeedListAnswer, FeedListArgs,
+    FeedPause, FeedPauseAnswer, FeedPauseArgs, FeedResume, FeedResumeAnswer,
+    FeedResumeArgs, FeedSet, FeedSetAnswer, FeedSetArgs, FeedValues, FeedValuesSubject,
 };

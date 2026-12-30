@@ -54,6 +54,8 @@ export interface Field {
   like?: string;
   /** Its text is read to the letter: the spaces at its ends are its own. */
   exact?: boolean;
+  /** What is sent where nobody touched it: a control does not show every text, nor every document, as it is. */
+  was?: unknown;
   /** A control of its own, of several parts, in the place of one of `kind`. */
   make?(): Control;
 }
@@ -359,7 +361,9 @@ export class Page implements View {
           if (there.now) return stands(there.now.says, there);
           seen = there.revision;
         }
-        const asked = await args(filled, seen);
+        const asking = args(filled, seen);
+        // Sent as it is pressed, unless something is looked at first.
+        const asked = asking instanceof Promise ? await asking : asking;
         if (isOver()) return undefined;
         // Asked as it is sent: another form for the same may have sent one while this one looked.
         if (sent.waiting.has(key)) return undefined;
@@ -613,7 +617,31 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
   };
 }
 
-function control({ kind = "text", value, options = [], choices, optional, like, exact, make }: Field, label: string): Control {
+/** The first number in the JSON `text` that is another once it was read here and sent: past what a double holds, or one that is written as no integer and is sent as one. */
+function lost(text: string): string | undefined {
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    if (token.startsWith('"')) continue;
+    const [number, isWhole] = [Number(token), /^-?\d+$/.test(token)];
+    if (isWhole ? !Number.isSafeInteger(number) || Object.is(number, -0) : !Number.isFinite(number) || /^-?\d+$/.test(String(number))) return token;
+  }
+  return undefined;
+}
+
+/** The JSON object that is written as `typed` in what is called `label`. Fails, and says why, where it is none: what a person wrote is never left out unsaid. */
+function object(typed: string, label: string): object {
+  let said: unknown;
+  try {
+    said = JSON.parse(typed);
+  } catch {
+    said = undefined;
+  }
+  if (typeof said !== "object" || said === null || Array.isArray(said)) throw new Missing(`${label} cannot be read. It is a JSON object, like {"city": "Oslo"}.`);
+  const other = lost(typed);
+  if (other !== undefined) throw new Missing(`${label} has the number ${other}, which this page cannot send as it is written.`);
+  return said;
+}
+
+function control({ kind = "text", value, options = [], choices, optional, like, exact, was, make }: Field, label: string): Control {
   if (make) return make();
   const first = value === undefined ? "" : String(value);
   if (choices) return picker(label, choices, { value: first, ...(optional ? { optional } : {}) });
@@ -625,17 +653,14 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
   const element =
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
   element.value = kind === "choice" ? first || (options[0]?.[0] ?? "") : first;
+  /** As it is shown at first, which is not always as it was given. */
+  const began = element.value;
   const read = (): Value => {
+    if (was !== undefined && element.value === began) return was;
     const typed = kind === "long" || exact ? element.value : element.value.trim();
     if (typed === "") return undefined;
     if (kind === "number") return Number.isFinite(Number(typed)) ? Number(typed) : undefined;
-    if (kind !== "json") return typed;
-    try {
-      const said: unknown = JSON.parse(typed);
-      return typeof said === "object" && said !== null && !Array.isArray(said) ? said : undefined;
-    } catch {
-      return undefined;
-    }
+    return kind === "json" ? object(typed, label) : typed;
   };
   return { element, read, clear: () => void (element.value = kind === "choice" ? element.value : first) };
 }

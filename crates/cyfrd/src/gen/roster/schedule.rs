@@ -40,6 +40,26 @@ pub(super) mod schedule {
                 }
             });
         table
+            .operation::<
+                ::opus::ops::SchedulePause,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.pause(call).await })
+                }
+            });
+        table
+            .operation::<
+                ::opus::ops::ScheduleResume,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.resume(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::opus::ops::ScheduleSet,
             >(
@@ -64,6 +84,8 @@ pub(super) mod schedule {
         held.operation::<::opus::ops::ScheduleDelete>().await;
         held.operation::<::opus::ops::ScheduleInspect>().await;
         held.operation::<::opus::ops::ScheduleList>().await;
+        held.operation::<::opus::ops::SchedulePause>().await;
+        held.operation::<::opus::ops::ScheduleResume>().await;
         held.operation::<::opus::ops::ScheduleSet>().await;
     }
 }
