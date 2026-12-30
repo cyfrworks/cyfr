@@ -62,6 +62,41 @@ pub fn from_wire(source: &mut [u8]) -> Secret<Vec<u8>> {
     secret
 }
 
+/// The most stack that one cipher or one MAC writes below `leaving_nothing`'s
+/// frame on any backend picked at run time on x86_64, in a debug or a release
+/// build: 18,912 bytes at most, those of AES-GCM over VAES-512 in a debug
+/// build, rounded up to five pages.
+const STACK_BYTES: usize = 20 * 1024;
+
+/// What `work` gives, once the stack that it used is zeroed. A library makes
+/// copies of the key it is given there, whole or in a form the key is read
+/// back from, and they stand in the thread's stack after the call until
+/// something happens to write over them. `work` puts what is secret of its
+/// own answer into memory the caller holds, since what it returns is moved
+/// through frames that this does not reach.
+#[inline(never)]
+pub(crate) fn leaving_nothing<T>(work: impl FnOnce() -> T) -> T {
+    let done = below(work);
+    wipe_below();
+    done
+}
+
+/// The whole of `work` in a frame of its own below its caller's, so that the
+/// wipe reaches every copy it makes: inlined, a key's first copy would stand
+/// in the caller's frame.
+#[inline(never)]
+fn below<T>(work: impl FnOnce() -> T) -> T {
+    work()
+}
+
+/// Zeroes the stack below its caller's frame.
+#[inline(never)]
+fn wipe_below() {
+    let mut below = [0u64; STACK_BYTES / 8];
+    below.zeroize();
+    std::hint::black_box(&below);
+}
+
 /// Whether two texts of bytes are the same, in time that depends on their
 /// lengths alone: every MAC, digest and token is compared by this.
 pub fn eq_ct(a: &[u8], b: &[u8]) -> bool {
