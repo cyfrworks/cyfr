@@ -8,7 +8,7 @@ use std::net::SocketAddr;
 
 use prima::teller::{Binding, CredentialKind, Grant, GrantCode, Held, OauthBinding};
 use sanctum::ops::{VaultAuthorize, VaultProviders};
-use sanctum::testing::answers_kept;
+use sanctum::testing::{answers_kept, enters_anew, renews};
 use sanctum::{Addresses, CameBack};
 
 use super::*;
@@ -57,6 +57,39 @@ impl Addresses for Late {
     fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
         self.0.advance_ms(GRANT_MS);
         Box::pin(async { Ok(address()) })
+    }
+}
+
+/// Something is written of Alice's account while the provider's host is being
+/// found: after the account was looked at, and before it is asked to be
+/// renewed.
+struct Meanwhile<'a>(&'a Sanctum, Writes);
+
+impl Addresses for Meanwhile<'_> {
+    fn pin<'a>(&'a self, _host: &'a str, _port: u16) -> BoxFuture<'a, Result<SocketAddr, Refusal>> {
+        Box::pin(async {
+            self.1.to(self.0).await;
+            Ok(address())
+        })
+    }
+}
+
+/// What is written of an account that somebody has leave to use.
+#[derive(Clone, Copy)]
+enum Writes {
+    /// The home renewed it: it is the same one.
+    Renewed,
+    /// Its person authorized it again: it is another.
+    Another,
+}
+
+impl Writes {
+    async fn to(self, sanctum: &Sanctum) {
+        let entry = EntryId::parse(ACCOUNT).unwrap();
+        match self {
+            Self::Renewed => renews(sanctum, entry).await,
+            Self::Another => enters_anew(sanctum, entry).await,
+        }
     }
 }
 
@@ -1009,6 +1042,122 @@ async fn what_was_allowed_with_an_account_ends_as_it_is_authorized_again() {
     assert_eq!((again.revision, again.entered), (3, 3));
     assert!(allowed(5).await.is_none());
     assert_eq!(answers_kept(&home.sanctum, person).await, 0);
+}
+
+/// Leave that was given for an account and not used yet is for that one,
+/// however often the home renews it. Once its person authorized it again, as
+/// somebody else it may be, or narrowed it, nothing is sent with it by leave
+/// of before, whether or not its token is about to run out.
+#[tokio::test]
+async fn leave_of_before_attaches_no_account_that_is_another_since() {
+    let home = home();
+    let ends = home.now() + 30_000;
+    let me = home.connected(Some(ends)).await;
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let [one, two, three] = [
+        home.attaches(&me, 1).await,
+        home.attaches(&me, 2).await,
+        home.attaches(&me, 3).await,
+    ];
+    home.tells(tokens("tokens 2", Some(ends + 60 * MINUTE_MS), None));
+    let renewed = vault.renewed(one, &pins).await.unwrap();
+    assert_eq!(home.sends(renewed).await.envelope.0, "tokens 2");
+    // It was allowed as revision 1, and is the same account as revision 2.
+    let still = vault.renewed(two, &pins).await.unwrap();
+    assert_eq!(home.sends(still).await.envelope.0, "tokens 2");
+
+    let refuses = async |allowed| {
+        let grants = home.grants().len();
+        let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
+        let why = (refused.class, refused.reason.as_str());
+        assert_eq!(why, (Class::Stale, "revision_not_next"));
+        assert_eq!(home.grants().len(), grants);
+    };
+    let state = home.sent(&me, an_account(ACCOUNT, 3)).await;
+    home.tells(tokens("another's tokens", None, None));
+    home.back(&me, &state).await.unwrap();
+    refuses(three).await;
+    let anew = vault.renewed(home.attaches(&me, 4).await, &pins).await;
+    let anew = home.sends(anew.unwrap()).await;
+    assert_eq!(anew.envelope.0, "another's tokens");
+
+    let state = home.sent(&me, an_account(ACCOUNT, 4)).await;
+    home.tells(tokens("tokens 4", Some(home.now() + 30_000), None));
+    let before = home.attaches(&me, 5).await;
+    home.back(&me, &state).await.unwrap();
+    refuses(before).await;
+
+    let before = home.attaches(&me, 6).await;
+    let mut to = an_account(ACCOUNT, 1)["destination"].take();
+    to["paths"] = json!(["/v1"]);
+    home.seals();
+    let narrower = json!({ "entry": ACCOUNT, "destination": to });
+    answer(home.update(&me, narrower).await);
+    refuses(before).await;
+}
+
+/// An account may be written after it was looked at and before the provider is
+/// asked to renew it, or asked again: whoever wrote it may have gone, with
+/// what they wrote still on its way. What is asked for, and what goes with the
+/// request, is then of the account that leave was given for, or of none.
+#[tokio::test]
+async fn an_account_is_renewed_as_the_one_that_leave_was_given_for() {
+    // What goes with a request that was allowed before `writes`, which comes
+    // before the provider is asked the first time or the second, and the
+    // revision of each account the provider was asked to renew.
+    let asked_for = async |first: bool, writes: Writes| {
+        let home = home();
+        let me = home.connected(Some(home.now() + 30_000)).await;
+        let allowed = home.attaches(&me, 1).await;
+        let vault = home.sanctum.vault();
+        let came_to = if first {
+            home.tells(tokens("renewed", None, None));
+            let during = Meanwhile(&home.sanctum, writes);
+            vault.renewed(allowed, &during).await
+        } else {
+            let sanctum = home.sanctum.clone();
+            // The provider may have taken the token, and granted nothing.
+            let lost = move |_: &Job| {
+                let written = std::thread::spawn(move || {
+                    let runtime = tokio::runtime::Builder::new_current_thread().build();
+                    runtime.unwrap().block_on(writes.to(&sanctum));
+                });
+                written.join().unwrap();
+                Answer::Refused {
+                    why: TellerRefusal::GrantFailed,
+                    sent: true,
+                }
+            };
+            let _ = home.teller.clone().goes_by(lost, Vec::new());
+            home.tells(tokens("renewed", None, None));
+            vault.renewed(allowed, &Pins::default()).await
+        };
+        let asked = home.grants().into_iter();
+        let renewals: Vec<_> = asked
+            .filter_map(|(_, grant)| match grant {
+                Grant::Refresh { account, .. } => Some(account.binding.revision),
+                _ => None,
+            })
+            .collect();
+        home.teller.forgets();
+        let sent = match came_to {
+            Ok(allowed) => Ok(home.sends(allowed).await),
+            Err(why) => Err(why.reason.as_str().to_owned()),
+        };
+        let sent = sent.map(|it| (it.binding.revision, it.envelope.0));
+        (sent, renewals)
+    };
+    let another = Err("revision_not_next".to_owned());
+    let renewed = Ok((3, "renewed".to_owned()));
+    let first = asked_for(true, Writes::Another).await;
+    assert_eq!(first, (another.clone(), vec![]));
+    let again = asked_for(false, Writes::Another).await;
+    assert_eq!(again, (another, vec![1]));
+    // One that the home renewed itself is the same account.
+    let first = asked_for(true, Writes::Renewed).await;
+    assert_eq!(first, (renewed.clone(), vec![2]));
+    let again = asked_for(false, Writes::Renewed).await;
+    assert_eq!(again, (renewed, vec![1, 2]));
 }
 
 /// What the home renews of an account is the one its person authorized.
