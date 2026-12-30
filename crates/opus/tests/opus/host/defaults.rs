@@ -211,6 +211,44 @@ async fn a_run_goes_on_with_nothing_made_since_by_the_same_name() {
     }
 }
 
+/// Whatever became of its entry, a run ends as its runner says, and what it
+/// returned is there.
+#[tokio::test]
+async fn a_run_ends_whose_entry_was_made_anew_or_removed() {
+    for status in ["completed", "failed"] {
+        for is_made_anew in [true, false] {
+            let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+            home.holds_reagent("asks", addressed()).await;
+            let (run, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
+            if is_made_anew {
+                home.makes_anew("asks", addressed(), OTHER_BYTES).await;
+            } else {
+                home.removes(ASKS).await;
+            }
+            let (callback, outcome) = match status {
+                "completed" => (Callback::Complete, completed(&runner, 200)),
+                _ => (Callback::Fail, failed(&runner)),
+            };
+            runner.call(callback, &outcome).await.ok();
+            let ended = home.run(run).await.unwrap();
+            let RunState::Ended(end) = ended.state else {
+                panic!("{status} goes on: {:?}", ended.state)
+            };
+            assert_eq!(matches!(end, RunEnd::Completed(_)), status == "completed");
+            assert_eq!(ended.answered, None);
+        }
+    }
+}
+
+fn failed(runner: &Runner) -> String {
+    let outcome = json!({
+        "attempt": runner.attempt.attempt, "execution_id": runner.attempt.execution_id,
+        "fence": 1, "status": "failed", "uncertain": [], "error": "it failed",
+        "abandoned": false,
+    });
+    json!({ "outcome": outcome }).to_string()
+}
+
 /// A component with a custom section of no name, which does nothing either.
 const OTHER_BYTES: &[u8] = b"\0asm\x0d\0\x01\0\0\x01\0";
 

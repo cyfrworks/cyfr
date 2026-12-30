@@ -632,6 +632,8 @@ pub(crate) struct Run {
     pub(crate) artifact: Option<Digest>,
     /// What its person had changed of the entry's defaults as it began.
     pub(crate) changes: Option<String>,
+    /// The most bytes it may return.
+    pub(crate) most_output: Option<u64>,
     pub(crate) function: String,
     pub(crate) origin: Origin,
     pub(crate) standing: Option<StandingId>,
@@ -696,6 +698,7 @@ impl Record for Run {
                 .map(|digest| Digest::parse(&digest).map_err(|_| CORRUPT))
                 .transpose()?,
             changes: optional(row, "changes")?,
+            most_output: number(row, "most_output")?,
             function: row.text("function")?.to_owned(),
             origin: Origin::from_name(row.text("origin")?).ok_or(CORRUPT)?,
             standing: standing_id(row)?,
@@ -842,6 +845,7 @@ pub(crate) struct Admits<'a> {
     pub(crate) entry: &'a EntryRef,
     pub(crate) manifest: Digest,
     pub(crate) artifact: Digest,
+    pub(crate) most_output: u64,
     pub(crate) changes: Option<&'a str>,
     pub(crate) function: &'a str,
     /// The function's arguments by name.
@@ -893,6 +897,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("manifest", Value::Text(&manifest)),
         ("artifact", Value::Text(&artifact)),
         ("changes", new.changes.map_or(Value::Null, Value::Text)),
+        ("most_output", stored(new.most_output)),
         ("function", Value::Text(new.function)),
         ("origin", Value::Text(new.origin.name())),
         ("standing_id", text(&standing)),

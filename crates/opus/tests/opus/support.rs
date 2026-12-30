@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use arca::testkit::opening_in;
 use arca::{FileStanding, Lane, LeaseKeeper, Quota};
-use compendium::ops::{EntryActivate, EntryDeactivate};
+use compendium::ops::{EntryActivate, EntryDeactivate, EntryRemove};
 use compendium::testkit::FakeBuilds;
 use compendium::{Acted, Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
@@ -580,6 +580,16 @@ impl Home {
         let call = gate.admit::<EntryActivate>(&person(self.me), call).await;
         let activated = self.compendium.entries().activate(call.unwrap()).await;
         assert!(matches!(activated.unwrap(), Acted::Done(_)));
+    }
+
+    /// `entry.remove` by the home's first person.
+    pub async fn removes(&self, entry: &str) {
+        let args = json!({ "entry": entry });
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<EntryRemove>(&person(self.me), call).await;
+        let removed = self.compendium.entries().remove(call.unwrap()).await;
+        assert!(matches!(removed.unwrap(), Acted::Done(_)));
     }
 
     /// `entry.deactivate` by the home's first person.

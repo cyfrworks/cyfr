@@ -177,8 +177,14 @@ impl Live<'_, '_> {
     }
 
     /// Which case its function `returned`, as the version that ran declares
-    /// what it returns. None of one that declares no `result`.
+    /// what it returns. None of one that declares no `result`, nor where that
+    /// version is there no more: its run ends all the same.
     fn case_of(&self, of: &Of, returned: &Value) -> Result<Option<Answered>, Refusal> {
+        match self.runnable(of) {
+            Ok(_) => {}
+            Err(why) if undecided(&why) => return Err(why),
+            Err(_) => return Ok(None),
+        }
         let entries = of.compendium.entries();
         let functions = entries.inspect(&self.rows, &self.run.entry)?.functions;
         let function = functions.as_ref();
