@@ -36,13 +36,13 @@ main() {
     else
         arch="$(detect_arch)"
     fi
-    version="$(resolve_version)"
-
     if [ "$os" = "windows" ]; then
         ext="zip"
     else
         ext="tar.gz"
     fi
+    extractor="$(archive_extractor "$ext")"
+    version="$(resolve_version)"
 
     archive="cyfr_${version}_${os}_${arch}.${ext}"
     url="https://github.com/${GITHUB_REPO}/releases/download/${version}/${archive}"
@@ -71,7 +71,7 @@ main() {
     verify_checksum "$tmpdir" "$archive"
 
     printf "Extracting...\n"
-    extract "$tmpdir/$archive" "$tmpdir" "$ext"
+    extract "$tmpdir/$archive" "$tmpdir" "$ext" "$extractor"
 
     install_binary "$tmpdir/$binary" "$install_target"
 
@@ -306,8 +306,7 @@ release_curl() {
         printf "Error: curl is required to download CYFR releases over HTTPS.\n" >&2
         return 1
     fi
-    # -q keeps curl's configuration file out of release requests.
-    curl -q --proto '=https' --proto-redir '=https' "$@"
+    curl --proto '=https' --proto-redir '=https' "$@"
 }
 
 # The HTTP status $1 answers, after its redirects, or nothing where none
@@ -463,14 +462,37 @@ verify_signature() {
     fi
 }
 
+archive_extractor() {
+    if [ "$1" = zip ]; then
+        # Git Bash's tar is GNU tar. Windows' own tar reads the release ZIP.
+        if command -v cygpath >/dev/null 2>&1 &&
+            windows_dir="$(cygpath -u "${SYSTEMROOT:-${SystemRoot:-C:/Windows}}")" &&
+            [ -x "$windows_dir/System32/tar.exe" ]; then
+            printf '%s\n' "$windows_dir/System32/tar.exe"
+            return
+        fi
+        printf "Error: Windows tar.exe is required to extract the release ZIP. Run the installer in Git Bash on a supported Windows installation.\n" >&2
+    elif command -v tar; then
+        return
+    else
+        printf "Error: tar is required to extract the release archive. Install tar and run the installer again.\n" >&2
+    fi
+    return 1
+}
+
 extract() {
     archive="$1"
     dest="$2"
     ext="$3"
+    extractor="$4"
 
     case "$ext" in
-        tar.gz) tar -xzf "$archive" -C "$dest" ;;
-        zip)    unzip -qo "$archive" -d "$dest" ;;
+        tar.gz) "$extractor" -xzf "$archive" -C "$dest" ;;
+        zip)
+            archive="$(cygpath -w "$archive")"
+            dest="$(cygpath -w "$dest")"
+            "$extractor" -xf "$archive" -C "$dest"
+            ;;
         *)
             printf "Error: unsupported archive format: %s\n" "$ext" >&2
             exit 1
@@ -502,19 +524,26 @@ resolve_path() {
     p="$1"
     n=0
     while [ "$n" -le 40 ]; do
-        d="$(CDPATH= cd -P -- "$(dirname -- "$p")" 2>/dev/null && pwd)" || return 1
+        if ! d="$(CDPATH= cd -P -- "$(dirname -- "$p")" 2>/dev/null && pwd)"; then
+            if [ "$n" -gt 0 ]; then
+                printf 'Error: %s is a link to %s, whose folder is missing or inaccessible. Remove the link or set CYFR_INSTALL_DIR to another folder.\n' "$1" "$p" >&2
+                return 1
+            fi
+            break
+        fi
         p="${d%/}/$(basename -- "$p")"
         if [ ! -L "$p" ]; then
             printf '%s\n' "$p"
             return
         fi
-        t="$(readlink "$p")" || return 1
+        t="$(readlink "$p")" || break
         case "$t" in
             /*) p="$t" ;;
             *) p="${d%/}/$t" ;;
         esac
         n=$((n + 1))
     done
+    printf 'Error: could not resolve the installation path %s; nothing was installed.\n' "$1" >&2
     return 1
 }
 
@@ -522,10 +551,7 @@ resolve_path() {
 # installed app or owned by a system package before any downloads.
 resolve_install_target() {
     dest="$1"
-    if ! real="$(resolve_path "$dest")"; then
-        printf 'Error: could not resolve the installation path %s; nothing was installed.\n' "$dest" >&2
-        exit 1
-    fi
+    real="$(resolve_path "$dest")" || exit 1
     case "$real" in
         *.app/Contents/*|*/Caskroom/*|/opt/cyfr/*|*/cyfr-desktop/resources/*)
             printf "Error: %s is %s, inside an installed app, which this script does not change; nothing was installed. Remove that app first, or set CYFR_INSTALL_DIR to another folder.\n" "$dest" "$real" >&2

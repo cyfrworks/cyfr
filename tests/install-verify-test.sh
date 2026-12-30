@@ -283,9 +283,9 @@ run_case "a missing bundle is refused even with CYFR_ALLOW_UNVERIFIED=1" fail \
      verify_signature '$fixture' '$bundle_url' 1.2.3" \
     "could not be downloaded"
 
-run_case "release downloads require HTTPS on the initial request and every redirect" ok \
+run_case "release downloads keep curl configuration and require HTTPS throughout" ok \
     "curl() {
-         [ \"\$*\" = '-q --proto =https --proto-redir =https -fsSL -o $fixture/archive https://example.invalid/archive' ]
+         [ \"\$*\" = '--proto =https --proto-redir =https -fsSL -o $fixture/archive https://example.invalid/archive' ]
      }
      download https://example.invalid/archive '$fixture/archive'"
 
@@ -473,6 +473,36 @@ ln -s loop "$dests/bin/loop"
 run_case "an installation destination with a symlink loop is refused" fail \
     "resolve_install_target '$dests/bin/loop'" \
     "could not resolve the installation path"
+gone="$dests/Removed.app/Contents/Resources/cyfr"
+ln -s "$gone" "$dests/bin/removed"
+run_case "a dangling link names its target and what to do" fail \
+    "resolve_install_target '$dests/bin/removed'" \
+    "$dests/bin/removed is a link to $gone, whose folder is missing or inaccessible. Remove the link or set CYFR_INSTALL_DIR to another folder."
+
+# A Unix shell on Windows can have a GNU tar on PATH. The ZIP needs
+# Windows' tar and Windows paths, and a missing tool must stop discovery.
+win="$fixture/windows"
+mkdir -p "$win/System32"
+windows_shell="uname() { case \"\$1\" in -s) echo MINGW64_NT ;; -m) echo x86_64 ;; esac; }
+     SYSTEMROOT='C:/Windows'
+     cygpath() { case \"\$1\" in -u) echo '$win' ;; -w) printf 'C:/tmp/%s\\n' \"\${2##*/}\" ;; esac; }"
+run_case "missing Windows tar is reported before release discovery" fail \
+    "$windows_shell
+     resolve_version() { echo 'unexpected release discovery' >&2; return 1; }
+     main" \
+    "Windows tar.exe is required to extract the release ZIP"
+case "$output" in *"unexpected release discovery"*) failures=$((failures + 1)) ;; esac
+cat >"$win/System32/tar.exe" <<'TAR'
+#!/bin/sh
+[ "$#" -eq 4 ] && [ "$1" = -xf ] && [ "$2" = 'C:/tmp/cyfr.zip' ] &&
+    [ "$3" = -C ] && [ "$4" = 'C:/tmp/unpacked' ]
+TAR
+chmod +x "$win/System32/tar.exe"
+run_case "a Windows ZIP uses Windows tar and Windows paths" ok \
+    "$windows_shell
+     unzip() { return 88; }
+     extractor=\$(archive_extractor zip)
+     extract /tmp/cyfr.zip /tmp/unpacked zip \"\$extractor\""
 
 # A Mac is Apple silicon, asked of the processor (a shell under Rosetta
 # reads x86_64 from uname there); an Intel Mac is refused in one sentence.
