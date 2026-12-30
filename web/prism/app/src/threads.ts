@@ -135,6 +135,8 @@ export class Threads {
   #found: { thread: string; at: number } | undefined;
   #answers: Answers = "known";
   #looking = 0;
+  /** The open one that is being read by itself, because the list that is shown has it not. */
+  #finding: string | undefined;
   #next: string | undefined;
   /** All of the person's own that are in use were listed. */
   #isWhole = false;
@@ -318,12 +320,24 @@ export class Threads {
     this.#draw();
   }
 
-  /** `thread` is the one that is open, once the list has it: today's too is one of its day, and stays that as the day ends. */
+  /** `thread` is the one that is open, once the home said which it is: today's too is one of its day, and stays that as the day ends. The list that is shown may be of others, so it is read by itself where it is in none. */
   opens(thread: string): void {
-    if (this.#here === thread || !this.#said.get(thread)?.listed) return;
+    if (this.#here === thread) return;
+    if (!this.#said.get(thread)?.listed) return void this.#finds(thread);
     this.#here = thread;
     void this.look();
     this.#draw();
+  }
+
+  async #finds(thread: string): Promise<void> {
+    if (this.#finding === thread) return;
+    this.#finding = thread;
+    const now = await this.#row(thread).catch(() => undefined);
+    // One that could not be read is looked for again with the next reading of the list.
+    if (this.#finding === thread) this.#finding = undefined;
+    if (!now) return;
+    this.#says(thread, own(now));
+    this.#changed();
   }
 
   /** Has the home change `thread`, one change at a time. It is refused as the home refuses it. */

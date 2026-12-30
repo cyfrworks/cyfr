@@ -67,7 +67,8 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     if (t !== "op") return;
     const why = checkedCall(op, args);
     if (why) return tells({ epoch: under, msg: { t: "ret", id, refusal: { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" } } });
-    const held = op in answers ? await answers[op] : defaults[op] ?? reads(op, args);
+    const given = answers[op];
+    const held = op in answers ? await (typeof given === "function" ? given(args) : given) : defaults[op] ?? reads(op, args);
     const msg = held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } };
     tells({ epoch: under, msg });
   }
@@ -852,6 +853,37 @@ test("a page that is left open overnight says the day of the thread it writes to
       // A day with no thread yet is one from its first words on.
       assert.deepEqual(at.asked("message.send")[1], { body: "good morning", ...(hasNext || !there ? { thread: next } : {}) }, name);
     }
+  }
+});
+
+test("which day's thread is open is known whatever the list shows: one that was begun while those put away are listed is of its day the next morning", async (t) => {
+  const row = { id: THREAD, kind: "daily", day, title: "", archived: false, at: 1 };
+  const that = new Date(day * 86_400_000).toLocaleDateString(undefined, { timeZone: "UTC", dateStyle: "medium" });
+  for (const how of ["back again", "nothing lost"]) {
+    t.mock.timers.reset();
+    t.mock.timers.enable({ apis: ["setTimeout", "Date"], now: day * 86_400_000 + 80_000_000 });
+    const answers: Record<string, unknown> = { "thread.list": { threads: { threads: [] } }, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } };
+    const at = await opened(1200, answers);
+    const { type, stands } = composer(at);
+    const list = at.body.classed("threads")[0] as Page;
+    await at.press("Show those put away", list);
+    // As the home has it: among those in use, and in no list of those put away.
+    let isBegun = false;
+    answers["thread.list"] = ({ archived }: Json) => ({ threads: { threads: isBegun && !archived ? [row] : [] } });
+    type("good evening");
+    isBegun = true;
+    await at.press("Send");
+    type("a late thought");
+    const night = (day + 1) * 86_400_000 + 1500 - Date.now();
+    if (how === "back again") at.home("lost");
+    if (how === "back again") t.mock.timers.setTime(Date.now() + night);
+    else t.mock.timers.tick(night);
+    if (how === "back again") at.home("live", { epoch: 2 });
+    await at.turns();
+    const current = () => list.classed("thread-link").filter((link) => link.getAttribute("aria-current") === "page").map(({ textContent }) => textContent);
+    assert.deepEqual([at.heading(), stands()[0], current()], [that, "a late thought", []], how);
+    await at.press("Send");
+    assert.deepEqual(at.asked("message.send").at(-1), { thread: THREAD, body: "a late thought" });
   }
 });
 
