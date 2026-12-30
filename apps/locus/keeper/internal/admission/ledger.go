@@ -151,8 +151,8 @@ func (e *Entry) IsMachine() bool { return e.vm }
 
 func (e *Entry) class() Class { return Kinds[e.Kind] }
 
-// startNeed is the room e's start needs beside its relay's: its class's allowance, and the
-// VM's own beside it for a session whose VM is not yet admitted, the start
+// startNeed is the room e's start needs beside its relay's: its class's
+// allowance, and the VM's own beside it for a session whose VM is not yet admitted, the start
 // that boots it, or what a VM gave back while it was quiet, which it takes
 // again before the session runs (owed); a VM placed alone, booted for a
 // folder's reset or retirement, its own alone; and one asleep, that is to
@@ -440,9 +440,10 @@ func (l *Ledger) free(in map[*Entry]bool, now time.Time) uint64 {
 // alone then leave about GrowSpareBytes of the pool for what a program takes
 // next. Where the work holds more than that leaves, memory the kernel cannot
 // take back, it is GrowSpareBytes beyond what it holds, up to where the pool
-// ends for it, the relays' part aside, so a program is slowed for what it takes at once and not for what
-// it held at the last reading. A VM holds that reading, or what it was let
-// hold (Grow) or take again (Stir) since the reading was begun.
+// ends for it, the relays' part aside, so a program is slowed for what it
+// takes at once and not for what it held at the last reading. A VM holds that
+// reading, or what it was let hold (Grow) or take again (Stir) since the
+// reading was begun.
 func (l *Ledger) SlowAt() uint64 {
 	var held, runners, relays uint64
 	for _, e := range l.admitted {
@@ -655,6 +656,9 @@ func (l *Ledger) Drop(e *Entry, now time.Time) Events {
 // RelayEnded says at now that e's relay is gone, or that e never had one: what the
 // pool was charged for it is free, though e may hold its group for longer.
 func (l *Ledger) RelayEnded(e *Entry, now time.Time) Events {
+	if e.Relay == 0 {
+		return Events{}
+	}
 	e.Relay = 0
 	return l.step(now, false)
 }

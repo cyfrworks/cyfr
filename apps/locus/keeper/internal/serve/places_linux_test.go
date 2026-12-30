@@ -428,19 +428,22 @@ func TestAPlaceIsMeasuredFromItsSpawnUntilItsRelease(t *testing.T) {
 
 // A place's relay is a process of its own that its spawn's group does not hold: the
 // pool is charged for it from the place's admission, before any reading, until the
-// relay has ended, though the group stays; its role is told the group's own reading
-// alone. A spawn refused before it had a relay gives its room back the same.
+// relay has ended, though the spawn runs on; its role is told the group's own reading
+// alone. A spawn refused before it had a relay gives that room back as it ends.
 func TestThePoolIsChargedForARelayFromItsPlaceUntilItEnds(t *testing.T) {
 	for _, started := range []bool{true, false} {
 		t.Run(fmt.Sprintf("started %t", started), func(t *testing.T) {
 			k, client := placesKeeper(t)
 			const reads = 64 << 20
 			readsAs(t, func(*cgroup.Group) (cgroup.Use, error) { return cgroup.Use{Bytes: reads}, nil })
-			charged := func(when string, want uint64) {
-				t.Helper()
+			charge := func() uint64 {
 				k.s.mu.Lock()
 				defer k.s.mu.Unlock()
-				if used := k.s.ledger.Report(k.c.role.spec.Name, 0, nil, now()).Used; used != want {
+				return k.s.ledger.Report(k.c.role.spec.Name, 0, nil, now()).Used
+			}
+			charged := func(when string, want uint64) {
+				t.Helper()
+				if used := charge(); used != want {
 					t.Fatalf("%s the pool is charged %d, want %d", when, used, want)
 				}
 			}
@@ -448,26 +451,62 @@ func TestThePoolIsChargedForARelayFromItsPlaceUntilItEnds(t *testing.T) {
 			k.expect(t, placedRunner("p"))
 			charged("before its spawn", admission.Allowance(admission.Runner)+admission.RelayBytes)
 			sp := &spawn{id: strings.Repeat("a", 32), group: &cgroup.Group{}}
-			relay := &child{done: make(chan struct{})}
-			if started {
-				sp.relay = relay
-			}
 			k.spawnedIn(t, "p", sp)
+			if started {
+				sp.relay = &child{done: make(chan struct{})}
+				go k.s.watchRelay(sp)
+			}
 			k.s.read()()
 			if m := k.measure(t, "p"); m["bytes"] != float64(reads) {
 				t.Fatalf("its role is told %v", m)
 			}
 			charged("at its reading", reads+admission.RelayBytes)
+			if started {
+				close(sp.relay.done)
+				vmEventually(t, "its relay's room free while it runs", func() bool { return charge() == reads })
+			}
 			k.s.mu.Lock()
 			k.s.ending(sp)
 			k.s.mu.Unlock()
-			charged("while its relay runs", reads+admission.RelayBytes)
-			close(relay.done)
-			k.s.relayEnds(sp)
 			k.s.read()()
-			charged("while its group alone stays", reads)
+			charged("as it ends", reads)
 		})
 	}
+}
+
+// What the pool's work is slowed beyond follows the relays as they come and go, with
+// no reading of any spawn's group.
+func TestThePoolsBoundFollowsItsRelays(t *testing.T) {
+	k, client := placesKeeper(t)
+	const work = 4096 * mib
+	k.s.mu.Lock()
+	k.s.ledger = admission.New(work, false)
+	k.s.mu.Unlock()
+	readsAs(t, func(*cgroup.Group) (cgroup.Use, error) { return cgroup.Use{}, unix.EIO })
+	var bound atomic.Uint64
+	bounding(t, k.s, func(bytes uint64) error { bound.Store(bytes); return nil })
+	is := func(when string, relays uint64) {
+		t.Helper()
+		want := work - relays*admission.RelayBytes - admission.GrowSpareBytes
+		vmEventually(t, when, func() bool { return bound.Load() == want })
+	}
+	var spawns []*spawn
+	for n, id := range []string{"p1", "p2"} {
+		write(t, client, `{"v":17,"type":"place","id":"`+id+`","kind":"run"}`)
+		k.expect(t, protocol.NewPlaced(id, limitsOf(protocol.KindRun, work, admission.Processors[admission.Runner]).MemoryBytes))
+		is("the bound with one relay more", uint64(n+1))
+		sp := &spawn{id: strings.Repeat(id[1:], 32), group: &cgroup.Group{}, relay: &child{done: make(chan struct{})}}
+		k.spawnedIn(t, id, sp)
+		go k.s.watchRelay(sp)
+		spawns = append(spawns, sp)
+	}
+	close(spawns[0].relay.done)
+	is("the bound once a relay has ended", 1)
+	k.s.mu.Lock()
+	k.s.forget(spawns[1])
+	k.s.mu.Unlock()
+	is("the bound once a place is free", 0)
+	close(spawns[1].relay.done)
 }
 
 // One group's read that does not return delays no other's: every pass reads

@@ -778,7 +778,9 @@ func (s *server) retireKept(sp *spawn, grace time.Duration, notify bool) {
 			}
 			// The relay ends as a pooled spawn's does (retire): at its
 			// reader's taking the last byte or closing, never cut here.
-			s.relayEnds(sp)
+			if sp.relay != nil {
+				<-sp.relay.done
+			}
 			// The uid's full retirement, which kills every process of it at
 			// once, runs once it is retiring and no spawn of it is still
 			// ending, so no session of it is cut short while it closes: the
