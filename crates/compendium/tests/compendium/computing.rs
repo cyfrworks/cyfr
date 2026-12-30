@@ -127,6 +127,7 @@ fn reads<'a>(home: &'a Home, named: &str, file: Option<&str>) -> Asked<'a> {
         from: None,
         functions: None,
         log: None,
+        webhook: None,
     };
     Box::pin(async move {
         let call = home.admit::<EntryInspect>(args).await;

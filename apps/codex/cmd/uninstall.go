@@ -78,9 +78,8 @@ type uninstallPlan struct {
 	dir string
 	// alone is whether dir holds no CYFR (holdsNothing), so that this program
 	// and its link onto PATH alone go, and nothing else is stopped or removed.
-	alone   bool
-	project string
-	images  []string
+	alone  bool
+	images []string
 	// packaged is the program's path where a package installed it, owner
 	// that package, or where the package records cannot tell (doubt, why),
 	// and then it stays (packageOf).
@@ -140,7 +139,7 @@ func readUninstallPlanOf(dir string, alone bool) (*uninstallPlan, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &uninstallPlan{dir: dir, alone: alone, project: access.ProjectName(dir)}
+	p := &uninstallPlan{dir: dir, alone: alone}
 	// removable is the one rule every removal passes: what the project
 	// folder holds, or holds the target of, stays, and is named.
 	removable := func(path string) bool {
@@ -417,7 +416,7 @@ func runUninstall(ctx context.Context, out io.Writer, yes bool) error {
 	if err != nil {
 		return fmt.Errorf("cyfr uninstall could not read CYFR's folder (%v); nothing was removed", err)
 	}
-	if p.volumes, err = stackVolumes(ctx, p.project); err != nil {
+	if p.volumes, err = stackVolumes(ctx); err != nil {
 		return fmt.Errorf("cyfr uninstall could not list the stack's volumes (%v); nothing was removed", err)
 	}
 	return p.carryOut(ctx, out, yes)
@@ -468,21 +467,17 @@ func (p *uninstallPlan) carryOut(ctx context.Context, out io.Writer, yes bool) e
 	return nil
 }
 
-// stackVolumes are the volumes Docker holds of the stack named project,
-// read for the plan before it is shown, without the lock; the ending
-// looks again, under it.
-func stackVolumes(ctx context.Context, project string) ([]string, error) {
+// stackVolumes are the volumes Docker holds of the folder's stack, read for the
+// plan before it is shown, without the lock; the ending looks again, under it.
+func stackVolumes(ctx context.Context) ([]string, error) {
 	e, err := openEngine(".")
 	if err != nil {
 		return nil, engineFailure(err)
 	}
 	ctx, cancel := context.WithTimeout(ctx, uninstallTimeout)
 	defer cancel()
-	res, err := e.Docker().Run(ctx, access.Call{Args: []string{"volume", "ls", "-q", "--filter", "label=com.docker.compose.project=" + project}, Deadline: uninstallTimeout})
-	if err == nil && res.ExitCode != 0 {
-		err = fmt.Errorf("docker volume ls exited %d: %s", res.ExitCode, strings.TrimSpace(string(res.Stderr)))
-	}
-	return strings.Fields(string(res.Stdout)), err
+	volumes, err := e.Volumes(ctx)
+	return volumes, engineFailure(err)
 }
 
 // rootCommands are the uninstall's commands as root: the link's removal,
@@ -651,7 +646,7 @@ func (r *uninstallRun) stack(ctx context.Context, e stackEngine) error {
 		}
 		return res, err
 	}
-	label := "label=com.docker.compose.project=" + p.project
+	label := "label=com.docker.compose.project=" + e.Project()
 	listed := func(kind string) ([]string, error) {
 		res, err := docker(kind, "ls", "-q", "--filter", label)
 		return strings.Fields(string(res.Stdout)), err
@@ -661,7 +656,7 @@ func (r *uninstallRun) stack(ctx context.Context, e stackEngine) error {
 		// The tailnet join's network is no compose network: it carries the
 		// join's label alone.
 		var joins access.Result
-		joins, err = docker("network", "ls", "-q", "--filter", access.JoinFilter(p.project))
+		joins, err = docker("network", "ls", "-q", "--filter", access.JoinFilter(e.Project()))
 		networks = append(networks, strings.Fields(string(joins.Stdout))...)
 	}
 	if err == nil && len(networks) > 0 {

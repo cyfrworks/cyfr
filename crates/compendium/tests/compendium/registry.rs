@@ -1260,6 +1260,7 @@ async fn a_tincture_is_published_and_pulled_with_the_files_of_its_page() {
         from: None,
         functions: None,
         log: None,
+        webhook: None,
     };
     let call = other.admit::<EntryInspect>(args).await;
     let file = EntryHandlers::inspect(&*other.compendium, call).await;

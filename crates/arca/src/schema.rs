@@ -469,14 +469,15 @@ fn check_table(
             .iter()
             .find(|charge| charge.table == table.name)
         {
-            let name = charge.column;
-            let integer = columns
-                .iter()
-                .any(|column| column.name == name && column.kind == "INTEGER" && column.not_null);
-            if !integer || !sql::nonnegative(&made, name)? {
-                return Err(format!(
-                    "row bytes need {name} INTEGER NOT NULL CHECK ({name} >= 0)"
-                ));
+            for name in [Some(charge.column), charge.yields].into_iter().flatten() {
+                let integer = columns.iter().any(|column| {
+                    column.name == name && column.kind == "INTEGER" && column.not_null
+                });
+                if !integer || !sql::nonnegative(&made, name)? {
+                    return Err(format!(
+                        "row bytes need {name} INTEGER NOT NULL CHECK ({name} >= 0)"
+                    ));
+                }
             }
         }
         let first = columns.iter().find(|column| column.key == 1);

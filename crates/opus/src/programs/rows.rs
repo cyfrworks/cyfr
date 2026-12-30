@@ -377,6 +377,7 @@ pub(crate) fn add_session(rows: &AthanorTx<'_, '_>, new: &Opens<'_>) -> Result<(
         ("ended", Value::Null),
         ("written", Value::Integer(0)),
         ("close_owed", Value::Integer(0)),
+        ("record", stored(rows.last_record()?.0)),
     ];
     HomeRows::run(rows, ADD_ATTACHED, attached).map(drop)
 }

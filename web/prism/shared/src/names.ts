@@ -3,8 +3,8 @@
 
 // What people and the threads they share are called wherever one is chosen
 // or named, for the kernel's forms and the application's alike: a person by
-// the name they hold, a thread by its title, and two that read alike told
-// apart. No id is said whole.
+// the name they hold, a thread by who sits in it and its title, and two that
+// read alike told apart. No id is said whole.
 
 /** Everyone of a home by their id, each with the name they hold, or with none. */
 export type Names = ReadonlyMap<string, string | undefined>;
@@ -57,6 +57,11 @@ export const untitled = (thread: string): string => `Shared thread (…${thread.
 /** `words` as they are read on a screen: a browser shows any space in an option as one, and a letter looks the same however its accent is spelled. */
 export const asRead = (words: string): string => words.trim().replace(/\s+/g, " ").normalize("NFC");
 
+/** What nobody sees in a text, or what turns it around: control and format characters, what a screen draws nothing for, and the blank of Braille. */
+const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
+/** A title somebody wrote, as it is compared and shown everywhere: on one line, and nothing in it that nobody sees. None where nothing is left. */
+export const titled = (title: string | undefined): string | undefined => (title === undefined ? undefined : asRead(title.replace(/[\s\u2028\u2029]/g, " ").replace(UNSEEN, "")) || undefined);
+
 /** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
 export const begun = (id: string): string => new Date(parseInt(letters(id).slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
@@ -65,14 +70,20 @@ export function told<One extends { words: string }>(these: One[], more: (one: On
   for (const one of these.filter(({ words }) => these.filter((other) => asRead(other.words) === asRead(words)).length > 1)) one.words += more(one);
 }
 
-/** `threads` to choose among: each by its title, and two people's with whom. Those that read alike each say who else sits there, and where that is alike too, when they were begun. */
+/**
+ * `threads` to choose among. Each says first what kind it is and who else sits
+ * in it, as the home has them, and then its title, as a title: whatever
+ * somebody wrote there is taken for no person. Those that read alike say when
+ * they were begun.
+ */
 export function sharedThreads(threads: readonly Sits[], name: (person: string) => string): Choice[] {
   const these = threads.map(({ thread, kind, title, others = [], seated = 1 }) => {
-    const [other] = kind === "pair" ? others : [];
-    const seat = other === undefined ? undefined : name(other);
-    return { thread, some: among(others, seated - 1, name), words: title === undefined ? (seat ?? untitled(thread)) : seat === undefined ? title : `${title}, with ${seat}` };
+    const who = among(others, seated - 1, name);
+    const sits = kind === "pair" ? `With ${who ?? "one person"} alone` : `Group with ${who ?? "nobody else"}`;
+    // The marks around a title are in none.
+    const called = titled(title)?.replace(/[“”„‟"]/g, "'");
+    return { thread, words: called === undefined ? sits : `${sits}: “${called}”` };
   });
-  told(these, ({ some }) => (some === undefined ? "" : `, with ${some}`));
   told(these, ({ thread }) => `, begun ${begun(thread)}`);
   return these.map(({ thread, words }) => [thread, words]);
 }

@@ -300,12 +300,15 @@ test("a shared thread that is begun here stands in the one list, beside a person
 test("a thread is begun with whoever is chosen by name: several who are seated as it is made, or one alone", async () => {
   const [bob, eve] = ["usr_01a09fee-045b-770b-b745-a62792bb8790", "usr_01a09fee-045b-770b-b745-a62792bb8791"];
   const paired = SHARED.replace(/.$/, "9");
+  // Eve came in after the page read who is here, and is there the first time the list is opened.
+  const everyone = { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false };
   const { body, press, heading, asked, turns } = await opened(1200, {
-    "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }, { person: eve, name: "eve" }], more: false } },
+    "shared_thread.everyone": { everyone },
     "shared_thread.pair": { paired: { thread: paired } },
   });
   const list = body.classed("threads")[0] as Page;
   const folded = list.classed("new-thread")[0] as Page & { open: boolean };
+  everyone.people.push({ person: eve, name: "eve" });
   folded.open = true;
   folded.dispatch("toggle");
   await turns();
@@ -325,6 +328,20 @@ test("a thread is begun with whoever is chosen by name: several who are seated a
   await press("New thread", folded);
   assert.deepEqual([asked("shared_thread.create"), heading(), taken()], [[{ title: "Plans", people: [eve, bob] }], "Plans", []]);
   assert.ok(list.button("PlansWith @eve, @bob"));
+
+  // A group begins with whoever was chosen for it, or not at all: one who left meanwhile is taken off first.
+  picks(kind, "shared");
+  (folded.tagged("input")[0] as Page).value = "Garden";
+  for (const person of [bob, eve]) picks(seats, person);
+  everyone.people = everyone.people.filter(({ person }) => person !== eve);
+  folded.open = true;
+  folded.dispatch("toggle");
+  await turns();
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.create").length, taken(), folded.classed("trouble")[0]?.textContent], [1, ["@bob ×", "Not in this list any more ×"], "Take off whoever says “Not in this list any more”, or choose again."]);
+  folded.button("Not in this list any more ×").click();
+  await press("New thread", folded);
+  assert.deepEqual(asked("shared_thread.create").at(-1), { title: "Garden", people: [bob] });
 
   // With one person: nobody is asked for until someone is chosen.
   picks(kind, "pair");

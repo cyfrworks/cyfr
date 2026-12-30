@@ -391,15 +391,22 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 		l.out("state", stateTexts(l.t, e)...)
 	}
 
-	t.Run("a .env line compose cannot read", func(t *testing.T) {
-		e, l := home(t, map[string]string{".env": string(env) + `BROKEN="never closed ` + insideTok + "\n"})
-		reads(e, l)
-		operate(e, l, "Start", func() (Receipt, error) { return e.doStart(bg, "up", HealthDeadline) })
-		operate(e, l, "Switch", func() (Receipt, error) {
-			return e.doSwitch(bg, SwitchRequest{ID: id(1), Target: public})
+	// Whose the stack is cannot be told from either, so no operation begins.
+	for name, line := range map[string]string{
+		"a .env line compose cannot read": `BROKEN="never closed ` + insideTok,
+		"a .env that says no project":     ProjectVar + "=Sec-" + insideTok,
+	} {
+		t.Run(name, func(t *testing.T) {
+			e := realProject(t, filepath.Join(t.TempDir(), "home"), map[string]string{".env": string(env) + line + "\n", "compose.yml": compose})
+			l := &leakCheck{t: t, tokens: tokens}
+			reads(e, l)
+			_, err := e.Lock("up")
+			if refusalCode(err) != "compose_env_refused" {
+				t.Errorf("the lock answered %v", err)
+			}
+			l.out("Lock", errTexts(err)...)
 		})
-		settle(e, l)
-	})
+	}
 	t.Run("an env file a value names", func(t *testing.T) {
 		e, l := home(t, map[string]string{
 			"compose.override.yml": "services:\n  " + CyfrService + ":\n    env_file:\n      - ${SECRET_ENV_FILE}\n",
@@ -542,9 +549,10 @@ func TestRealComposeNoEnvSecretLeavesTheEngine(t *testing.T) {
 
 // unplanted are the settings of .env.example, beside those the boot reads,
 // that hold no secret by design: the tunnel key's public half, and what is
-// said as it is where it is a path or a port (plainSettings), and refused
-// where it is none (refusedSettings).
-var unplanted = []string{link.PublicVar, HTTPPortVar, HTTPSPortVar, RootsVar}
+// said as it is where it is a path, a port or the name Docker shows of the
+// stack (plainSettings), and refused where it is none (refusedSettings, and "a
+// .env that says no project").
+var unplanted = []string{link.PublicVar, HTTPPortVar, HTTPSPortVar, RootsVar, ProjectVar}
 
 // leastPlanted is how many settings of .env.example a secret is planted in, at
 // the least.
