@@ -80,12 +80,14 @@ impl Acting for Allow {
         Ok((found, held.kind))
     }
 
+    /// One that no test has said anything of acts, as it was made.
     fn acting(&self, _rows: &Rows<'_, '_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
         let taken = lock(&self.rights.0);
-        let held = taken.standings.get(&id).filter(|held| {
-            held.state == StandingState::Active && !taken.denied.contains(&held.person)
-        });
-        Ok(held.map(|held| Revision(held.rev)))
+        let Some(held) = taken.standings.get(&id) else {
+            return Ok(Some(Revision(1)));
+        };
+        let acts = held.state == StandingState::Active && !taken.denied.contains(&held.person);
+        Ok(acts.then_some(Revision(held.rev)))
     }
 
     fn mint(

@@ -103,6 +103,11 @@ impl From<OpenError> for Stop {
             }
             OpenError::Failed(why) => return Self::Faulted(why.to_string()),
             OpenError::Elsewhere => return LeaseLost::Claimed.into(),
+            OpenError::ClaimTooLarge => {
+                "the home's replication claim needs a successful copy before it can open. Check \
+                 object storage, local blobs, and disk space."
+                    .to_owned()
+            }
             OpenError::Unreached => {
                 let why = "object storage does not say whether this home is this node's";
                 return Self::Unavailable(why.to_owned());

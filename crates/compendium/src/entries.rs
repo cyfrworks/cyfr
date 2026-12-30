@@ -20,7 +20,7 @@ use crate::Core;
 use crate::activation::{Active, Follows, Release};
 use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Files};
-use crate::defaults::{Elsewhere, Moved, Sends};
+use crate::defaults::{Elsewhere, Moved, Others, Sends};
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
@@ -184,10 +184,8 @@ impl Entries {
     pub fn runnable(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Runnable, Refusal> {
         let held = self.reagent(rows, entry)?;
         let changes = self.core.changes(rows, entry)?;
-        if let Some(changes) = &changes
-            && let Some(active) = self.core.active(rows, entry)?
-        {
-            held.manifest.follows(&active, &changes.text)?;
+        if let Some(changes) = &changes {
+            held.manifest.follows(changes)?;
         }
         let (changes, sources) = changes.map(|it| (it.text, it.sources)).unzip();
         let mut sources = sources.unwrap_or_default();
@@ -284,16 +282,20 @@ impl Entries {
             let held = core.held(&rows, entry)?;
             let before = rows::activated(&rows, entry)?;
             let last = rows::last(&rows, entry, before.as_ref())?;
-            let changes = match &op.args().changes {
-                Some(changes) => match changed(&held.manifest, changes, last.changes.as_ref())? {
-                    Some(text) => Some(Changes {
-                        text,
-                        sources: op.read_scopes(tx)?,
-                    }),
-                    None => None,
-                },
-                None => last.changes.clone(),
+            let said = match &op.args().changes {
+                Some(changes) => changed(&held.manifest, changes, last.changes.as_ref())?
+                    .map(|text| Ok::<_, Refusal>((text, op.read_scopes(tx)?)))
+                    .transpose()?,
+                None => last.changes.clone().map(|it| (it.text, it.sources)),
             };
+            // Nothing is another of any version where nothing was changed.
+            let versions = match said.is_some() || last.changes.is_some() {
+                true => rows::manifests(&rows, entry)?,
+                false => Vec::new(),
+            };
+            let changes =
+                said.map(|(text, sources)| Changes::of(text, sources, &held.manifest, &versions));
+            let changes = changes.transpose()?;
             let text = |changes: &Option<Changes>| changes.as_ref().map(|it| it.text.clone());
             // It is refused where it cannot send where they say.
             let sends = held.manifest.sends(text(&changes).as_deref())?;
@@ -308,7 +310,11 @@ impl Entries {
             };
             // The same choice again is the one that was made.
             let stands = before.as_ref().filter(|it| {
-                text(&it.changes) == text(&changes)
+                let is_same = match (&it.changes, &changes) {
+                    (Some(it), Some(next)) => it.is_same(next),
+                    (it, next) => it.is_none() && next.is_none(),
+                };
+                is_same
                     && it.active.follows == Follows::Pinned
                     && it.active.version == active.version
             });
@@ -330,7 +336,14 @@ impl Entries {
                 }
                 None => Sends::default(),
             };
-            let elsewhere = sends.beyond(&was);
+            let (stood, now) = (last.changes.as_ref(), next.changes.as_ref());
+            let others = Others::of(&held.manifest, &versions, stood, now)?;
+            let mut elsewhere = sends.beyond(&was).beside(others);
+            if stood != now
+                && let Some(did) = held.manifest.reaches(stood)?
+            {
+                elsewhere = elsewhere.than_itself(&sends, &did);
+            }
             let mut asks = activating(&held, before.as_ref(), &next, said, &elsewhere)?;
             if !unused.is_empty() {
                 let label = "Changed, and unused by this version";
@@ -345,7 +358,6 @@ impl Entries {
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
                 return Ok(Acted::Asked(card));
             }
-            let (stood, now) = (last.changes.as_ref(), next.changes.as_ref());
             rows::change(&rows, entry, stood, now, RowQuota::Within(&allowance))?;
             rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
             Ok(chosen(next.active.revision))
@@ -510,6 +522,7 @@ impl Entries {
         };
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
+            has_read(&op, &drew_on(&rows, &fork.version.manifest.entry)?);
             // The same fork again is the one that was made.
             if let Some(stands) = fork.stands(&rows)? {
                 return Ok(Acted::Done(stands));
@@ -634,7 +647,7 @@ fn activating(
         (version, revision.0, changed(it))
     };
     let this = (held.manifest.digest, held.artifact);
-    let said = (this, before.map(stands), changed(next));
+    let said = (this, before.map(stands), changed(next), elsewhere);
     let mut facts = vec![Fact::written("Version", &next.active.version)];
     if let Some(before) = before {
         facts.push(Fact::written("Runs now", &before.active.version));
@@ -864,13 +877,14 @@ fn forked(held: &Held, into: &EntryRef, artifact: Vec<u8>) -> Result<Version, Re
     })
 }
 
-/// What `entry.search` finds, up to a page of it.
+/// What `entry.search` finds, up to a page of it, and the next one there is
+/// after that.
 pub(crate) fn search(
     rows: &impl ScopedRead,
     text: Option<&str>,
     kind: Option<EntryKind>,
     after: Option<&EntryRef>,
-) -> Result<(Vec<rows::Found>, bool), Refusal> {
+) -> Result<(Vec<rows::Found>, Option<rows::Found>), Refusal> {
     const PAGE: usize = 50;
     let words = text.unwrap_or_default().to_lowercase();
     let words: Vec<&str> = words.split_whitespace().collect();
@@ -888,13 +902,13 @@ pub(crate) fn search(
             at = entry.entry.to_string();
             if matches(&entry) {
                 if found.len() == PAGE {
-                    return Ok((found, true));
+                    return Ok((found, Some(entry)));
                 }
                 found.push(entry);
             }
         }
         if last {
-            return Ok((found, false));
+            return Ok((found, None));
         }
     }
 }

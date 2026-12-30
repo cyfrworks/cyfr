@@ -32,8 +32,8 @@ use prima::teller::{
 };
 use prima::{
     Actor, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, SharedThreadId, Stage, StandingId,
-    Stream, ThreadRef, TurnId,
+    OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, Stage,
+    StandingId, Stream, ThreadRef, TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind, To};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
@@ -94,6 +94,8 @@ mod setup;
 mod shares;
 #[path = "home/standings.rs"]
 mod standings;
+#[path = "home/tally.rs"]
+mod tally;
 #[path = "home/threads.rs"]
 mod threads;
 #[path = "home/vault.rs"]
@@ -508,7 +510,9 @@ fn answer(answered: Outcome) -> Value {
 
 /// What `work` answers at once, or none while it waits.
 fn ready<T>(work: impl Future<Output = T>) -> Option<T> {
-    match pin!(work).poll(&mut Context::from_waker(Waker::noop())) {
+    // Tokio has a task that has done much wait for what is there already.
+    let work = pin!(tokio::task::unconstrained(work));
+    match work.poll(&mut Context::from_waker(Waker::noop())) {
         Poll::Ready(answer) => Some(answer),
         Poll::Pending => None,
     }
@@ -1189,7 +1193,7 @@ async fn a_calls_key_is_bounded_and_none_is_kept_of_a_call_that_was_refused() {
 
 /// Whoever is nobody here writes nothing into the home, however often they
 /// are refused, at whichever step, and whether or not it has room. Each time
-/// is counted. Whoever is somebody is written down.
+/// is counted. Whoever is somebody is written down while it has.
 #[tokio::test]
 async fn what_nobody_asks_is_counted_and_takes_no_storage() {
     let home = home_in_a_file();
@@ -1198,14 +1202,14 @@ async fn what_nobody_asks_is_counted_and_takes_no_storage() {
     let (sanctum, gate) = (&home.sanctum, home.sanctum.gate());
     // What each of five is refused with: one that reads, one that does not,
     // one under no key, one that names nothing and a subscription.
-    let ask = async |caller: &Caller| {
+    let ask = async |caller: &Caller, key: &str| {
         let probe = async |raw| home.probe(caller, raw).await.map(drop);
         let unknown = OpName::parse("nobody.knows").unwrap();
         let subject = serde_json::value::to_raw_value(&json!({})).unwrap();
         let opened = gate.open::<SystemCards>(caller, RawSubject(subject.into()));
         let refused = [
-            probe(keyed("k1", json!({}))).await,
-            probe(keyed("k1", json!(7))).await,
+            probe(keyed(key, json!({}))).await,
+            probe(keyed(key, json!(7))).await,
             probe(keyed(&"k".repeat(300), json!({}))).await,
             gate.dispatch(caller, unknown, raw(json!({})))
                 .await
@@ -1231,18 +1235,19 @@ async fn what_nobody_asks_is_counted_and_takes_no_storage() {
         }
         let (before, counted) = (kept().await, sanctum.refused_of_nobody());
         for _ in 0..50 {
-            assert_eq!(ask(&nobody).await, comes(unknown, unknown));
+            assert_eq!(ask(&nobody, "k1").await, comes(unknown, unknown));
         }
         assert_eq!(kept().await, before);
         assert_eq!(sanctum.refused_of_nobody(), counted + 5 * 50);
 
         let refused = comes(depleted.then_some(Class::Unavailable), None);
-        assert_eq!(ask(&me).await, refused);
+        assert_eq!(ask(&me, if depleted { "k2" } else { "k1" }).await, refused);
         let written = testing::decisions(sanctum, before.0.len() as u64).await;
         let written = written
             .into_iter()
             .filter_map(|it| Some((it.person, it.actor, it.refusal?.class)));
-        let mine = refused.into_iter().flatten();
+        // What is refused somebody of a home with no room is counted too.
+        let mine = refused.into_iter().flatten().filter(|_| !depleted);
         let mine = mine.map(|class| (person_of(&me), me.actor(), class));
         assert_eq!(Vec::from_iter(written), Vec::from_iter(mine));
         assert_eq!(sanctum.refused_of_nobody(), counted + 5 * 50);
@@ -1295,6 +1300,41 @@ async fn a_repeat_is_read_from_what_its_first_was_though_the_home_opened_again()
     let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
     let me = Caller::from(me.unwrap());
     again(&home, &me).await;
+}
+
+/// A call that its owner refused is refused so again under its key, from
+/// what the first refusal was told from: whatever the owner would find by
+/// then, and though the home was shut in between.
+#[tokio::test]
+async fn a_refusal_told_again_is_told_from_what_it_was_at_first() {
+    let home = home_in_a_file();
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    let lent = ScopeId::Shared(SharedThreadId::mint(1, [4; 10]));
+    let asks = async |home: &Home, me: &Caller, finds: Option<ScopeId>| {
+        let first = move |call: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            call.drew_on(finds.expect("it is asked once"));
+            Box::pin(async { Err(Repeat::<Probe>::unanswerable()) })
+        };
+        let repeat = |_: Repeat<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            unreachable!("it was not answered")
+        };
+        let gate = home.sanctum.gate();
+        let refused = gate.answer::<Probe>(me, keyed("k1", json!({})), first, repeat);
+        refused.await.unwrap_err()
+    };
+    let refused = asks(&home, &me, Some(lent)).await;
+    assert_eq!(*refused.read(), ScopeSet::from_iter([lent]));
+    assert_eq!(asks(&home, &me, None).await, refused);
+
+    let Home { sanctum, file, .. } = home;
+    let (folder, lease) = file.unwrap();
+    drop(sanctum);
+    lease.release().await.unwrap();
+    let home = home_of(Some(folder));
+    let people = home.sanctum.people();
+    let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
+    let me = Caller::from(me.unwrap());
+    assert_eq!(asks(&home, &me, None).await, refused);
 }
 
 #[tokio::test]

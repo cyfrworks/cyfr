@@ -211,6 +211,7 @@ mod tests {
             log: "{}".to_owned(),
             read_at: 5,
             paused: Paused::No,
+            closed_after: None,
         };
         held(
             &row,
@@ -223,7 +224,7 @@ mod tests {
                     false,
                 ),
                 ("paused", |it| it.paused = Paused::Reached, true, false),
-                ("closed", PersonRow::close, true, false),
+                ("closed", |it| it.close(prima::Seq(9)), true, false),
                 (
                     "read again",
                     |it| (it.read_at, it.rev) = (9, 2),
@@ -427,6 +428,7 @@ mod tests {
             manifest: None,
             line: None,
             entry: None,
+            stood: None,
             shown: "{}".to_owned(),
             thread: None,
             audience_rev: None,

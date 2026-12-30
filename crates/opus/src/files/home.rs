@@ -310,7 +310,7 @@ impl Home {
         args: serde_json::Value,
     ) -> Outcome {
         // However often a test does.
-        testing::unhurried(&self.opus.sanctum).await;
+        testing::unhurried(&self.opus.sanctum);
         let (gate, opus) = (self.opus.sanctum.gate(), self.opus.clone());
         let raw = RawCall::new(to_raw_value(&args).unwrap().into());
         macro_rules! by {
@@ -456,11 +456,7 @@ impl Home {
         bytes: &[u8],
         drew_on: ScopeSet,
     ) {
-        let (path, staged) = (file(path), self.stages(who, bytes).await);
-        let wrote = self.rows(who, move |rows| {
-            tree::write(rows, &path, None, staged, &drew_on)
-        });
-        assert!(matches!(wrote.await, Ok(tree::Wrote::Written(_))));
+        crate::testkit::writes_from(&self.opus, who, path, bytes, drew_on).await;
     }
 
     pub(super) async fn deletes(&self, who: PersonId, path: &str) {
@@ -474,7 +470,7 @@ impl Home {
         while let Some(within) = folders.pop() {
             let folder = FolderPath::parse(&within).unwrap();
             let listed = self.rows(who, move |rows| tree::list(rows, &folder, "", 100));
-            for entry in listed.await.unwrap().0 {
+            for entry in listed.await.unwrap() {
                 let path = format!("{within}{}", entry.name());
                 if path.ends_with('/') {
                     folders.push(path);

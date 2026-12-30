@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use arca::testkit::opening_in;
 use arca::{FileStanding, Lane, LeaseKeeper, Quota};
-use compendium::ops::EntryActivate;
+use compendium::ops::{EntryActivate, EntryDeactivate, EntryRemove};
 use compendium::testkit::FakeBuilds;
 use compendium::{Acted, Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
@@ -38,6 +38,10 @@ use sanctum::{
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
+use wit_component::{
+    ComponentEncoder, IndexType, StringEncoding, dummy_module, embed_component_metadata,
+};
+use wit_parser::{LiftLowerAbi, ManglingAndAbi, Resolve};
 
 /// A folder of a home's or of an entry's, which goes with the test however it
 /// ends.
@@ -77,6 +81,11 @@ pub fn seed() -> std::path::PathBuf {
 #[derive(Default)]
 pub struct RunFences(pub sanctum::testing::Fences);
 
+/// The thread that every turn a test begins is in.
+pub fn thread_of_turns() -> prima::ThreadId {
+    prima::ThreadId::mint(1, [6; 10])
+}
+
 impl sanctum::ExecutionFences for RunFences {
     fn holds(
         &self,
@@ -102,6 +111,14 @@ impl sanctum::ExecutionFences for RunFences {
             }
             sanctum::Execution::Turn { .. } => self.0.read_scopes(rows, execution),
         }
+    }
+
+    fn place(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: sanctum::Execution,
+    ) -> Result<Option<sanctum::Place>, Refusal> {
+        self.0.place(rows, execution)
     }
 }
 
@@ -304,6 +321,17 @@ impl Home {
         let places = (runtime, hosts, listed(&[]));
         let (home, browser) = Self::of(Gate::Within(folder), places, custody, teller).await;
         (home, browser.expect("its person signed in"))
+    }
+
+    /// The turn `turn` of its first person's is under way from here on, in
+    /// `thread_of_turns`, and has read their own athanor.
+    pub fn begins(&self, turn: prima::TurnId) -> sanctum::Execution {
+        let fence = prima::Generation::FIRST;
+        let step = sanctum::Execution::Turn { turn, fence };
+        let place = sanctum::Place::new(thread_of_turns(), None);
+        self.turns.open(self.me, step);
+        self.turns.acts_at(self.me, step, place);
+        step
     }
 
     /// Lets the home go, for whoever opens it next.
@@ -603,6 +631,57 @@ impl Home {
         let call = gate.admit::<EntryActivate>(&person(self.me), call).await;
         let activated = self.compendium.entries().activate(call.unwrap()).await;
         assert!(matches!(activated.unwrap(), Acted::Done(_)));
+    }
+
+    /// `entry.remove` by the home's first person.
+    pub async fn removes(&self, entry: &str) {
+        let args = json!({ "entry": entry });
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<EntryRemove>(&person(self.me), call).await;
+        let removed = self.compendium.entries().remove(call.unwrap()).await;
+        assert!(matches!(removed.unwrap(), Acted::Done(_)));
+    }
+
+    /// `entry.deactivate` by the home's first person.
+    pub async fn switches_off(&self, entry: &str) {
+        let args = json!({ "entry": entry });
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<EntryDeactivate>(&person(self.me), call).await;
+        let entries = self.compendium.entries();
+        let off = entries.deactivate(call.unwrap()).await;
+        assert!(matches!(off.unwrap(), Acted::Done(_)));
+    }
+
+    /// Stores `r:local.<name>:1.0.0` of this `manifest` in its first person's
+    /// athanor: a component that exports what the world `name` of `wit` says,
+    /// and does nothing.
+    pub async fn holds_component(&self, name: &str, manifest: &str, wit: &str) {
+        let root = Folder::new();
+        let version = root.join("entries/local/r").join(name).join("1.0.0");
+        let host = version.join("wit/deps/cyfr-host");
+        std::fs::create_dir_all(&host).unwrap();
+        std::fs::write(version.join("cyfr-manifest.json"), manifest).unwrap();
+        std::fs::write(version.join("wit/world.wit"), wit).unwrap();
+        let ours = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../wit/host.wit");
+        std::fs::copy(ours, host.join("host.wit")).unwrap();
+
+        let mut resolve = Resolve::default();
+        let (package, _) = resolve.push_dir(version.join("wit")).unwrap();
+        let world = resolve.select_world(&[package], Some(name)).unwrap();
+        let mangling = ManglingAndAbi::Legacy(LiftLowerAbi::Sync);
+        let mut module = dummy_module(&resolve, world, mangling, IndexType::I32);
+        embed_component_metadata(&mut module, &resolve, world, StringEncoding::UTF8, false)
+            .unwrap();
+        let mut encoder = ComponentEncoder::default();
+        encoder.module(&module).unwrap().validate(true);
+        std::fs::write(version.join("reagent.wasm"), encoder.encode().unwrap()).unwrap();
+
+        let entry = prima::EntryRef::parse(&format!("r:local.{name}:1.0.0")).unwrap();
+        let shipped = [Shipped::read(&root, &entry).unwrap()];
+        let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
+        filled.await.unwrap();
     }
 
     /// One round of what Opus does by itself, as its own task does it: the

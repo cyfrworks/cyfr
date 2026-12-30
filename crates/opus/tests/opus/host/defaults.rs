@@ -5,11 +5,11 @@
 
 use opus::ops::{RunGet, RunGetAnswer, RunHandlers};
 use prima::locus::authority::Authority;
-use prima::{ScopeId, SharedThreadId};
+use prima::{ScopeId, ScopeSet, SharedThreadId};
 use sanctum::RawCall;
 use serde_json::value::to_raw_value;
 
-use super::children::{CHILD, PARENT, asks_for, child, family};
+use super::children::{CHILD, PARENT, asks_for, child, family, guest};
 use super::*;
 
 const ASKS: &str = "r:local.asks";
@@ -211,6 +211,44 @@ async fn a_run_goes_on_with_nothing_made_since_by_the_same_name() {
     }
 }
 
+/// Whatever became of its entry, a run ends as its runner says, and what it
+/// returned is there.
+#[tokio::test]
+async fn a_run_ends_whose_entry_was_made_anew_or_removed() {
+    for status in ["completed", "failed"] {
+        for is_made_anew in [true, false] {
+            let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+            home.holds_reagent("asks", addressed()).await;
+            let (run, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
+            if is_made_anew {
+                home.makes_anew("asks", addressed(), OTHER_BYTES, &[]).await;
+            } else {
+                home.removes(ASKS).await;
+            }
+            let (callback, outcome) = match status {
+                "completed" => (Callback::Complete, completed(&runner, 200)),
+                _ => (Callback::Fail, failed(&runner)),
+            };
+            runner.call(callback, &outcome).await.ok();
+            let ended = home.run(run).await.unwrap();
+            let RunState::Ended(end) = ended.state else {
+                panic!("{status} goes on: {:?}", ended.state)
+            };
+            assert_eq!(matches!(end, RunEnd::Completed(_)), status == "completed");
+            assert_eq!(ended.answered, None);
+        }
+    }
+}
+
+fn failed(runner: &Runner) -> String {
+    let outcome = json!({
+        "attempt": runner.attempt.attempt, "execution_id": runner.attempt.execution_id,
+        "fence": 1, "status": "failed", "uncertain": [], "error": "it failed",
+        "abandoned": false,
+    });
+    json!({ "outcome": outcome }).to_string()
+}
+
 /// A component with a custom section of no name, which does nothing either.
 const OTHER_BYTES: &[u8] = b"\0asm\x0d\0\x01\0\0\x01\0";
 
@@ -264,6 +302,37 @@ async fn a_run_has_read_what_its_entry_was_made_from() {
     }
 }
 
+/// Why an entry is not run says something of it as well. So a run that calls
+/// one and is refused has read what that was written from.
+#[tokio::test]
+async fn a_run_that_is_refused_another_has_read_what_that_was_made_from() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let (own, shared) = (
+        ScopeId::Athanor(home.athanor),
+        ScopeId::Shared(SharedThreadId::mint(1, [7; 10])),
+    );
+    let mut plain = addressed();
+    plain["caps"]["egress"]["domains"] = json!(["api.openai.com"]);
+    plain["needs"]["key"]["hosts"] = json!(["api.openai.com"]);
+    home.holds_version("asks", "1.0.0", plain).await;
+    home.holds_version("asks", "2.0.0", addressed()).await;
+    let (old, new) = ("r:local.asks:1.0.0", "r:local.asks:2.0.0");
+    let calls = json!({ "dependencies": { "static": [old] } });
+    home.holds_reagent("calls", calls).await;
+    home.changes(new, json!({})).await;
+    let moved = json!({ "at": "https://example.com/v1" });
+    home.changed_from(new, moved, &[own, shared]).await;
+
+    let calls = "r:local.calls:1.0.0";
+    let (run, _, mut runner) = attached(&home, &mut worker, calls, "api#go").await;
+    let scopes = async || home.run(run).await.unwrap().read_scopes;
+    assert_eq!(scopes().await, ScopeSet::from_iter([own]));
+    let asks = asks_for("ck_1", old);
+    let refused = runner.call(Callback::AdmitChild, &asks).await;
+    assert_eq!(guest(refused), "dispatch_error");
+    assert_eq!(scopes().await, ScopeSet::from_iter([own, shared]));
+}
+
 /// What was changed is of every version. One that does not have it runs as it
 /// ships, unless it is an address: it would send where its person moved from.
 #[tokio::test]
@@ -308,6 +377,40 @@ async fn a_version_is_not_run_that_would_send_where_its_person_moved_from() {
     assert_eq!(starts(new).await.unwrap_err().message, says("2.0.0"));
     home.changes(old, json!({})).await;
     starts(new).await.unwrap();
+
+    // Switched off, the entry keeps what was changed, and what that refuses.
+    for (changes, runs) in [
+        (json!({ "at": "https://example.com/v1" }), false),
+        (json!({ "days": 4 }), true),
+        (json!({}), true),
+    ] {
+        home.changes(new, changes.clone()).await;
+        assert_eq!(starts(old).await.is_ok(), runs, "{changes}");
+        home.switches_off("r:local.asks").await;
+        assert_eq!(starts(old).await.is_ok(), runs, "{changes}, off");
+        starts(new).await.unwrap();
+    }
+}
+
+/// A dependency is named exactly, and is refused as whoever starts it is, in
+/// use or switched off, until its person takes the address back.
+#[tokio::test]
+async fn a_child_is_not_run_that_would_send_where_its_person_moved_from() {
+    let (home, mut worker) = family(vec![]).await;
+    home.holds_version("child", "2.0.0", addressed()).await;
+    let new = "r:local.child:2.0.0";
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let moved = json!({ "at": "https://example.com/v1" });
+    home.changes(new, moved).await;
+    for key in ["ck_1", "ck_2"] {
+        let asks = asks_for(key, CHILD);
+        let refused = runner.call(Callback::AdmitChild, &asks);
+        assert_eq!(guest(refused.await), "dispatch_error");
+        home.switches_off("r:local.child").await;
+    }
+    home.changes(new, json!({})).await;
+    home.switches_off("r:local.child").await;
+    child(&mut runner, "ck_3", CHILD).await;
 }
 
 /// What is named at an earlier version goes on for whoever changed what only a

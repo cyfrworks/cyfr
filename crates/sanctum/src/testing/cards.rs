@@ -86,6 +86,17 @@ impl Asking for Allow {
         Ok(())
     }
 
+    /// Nobody takes anything back here.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
+    }
+
     /// One bound to where the server is.
     fn tool_server(
         &self,
@@ -230,6 +241,17 @@ impl Asking for Refuse {
         Err(self.why.clone())
     }
 
+    /// Nothing was given.
+    fn lost(
+        &self,
+        _core: &Core,
+        _rows: &Rows<'_, '_>,
+        _athanor: AthanorId,
+        _definition: &Definition,
+    ) -> Result<Vec<EntryId>, Refusal> {
+        Ok(Vec::new())
+    }
+
     fn tool_server(
         &self,
         _core: &Core,
@@ -316,6 +338,7 @@ pub async fn lets_in(sanctum: &Sanctum, account: &Account) -> PersonId {
             log,
             read_at: 0,
             paused: crate::rows::Paused::No,
+            closed_after: None,
         };
         rows.add_person(&person)?;
         rows.add_athanor(&AthanorRow {

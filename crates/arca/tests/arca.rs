@@ -261,6 +261,62 @@ impl Record for Body {
     }
 }
 
+/// A transaction of `lane` that the writer is at, once it comes to it, until it
+/// is let go of.
+struct Holds {
+    begun: tokio::sync::oneshot::Receiver<()>,
+    go: std::sync::mpsc::Sender<()>,
+    done: tokio::task::JoinHandle<Result<(), StoreError>>,
+}
+
+impl Holds {
+    fn the_writer(store: &Store, lane: Lane) -> Self {
+        Self::then(store, lane, |_| Ok(()))
+    }
+
+    /// The same, which does `work` once it is let go of.
+    fn then(
+        store: &Store,
+        lane: Lane,
+        work: impl for<'x> FnOnce(&WriteTx<'x>) -> Result<(), StoreError> + Send + 'static,
+    ) -> Self {
+        let (at_work, begun) = tokio::sync::oneshot::channel();
+        let (go, held) = std::sync::mpsc::channel();
+        let store = store.clone();
+        let done = tokio::spawn(async move {
+            let holds = store.write(lane, move |tx| {
+                let _ = at_work.send(());
+                let _ = held.recv();
+                work(tx)
+            });
+            holds.await
+        });
+        Self { begun, go, done }
+    }
+
+    async fn ends(self) {
+        drop(self.go);
+        soon(self.done).await.unwrap().unwrap();
+    }
+}
+
+/// How many jobs wait for the writer in `places`.
+fn waiting(store: &Store, places: &[&str]) -> usize {
+    let all = store.waits().into_iter();
+    let there = all.filter(|(name, _)| places.contains(name));
+    there.map(|(_, waits)| waits.jobs).sum()
+}
+
+/// Answers once `jobs` of them do.
+async fn waits_in(store: &Store, places: &[&str], jobs: usize) {
+    soon(async {
+        while waiting(store, places) < jobs {
+            tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        }
+    })
+    .await;
+}
+
 fn seq(seq: i64) -> [(&'static str, Value<'static>); 1] {
     [("seq", Value::Integer(seq))]
 }

@@ -3,5 +3,6 @@
 
 -- The place, among the home's decisions, of the last message that said where a
 -- chat goes on. One that is sent again has the place it had, and takes the chat
--- back nowhere.
-ALTER TABLE emissary_bridge_cursors ADD COLUMN said INTEGER NOT NULL DEFAULT 0;
+-- back nowhere. A chat that was followed before this was kept has none until
+-- its person writes there.
+ALTER TABLE emissary_bridge_cursors ADD COLUMN said INTEGER;

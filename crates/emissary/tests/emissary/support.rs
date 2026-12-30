@@ -30,9 +30,9 @@ use prima::op::{
 };
 use prima::task::{BoxFuture, Canceller, Computing, Tasks, Token, Work};
 use prima::{
-    AcceptedIngress, Actor, CardId, Catalog, Class, EntryRef, Generation, Ingress, MessageId,
-    OpDecl, OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, StandingId, Stream,
-    StreamDecl, StreamName, ThreadRef, TurnId,
+    AcceptedIngress, Actor, CardId, Catalog, Class, EntryRef, Generation, Ingress, OpDecl, OpName,
+    Operation, PersonId, Plane, Reason, Refusal, RunId, Seq, StandingId, Stream, StreamDecl,
+    StreamName, ThreadRef, TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::ops::{
@@ -487,7 +487,6 @@ impl Handlers for Roster {
                     let first = move |call: Admitted<Send>| -> Answered<Value> {
                         Box::pin(async move {
                             let body = call.args().body.clone();
-                            let message = MessageId::mint(store.now().0, [1; 10]);
                             let key = call.key().map(|key| key.key().to_owned());
                             let entered =
                                 store.write(Lane::Normal, move |tx| call.enter(tx).map(drop));
@@ -499,7 +498,7 @@ impl Handlers for Roster {
                             } }));
                             let today = *thread.today.lock().unwrap();
                             let sent = json!({ "sent": {
-                                "message": message, "seq": seq, "thread": today,
+                                "message": MESSAGE, "seq": seq, "thread": today,
                             } });
                             if let Some(key) = key {
                                 let mut answered = thread.answered.lock().unwrap();

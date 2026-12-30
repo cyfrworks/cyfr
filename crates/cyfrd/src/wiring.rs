@@ -19,7 +19,7 @@ use bridge_whatsapp::WhatsApp;
 use canvas::Canvas;
 use compendium::{Compendium, Shipped};
 use emissary::{Emissary, Release, ShellBundle, Site};
-use opus::ports::{BuildClient, ToolTable};
+use opus::ports::{BuildClient, DefinitionTable, ToolTable};
 use opus::{EgressPolicy, Loci, LocusClient, LocusEndpoint, LocusPlaces, Opus};
 use prima::chat::{Base, ChatBridge};
 use prima::task::{Exit, Tasks, Token};
@@ -207,6 +207,7 @@ pub(crate) fn home(
         fences: Arc::new(OwnersFences),
         entries: Arc::new(compendium::ports::Facts),
         tools: Arc::new(ToolTable),
+        definitions: Arc::new(DefinitionTable),
         handlers: Arc::new(sending),
         directory: Arc::new(prepared.directory),
         freshness: prepared.freshness,

@@ -7,7 +7,7 @@
 //! outlives the opening, and nothing waits while it is locked.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
 use prima::task::{Canceller, Token};
@@ -23,6 +23,7 @@ use super::resume::Resumes;
 use super::server::{Slot, Talks};
 use crate::Opus;
 use crate::core::session::Over;
+use crate::locus::backends::answer::RefusedHost;
 use crate::locus::backends::message::{Process, Size};
 use crate::ops::program::{Key, Way};
 
@@ -81,6 +82,9 @@ pub(crate) struct Live {
     pub(super) generation: AtomicU64,
     /// Its last use, in Unix milliseconds by the store's clock.
     pub(super) used_at: AtomicU64,
+    /// How many of the hosts its process was refused were heard of. Each answer
+    /// says all of them, in the order they were asked for.
+    refused: AtomicUsize,
     /// How it ended, once somebody found that it did. What its rows say is
     /// written after.
     over: OnceLock<Over>,
@@ -142,6 +146,7 @@ impl Live {
             named: OnceCell::new(),
             generation: AtomicU64::new(Generation::FIRST.get()),
             used_at: AtomicU64::new(new.now),
+            refused: AtomicUsize::new(0),
             over: OnceLock::new(),
             ends,
             ended,
@@ -318,6 +323,18 @@ impl std::ops::Deref for Holds {
     }
 }
 
+/// A host a program asked for by name and did not reach.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct Unreached {
+    pub(super) of: RefusedHost,
+    /// When the home first heard of it, in Unix milliseconds by the store's
+    /// clock.
+    pub(super) at: u64,
+}
+
+/// The most hosts a program is said to have been refused.
+pub(super) const MAX_REFUSED: usize = 16;
+
 struct Known {
     /// Whether a later opening of the home speaks for its programs now. This
     /// one says nothing more.
@@ -328,6 +345,9 @@ struct Known {
     /// not know of: whatever it keeps may be another since, whom it is signed
     /// in as among it.
     marks: BTreeMap<String, u64>,
+    /// The hosts each program did not reach as it is defined now, whichever of
+    /// its sessions asked, the last first.
+    refused: BTreeMap<String, Vec<Unreached>>,
     /// The athanors that were erased here and whose disks the service was
     /// not heard to have removed.
     erased: BTreeSet<AthanorId>,
@@ -369,6 +389,7 @@ impl Default for Held {
             owners: BTreeMap::new(),
             live: BTreeMap::new(),
             marks: BTreeMap::new(),
+            refused: BTreeMap::new(),
             erased: BTreeSet::new(),
             // What an earlier opening left is looked over once.
             sweeps: true,
@@ -521,6 +542,39 @@ impl Held {
         Changes(self, server)
     }
 
+    /// The process of `live` was refused `hosts` so far, as was heard at `now`.
+    /// Of a session that is over nothing is news: its program may be another
+    /// since.
+    pub(super) fn refuses(&self, live: &Live, hosts: Vec<RefusedHost>, now: u64) {
+        let mut known = self.known();
+        let heard = live.refused.fetch_max(hosts.len(), Ordering::Relaxed);
+        if hosts.len() <= heard || live.over().is_some() {
+            return;
+        }
+        let kept = known.refused.entry(live.server.clone()).or_default();
+        for of in hosts.into_iter().skip(heard) {
+            if kept.iter().all(|it| it.of.host != of.host) {
+                kept.insert(0, Unreached { of, at: now });
+            }
+        }
+        kept.truncate(MAX_REFUSED);
+    }
+
+    /// The hosts the program `server` was refused, the last first.
+    pub(super) fn refused(&self, server: &str) -> Vec<Unreached> {
+        self.known()
+            .refused
+            .get(server)
+            .cloned()
+            .unwrap_or_default()
+    }
+
+    /// The program `server` is another from here on, or gone: what it was
+    /// refused says nothing of it.
+    pub(super) fn forgets(&self, server: &str) {
+        self.known().refused.remove(server);
+    }
+
     pub(crate) fn live(&self, id: RunId) -> Option<Arc<Live>> {
         self.known().live.get(&id).cloned()
     }
@@ -625,6 +679,7 @@ pub(super) mod tests {
     use prima::PersonId;
 
     use super::*;
+    use crate::locus::backends::answer::HostReason;
 
     pub(in crate::programs) fn person(n: u8) -> PersonId {
         PersonId::mint(1, [n; 10])
@@ -656,6 +711,39 @@ pub(super) mod tests {
         pub(in crate::programs) fn was_read(&self, written: Written) {
             *self.reader.try_lock().unwrap() = Some(written);
         }
+    }
+
+    /// Two sessions that were refused more hosts together than are kept do not
+    /// bring back what was let go of, however often each says its own.
+    #[test]
+    fn a_refused_host_is_heard_of_once() {
+        let held = Held::default();
+        let said = |live: &Live, n: usize| -> Vec<RefusedHost> {
+            let named = |at| RefusedHost {
+                host: format!("h{at}.{}.example", live.id),
+                reason: HostReason::NotNamed,
+            };
+            (0..n).map(named).collect()
+        };
+        let one = live(1, person(1), Way::Mcp, false);
+        let mut other = live(2, person(1), Way::Terminal, false);
+        Arc::get_mut(&mut other).unwrap().server = one.server.clone();
+        for (at, (live, n)) in [(&one, 10), (&other, 9), (&one, 10), (&other, 10)]
+            .into_iter()
+            .enumerate()
+        {
+            held.refuses(live, said(live, n), at as u64);
+        }
+        let kept = held.refused(&one.server);
+        assert_eq!(kept.len(), MAX_REFUSED);
+        assert_eq!((&kept[0].of, kept[0].at), (&said(&other, 10)[9], 3));
+        assert_eq!(kept[9].of, said(&other, 1)[0]);
+        assert_eq!(kept[10].of, said(&one, 10)[9]);
+        // What one that is over says late is of the program as it was.
+        held.forgets(&one.server);
+        one.finds(Over::CHANGED);
+        held.refuses(&one, said(&one, 11), 5);
+        assert!(held.refused(&one.server).is_empty());
     }
 
     /// The writer may be done with a session before or after whoever asked

@@ -48,9 +48,11 @@ use crate::locus::host::{Answer, Call};
 use crate::locus::{LocusClient, read_attempt_id};
 use crate::places::{BUSY, CALL_WAITS, Place, Use};
 use crate::runs::{
-    EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere, undecided,
+    Answered, EXPIRED, Ending, RUN_EVENTS, RunEnd, UncertainPost, settle, settle_anywhere,
+    undecided,
 };
 use crate::tables::OpusTables;
+use crate::triggers::described;
 use crate::{Opus, rows};
 
 use shown::{Guard, Looked, Unasked};
@@ -172,6 +174,23 @@ impl Live<'_, '_> {
     /// What the run was admitted with.
     fn runnable(&self, of: &Of) -> Result<Runnable, Refusal> {
         self.run.runnable(&of.compendium.entries(), &self.rows)
+    }
+
+    /// Which case its function `returned`, as the version that ran declares
+    /// what it returns. None of one that declares no `result`, nor where that
+    /// version is there no more: its run ends all the same.
+    fn case_of(&self, of: &Of, returned: &Value) -> Result<Option<Answered>, Refusal> {
+        match self.runnable(of) {
+            Ok(_) => {}
+            Err(why) if undecided(&why) => return Err(why),
+            Err(_) => return Ok(None),
+        }
+        let entries = of.compendium.entries();
+        let functions = entries.inspect(&self.rows, &self.run.entry)?.functions;
+        let function = functions.as_ref();
+        let function = function.and_then(|all| described(all, &self.run.function));
+        let returns = function.and_then(|function| function.get("result"));
+        Ok(returns.and_then(|returns| Answered::of(returned, returns)))
     }
 }
 

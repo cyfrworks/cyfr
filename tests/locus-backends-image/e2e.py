@@ -363,6 +363,7 @@ def provider_tls(folder):
     run("openssl", "x509", "-req", "-in", str(csr), "-CA", str(ca), "-CAkey", str(ca_key), "-set_serial", "1",
         "-days", "1", "-extfile", str(ext), "-out", str(cert))
     tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.minimum_version = ssl.TLSVersion.TLSv1_2
     tls.load_cert_chain(cert, key)
     return tls, ca.read_text(encoding="utf-8")
 

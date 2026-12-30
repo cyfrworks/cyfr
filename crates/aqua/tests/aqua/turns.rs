@@ -287,6 +287,17 @@ impl ExecutionFences for Steps {
         }
     }
 
+    fn asked_by(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        execution: Execution,
+    ) -> Result<Option<Seq>, Refusal> {
+        match execution {
+            Execution::Turn { turn, fence } => aqua::ports::Fences.asked_by(rows, turn, fence),
+            Execution::Run { .. } => Ok(None),
+        }
+    }
+
     fn read_scopes(
         &self,
         rows: &AthanorRead<'_, '_>,
@@ -553,7 +564,7 @@ impl Home {
         who: PersonId,
         thread: ThreadId,
     ) -> Result<ThreadStopAnswer, Refusal> {
-        let call = raw(&json!({ "thread": thread }), "stop");
+        let call = raw(&json!({ "thread": thread }), &format!("stop:{thread}"));
         let gate = self.sanctum.gate();
         let call = gate.admit::<ThreadStop>(&person(who), call).await;
         self.aqua.stop(call.unwrap()).await
@@ -564,6 +575,7 @@ impl Home {
     pub(crate) fn tool_says(&self, answer: &serde_json::Value, read: ScopeSet) {
         self.owners.says.lock().unwrap().push_back(Ok(Answered {
             place: None,
+            is_repeat: false,
             answer: to_raw_value(answer).unwrap(),
             read,
         }));
@@ -1614,7 +1626,7 @@ async fn a_call_that_cannot_be_made_is_told_to_the_brain() {
         (calls("run-start", "{"), "arguments do not read"),
         (
             calls("run-start", r#"{"entry":1}"#),
-            "arguments do not read",
+            "“entry” is not written as it has to be.",
         ),
         (unknown, "no such tool"),
     ];

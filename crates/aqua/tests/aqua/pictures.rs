@@ -371,6 +371,47 @@ async fn a_picture_that_changed_or_went_since_is_said_and_nothing_is_shown_for_i
     }
 }
 
+/// That the file is another by now is said of the one that is there: the turn
+/// has read what that was written from before the model is told, and so has
+/// the run that tells it. Of a file that is gone there is nothing to read.
+#[tokio::test]
+async fn a_picture_that_is_another_by_now_is_read_from_what_that_was_written_from() {
+    let studio = ScopeId::Shared(prima::SharedThreadId::mint(1, [9; 10]));
+    let own = ScopeId::Athanor(athanor_of(me()));
+    for (is_gone, read) in [(false, vec![own, studio]), (true, vec![own])] {
+        let script = Scripted::default()
+            .then(looks_at(PATH))
+            .then(takes(&["image/png"]))
+            .then(Ok(RunState::Running));
+        let (home, ..) = home_of(script).await;
+        let opus = home.opus.clone();
+        let another: Meanwhile = Box::new(move || {
+            Box::pin(async move {
+                let (from, bytes) = (ScopeSet::from_iter([studio]), png(3, 700));
+                opus::testkit::writes_from(&opus, me(), PATH, &bytes, from).await;
+            })
+        });
+        let what = if is_gone {
+            meanwhile(&home, "is gone")
+        } else {
+            another
+        };
+        home.before([None, Some(what)]);
+        let thread = home.say("k1", "Look").await;
+        let id = turn(&home, thread).await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        let read = ScopeSet::from_iter(read);
+        assert_eq!(home.drawn(id, 1).await, read);
+        let asked = home.runs.started().pop().unwrap();
+        assert_eq!(asked.function, CHAT);
+        assert_eq!(home.runs.view(asked.run).unwrap().read_scopes, read);
+        home.answers(2, &says("I see.")).await;
+        assert_eq!(carried.await, Exit::Done);
+        assert_eq!(home.drew(id).await, read);
+    }
+}
+
 /// Only the very bytes that were looked at are shown. Others at the same
 /// place and the same revision are another picture.
 #[tokio::test]

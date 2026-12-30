@@ -47,9 +47,9 @@ impl Consumer for Wake {
             (webhook, "webhook")
         };
         let note = engine.opus.take_note(tx, &rows, record)?;
-        // What fired acts for its person still, or it begins nothing: a
-        // standing that was suspended since starts no turn, though it was given
-        // back.
+        // What fired acts for its person still, or it begins nothing. One that
+        // was suspended since starts no turn, though it was given back: not
+        // here, nor once the thread is free, where that is asked again.
         let live = match engine.sanctum.standings().hold(tx, standing) {
             Ok(live) => live,
             Err(why) if matches!(why.class, Class::Unavailable | Class::Timeout) => {
@@ -71,10 +71,11 @@ impl Consumer for Wake {
         // it for them, which were written from all that had read.
         let by = By::Home {
             person: live.person(),
-            standing: Some(standing),
+            via: Some((standing, Some(live.revision()))),
             surface,
             key: &key,
             read: &drew_on,
+            asked: Some(record.seq()),
         };
         messages::note(&rows, ThreadRef::Own(note.thread), &by, &note.note)?;
         let next = engine.turns(tx, &rows).begin(note.thread)?;
@@ -101,10 +102,11 @@ fn used<'x>(
     let key = format!("home:canvas:{thread}:{}", revision.0);
     let by = By::Home {
         person: told.person,
-        standing: None,
+        via: None,
         surface: "canvas",
         key: &key,
         read: &told.source_scopes,
+        asked: Some(record.seq()),
     };
     messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;
     let next = engine.turns(tx, rows).begin(thread)?;

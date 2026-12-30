@@ -333,7 +333,11 @@ impl Engine {
         let worked = || {
             let keep = work(&tx);
             // The disk may have filled up since it began.
-            let settled = || self.settled(&tx.claimed()).and_then(|()| self.takes(lane));
+            let settled = || {
+                tx.ends()?;
+                self.settled(&tx.claimed())?;
+                self.takes(lane)
+            };
             if keep && let Err(why) = settled() {
                 self.broken.replace(Some(why));
             }
@@ -468,9 +472,14 @@ impl Engine {
         }
     }
 
+    /// Whether the open transaction changed any row.
+    pub(crate) fn has_changed(&self) -> bool {
+        self.db.changed() != self.had_changed.get()
+    }
+
     fn commit(&self, at: Point) -> Result<(), StoreError> {
         self.owns()?;
-        if self.replica.is_some() && self.db.changed() != self.had_changed.get() {
+        if self.replica.is_some() && self.has_changed() {
             // So that of two files of the home each says which has more of it,
             // whatever was committed in between.
             let raises = "UPDATE leases SET fence = fence + 1 WHERE id = 1";
@@ -623,13 +632,14 @@ impl Engine {
         })
     }
 
-    /// The place of the last record that was emitted, of those that are kept.
-    pub(crate) fn emitted(&self) -> Result<Seq, StoreError> {
-        self.own("outbox", |db| {
-            let last = "SELECT coalesce(max(seq), 0) FROM main.outbox";
-            let last = db.row(last, params![], |row| unsigned(row, 0))?;
-            Ok(Seq(last.unwrap_or(0)))
-        })
+    /// The place of the last record there was, kept still or not. The table
+    /// itself says so of none that is gone: SQLite keeps it beside.
+    pub(crate) fn last_record(&self) -> Result<Seq, StoreError> {
+        let last = self.own("outbox", |db| {
+            let sql = "SELECT seq FROM sqlite_sequence WHERE name = 'outbox'";
+            db.row(sql, [], |row| unsigned(row, 0))
+        })?;
+        Ok(Seq(last.unwrap_or(0)))
     }
 
     /// Whether it is time to delete records again, and nobody was told so yet.

@@ -225,7 +225,8 @@ pub(crate) fn set_program(
         ("folder_id", text(&program.folder)),
         ("call_key", text(key)),
         ("name", Value::Text(&program.name)),
-        ("revision", stored(seen)),
+        ("revision", stored(program.revision)),
+        ("seen", stored(seen)),
     ];
     Ok(rows.run(SET_PROGRAM, now)?.0 > 0)
 }
@@ -375,7 +376,7 @@ pub(crate) fn add_session(rows: &AthanorTx<'_, '_>, new: &Opens<'_>) -> Result<(
         ("ended", Value::Null),
         ("written", Value::Integer(0)),
         ("close_owed", Value::Integer(0)),
-        ("began_after", stored(rows.emitted()?.0)),
+        ("began_after", stored(rows.last_record()?.0)),
     ];
     HomeRows::run(rows, ADD_ATTACHED, attached).map(drop)
 }

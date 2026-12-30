@@ -21,7 +21,7 @@ use prima::locus::host_api::Callback;
 use prima::teller::Recipient;
 use sanctum::cards::{Allowed, LineKind};
 
-use super::egress::{NAMED, fact, unrenewed};
+use super::egress::{fact, unrenewed};
 use super::{
     Guard, Guarded, LOST, Live, Looked, Of, answered, denied, once, provider, unplaced, unread,
 };
@@ -83,9 +83,6 @@ impl Wanted {
         let live = of.live(tx, false)?;
         let runnable = live.runnable(of)?;
         let need = self.need(&live, &runnable)?;
-        if live.run.connection.is_some() {
-            return answered(Answer::guest("connection_not_granted", NAMED));
-        }
         let named = &self.asked.named;
         let guarded = Guarded {
             ask_no: self.asked.ask_no,

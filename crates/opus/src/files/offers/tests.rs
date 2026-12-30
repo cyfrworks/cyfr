@@ -479,7 +479,7 @@ async fn an_offer_is_decided_again_as_it_is_made() {
         home.settles(card, Verdict::AllowOnce).await;
 
         let call = Arc::new(offering().await);
-        let paths = Arc::new(vec![FilePath::parse("data/a.txt").unwrap()]);
+        let paths = Arc::new(Ok(vec![FilePath::parse("data/a.txt").unwrap()]));
         let (own, looked) = files.looked_at(&call, &paths).await.unwrap();
         let looked = Arc::new(looked);
         assert_eq!(files.asks(&call, &looked).await, Ok(None));
@@ -555,6 +555,13 @@ async fn a_turn_that_has_read_elsewhere_is_asked_about_before_it_offers_anything
     let wider = offer().await.asked();
     assert_ne!(wider, card);
     home.settles(wider, Verdict::AllowOnce).await;
+    // It reads on before it uses that: what was allowed was less.
+    let more = ScopeId::Shared(SharedThreadId::mint(1, [8; 10]));
+    home.turn_reads(home.sender, &ScopeSet::from_iter([more]));
+    let widest = offer().await.asked();
+    assert_ne!(widest, wider);
+    assert_eq!(offer().await.asked(), widest);
+    home.settles(widest, Verdict::AllowOnce).await;
     let made = offer().await.made();
 
     let thread = home.thread;
@@ -565,7 +572,7 @@ async fn a_turn_that_has_read_elsewhere_is_asked_about_before_it_offers_anything
         });
         drawn(&found.await.unwrap().files)
     };
-    let all = ScopeSet::from_iter([own, elsewhere]);
+    let all = ScopeSet::from_iter([own, elsewhere, more]);
     assert_eq!(drew_on(home.sender).await, all);
     assert_eq!(drew_on(home.recipient).await, ScopeSet::new());
 }
@@ -603,6 +610,12 @@ async fn a_turn_offers_and_takes_back_where_it_was_asked_and_nowhere_else() {
         let call = home.call_as::<FileWithdraw>(caller, &args).await;
         home.files().withdraw(call).await
     };
+    let names = async |caller: &Caller, files: &[&str]| {
+        let files = files.iter().map(|it| (*it).to_owned()).collect();
+        let args = FileOfferArgs { thread, to, files };
+        let call = home.call_as::<FileOffer>(caller, &args).await;
+        home.files().offer(call).await.unwrap_err()
+    };
     let nothing = |class: Class, reason: &str, what: &str| {
         assert_eq!((class, reason), (Class::NotFound, "not_found"), "{what}");
     };
@@ -620,6 +633,18 @@ async fn a_turn_offers_and_takes_back_where_it_was_asked_and_nowhere_else() {
         }
         let why = withdraws(&turn).await.unwrap_err();
         nothing(why.class, why.reason.as_str(), "withdrawn");
+        // Nor is it told what else its call lacks.
+        for files in [&["data/a.txt", "data/b/a.txt"][..], &["no path"]] {
+            let why = names(&turn, files).await;
+            nothing(why.class, why.reason.as_str(), files[0]);
+        }
+    }
+    for (files, reason) in [
+        (&["data/a.txt", "data/b/a.txt"][..], "offer_names_alike"),
+        (&["no path"], "file_path_invalid"),
+    ] {
+        let turn = home.turn_beside(me, Some(thread));
+        assert_eq!(names(&turn, files).await.reason.as_str(), reason);
     }
     assert_eq!(home.open().await, 2);
     withdraws(&home.turn_beside(me, Some(thread)))
@@ -657,13 +682,16 @@ fn every_file_offered_is_shown_on_the_card_and_whom_it_is_to() {
     assert_eq!(said, names);
 }
 
-/// Whoever is given a seat after a yes reads what nobody allowed them to.
+/// Whoever is given a seat after a yes reads what nobody allowed them to, and
+/// what a turn has read since is nothing its person was asked about.
 #[test]
-fn the_same_files_for_other_readers_are_another_question() {
+fn the_same_files_for_other_readers_or_from_more_are_another_question() {
     let (one, other) = (Digest::of(b"1"), Digest::of(b"2"));
-    let asked = question(one, Revision(1));
-    assert_eq!(asked, question(one, Revision(1)));
-    for another in [question(one, Revision(2)), question(other, Revision(1))] {
+    let read = |n: u8| ScopeSet::from_iter([ScopeId::Shared(SharedThreadId::mint(1, [n; 10]))]);
+    let asks = |offer, readers, from| question(offer, Revision(readers), &read(from)).unwrap();
+    let asked = asks(one, 1, 1);
+    assert_eq!(asked, asks(one, 1, 1));
+    for another in [asks(one, 2, 1), asks(other, 1, 1), asks(one, 1, 2)] {
         assert_ne!(another, asked);
     }
 }

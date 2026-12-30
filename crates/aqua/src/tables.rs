@@ -10,7 +10,7 @@ use arca::{Head, Record, Row, StoreError, Value, WallTime};
 use prima::canvas::Pointing;
 use prima::digest::Digest;
 use prima::{
-    Generation, MessageId, PersonId, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
+    Generation, MessageId, PersonId, Revision, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
     ThreadCardId, ThreadId, ThreadRef, TurnId,
 };
 use serde::Serialize;
@@ -82,14 +82,14 @@ arca::statements! { AquaTables;
         ) OR EXISTS (
             SELECT 1 FROM own_aqua_messages m
             WHERE m.thread_id = t.thread_id AND m.author != 'aqua'
-                AND m.seq > coalesce(t.stopped_at, 0) AND m.seq > coalesce((
+                AND (m.waits = 1 OR m.seq > coalesce(t.stopped_at, 0) AND m.seq > coalesce((
                     SELECT max(a.asked) FROM own_aqua_turns a WHERE a.thread_id = t.thread_id
-                ), 0)
+                ), 0))
         )) ORDER BY t.thread_id";
 
     ADD_MESSAGE = insert aqua_messages (
-        thread_id, seq, message_id, person_id, standing_id, author, member, body, turn_id,
-        source_scopes, surface, beside, pointing, idem, at
+        thread_id, seq, message_id, person_id, standing_id, standing_rev, author, member, body,
+        turn_id, source_scopes, surface, beside, pointing, idem, at, record
     );
     MESSAGE = query "SELECT m.* FROM own_aqua_messages m WHERE m.message_id = :message";
     SENT = query "SELECT m.* FROM own_aqua_messages m
@@ -105,11 +105,21 @@ arca::statements! { AquaTables;
     // What was said to its person's Aqua after `:answered`, and no turn began
     // for, the oldest first.
     UNANSWERED = query "SELECT m.* FROM own_aqua_messages m
-        WHERE m.thread_id = :thread AND m.seq > :answered AND m.author != 'aqua'
+        WHERE m.thread_id = :thread AND m.seq > :after AND m.author != 'aqua'
+            AND (m.seq > :answered OR m.waits = 1)
         ORDER BY m.seq LIMIT :limit";
+    // Whether what was said at `:seq` is still to be answered, though what was
+    // said after it is.
+    HOLD_MESSAGE = update aqua_messages set "waits = :waits"
+        where "thread_id = :thread AND seq = :seq";
+    FIRST_WAITING = query "SELECT m.* FROM own_aqua_messages m
+        WHERE m.thread_id = :thread AND m.waits = 1 ORDER BY m.seq LIMIT 1";
+    // A stop holds all of that back too.
+    DROP_WAITS = update aqua_messages set "waits = 0" where "thread_id = :thread AND waits = 1";
     // All else that was said there, the newest first.
     ANSWERED = query "SELECT m.* FROM own_aqua_messages m
-        WHERE m.thread_id = :thread AND (m.seq <= :answered OR m.author = 'aqua')
+        WHERE m.thread_id = :thread
+            AND (m.author = 'aqua' OR m.seq <= :answered AND m.waits = 0)
         ORDER BY m.seq DESC LIMIT :limit";
 
     ADD_ATTACHMENT = insert aqua_attachments (
@@ -127,9 +137,9 @@ arca::statements! { AquaTables;
 
     ADD_TURN = insert aqua_turns (
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
-        standing_id, beside, read_scopes, ended, brain_program, brain_session, brain_began, brain_posts,
-        brain_heard, brain_unheard, crew_revisions,
-        settled_call, settled_allowed, stopped_by, at, began_after
+        standing_id, standing_rev, beside, read_scopes, ended, brain_program, brain_session,
+        brain_began, brain_posts, brain_heard, brain_unheard, crew_revisions,
+        settled_call, settled_allowed, stopped_by, at, record, began_after
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
@@ -137,19 +147,28 @@ arca::statements! { AquaTables;
             brain_began = :brain_began,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
             brain_unheard = :brain_unheard, settled_call = :settled_call,
-            settled_allowed = :settled_allowed, stopped_by = :stopped_by, at = :at,
+            settled_allowed = :settled_allowed, stopped_by = :stopped_by, at = :at, record = :record,
             began_after = :began_after"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
+    // What was asked by `:standing` before its revision was kept beside it.
+    LOST_MESSAGES = update aqua_messages set "standing_rev = :gone"
+        where "standing_id = :standing AND standing_rev IS NULL";
+    LOST_TURNS = update aqua_turns set "standing_rev = :gone"
+        where "standing_id = :standing AND standing_rev IS NULL";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.asked DESC LIMIT 1";
+    // The one that changed last: whoever goes on in a thread does so alone.
+    LATEST_TURN = query "SELECT t.* FROM own_aqua_turns t
+        WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     LIVE_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 1";
     LIVE_TURNS = query "SELECT t.* FROM own_aqua_turns t WHERE t.live = 1 ORDER BY t.turn_id";
-    SETTLED_TURN = query "SELECT t.* FROM own_aqua_turns t
+    SETTLED_TURNS = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.settled_call IS NOT NULL
-        ORDER BY t.asked LIMIT 1";
-    OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id
+        ORDER BY t.asked";
+    OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id,
+            t.record
         FROM own_aqua_turns t WHERE t.turn_id = :turn AND t.live = 1";
     // The session that a turn is to go on with which has its name alone: the
     // one that the last turn of the thread to be in one of that name was in.
@@ -424,7 +443,7 @@ pub(crate) struct MessageRow {
     pub(crate) person: PersonId,
     /// What said it for them when they were not there, or, for Aqua's, what
     /// began the turn it was said in so.
-    pub(crate) standing: Option<StandingId>,
+    pub(crate) via: Option<Via>,
     pub(crate) author: Author,
     pub(crate) body: String,
     /// The turn it was said in, for Aqua's.
@@ -435,6 +454,8 @@ pub(crate) struct MessageRow {
     /// What its person points at with it.
     pub(crate) pointing: Option<Pointing>,
     pub(crate) at: WallTime,
+    /// The place among the home's records of what asked for it.
+    pub(crate) record: Seq,
 }
 
 impl Record for MessageRow {
@@ -450,7 +471,7 @@ impl Record for MessageRow {
             seq: Seq(number(row, "seq")?),
             id: parsed(row, "message_id")?,
             person: parsed(row, "person_id")?,
-            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            via: via(row)?,
             author,
             body: row.text("body")?.to_owned(),
             turn: unless_null(row, "turn_id", || parsed(row, "turn_id"))?,
@@ -459,8 +480,27 @@ impl Record for MessageRow {
             beside: unless_null(row, "beside", || parsed(row, "beside"))?,
             pointing: unless_null(row, "pointing", || read_json(row, "pointing"))?,
             at: WallTime(number(row, "at")?),
+            record: Seq(number(row, "record")?),
         })
     }
+}
+
+/// What acts for a person when they are not there, by the revision of it that
+/// did (`Standings::acting`): what that asked for is of no later one. None
+/// where it asked before that was kept, and nothing became of its right that
+/// was heard of since.
+pub(crate) type Via = (StandingId, Option<Revision>);
+
+/// By which revision a standing asked once the right it asked by is gone, where
+/// which one that was is not known: a standing's own begin at 1.
+pub(crate) const GONE: Revision = Revision(0);
+
+fn via(row: &Row<'_>) -> Result<Option<Via>, StoreError> {
+    let of = || {
+        let by = unless_null(row, "standing_rev", || number(row, "standing_rev"))?;
+        Ok((parsed(row, "standing_id")?, by.map(Revision)))
+    };
+    unless_null(row, "standing_id", of)
 }
 
 pub(crate) struct AttachmentRow {
@@ -500,7 +540,8 @@ pub(crate) struct TurnRow {
     pub(crate) state: TurnState,
     /// The one of the crew that answers. None is the person's Aqua itself.
     pub(crate) member: Option<String>,
-    pub(crate) standing: Option<StandingId>,
+    /// What asked for its person when they were not there.
+    pub(crate) via: Option<Via>,
     /// The program that thinks for it, as its person calls it. None where a
     /// model does.
     pub(crate) brain_program: Option<String>,
@@ -525,6 +566,9 @@ pub(crate) struct TurnRow {
     pub(crate) stopped_by: Option<StandingId>,
     /// When it began, or was last taken up.
     pub(crate) since: u64,
+    /// The place among the home's records of what asked for it: of what it
+    /// answers, or of its person's yes since.
+    pub(crate) record: Seq,
     /// The place of the home's last record as it began, or went on from the
     /// card it had ended at. What a record of a later place takes away, it
     /// began by.
@@ -546,7 +590,7 @@ impl Record for TurnRow {
             shown: row.text("shown")?.to_owned(),
             state: read_json(row, "state")?,
             member: text(row, "member")?,
-            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            via: via(row)?,
             brain_program: text(row, "brain_program")?,
             brain_session: text(row, "brain_session")?,
             brain_began: text(row, "brain_began")?,
@@ -557,8 +601,17 @@ impl Record for TurnRow {
             settled: call.zip(allowed),
             stopped_by: unless_null(row, "stopped_by", || parsed(row, "stopped_by"))?,
             since: number(row, "at")?,
+            record: Seq(number(row, "record")?),
             began_after: Seq(number(row, "began_after")?),
         })
+    }
+}
+
+impl TurnRow {
+    /// What asked for its person when they were not there, whichever revision
+    /// of it did.
+    pub(crate) fn standing(&self) -> Option<StandingId> {
+        self.via.map(|(id, _)| id)
     }
 }
 
@@ -567,14 +620,15 @@ impl Record for TurnRow {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, serde::Deserialize)]
 pub(crate) struct Pinned(pub(crate) u64, pub(crate) u64, pub(crate) u64);
 
-/// The fence of a turn that goes on, what it has drawn on, and where and by
-/// what it was asked.
+/// The fence of a turn that goes on, what it has drawn on, and where, by what
+/// and at which of the home's records it was asked.
 pub(crate) struct FenceRow {
     pub(crate) fence: Generation,
     pub(crate) read_scopes: ScopeSet,
     pub(crate) thread: ThreadId,
     pub(crate) beside: Option<SharedThreadId>,
     pub(crate) standing: Option<StandingId>,
+    pub(crate) record: Seq,
 }
 
 impl Record for FenceRow {
@@ -585,6 +639,7 @@ impl Record for FenceRow {
             thread: parsed(row, "thread_id")?,
             beside: unless_null(row, "beside", || parsed(row, "beside"))?,
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            record: Seq(number(row, "record")?),
         })
     }
 }

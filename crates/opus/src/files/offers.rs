@@ -281,10 +281,14 @@ fn said(thread: SharedThreadId, to: PersonId, files: &[Offered]) -> Result<Diges
     Ok(Digest::of_json(&offer).map_err(|_| CORRUPT)?)
 }
 
-/// What its person is asked about an offer: these files, for those who read
-/// there now.
-fn question(offer: Digest, readers: Revision) -> Digest {
-    Digest::of(format!("{offer} {}", readers.0).as_bytes())
+/// What its person is asked about an offer: these files, chosen from what
+/// `read` names, for those who read there now. With any of it another, so is
+/// the question.
+fn question(offer: Digest, readers: Revision, read: &ScopeSet) -> Result<Digest, StoreError> {
+    let read = write_scopes(read)?;
+    Ok(Digest::of(
+        format!("{offer} {} {read}", readers.0).as_bytes(),
+    ))
 }
 
 /// What a card shows of an offer beside where it goes and who reads there:
@@ -355,7 +359,7 @@ fn cleared<'x>(
         Clearance::Wider(widening) => widening,
     };
     let (question, cards) = (
-        question(said.digest, widening.audience_rev),
+        question(said.digest, widening.audience_rev, &said.read_scopes)?,
         sanctum.cards(),
     );
     let line = Line {
@@ -419,11 +423,27 @@ fn beside<'x>(
     let (thread, to) = (call.args().thread, call.args().to);
     call.acts_in(tx, ThreadRef::Shared(thread))?;
     let seat = call.seat(tx, thread)?;
+    // Who sits there is told by a refusal too.
+    call.drew_on(ScopeId::Shared(seat.thread()));
     if to == seat.person() {
         return Err(TO_YOURSELF);
     }
     let there = sanctum.shared_threads().people(tx, &seat)?;
     there.contains(&to).then_some(seat).ok_or(NOT_THERE)
+}
+
+/// The files at `paths`, if each may be there and no two have one name.
+fn named(paths: &[String]) -> Result<Vec<FilePath>, Refusal> {
+    let paths: Option<Vec<_>> = paths.iter().map(|path| FilePath::parse(path)).collect();
+    let paths = paths.ok_or(PATH_INVALID)?;
+    let mut names: Vec<_> = paths.iter().map(FilePath::name).collect();
+    names.sort_unstable();
+    names.dedup();
+    let is_alike = names.len() != paths.len();
+    if is_alike {
+        return Err(NAMED_ALIKE);
+    }
+    Ok(paths)
 }
 
 /// Why nothing is kept of having looked whether somebody is to be asked.
@@ -456,15 +476,7 @@ impl Files<'_> {
     /// used up by it. It is given back where somebody is asked, and what they
     /// allow is charged and copied then.
     pub(crate) async fn offer(&self, call: Admitted<FileOffer>) -> Result<Offering, Refusal> {
-        let paths = call.args().files.iter().map(|path| FilePath::parse(path));
-        let paths: Option<Vec<_>> = paths.collect();
-        let paths = paths.ok_or(PATH_INVALID)?;
-        let mut names: Vec<_> = paths.iter().map(FilePath::name).collect();
-        names.sort_unstable();
-        names.dedup();
-        if names.len() != paths.len() {
-            return Err(NAMED_ALIKE);
-        }
+        let paths = named(&call.args().files);
         let (call, paths) = (Arc::new(call), Arc::new(paths));
         for _ in 0..TRIES {
             let (own, files) = self.looked_at(&call, &paths).await?;
@@ -489,12 +501,14 @@ impl Files<'_> {
     async fn looked_at(
         &self,
         call: &Arc<Admitted<FileOffer>>,
-        paths: &Arc<Vec<FilePath>>,
+        paths: &Arc<Result<Vec<FilePath>, Refusal>>,
     ) -> Result<(AthanorId, Vec<Offered>), Refusal> {
         let (call, paths) = (call.clone(), paths.clone());
         let sanctum = self.opus.sanctum.clone();
         let looked = self.opus.sanctum.store().read(move |tx| {
+            // Before it says anything, also of what the call itself lacks.
             drop(beside(&sanctum, tx, &call)?);
+            let paths = paths.as_ref().as_ref().map_err(Clone::clone)?;
             let rows = tx.athanor(&call.enter(tx)?);
             let files = paths.iter().map(|path| {
                 let held = tree::find(&rows, path)?.ok_or(NO_FILE)?;
@@ -682,6 +696,8 @@ impl Files<'_> {
             if whose(&offer) != rows.person() {
                 return Err(NO_OFFER);
             }
+            // How it ended before is told by a refusal too.
+            call.drew_on(rows.scope());
             call.drew_on(tx.athanor(&call.enter(tx)?).scope());
             let stands = offer.stands(tx.now().0, &sitting(&sanctum, tx, &seat)?);
             if stands.goes(state).ok_or_else(|| over(stands))? {

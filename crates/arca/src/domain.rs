@@ -106,7 +106,9 @@ pub trait Domain: Send + Sync + 'static {
     /// kept for its holder while a row has both its digest and that holder.
     const BLOBS: &'static [BlobColumn] = &[];
     const ROW_BYTES: &'static [RowBytes] = &[];
-    /// Each tenant's table is in one of these two (`testkit::check`).
+    /// Each tenant's table is in one of these two, and in the first once for
+    /// each column that says what some of its words were written from
+    /// (`testkit::check`).
     const SOURCES: &'static [SourceColumn] = &[];
     const SOURCELESS: &'static [Sourceless] = &[];
     const SEARCH: &'static [SearchIndex];

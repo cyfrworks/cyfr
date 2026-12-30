@@ -7,7 +7,7 @@
 // from the network first, so a fixed page reaches the next visit, and
 // served from the cache when the network fails or is slower than
 // NETWORK_MS, each under its address without the fragment, which may hold
-// a request or the app's attempt. Nothing else is touched: config.json, the directory's log and
+// a request. Nothing else is touched: config.json, the directory's log and
 // the registry always go to the network.
 
 const CACHE = "cyfr-account-v1"

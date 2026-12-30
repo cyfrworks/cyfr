@@ -22,7 +22,7 @@
 //! **Answers.** An import answers its guest in the world's shape: `error`
 //! is CYFR's alone, refused before anything was done, failed when done or
 //! begun, or uncertain when CYFR's answer was lost. One that cannot answer
-//! (CYFR's answer to one of its calls nested past `crate::wire::MAX_DEPTH`)
+//! (CYFR's answer to one of its calls nested past `prima::json::MAX_DEPTH`)
 //! ends the run with an `Ended`, which the attempt closes with its
 //! sentence.
 //!

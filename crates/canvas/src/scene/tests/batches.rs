@@ -274,7 +274,7 @@ fn a_batch_that_contradicts_itself_is_refused_with_its_place() {
 }
 
 /// Whatever depends on what somebody drew is told, with the node it depends
-/// on, and never refused: a refusal carries nobody's sources.
+/// on, and never refused: a refusal says nothing of a node.
 #[test]
 fn what_does_not_go_with_what_is_there_is_told_and_not_refused() {
     let group = |node: &str| json!({ "add": { "node": node, "is": { "group": {} } } });

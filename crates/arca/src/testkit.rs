@@ -277,6 +277,20 @@ pub fn is_shipped(store: &Store, wait: Duration) -> bool {
     replica.ships(wait)
 }
 
+/// How many transactions `store` committed, of a home that is kept in object
+/// storage as well.
+pub fn committed(store: &Store) -> u64 {
+    let replica = store.0.replica.as_ref().expect("the home is kept there");
+    replica.standing.made()
+}
+
+/// Whether the first `committed` of them are acknowledged there. It only
+/// looks: nothing is sent for it.
+pub fn is_there(store: &Store, committed: u64) -> bool {
+    let replica = store.0.replica.as_ref().expect("the home is kept there");
+    replica.standing.has(committed)
+}
+
 /// Answers once every file of the home is closed, which it is some time after
 /// nobody has `store` or any other handle to it.
 pub fn closed(store: &Store) -> impl Future<Output = ()> + use<> {
@@ -411,7 +425,7 @@ pub fn delivered<'x>(
 ) -> Delivered<'x> {
     let last = tx
         .engine()
-        .emitted()
+        .last_record()
         .unwrap_or_else(|why| panic!("{why:?}"));
     Delivered::of(tx, Seq(last.0 + 1), scope, record)
 }

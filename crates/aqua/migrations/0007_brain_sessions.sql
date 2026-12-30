@@ -11,18 +11,19 @@ ALTER TABLE aqua_turns ADD COLUMN brain_program TEXT;
 -- it.
 ALTER TABLE aqua_turns ADD COLUMN brain_began TEXT;
 
--- Of a turn from before, its thread and the name are all that says which
--- session it was in, and the crew it began with says which program's.
+-- Of a turn from before, the crew it began with says which program's session
+-- it was in, and that program, its thread and the name are all that says which.
+UPDATE aqua_turns SET brain_program = (
+    SELECT json_extract(r.brain, '$.program.name') FROM aqua_crew_revisions r
+    WHERE r.athanor_id = aqua_turns.athanor_id
+        AND r.name = coalesce(aqua_turns.member, 'aqua')
+        AND r.revision = json_extract(
+            aqua_turns.crew_revisions, iif(aqua_turns.member IS NULL, '$[0]', '$[2]')
+        )
+);
 UPDATE aqua_turns SET
-    brain_began = thread_id || '/' || brain_session,
-    brain_program = (
-        SELECT json_extract(r.brain, '$.program.name') FROM aqua_crew_revisions r
-        WHERE r.athanor_id = aqua_turns.athanor_id
-            AND r.name = coalesce(aqua_turns.member, 'aqua')
-            AND r.revision = json_extract(
-                aqua_turns.crew_revisions, iif(aqua_turns.member IS NULL, '$[0]', '$[2]')
-            )
-    );
+    brain_began = thread_id || '/' || coalesce(brain_program, '') || '/' || brain_session
+    WHERE brain_session IS NOT NULL;
 
 -- What the turns of one session have read, answered from here alone: the row
 -- of a turn has all that was said in it.

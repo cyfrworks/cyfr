@@ -319,7 +319,7 @@ impl Bot {
             self.calls(&caller, "message.send", idem, &Send { body })
                 .await
         };
-        match answer.map(|it| (read(&it.answer), it.place)) {
+        match answer.map(|it| (read(&it.answer), it.place.map(|at| (at, it.is_repeat)))) {
             Ok((Some(Answer::Sent { thread, seq }), Some(said))) => {
                 let on = Told {
                     thread,
