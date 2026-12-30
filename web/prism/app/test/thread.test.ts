@@ -37,6 +37,24 @@ test("the first message says which thread is today's, whose history stands befor
   assert.deepEqual(kernel.asked("message.send").at(-1), { body: "And tomorrow?", thread: OWN });
 });
 
+test("a message that its thread said before its sending was answered stays as the thread said it, and one it did not has no time until it does", async () => {
+  let kernel!: FakeKernel;
+  let isSaid = true;
+  kernel = new FakeKernel({ "message.send": () => {
+    if (isSaid) kernel.says(OWN, { message: { id: "msg_1", body: "hi", author: { person: ME }, at: 7 } }, 4);
+    return { sent: { message: "msg_1", seq: isSaid ? 4 : 5, thread: OWN } };
+  } });
+  const thread = new Thread(kernel.as, () => {}, OWN);
+  const times = () => thread.state.items.map((item) => ("said" in item ? item.said.at : undefined));
+  await thread.send(words("hi"));
+  assert.deepEqual(times(), [7]);
+  isSaid = false;
+  await thread.send(words("hi"));
+  assert.deepEqual(times(), [7, undefined]);
+  kernel.says(OWN, { message: { id: "msg_1", body: "hi", author: { person: ME }, at: 9 } }, 5);
+  assert.deepEqual(times(), [7, 9]);
+});
+
 test("today's thread found in the list is taken for the one that was meant, once", async () => {
   const kernel = new FakeKernel(sent());
   const thread = new Thread(kernel.as, () => {});

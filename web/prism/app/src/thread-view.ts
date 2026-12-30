@@ -52,7 +52,12 @@ export interface Kept extends Stands {
 }
 
 /** One thing of a thread as it is drawn, and what ends with it. */
-type Shown = View & { item: Item };
+type Shown = View & { item: Item; said?: Dated };
+/** When a message was said, as the home has it: its day, and the way to show that with its time or its time alone. */
+interface Dated {
+  day: string;
+  begins(isFirst: boolean): void;
+}
 
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
 export interface ThreadView extends View {
@@ -348,6 +353,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     for (const [place, held] of shown) if (now.get(place) !== held) held.end?.();
     shown = now;
+    let before: string | undefined;
+    for (const { said } of now.values()) {
+      if (!said) continue;
+      said.begins(said.day !== before);
+      before = said.day;
+    }
     if (isNew) {
       said.replaceChildren(...[...now.values()].map(({ element }) => element));
       canvas?.spoke();
@@ -387,9 +398,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
   }
 
-  const drawItem = (item: Item): Shown => ("said" in item ? { item, element: drawSaid(item.said, item) } : { item, ...drawCard(item.card, item) });
+  const drawItem = (item: Item): Shown => ("said" in item ? { item, ...drawSaid(item.said, item) } : { item, ...drawCard(item.card, item) });
 
-  function drawSaid(message: Said, item: Item): HTMLElement {
+  function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
     const by = isShared(known) && !mine ? el("span", { class: "by" }) : undefined;
@@ -397,14 +408,22 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
     const hasWords = messageSendHasWords(message.body);
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
+    const whole = when(at);
     const line = el("li", { class: cls }, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
     people.says(line, () => {
       const who = mine ? "You" : signs(item, author);
       if (by) by.textContent = who;
       else line.setAttribute("data-by", who);
-      line.setAttribute("title", [who, when(at)].filter(Boolean).join(", "));
+      line.setAttribute("title", [who, whole].filter(Boolean).join(", "));
     });
-    return line;
+    if (at === undefined) return { element: line };
+    // A thread is drawn with each thing that comes, and long ones are long: the words are made once.
+    const time = new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" });
+    let shows: boolean | undefined;
+    const begins = (isFirst: boolean) => {
+      if (shows !== isFirst) (by ?? line).setAttribute("data-at", (shows = isFirst) ? whole : time);
+    };
+    return { element: line, said: { day: new Date(at).toDateString(), begins } };
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */

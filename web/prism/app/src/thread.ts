@@ -146,7 +146,8 @@ export class Thread {
       if (thread !== undefined && sent.thread !== thread) return { message: sent.message, elsewhere: true };
       if (this.#ended) return { message: sent.message };
       const attached = attachments.map(({ name, media_type, base64 }) => ({ name, media_type, size: sizeOf(base64) }));
-      this.#hear({ place: sent.seq, said: { id: sent.message, mine: true, body, ...(attached.length > 0 ? { attachments: attached } : {}) } });
+      // The thread may have said it already, as the home has it, and else does soon: when it was said is the home's to say.
+      if (!this.state.items.some(({ place }) => place === sent.seq)) this.#hear({ place: sent.seq, said: { id: sent.message, mine: true, body, ...(attached.length > 0 ? { attachments: attached } : {}) } });
       this.#set({ thread: sent.thread });
       this.#follow();
       return { message: sent.message };
