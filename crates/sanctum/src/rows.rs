@@ -589,6 +589,9 @@ pub(crate) struct CardRow {
     pub(crate) line: Option<String>,
     /// The credential a line would attach.
     pub(crate) entry: Option<EntryId>,
+    /// How what a confirmation defines, and each credential it gives, stood as
+    /// its person was asked (`deck::Stands`). None for any other card.
+    pub(crate) stood: Option<Digest>,
     /// What the card shows, as JSON: a line's words and facts, or the
     /// request a confirmation's person signs.
     pub(crate) shown: String,
