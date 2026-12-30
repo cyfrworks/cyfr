@@ -46,7 +46,7 @@ var ErrUnknown = errors.New("the home was never known to this node's Locus by an
 // other node's word.
 var ErrOwn = errors.New("the home is this node's own")
 
-// ErrRemoved is of a home that is this node's no more.
+// ErrRemoved is of a home that this node has no more.
 var ErrRemoved = errors.New("the home is not this node's")
 
 // Credentials are all there are, those too that are live no more.
@@ -80,7 +80,8 @@ func (s *Store) Draw(home, node, by string, after int64) (epoch int64, err error
 		if err := isNode(tx, node); err != nil {
 			return err
 		}
-		if own, err := isOwn(tx, home); err != nil || !own {
+		var has bool
+		if err := tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ? AND state <> ?)", home, Removed).Scan(&has); err != nil || !has {
 			return errors.Join(ErrRemoved, err)
 		}
 		if err := tx.QueryRow("SELECT coalesce((SELECT max(epoch) FROM credentials WHERE home_id = ? AND node_id = ?), 0)", home, node).Scan(&epoch); err != nil {
@@ -180,31 +181,23 @@ func (s *Store) Inherit(home, by string, nodes []string) error {
 	})
 }
 
-// Handed are the credentials that homes of this node's, by, had elsewhere, of those that
-// are another node's for good by the last transfer there was of each: To is that one.
-type Handed struct {
-	Credential
-	To string
-}
-
-// Handed are those that the node each is at has yet to be told of.
-func (s *Store) Handed(by string) ([]Handed, error) {
-	rows, err := s.db.Query(`SELECT c.home_id, c.node_id, c.by_node, c.epoch, c.live, t.to_node FROM credentials c JOIN transfers t ON t.home_id = c.home_id
-		WHERE c.by_node = ?1 AND c.node_id <> ?1 AND t.from_node = ?1 AND t.state IN ('claimed', 'routed', 'done')
-		AND t.rowid = (SELECT max(rowid) FROM transfers WHERE home_id = c.home_id AND state <> 'abandoned')
-		AND NOT EXISTS (SELECT 1 FROM homes WHERE id = c.home_id AND state NOT IN ('moving', 'standby', 'removed'))
-		ORDER BY c.home_id, c.node_id`, by)
+// Handed are the credentials that homes had elsewhere by the word of the node by, this one,
+// which has them no more, or not yet again. Whose each is by now is for its claim to say:
+// where that is another node, the node that it is at has yet to be told.
+func (s *Store) Handed(by string) (all []Credential, err error) {
+	rows, err := s.db.Query(`SELECT home_id, node_id, by_node, epoch, live FROM credentials WHERE by_node = ?1 AND node_id <> ?1
+		AND NOT EXISTS (SELECT 1 FROM homes WHERE id = home_id AND state NOT IN ('moving', 'standby', 'removed'))
+		ORDER BY home_id, node_id`, by)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var all []Handed
 	for rows.Next() {
-		var h Handed
-		if err := rows.Scan(&h.Home, &h.Node, &h.By, &h.Epoch, &h.Live, &h.To); err != nil {
+		var c Credential
+		if err := rows.Scan(&c.Home, &c.Node, &c.By, &c.Epoch, &c.Live); err != nil {
 			return nil, err
 		}
-		all = append(all, h)
+		all = append(all, c)
 	}
 	return all, rows.Err()
 }
@@ -250,7 +243,7 @@ func (s *Store) Unbind(home, node, to string) (was Credential, err error) {
 // from now on, whoever's it was: this node's operator says so. It is of a later epoch than
 // any that was heeded, and is no more live than Unbind left it. It is ErrUntrusted for a
 // node that is not trusted, ErrUnknown for a home that was never known here, and ErrOwn
-// for one of this node's own.
+// for one of this node's own, unless it is by the word of the node that it came from.
 func (s *Store) Rebind(home, node, to string) error {
 	return s.write(func(tx *sql.Tx) error {
 		was, err := boundTo(tx, home, node, to)
@@ -265,6 +258,17 @@ func (s *Store) Rebind(home, node, to string) error {
 	})
 }
 
+// Bind is Rebind of a home of which nothing is written down here, and something is kept.
+func (s *Store) Bind(home, node, to string) error {
+	return s.write(func(tx *sql.Tx) error {
+		if _, err := boundTo(tx, home, node, to); !errors.Is(err, ErrUnknown) {
+			return err
+		}
+		_, err := tx.Exec(written, home, node, to, 1, false)
+		return err
+	})
+}
+
 // boundTo is what is written down here of a home that is to be known by the word of the
 // node to, if that may be.
 func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
@@ -274,33 +278,38 @@ func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
 	}
 	own, err := isOwn(tx, home)
 	if err == nil && own {
-		err = ErrOwn
+		// Of one that came from that node this gives nobody anything.
+		if err = tx.QueryRow("SELECT NOT "+camefrom, home, node, to).Scan(&own); err == nil && own {
+			err = ErrOwn
+		}
 	}
 	if err != nil {
 		return was, err
 	}
-	err = tx.QueryRow("SELECT by_node, epoch, live FROM credentials WHERE home_id = ? AND node_id = ?", home, node).Scan(&was.By, &was.Epoch, &was.Live)
-	if errors.Is(err, sql.ErrNoRows) {
+	was, is, err := bound(tx, home, node)
+	if err == nil && !is {
 		err = ErrUnknown
 	}
 	return was, err
 }
 
 // Known is the credential that a home has, or had, at the node, and whether there ever
-// was one. A home that this node has itself has none that is live by another's word.
+// was one. A home that this node has a row of has none that is live by another's word.
 func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
 	c = Credential{Home: home, Node: node}
-	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = home_id AND state <> ?)
-		FROM credentials WHERE home_id = ? AND node_id = ?`, Removed, home, node).Scan(&c.By, &c.Epoch, &c.Live)
+	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = home_id)
+		FROM credentials WHERE home_id = ? AND node_id = ?`, home, node).Scan(&c.By, &c.Epoch, &c.Live)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
 	}
 	return c, err == nil, err
 }
 
-// isOwn is whether this node has the home.
+// isOwn is whether this node has a row of the home. For as long as it does nobody else's word
+// counts here for the home, nor for what it keeps: also of one that is removed, whose row
+// goes once nothing is left that is to be deleted.
 func isOwn(tx *sql.Tx, home string) (own bool, err error) {
-	return own, tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ? AND state <> ?)", home, Removed).Scan(&own)
+	return own, tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ?)", home).Scan(&own)
 }
 
 // isNode fails unless the node has a row: its operator trusts it.

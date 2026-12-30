@@ -142,8 +142,8 @@ func (e *Standbys) begins(id string, there []string) error {
 		e.box.Doubt(id, appoint)
 		return nil
 	}
-	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, store.Standby, func(home store.Home) error {
-		return e.Rows.StandBy(home, row, key)
+	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, store.Standby, func(home store.Home, kept bool) error {
+		return e.Rows.StandBy(home, kept, row, key)
 	})
 	if no := new(homes.Declined); errors.As(err, &no) {
 		return e.declines(row, no)
@@ -273,8 +273,9 @@ func (e *Standbys) Appoint(ctx context.Context, home, node string) error {
 }
 
 // Clear has no node stand by for a home of this one's any more, and answers once the
-// home's claim says so. On the node that stands by it has that not be so any more:
-// what is there of the home is deleted, and the other node is told.
+// home's claim says so. On the node that stands by it has that not be so any more: what
+// was made there of the home is deleted, and the other node is told. What the home's
+// programs keep there stays.
 func (e *Standbys) Clear(ctx context.Context, home string) error {
 	t, err := e.of(home)
 	if err != nil {

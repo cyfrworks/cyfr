@@ -185,9 +185,12 @@ cyfr-hostd that serves the homes, on both nodes.`,
 object storage has of it, its users and its certificate. Nothing but a snapshot brings it back. A home that
 is open is closed for it first.
 
-What its programs kept on other nodes, which it was placed on, is deleted there first.
-Where one of those is not trusted, does not answer or refuses, that node is named, and
-the rest of the home stays, removed, until this is typed again.
+What its programs kept on other nodes, which it was placed on, is deleted there first,
+then what object storage has, then what they kept here. Where one of those nodes is not
+trusted, does not answer or refuses, that node is named, and where object storage does
+not, that is said: the rest of the home stays, removed, until this is typed again.
+Something that is kept here under the home's id and is not the home's stays. It is said
+whose that is.
 
 At a terminal it asks for the home's hostname before anything is deleted.
 --yes is that answer where a program asks, and without either nothing is
@@ -207,7 +210,7 @@ STATE is closed, waking, open, draining, barred (held for a restore), moving
 (on its way from one node to another: ` + "`transfer list`" + ` says how far it is),
 standby (another node's, which this one stands by for: ` + "`standby list`" + ` says how
 that is), or removed (not all of it is gone yet: ` + "`home remove`" + ` takes the rest
-away).
+away, and where a transfer or a standby is not over that does, by itself).
 "reported" beside it is a home that ended in a way its operator has to see
 to: it stays shut for everybody until ` + "`home open`" + ` releases it.
 
@@ -243,33 +246,33 @@ fast is a proxy or a name that leads here by mistake.
 is gone. Where none serves it says so, and changes nothing.`,
 	},
 	{
-		name: "node bar", typed: "node bar [HOME ...]", most: every, changes: true,
-		does: "hold every home, or these, for a restore",
-		more: `Closes every home, or the ones named, and holds each for a restore of its
-files from a snapshot. Nobody opens a barred home, it has no setup link, and
-it is not removed.
-
-Without a name a restore of the whole machine begins, which a mark beside
-hostd.db says: each home of the hostd.db that is put back is held too. It is
-typed before anything is put back, also on a machine that has no home yet.
-With names nothing holds what a hostd.db that is put back has: put back the
-folders of those homes alone.
+		name: "node bar", typed: "node bar HOME [HOME ...]", least: 1, most: every, changes: true,
+		does: "hold these homes, whose files are to be put back",
+		more: `Closes the homes and holds each for a restore of its files from a snapshot, while
+the others go on. Nobody opens a barred home, it has no setup link, and it is not
+removed. Put back the folders of those homes, and not hostd.db.
 
 The only way out is ` + "`node unbar`" + `, which declares a restore. That signs
 every person of the home out, and suspends their credentials, paired chats,
 schedules, webhooks and feeds until each person turns them on again. Bar a
-home only to restore it.`,
+home only to restore it.
+
+To restore the whole machine nothing is barred first: whichever cyfr-hostd or
+command opens a hostd.db that was put back finds that out, and holds every home.`,
 	},
 	{
 		name: "node unbar", typed: "node unbar [HOME ...]", most: every, changes: true,
 		does: "declare the restore of every home that is held, or of these: it signs everybody out",
-		more: `Declares that each barred home, or each one named, was restored, and lets
+		more: `Declares that each home that is held, or each one named, was restored, and lets
 it be opened again. It prints the restore's id for each
 (CYFR_RESTORE_ID=home:restore), and last how many were declared
-(CYFR_RESTORE_DECLARED=). Where there are homes, none is barred and no restore
-of the whole machine is under way, it fails. That one ends once no home is
-barred any more. A cyfr-hostd that started before that has to do with no other
-node until it is started again.
+(CYFR_RESTORE_DECLARED=). Where there are homes and none is held, it fails.
+
+Held are the homes that ` + "`node bar`" + ` barred, and every home of a hostd.db that was
+put back, one too that was on its way to another node: it is on it still, and this
+is run if it stays. Before each of those is declared no home is made, and no other
+node has to do with this one's. A cyfr-hostd that started before that has to be
+started again for it.
 
 A declared restore is run as the home opens next. It signs every person out,
 ends their devices, shares, invitations and setup links, and suspends every
@@ -336,14 +339,15 @@ node is not trusted, since nobody says that what it keeps there is deleted.`,
 by the word of NODE from now on, and by no other's. What the home keeps here stays, and
 is what it has as that node places it here next.
 
-A node says so itself of a home that it sent to another one (` + "`home transfer`" + `). Type it
-where it cannot: after ` + "`standby takeover`" + `, as the node that had the home is lost. It is
-typed on the node that keeps the disks.
+A node says so itself of a home that is another's by its claim. Type it where it cannot,
+as the node that had the home is lost, and where something is kept here and nothing says
+whose it is: until that is said the home is not given it, does not come here and is not
+stood by for. It is typed on the node that keeps the disks.
 
 HOME-ID is the home's id, as ` + "`cyfr-hostd home list`" + ` prints it on NODE. This node has
 to trust NODE (` + "`node trust`" + `), and whoever runs that one can reach all that the home keeps
-here by this: be sure that it has the home. A home that is this node's own, or that was
-never placed here, is refused.
+here by this: be sure that it has the home. Of a home that is this node's own, NODE is the
+one it came from, and any other is refused. So is a home of which nothing is here.
 
 If the home is known here by the old node's word still, all that it runs here ends
 first, which takes a few seconds. Nothing that the old node says of it is heeded after.`,
@@ -453,13 +457,16 @@ No node takes a home over by itself: ` + "`standby takeover`" + ` is typed there
 		name: "standby clear", typed: "standby clear HOME", least: 1, most: 1, changes: true,
 		does: "have no node stand by for the home any more",
 		more: `Has no node stand by for the home any more, and answers once the home's claim says
-so: from then on no other node can take it over. The other node deletes what it has
-of the home once it hears of it. The home is closed for this once.
+so: from then on no other node can take it over. The other node deletes what was made
+of the home there once it hears of it. The home is closed for this once.
 
-Typed on the node that stands by it does the same from there: what is there of the
-home is deleted, and the node that has the home clears its claim once it hears of
-it. The home itself is left as it is. It is refused there while a takeover that
+Typed on the node that stands by it does the same from there: what was made of the
+home there is deleted, and the node that has the home clears its claim once it hears
+of it. The home itself is left as it is. It is refused there while a takeover that
 began may still come to something.
+
+What the home's programs keep on the node that stands by is the home's, which was
+placed there: it stays, and goes with the home.
 
 It takes a cyfr-hostd that serves the homes, and object storage that answers.`,
 	},
@@ -774,7 +781,14 @@ func (c Command) check() error {
 		return fmt.Errorf("there is no command %q", c.Do)
 	}
 	if len(c.Homes) < about.least || len(c.Homes) > about.most {
-		return fmt.Errorf("`%s` is of %s", c.Do, map[bool]string{true: "one home, by its id or its hostname", false: "no home"}[about.least == 1])
+		of := "no home"
+		if about.least == 1 {
+			of = "one home, by its id or its hostname"
+		}
+		if about.most > 1 {
+			of = "one home or more, each by its id or its hostname"
+		}
+		return fmt.Errorf("`%s` is of %s", c.Do, of)
 	}
 	for _, named := range c.Homes {
 		if !homes.IsID(named) && !homes.IsName(named) {

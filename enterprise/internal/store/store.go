@@ -6,8 +6,8 @@
 // trusts; one for each move of a home between two of them; one for each home
 // that one of them stands by for; and one for each home that is known to the Locus
 // of another node than its own. A row is on the disk before
-// cyfr-hostd acts on it. It names no person and nothing of what is in a home. Beside it,
-// and no part of it, is the mark of a restore that is under way (BeginRestore).
+// cyfr-hostd acts on it. It names no person and nothing of what is in a home. A file beside
+// it says whether it is the one that was left here, or was put back (run.go).
 package store
 
 import (
@@ -74,6 +74,9 @@ type Home struct {
 	// Declared is a home whose restore is declared, and that has not opened
 	// since: its next opening is the one that runs the restore.
 	Declared bool
+	// Held is a home whose files were put back with hostd.db, and whose restore is not
+	// declared yet. It is barred, or on its way to another node.
+	Held bool
 	// Replicated is a home that is kept in the group's object storage as well.
 	Replicated bool
 	// Standby is the node that is to stand by for the home, by the home's next claim
@@ -82,7 +85,7 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 7
+const layout = 8
 
 // node_id is written by nothing yet: it is of a node that is one of several. A
 // home is in one transfer at a time and has one node stand by for it, which
@@ -103,6 +106,7 @@ CREATE TABLE homes (
 	reported INTEGER NOT NULL DEFAULT 0 CHECK (reported IN (0, 1)),
 	leased INTEGER NOT NULL DEFAULT 0,
 	declared INTEGER NOT NULL DEFAULT 0 CHECK (declared IN (0, 1)),
+	held INTEGER NOT NULL DEFAULT 0 CHECK (held IN (0, 1)),
 	replicated INTEGER NOT NULL DEFAULT 0 CHECK (replicated IN (0, 1)),
 	node_id TEXT,
 	witness_generation INTEGER NOT NULL DEFAULT 0 CHECK (witness_generation >= 0),
@@ -179,7 +183,12 @@ CREATE TABLE pool (
 	report_epoch INTEGER NOT NULL CHECK (report_epoch >= 0)
 ) STRICT;
 INSERT INTO pool VALUES (1, 'ready', 0);
-PRAGMA user_version = 7;`
+CREATE TABLE run (
+	one INTEGER PRIMARY KEY CHECK (one = 1),
+	number TEXT NOT NULL
+) STRICT;
+INSERT INTO run VALUES (1, '');
+PRAGMA user_version = 8;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")
@@ -197,11 +206,6 @@ type Store struct {
 	// is on the disk.
 	file *os.File
 	at   place
-	// mark is where a restore of the machine is said to be under way, and restoring
-	// what that says, or nil where none is.
-	mark      string
-	mu        sync.Mutex
-	restoring *restoring
 	// closes has it be given back once, and closed is how that went.
 	closes sync.Once
 	closed error
@@ -228,7 +232,7 @@ func New(path string) (*Store, error) {
 
 // begin is called with ours.
 func begin(path string) (_ *Store, err error) {
-	mark := markOf(path)
+	numbered := numbersOf(path)
 	path, err = destination(path)
 	if err != nil {
 		return nil, err
@@ -237,7 +241,7 @@ func begin(path string) (_ *Store, err error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Store{file: file, mark: mark}
+	s := &Store{file: file}
 	defer func() {
 		if err != nil {
 			if s.db != nil {
@@ -274,9 +278,7 @@ func begin(path string) (_ *Store, err error) {
 	if err := errors.Join(s.prepare(), syncFolder(filepath.Dir(path))); err != nil {
 		return nil, err
 	}
-	// Nobody else writes that by now but who has yet to be told of this process.
-	s.restoring, err = marked(mark)
-	return s, err
+	return s, s.runs(numbered)
 }
 
 // opens has SQLite open the file at path, by one connection: a lock is a
@@ -354,7 +356,7 @@ func (s *Store) write(change func(*sql.Tx) error) error {
 
 // Homes are all there are, the oldest first.
 func (s *Store) Homes() ([]Home, error) {
-	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, witness_authority_rev, reported, leased, declared, replicated,
+	rows, err := s.db.Query(`SELECT id, host, state, uid_cyfrd, uid_teller, folder, next_wake, activation, witness_generation, witness_authority_rev, reported, leased, declared, held, replicated,
 		coalesce((SELECT standby_node FROM standbys WHERE home_id = homes.id AND standbys.state IN ('naming', 'named')), '')
 		FROM homes ORDER BY rowid`)
 	if err != nil {
@@ -364,7 +366,7 @@ func (s *Store) Homes() ([]Home, error) {
 	var homes []Home
 	for rows.Next() {
 		var h Home
-		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.AuthorityRev, &h.Reported, &h.Leased, &h.Declared, &h.Replicated, &h.Standby); err != nil {
+		if err := rows.Scan(&h.ID, &h.Host, &h.State, &h.UIDCyfrd, &h.UIDTeller, &h.Folder, &h.NextWake, &h.Activation, &h.Generation, &h.AuthorityRev, &h.Reported, &h.Leased, &h.Declared, &h.Held, &h.Replicated, &h.Standby); err != nil {
 			return nil, err
 		}
 		homes = append(homes, h)
@@ -451,10 +453,11 @@ func (s *Store) Move(id string, to State) error {
 	return s.change(id, "state = ?", to)
 }
 
-// Delete writes down that a home which is closed is removed. It is
-// ErrTransferring while a transfer of the home is not over: what the home has is
-// what is moved, or came by that. And it is ErrStandby while a node stands by for
-// the home, which would take it for one that is silent.
+// Delete writes down that a home which is closed is removed, and may be asked again of
+// one that is, and of which something is left. It is ErrTransferring while a transfer of
+// the home is not over: what the home has is what is moved, or came by that. And it is
+// ErrStandby while this node stands by for the home, or another does, which would take
+// it for one that is silent.
 func (s *Store) Delete(id string) error {
 	return s.write(func(tx *sql.Tx) error {
 		if err := staysPut(tx, id); err != nil {
@@ -463,7 +466,7 @@ func (s *Store) Delete(id string) error {
 		if err := isAlone(tx, id); err != nil {
 			return err
 		}
-		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ? WHERE id = ? AND state = ?", Removed, id, Closed)
+		return one(tx, "home "+id+" that is closed", "UPDATE homes SET state = ?1 WHERE id = ?2 AND state IN (?1, ?3)", Removed, id, Closed)
 	})
 }
 

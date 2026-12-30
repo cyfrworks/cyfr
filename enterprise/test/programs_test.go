@@ -187,7 +187,7 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	t.Parallel()
 	n := start(t, 3, nil)
 	n.ask(n.Homes[0].Host, "/")
-	if held, err := n.Bar(t.Context()); err != nil || len(held) != 3 {
+	if held, err := n.Bar(t.Context(), n.Homes[0].ID, n.Homes[1].ID, n.Homes[2].ID); err != nil || len(held) != 3 {
 		t.Fatalf("%v are held, %v", held, err)
 	}
 	for _, home := range n.Homes {
@@ -337,6 +337,7 @@ func (l *locus) Forget(context.Context, store.Home) error {
 	return l.fails
 }
 func (l *locus) Keeps(context.Context, store.Home, bool) (bool, error) { return false, nil }
+func (l *locus) Owned(store.Home) error                                { return nil }
 func (l *locus) Kept(_ context.Context, home store.Home) (string, error) {
 	return "/locus/kept/" + home.ID, nil
 }

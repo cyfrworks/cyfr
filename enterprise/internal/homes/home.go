@@ -77,6 +77,8 @@ type Home struct {
 	// declared is a home whose restore is declared, and that has not opened
 	// since: what is made in it before that, the restore takes away.
 	declared bool
+	// held is a home whose files were put back, and whose restore is not declared.
+	held bool
 	// replicated is a home that is kept in object storage as well.
 	replicated bool
 	// why is how it ended last, where that was not well, and leased how long

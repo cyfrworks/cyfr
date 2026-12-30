@@ -57,10 +57,11 @@ type Homes interface {
 	Custody(ctx context.Context, id string) (store.Custody, error)
 	Seal(ctx context.Context, id, standby string, to homes.Recipient) (homes.Sealed, error)
 	// And these of one that this node stands by for.
-	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(store.Home) error) error
+	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(home store.Home, kept bool) error) error
 	Await(ctx context.Context, id, standby string, first, anew bool) (homes.Recipient, error)
 	Receive(ctx context.Context, id, standby string, bundle []byte, is store.Custody) error
 	Holds(ctx context.Context, id string) (store.Custody, error)
+	Disks(id string) error
 	Opening(id string) bool
 	Claim(ctx context.Context, id, version string) error
 	Settle(id string) error
@@ -74,7 +75,7 @@ type Rows interface {
 	// Appoint and StandBy are of a node that is trusted by the key as they are
 	// written.
 	Appoint(b store.Stand, key ed25519.PublicKey) error
-	StandBy(home store.Home, b store.Stand, key ed25519.PublicKey) error
+	StandBy(home store.Home, kept bool, b store.Stand, key ed25519.PublicKey) error
 	// AddStand is of one that is over before anything was made by it.
 	AddStand(store.Stand) error
 	MoveStand(store.Stand) error
@@ -960,6 +961,9 @@ func (e *Standbys) needs(ctx context.Context, t *under, row store.Stand) (_ stor
 		return no(fmt.Errorf("what the teller here has of the home is not known: %w", err))
 	} else if has != row.Holds {
 		return no(errors.New("the teller here has something else of the home than what came: its files were changed on this machine"))
+	}
+	if err := e.Homes.Disks(row.Home); err != nil {
+		return no(err)
 	}
 	// Last, and at once before the home is opened: what its own node's witness knew is
 	// this one's from here on, which the home is asked to come up to before it writes

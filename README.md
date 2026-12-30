@@ -347,15 +347,29 @@ The commands, on the same machine as root:
 
 **Keeping a CYFR in a bucket.** What it commits is there about a second later. Whoever can read the bucket can read that CYFR, all but the secrets in its vault, so give it a bucket and a key of its own. A CYFR that cannot reach the bucket for 15 seconds closes, and opens again once it can. The bucket is no backup: what is deleted in the CYFR is deleted there within about eight days.
 
-**Backing the machine up.** Run `cyfr-hostd node stop`, then copy every path that `cyfr-hostd node parts` prints. To restore, on the same machine or a new one:
+**Backing the machine up.** Stop it first. Then copy every path that `cyfr-hostd node parts` prints, with the folders they are in and with owners and modes as they are:
 
-1. Run `cyfr-hostd node stop` if it still serves.
-2. Run `cyfr-hostd node bar`. Until step 5 it holds every CYFR that is there or comes back, so nobody can use what was revoked since the backup. On a new machine it works before anything is there.
-3. Put the paths back where they were. Leave everything else in `--root` alone: `restoring.json` there is what holds them.
-4. Start `cyfr-hostd serve` as before.
-5. Run `cyfr-hostd node unbar`. That declares the restore, with the effects described [above](#backup-and-restore).
+```bash
+cyfr-hostd node stop
+mkdir -m 700 /backup
+cyfr-hostd node parts | awk 'NR > 1 { print $NF }' | xargs cp -a --parents -t /backup
+```
 
-`bar` and `unbar` take names, for one CYFR at a time. Then put back that one's paths alone, and not the database.
+To restore, on the same machine or on a new one that has the same `--root`:
+
+```bash
+cyfr-hostd node stop                                  # if one serves here
+rm -rf /var/lib/cyfr-hostd/homes /var/lib/cyfr-hostd/hostd.db*
+(cd /backup && tar -c --numeric-owner *) | tar -x -p --numeric-owner -C /
+cyfr-hostd serve ...                                  # as before
+cyfr-hostd node unbar
+```
+
+`cyfr-hostd` finds out by itself that its database was put back. Nobody can open a CYFR of it before `node unbar`, which declares the restore, with the effects described [above](#backup-and-restore). So nothing that was revoked since the backup can be used again. Leave `hostd.run` in `--root` out of your backups: it is how that is found out.
+
+A CYFR that is kept in a bucket too belongs to the machine it was on, which the bucket knows by `node.key` in `--root`. Restore it there, with that file still in place. On a machine with another key it does not open.
+
+To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name>`, put its own folders back and not the database, then run `cyfr-hostd node unbar <id or name>`.
 
 ## The repository
 

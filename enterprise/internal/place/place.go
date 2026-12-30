@@ -79,7 +79,8 @@ type Rows interface {
 	Ended(home, node string) error
 	Heed(c store.Credential, key ed25519.PublicKey) error
 	Forgot(home, node, by string) error
-	Handed(by string) ([]store.Handed, error)
+	Whose(home, node, by string, kept bool) error
+	Handed(by string) ([]store.Credential, error)
 	Hand(c store.Credential, key ed25519.PublicKey, to string) error
 	Binding
 	Drain() (store.Drain, error)
@@ -95,6 +96,9 @@ type Config struct {
 	Log   *slog.Logger
 	// Places is whether this node's homes may ask for a place.
 	Places bool
+	// Owner is the node that has a home now, by the home's claim, or empty where none does.
+	// It fails where no claim is to be read.
+	Owner func(ctx context.Context, home string) (string, error)
 	// Gauge measures this machine, or is nil where it runs no virtual machines for the
 	// group. Host is then where homes of other nodes dial its Locus.
 	Gauge Gauge
@@ -715,12 +719,14 @@ func (p *Pool) settle(ctx context.Context) {
 		p.once("credentials", "where homes are known is not to be had", "why", err)
 		return
 	}
-	handed, err := p.handed()
-	if err != nil {
-		p.once("credentials", "which homes are other nodes' by now is not to be had", "why", err)
-		return
-	}
 	p.news("credentials")
+	handed, err := p.handed(ctx)
+	if err != nil {
+		// Those of which it is known are told of all the same.
+		p.once("owners", "whose some homes are by now is not to be had, and no node is told of those", "why", letters.Printed(err.Error()))
+	} else {
+		p.news("owners")
+	}
 	owed := map[string][]string{}
 	for _, c := range all {
 		if c.By == p.self && (c.Live || handed[seat{c.Home, c.Node}] != "") {

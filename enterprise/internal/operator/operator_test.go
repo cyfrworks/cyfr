@@ -118,9 +118,6 @@ func (n *node) List() ([]homes.Listed, error) {
 
 // Bar holds every home it is asked for but the second, each by itself.
 func (n *node) Bar(_ context.Context, ids ...string) ([]string, error) {
-	if len(ids) == 0 {
-		ids = []string{one}
-	}
 	held := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return id == two })
 	return held, n.do("bar", strings.Join(ids, " "))
 }
@@ -641,7 +638,7 @@ func TestAHomeIsDeletedByWhoMeansItAlone(t *testing.T) {
 	if err := c.Confirmed(t.Context(), true, strings.NewReader("home.example\n"), &asked2); err != nil || !strings.Contains(asked2.String(), "deletes the home and all it has") || !strings.Contains(asked2.String(), "hostname") {
 		t.Errorf("it asked %q, %v", asked2.String(), err)
 	}
-	for _, args := range [][]string{{"home", "close", one}, {"node", "bar"}, {"node", "unbar", one}, {"home", "list"}} {
+	for _, args := range [][]string{{"home", "close", one}, {"node", "bar", one}, {"node", "unbar", one}, {"home", "list"}} {
 		if _, asked, err := asks(args, false, ""); err != nil || asked != "" {
 			t.Errorf("%q asks %q, %v", args, asked, err)
 		}

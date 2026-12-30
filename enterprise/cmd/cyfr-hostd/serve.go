@@ -73,8 +73,11 @@ type hosting struct {
 	// started with one. transfers are the homes that go from one node to another
 	// by that, and standbys those that one stands by for: both are nil of a
 	// command's, and of a node that started while a restore was under way.
-	root      string
-	group     *replica.Group
+	root  string
+	group *replica.Group
+	// waits is a node that would have to do with others, and does not: homes were held for a
+	// restore as it started.
+	waits     bool
 	transfers *transfer.Transfers
 	standbys  *standby.Standbys
 	// locus is the folder in which the node's Locus and the homes find each other, and
@@ -99,7 +102,7 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 	}()
 	h.witness = &witness.Witness{Rows: h.rows, Log: says}
 	o.host.Witness = h.witness
-	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says}
+	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says, Whose: h.whose}
 	if locus.Folder == "" {
 		locus.Folder = filepath.Join(o.root, "locus")
 	}
@@ -177,6 +180,31 @@ func (h *hosting) sweeps(runs bool) error {
 	return nil
 }
 
+// whose fails, by *store.Elses, unless what is kept on this machine under the id of a home
+// of this node's is the home's.
+func (h *hosting) whose(home string) error {
+	own, err := h.Identity()
+	if err != nil {
+		return err
+	}
+	return h.rows.Owns(home, own.ID)
+}
+
+// owner is the node that has the home by its claim, or empty where none does.
+func (h *hosting) owner(ctx context.Context, home string) (string, error) {
+	if h.group == nil {
+		return "", errNoGroup
+	}
+	claim, _, err := h.group.Claim(ctx, home)
+	if err != nil || claim == nil || claim.Retired {
+		return "", err
+	}
+	return claim.Owner, nil
+}
+
+// errNoGroup is of a node that is started with no object storage.
+var errNoGroup = errors.New("this cyfr-hostd is started with no object storage, where a home's claim says whose it is: `cyfr-hostd serve --replica-bucket` names it")
+
 // kvm is what runs virtual machines on a machine that can, and proc where the kernel
 // says what runs: each the machine's, or a test's.
 var kvm, proc = "/dev/kvm", "/proc"
@@ -185,14 +213,18 @@ var kvm, proc = "/dev/kvm", "/proc"
 // as such. None is while a restore is under way on this machine: what is written down
 // of what other nodes heard may be put back.
 func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
-	if alone || h.rows.Restoring() || !o.places && o.kvm == "" {
+	if alone || !o.places && o.kvm == "" {
 		return nil
+	}
+	if is, err := h.rows.Restoring(); err != nil || is {
+		h.waits = is
+		return err
 	}
 	own, err := identity.Load(o.root)
 	if err != nil {
 		return err
 	}
-	config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: says, Places: o.places, Host: o.kvmHost}
+	config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: says, Places: o.places, Host: o.kvmHost, Owner: h.owner}
 	if o.kvm != "" {
 		machine := &place.Machine{Locus: h.locus, Memory: o.kvmMemory, Asleep: o.asleep, Device: kvm, Proc: proc}
 		if err := machine.Sees(); err != nil {
@@ -319,7 +351,11 @@ func (h *hosting) Remove(ctx context.Context, id string) error {
 // that are sent here, and has each node stand by that does. None does while a restore
 // is under way on this machine: what is written down of them may be put back.
 func (h *hosting) moves(says *slog.Logger) error {
-	if h.group == nil || h.rows.Restoring() {
+	held, err := h.rows.Restoring()
+	if err != nil {
+		return err
+	}
+	if h.waits = h.waits || h.group != nil && held; h.group == nil || held {
 		rows, err := h.rows.Transfers()
 		if waits := slices.ContainsFunc(rows, func(row store.Transfer) bool { return !row.State.Finished() }); waits {
 			says.Error("homes are on their way between this node and another, and none goes on before cyfr-hostd is started with --replica-bucket and no restore is under way")
@@ -340,10 +376,17 @@ func (h *hosting) moves(says *slog.Logger) error {
 	return err
 }
 
-// Withdraw takes the certificate of a home that is gone away with it, as Remove
-// does.
+// Withdraw and Depart take the certificate of a home that is gone away with it, as
+// Remove does.
 func (h *hosting) Withdraw(ctx context.Context, id string) error {
 	if err := h.Node.Withdraw(ctx, id); err != nil {
+		return err
+	}
+	return h.made.Forget()
+}
+
+func (h *hosting) Depart(ctx context.Context, id string) error {
+	if err := h.Node.Depart(ctx, id); err != nil {
 		return err
 	}
 	return h.made.Forget()
@@ -436,7 +479,7 @@ func (h *hosting) going() error {
 	case h.group == nil:
 		return errors.New("this cyfr-hostd is started with no object storage, by which two nodes have to do with one home: `cyfr-hostd serve --replica-bucket` names it")
 	}
-	return errors.New("a restore was under way on this machine as this cyfr-hostd started, and no other node has to do with its homes before it is started again once that is over")
+	return errors.New("homes were held for a restore as this cyfr-hostd started, and no other node has to do with them before it is started again once each is declared")
 }
 
 func (h *hosting) Transfer(ctx context.Context, id, to string, without bool) (string, error) {
@@ -494,6 +537,10 @@ func (h *hosting) Transfers() ([]transfer.Listed, error) {
 func (h *hosting) Status() operator.Status {
 	is := operator.Status{Serving: h.Serves(), Directory: operator.Directory{URL: h.told}}
 	is.States, is.Reported = h.States()
+	if h.waits {
+		held, err := h.rows.Restoring()
+		is.Again = err == nil && !held
+	}
 	if h.directory != nil {
 		is.Directory, is.Unknown = h.directory.said(), h.seen.Unknown.Load()
 	}
@@ -643,29 +690,7 @@ func commands(ctx context.Context, root string, c operator.Command, oneUser bool
 
 // alone does the command in this process, while no cyfr-hostd serves the
 // homes. What it cannot begin is the error.
-//
-// A restore of the whole machine begins whatever is at the root: there is nothing yet on
-// a new machine, and what there is on another may be what the restore is for.
 func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
-	begins := c.Do == "node bar" && len(c.Homes) == 0
-	if begins {
-		if err := prepare(root); err != nil {
-			return operator.Answer{}, err
-		}
-		if err := store.BeginRestore(databaseOf(root)); err != nil {
-			return operator.Answer{}, err
-		}
-	}
-	answer, err := opened(ctx, root, c, oneUser)
-	if begins && err != nil && !errors.Is(err, store.ErrLocked) {
-		answer, err = operator.Begun(err), nil
-		operator.Record(slog.New(slog.NewJSONHandler(os.Stderr, nil)), c, nil, answer.Exit)
-	}
-	return answer, err
-}
-
-// opened does the command with the homes under the root, which it opens for that.
-func opened(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
 	o, err := kept(root)
 	if err != nil {
 		return operator.Answer{}, err

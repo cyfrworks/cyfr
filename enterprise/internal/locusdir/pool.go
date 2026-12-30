@@ -286,14 +286,17 @@ func (l *Locus) KeepsOf(id string) (bool, error) {
 	return true, nil
 }
 
-// Erase takes away what the programs of a home of another node kept here, and answers
-// once that is so after a power cut too. Whoever asks knows that the Locus has ended all
-// it had of the home (GoneWithin): of one that is known to it still nothing is taken.
+// Erase takes away what the programs of a home kept here, and answers once that is so after
+// a power cut too. Whoever asks knows whose it is, and that the Locus has ended all it had
+// of the home (GoneWithin): of one that is known to it still nothing is taken.
 func (l *Locus) Erase(id string) error {
 	if !homes.IsID(id) {
 		return errors.New("it is no home's id")
 	}
 	known, err := l.enter(homesPart.name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return l.erases(id) // No home was ever known here.
+	}
 	if err != nil {
 		return err
 	}

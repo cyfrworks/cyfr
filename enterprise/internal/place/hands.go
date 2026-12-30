@@ -35,22 +35,19 @@ const (
 )
 
 // Forget has all that the programs of a home of this node's keep at others be deleted
-// there. Nobody opens the home meanwhile. It fails, and names each node that does not say
-// that nothing is left: what there is of the home here stays for whoever asks again.
+// there: whoever calls it knows that the home is this node's, by its claim where it has one,
+// whatever became of it before. Nobody opens the home meanwhile. It fails, and names each
+// node that does not say that nothing is left: what there is of the home here stays for
+// whoever asks again.
 func (p *Pool) Forget(ctx context.Context, home string) error {
 	all, err := p.Rows.Credentials()
 	if err != nil {
 		return err
 	}
-	handed, err := p.handed()
-	if err != nil {
-		return err
-	}
 	var mine []seat
 	for _, c := range all {
-		of := seat{c.Home, c.Node}
-		if c.Home == home && c.By == p.self && c.Node != p.self && handed[of] == "" {
-			mine = append(mine, of)
+		if c.Home == home && c.By == p.self && c.Node != p.self {
+			mine = append(mine, seat{c.Home, c.Node})
 		}
 	}
 	ctx, over := context.WithTimeout(ctx, erasesWithin)
@@ -116,13 +113,24 @@ func (p *Pool) erases(ctx context.Context, of seat) error {
 	return p.Rows.Forgot(of.home, of.node, p.self)
 }
 
-// handed are the homes that are another node's by now, where each may have something,
-// and whose it is.
-func (p *Pool) handed() (map[seat]string, error) {
+// handed are the homes that are another node's by now, where each may have something, and
+// whose it is: by its claim now, and by nothing that once was. Of one whose claim is not
+// to be read that is not known, which the error says beside those of which it is.
+func (p *Pool) handed(ctx context.Context) (map[seat]string, error) {
 	all, err := p.Rows.Handed(p.self)
-	is := map[seat]string{}
+	is, whose := map[seat]string{}, map[string]string{}
 	for _, one := range all {
-		is[seat{one.Home, one.Node}] = one.To
+		owner, known := whose[one.Home]
+		if !known {
+			var failed error
+			if owner, failed = p.Owner(ctx, one.Home); failed != nil {
+				err = failed
+			}
+			whose[one.Home] = owner
+		}
+		if owner != "" && owner != p.self {
+			is[seat{one.Home, one.Node}] = owner
+		}
 	}
 	return is, err
 }
@@ -283,12 +291,13 @@ func (r *runs) binds(c store.Credential, public ed25519.PublicKey, to string) re
 type Binding interface {
 	Unbind(home, node, to string) (store.Credential, error)
 	Rebind(home, node, to string) error
+	Bind(home, node, to string) error
 }
 
 // Rebind has a home of another node be known at this one, self, by the word of the node to
 // from now on, whoever's it was: this node's operator says so, where the one before
-// cannot. What it was known by goes first, and its Locus ends what it had of it. Asked
-// again it goes on from where it failed.
+// cannot, or where something is kept here and nothing says whose. What it was known by goes
+// first, and its Locus ends what it had of it. Asked again it goes on from where it failed.
 func Rebind(ctx context.Context, rows Binding, locus *locusdir.Locus, self, home, to string) error {
 	if to == self {
 		return errors.New("that is this node itself, and the home is to be another's")
@@ -299,6 +308,11 @@ func Rebind(ctx context.Context, rows Binding, locus *locusdir.Locus, self, home
 		return fmt.Errorf("the node %s: %w", to, err)
 	case errors.Is(err, store.ErrOwn):
 		return errors.New("the home is this node's own: `cyfr-hostd home list` shows it")
+	case errors.Is(err, store.ErrUnknown):
+		if kept, failed := locus.KeepsOf(home); failed == nil && kept {
+			return rows.Bind(home, self, to)
+		}
+		return err
 	case err != nil || was.By == to:
 		return err
 	}
@@ -321,9 +335,12 @@ func (p *Pool) Rebind(ctx context.Context, home, to string) error {
 	if err := Rebind(ctx, p.Rows, p.Locus, p.self, home, to); err != nil {
 		return err
 	}
-	known, is, err := p.Rows.Known(home, p.self)
-	if err != nil || is && known.Live {
+	known, _, err := p.Rows.Known(home, p.self)
+	if err != nil || known.Live {
 		return err
+	}
+	if own, err := p.runs.isOwn(home); err != nil || own {
+		return err // What it is known by here is of its own opening.
 	}
 	return p.runs.forgets(home)
 }

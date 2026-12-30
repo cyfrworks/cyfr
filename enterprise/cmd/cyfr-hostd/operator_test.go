@@ -95,7 +95,7 @@ func TestALinkAfterARestoreTakesACyfrHostdThatServes(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
 	id, _ := creates(t, root, "home.example")
-	does(t, root, "node", "bar")
+	does(t, root, "node", "bar", id)
 	d.ends(d.terminate)
 	does(t, root, "node", "unbar")
 	if row := rows(t, root)["home.example"]; !row.Declared {
@@ -445,7 +445,7 @@ func TestWhatIsDoneToAHomeIsWrittenDownWhoeverDoesIt(t *testing.T) {
 	root := daemons(t)
 	d := must(t, root)
 	id, _ := creates(t, root, "home.example")
-	does(t, root, "node", "bar")
+	does(t, root, "node", "bar", id)
 	log := d.ends(d.terminate)
 	if !strings.Contains(log, `"msg":"command","do":"home create","homes":["`+id+`"],"exit":0`) {
 		t.Errorf("it wrote down\n%s", log)
