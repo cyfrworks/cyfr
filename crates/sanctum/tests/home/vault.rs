@@ -283,6 +283,11 @@ async fn a_credential_is_renamed_and_made_the_default_of_its_provider() {
     let taken = at(Class::Conflict, "entry_taken", Stage::Handler);
     let two = home.update(&me, json!({ "entry": KEY, "name": "Two" }));
     assert_eq!(why(two.await), taken);
+    let two = home.update(&me, json!({ "entry": KEY, "name": "tWO" }));
+    assert_eq!(why(two.await), taken);
+    // It may be spelled another way itself.
+    let own = home.update(&me, json!({ "entry": KEY, "name": "WORK" }));
+    assert_eq!(answer(own.await), updated(KEY));
     let own = home.update(&me, json!({ "entry": KEY, "name": "Work" }));
     assert_eq!(answer(own.await), updated(KEY));
 
@@ -468,8 +473,11 @@ async fn nobody_signs_for_what_the_vault_refuses_as_it_stands() {
     let me = home.alice().await;
     home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
     let taken = at(Class::Conflict, "entry_taken", Stage::Fresh);
-    let again = home.put(&me, raw(a_key("OpenAI", "api_key", BOT, 1)));
-    assert_eq!(why(again.await), taken);
+    // A manifest that names a credential means either of these.
+    for name in ["OpenAI", "openai"] {
+        let again = home.put(&me, raw(a_key(name, "api_key", BOT, 1)));
+        assert_eq!(why(again.await), taken, "{name}");
+    }
     let stale = at(Class::Stale, "revision_not_next", Stage::Fresh);
     let old = home.put(&me, raw(a_key("OpenAI", "api_key", KEY, 1)));
     assert_eq!(why(old.await), stale);

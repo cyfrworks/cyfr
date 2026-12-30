@@ -431,6 +431,13 @@ impl EntryRow {
     pub(crate) fn live(&self) -> bool {
         self.state == EntryState::Live
     }
+
+    /// Whether whoever says `name` means it, in upper case or in lower: a
+    /// manifest names a credential so, and no two of a vault are called the
+    /// same.
+    pub(crate) fn is_called(&self, name: &str) -> bool {
+        self.name.eq_ignore_ascii_case(name)
+    }
 }
 
 /// What one share is of.
