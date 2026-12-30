@@ -122,6 +122,7 @@ async fn a_fake_build_answers_what_it_was_given() {
         fake = fake.builds(Digest::of(word.as_bytes()), Err(refusal));
     }
     let builds: Arc<dyn BuildRunner> = Arc::new(fake);
+    let whose = athanor_of(people().seated[0]);
     let made = builds.run(order(good)).await.unwrap();
     assert_eq!(made.outputs[0].digest, Digest::of(b"b"));
     for word in words.keys() {
@@ -133,5 +134,5 @@ async fn a_fake_build_answers_what_it_was_given() {
     }
     let unknown = builds.run(order(Digest::of(b"new"))).await;
     assert_eq!(unknown, Err(BuildRefusal::Unavailable));
-    assert_eq!(builds.toolchains().await.unwrap().len(), 2);
+    assert_eq!(builds.toolchains(whose).await.unwrap().len(), 2);
 }

@@ -403,6 +403,39 @@ async fn a_node_that_knows_the_home_by_it_no_more_is_asked_again() {
     assert_eq!(group.named(), [None, there()]);
 }
 
+/// A program whose service started again is made ready once more. Meanwhile its
+/// node may come to know the home by another secret, by which somebody else of the
+/// home is placed there. It is ready where they are then, and is opened there.
+#[tokio::test]
+async fn a_program_is_opened_where_it_was_made_ready() {
+    let group = Group::new().await;
+    let mut home = group.home();
+    for nth in [1, 0] {
+        as_the(&mut home, nth);
+        home.creates(&shell()).await.unwrap();
+    }
+    let node = group.at(ONE);
+    node.holds(Operation::Sync);
+    let other = person(people().seated[1]);
+    let meanwhile = async {
+        node.until_heard(Operation::Sync).await;
+        // It is greeted again for that.
+        let lets_go = node.holds_until(Operation::Reconcile);
+        node.refuses_held(Operation::Sync, Code::StaleBoot);
+        node.until_heard(Operation::Reconcile).await;
+        group.state().nodes[ONE].0.has(usual(), [7; 32]);
+        let opened = home.acts_as(&other, raw(&opening("shell"))).await;
+        opened.unwrap();
+        lets_go();
+    };
+    let (session, ()) = tokio::join!(home.opens("shell"), meanwhile);
+    home.types("shell", session.unwrap(), "typed")
+        .await
+        .unwrap();
+    assert_eq!(group.named(), [None, None]);
+    assert_eq!(group.at(ONE).running().len(), 2);
+}
+
 /// What runs on such a node begins nothing that would ask for the place, and its
 /// lease is refused. It is asked for all the same, so whoever comes next finds it.
 /// Whoever asks about the program first, its person reads that what ran it started

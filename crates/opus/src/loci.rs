@@ -363,6 +363,22 @@ impl Loci {
         self.place(Whom::Athanor(athanor)).await
     }
 
+    /// Where the builds of `athanor` go, for whoever only asks what that builds
+    /// with: no room is had for it. None where it was placed nowhere yet.
+    pub(crate) async fn builds_now(&self, athanor: AthanorId) -> Result<Option<At>, Refusal> {
+        let now = self.runs_now(athanor);
+        let Some(placing) = self.0.placing.as_ref().filter(|_| now.is_none()) else {
+            return Ok(now);
+        };
+        let store = placing.sanctum.store();
+        let kept = store.read(move |tx| rows::kept(&tx.home::<OpusTables>(), athanor));
+        match kept.await? {
+            Kept::There(node) => self.node(&node).await.map(Some),
+            Kept::Here => Err(UNAVAILABLE),
+            Kept::Nowhere => Ok(None),
+        }
+    }
+
     /// The node `node`, for whoever looks it over.
     pub(crate) async fn node(&self, node: &str) -> Result<At, Refusal> {
         self.place(Whom::Left(node.to_owned())).await

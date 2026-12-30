@@ -467,14 +467,20 @@ impl Opus {
     }
 
     async fn starts(&self, live: &Live) -> Result<String, Refusal> {
-        let locus = self.programs_at(live.athanor).await?;
-        let backends = locus.backends()?;
         for _ in 0..TRIES {
             let (asked, is_first) = match live.asked() {
-                Some(asked) => (asked, false),
+                Some(asked) => {
+                    self.programs_at(live.athanor).await?;
+                    (asked, false)
+                }
                 None => (self.prepares(live).await?, true),
             };
-            let opened = match self.holds_packs(live, &asked).await? {
+            let packs = self.holds_packs(live, &asked).await?;
+            // The place may have been asked for anew meanwhile. What is ready is
+            // ready where it is now.
+            let locus = self.loci.programs_now(live.athanor)?;
+            let backends = locus.backends()?;
+            let opened = match packs {
                 Ok(packs) => {
                     let (nonce, name) = (nonce()?, packs.as_ref().map(|given| given.name));
                     *lock(&live.packs) = packs;

@@ -566,8 +566,11 @@ impl BuildRunner for Ends {
         self.0.run(order)
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 
@@ -610,7 +613,10 @@ impl BuildRunner for Offers {
         Box::pin(async { Err(BuildRefusal::Unavailable) })
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+    fn toolchains(
+        &self,
+        _athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
         let offered = self.0.clone();
         Box::pin(async { offered })
     }
@@ -673,8 +679,11 @@ impl BuildRunner for Fills {
         self.0.run(order)
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 
@@ -1047,8 +1056,11 @@ impl BuildRunner for Meanwhile {
         self.0.run(order)
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 
@@ -1166,8 +1178,11 @@ impl BuildRunner for Counts {
         self.0.run(order)
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 
@@ -1256,8 +1271,11 @@ impl BuildRunner for Held {
         })
     }
 
-    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
-        self.0.toolchains()
+    fn toolchains(
+        &self,
+        athanor: AthanorId,
+    ) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        self.0.toolchains(athanor)
     }
 }
 
