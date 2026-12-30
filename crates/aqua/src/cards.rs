@@ -15,10 +15,10 @@ use aqua_core::{
     params,
 };
 use arca::{ScopedRead, ScopedTx, Value, WallTime};
+use prima::digest::Digest;
 use prima::json::{self, Value as Json};
 use prima::{
-    Class, Digest, PersonId, Reason, Refusal, ScopeSet, Seq, StandingId, ThreadCardId, ThreadRef,
-    TurnId,
+    Class, PersonId, Reason, Refusal, ScopeSet, Seq, StandingId, ThreadCardId, ThreadRef, TurnId,
 };
 
 use crate::ops::card::{Act, Answer, Change};
