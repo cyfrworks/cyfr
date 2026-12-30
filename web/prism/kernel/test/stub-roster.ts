@@ -81,11 +81,13 @@ export function reads(op: string, args: Json): Json | undefined {
     case "webhook.list":
       return { webhooks: { webhooks: [{ webhook: STANDING, title: "Pushes", path: "/hooks/abc", starts: { reagent: "r:local.http" }, state: "active" }] } };
     case "program.list":
-      return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, hosts: [], revision: 1, sessions: [], ended: [] }] } };
+      return { programs: { programs: [{ program: "shell", command: "bash", way: "terminal", environment: ["HOME"], keys: [], folder: { scratch: {} }, revision: 1, sessions: [], ended: [] }] } };
+    case "program.inspect":
+      return { program: { program: args.program, revision: 1, way: "terminal", command: "bash", environment: [{ name: "LANG", is: { text: "C" } }], keys: [], folder: { scratch: {} } } };
     case "program.refusals":
       return { refusals: { refusals: [{ host: "raw.githubusercontent.com", reason: "not_named", at: AT }] } };
     case "share.list":
-      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "t:local.board", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "r:local.http", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
+      return args.share ? { uses: { share: args.share, uses: [{ person: OTHER_PERSON, count: 3 }] } } : { shares: { more: false, offered: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8791", owner: OTHER_PERSON }], yours: [{ share: SHARE, subject: "ent_01a09fee-045b-770b-b745-a62792bb8792", audience: { person: OTHER_PERSON }, caps: {}, state: "live", used_today: 3 }] } };
     case "channel.list":
       return { channels: { more: false, channels: [{ channel: STANDING, platform: "telegram", state: "active", allow_once: false, made_at: AT, chat: "4729" }] } };
     case "session.list":
@@ -104,7 +106,9 @@ export function reads(op: string, args: Json): Json | undefined {
     case "note.list":
       return { notes: { notes: [{ note: "n1", at: AT, body: HOSTILE, by: "aqua" }] } };
     case "toolserver.list":
-      return args.server ? { tools: { tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
+      return args.server ? { tools: { state: "connected", count: 1, tools: [{ tool: "search", description: HOSTILE }] } } : { servers: { servers: [{ server: "search", reached: { url: "https://mcp.example/mcp" }, state: "connected", tools: 1, revision: 1 }] } };
+    case "toolserver.check":
+      return { checked: { server: args.server, state: "connected" } };
     case "registry.search":
       return { published: { registry: "https://registry.example", entries: [{ entry: "r:alice.weather:1.0.0", description: HOSTILE, deprecated: HOSTILE }] } };
     case "registry.inspect":

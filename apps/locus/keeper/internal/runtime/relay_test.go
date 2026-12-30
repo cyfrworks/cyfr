@@ -8,20 +8,19 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/cyfr/locus/keeper/internal/count"
 	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/runnerwire"
 	"github.com/cyfr/locus/keeper/internal/runtime/runtimetest"
 	"github.com/cyfr/locus/keeper/internal/wire/assignment"
 	"github.com/cyfr/locus/keeper/internal/wire/hostapi"
-	"github.com/cyfr/locus/keeper/internal/wire/locusroles"
 	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 	"github.com/cyfr/locus/keeper/internal/wire/wiretest"
@@ -47,6 +46,10 @@ type relayEnd struct {
 	gateAt int
 	gate   chan struct{}
 	gated  chan []byte
+	// bodies are what is left of the fetches' bodies, by seq, whose next piece goes as
+	// the service's asking for it is read.
+	bodies map[uint64][]byte
+	send   func(runnerwire.Frame)
 }
 
 // holdWrite holds the relay's k-th write from now, 1 its next, answering
@@ -65,7 +68,7 @@ func (e *relayEnd) Next(context.Context) (keeperclient.Event, error) {
 }
 func (e *relayEnd) Taken()        {}
 func (e *relayEnd) Release(int64) {}
-func (e *relayEnd) Write(_ context.Context, stream byte, data []byte) error {
+func (e *relayEnd) Write(ctx context.Context, stream byte, data []byte) error {
 	if stream != frame.StreamRelay {
 		e.t.Errorf("the relay wrote on stream %d", stream)
 	}
@@ -76,7 +79,11 @@ func (e *relayEnd) Write(_ context.Context, stream byte, data []byte) error {
 			gate, gated := e.gate, e.gated
 			e.mu.Unlock()
 			gated <- append([]byte(nil), data...)
-			<-gate
+			select {
+			case <-gate:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 			e.mu.Lock()
 		}
 	}
@@ -110,14 +117,21 @@ func (e *relayEnd) frames() []runnerwire.Frame {
 		e.t.Fatalf("the runner's end refused what the service wrote: %v", err)
 	}
 	e.written = rest
-	return frames
+	for _, f := range frames {
+		if f.Kind == runnerwire.KindFetchMore {
+			body := e.bodies[f.Re]
+			n := min(len(body), runnerwire.MaxPieceBytes)
+			e.bodies[f.Re] = body[n:]
+			e.send(runnerwire.Frame{Kind: runnerwire.KindFetchBody, Attempt: f.Attempt, Re: f.Re, Left: uint64(len(body) - n), Body: body[:n]})
+		}
+	}
+	return slices.DeleteFunc(frames, func(f runnerwire.Frame) bool { return f.Kind == runnerwire.KindFetchMore })
 }
 
 // relayRig is a relay bound to an attempt minted on a scripted host.
 type relayRig struct {
 	t       *testing.T
 	host    *runtimetest.Host
-	count   *count.Count
 	log     *testLog
 	relay   *relay
 	end     *relayEnd
@@ -130,14 +144,16 @@ type relayRig struct {
 
 const relayRunner = "runner_relay_test"
 
+// service is what the relays of every rig share, as those of one service do.
+var service = NewShared()
+
 func newRelayRig(t *testing.T, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
-	return relayOn(t, runtimetest.Start(t), count.New(int64(locusroles.Runtime.Memory.Answering)), options...)
+	return relayOn(t, runtimetest.Start(t), options...)
 }
 
-// relayOn is a relay rig on host, its relay counting under count, as each
-// runner's relay of one service counts under the service's one count.
-func relayOn(t *testing.T, host *runtimetest.Host, answering *count.Count, options ...func(*runtimetest.AttemptOptions)) *relayRig {
+// relayOn is a relay rig on host.
+func relayOn(t *testing.T, host *runtimetest.Host, options ...func(*runtimetest.AttemptOptions)) *relayRig {
 	t.Helper()
 	o := runtimetest.AttemptOptions{Service: testService, Boot: testBoot, Reagent: []byte("reagent")}
 	for _, option := range options {
@@ -149,11 +165,11 @@ func relayOn(t *testing.T, host *runtimetest.Host, answering *count.Count, optio
 		t.Fatal(err)
 	}
 	end := &relayEnd{t: t, channel: channel, wake: make(chan struct{}, 1)}
-	r := &relayRig{t: t, host: host, count: answering, log: &testLog{}, end: end, attempt: a}
-	r.relay = startRelay(RelayParams{Options: RelayOptions{Count: r.count},
-		Runner: relayRunner, Spawn: end, Log: r.log})
+	r := &relayRig{t: t, host: host, log: &testLog{}, end: end, attempt: a}
+	r.relay = startRelay(RelayParams{Shared: service, Runner: relayRunner, Spawn: end, Log: r.log})
+	end.bodies, end.send = map[uint64][]byte{}, func(f runnerwire.Frame) { r.frame(f) }
 	t.Cleanup(func() { r.relay.stop(); <-r.relay.done })
-	if err := r.relay.bind(&binding{assignment: a.Assignment, keys: a.Keys, opening: openingOf(t, host)}); err != nil {
+	if err := r.relay.bind(&binding{assignment: a.Assignment, keys: a.Keys, opening: openingOf(t, host)}, keeperclient.WriteBound); err != nil {
 		t.Fatalf("the relay's bind: %v", err)
 	}
 	return r
@@ -434,7 +450,7 @@ func TestNeitherReportIsAnOperationOfTheRelay(t *testing.T) {
 		}
 		t.Run(op, func(t *testing.T) {
 			r := newRelayRig(t)
-			body := fmt.Sprintf(`{"v":1,"attempt":%q,"seq":0,"kind":"host_call","op":%q,"header":"h","body":""}`,
+			body := fmt.Sprintf(`{"v":%d,"attempt":%q,"seq":0,"kind":"host_call","op":%q,"header":"h","body":""}`, runnerwire.RelayVersion,
 				r.attempt.Assignment.Attempt, op)
 			frame := append([]byte{0, 0, 0, byte(len(body))}, body...)
 			r.relay.deliver(frame)
@@ -488,7 +504,6 @@ func TestAPostersGrantIsGivenBackOnceItsAnswerIsWrittenOrItEnds(t *testing.T) {
 	r := newRelayRig(t)
 	r.send(call{op: "renew"})
 	r.until("the answer", answerTo(0))
-	waitFor(t, func() bool { return r.count.Held() == 0 })
 
 	r = newRelayRig(t)
 	released := make(chan struct{})
@@ -500,7 +515,6 @@ func TestAPostersGrantIsGivenBackOnceItsAnswerIsWrittenOrItEnds(t *testing.T) {
 	r.end.mu.Unlock()
 	close(released)
 	<-r.relay.done
-	waitFor(t, func() bool { return r.count.Held() == 0 })
 	if r.relay.cause == nil {
 		t.Fatal("a relay whose write failed ended as its ordinary end")
 	}
@@ -528,7 +542,7 @@ func TestACallWhoseAnswerIsLostIsAnsweredWithNoStatus(t *testing.T) {
 func TestARunnersCallGoesToTheOpeningThatStartedItAlone(t *testing.T) {
 	issuer, other := runtimetest.Start(t), runtimetest.Start(t)
 	openingOf(t, other)
-	r := relayOn(t, issuer, count.New(int64(locusroles.Runtime.Memory.Answering)))
+	r := relayOn(t, issuer)
 	r.send(call{op: "renew"})
 	if f := r.until("the answer", answerTo(0)); f.Status != 200 {
 		t.Fatalf("the call was answered %d", f.Status)
@@ -577,7 +591,9 @@ func TestAChildOfAnotherOpeningIsNotCarried(t *testing.T) {
 	r.host.Answer("admit_child", runtimetest.Admitted(t, r.attempt, child))
 	r.send(call{op: "admit_child", args: map[string]any{"args": map[string]any{}, "child_key": "ck_1", "function": "compute",
 		"need": nil, "reference": "r:local.child:0.1.0"}})
-	r.until("the admission", answerTo(0))
+	if got := r.answered(0); got.status != 200 {
+		t.Fatalf("the admission was answered %+v", got)
+	}
 	childEnd := *r
 	childEnd.attempt = child
 	if err := r.end.channel.Admit(child.Assignment.Attempt); err != nil {
@@ -606,7 +622,7 @@ func TestTheRelaysOrdinaryEndIsQuietAndARefusedFrameIsNot(t *testing.T) {
 		t.Fatalf("closed for %q", f.Reason)
 	}
 	<-r.relay.done
-	if r.relay.cause == nil || !errors.Is(r.relay.bind(&binding{}), errRelayClosed) {
+	if r.relay.cause == nil || !errors.Is(r.relay.bind(&binding{}, keeperclient.WriteBound), errRelayClosed) {
 		t.Fatal("a refused frame was the relay's ordinary end")
 	}
 }
@@ -619,8 +635,8 @@ func TestAChildCYFRAdmitsIsCarried(t *testing.T) {
 	r.host.Answer("admit_child", runtimetest.Admitted(t, r.attempt, child))
 	r.send(call{op: "admit_child", args: map[string]any{"args": map[string]any{}, "child_key": "ck_1", "function": "compute",
 		"need": nil, "reference": "r:local.child:0.1.0"}})
-	if f := r.until("the admission", answerTo(0)); f.Status != 200 {
-		t.Fatalf("the admission was answered %d", f.Status)
+	if got := r.answered(0); got.status != 200 {
+		t.Fatalf("the admission was answered %+v", got)
 	}
 	childEnd := *r
 	childEnd.attempt = child

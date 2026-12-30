@@ -72,7 +72,7 @@ function layered(...malformedCalls: string[]) {
   const left: string[] = [];
   const states: [boolean, number][] = [];
   let now = 1000;
-  const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url));
+  const confirmations = new Confirmations(sync, store, "https://accounts.example", (url) => void left.push(url), (card) => layer.anew(card));
   const guard = new Guard(() => now);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
@@ -81,6 +81,7 @@ function layered(...malformedCalls: string[]) {
       confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
       return undefined;
     },
+    isAgain: ({ card }) => confirmations.isAgain(card),
     state: (open, waiting) => void states.push([open, waiting]),
     guard,
   });
@@ -505,7 +506,7 @@ test("a change is signed on the account's pages, settled, and made again to the 
   const { sync, home: later } = wiredWithMalformedCalls("vault.put");
   sync.start();
   later.greet();
-  const back = new Confirmations(sync, store, "https://accounts.example", () => {});
+  const back = new Confirmations(sync, store, "https://accounts.example", () => {}, () => {});
   assert.deepEqual(back.returned(), { kind: "confirm", card: CARD, revision: 3 });
   assert.equal(back.returned(), undefined);
   const done = back.signed(CARD, 3, "c2lnbmVk");
@@ -599,4 +600,38 @@ test("a card that did not settle, or was cancelled, makes no call", async () => 
   button("Cancel").click();
   assert.equal(home.sent.at(-1)?.args.verdict, "cancel");
   assert.equal(store.getItem("cyfr.waiting"), "{}");
+});
+
+test("a call that another card is asked for is signed for again in the tab that made it, and one that cannot be kept says so", async () => {
+  const NEXT = CARD.replace(/.$/, (last) => (last === "0" ? "1" : "0"));
+  const [, first] = vectors.calls as [Json, Json, Json];
+  const asked = JSON.parse(first.frame);
+  for (const isKept of [true, false]) {
+    const { layer, dialog, button, home, store, left, confirmations, wait } = layered(asked.op);
+    const says = async (outcome: Json) => (home.say({ t: "ret", id: home.sent.at(-1)?.id, ...outcome }), await settle());
+    void confirmations.call(asked.op, asked.args, asked.idem);
+    await says({ refusal: vectors.confirm.rejection });
+    const signed = confirmations.signed(CARD, 3, "c2lnbmVk");
+    await says({ ok: { settled: { card: CARD, revision: 3, verdict: "sign" } } });
+    if (!isKept) store.setItem = () => { throw new DOMException("full", "QuotaExceededError"); };
+    layer.take({ ...fresh, card: NEXT });
+    wait(GUARD_MS);
+    await says({ refusal: { ...vectors.confirm.rejection, card: NEXT } });
+    const { outcome } = (await signed) as Json;
+    assert.deepEqual([outcome.refusal.reason, confirmations.holds(NEXT)], [isKept ? "confirmation_required" : "not_kept", isKept]);
+    // What it says of the change came under the pointer: its approving answer waits anew.
+    button("Sign").click();
+    assert.equal(left.length, 0);
+    assert.equal(dialog.textContent.includes("Something changed since you signed"), isKept);
+    wait(GUARD_MS);
+    button("Sign").click();
+    assert.equal(left.length, isKept ? 1 : 0);
+    assert.equal(dialog.textContent.includes(elsewhere().message), !isKept);
+  }
+  // A tab that never held the call shows the card as any, and signs it no more than it might the first.
+  const stranger = layered();
+  stranger.layer.take({ ...fresh, card: NEXT });
+  stranger.wait(GUARD_MS);
+  stranger.button("Sign").click();
+  assert.deepEqual([stranger.left, stranger.dialog.textContent.includes("Something changed"), stranger.dialog.textContent.includes(elsewhere().message)], [[], false, true]);
 });

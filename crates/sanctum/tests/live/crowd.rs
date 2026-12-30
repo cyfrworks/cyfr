@@ -117,10 +117,7 @@ async fn writes(rig: &Rig, held: &Held, many: usize) -> Vec<JoinHandle<Heedless>
 
 /// One request to `address` with a body of so many `bytes`.
 async fn sends(rig: &Rig, held: &Held, address: SocketAddr, bytes: u64) -> Heedless {
-    let scheme = match held.binding.destination.scheme {
-        Scheme::Https => "https",
-        Scheme::Http => "http",
-    };
+    let scheme = held.binding.destination.scheme.word();
     let Attach {
         head, placement, ..
     } = request(scheme, address.port(), address, "");

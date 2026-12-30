@@ -20,7 +20,7 @@ use prima::Activation;
 use prima::digest::Digest;
 use prima::json::{self, Value};
 use prima::op::{IdempotencyKey, Lane};
-use prima::{GateRejection, MessageId, ThreadRef};
+use prima::{EntryId, GateRejection, MessageId, ThreadRef};
 use serde::Serialize;
 use serde_json::json;
 
@@ -67,7 +67,8 @@ pub const MAX_OPEN_BYTES: usize = 8 * 1024 * 1024;
 /// A page of the host's own that the application may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
-    Secret,
+    /// For a new credential, or for what the one it names holds instead.
+    Secret(Option<EntryId>),
     Pair,
     Share,
     Security,
@@ -673,7 +674,11 @@ impl HostAct {
     fn read(act: &str, arg: Option<&Value>) -> Result<Self, Unfit> {
         let unfit = Unfit("arg");
         let form = match act {
-            "secret_form" => Some(Form::Secret),
+            "secret_form" => {
+                let entry = arg.map(|it| it.as_text().and_then(|it| EntryId::parse(it).ok()));
+                let entry = entry.map(|it| it.ok_or(unfit)).transpose()?;
+                return Ok(Self::Form(Form::Secret(entry)));
+            }
             "pair_form" => Some(Form::Pair),
             "share_form" => Some(Form::Share),
             "security" => Some(Form::Security),

@@ -20,6 +20,7 @@ use tokio::sync::mpsc;
 use tokio::time::{sleep, timeout};
 
 use super::card::Card;
+use super::unanswered;
 use super::voice::{NOT_TAKEN, Rest, Voice, Went, text};
 use super::{Backoff, FIRST_RETRY, lock, may_pass, read};
 use crate::Home;
@@ -30,7 +31,7 @@ use crate::tables::{self, FOLLOWED, Heard, Owed, Sent, Told, What, Word};
 #[serde(rename_all = "snake_case")]
 enum Happened {
     Message { author: Author, body: String },
-    Turn { state: String },
+    Turn { state: String, why: Option<String> },
 }
 
 #[derive(Deserialize)]
@@ -40,17 +41,19 @@ enum Author {
     Aqua(serde::de::IgnoredAny),
 }
 
-/// What a chat is told of `item`: what the Aqua said, and that it was
-/// stopped or could not. What its person wrote there they know.
+/// What a chat is told of `item`: what the Aqua said, that it was stopped, or
+/// why it could not answer. What its person wrote there they know.
 fn told(item: &RawValue) -> Option<String> {
     match read(item)? {
         Happened::Message {
             author: Author::Aqua(_),
             body,
         } => Some(body),
-        Happened::Turn { state } if state == "stopped" => Some("Stopped.".to_owned()),
-        Happened::Turn { state } if state == "failed" => {
-            Some("Your Aqua could not answer.".to_owned())
+        Happened::Turn { state, .. } if state == "stopped" => Some("Stopped.".to_owned()),
+        Happened::Turn { state, why } if state == "failed" => {
+            let says = why.as_deref().and_then(unanswered::says);
+            let failed = "Your Aqua could not answer.";
+            Some(says.map_or_else(|| failed.to_owned(), |says| format!("{failed} {says}")))
         }
         Happened::Message { .. } | Happened::Turn { .. } => None,
     }

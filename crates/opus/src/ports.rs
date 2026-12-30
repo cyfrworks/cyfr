@@ -14,6 +14,7 @@ use sanctum::cards::{Defining, Definition};
 use sanctum::{BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
+use crate::Programs;
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
 
@@ -205,6 +206,10 @@ impl Definitions for DefinitionTable {
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
     ) -> Result<Defining, Refusal> {
-        crate::toolservers::shows(rows, operation, args, lost)
+        let shown = match crate::toolservers::shows(rows, operation, args, lost)? {
+            None => Programs::shows(rows, operation, args, lost)?,
+            of_a_server => of_a_server,
+        };
+        Ok(shown.unwrap_or_default())
     }
 }

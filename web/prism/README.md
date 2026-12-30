@@ -8,6 +8,9 @@ dependencies.
 automation, files, and settings. The same application runs in a sandboxed
 browser frame or in the native Prism WebView.
 
+`shared/` is the source both read from: how a list is typed into a field and
+read again. It imports nothing.
+
 The two packages share a wire contract. Each has its own catalog bindings in
 `src/gen/`, written by `contracts-gen`.
 
@@ -26,7 +29,7 @@ Run from `web/prism/` after `npm ci`.
 | `npm run dev` | Starts the stub home on `127.0.0.1:4780` and rebuilds the bundles on save. |
 
 The build checks import boundaries, including type imports. Each package reads
-its own source. The app may also bundle npm packages. Every app chunk is
+its own source and `shared/`. The app may also bundle npm packages. Every app chunk is
 checked for network APIs. The 3D renderer loads on demand, and any bundled
 WebAssembly or worker source must be named by digest in `app/inventory.json`.
 

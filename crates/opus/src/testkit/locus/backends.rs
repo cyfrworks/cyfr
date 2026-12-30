@@ -89,6 +89,8 @@ pub struct Start {
     /// Its terminal's size, as it was last set.
     pub size: Option<Size>,
     pub packs: Option<Digest>,
+    /// Whether it has its folder and nothing else of its person's.
+    pub apart: bool,
 }
 
 /// Which it is, and never what it was given.

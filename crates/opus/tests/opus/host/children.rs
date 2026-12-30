@@ -8,7 +8,8 @@ use opus::testkit::starts;
 use prima::json::Value;
 use prima::locus::authority::Authority;
 use prima::locus::worker::Assignment;
-use prima::{RunId, ScopeId, ScopeSet, SharedThreadId};
+use prima::{Generation, RunId, ScopeId, ScopeSet, SharedThreadId, TurnId};
+use sanctum::{Caller, TurnClaim};
 
 use super::*;
 
@@ -23,10 +24,13 @@ pub(super) async fn family(lines: Vec<LineAnswer>) -> (Home, Worker) {
         json!({ "limits": { "timeout": "2m", "rate_limit": { "requests": 7, "window": "1m" } } });
     home.holds_reagent(
         "child",
-        json!({ "caps": {
-            "limits": limits["limits"],
-            "storage": { "paths": ["data/"], "actions": ["read", "write"] },
-        }}),
+        json!({
+            "caps": {
+                "limits": limits["limits"],
+                "storage": { "paths": ["data/"], "actions": ["read", "write"] },
+            },
+            "defaults": { "n": 1 },
+        }),
     )
     .await;
     home.holds_reagent(
@@ -88,7 +92,7 @@ async fn a_child_is_a_run_of_its_own_under_the_one_that_asked() {
         .ok();
     assert_eq!(
         answer.get("input").unwrap().as_text(),
-        Some(r#"{"args":{"n":1},"function":"api#go"}"#)
+        Some(r#"{"args":{"n":1},"defaults":{"n":1},"function":"api#go"}"#)
     );
     let (assignment, mut child) = runner.child(&answer);
     let id = id_of(&assignment);
@@ -214,6 +218,36 @@ async fn two_that_ask_at_once_under_one_key_are_handed_one_child() {
     );
     let ids = [one, other].map(|reply| id_of(&runner.child(&reply.ok()).0));
     assert_eq!(ids[0], ids[1]);
+}
+
+/// What admits a child is what the runtime of a Locus keeps of the answer until it
+/// has all of it: 64 KiB hold it, 96 as it is sealed, for the most that a manifest
+/// can name.
+#[tokio::test]
+async fn what_admits_a_child_that_reaches_all_it_can_name_is_within_64_kib() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let label = "a".repeat(62);
+    let last = "b".repeat(63);
+    let domains: Vec<String> = (10..74)
+        .map(|n| format!("{n}{}.{label}.{label}.{last}", &label[1..]))
+        .collect();
+    assert_eq!((domains.len(), domains[0].len()), (64, 253));
+    home.holds_reagent(
+        "child",
+        json!({ "caps": { "egress": { "domains": domains } } }),
+    )
+    .await;
+    let names = json!({ "dependencies": { "static": [CHILD] } });
+    home.holds_reagent("parent", names).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let asked = asks_for("ck_1", CHILD);
+    let answer = runner.call(Callback::AdmitChild, &asked).await.ok();
+    let (assignment, _) = runner.child(&answer);
+    let authority = Authority::read(&assignment.authority).unwrap();
+    assert_eq!(authority.egress.domains, domains);
+    let parts = ["assignment", "attempt_keys"].map(|name| answer.get(name).unwrap());
+    let bytes: usize = parts.iter().map(|it| it.as_text().unwrap().len()).sum();
+    assert!((40_000..64 * 1024).contains(&bytes), "{bytes}");
 }
 
 #[tokio::test]
@@ -487,6 +521,35 @@ async fn a_parent_has_read_what_its_child_read_before_it_is_handed_its_result() 
         scopes(parent).await,
         ScopeSet::from_iter([own, studio, pair])
     );
+}
+
+/// A turn may tell a run anything it has read, in what it calls it with. So
+/// that is what the run has read too, before it does anything, and what it
+/// starts itself after it.
+#[tokio::test]
+async fn a_run_that_a_turn_starts_has_read_all_its_turn_had() {
+    let (home, mut worker) = family(vec![]).await;
+    let own = ScopeId::Athanor(home.athanor);
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let scopes = async |run| home.run(run).await.unwrap().read_scopes;
+    let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
+    let step = home.begins(turn);
+    home.turns
+        .reads(home.me, step, &ScopeSet::from_iter([studio]));
+    let caller = Caller::Turn(TurnClaim::new(turn, fence, home.me, None));
+    let run = home.start_as(&caller, None, PARENT, "api#go", json!({}));
+    let run = run.await.unwrap();
+    assert_eq!(scopes(run).await, ScopeSet::from_iter([own, studio]));
+
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, "run_one");
+    runner.attach(&started).await.ok();
+    let (its_own, _, _) = child(&mut runner, "ck_1", CHILD).await;
+    assert_eq!(scopes(its_own).await, ScopeSet::from_iter([own, studio]));
+
+    // What a person starts was told what they chose to tell it.
+    let theirs = home.start(PARENT, "api#go", json!({})).await;
+    assert_eq!(scopes(theirs).await, ScopeSet::from_iter([own]));
 }
 
 #[tokio::test]

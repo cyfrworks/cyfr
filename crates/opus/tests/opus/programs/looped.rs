@@ -235,7 +235,13 @@ async fn a_brain_that_ends_as_it_starts_is_held_back() {
     assert_eq!(program.heard("start").len(), 6);
     // Its own updater is a way to repair it.
     let by = home.asking().await;
-    assert!(home.opus.programs().updates(&by, "thinker").await.is_ok());
+    assert!(
+        home.opus
+            .programs()
+            .updates(&by, "thinker", 1)
+            .await
+            .is_ok()
+    );
     *ends.lock().unwrap() = false;
     assert!(home.thinks(&turn, starting()).await.is_ok());
 }

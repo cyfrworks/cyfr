@@ -21,6 +21,25 @@ export interface ProgramDeleteArgs {
 }
 export type ProgramDeleteAnswer = { deleted: { program: Name } };
 
+/** What a server of tools of yours wrote of its errors as it last ended by itself. */
+export interface ProgramErrorsArgs {
+  program: Name;
+}
+export type ProgramErrorsAnswer = { nothing: { program: Name } } | { said: { at: Time; program: Name; text: string } } | { unshown: { at: Time; program: Name } } | { withheld: { at: Time; bytes: number; program: Name } };
+
+/** What a program of yours runs, what it is given and where it may reach. */
+export interface ProgramInspectArgs {
+  program: Name;
+}
+export type ProgramInspectAnswer = { program: { command: Command; environment: Environment; folder: Folder; hosts?: Hosts; keys: Keys; program: Name; revision: Revision; way: Way } };
+
+/** Install a program your Aqua thinks with, or bring it up to date. */
+export interface ProgramInstallArgs {
+  program: Name;
+  seen: Revision;
+}
+export type ProgramInstallAnswer = { done: { did: "installed" | "updated" | "unchanged" | "unknown"; program: Name; version?: string } } | { not_done: { failed: boolean; program: Name; says: string; why: "failed" | "signed_out" | "unsupported" } };
+
 /** Your programs, and the sessions they have open. */
 export type ProgramListArgs = Record<string, never>;
 export type ProgramListAnswer = { programs: { programs: Array<Program> } };
@@ -31,7 +50,7 @@ export interface ProgramRefusalsArgs {
 }
 export type ProgramRefusalsAnswer = { refusals: { refusals: Array<Refusal> } };
 
-/** Open a program's terminal, type there, or close it. */
+/** Open a program's terminal, type there, or end a session of the program. */
 export interface ProgramSessionArgs {
   act: Act;
   program: Name;
@@ -100,6 +119,7 @@ export interface Open {
   arguments?: Array<string>;
   columns: Columns;
   rows: Rows;
+  sign_in?: Revision;
 }
 
 export interface Program {
@@ -107,7 +127,7 @@ export interface Program {
   ended: Array<Ended>;
   environment: Array<string>;
   folder: Folder;
-  hosts: Hosts;
+  hosts?: Hosts;
   keys: Array<Provider>;
   program: Name;
   revision: Revision;
@@ -139,6 +159,7 @@ export interface Session {
   opened_at: number;
   session: SessionName;
   state: "opening" | "open";
+  way: Way;
 }
 
 export type SessionName = string;
@@ -147,6 +168,8 @@ export interface Shown {
   entry: EntryId;
   field?: string;
 }
+
+export type Time = number;
 
 export interface Variable {
   is: { text: string } | { credential: Shown };
@@ -165,6 +188,9 @@ export type Written = { base64: string } | { missed: number } | { ended: { reaso
 export interface Operations {
   "program.create": { args: ProgramCreateArgs; answer: ProgramCreateAnswer };
   "program.delete": { args: ProgramDeleteArgs; answer: ProgramDeleteAnswer };
+  "program.errors": { args: ProgramErrorsArgs; answer: ProgramErrorsAnswer };
+  "program.inspect": { args: ProgramInspectArgs; answer: ProgramInspectAnswer };
+  "program.install": { args: ProgramInstallArgs; answer: ProgramInstallAnswer };
   "program.list": { args: ProgramListArgs; answer: ProgramListAnswer };
   "program.refusals": { args: ProgramRefusalsArgs; answer: ProgramRefusalsAnswer };
   "program.session": { args: ProgramSessionArgs; answer: ProgramSessionAnswer };
@@ -202,6 +228,33 @@ export const operations = {
       "title": "Remove this program"
     }
   },
+  "program.errors": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "What it wrote of its errors"
+    }
+  },
+  "program.inspect": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "How this program is set up"
+    }
+  },
+  "program.install": {
+    "replay": "keyed",
+    "words": {
+      "labels": {
+        "program": "Program"
+      },
+      "title": "Install or update this program"
+    }
+  },
   "program.list": {
     "replay": "safe",
     "words": {
@@ -237,8 +290,7 @@ export const operations = {
         "folder": "Folder",
         "hosts": "May reach",
         "keys": "Provider keys",
-        "program": "Called",
-        "seen": "Changed from"
+        "program": "Called"
       },
       "sentence": "It runs whatever it was written to do, with what you give it here.",
       "title": "Change this program"

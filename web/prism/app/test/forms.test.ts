@@ -595,7 +595,7 @@ test("a build that was asked for before its form was closed is said to stand as 
 test("a tool that is being called is not called again by whoever comes back to it, and is said to have failed where it did", async () => {
   const returned = later();
   const { kernel, ground } = setup({
-    "toolserver.list": ({ server, tool }: Json) => (tool ? { tool: { tool, declared: fixtureDigest(1), input_schema: {} } } : server ? { tools: { tools: [{ tool: "pay" }, { tool: "look" }] } } : { servers: { servers: [{ server: "bank", reached: { program: "bank" }, state: "connected", tools: 2, revision: 1 }] } }),
+    "toolserver.list": ({ server, tool }: Json) => (tool ? { tool: { tool, declared: fixtureDigest(1), input_schema: {} } } : server ? { tools: { state: "connected", count: 2, tools: [{ tool: "pay" }, { tool: "look" }] } } : { servers: { servers: [{ server: "bank", reached: { program: "bank" }, state: "connected", tools: 2, revision: 1 }] } }),
     "toolserver.call": () => returned.promise,
   });
   let view: Page;

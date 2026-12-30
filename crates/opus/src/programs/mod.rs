@@ -22,6 +22,7 @@ mod brain;
 mod controller;
 mod definitions;
 mod environment;
+mod errors;
 mod held;
 mod keys;
 mod output;

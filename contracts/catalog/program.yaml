@@ -80,12 +80,48 @@ operations:
       sentence: It runs whatever it was written to do, with what you give it here.
       labels:
         program: Called
-        seen: Changed from
         command: Command
         environment: Environment
         keys: Provider keys
         folder: Folder
         hosts: May reach
+
+  # What a change replaces, whole and in its own words: `revision` goes back as
+  # `seen`. A credential is named by its entry, and its secret is never said.
+  program.inspect:
+    summary: What a program of yours runs, what it is given and where it may reach.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      program:
+        type: object
+        additionalProperties: false
+        required: [program, revision, way, command, environment, keys, folder]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          revision: { $ref: "#/$defs/Revision" }
+          way: { $ref: "#/$defs/Way" }
+          command: { $ref: "#/$defs/Command" }
+          environment: { $ref: "#/$defs/Environment" }
+          keys: { $ref: "#/$defs/Keys" }
+          folder: { $ref: "#/$defs/Folder" }
+          hosts: { $ref: "#/$defs/Hosts" }
+    words:
+      title: How this program is set up
+      labels: { program: Program }
 
   program.list:
     summary: Your programs, and the sessions they have open.
@@ -177,12 +213,120 @@ operations:
       sentence: Its sessions end, and what it kept in its folder is gone, its sign-in too.
       labels: { program: Program }
 
-  # One act of a person at a program's terminal. program.output streams what
+  # The program's own updater, or its maker's installer where it is missing,
+  # in the folder it keeps and with nothing else of its person's. It is of the
+  # program at the revision `seen`, and of none that keeps no folder. It takes
+  # as long as it does. One whose answer was lost may have been done, and is not
+  # done again.
+  program.install:
+    summary: Install a program your Aqua thinks with, or bring it up to date.
+    effect: execute
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program, seen]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+        # The revision it was at as its person asked for this.
+        seen: { $ref: "#/$defs/Revision" }
+    answers:
+      done:
+        type: object
+        additionalProperties: false
+        required: [program, did]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          # Unknown where it ended well and the program then named no version.
+          did: { type: string, enum: [installed, updated, unchanged, unknown] }
+          version: { type: string, minLength: 1, maxLength: 128 }
+      # The program did not do it, and this is why, with what it said itself.
+      # `failed` is true of each: whether anything came of it nobody says.
+      not_done:
+        type: object
+        additionalProperties: false
+        required: [program, failed, why, says]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          failed: { type: boolean }
+          why: { type: string, enum: [failed, signed_out, unsupported] }
+          says: { type: string, maxLength: 1024 }
+    comes_to: { done: done, not_done: { done_unless: failed } }
+    words:
+      title: Install or update this program
+      labels: { program: Program }
+
+  # Of a server of tools alone, and only until this CYFR stops. What a program
+  # wrote that keeps a folder is not shown: it may be of what its person signed
+  # in with there.
+  program.errors:
+    summary: What a server of tools of yours wrote of its errors as it last ended by itself.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      # The end of it, and when the program ended.
+      said:
+        type: object
+        additionalProperties: false
+        required: [program, at, text]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          at: { $ref: "#/$defs/Time" }
+          text: { type: string, minLength: 1, maxLength: 8192 }
+      withheld:
+        type: object
+        additionalProperties: false
+        required: [program, at, bytes]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          at: { $ref: "#/$defs/Time" }
+          bytes: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      # It wrote some, and nobody could look through it for a credential that
+      # the program is given.
+      unshown:
+        type: object
+        additionalProperties: false
+        required: [program, at]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+          at: { $ref: "#/$defs/Time" }
+      nothing:
+        type: object
+        additionalProperties: false
+        required: [program]
+        properties:
+          program: { $ref: "#/$defs/Name" }
+    words:
+      title: What it wrote of its errors
+      labels: { program: Program }
+
+  # One act of a person at a program's terminal. Closing ends any session of
+  # the program, whatever it is used as. program.output streams what
   # the program writes there. An act whose answer was lost is not done
   # again: what was opened is answered as it was, and of anything else that
   # it is not known.
   program.session:
-    summary: Open a program's terminal, type there, or close it.
+    summary: Open a program's terminal, type there, or end a session of the program.
     effect: execute
     planes: [external]
     caller: person
@@ -243,6 +387,7 @@ $defs:
   Name: { type: string, minLength: 1, maxLength: 40 }
   SessionName: { type: string, minLength: 1, maxLength: 64 }
   Revision: { type: integer, minimum: 1, maximum: 9007199254740991 }
+  Time: { type: integer, minimum: 0, maximum: 9007199254740991 }
   EntryId:
     type: string
     minLength: 40
@@ -274,9 +419,11 @@ $defs:
             required: [megabytes]
             properties:
               megabytes: { type: integer, minimum: 1, maximum: 1048576 }
-  # The hosts it may reach. Without it, every public one.
+  # The hosts it may reach. Without it, every public one: none at all is no
+  # list of them.
   Hosts:
     type: array
+    minItems: 1
     maxItems: 12
     items: { type: string, minLength: 1, maxLength: 255 }
   Environment:
@@ -344,7 +491,7 @@ $defs:
   Program:
     type: object
     additionalProperties: false
-    required: [program, revision, command, folder, environment, keys, hosts, sessions, ended]
+    required: [program, revision, command, folder, environment, keys, sessions, ended]
     properties:
       program: { $ref: "#/$defs/Name" }
       # Without it, it can no longer be used: it is neither opened nor changed,
@@ -390,9 +537,11 @@ $defs:
   Session:
     type: object
     additionalProperties: false
-    required: [session, state, opened_at]
+    required: [session, way, state, opened_at]
     properties:
       session: { $ref: "#/$defs/SessionName" }
+      # How it is used, which is at the terminal for any program.
+      way: { $ref: "#/$defs/Way" }
       state: { type: string, enum: [opening, open] }
       opened_at: { type: integer, minimum: 0, maximum: 9007199254740991 }
   Ended:
@@ -435,6 +584,10 @@ $defs:
         type: array
         maxItems: 64
         items: { type: string, maxLength: 4096 }
+      # Its maker's own sign-in in its place, for one that your Aqua thinks
+      # with and that keeps a folder, as it was at this revision. No words go
+      # with it.
+      sign_in: { $ref: "#/$defs/Revision" }
   Write:
     type: object
     additionalProperties: false

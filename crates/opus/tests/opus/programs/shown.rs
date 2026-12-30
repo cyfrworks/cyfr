@@ -108,7 +108,7 @@ impl Home {
             .advance_ms(ends - MINUTE_MS - before - self.in_minutes(0));
     }
 
-    fn teller(&self) -> &Teller {
+    pub(super) fn teller(&self) -> &Teller {
         self.teller.as_ref().expect("it has a teller")
     }
 
