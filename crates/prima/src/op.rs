@@ -337,6 +337,9 @@ pub struct OpDecl {
     /// What each argument a person is shown is called to them, by its name.
     /// One that is not here is shown to nobody.
     pub labels: &'static [(&'static str, &'static str)],
+    /// The path of each document that is among those, or in one: whatever its
+    /// caller made of it, which nothing here has words for.
+    pub documents: &'static [&'static str],
     /// What it does, in the words of its catalog file: what a turn's brain is
     /// told of it.
     pub summary: &'static str,
@@ -948,6 +951,7 @@ mod tests {
             recorded: false,
             resource: None,
             labels: &[],
+            documents: &[],
             summary: "",
             args_schema: None,
             title: "Act",

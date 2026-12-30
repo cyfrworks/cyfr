@@ -97,12 +97,12 @@ let count = 0;
 /** What each field of a credential does, for whoever does not know the word. */
 const TELLS = {
   hosts: "CYFR sends it to these servers and to no other. *.example.com is every name under example.com.",
-  paths: "CYFR sends it only to addresses that begin with one of these: /v1 is /v1 itself and all under it, such as /v1/chat. Left empty, it goes to any address on those servers.",
+  paths: "CYFR sends it only to these paths and all below them: /v1 is /v1 itself and all under it, such as /v1/chat, and not /v10. Left empty, or with / among them, it goes to every path on those servers.",
   methods: "The kinds of request CYFR sends it with, and no other: GET reads, POST sends something, DELETE removes. Name one at least.",
   placement: "The one place in a request where it stands.",
-  provider: "The service it is for, such as openai.com. A reagent that names that service is offered this one first. Left empty, it is offered by where it goes.",
-  bundled: "The service it is for. Code that asks for a secret of that service is offered it. Left empty, it is found by its name.",
-  scopes: "What the account lets CYFR do there, in the provider’s own words. Left empty, the provider decides.",
+  provider: "The service it is for, such as openai.com. Where a reagent names that service, the keys for it come before others that fit. Left empty, it is known only by where it goes.",
+  bundled: "The service it is for. Code that names that service can ask for it by that, as for any other of the same. Left empty, code asks for it by its name.",
+  scopes: "What to ask the provider to let CYFR do there, in the provider’s own words. It may allow less. Left empty, it decides.",
   client: "What everyone here connects their accounts at, such as github.com.",
   id: "What the provider calls this CYFR. It gives you this together with the secret.",
   page: "Where people are sent to sign in and to allow it. The provider names the address.",

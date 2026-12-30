@@ -60,6 +60,7 @@ pub mod file {
                 kind: "offer",
             }),
             labels: &[("folder", "Into"), ("offer", "Offer"), ("thread", "In")],
+            documents: &[],
             summary: "Take the files someone offered you into your own.",
             args_schema: None,
             title: "Take these files",
@@ -129,6 +130,7 @@ pub mod file {
                 kind: "offer",
             }),
             labels: &[("offer", "Offer"), ("thread", "In")],
+            documents: &[],
             summary: "Turn down files someone offered you.",
             args_schema: None,
             title: "Turn these down",
@@ -225,6 +227,7 @@ pub mod file {
                 ("seen", "Changed from"),
                 ("whole", "All of it"),
             ],
+            documents: &[],
             summary: "Delete a file or a folder of yours.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"whole\":{\"description\":\"All of it\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}",
@@ -325,6 +328,7 @@ pub mod file {
             recorded: false,
             resource: None,
             labels: &[("after", "After"), ("folder", "Folder"), ("whole", "All of it")],
+            documents: &[],
             summary: "What is in a folder of your files.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":255,\"minLength\":1,\"type\":\"string\"},\"folder\":{\"description\":\"Folder\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"whole\":{\"description\":\"All of it\",\"type\":\"boolean\"}},\"required\":[\"folder\"],\"type\":\"object\"}",
@@ -411,6 +415,7 @@ pub mod file {
                 kind: "file",
             }),
             labels: &[("path", "Picture"), ("seen", "Version")],
+            documents: &[],
             summary: "What a picture in your files is.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"Picture\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Version\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"path\"],\"type\":\"object\"}",
@@ -480,6 +485,7 @@ pub mod file {
                 kind: "file",
             }),
             labels: &[("path", "From"), ("to", "To")],
+            documents: &[],
             summary: "Move or rename a file or a folder of yours.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"From\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"to\":{\"description\":\"To\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"path\",\"to\"],\"type\":\"object\"}",
@@ -565,6 +571,7 @@ pub mod file {
             recorded: true,
             resource: None,
             labels: &[("files", "Files"), ("thread", "In"), ("to", "To")],
+            documents: &[],
             summary: "Offer copies of files of yours to someone in a shared thread.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"files\":{\"description\":\"Files\",\"items\":{\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"maxItems\":32,\"minItems\":1,\"type\":\"array\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"to\":{\"description\":\"To\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"files\",\"thread\",\"to\"],\"type\":\"object\"}",
@@ -656,6 +663,7 @@ pub mod file {
             recorded: false,
             resource: None,
             labels: &[("before", "Before"), ("thread", "In")],
+            documents: &[],
             summary: "The files offered to you and by you in a shared thread.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"thread\"],\"type\":\"object\"}",
@@ -745,6 +753,7 @@ pub mod file {
                 kind: "file",
             }),
             labels: &[("from", "From"), ("path", "File")],
+            documents: &[],
             summary: "A file of yours, a piece at a time.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"from\":{\"description\":\"From\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}",
@@ -812,6 +821,7 @@ pub mod file {
                 kind: "offer",
             }),
             labels: &[("offer", "Offer"), ("thread", "In")],
+            documents: &[],
             summary: "Take back files you offered.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"offer\":{\"description\":\"Offer\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"In\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"offer\",\"thread\"],\"type\":\"object\"}",
@@ -929,6 +939,7 @@ pub mod file {
                 ("path", "File"),
                 ("seen", "Changed from"),
             ],
+            documents: &[],
             summary: "Write a file of yours.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"behind\":{\"description\":\"Behind\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"content\":{\"description\":\"Content\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"text\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"text\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"base64\":{\"maxLength\":917504,\"minLength\":0,\"type\":\"string\"}},\"required\":[\"base64\"],\"type\":\"object\"}]},\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"content\",\"path\"],\"type\":\"object\"}",

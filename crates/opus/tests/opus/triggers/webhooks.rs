@@ -11,6 +11,7 @@ use compendium::ops::{
 };
 use opus::WEBHOOK_RECEIVED;
 use opus::ops::WebhookCreate;
+use prima::confirm::Detail;
 use prima::teller::Job;
 use prima::{Catalog, EntryId};
 use sanctum::testing::{AllowGate, Parts, Signatures, people};
@@ -99,6 +100,85 @@ async fn the_card_of_a_webhook_says_each_part_of_it_in_words() {
         let labels: BTreeSet<_> = shown.labels.iter().map(|(_, it)| it.as_str()).collect();
         let whole = ["Called", "Signed with"].into_iter().chain(sent);
         assert_eq!(labels, whole.chain(starts).collect());
+    }
+}
+
+/// What a webhook starts its function with is the caller's own document: its
+/// card says every member of it, as JSON writes that, and what a card cannot
+/// say whole is signed for by nobody.
+#[tokio::test]
+async fn the_card_of_a_webhook_says_all_of_what_its_function_is_given() {
+    let signatures = Signatures::default();
+    let gate = AllowGate {
+        signatures: Some(signatures.clone()),
+        ..AllowGate::default()
+    };
+    let sanctum = gate.sanctum(Parts {
+        catalog: opus::ops::declare(Catalog::default()),
+        ..Parts::default()
+    });
+    let me = person(people().seated[0]);
+    let says = async |input: Value| {
+        let args = pushing("api#push", input);
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let asked = sanctum.gate().admit::<WebhookCreate>(&me, call).await;
+        let shown = signatures
+            .preview(asked.map(drop).unwrap_err().card()?)
+            .unwrap();
+        let with = shown
+            .labels
+            .iter()
+            .filter(|(_, label)| label.starts_with("With"));
+        let fact = |(name, label): &(String, String)| match &shown.details[name] {
+            Detail::Text(text) => (label.clone(), text.clone()),
+            Detail::List(_) => panic!("{label} is a list"),
+        };
+        Some(with.map(fact).collect::<Vec<_>>())
+    };
+    for (input, said) in [
+        (json!({}), vec![("With", "{}")]),
+        (
+            json!({ "branch": "main" }),
+            vec![("With: branch", r#""main""#)],
+        ),
+        (
+            json!({ "branch": "main", "note": null }),
+            vec![("With: branch", r#""main""#), ("With: note", "null")],
+        ),
+        (json!({ "publish": true }), vec![("With: publish", "true")]),
+        (
+            json!({ "publish": "yes" }),
+            vec![("With: publish", r#""yes""#)],
+        ),
+        (
+            json!({ "publish": "true" }),
+            vec![("With: publish", r#""true""#)],
+        ),
+        (json!({ "options": {} }), vec![("With: options", "{}")]),
+        (
+            json!({ "options": "{}" }),
+            vec![("With: options", r#""{}""#)],
+        ),
+        (
+            json!({ "options": { "deep": { "is": [1, null, "2"] } } }),
+            vec![("With: options: deep: is", r#"[1,null,"2"]"#)],
+        ),
+        (json!({ "": 1 }), vec![(r#"With: """#, "1")]),
+        (json!({ "user-id": "" }), vec![("With: user-id", r#""""#)]),
+    ] {
+        let owned = |(label, value): (&str, &str)| (label.to_owned(), value.to_owned());
+        let said: Vec<_> = said.into_iter().map(owned).collect();
+        assert_eq!(says(input.clone()).await, Some(said), "{input}");
+    }
+    for input in [
+        // Two that have one name in what is signed.
+        json!({ "a_b": 1, "a": { "b": 2 } }),
+        json!({ "a.b": 1, "a": { "b": 2 } }),
+        // One that is named as a secret, and one that nobody would see.
+        json!({ "deep": { "password": "x" } }),
+        json!({ "note": "a\u{202e}b" }),
+    ] {
+        assert_eq!(says(input.clone()).await, None, "{input}");
     }
 }
 

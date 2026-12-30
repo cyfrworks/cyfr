@@ -98,7 +98,7 @@ operations:
         destination.scheme: Sent over
         destination.port: At port
         destination.methods: With these kinds of request
-        destination.paths: At addresses that begin with
+        destination.paths: At these paths, and all below them
         placement: Sent as, with {} for the secret
         disclosable: Whether code may see it
 
@@ -185,7 +185,7 @@ operations:
         destination.scheme: Sent over
         destination.port: At port
         destination.methods: With these kinds of request
-        destination.paths: At addresses that begin with
+        destination.paths: At these paths, and all below them
         placement: Sent as, with {} for the secret
         scopes: What it asks the provider for
 

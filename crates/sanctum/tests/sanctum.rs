@@ -220,6 +220,7 @@ impl Operation for Titled {
         name: Self::NAME,
         planes: &[Plane::External, Plane::Turn],
         labels: &[("title", "Called"), ("tags", "Tags")],
+        documents: &[],
         ..*Posing::DECL
     };
     type Args = Title;
@@ -602,7 +603,7 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
     let details = [
         ("destination_hosts", list("api.example.com")),
         ("destination_methods", list("POST")),
-        ("destination_paths", text("Any address on those servers")),
+        ("destination_paths", list("Every path")),
         ("destination_port", text("443")),
         ("destination_scheme", text("https")),
         ("disclosable", text("no")),
@@ -634,7 +635,10 @@ async fn a_card_shows_what_its_person_signs_for_and_no_decision_keeps_it() {
         let label = shown.labels.iter().find(|(named, _)| named == name);
         label.map(|(_, label)| label.as_str())
     };
-    assert_eq!(label("binding"), Some("Fingerprint of all this"));
+    assert_eq!(
+        label("binding"),
+        Some("Fingerprint of the limits sealed with this secret")
+    );
     assert_eq!(label("name"), Some("Name"));
     assert_eq!(label("destination_hosts"), Some("CYFR sends it only to"));
     // Nothing is called by a name of the wire's, after what holds it.

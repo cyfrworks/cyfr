@@ -80,6 +80,7 @@ pub mod card {
             recorded: true,
             resource: None,
             labels: &[("acts", "What to do"), ("thread", "Thread")],
+            documents: &[],
             summary: "Answer, dismiss or change cards of a thread.",
             args_schema: None,
             title: "Use these cards",
@@ -203,6 +204,7 @@ pub mod card {
                 ("inside", "Inside"),
                 ("thread", "Thread"),
             ],
+            documents: &[],
             summary: "The cards of a thread, in the order they were put there.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"card\":{\"description\":\"Card\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"closed\":{\"description\":\"Closed ones\",\"type\":\"boolean\"},\"inside\":{\"description\":\"Inside\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"thread\":{\"description\":\"Thread\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
@@ -300,6 +302,7 @@ pub mod card {
                 ("thread", "Thread"),
                 ("url", "Address"),
             ],
+            documents: &[],
             summary: "Whether a card holds a link, before you are sent to it.",
             args_schema: None,
             title: "Open this link",

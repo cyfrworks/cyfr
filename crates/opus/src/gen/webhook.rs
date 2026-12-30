@@ -82,6 +82,7 @@ pub mod webhook {
                 ("starts.thread.thread", "Writes in the thread"),
                 ("title", "Called"),
             ],
+            documents: &["starts.reagent.input"],
             summary: "Let another service start something by sending to an address of its own.",
             args_schema: None,
             title: "Make a webhook",
@@ -154,6 +155,7 @@ pub mod webhook {
                 kind: "webhook",
             }),
             labels: &[("webhook", "Webhook")],
+            documents: &[],
             summary: "End a webhook for good.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"webhook\":{\"description\":\"Webhook\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"webhook\"],\"type\":\"object\"}",
@@ -242,6 +244,7 @@ pub mod webhook {
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
+            documents: &[],
             summary: "What other services start for you by sending to an address.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",

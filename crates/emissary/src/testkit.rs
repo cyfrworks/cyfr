@@ -61,6 +61,7 @@ impl ScriptedRoster {
             recorded: true,
             resource: None,
             labels: &[],
+            documents: &[],
             summary: "",
             args_schema: None,
             title: "Act",

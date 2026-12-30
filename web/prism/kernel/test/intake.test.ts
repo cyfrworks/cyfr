@@ -721,10 +721,10 @@ test("each field of a credential says what it holds it to, and what it means to 
     return told[0]?.textContent ?? "";
   };
   assert.match(says("Hosts"), /^CYFR sends it to these servers and to no other\./);
-  assert.match(says("Paths"), /Left empty, it goes to any address on those servers\./);
+  assert.match(says("Paths"), /and not \/v10\. Left empty, or with \/ among them, it goes to every path on those servers\./);
   assert.match(says("Methods"), /GET reads, POST sends something.* Name one at least\./);
   assert.match(says("Sent as"), /one place in a request/);
-  assert.match(says("Provider"), /Left empty, it is offered by where it goes\./);
+  assert.match(says("Provider"), /come before others that fit\. Left empty/);
   for (const [kind, labels] of [["bundle", ["Provider"]], ["oauth", ["Hosts", "Paths", "Methods", "What to ask it for"]], ["oauth_client", ["Provider", "Client ID", "Its sign-in", "Where it trades"]]] as const) {
     choose(kind);
     for (const label of labels) assert.notEqual(says(label), "", `${kind} ${label}`);

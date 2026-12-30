@@ -666,6 +666,8 @@ pub(crate) enum Says {
     Name(String),
     /// By its name, and its id after that.
     NameAndId(String),
+    /// Each by itself.
+    Each(Vec<String>),
 }
 
 /// Something a card shows of a change that no argument of the call spells:
@@ -734,6 +736,7 @@ pub(crate) fn preview(
     let mut labels = Vec::new();
     let words = Words {
         labels: decl.labels,
+        documents: decl.documents,
         called,
     };
     let named = |arg: &str| words.says(arg, args.get(arg)?);
@@ -789,6 +792,8 @@ struct Words<'a> {
     /// The catalog's label of each argument, and of what one holds by its path:
     /// `destination.paths`.
     labels: &'a [(&'static str, &'static str)],
+    /// What is a document of its caller's, by its path.
+    documents: &'a [&'static str],
     called: &'a Called,
 }
 
@@ -805,6 +810,9 @@ impl Words<'_> {
         Some(match self.called.get(path) {
             Some(Says::Name(name)) => Value::Text(name.clone()),
             Some(Says::NameAndId(name)) => Value::Text(format!("{name} ({})", said(value)?)),
+            Some(Says::Each(each)) => {
+                Value::List(each.iter().map(|it| it.as_str().into()).collect())
+            }
             None => value.clone(),
         })
     }
@@ -829,6 +837,9 @@ impl Words<'_> {
         details: &mut BTreeMap<String, Detail>,
         labels: &mut Vec<(String, String)>,
     ) {
+        if self.documents.contains(&at.path.as_str()) {
+            return document(at, value, details, labels);
+        }
         let Some(value) = self.says(&at.path, value) else {
             return;
         };
@@ -837,15 +848,18 @@ impl Words<'_> {
             Value::Null => return,
             Value::Object(members) => {
                 for (member, value) in members.iter() {
+                    let held = self.within(at, member);
+                    let is_document = self.documents.contains(&held.path.as_str());
                     match value {
                         // A case that holds nothing says all it has to by its
                         // name: `everyone`.
-                        Value::Object(nothing) if nothing.iter().next().is_none() => {
-                            let held = self.within(at, member).name();
-                            details.insert(held.clone(), Detail::Text(member.to_owned()));
-                            labels.push((held, at.label.clone()));
+                        Value::Object(nothing)
+                            if !is_document && nothing.iter().next().is_none() =>
+                        {
+                            details.insert(held.name(), Detail::Text(member.to_owned()));
+                            labels.push((held.name(), at.label.clone()));
                         }
-                        _ => self.show(&self.within(at, member), value, details, labels),
+                        _ => self.show(&held, value, details, labels),
                     }
                 }
                 return;
@@ -864,10 +878,42 @@ impl Words<'_> {
     }
 }
 
+/// Shows the document `value`, which stands `at`: every member under its name
+/// after what holds it, and whatever holds no other as JSON writes it, so that
+/// nothing at all, an empty one, a yes and the text of one each read as what
+/// they are. Two that a card could not tell apart have one name in its preview,
+/// which does not read.
+fn document(
+    at: &At,
+    value: &Value,
+    details: &mut BTreeMap<String, Detail>,
+    labels: &mut Vec<(String, String)>,
+) {
+    let members = value.as_object().map(|members| members.iter());
+    let mut members = members.into_iter().flatten().peekable();
+    if members.peek().is_none() {
+        details.insert(at.name(), Detail::Text(json::write(value)));
+        labels.push((at.name(), at.label.clone()));
+    }
+    for (member, value) in members {
+        let is_plain = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
+        let name = if !member.is_empty() && member.bytes().all(is_plain) {
+            member.to_owned()
+        } else {
+            json::write(&member.into())
+        };
+        let held = At {
+            path: format!("{}.{member}", at.path),
+            label: format!("{}: {name}", at.label),
+        };
+        document(&held, value, details, labels);
+    }
+}
+
 impl At {
     /// What the detail of it is named in a preview.
     fn name(&self) -> String {
-        self.path.replace('.', "_")
+        self.path.replace(['.', '-'], "_")
     }
 }
 

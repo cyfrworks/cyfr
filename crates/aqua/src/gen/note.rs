@@ -53,6 +53,7 @@ pub mod note {
             recorded: true,
             resource: None,
             labels: &[("body", "Note")],
+            documents: &[],
             summary: "Keep a note, for you and your Aqua to come back to.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"body\":{\"description\":\"Note\",\"maxLength\":8192,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"body\"],\"type\":\"object\"}",
@@ -135,6 +136,7 @@ pub mod note {
             recorded: false,
             resource: None,
             labels: &[("before", "Before")],
+            documents: &[],
             summary: "Your notes, the newest first.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"before\":{\"description\":\"Before\",\"maxLength\":16,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
@@ -202,6 +204,7 @@ pub mod note {
                 kind: "note",
             }),
             labels: &[("note", "Note")],
+            documents: &[],
             summary: "Throw a note away.",
             args_schema: None,
             title: "Throw this note away",

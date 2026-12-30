@@ -16,7 +16,7 @@ use prima::{Class, Reason, Refusal};
 use crate::cards::Also;
 use crate::deck::{self, Goes, Stands, inert};
 use crate::grants;
-use crate::handlers::{ANY_PATH, kind_named};
+use crate::handlers::{kind_named, paths_said};
 use crate::rows::{EntryRow, EntryState};
 use crate::shares;
 use crate::tables::Rows;
@@ -82,11 +82,7 @@ fn known(row: &EntryRow) -> [Was; 13] {
     if !grants::are_scopes(&scopes) {
         scopes = vec![format!("{} things, more than a card names", scopes.len())];
     }
-    let paths = if is_sent && to.has_every_path() {
-        vec![ANY_PATH.to_owned()]
-    } else {
-        to.paths.iter().map(ToString::to_string).collect()
-    };
+    let paths = if is_sent { paths_said(to) } else { Vec::new() };
     let held_back = "Held back since the restore. This puts it in use.";
     [
         Was::of(
@@ -127,7 +123,7 @@ fn known(row: &EntryRow) -> [Was; 13] {
         ),
         Was::of(
             "was_paths",
-            "Until now: at addresses that begin with",
+            "Until now: at these paths, and all below them",
             paths,
         ),
         Was {
@@ -138,7 +134,7 @@ fn known(row: &EntryRow) -> [Was; 13] {
                 &row.placement,
             )
         },
-        Was::of("was_scopes", "Until now: what it asked for", scopes),
+        Was::of("was_scopes", "Until now: the access on file", scopes),
         Was::of(
             "was_seen",
             "Until now: code may see it",

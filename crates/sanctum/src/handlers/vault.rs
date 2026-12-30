@@ -411,12 +411,10 @@ pub(crate) fn plainly(decl: &OpDecl, asked: Arguments<'_>) -> Called {
     }
     let kind = asked.get("kind").and_then(json::Value::as_text);
     let kind = KINDS.into_iter().find(|it| Some(kind_word(*it)) == kind);
-    let paths = asked
-        .get("destination")
-        .and_then(|to| to.as_object()?.get("paths")?.as_list())
-        .filter(|paths| paths.is_empty());
+    let to = asked.get("destination").map(json::write);
+    let to = to.and_then(|to| serde_json::from_str::<Destination>(&to).ok());
     let kind = kind.map(|it| ("kind", Says::Name(kind_named(it).to_owned())));
-    let paths = paths.map(|_| ("destination.paths", Says::Name(ANY_PATH.to_owned())));
+    let paths = to.map(|to| ("destination.paths", Says::Each(paths_said(&to))));
     kind.into_iter().chain(paths).collect()
 }
 
@@ -430,13 +428,20 @@ const KINDS: [CredentialKind; 7] = [
     CredentialKind::Signing,
 ];
 
-/// Where a credential goes that is held to no path.
-pub(crate) const ANY_PATH: &str = "Any address on those servers";
+/// The paths a credential that is bound to `to` goes to, as its card says them:
+/// each as it is matched, however it was spelled, and all of them as soon as
+/// one lets every path through.
+pub(crate) fn paths_said(to: &Destination) -> Vec<String> {
+    if to.has_every_path() {
+        return vec!["Every path".to_owned()];
+    }
+    to.paths.iter().map(ToString::to_string).collect()
+}
 
 /// What a confirmation calls the digest of what a secret is bound to, and what
 /// its person is told that is.
 pub(crate) const BINDING: &str = "binding";
-pub(crate) const BOUND: &str = "Fingerprint of all this";
+pub(crate) const BOUND: &str = "Fingerprint of the limits sealed with this secret";
 
 /// A call's arguments as its operation has them.
 pub(crate) fn read<Args: DeserializeOwned>(asked: Arguments<'_>) -> Result<Args, Refusal> {

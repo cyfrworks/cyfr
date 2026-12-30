@@ -667,8 +667,8 @@ async fn a_replacement_shows_what_stands_there_now() {
         gone,
         ("Until now: CYFR sent it only to", "api.example.com"),
         (
-            "Until now: at addresses that begin with",
-            "Any address on those servers",
+            "Until now: at these paths, and all below them",
+            "Every path",
         ),
         (
             "Until now: sent as, with {} for the secret",
@@ -690,8 +690,8 @@ async fn a_replacement_shows_what_stands_there_now() {
         ("Until now: sent over, and at port", "https, 443"),
         ("Until now: with these kinds of request", "POST"),
         (
-            "Until now: at addresses that begin with",
-            "Any address on those servers",
+            "Until now: at these paths, and all below them",
+            "Every path",
         ),
         (
             "Until now: sent as, with {} for the secret",

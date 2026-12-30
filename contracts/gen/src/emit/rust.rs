@@ -432,6 +432,7 @@ impl Writer<'_> {
             .map(|(arg, label)| format!("({arg:?}, {label:?})"))
             .collect();
         let labels = labels.join(", ");
+        let documents = self.family.documents(op);
         let args_schema = if op.planes.iter().any(|plane| plane == "turn") {
             let schema = super::schema::arguments(self.family, op).to_string();
             format!("Some({schema:?})")
@@ -463,6 +464,7 @@ impl Writer<'_> {
                      recorded: {recorded},\n\
                      resource: {resource},\n\
                      labels: &[{labels}],\n\
+                     documents: &{documents:?},\n\
                      summary: {summary:?},\n\
                      args_schema: {args_schema},\n\
                      title: {title:?},\n\
