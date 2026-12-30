@@ -26,7 +26,9 @@ type Heard = { over: Map<string, Card>; missed: boolean };
 /** Why this page was left for the account's pages. */
 export type Handoff = Door | { kind: "confirm"; card: string; revision: number };
 /** Which of the home's doors lets its person in, with what the link to it held. */
-export type Door = { kind: "sign_in" } | { kind: "setup"; token: string } | { kind: "invite"; code: string };
+export type Door = { kind: "sign_in" } | Link;
+/** A door that a link opens, with the link's word. */
+export type Link = { kind: "setup"; token: string } | { kind: "invite"; code: string };
 
 /** The operations the home answers once only (`replay: never`): never sent twice. */
 export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "session.unlock", "vault.authorize"]);
@@ -132,6 +134,13 @@ export class Confirmations {
   leave(handoff: Handoff, signing: string): void {
     this.#store.setItem(HANDOFF, JSON.stringify(handoff));
     this.#leave(`${this.#pages}/account/sign#${signing}`);
+  }
+
+  /** Keeps a link's word in this tab, however often its page is loaded, until its door is handed it. Where the tab keeps nothing, this page alone has it. */
+  keep(link: Link): void {
+    try {
+      this.#store.setItem(HANDOFF, JSON.stringify(link));
+    } catch {}
   }
 
   /** Why the page was left, once. */

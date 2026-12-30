@@ -1226,7 +1226,7 @@ jobs:
         run: python3 tests/locus-backends-image/egress.py cyfr-locus:ci
 
   backends-drivers:
-    name: Locus's backends role (browser, drivers, roles, pipe)
+    name: Locus's backends role (drivers, roles, pipe)
     if: contains(format(' {0} ', inputs.suites), ' backends ')
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 45
@@ -1247,9 +1247,6 @@ jobs:
 
       - *locus-image
       - *locus-candidate
-
-      - name: Test Aqua's browser
-        run: python3 tests/locus-backends-image/browser.py cyfr-locus:ci
 
       - name: Test Claude Code's brain driver
         run: python3 tests/locus-backends-image/brain_claude_code.py cyfr-locus:ci

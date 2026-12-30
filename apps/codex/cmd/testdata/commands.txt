@@ -2,21 +2,15 @@ cyfr [--no-interactive]
 cyfr access --resume
 cyfr access browser --acme-email --domain --hostname --new-node --no-open --proxy-hops --publish --tailscale-auth-key-file --yes
 cyfr access link --yes
-cyfr access screen
 cyfr access status
 cyfr apparmor-profile
 cyfr backup
-cyfr desktop-serve (hidden)
 cyfr down
 cyfr internal (hidden)
 cyfr internal docker-run (hidden)
 cyfr internal folder-holds-cyfr (hidden)
-cyfr internal screen-app (hidden)
-cyfr internal screen-shell (hidden)
-cyfr internal setup-project (hidden)
 cyfr restore --force --no-start
-cyfr setup
 cyfr setup-link --yes
 cyfr uninstall --yes
 cyfr up --enterprise --force --no-pull
-cyfr update --confirmed --continue-as --goes-on --offer --version --yes
+cyfr update --continue-as --version --yes

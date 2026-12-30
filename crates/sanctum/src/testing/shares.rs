@@ -10,7 +10,7 @@ use prima::json;
 use super::*;
 use crate::handlers::audience_of;
 use crate::ops::ShareCreateArgs;
-use crate::people::Curves;
+use crate::people::{Belief, Curves};
 use crate::rows::{
     AthanorRow, EntryRow, PersonRow, SeatRow, ShareRow, SharedThreadRow, Subject, ThreadKind,
     ThreadState,
@@ -67,13 +67,9 @@ impl Rights {
     }
 }
 
-impl Sharing for Allow {
-    fn shared(
-        &self,
-        _rows: &Rows<'_, '_>,
-        person: PersonId,
-        share: ShareId,
-    ) -> Result<Found, Refusal> {
+impl Allow {
+    /// The owner of `share`, if a test has it be with `person`.
+    fn lent(&self, person: PersonId, share: ShareId) -> Result<Found, Refusal> {
         let taken = lock(&self.rights.0);
         let held = taken.shares.get(&share).filter(|lent| {
             lent.with.contains(&person)
@@ -88,16 +84,28 @@ impl Sharing for Allow {
             standing: REV,
         })
     }
+}
+
+impl Sharing for Allow {
+    fn shared(
+        &self,
+        _rows: &Rows<'_, '_>,
+        _belief: Belief,
+        person: PersonId,
+        share: ShareId,
+    ) -> Result<Found, Refusal> {
+        self.lent(person, share)
+    }
 
     /// A test's shares have no caps.
     fn count(
         &self,
-        rows: &RowsMut<'_, '_>,
+        _rows: &RowsMut<'_, '_>,
         share: ShareId,
         person: PersonId,
         _day: u64,
     ) -> Result<(), Refusal> {
-        self.shared(rows, person, share).map(drop)
+        self.lent(person, share).map(drop)
     }
 
     fn end_of(
@@ -126,6 +134,7 @@ impl Sharing for Allow {
     fn offered(
         &self,
         _rows: &Rows<'_, '_>,
+        _belief: Belief,
         _person: PersonId,
     ) -> Result<Vec<(ShareRow, EntryRow)>, Refusal> {
         Ok(Vec::new())
@@ -136,6 +145,7 @@ impl Sharing for Refuse {
     fn shared(
         &self,
         _rows: &Rows<'_, '_>,
+        _belief: Belief,
         _person: PersonId,
         _share: ShareId,
     ) -> Result<Found, Refusal> {
@@ -168,6 +178,7 @@ impl Sharing for Refuse {
     fn offered(
         &self,
         _rows: &Rows<'_, '_>,
+        _belief: Belief,
         _person: PersonId,
     ) -> Result<Vec<(ShareRow, EntryRow)>, Refusal> {
         Err(self.why.clone())
@@ -193,6 +204,35 @@ pub async fn let_in(sanctum: &Sanctum, account: &Account) -> PersonId {
 /// (`athanor_of`), of an account nobody signs in with.
 pub async fn resident(sanctum: &Sanctum, person: PersonId) {
     admitted(sanctum, person, format!("of {person}"), String::new()).await;
+}
+
+/// All of `person`'s waits from here on, as once their account could not be
+/// read for too long.
+pub async fn pauses(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let paused = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.person(person)? {
+            row.paused = crate::rows::Paused::All;
+            rows.set_person(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    paused.await.expect("the person's row is written");
+}
+
+/// The home last read `person`'s account `ago_ms` before now.
+pub async fn read_before(sanctum: &Sanctum, person: PersonId, ago_ms: u64) {
+    let core = sanctum.core.clone();
+    let written = sanctum.core.store.write(Lane::Control, move |tx| {
+        let rows = core.rows_mut(tx);
+        if let Some(mut row) = rows.person(person)? {
+            row.read_at = tx.now().0 - ago_ms;
+            rows.set_person(&row)?;
+        }
+        Ok::<_, Refusal>(())
+    });
+    written.await.expect("the person's row is written");
 }
 
 async fn admitted(sanctum: &Sanctum, person: PersonId, account: String, log: String) {

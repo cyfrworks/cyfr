@@ -81,17 +81,17 @@ impl DoorHandlers for Sanctum {
                     Ok(DoorListAnswer::Rules { more, rules })
                 }
                 DoorListArgsShow::Invitations => {
-                    let (listed, more) = page(rows.door_invitations_after(after)?);
                     // One whose time is up lets nobody in, and is not shown.
+                    let (listed, more) = page(rows.door_invitations_after(after, now)?);
                     let invitation = |row: crate::rows::DoorRow| match row.door {
                         Door::Invitation {
                             label, expires_at, ..
-                        } if now < expires_at => Some(Invitation {
+                        } => Some(Invitation {
                             expires_at,
                             invitation: row.id,
                             label,
                         }),
-                        Door::Invitation { .. } | Door::Allow | Door::Deny => None,
+                        Door::Allow | Door::Deny => None,
                     };
                     let invitations = listed.into_iter().filter_map(invitation).collect();
                     Ok(DoorListAnswer::Invitations { invitations, more })

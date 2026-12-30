@@ -5,4 +5,3 @@
 //! `FakeBackends`.
 
 pub mod brain;
-pub mod browser;
