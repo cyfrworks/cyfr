@@ -263,6 +263,15 @@ export class Missing extends Refused {
   }
 }
 
+/** Turns at one place of a page. Whoever takes one is told, as often as it asks, whether nobody has taken another since: what comes late of an earlier one changes nothing there. */
+export function turns(): () => () => boolean {
+  let last = 0;
+  return () => {
+    const mine = ++last;
+    return () => mine === last;
+  };
+}
+
 /** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
 export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" | "pair_form" | "share_form", then: Listing) =>
   button(

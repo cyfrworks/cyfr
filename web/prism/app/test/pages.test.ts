@@ -688,7 +688,7 @@ test("a program for thinking is installed from its row, and what came of it is s
     made.button(label).click();
     await settle();
   }
-  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 100, rows: 30, sign_in: true }, { columns: 100, rows: 30 }]);
+  assert.deepEqual(kernel.asked("program.session").map(({ act }: Json) => act.open), [{ columns: 100, rows: 30, sign_in: 3 }, { columns: 100, rows: 30 }]);
   end();
 });
 
@@ -725,7 +725,7 @@ test("what is answered late of one program leaves alone what is looked at since"
   const program = { program: "tools", way: "mcp", command: "serve", revision: 1, folder: { kept: { megabytes: 16 } }, environment: [], keys: [], sessions: ["s1", "s2"].map((session) => ({ session, way: "terminal", state: "open", opened_at: 1 })), ended: [{ session: "s0", opened_at: 1, reason: "It ended with status 1." }] };
   let answers = (_: unknown) => {};
   const later = () => new Promise((resolve) => void (answers = resolve));
-  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.session": later, "program.errors": later });
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program, { ...program, program: "shell", way: "terminal", sessions: [], ended: [] }] } }, "program.session": later, "program.errors": later });
   const view = automation(on);
   const made = await shown(view);
   const says = () => made.classed("terminal")[0]?.classed("log")[0]?.getAttribute("aria-label");
@@ -736,6 +736,17 @@ test("what is answered late of one program leaves alone what is looked at since"
   await settle();
   assert.equal(says(), "What tools writes");
   assert.ok(kernel.reading.has("program.output"));
+  // One that opens late is watched by whoever still wants to.
+  made.button("Open a terminal").click();
+  const opens = answers;
+  made.button("What it wrote as it ended").click();
+  answers({ unshown: { program: "tools", at: 1 } });
+  await settle();
+  const reads = kernel.asked("program.list").length;
+  opens({ opened: { session: "s3" } });
+  await settle();
+  assert.match(made.classed("terminal")[0]?.textContent ?? "", /could not be looked through .* They are shown to nobody\./);
+  assert.equal(kernel.asked("program.list").length, reads + 1);
   made.button("What it wrote as it ended").click();
   made.button("Watch s1").click();
   answers({ withheld: { program: "tools", at: 1, bytes: 26 } });

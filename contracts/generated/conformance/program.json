@@ -2248,6 +2248,20 @@
             }
           }
         },
+        "unshown": {
+          "least": {
+            "unshown": {
+              "at": 0,
+              "program": "a"
+            }
+          },
+          "most": {
+            "unshown": {
+              "at": 9007199254740991,
+              "program": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            }
+          }
+        },
         "withheld": {
           "least": {
             "withheld": {
@@ -3007,7 +3021,7 @@
                 },
                 "columns": 1000,
                 "rows": 1000,
-                "sign_in": true
+                "sign_in": 9007199254740991
               }
             },
             "program": "a"
@@ -3100,7 +3114,7 @@
                 },
                 1000,
                 1000,
-                true
+                9007199254740991
               ]
             },
             "program": "a"
@@ -3445,7 +3459,49 @@
               "open": {
                 "columns": 1,
                 "rows": 1,
-                "sign_in": "true"
+                "sign_in": 0
+              }
+            },
+            "program": "a"
+          },
+          "expect": "refused",
+          "why": "act open sign_in one below its least"
+        },
+        {
+          "args": {
+            "act": {
+              "open": {
+                "columns": 1,
+                "rows": 1,
+                "sign_in": 9007199254740992
+              }
+            },
+            "program": "a"
+          },
+          "expect": "refused",
+          "why": "act open sign_in one past its most"
+        },
+        {
+          "args": {
+            "act": {
+              "open": {
+                "columns": 1,
+                "rows": 1,
+                "sign_in": 1.5
+              }
+            },
+            "program": "a"
+          },
+          "expect": "refused",
+          "why": "act open sign_in a fraction"
+        },
+        {
+          "args": {
+            "act": {
+              "open": {
+                "columns": 1,
+                "rows": 1,
+                "sign_in": "1"
               }
             },
             "program": "a"

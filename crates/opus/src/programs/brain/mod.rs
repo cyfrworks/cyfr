@@ -41,7 +41,7 @@ use crate::locus::brain::event::Event;
 use crate::locus::brain::value::Id;
 use crate::ops::program::Way;
 
-const NO_BRAIN: Refusal = Refusal::new(
+pub(super) const NO_BRAIN: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("program_no_brain"),
     "The program is not one Aqua can think with.",
@@ -192,7 +192,7 @@ impl Programs<'_> {
 impl Opus {
     /// The program `name` of whoever `enter`s their rows, if it is one that
     /// is used as a brain.
-    pub(super) async fn thinks(&self, name: &str, enter: &Enter) -> Result<Program, Refusal> {
+    async fn thinks(&self, name: &str, enter: &Enter) -> Result<Program, Refusal> {
         let (enter, name) = (enter.clone(), name.to_owned());
         let store = self.sanctum.store();
         let found = store.write(arca::Lane::Normal, move |tx| {
