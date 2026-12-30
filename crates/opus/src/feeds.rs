@@ -119,14 +119,14 @@ fn setting(
     let was = before.map(|(it, stands)| (it.id, it.so(), stands != Stands::Paused));
     let mut facts = Vec::new();
     if let Some((before, stands)) = before {
-        facts.push(Fact::written("Replaces", &before.binding.label));
+        facts.extend(Fact::whole("Replaces", &before.binding.label));
         let starts = before.binding.starts(&before.version);
         facts.push(Fact::written("Starts now", starts));
         if stands == Stands::Paused {
             facts.push(Fact::said("Is now", "Paused"));
         }
     }
-    facts.push(Fact::written("Shown as", &binding.label));
+    facts.extend(Fact::whole("Shown as", &binding.label));
     facts.push(Fact::written("Starts", binding.starts(version)));
     facts.push(Fact::said("Every", format!("{} minutes", binding.minutes)));
     facts.extend(Fact::whole("With", &json::write(&binding.args)));

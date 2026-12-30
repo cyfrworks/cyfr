@@ -168,14 +168,14 @@ fn setting(
     };
     let mut facts = Vec::new();
     if let Some((before, stands)) = before {
-        facts.push(Fact::written("Changes", &before.title));
+        facts.extend(Fact::whole("Changes", &before.title));
         facts.extend(Fact::whole("Starts now", &named(&before.starts)));
         facts.push(Fact::written("Runs now", said(&before.when)));
         if before.is_still(stands) {
             facts.push(Fact::said("Is now", "Paused, or over"));
         }
     }
-    facts.push(Fact::written("Called", &args.title));
+    facts.extend(Fact::whole("Called", &args.title));
     facts.push(Fact::written("When", said(&args.when)));
     facts.extend(Fact::whole("Starts", &named(&args.starts)));
     facts.extend(match &args.starts {
