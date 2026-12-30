@@ -1351,6 +1351,88 @@ const sendsOf = async (made: Page, title: string): Promise<string> => {
   return (form(made, title) as Page | undefined)?.classed("trouble")[0]?.textContent ?? "";
 };
 
+/** The page of programs over one that names its hosts, was refused `refused`, and has a terminal. */
+async function bounded(refused: Json[], more: Json = {}) {
+  const program = { program: "shell", way: "terminal", command: "bash", revision: 3, folder: { scratch: {} }, environment: [], keys: [], hosts: ["a.example"], sessions: [], ended: [], ...more };
+  const { sessions: _, ended: __, ...is } = program;
+  const held = { refused };
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [program] } }, "program.inspect": { program: is }, "program.session": { opened: { session: "s1" } }, "program.refusals": () => ({ refusals: { refusals: held.refused } }), "program.update": { updated: { program: "shell", revision: 4 } } });
+  const view = automation(on);
+  const made = await shown(view);
+  return { made, kernel, held, terminal: made.classed("terminal")[0] as Page, end: () => view.end?.() };
+}
+const [CRATES, OLD_ONLY] = [{ host: "crates.example", reason: "not_named", at: Date.UTC(2027, 0, 2) }, { host: "six.example", reason: "no_ipv4", at: Date.UTC(2027, 0, 1) }];
+
+test("below a program's terminal stand the hosts it did not reach, when and why, and one more as it is refused", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { made, kernel, held, terminal, end } = await bounded([]);
+  made.button("Open a terminal").click();
+  await turns();
+  const list = () => terminal.classed("refused")[0] as Page;
+  assert.equal(list().hidden, true);
+  held.refused = [CRATES, OLD_ONLY];
+  const asked = kernel.asked("program.refusals").length;
+  // However much it writes, it is asked once.
+  for (const said of ["curl: (6)", " Could not resolve host"]) kernel.says("program.output", { base64: btoa(said) }, 1);
+  at.mock.timers.tick(1000);
+  await turns();
+  assert.equal(kernel.asked("program.refusals").length, asked + 1);
+  assert.equal(list().hidden, false);
+  assert.deepEqual(list().classed("row").map((row) => [row.tagged("code")[0]?.textContent, row.classed("row-meta")[0]?.textContent, row.tagged("button").length]), [
+    ["crates.example", `${when(CRATES.at)} · It is none of the hosts it may reach.`, 1],
+    // One that nothing here lets it reach has no way that says so.
+    ["six.example", `${when(OLD_ONLY.at)} · It may reach this host, but this has no IPv4 address, and a program reaches a host by nothing else.`, 0],
+  ]);
+  // What could not be read leaves what was said.
+  kernel.answers["program.refusals"] = refusal("busy", "Not now.", "unavailable");
+  kernel.says("program.output", { base64: btoa("again") }, 1);
+  at.mock.timers.tick(1000);
+  await turns();
+  assert.equal(list().classed("row").length, 2);
+  // Nobody asks for a terminal that was left.
+  kernel.says("program.output", { base64: btoa("more") }, 1);
+  const before = kernel.asked("program.refusals").length;
+  terminal.button("Stop watching").click();
+  at.mock.timers.tick(5000);
+  await turns();
+  assert.equal(kernel.asked("program.refusals").length, before);
+  end();
+});
+
+test("a program that may reach every public host is asked for none it did not reach", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { made, kernel, end } = await bounded([], { hosts: undefined });
+  assert.throws(() => made.button("Hosts it did not reach"));
+  made.button("Open a terminal").click();
+  await turns();
+  kernel.says("program.output", { base64: btoa("$") }, 1);
+  at.mock.timers.tick(1000);
+  await turns();
+  assert.deepEqual(kernel.asked("program.refusals"), []);
+  end();
+});
+
+test("a host that was refused is put in the form of its program, beside what is typed there, and sent as that is", async () => {
+  const other = { ...CRATES, host: "static.crates.example" };
+  const { made, kernel, held, terminal, end } = await bounded([CRATES, other], { way: "brain" });
+  made.button("Hosts it did not reach").click();
+  await turns();
+  const lets = (host: string) => (terminal.tagged("button").find((one) => one.getAttribute("aria-label") === `Let shell reach ${host}`) as Page).click();
+  lets("crates.example");
+  await turns();
+  await sets(form(made, "Change shell"), "Megabytes of a folder it keeps, or 0", "64");
+  // Twice is once, and what was typed meanwhile stays.
+  for (const host of ["static.crates.example", "static.crates.example"]) lets(host);
+  await turns();
+  assert.equal(kernel.asked("program.inspect").length, 1);
+  held.refused = [];
+  await sendsOf(made, "Change shell");
+  assert.deepEqual(kernel.asked("program.update"), [{ program: "shell", seen: 3, command: "bash", environment: [], keys: [], folder: { kept: { megabytes: 64 } }, hosts: ["a.example", "crates.example", "static.crates.example"] }]);
+  assert.match(terminal.textContent, /None that is still known\./);
+  assert.equal(terminal.classed("row").length, 0);
+  end();
+});
+
 test("a program's key is chosen of those that go to its provider, or to the address that is asked instead", async () => {
   const { made, kernel, end } = await programming();
   kernel.answers["vault.list"] = vault(VAULT);
