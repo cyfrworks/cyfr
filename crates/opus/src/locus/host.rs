@@ -110,6 +110,10 @@ impl Answer {
 /// home's one writer commits.
 const MAX_NONCES: usize = 32_768;
 const MAX_HOME_NONCES: usize = 262_144;
+/// The most of one attempt's own life, which are counted by themselves: a run
+/// whose guest asks too much, or whose neighbours do, still keeps its lease and
+/// says how it ended.
+const MAX_LIFE_NONCES: usize = 64;
 
 /// Who presents a nonce: a run's attempt.
 pub(crate) type Presenter = (RunId, Generation);
@@ -130,27 +134,65 @@ pub(crate) struct Nonces(Mutex<Presented>);
 
 #[derive(Default)]
 struct Presented {
+    of: HashMap<Presenter, Its>,
+    /// All of them as they came.
+    in_turn: VecDeque<One>,
+    /// How many of them are of no attempt's life.
+    asked: usize,
+}
+
+/// Those of one attempt.
+#[derive(Default)]
+struct Its {
     /// Each by its digest, so that a long one takes no more than another.
-    of: HashMap<Presenter, HashSet<Digest>>,
-    /// All of them as they came, and when.
-    in_turn: VecDeque<(u64, Presenter, Digest)>,
+    all: HashSet<Digest>,
+    /// How many of them are of its life.
+    of_life: usize,
+}
+
+struct One {
+    at: u64,
+    who: Presenter,
+    nonce: Digest,
+    is_of_life: bool,
 }
 
 impl Nonces {
-    /// Writes down that `who` presents `nonce` for the first time.
-    fn presents(&self, who: Presenter, nonce: &str, now: u64) -> Result<(), Unheard> {
+    /// Writes down that `who` presents `nonce` for the first time, with a call
+    /// that is or is not of its own life.
+    fn presents(
+        &self,
+        who: Presenter,
+        nonce: &str,
+        is_of_life: bool,
+        now: u64,
+    ) -> Result<(), Unheard> {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         held.lets_go(now);
         let nonce = Digest::of(nonce.as_bytes());
-        let its = held.of.get(&who);
-        if its.is_some_and(|its| its.contains(&nonce)) {
-            return Err(Unheard::Again);
-        }
-        if its.map_or(0, HashSet::len) >= MAX_NONCES || held.in_turn.len() >= MAX_HOME_NONCES {
+        let (all, of_life) = match held.of.get(&who) {
+            Some(its) if its.all.contains(&nonce) => return Err(Unheard::Again),
+            Some(its) => (its.all.len(), its.of_life),
+            None => (0, 0),
+        };
+        let has_room = if is_of_life {
+            of_life < MAX_LIFE_NONCES
+        } else {
+            all - of_life < MAX_NONCES && held.asked < MAX_HOME_NONCES
+        };
+        if !has_room {
             return Err(Unheard::Full);
         }
-        held.of.entry(who).or_default().insert(nonce);
-        held.in_turn.push_back((now, who, nonce));
+        let its = held.of.entry(who).or_default();
+        its.all.insert(nonce);
+        its.of_life += usize::from(is_of_life);
+        held.asked += usize::from(!is_of_life);
+        held.in_turn.push_back(One {
+            at: now,
+            who,
+            nonce,
+            is_of_life,
+        });
         Ok(())
     }
 
@@ -158,7 +200,7 @@ impl Nonces {
     #[cfg(any(test, feature = "testkit"))]
     pub(crate) fn fills(&self, who: Presenter) {
         for n in 0..MAX_NONCES {
-            let _ = self.presents(who, &format!("filled_{n}"), now_ms());
+            let _ = self.presents(who, &format!("filled_{n}"), false, now_ms());
         }
     }
 
@@ -173,13 +215,15 @@ impl Nonces {
 impl Presented {
     /// Lets go of those whose header verifies no more, and looks at no other.
     fn lets_go(&mut self, now: u64) {
-        let is_over =
-            |(at, ..): &mut (u64, Presenter, Digest)| now.saturating_sub(*at) > 2 * WINDOW_MS;
-        while let Some((_, who, nonce)) = self.in_turn.pop_front_if(is_over) {
-            if let Entry::Occupied(mut its) = self.of.entry(who) {
-                its.get_mut().remove(&nonce);
-                if its.get().is_empty() {
-                    its.remove();
+        let is_over = |one: &mut One| now.saturating_sub(one.at) > 2 * WINDOW_MS;
+        while let Some(one) = self.in_turn.pop_front_if(is_over) {
+            self.asked -= usize::from(!one.is_of_life);
+            if let Entry::Occupied(mut entry) = self.of.entry(one.who) {
+                let its = entry.get_mut();
+                its.all.remove(&one.nonce);
+                its.of_life -= usize::from(one.is_of_life);
+                if its.all.is_empty() {
+                    entry.remove();
                 }
             }
         }
@@ -307,12 +351,15 @@ async fn call(
     };
     let unheard = |error| seal(&write_error(error, &Members::new()));
     match opus.presenter(locus, &fields).await {
-        Ok(Some(who)) => match opus.nonces.presents(who, &fields.nonce, now) {
-            Ok(()) => {}
-            Err(Unheard::Again) => return refuse(exchange, 401, "replayed").await,
-            // Nothing was done for it, and its runner is told so.
-            Err(Unheard::Full) => return answer(exchange, 200, unheard("unavailable")?).await,
-        },
+        Ok(Some(who)) => {
+            let (nonce, is_of_life) = (&fields.nonce, callback.is_of_life());
+            match opus.nonces.presents(who, nonce, is_of_life, now) {
+                Ok(()) => {}
+                Err(Unheard::Again) => return refuse(exchange, 401, "replayed").await,
+                // Nothing was done for it, and its runner is told so.
+                Err(Unheard::Full) => return answer(exchange, 200, unheard("unavailable")?).await,
+            }
+        }
         // A call of an attempt that is over changes nothing, however often it
         // is made.
         Ok(None) => {}
@@ -462,7 +509,7 @@ mod tests {
     fn a_nonce_is_fresh_once_for_its_attempt_until_two_windows_have_passed() {
         let nonces = Nonces::default();
         let drawn = prima::b64::encode_url(&random::<9>().unwrap());
-        let presents = |who, at: u64| nonces.presents(who, &drawn, at);
+        let presents = |who, at: u64| nonces.presents(who, &drawn, false, at);
         let (one, other) = (attempt(1, 1), attempt(2, 1));
         assert_eq!(presents(one, 1_000), Ok(()));
         assert_eq!(presents(one, 1_001), Err(Unheard::Again));
@@ -477,7 +524,9 @@ mod tests {
     /// How many are held, once each way of counting them came to the same.
     fn held(nonces: &Nonces) -> usize {
         let of = nonces.0.lock().unwrap();
-        let of_each: usize = of.of.values().map(HashSet::len).sum();
+        let of_each: usize = of.of.values().map(|its| its.all.len()).sum();
+        let of_life: usize = of.of.values().map(|its| its.of_life).sum();
+        assert_eq!(of.asked, of_each - of_life);
         drop(of);
         assert_eq!(of_each, nonces.held());
         of_each
@@ -487,7 +536,7 @@ mod tests {
     fn an_attempt_that_calls_without_end_is_held_up_alone_until_its_first_calls_are_old() {
         let nonces = Nonces::default();
         let (busy, other) = (attempt(1, 1), attempt(2, 1));
-        let presents = |who, n: usize, at| nonces.presents(who, &format!("n{n}"), at);
+        let presents = |who, n: usize, at| nonces.presents(who, &format!("n{n}"), false, at);
         assert_eq!(presents(busy, 0, 0), Ok(()));
         for n in 1..MAX_NONCES {
             assert_eq!(presents(busy, n, 1), Ok(()));
@@ -514,7 +563,7 @@ mod tests {
         let nonces = Nonces::default();
         let presents = |who: usize, n: usize, at| {
             let who = attempt(u8::try_from(who).unwrap(), 1);
-            nonces.presents(who, &format!("n{n}"), at)
+            nonces.presents(who, &format!("n{n}"), false, at)
         };
         for n in 0..MAX_HOME_NONCES {
             assert_eq!(presents(n / MAX_NONCES, n % MAX_NONCES, 0), Ok(()));
@@ -522,6 +571,17 @@ mod tests {
         let next = MAX_HOME_NONCES / MAX_NONCES;
         assert_eq!(presents(next, 0, 0), Err(Unheard::Full));
         assert_eq!(held(&nonces), MAX_HOME_NONCES);
+        // Whoever has asked as much, and whoever has asked nothing, still says
+        // what is of its own life, and that is not without end either.
+        for who in [attempt(0, 1), attempt(u8::try_from(next).unwrap(), 1)] {
+            let lives = |n: usize| nonces.presents(who, &format!("life{n}"), true, 0);
+            for n in 0..MAX_LIFE_NONCES {
+                assert_eq!(lives(n), Ok(()));
+            }
+            assert_eq!(lives(MAX_LIFE_NONCES), Err(Unheard::Full));
+            assert_eq!(lives(0), Err(Unheard::Again));
+        }
+        assert_eq!(held(&nonces), MAX_HOME_NONCES + 2 * MAX_LIFE_NONCES);
         assert_eq!(presents(next, 0, 2 * WINDOW_MS + 1), Ok(()));
         assert_eq!(held(&nonces), 1);
     }

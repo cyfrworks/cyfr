@@ -803,6 +803,12 @@ async fn a_run_that_calls_without_end_holds_up_itself_and_no_other() {
         other.call(Callback::TakeRate, rate).await.ok(),
         value("true")
     );
+    // It keeps its lease all the same, and ends as it ended.
+    let renew = format!(r#"{{"attempts":["{}"]}}"#, busy.attempt.attempt);
+    busy.call(Callback::Renew, &renew).await.ok();
+    let outcome = completed(&busy, 200);
+    let output = value(r#"{"ok":{"status":200}}"#);
+    assert_eq!(busy.call(Callback::Complete, &outcome).await.ok(), output);
 }
 
 /// Whoever still has the keys of a run that ended takes nothing of the home's
