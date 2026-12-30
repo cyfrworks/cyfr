@@ -1782,6 +1782,7 @@ mkdir -p "$scratch/proof-bin"
 cat > "$scratch/proof-bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
+[ "$1 $2" != "release list" ] || exit 0
 [ "$1" = api ] || exit 1
 url=$2
 shift 2
@@ -1792,8 +1793,8 @@ done
 head=$(git rev-parse HEAD)
 null='if . == "-" then null else . end'
 case "$url" in
-  "repos/{owner}/{repo}/actions/workflows/full.yml/runs?head_sha=$head&per_page=100")
-    echo '{"workflow_runs": [{"run_number": 1, "event": "push", "status": "completed", "conclusion": "success", "html_url": "-"}]}' ;;
+  "repos/{owner}/{repo}/actions/workflows/full.yml/runs?event=push&branch=main&head_sha=$head&per_page=100")
+    echo '{"workflow_runs": [{"run_number": 1, "event": "push", "head_branch": "main", "status": "completed", "conclusion": "success", "html_url": "-"}]}' ;;
   "repos/{owner}/{repo}/commits/$head/check-runs?per_page=100")
     jq -Rn "{check_runs: [inputs | split(\" \") | {id: (.[0] | tonumber), check_suite: {id: (.[1] | tonumber)},
       completed_at: (.[2] | $null), status: .[3], conclusion: (.[4] | $null), name: (.[5:] | join(\" \"))}]}" "$GH_PROOF/check-runs" ;;
@@ -1813,7 +1814,7 @@ proof_case() {
   mkdir -p scripts/ci scripts/release
   cp "$root/scripts/release.sh" scripts/
   cp "$root/scripts/release/version.sh" scripts/release/
-  cp "$release_commit" "$seed_guard" scripts/ci/
+  cp "$release_commit" "$seed_guard" "$root/scripts/ci/published-releases.sh" scripts/ci/
   printf '[workspace.package]\nversion = "0.1.1"\n' > Cargo.toml
   commit "release scripts"
   printf 'A release note.\n' > "$scratch/notes.md"
@@ -1892,19 +1893,34 @@ proof_case $'3001 2 2026-12-08T03:40:00Z completed failure Fuzz\n2001 3 2026-12-
 "
 check not_proved "completed failure Fuzz"
 
+label="release.sh's proof leaves out a run of One check, whatever its command came to"
+proof_case $'2001 2 2026-12-07T21:37:00Z completed failure The command\n2002 3 - in_progress - The command\n' \
+  "2026-12-07T21:32:02Z 200 2 completed failure workflow_dispatch .github/workflows/one-check.yml
+2026-12-07T22:23:05Z 201 3 in_progress - workflow_dispatch .github/workflows/one-check.yml
+"
+check proved
+
+label="release.sh's proof refuses a failed check of that name in another workflow"
+proof_case $'2001 2 2026-12-07T21:37:00Z completed failure The command\n' \
+  "2026-12-07T21:32:02Z 200 2 completed failure push .github/workflows/other-check.yml
+"
+check not_proved "completed failure The command"
+
 # --- scripts/ci/release-commit.sh ---
 
 # A stand-in gh answers the runs of full.yml at one commit from $GH_RUNS
-# (number, status, conclusion, event), through the script's own -q
-# expression, and fails where there is no such file.
+# (number, status, conclusion, event, branch), through the script's own -q
+# expression, and which releases are published from $GH_PUBLISHED, latest
+# first. It fails where there is no such file.
 mkdir -p "$scratch/commit-bin"
 cat > "$scratch/commit-bin/gh" <<'GH'
 #!/usr/bin/env bash
 set -euo pipefail
-[ "$1 $2 $3" = "api repos/{owner}/{repo}/actions/workflows/full.yml/runs?head_sha=$(git rev-parse "$GH_COMMIT")&per_page=100 -q" ] ||
+[ "$1 $2" != "release list" ] || exec cat "$GH_PUBLISHED"
+[ "$1 $2 $3" = "api repos/{owner}/{repo}/actions/workflows/full.yml/runs?event=push&branch=main&head_sha=$(git rev-parse "$GH_COMMIT^{commit}")&per_page=100 -q" ] ||
   { echo "gh: stand-in does not answer $*" >&2; exit 1; }
 jq -Rn '{workflow_runs: [inputs | split(" ") | {run_number: (.[0] | tonumber), status: .[1],
-  conclusion: (.[2] | if . == "-" then null else . end), event: .[3], html_url: "https://example.invalid/\(.[0])"}]}' "$GH_RUNS" | jq -r "$4"
+  conclusion: (.[2] | if . == "-" then null else . end), event: .[3], head_branch: .[4], html_url: "https://example.invalid/\(.[0])"}]}' "$GH_RUNS" | jq -r "$4"
 GH
 chmod +x "$scratch/commit-bin/gh"
 
@@ -1919,59 +1935,64 @@ commit_repo() {
   git init -q --bare "$repo.origin"
   git remote add origin "$repo.origin"
   git push -q origin main
+  echo 0.1.0 > "$repo.published"
 }
 # may_release COMMIT RUN...: asks for COMMIT, where full.yml has these runs.
 may_release() {
   local commit=$1
   shift
   printf '%s\n' "$@" > "$repo.runs"
-  PATH="$scratch/commit-bin:$PATH" GH_RUNS="$repo.runs" GH_COMMIT="$commit" run "$release_commit" "$commit"
+  PATH="$scratch/commit-bin:$PATH" GH_RUNS="$repo.runs" GH_PUBLISHED="$repo.published" GH_COMMIT="$commit" run "$release_commit" "$commit"
 }
 unproved() { [ "$code" -eq 1 ] && has_err "::error::" && has_err "$1"; }
 
 label="release-commit: a commit of main's that full.yml proved may be released"
 commit_repo
-may_release HEAD '7 completed success push'
+may_release HEAD '7 completed success push main'
 if [ "$code" -eq 0 ] && grep -qF 'is on main, and proved by https://example.invalid/7; no version of the seed that 0.1.0 shipped is changed' "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
 label="release-commit: main may have moved on since, and the release's own tag is not the one before it"
 git tag 0.1.1
+printf '%s\n' 0.1.1 0.1.0 > "$repo.published"
 git commit -q --allow-empty -m later
 git push -q origin main
-may_release 0.1.1 '7 completed success push'
+may_release 0.1.1 '7 completed success push main'
 if [ "$code" -eq 0 ] && grep -qF 'that 0.1.0 shipped' "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
-label="release-commit: the first release has none before it"
-git tag -d 0.1.0 0.1.1 > /dev/null
-may_release HEAD '7 completed success workflow_dispatch'
+label="release-commit: the first release has none before it, whatever tags there are"
+: > "$repo.published"
+may_release HEAD '7 completed success push main'
 if [ "$code" -eq 0 ] && ! grep -qF 'shipped' "$scratch/out"; then pass "$label"; else fail "$label"; fi
 
-label="release-commit: a later green run is the verdict, and an earlier one is not"
+label="release-commit: a push's later green run is the verdict, and an earlier one is not"
 commit_repo
-may_release HEAD '8 completed success push' '7 completed failure push'
+may_release HEAD '8 completed success push main' '7 completed failure push main'
 first=$code
-may_release HEAD '8 completed failure push' '7 completed success push'
+may_release HEAD '8 completed failure push main' '7 completed success push main'
 if [ "$first" -eq 0 ] && unproved "is completed failure https://example.invalid/8, not completed success"; then pass "$label"; else fail "$label"; fi
 
 while IFS='|' read -r kind runs want; do
   label="release-commit: $kind proves nothing"
-  may_release HEAD "$runs"
+  may_release HEAD ${runs:+"${runs%%;*}"} ${runs:+"${runs##*;}"}
   check unproved "$want"
 done <<'CASES'
-a run that has not ended|7 in_progress - push|is in_progress - https://example.invalid/7, not completed success
-a cancelled run|7 completed cancelled push|is completed cancelled
-a pull request's run, which is of its merge,|7 completed success pull_request|full.yml has no run of
+a run that has not ended|7 in_progress - push main|is in_progress - https://example.invalid/7, not completed success
+a cancelled run|7 completed cancelled push main|is completed cancelled
+a pull request's run, which is of its merge,|7 completed success pull_request main|has a run of full.yml, so nothing proves it
+a run that was started by hand|7 completed success workflow_dispatch main|has a run of full.yml, so nothing proves it
+a run started by hand after the push's was red|7 completed failure push main;8 completed success workflow_dispatch main|is completed failure https://example.invalid/7
+a push to another branch|7 completed success push side|has a run of full.yml, so nothing proves it
 CASES
 
 label="release-commit: runs that cannot be read prove nothing"
-PATH="$scratch/commit-bin:$PATH" GH_RUNS="$repo.none" GH_COMMIT=HEAD run "$release_commit" HEAD
+PATH="$scratch/commit-bin:$PATH" GH_RUNS="$repo.none" GH_PUBLISHED="$repo.published" GH_COMMIT=HEAD run "$release_commit" HEAD
 check unproved "the runs of full.yml could not be read"
 
 label="release-commit: a commit that is not on main is not released, whatever proved it"
 git checkout -q -b side
 git commit -q --allow-empty -m side
 git push -q origin side
-may_release HEAD '7 completed success push'
+may_release HEAD '7 completed success push main'
 check unproved "is not on main"
 
 label="release-commit: a version of the seed that the release before shipped is as it was"
@@ -1980,13 +2001,40 @@ printf 'changed\n' > "$v1/a.txt"
 commit "change a shipped version"
 git commit -q --allow-empty -m "and one commit more"
 git push -q origin main
-may_release HEAD '7 completed success push'
+may_release HEAD '7 completed success push main'
 if unproved "a version of the seed that 0.1.0 shipped is changed" && has_err "$v1/a.txt"; then pass "$label"; else fail "$label"; fi
 
+label="release-commit: the release before is a published one, and not a tag that is nearer"
+seed_repo
+git tag 0.1.0
+git rm -q -r "$v1"
+commit "retire a version"
+git tag nearer
+mkdir -p "$v1"
+printf 'other bytes\n' > "$v1/a.txt"
+commit "bring it back changed"
+git init -q --bare "$repo.origin"
+git remote add origin "$repo.origin"
+git push -q origin main
+echo 0.1.0 > "$repo.published"
+may_release HEAD '7 completed success push main'
+if unproved "a version of the seed that 0.1.0 shipped is changed" && has_err "$v1/a.txt"; then pass "$label"; else fail "$label"; fi
+
+label="release-commit: a published release whose tag is not here is no first release"
+git tag -d 0.1.0 > /dev/null
+may_release HEAD '7 completed success push main'
+check unproved "release 0.1.0 is published, and its tag is not in this checkout"
+
+label="release-commit: releases that cannot be read are no first release"
+rm "$repo.published"
+may_release HEAD '7 completed success push main'
+check unproved "the published releases could not be read"
+
 label="release-commit: a checkout that lacks the history is refused, where the release before is not seen"
+echo 0.1.0 > "$repo.published"
 git clone -q --depth 1 --branch main "file://$repo.origin" "$repo.shallow"
 cd "$repo.shallow" || exit 1
-may_release HEAD '7 completed success push'
+may_release HEAD '7 completed success push main'
 check unproved "has not the whole history"
 
 label="release-commit: what is no commit is a usage error"

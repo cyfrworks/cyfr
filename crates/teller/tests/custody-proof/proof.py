@@ -3,10 +3,10 @@
 # Copyright 2026 CYFR Works Inc.
 """Custody, proved with two users: the teller's and the home's.
 
-    python3 -I crates/teller/tests/custody-proof/proof.py [--runs N]
+    python3 -I crates/teller/tests/custody-proof/proof.py [--runs N] [--image IMAGE]
 
-It builds `cyfr-teller` and the stand-in home (`examples/home.rs`), static,
-and runs each in a container of its own under a user of its own, as the
+It builds the stand-in home (`examples/home.rs`), static, and `cyfr-teller`,
+or takes the one that IMAGE, a home's image, has, and runs each in a container of its own under a user of its own, as the
 Compose services do, with a browser that seals with WebCrypto and an
 upstream that is api.openai.com and api.telegram.org by the proof's own
 certificates. Then:
@@ -110,16 +110,25 @@ def proved(what, held, seen=""):
         sys.exit(f"it saw: {seen}")
 
 
-def build():
-    """The teller as it is shipped, and the home, which only a test build has."""
+def build(image, folder):
+    """The teller as it is shipped, the image's own where there is one, and the
+    home, which only a test build has."""
     triple = next(line.split()[1] for line in run("rustc", "-vV").stdout.splitlines() if line.startswith("host:"))
     flags = {**os.environ, "RUSTFLAGS": "-C target-feature=+crt-static"}
-    for what in (["--release", "--bin", "cyfr-teller"], ["--example", "home"]):
+    for what in ([] if image else [["--release", "--bin", "cyfr-teller"]]) + [["--example", "home"]]:
         command = ["cargo", "build", "--locked", "-p", "teller", *what, "--target", triple]
         subprocess.run(command, cwd=ROOT, env=flags, check=True)
     metadata = json.loads(run("cargo", "metadata", "--no-deps", "--format-version", "1", cwd=ROOT).stdout)
     built = pathlib.Path(metadata["target_directory"]) / triple
-    return built / "release" / "cyfr-teller", built / "debug" / "examples" / "home"
+    teller = built / "release" / "cyfr-teller"
+    if image:
+        teller = folder / "taken"
+        held = run("docker", "create", image).stdout.strip()
+        try:
+            run("docker", "cp", f"{held}:/usr/local/bin/cyfr-teller", teller)
+        finally:
+            run("docker", "rm", held)
+    return teller, built / "debug" / "examples" / "home"
 
 
 def certificates(folder):
@@ -554,10 +563,11 @@ def prove(proof, runs):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=10)
+    parser.add_argument("--image")
     options = parser.parse_args()
-    binaries = build()
     with tempfile.TemporaryDirectory(prefix="cyfr-custody-", dir="/var/tmp") as scratch:
         os.chmod(scratch, 0o755)
+        binaries = build(options.image, pathlib.Path(scratch))
         proof = Proof(binaries, pathlib.Path(scratch))
         try:
             prove(proof, options.runs)

@@ -101,16 +101,17 @@ schema=$(sed -n 's/^CYFR_SCHEMA=//p' <<<"$said") its=$(sed -n 's/^CYFR_RELEASE=/
 # home is updated to an earlier one.
 IFS=. read -r major minor patch <<<"${its%%-*}"
 old=0.0.0-smoke.$$ new=$major.$minor.$((patch + 1))-smoke.$$
-# A second image, by another digest, of the same programs.
-printf 'FROM %s\nLABEL run.cyfr.smoke=%s\n' "$image" "$new" | docker build --quiet --tag "$name-new" - >/dev/null
-made+=("$name-new")
+# The older one's image, by another digest, of the same programs. The later
+# one's is the image itself.
+printf 'FROM %s\nLABEL run.cyfr.smoke=%s\n' "$image" "$old" | docker build --quiet --tag "$name-old" - >/dev/null
+made+=("$name-old")
 digest() { docker image inspect --format '{{range .RepoDigests}}{{println .}}{{end}}' "$1" | sed -n 's/^.*@//p' | head -n 1; }
 # A port nobody has, and one of 200 networks nobody else is likely on.
 port=$(python3 -I -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')
 net=172.16.$((RANDOM % 200 + 20))
 releases=$work/releases
 for version in "$old" "$new"; do
-  if [ "$version" = "$old" ]; then from=$image; else from=$name-new; fi
+  if [ "$version" = "$old" ]; then from=$name-old; else from=$image; fi
   for one in "$from=ghcr.io/cyfrworks/cyfr:$version" "$locus=ghcr.io/cyfrworks/cyfr-locus:$version"; do
     ! docker image inspect "${one#*=}" >/dev/null 2>&1 || fail "${one#*=} is here already, and is not this run's"
     docker tag "${one%%=*}" "${one#*=}"

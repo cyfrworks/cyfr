@@ -8,8 +8,8 @@
 # scanned image is the pushed one; scripts/ci/candidate-image.sh, which sets
 # that image out for the proofs; scripts/ci/merge-image.sh, which merges
 # exactly the digests a run pushed, by digest alone, and prints the manifest;
-# and scripts/ci/tag-image.sh, which names it last, and moves :latest to it
-# only for a release that is not a pre-release. The hosting machine's image
+# and scripts/ci/tag-image.sh, which names it last, and moves :latest forward
+# to it only for a release that is not a pre-release. The hosting machine's image
 # beside them: a Dockerfile whose base is the image of the same architecture
 # that a run pushed, by its digest, and which copies from a named build
 # context, pushed by digest to a repository of its own and merged there, each
@@ -462,10 +462,24 @@ fi
 
 # --- the names are given last ---
 
+# What is published is what $scratch/published has, latest first, by a gh that
+# answers scripts/ci/published-releases.sh alone.
+mkdir -p "$scratch/gh"
+cat > "$scratch/gh/gh" <<'GH'
+#!/usr/bin/env bash
+[ "$1 $2 $3 $4 $5" = "release list --repo cyfrworks/cyfr --exclude-drafts" ] && exec cat "$PUBLISHED"
+echo "gh: stand-in does not answer $*" >&2
+exit 1
+GH
+chmod +x "$scratch/gh/gh"
+export PUBLISHED="$scratch/published"
+export PATH="$scratch/gh:$PATH"
+published() { printf '%s\n' "$@" > "$PUBLISHED"; }
 # named VERSION DIGEST: runs the script on A's and B's repository.
 named() { run_script "$name_image" "$reg/publish" "$1" "$2"; }
 
 label="a release's version and latest name the digest they are given"
+published 1.0.0 0.9.0-rc.1
 named 1.0.0 "$a_merged"
 if [ "$code" = 0 ] && is_digest "$a_merged" && [ "$(digest_of "$reg/publish:1.0.0")" = "$a_merged" ] &&
   [ "$(digest_of "$reg/publish:latest")" = "$a_merged" ]; then
@@ -475,6 +489,7 @@ else
 fi
 
 label="the next release moves latest, and leaves the version before it, also when it is run again"
+published 1.0.1 1.0.0 0.9.0-rc.1
 named 1.0.1 "$b_merged"
 first=$code
 named 1.0.1 "$b_merged"
@@ -536,6 +551,37 @@ if is_digest "${control_attested[a]}" && [ "${control_attested[a]}" = "${control
 else
   fail "$label" "the control showed no mix: A attested '${control_attested[a]}', B attested '${control_attested[b]}'"
 fi
+
+# The order A, B, and A again: its job had failed, and is run once more.
+label="a release that is named again once a later one is out has its version, and latest stays the later one's"
+named 1.0.0 "$a_merged"
+if [ "$code" = 0 ] && [ "$(digest_of "$reg/publish:1.0.0")" = "$a_merged" ] && is_digest "$b_merged" &&
+  [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ] && grep -qF '1.0.1 is published, and later than 1.0.0' "$scratch/err"; then
+  pass "$label"
+else
+  fail "$label" "exit $code" "latest: $(digest_of "$reg/publish:latest")" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+fi
+
+label="a version is higher by its numbers and not by its letters, and a later pre-release holds nothing back"
+published 2.0.0-rc.1 1.0.10 1.0.9
+named 1.0.10 "$a_merged"
+first=$(digest_of "$reg/publish:latest")
+published 1.0.1 1.0.10 1.0.9
+named 1.0.1 "$b_merged"
+second=$(digest_of "$reg/publish:latest")
+published 1.0.11
+named 1.0.11 "$b_merged"
+if [ "$first" = "$a_merged" ] && [ "$second" = "$a_merged" ] && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ]; then pass "$label"; else
+  fail "$label" "latest named $first, then $second, then $(digest_of "$reg/publish:latest")"
+fi
+
+label="where the published releases cannot be read, latest stays and the run fails"
+rm "$PUBLISHED"
+named 1.0.12 "$a_merged"
+if [ "$code" = 1 ] && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ] && grep -qF 'could not be read' "$scratch/err"; then pass "$label"; else
+  fail "$label" "exit $code" "stderr: $(tr '\n' ' ' < "$scratch/err")"
+fi
+published 1.0.11
 
 # --- the version moved between tag-image.sh's create and its read ---
 
@@ -606,7 +652,7 @@ refused_name 1 "a digest nobody pushed" "$reg/publish" 2.0.0 "sha256:$(printf '0
 
 label="the refusals left the registry's tags as they were"
 tags=$(tags_of publish)
-if [ "$tags" = "1.0.0 1.0.1 1.0.2 1.0.5-rc.1 latest " ] && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ]; then
+if [ "$tags" = "1.0.0 1.0.1 1.0.10 1.0.11 1.0.12 1.0.2 1.0.5-rc.1 latest " ] && [ "$(digest_of "$reg/publish:latest")" = "$b_merged" ]; then
   pass "$label"
 else
   fail "$label" "tags: $tags" "latest: $(digest_of "$reg/publish:latest")"
