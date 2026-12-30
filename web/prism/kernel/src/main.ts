@@ -26,6 +26,11 @@ const guard = new Guard(() => performance.now());
 // A card or a question that moved, or that its person could not see, is not answered at once.
 for (const moved of ["resize", "visibilitychange", "pageshow"]) addEventListener(moved, () => guard.arm());
 
+// A page the browser kept in its memory shows what was so when it was left: whom it signed in, and which link was not used yet.
+addEventListener("pageshow", ({ persisted }) => {
+  if (persisted) location.reload();
+});
+
 void boot({
   dial(heard) {
     const socket = new WebSocket(`${location.protocol === "https:" ? "wss" : "ws"}://${location.host}/sync`);

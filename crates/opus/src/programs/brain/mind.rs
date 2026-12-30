@@ -230,6 +230,14 @@ impl Mind {
         self.over.as_ref()
     }
 
+    pub(super) fn question_is_open(&self, question: &Id) -> bool {
+        self.session.question_is_open(question)
+    }
+
+    pub(super) fn take_refused_question(&mut self, question: &Id) -> bool {
+        self.session.take_refused_question(question)
+    }
+
     /// Whether its driver said hello.
     pub(super) fn is_greeted(&self) -> bool {
         self.session.boot().is_some()
@@ -279,6 +287,7 @@ impl Mind {
         let ended = self.live.over().cloned().unwrap_or(ended);
         self.over.get_or_insert_with(|| BrainOver {
             reason: ended.says().into_owned(),
+            asked: ended == Over::ASKED,
             left: self.session.left().into(),
         });
         opus.ends(&self.live, ended).await;
@@ -289,6 +298,7 @@ impl Mind {
         self.breaks(opus, ended).await;
         self.over.clone().unwrap_or(BrainOver {
             reason: Over::CLOSED.says().into_owned(),
+            asked: false,
             left: super::BrainLeft::default(),
         })
     }

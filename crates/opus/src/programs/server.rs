@@ -398,7 +398,7 @@ impl Programs<'_> {
     /// Refuses a name that is no program of `rows` that is a server of tools.
     pub(crate) fn is_a_server(rows: &impl arca::ScopedRead, name: &str) -> Result<(), Refusal> {
         let program = super::rows::program(rows, name)?;
-        let is_one = program.is_some_and(|it| it.way == Way::Mcp);
+        let is_one = program.is_some_and(|it| it.way == Some(Way::Mcp));
         is_one.then_some(()).ok_or(NOT_ONE)
     }
 }
@@ -686,7 +686,7 @@ impl AsServer {
     async fn is_let(&self, live: &Live, enter: &Enter) -> Result<(), Unanswered> {
         let name = self.name.clone();
         let of = move |program: &super::rows::Program, _: &super::rows::Session| {
-            program.name == name && program.way == Way::Mcp
+            program.name == name && program.way == Some(Way::Mcp)
         };
         let first = Some(Generation::FIRST);
         let admitted = self.opus.admits(live.id, first, enter.clone(), of);

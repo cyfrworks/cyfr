@@ -1563,6 +1563,7 @@ fn host_every_call_a_runner_makes_crosses_as_the_vectors_write_it() {
 #[test]
 fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
     use cyfr_runner::attempt::End;
+    use prima::locus::host_api::BoundaryRefusal;
 
     let v = fixture("host_api.json");
     let mut ends = Vec::new();
@@ -1579,7 +1580,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
             for end in [
                 End::Completed(document(&outcome["output"])),
                 End::Failed(said()),
-                End::Refused(said()),
+                End::Refused(BoundaryRefusal::InvalidArguments),
                 End::Abandoned(said()),
             ] {
                 let op = end.op();
@@ -1600,7 +1601,7 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
         let closing = match end {
             "completed" => End::Completed(document(&outcome["output"])),
             "failed" => End::Failed(said()),
-            "refused" => End::Refused(said()),
+            "refused" => End::Refused(BoundaryRefusal::from_name(s(&outcome["reason"])).unwrap()),
             "abandoned" => End::Abandoned(said()),
             other => panic!("no end {other}"),
         };
@@ -1619,7 +1620,9 @@ fn host_every_outcome_a_runner_closes_with_is_the_vectors() {
     // A call that left a post uncertain was no call refused unrun: it
     // closes failed, the post with it.
     let post = serde_json::json!([{"op": "storage", "key": "n_storage"}]);
-    let closed = as_written(&End::Refused("boom".to_owned()).outcome("att", "exec", 2, &post));
+    let closed = as_written(
+        &End::Refused(BoundaryRefusal::InvalidArguments).outcome("att", "exec", 2, &post),
+    );
     assert_eq!(closed["status"], "failed");
     assert_eq!(closed["uncertain"], post);
 }

@@ -65,9 +65,3 @@ func TestProxyCheckOpensTheConnectionItsPagesKeep(t *testing.T) {
 		t.Fatalf("a proxy that passes another address: %q", wrong)
 	}
 }
-
-// lockedAnswer is what a CYFR answers session.lock, and ticketedAnswer what
-// it answers a session.unlock that carried its proof, with ticket.
-func lockedAnswer() map[string]any { return map[string]any{"locked": map[string]any{}} }
-
-func ticketedAnswer(ticket map[string]any) map[string]any { return map[string]any{"ticketed": ticket} }
