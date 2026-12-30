@@ -16,15 +16,17 @@ use sanctum::cards::{self, Confirmed, Defined};
 use sanctum::{Admitted, Repeat};
 
 use super::rows::{self, Program, Session};
-use super::sessions::{MAX_OVER, PROGRAMS_CHANGED, settle, written_down};
+use super::sessions::{MAX_OVER, NO_USE, PROGRAMS_CHANGED, settle, written_down};
 use super::{NO_PROGRAM, Programs};
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
+use crate::locus::backends::answer::HostReason;
 use crate::locus::random;
 use crate::ops::program::{self, Made, SessionState};
 use crate::ops::{
     ProgramCreate, ProgramCreateArgs, ProgramDelete, ProgramUpdate, ProgramUpdateArgs,
 };
+use crate::revisions;
 use crate::tables::OpusTables;
 use crate::toolservers::ToolServers;
 
@@ -94,12 +96,13 @@ impl Programs<'_> {
         let definition = Definition::from(args);
         definition.check(args.way)?;
         let folder = definition.is_kept().then(|| drawn("fld")).transpose()?;
-        let program = Program {
+        let mut program = Program {
             name: args.program.clone(),
             server: drawn("prg")?,
-            way: args.way,
+            way: Some(args.way),
             definition,
-            revision: 1,
+            // It is given one as it is kept.
+            revision: 0,
             epoch: 1,
             folder,
             shown: None,
@@ -116,6 +119,7 @@ impl Programs<'_> {
             if rows::programs(&rows)?.len() >= MAX_PROGRAMS {
                 return Err(TOO_MANY);
             }
+            program.revision = revisions::next(&rows)?;
             rows::add_program(&rows, &program, &op.key().map(|key| key.key().to_owned()))?;
             opus.programs().gives(tx, &op, signed, &program)?;
             let home = tx.home::<OpusTables>();
@@ -144,7 +148,7 @@ impl Programs<'_> {
             let rows = tx.athanor(&owner);
             let args = op.args();
             let was = rows::program(&rows, &args.program)?.ok_or(NO_PROGRAM)?;
-            definition.check(was.way)?;
+            definition.check(was.way.ok_or(NO_USE)?)?;
             // A folder that is kept on stays what it is. One that was let go
             // of is not the one a program keeps later.
             let folder = match (definition.is_kept(), &was.folder) {
@@ -154,7 +158,7 @@ impl Programs<'_> {
             };
             let program = Program {
                 definition,
-                revision: was.revision + 1,
+                revision: revisions::next(&rows)?,
                 epoch: was.epoch + 1,
                 folder,
                 ..was.clone()
@@ -169,6 +173,9 @@ impl Programs<'_> {
             opus.programs().gives(tx, &op, signed, &program)?;
             opus.programs()
                 .ends_all(tx, &rows, &was.server, &Over::CHANGED)?;
+            // It may be let reach others now. This is after its sessions ended.
+            let (held, server) = (opus.held.clone(), was.server.clone());
+            tx.after_commit(move || held.forgets(&server));
             if program.folder != was.folder {
                 let home = tx.home::<OpusTables>();
                 if let Some(folder) = &program.folder {
@@ -201,10 +208,13 @@ impl Programs<'_> {
             }
             rows::drop_program(&rows, &program.name)?;
             let given = Defined::Program(&program.server);
-            opus.sanctum.cards().undefine(tx, &owner, given)?;
+            let cards = opus.sanctum.cards();
+            cards.removed(tx, &owner, given, &program.name)?;
             opus.programs().leaves(tx, program.folder.as_deref())?;
             ToolServers::asks_anew(tx, &rows, &program.name)?;
             rows.signal(PROGRAMS_CHANGED);
+            let (held, server) = (opus.held.clone(), program.server);
+            tx.after_commit(move || held.forgets(&server));
             Ok(program.name)
         });
         gone.await
@@ -245,6 +255,26 @@ impl Programs<'_> {
             })
         });
         listed.collect()
+    }
+
+    /// The hosts the program `name` of `rows` asked for by name, as it is now,
+    /// and did not reach: those this opening of the home heard of.
+    pub(crate) fn refusals(
+        &self,
+        rows: &impl ScopedRead,
+        name: &str,
+    ) -> Result<Vec<program::Refusal>, Refusal> {
+        let program = rows::program(rows, name)?.ok_or(NO_PROGRAM)?;
+        let refused = self.opus.held.refused(&program.server);
+        let told = refused.into_iter().map(|it| program::Refusal {
+            host: it.of.host,
+            reason: match it.of.reason {
+                HostReason::NotNamed => program::RefusalReason::NotNamed,
+                HostReason::NoIpv4 => program::RefusalReason::NoIpv4,
+            },
+            at: it.at,
+        });
+        Ok(told.collect())
     }
 
     /// Has the program that is as `program` says from here on be given the

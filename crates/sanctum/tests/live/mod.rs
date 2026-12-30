@@ -605,15 +605,14 @@ async fn an_account_is_connected_and_renewed_at_its_provider() {
     assert_eq!(b64::decode_url(&challenge).unwrap().len(), 32);
     kept.attempt = attempt;
 
-    let code = |address| GrantStep::Code {
-        code: GrantCode("4/0A".to_owned()),
-        state: "a state".to_owned(),
-        address,
+    let trade = async |kept: &FakeKept, address| {
+        let code = GrantCode("4/0A".to_owned());
+        jobs::trade(&rig.keeping(kept.clone()), kept, code, address).await
     };
     let loopback = SocketAddr::from(([127, 0, 0, 1], address.port()));
     let never = because(Class::Forbidden, "address_refused");
-    assert_eq!(refused(step(&kept, code(loopback)).await), never);
-    let (granted, binding) = step(&kept, code(address)).await.unwrap();
+    assert_eq!(refused(trade(&kept, loopback).await), never);
+    let (granted, binding) = trade(&kept, address).await.unwrap();
     let Answer::Granted {
         envelope,
         expires_at,
@@ -628,7 +627,8 @@ async fn an_account_is_connected_and_renewed_at_its_provider() {
     kept.account.envelope = envelope;
 
     // Asked twice with one envelope, the provider is asked once.
-    let refresh = || GrantStep::Refresh { address };
+    let revision = account.revision;
+    let refresh = || GrantStep::Refresh { revision, address };
     let renewed = step(&kept, refresh()).await.unwrap();
     assert_eq!(step(&kept, refresh()).await.unwrap(), renewed);
     let (Answer::Granted { envelope, .. }, Some(next)) = renewed else {

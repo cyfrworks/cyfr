@@ -16,7 +16,9 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use arca::testkit::{MARK, Point, look_at_disk};
-use arca::{BlobRef, Delivery, FileStanding, HolderId, Quota, RECORDS_KEPT, ReserveState};
+use arca::{
+    BlobRef, Delivery, FileStanding, HolderId, Quota, RECORDS_KEPT, ReserveState, StorageCeiling,
+};
 use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
@@ -26,8 +28,8 @@ use super::*;
 pub(crate) struct Unlimited;
 
 impl Quota for Unlimited {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
-        Box::pin(async { Ok(CapacityCeiling::Unlimited) })
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        Box::pin(async { Ok(CapacityCeiling::Unlimited.into()) })
     }
 }
 

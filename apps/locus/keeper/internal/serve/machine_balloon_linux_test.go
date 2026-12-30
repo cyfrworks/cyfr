@@ -4,6 +4,7 @@
 package serve
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net"
@@ -183,7 +184,7 @@ func TestAVMReadingThatCrossesAWakeKeepsTheLoanCharged(t *testing.T) {
 	f.set(func(f *fakeVM) { f.used = 450 * mib })
 	deliver := hold()
 	m := k.machineOfAthanor("ath_a")
-	if !k.s.awaitWhole(m) {
+	if !k.s.awaitWhole(m, nil) {
 		t.Fatal("the VM did not have its memory back")
 	}
 	deliver()
@@ -223,7 +224,7 @@ func TestAVMReadingThatCrossesInflationKeepsTheEarlierLoanCharged(t *testing.T) 
 	})
 	deliver()
 	m := k.machineOfAthanor("ath_a")
-	if !k.s.awaitWhole(m) {
+	if !k.s.awaitWhole(m, nil) {
 		t.Fatal("the VM did not have its memory back")
 	}
 	k.checkRefillBlocksStart(t, m)
@@ -490,6 +491,7 @@ func TestAVMThatIsNotWholeInTimeEnds(t *testing.T) {
 		{"its balloon holds a page", func(f *fakeVM) { f.keeps = 4096 }},
 		{"its VMM does not answer of its balloon", func(f *fakeVM) { f.apiErr = errors.New("no answer") }},
 		{"its VMM does not answer of what is plugged", func(f *fakeVM) { f.plugErr = errors.New("no answer") }},
+		{"its VMM repeatedly times out", func(f *fakeVM) { f.apiErr = context.DeadlineExceeded }},
 		{"it plugs a part", func(f *fakeVM) { f.plugsTo = 1024 }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
@@ -507,6 +509,24 @@ func TestAVMThatIsNotWholeInTimeEnds(t *testing.T) {
 				t.Fatalf("the VM ended: %t, and was sent %d lines", f.ended(), len(k.guest.input))
 			}
 		})
+	}
+}
+
+func TestUnconfirmedPlugRequestsStillCountTowardSnapshotMemory(t *testing.T) {
+	f := &fakeVM{g: &fakeGuest{}}
+	m := tended{vm: f, plugged: 128}
+	f.on = func(string) error { return context.DeadlineExceeded }
+	for _, requested := range []int{512, 256} {
+		if err := m.plug(t.Context(), requested); !errors.Is(err, context.DeadlineExceeded) {
+			t.Fatalf("plugging %d MiB: %v", requested, err)
+		}
+	}
+	if m.plugged != 512 {
+		t.Fatalf("the unconfirmed requests account for %d MiB, want 512", m.plugged)
+	}
+	f.on = nil
+	if err := m.plug(t.Context(), 256); err != nil || m.plugged != 256 || m.plugUnconfirmed {
+		t.Fatalf("confirmed request accounts for %d MiB, unconfirmed %t: %v", m.plugged, m.plugUnconfirmed, err)
 	}
 }
 

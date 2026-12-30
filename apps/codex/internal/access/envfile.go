@@ -508,31 +508,3 @@ func (d *dotenv) singleAssignments(names []string) []string {
 	}
 	return single
 }
-
-// ReadProjectAlone is one reading of dir's .env from that file alone: its
-// values, the head they name (headOf) and the server's private address.
-// Unlike
-// ReadEnvValues and Engine.Head, which read as compose does under this
-// process's environment, no value is taken or interpolated from the
-// environment, so whoever started this process sets nothing of what is
-// read, and a folder with no .env is refused (fs.ErrNotExist).
-func ReadProjectAlone(dir string) (map[string]string, Head, string, error) {
-	data, err := os.ReadFile(filepath.Join(dir, ".env"))
-	if err != nil {
-		return nil, Head{}, "", redactorFor(nil, nil).err(err)
-	}
-	refused := redactorFor(data, nil)
-	d, err := readDotenv(data, func(string) (string, bool) { return "", false })
-	if err != nil {
-		return nil, Head{}, "", refused.err(err)
-	}
-	if ref := d.refusal(); ref != nil {
-		return nil, Head{}, "", ref
-	}
-	values := d.values()
-	head, err := headOf(values)
-	if err != nil {
-		return nil, Head{}, "", refused.err(err)
-	}
-	return values, head, privateAddress(head.Port), nil
-}

@@ -42,7 +42,12 @@ type Heard = { over: Map<string, Card>; missed: boolean };
 /** Why this page was left for the account's pages. */
 export type Handoff = Door | { kind: "confirm"; card: string; revision: number };
 /** Which of the home's doors lets its person in, with what the link to it held. */
-export type Door = { kind: "sign_in" } | { kind: "setup"; token: string } | { kind: "invite"; code: string };
+export type Door = { kind: "sign_in" } | Link;
+/** A door that a link opens, with the link's word. */
+export type Link = { kind: "setup"; token: string } | { kind: "invite"; code: string };
+
+/** The reason of a call whose card is raised and that this tab could not keep: it is not made again. */
+export const NOT_KEPT = "not_kept";
 
 /** The operations the home answers once only (`replay: never`): never sent twice. */
 export const ONCE: ReadonlySet<string> = new Set(["channel.create", "channel.pair", "invitation.create", "session.unlock", "vault.authorize"]);
@@ -132,7 +137,7 @@ export class Confirmations {
         this.#keep({ ...this.#waiting(), [outcome.refusal.card]: { op, args, idem, session_id: this.#session, since: this.#now() } });
       } catch {
         // The home has it and asks for a signature, which would be for nothing: this tab could not make the call again.
-        return { refusal: refused("unavailable", "not_kept", "Your CYFR asks you to sign for this, but this browser could not remember what for. Cancel what it asks, and try again.") };
+        return { refusal: refused("unavailable", NOT_KEPT, "Your CYFR asks you to sign for this, but this browser could not remember what for. Cancel what it asks, and try again.") };
       }
     }
     return outcome;
@@ -197,6 +202,18 @@ export class Confirmations {
     this.#keep({ ...this.#waiting(), [card.card]: { ...kept, ...(lasts === undefined ? {} : { lasts }), title: card.title } });
     this.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
     return undefined;
+  }
+
+  /** Leaves for `url`, another service's page that its person signs in at. */
+  visit(url: string): void {
+    this.#leave(url);
+  }
+
+  /** Keeps a link's word in this tab, however often its page is loaded, until its door is handed it. Where the tab keeps nothing, this page alone has it. */
+  keep(link: Link): void {
+    try {
+      this.#store.setItem(HANDOFF, JSON.stringify(link));
+    } catch {}
   }
 
   /** Why the page was left, once. */

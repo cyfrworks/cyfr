@@ -209,6 +209,10 @@ export class FakeElement {
     return this.elements.flatMap((child) => [child, ...child.all]);
   }
 
+  get parentNode(): FakeElement | undefined {
+    return this.parent;
+  }
+
   /** Whether `other` is this element or under it. */
   contains(other: FakeElement | null | undefined): boolean {
     for (let at = other ?? undefined; at; at = at.parent) if (at === this) return true;
@@ -297,7 +301,7 @@ export function watchedBy(heard: FakeElement) {
 /**
  * A person's hands on a page a guard watches, which hears of them as
  * `watched` does: pointers and keys as a browser tells of them, each with
- * the click a browser makes of it.
+ * the click a browser makes of it, where the page did not prevent that.
  */
 export function hand(watched: FakeElement) {
   const key = (type: string, on: FakeElement, key: string, code: string, repeat = false) => watched.dispatch(type, { target: on, key, code, repeat });
@@ -313,15 +317,16 @@ export function hand(watched: FakeElement) {
     off: (on: FakeElement, pointerId = 1, type = "pointerup") => void watched.dispatch(type, { target: on, pointerId, button: 0 }),
     /** Enter goes down on `on`, or is still down: a browser clicks a button at each. `clicks` is what it clicks, where that is another: a form's key, for a field. `code` is which Enter key it is. */
     enter(on: FakeElement, repeat = false, clicks = on, code = "Enter"): Json {
-      key("keydown", on, "Enter", code, repeat);
-      return clicks.dispatch("click", { pointerId: -1, detail: 0 });
+      const went = key("keydown", on, "Enter", code, repeat);
+      if (!went.defaultPrevented) clicks.dispatch("click", { pointerId: -1, detail: 0 });
+      return went;
     },
     /** Space goes down on `on`, or is still down. */
     space: (on: FakeElement, repeat = false) => void key("keydown", on, " ", "Space", repeat),
     /** A key comes up over `on`. A browser clicks a button that Space comes up on. */
     release(on: FakeElement, pressed: "Enter" | " ", code = pressed === " " ? "Space" : "Enter") {
-      key("keyup", on, pressed, code);
-      if (pressed === " " && on.tagName === "button") on.dispatch("click", { pointerId: -1, detail: 0 });
+      const came = key("keyup", on, pressed, code);
+      if (pressed === " " && on.tagName === "button" && !came.defaultPrevented) on.dispatch("click", { pointerId: -1, detail: 0 });
     },
   };
 }

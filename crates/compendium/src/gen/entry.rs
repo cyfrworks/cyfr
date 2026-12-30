@@ -237,6 +237,12 @@ pub mod entry {
             skip_serializing_if = "Option::is_none"
         )]
         pub after: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub digest: Option<String>,
         pub entry: ::prima::EntryRef,
         #[serde(
             default,
@@ -273,6 +279,9 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.after {
                 ::prima::op::check_text("after", value, 1, 1024)?;
+            }
+            if let Some(value) = &self.digest {
+                ::prima::op::check_text("digest", value, 71, 71)?;
             }
             ::prima::op::check_written("entry", &self.entry, 5, 200)?;
             if let Some(value) = &self.file {
@@ -357,6 +366,19 @@ pub mod entry {
         },
         #[serde(rename = "functions")]
         Functions { document: ::prima::json::Document, version: String },
+        #[serde(rename = "held")]
+        Held {
+            content: Content,
+            digest: String,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            next: Option<u64>,
+            path: String,
+            version: String,
+        },
         #[serde(rename = "log")]
         Log {
             build: ::prima::RunId,
@@ -397,6 +419,7 @@ pub mod entry {
             }),
             labels: &[
                 ("after", "After"),
+                ("digest", "Digest"),
                 ("entry", "Entry"),
                 ("file", "File"),
                 ("from", "From"),
@@ -405,7 +428,7 @@ pub mod entry {
             ],
             summary: "One reagent, tincture or scroll, its versions, its source and its last build.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"digest\":{\"description\":\"Digest\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"entry\":{\"description\":\"Entry\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"file\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"from\":{\"description\":\"From\",\"maximum\":1048576,\"minimum\":0,\"type\":\"integer\"},\"functions\":{\"description\":\"Functions\",\"type\":\"boolean\"},\"log\":{\"description\":\"Build\",\"maxLength\":41,\"minLength\":41,\"type\":\"string\"}},\"required\":[\"entry\"],\"type\":\"object\"}",
             ),
             title: "Entry",
             sentence: None,
@@ -846,6 +869,12 @@ pub mod entry {
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Described {
         pub digest: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub files: Option<Files>,
         pub manifest: ::prima::json::Document,
         pub version: String,
     }
@@ -858,6 +887,9 @@ pub mod entry {
     impl ::prima::op::Bounded for Described {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            if let Some(value) = &self.files {
+                ::prima::op::check_within("files", value)?;
+            }
             ::prima::op::check_document("manifest", &self.manifest, 65536)?;
             ::prima::op::check_text("version", &self.version, 5, 64)?;
             Ok(())
@@ -879,6 +911,34 @@ pub mod entry {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("bytes", i128::from(self.bytes), 0, 1048576)?;
             ::prima::op::check_text("path", &self.path, 1, 1024)?;
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Files {
+        pub digest: String,
+        pub files: Vec<File>,
+        pub more: bool,
+    }
+    ::prima::object_only!(Files);
+    impl ::std::fmt::Debug for Files {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Files")
+        }
+    }
+    impl ::prima::op::Bounded for Files {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            ::prima::op::check_len("files", self.files.len(), 0, 64)?;
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             Ok(())
         }
     }
@@ -990,9 +1050,14 @@ pub mod entry {
     impl ::prima::op::Bounded for Source {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 0, 64)?;
-            for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),

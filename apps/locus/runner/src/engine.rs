@@ -92,6 +92,7 @@ use std::time::Duration;
 
 use prima::digest::Digest;
 use prima::locus::envelope::MAX_BODY_BYTES;
+use prima::locus::host_api::BoundaryRefusal;
 use wasmtime::component::{Component, HasSelf, Linker, Val};
 use wasmtime::wasmparser::{Validator, WasmFeatures};
 use wasmtime::{Config, OptLevel, Store, Trap};
@@ -141,9 +142,8 @@ pub const OUTPUT_ROOM: usize = MAX_BODY_BYTES;
 pub enum Failure {
     /// The engine refused it: its instantiation or its call, in a sentence.
     Refused(String),
-    /// The call document is not one its function takes, in a sentence:
-    /// nothing of the reagent ran.
-    Call(String),
+    /// The call was refused at the JSON boundary, before the reagent ran.
+    Call(BoundaryRefusal),
     /// One of its imports ended it, in this sentence.
     Ended(String),
     /// One of its calls met its attempt's stop (`crate::imports::Stopped`).
@@ -341,7 +341,7 @@ impl Engine {
         let _arguments = run
             .budget
             .room(arguments.built)
-            .map_err(|_| Failure::Call(words::arguments_past_budget()))?;
+            .map_err(|_| Failure::Call(BoundaryRefusal::ArgumentsTooLarge))?;
         let mut store = Store::new(&self.engine, Guest::new(run));
         store.limiter(|guest| guest.limiter());
         store.set_epoch_deadline(1);
@@ -408,9 +408,17 @@ fn wipe(values: &mut [Val]) {
     }
 }
 
-/// A call refused at the JSON boundary, in its sentence.
+/// A call refused at the JSON boundary.
 fn call_refused(fault: crate::boundary::Fault) -> Failure {
-    Failure::Call(fault.sentence)
+    use crate::boundary::FaultKind;
+
+    Failure::Call(match fault.kind {
+        FaultKind::UnknownFunction => BoundaryRefusal::UnknownFunction,
+        FaultKind::NoJsonForm => BoundaryRefusal::UnsupportedType,
+        FaultKind::MissingArgument => BoundaryRefusal::MissingArgument,
+        FaultKind::Invalid => BoundaryRefusal::InvalidArguments,
+        FaultKind::TooLarge => BoundaryRefusal::ArgumentsTooLarge,
+    })
 }
 
 /// The engine's configuration: what compiles and what the engine itself
