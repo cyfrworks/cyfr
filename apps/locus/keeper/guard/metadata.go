@@ -10,12 +10,12 @@ import (
 )
 
 // Metadata is whether ip is a metadata address: one of the table's
-// metadata rows (table_gen.go, Prima.Cidr.address_table/0) holds it, an
+// metadata rows (table_gen.go) holds it, an
 // IPv4 address by the IPv4 rows and any other by the IPv6 rows, which hold
 // each embedding of the IPv4 ones. The runtime service refuses to connect a
-// fetch to one whatever pin names it, as Prima.Network.pin/3 refuses it
-// under every private-address policy. An address is read without its zone,
-// as Prima reads a zoned one, so a scope names no other address.
+// fetch to one whatever pin names it, as Prima refuses it whatever the
+// operator listed (crates/prima/src/net.rs). An address is read without its
+// zone, so a scope names no other address.
 func Metadata(ip netip.Addr) bool {
 	ip = ip.WithZone("")
 	rows := metadataV6
