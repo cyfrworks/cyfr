@@ -53,12 +53,12 @@ class FakeStage implements Staging {
   readonly plays = new Set<string>();
   /** Whether no picture of the next model can be read. */
   unread = false;
-  async model(file: { texture_upload_bytes: number }, signal: AbortSignal): Promise<never> {
+  async model(file: { texture_bytes: number }, signal: AbortSignal): Promise<never> {
     this.did.push(["model"]);
     this.signals.push(signal);
     await this.waits;
     if (this.fails) throw new Error("no room on the graphics card");
-    return { instance: () => ({}), missing: this.missing, texture_bytes: this.unread ? 0 : file.texture_upload_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
+    return { instance: () => ({}), missing: this.missing, texture_bytes: this.unread ? 0 : file.texture_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
   }
   /** What calls off each model and picture that was asked for. */
   readonly signals: AbortSignal[] = [];
@@ -2129,13 +2129,13 @@ test("a stage that is made again is given its size before it draws, and each sce
   assert.deepEqual([taken(posters.yard), taken(posters.hall)], [1, 2]);
 });
 
-test("a model drawn as a strip is counted in the ledger by the triangles written out for it, and where there is room for no more than its home counts, it is not made", async () => {
+test("a model drawn as a strip is counted in the ledger by the triangles written out for it, and where there is no room for those, it is not made", async () => {
   const strip = new GlbFile();
   strip.mesh(SQUARE.positions, [0, 1, 3, 2], { primitive: { mode: 5 } });
   const bytes = strip.done();
   const file = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-  // Its home counts four points and the four places of its order. A screen holds the points and two triangles of three places each.
-  const [counted, uploaded] = [4 * 12 + 4 * 2, 4 * 12 + 2 * 3 * 2];
+  // A screen holds four points and two triangles of three places each. Its home counts the four places of its order as well.
+  const [counted, uploaded] = [4 * 12 + 4 * 2 + 2 * 3 * 2, 4 * 12 + 2 * 3 * 2];
   const drawn = async (room?: number) => {
     const opened = await canvas([], { assets: [model({}, { geometry_bytes: counted })] });
     opened.home.files.set(BLOB, { media: "glb", size: bytes.length, bytes: file });
@@ -2147,7 +2147,7 @@ test("a model drawn as a strip is counted in the ledger by the triangles written
   const fits = await drawn();
   assert.deepEqual([fits.made.viewports.ledger.total, fits.drawing.count("model")], [uploaded, 1]);
   const full = await drawn(uploaded - 1);
-  assert.deepEqual([full.made.viewports.ledger.total, full.drawing.count("model"), counted < uploaded], [0, 0, true]);
+  assert.deepEqual([full.made.viewports.ledger.total, full.drawing.count("model")], [0, 0]);
   assert.equal(words(full.node("yard"), "cv-scene-note")[0], "Bracket is not drawn: There is no room left for it on this screen.");
 });
 

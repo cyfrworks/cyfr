@@ -21,9 +21,16 @@ operations:
       athanor:
         type: object
         additionalProperties: false
-        required: [person, administrator, athanor, state, bytes]
+        required: [person, name_read, administrator, athanor, state, bytes]
         properties:
           person: { $ref: "#/$defs/PersonId" }
+          # The name the caller's account holds at its registry, as the home
+          # last read it there. None for an account that holds none, and for
+          # one the home has not read yet: `name_read` says which.
+          name: { type: string, minLength: 1, maxLength: 39 }
+          # Whether the registry has answered of the caller's account. Until
+          # it has, no name is not "holds none".
+          name_read: { type: boolean }
           administrator: { type: boolean }
           athanor: { $ref: "#/$defs/AthanorId" }
           state: { type: string, enum: [live, archived, purging] }

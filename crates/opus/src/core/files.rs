@@ -112,6 +112,14 @@ impl FilePath {
         ends.skip(1).map(|end| &self.text[..end])
     }
 
+    /// Every folder it is in, the nearest first, but for `data/`: nobody chose
+    /// what that is called.
+    pub(crate) fn folders(&self) -> impl Iterator<Item = &str> {
+        let ends = self.text.rmatch_indices('/').map(|(at, _)| at);
+        ends.map(|end| &self.text[..=end])
+            .take_while(|folder| *folder != ROOT)
+    }
+
     /// What it would be called as a folder.
     pub(crate) fn as_folder(&self) -> FolderPath {
         FolderPath {

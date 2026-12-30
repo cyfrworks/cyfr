@@ -76,7 +76,7 @@ use arca::{AthanorGrant, AthanorRead, Consumer, SeatCheck, SecurityCap, Store, T
 use prima::digest::Digest;
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Exit, Tasks, Token};
-use prima::{EntryRef, PersonId, Refusal, RestoreId, Seq, SharedThreadId, StandingId};
+use prima::{EntryRef, PersonId, Refusal, RestoreId, Revision, Seq, SharedThreadId, StandingId};
 use tokio::sync::watch;
 
 pub use channels::{CHANNELS, Channel, Channels, Paired, Posted, Writer, Written};
@@ -438,20 +438,27 @@ impl Sanctum {
         self.core.seat(tx, &basis, thread)
     }
 
-    /// Whether work of `person`'s, started by `standing` if it was by one, may
-    /// begin or go on as `tx` has both. What asked for it has the place `record`
-    /// among the home's (`arca::Delivered::seq`): what an account was closed
-    /// after is over for good.
+    /// Whether work of `person`'s may begin or go on as `tx` has them: also
+    /// what was asked for by a standing, at the revision it acted by then
+    /// (`Standings::acting`). One that was suspended since may not, though it
+    /// was given back. What asked for it has the place `record` among the
+    /// home's (`arca::Delivered::seq`): what an account was closed after is
+    /// over for good.
     pub fn may_go_on(
         &self,
         tx: &WriteTx<'_>,
         person: PersonId,
-        standing: Option<StandingId>,
+        standing: Option<(StandingId, Revision)>,
         record: Seq,
     ) -> Result<GoOn, Refusal> {
-        let core = &self.core;
-        core.judge
-            .may_go_on(&core.rows(tx), person, standing, record)
+        let (core, rows) = (&self.core, self.core.rows(tx));
+        if let Some((id, by)) = standing
+            && core.judge.acting(&rows, id)? != Some(by)
+        {
+            return Ok(GoOn::Never);
+        }
+        let standing = standing.map(|(id, _)| id);
+        core.judge.may_go_on(&rows, person, standing, record)
     }
 
     /// `person`'s own athanor, for whoever ends the work `claim` or asks

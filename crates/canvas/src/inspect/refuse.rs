@@ -96,8 +96,8 @@ const MIB: u64 = 1024 * 1024;
 bounds! {
     BYTES, 20_000_000, "asset_bytes", "A model or a picture is at most 20 MB.";
     EDGE, 4_096, "asset_picture_edge", "A picture is at most 4,096 pixels on each edge.";
-    TEXTURE_BYTES, 192 * MIB, "asset_texture_memory", "A model's pictures take at most 192 MiB once they are decoded.";
-    GEOMETRY_BYTES, 96 * MIB, "asset_geometry_memory", "A model's geometry takes at most 96 MiB.";
+    TEXTURE_BYTES, 192 * MIB, "asset_texture_memory", "A model's pictures take at most 192 MiB once they are decoded, each as often as it is read another way.";
+    GEOMETRY_BYTES, 96 * MIB, "asset_geometry_memory", "A model's geometry takes at most 96 MiB, its shapes at 16 bytes for each point they move or turn.";
     DRAW, 1_000_000, "asset_drawn", "A model can draw at most 500,000 triangles or 1,000,000 points or line indices. Triangles count twice toward the combined limit.";
     VERTICES, 1_000_000, "asset_vertices", "Reduce this model to at most 1,000,000 vertices.";
     NODES, 4_096, "asset_nodes", "A model has at most 4,096 nodes.";

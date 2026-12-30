@@ -23,7 +23,7 @@ fn uses(tool: &str) -> String {
 }
 
 fn no(class: Class, reason: &'static str) -> Served {
-    Served::Refuses(Refusal::new(class, Reason::new(reason), "As told."))
+    Served::Refuses(Refusal::new(class, Reason::new(reason), "As told."), vec![])
 }
 
 #[tokio::test]
@@ -44,6 +44,20 @@ async fn a_tool_is_called_as_the_run_and_what_it_drew_on_is_the_run_s_before_its
     let view = home.run(run).await.unwrap();
     assert_eq!(view.read_scopes, ScopeSet::from_iter([own, studio]));
     assert_eq!(view.uncertain_posts, []);
+}
+
+#[tokio::test]
+async fn what_a_refused_tool_was_told_from_is_the_run_s_before_it_is_told_why() {
+    let (home, mut worker) = caller().await;
+    let (run, _, mut runner) = attached(&home, &mut worker, CALLER, "api#go").await;
+    let own = ScopeId::Athanor(home.athanor);
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let taken = Refusal::new(Class::Conflict, Reason::new("taken"), "It is taken.");
+    home.servers.then(Served::Refuses(taken, vec![studio]));
+    let refused = runner.call(Callback::ToolCall, &uses("add")).await;
+    assert_eq!(guest(refused), "dispatch_error");
+    let read = home.run(run).await.unwrap().read_scopes;
+    assert_eq!(read, ScopeSet::from_iter([own, studio]));
 }
 
 #[tokio::test]

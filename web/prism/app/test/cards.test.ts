@@ -146,6 +146,27 @@ test("a card that changed under an answer says so and is read again, and what wa
   assert.deepEqual([said(made), kernel.asked("card.list").length], [["", "This was answered already."], 4]);
 });
 
+test("what comes late of a question that is past leaves alone what is said of the one that is asked now", async () => {
+  for (const answer of [{ acted: { cards: [{ card: fixtureId("tcd", 1), revision: 2 }] } }, refusal("unavailable", "Your CYFR is busy.", "unavailable")]) {
+    let answers!: (answer: unknown) => void;
+    const { kernel, held } = home([where()], () => new Promise((resolve) => (answers = resolve)));
+    const cards = new Cards(kernel.as, OWN);
+    const made = await drawn(cards, fixtureId("tcd", 1));
+    (made.tagged("input")[0] as Page).checked = true;
+    made.button("Answer").click();
+    // Its Aqua asks something else before that is answered.
+    held.set(fixtureId("tcd", 1), where({ revision: 3, question: "ffffffffffffffff" }));
+    cards.read(fixtureId("tcd", 1));
+    await settle();
+    made.button("Answer").click();
+    const now = ["", "Pick an answer, or write one."];
+    assert.deepEqual(said(made), now);
+    answers(answer);
+    for (let turn = 0; turn < 3; turn++) await settle();
+    assert.deepEqual(said(made), now);
+  }
+});
+
 test("a card that cannot be read says so with the way to try again, and one that is gone says that", async () => {
   const { kernel, held } = home([where()]);
   kernel.answers["card.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");

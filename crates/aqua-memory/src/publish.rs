@@ -266,6 +266,7 @@ impl Consumer for Publish {
         subscribes: LEARNED_FROM,
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "Something that is remembered may not be found yet.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {

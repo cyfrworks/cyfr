@@ -36,6 +36,7 @@ use super::{
 use crate::core::files::{FilePath, FolderPath, OfferState, ReceiptState, first, landing};
 use crate::locus::random;
 use crate::ops::FileAccept;
+use crate::rows::{read_scopes, write_scopes};
 use crate::tables::{
     ADD_RECEIPT, CLAIM_RECEIPT, COMPLETED, OpusTables, PUBLISHED, RECEIPTS, UNCLAIM,
 };
@@ -77,6 +78,8 @@ struct Receipt {
     digest: Digest,
     state: ReceiptState,
     place: u64,
+    /// What it is from, as whoever has it knows: the thread it was offered in.
+    sources: ScopeSet,
 }
 
 impl Record for Receipt {
@@ -89,6 +92,7 @@ impl Record for Receipt {
             digest: id(row, "digest", Digest::parse)?,
             state: ReceiptState::from_name(row.text("state")?).ok_or(CORRUPT)?,
             place: natural(row, "place")?,
+            sources: read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
@@ -196,9 +200,9 @@ fn claim(
 
 /// Puts the claimed file in the tree and says so in its receipt, in one
 /// commit. Where its person has something of that name by now it goes to the
-/// next folder, and nothing is written over. It draws on nothing: it is what
-/// its person chose to take, and where its sender's runs had read is not
-/// theirs to be told.
+/// next folder, and nothing is written over. It and its name are from the
+/// thread they were offered in. Where its sender's runs had read is not theirs
+/// to be told.
 fn publish(
     rows: &AthanorTx<'_, '_>,
     offer: OfferId,
@@ -221,7 +225,7 @@ fn publish(
         return Err(NOT_YOURS);
     }
     // It counts as a file from here on, and no longer as one on its way.
-    tree::add(rows, &receipt.at(offer, place)?, staged, &ScopeSet::new())?;
+    tree::add(rows, &receipt.at(offer, place)?, staged, &receipt.sources)?;
     rows.signal(OFFER_CHANGED);
     Ok(())
 }
@@ -379,6 +383,7 @@ impl Files<'_> {
             }
             let place = place(&theirs, &folder, &offer)?;
             let text = offer.id.to_string();
+            let sources = write_scopes(&ScopeSet::from_iter([shared.scope()]))?;
             for (n, (file, copy)) in (1..).zip(offer.files.iter().zip(copies)) {
                 let (digest, holder) = (file.digest.to_string(), holder(offer.id, n));
                 let [id, number] = key(&text, n);
@@ -395,6 +400,7 @@ impl Files<'_> {
                     ("place", stored(place)),
                     ("completer", Value::Null),
                     ("completer_until", Value::Null),
+                    ("source_scopes", Value::Text(&sources)),
                 ];
                 theirs.run(ADD_RECEIPT, row)?;
                 theirs.publish_blob(copy.blob, holder, copy.charge)?;

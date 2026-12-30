@@ -76,10 +76,20 @@ async function slice() {
   await page.call(invited, () => void setTimeout(() => location.reload()));
   await page.waitFor(invited, "the invitation's button, after a reload", () => performance.getEntriesByType("navigation")[0].type === "reload");
   await page.waitFor(invited, "the invitation's button, after a reload", joins);
-  await page.call(invited, click, "button", "Join this CYFR");
+  // The page says in its middle what the link does and where its person signs in, in sight, and its own button is the way on.
+  const said = await page.call(invited, () => {
+    const outside = document.querySelector("main .outside");
+    const { top, bottom } = outside.getBoundingClientRect();
+    // A long name of the account's pages wraps where the page is narrow: nothing of it is cut off at the side.
+    const wraps = [...outside.querySelectorAll("p")].every((made) => getComputedStyle(made).overflowWrap === "anywhere");
+    const main = document.querySelector("main");
+    return [[...outside.children].map((made) => made.textContent), top >= 0 && bottom <= innerHeight, wraps && main.scrollWidth <= main.clientWidth && document.documentElement.scrollWidth <= innerWidth];
+  });
+  assert.deepEqual(said, [["Join this CYFR", "This link lets one person into this CYFR: whoever signs in with it first. Whether it is still good is checked once you are signed in.", `You sign in with your account at ${new URL(home.accounts).host} and come back here.`, "Join this CYFR"], true, true]);
+  await page.call(invited, click, "main .outside button", "Join this CYFR");
   await sign();
   assert.deepEqual(await back(), ["reload", ""]);
-  step("an invitation is still there when its page is loaded again, and once it is used Back is the application");
+  step("an invitation is still there when its page is loaded again and says what its link does, and once it is used Back is the application");
 
   // ── the application's frame ──────────────────────────────
   await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
@@ -113,6 +123,7 @@ async function slice() {
   await page.waitFor(APP, "the thread view", () => document.querySelector(".composer textarea") !== null);
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
+  assert.equal(await page.call(KERNEL, () => [document.querySelector("dialog.form").firstElementChild.className, document.querySelector("dialog.form .whose").textContent].join(": ")), `whose: ${home.origin} @me (…92bb8701)`, "a form stands under the kernel's own line");
   await page.call(KERNEL, send, GUARD_MS);
   await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Add your bot's token as a credential first.");
   assert.equal(home.heard.some((text) => text.includes('"channel.pair"')), false, "the home was asked to pair nothing");
@@ -322,17 +333,41 @@ async function slice() {
   await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open);
   step("a card that is longer than its window opens at its beginning: its title is in view, no approving answer is, and nothing is scrolled to the answer that has the focus");
 
+  // ── a card set aside ───────────────────────────────────────
+  const aside = home.raise({ kind: "line", title: "Send it later?", verdicts: ["deny", "allow_once", "allow_always"] });
+  await page.waitFor(KERNEL, "the card to set aside", says, CARD, "Send it later?");
+  await sleep(GUARD_MS + 50);
+  await page.call(KERNEL, click, "dialog.system button", "Later");
+  // Nothing is over the application any more, the bar counts what waits, and the home has heard no answer.
+  const counted = () => {
+    const count = document.querySelector("header button.aside");
+    const frame = document.querySelector("iframe");
+    const { x, y, width, height } = frame.getBoundingClientRect();
+    return [document.querySelector("dialog.system").open, count.hidden, count.textContent, document.elementFromPoint(x + width / 2, y + height / 2) === frame];
+  };
+  await page.waitFor(KERNEL, "the card set aside", () => !document.querySelector("dialog.system").open);
+  assert.deepEqual(await page.call(KERNEL, counted), [false, false, "1 waiting", true]);
+  assert.equal(await Promise.race([aside, sleep(300).then(() => "waits")]), "waits");
+  // Pressed, the count asks it again, and it is answered as ever.
+  await page.call(KERNEL, click, "header button.aside", "1 waiting");
+  await page.waitFor(KERNEL, "the card, asked again", says, CARD, "Send it later?");
+  await sleep(GUARD_MS + 50);
+  await page.call(KERNEL, click, "dialog.system button", "Deny");
+  assert.equal(await within(aside, "the answer of the card that was set aside"), "deny");
+  await page.waitFor(KERNEL, "the card answered", () => !document.querySelector("dialog.system").open && document.querySelector("header button.aside").hidden);
+  step("a card is set aside with Later: nothing is over the application, the bar counts it, the home hears no answer, and from the count it is asked again and answered");
+
   // ── the other kinds of card ────────────────────────────────
   const payload = '{"to":"sam@example.com","body":"<img src=x onerror=alert(1)>"}';
   const ask = home.raise({ kind: "ask", title: "Send an email", sentence: "Tell Sam the build is green", verdicts: ["deny", "allow_once", "allow_always"], payload });
   const restored = home.raise({ kind: "restore_checklist", title: "Your CYFR was restored", sentence: "These were suspended.", facts: [{ label: "Credential", value: "OpenAI", untrusted: false }], verdicts: ["dismiss"] });
   const drawn = () => [document.querySelector("dialog.system").className, ...[...document.querySelectorAll("dialog.system > :is(p.from, code, pre), dialog.system button")].map((made) => made.textContent)];
   await page.waitFor(KERNEL, "the ask", says, CARD, "Send an email");
-  assert.deepEqual(await page.call(KERNEL, drawn), ["system ask", payload, "Deny", "Allow once", "Always allow"]);
+  assert.deepEqual(await page.call(KERNEL, drawn), ["system ask", payload, "Deny", "Allow once", "Always allow", "Later"]);
   assert.equal(await page.call(KERNEL, () => document.querySelector("dialog.system img")), null);
   await answer("Send an email", "Allow once");
   await page.waitFor(KERNEL, "the checklist", says, CARD, "Your CYFR was restored");
-  assert.deepEqual(await page.call(KERNEL, drawn), ["system restore_checklist", "Dismiss"]);
+  assert.deepEqual(await page.call(KERNEL, drawn), ["system restore_checklist", "Dismiss", "Later"]);
   assert.equal(await page.call(KERNEL, () => document.activeElement?.textContent), "Dismiss");
   await sleep(GUARD_MS);
   await page.call(KERNEL, click, "dialog.system button", "Dismiss");
@@ -387,6 +422,8 @@ async function slice() {
   assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
   await sleep(600);
   assert.deepEqual(await page.call(KERNEL, left), [0, 0, 0, "Sign in to open your CYFR."]);
+  // The page says in its middle who this CYFR opens for, and what somebody does who has no place in it.
+  assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("main .outside > :is(h2, p)")].map((made) => made.textContent).slice(0, 2)), ["Sign in to this CYFR", "Its administrators let people in. If you have no place here, ask one of them to let you in."]);
   step("a revoke ends the session at once: no frame, no card, no form nor what was typed in it, and nothing is opened again");
 
   await page.call(KERNEL, click, "button", "Sign in");

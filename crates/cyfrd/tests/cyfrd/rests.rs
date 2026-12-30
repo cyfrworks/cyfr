@@ -240,7 +240,7 @@ fn a_home_with_a_consumer_behind_does_not_rest() {
     first.tells(Signal::TERM);
     assert_eq!(first.ended().0, 0);
     let record = "INSERT INTO outbox (kind, source_id, source_revision, payload, at) \
-                  VALUES ('opus.run.ended', 'nobody', 1, '{}', 0)";
+                  VALUES ('sanctum.seat.changed', 'nobody', 1, '{}', 0)";
     arca::testkit::by_hand(&place.at("home"), record);
     let started = Started::open(&place, &description);
     assert!(is_silent(&started, QUIET));

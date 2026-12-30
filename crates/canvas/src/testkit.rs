@@ -87,7 +87,7 @@ pub struct FakeFiles(Arc<Mutex<Written>>);
 
 #[derive(Default)]
 struct Written {
-    files: BTreeMap<(AthanorId, String), (FileAt, Revision)>,
+    files: BTreeMap<(AthanorId, String), FileAt>,
     count: u64,
     /// The one that is deleted once it was looked at, and what is written in
     /// its place.
@@ -149,21 +149,22 @@ impl FakeFiles {
         let blob = kept.await.expect("the file is kept");
         let mut held = lock(&self.0);
         let key = (own, path.to_owned());
-        let at = held.files.get(&key).map_or(1, |(_, at)| at.0 + 1);
+        let revision = Revision(held.files.get(&key).map_or(1, |it| it.revision.0 + 1));
         let file = FileAt {
             blob,
+            revision,
             size,
             drew_on,
         };
-        held.files.insert(key, (file, Revision(at)));
-        Revision(at)
+        held.files.insert(key, file);
+        revision
     }
 }
 
 /// What `args` draw by `person`'s Aqua on a canvas of their thread that has
 /// nothing.
 pub fn drawn(person: PersonId, args: &CanvasApplyArgs) -> Result<Drawn, Refusal> {
-    let batch = check(args)?;
+    let batch = check(args)?.works_out();
     let writing = Writing {
         by: By::aqua(person),
         sources: ScopeSet::new(),
@@ -208,31 +209,21 @@ pub async fn purges(canvas: &Canvas) -> Result<Delivery, StoreError> {
     canvas.parts.store().deliver(&purge).await
 }
 
-const CHANGED: Refusal = Refusal::new(
-    Class::Stale,
-    Reason::new("file_changed"),
-    "This file was written again since.",
-);
-
 impl Files for FakeFiles {
-    fn at(
-        &self,
-        rows: &AthanorRead<'_, '_>,
-        path: &str,
-        seen: Revision,
-    ) -> Result<FileAt, Refusal> {
+    fn at(&self, rows: &AthanorRead<'_, '_>, path: &str) -> Result<FileAt, Refusal> {
         let ScopeId::Athanor(own) = rows.scope() else {
             return Err(NOT_FOUND);
         };
         let mut held = lock(&self.0);
         let key = (own, path.to_owned());
-        let (file, at) = held.files.get(&key).cloned().ok_or(NOT_FOUND)?;
+        let file = held.files.get(&key).cloned().ok_or(NOT_FOUND)?;
         if let Some((_, with)) = held.anew.take_if(|(gone, _)| *gone == key) {
             let with = held.files.get(&(own, with)).cloned();
-            let (with, _) = with.expect("it is written");
-            held.files.insert(key, (with, at));
+            let with = with.expect("it is written");
+            let revision = file.revision;
+            held.files.insert(key, FileAt { revision, ..with });
         }
-        if at == seen { Ok(file) } else { Err(CHANGED) }
+        Ok(file)
     }
 }
 
@@ -272,7 +263,7 @@ impl FakeCanvas {
     }
 
     fn does(&self, by: By, args: &CanvasApplyArgs) -> Result<CanvasApplyAnswer, Refusal> {
-        let batch = check(args)?;
+        let batch = check(args)?.works_out();
         let brought = batch.brings().map(|bring| {
             let files = lock(&self.files);
             let bytes = files.get(&bring.file).ok_or(NOT_FOUND)?;

@@ -12,7 +12,7 @@
 use std::collections::BTreeSet;
 
 use arca::{AthanorTx, HomeRead, Record, Row, ScopedRead, ScopedTx, StoreError, Value};
-use prima::{AthanorId, Generation, PersonId, RunId, StandingId};
+use prima::{AthanorId, Generation, PersonId, RunId, Seq, StandingId};
 use sanctum::cards;
 
 use crate::core::program::Definition;
@@ -131,32 +131,42 @@ impl Record for Program {
     }
 }
 
+/// The program `name` as its person signed for it, for one that is given a
+/// credential: in its environment, or on what it asks a provider. `server` is
+/// what it is known by at the service.
+pub(super) fn as_signed(
+    (name, server): (&str, &str),
+    way: Option<Way>,
+    definition: &Definition,
+) -> Result<Option<cards::Program>, StoreError> {
+    let shown = definition.shown().map(|(entry, named)| {
+        let named = named.map(str::to_owned);
+        cards::EntryField { entry, named }
+    });
+    let environment: Vec<_> = shown.collect();
+    let keys = definition.keys.iter().map(|key| cards::ProgramKey {
+        entry: key.entry,
+        url: key.url.clone(),
+        placement: key.provider.placed(),
+    });
+    let keys: Vec<_> = keys.collect();
+    if environment.is_empty() && keys.is_empty() {
+        return Ok(None);
+    }
+    let digest = definition.digest(way);
+    Ok(Some(cards::Program {
+        name: name.to_owned(),
+        server: server.to_owned(),
+        definition: digest.map_err(|_| StoreError::Internal)?,
+        environment,
+        keys,
+    }))
+}
+
 impl Program {
-    /// It as its person signed for it, for one that is given a credential: in
-    /// its environment, or on what it asks a provider.
+    /// The same of this one.
     pub(crate) fn as_signed(&self) -> Result<Option<cards::Program>, StoreError> {
-        let shown = self.definition.shown().map(|(entry, field)| {
-            let field = field.to_owned();
-            cards::EntryField { entry, field }
-        });
-        let environment: Vec<_> = shown.collect();
-        let keys = self.definition.keys.iter().map(|key| cards::ProgramKey {
-            entry: key.entry,
-            url: key.url.clone(),
-            placement: key.provider.placed(),
-        });
-        let keys: Vec<_> = keys.collect();
-        if environment.is_empty() && keys.is_empty() {
-            return Ok(None);
-        }
-        let digest = self.definition.digest(self.way);
-        Ok(Some(cards::Program {
-            name: self.name.clone(),
-            server: self.server.clone(),
-            definition: digest.map_err(|_| StoreError::Internal)?,
-            environment,
-            keys,
-        }))
+        as_signed((&self.name, &self.server), self.way, &self.definition)
     }
 }
 
@@ -596,17 +606,19 @@ pub(crate) fn attached_now(home: &HomeRead<'_, '_, OpusTables>) -> Result<Vec<Ru
     home.many(ATTACHED_NOW, ()).map(named)
 }
 
-/// The sessions of `athanor` that have not ended: those `standing` started,
-/// or every one.
+/// The sessions of `athanor` that have not ended and began before the record
+/// at `before`: those `standing` started, or every one.
 pub(crate) fn attached_under(
     home: &impl HomeRows,
     athanor: AthanorId,
     standing: Option<StandingId>,
+    before: Seq,
 ) -> Result<Vec<RunId>, StoreError> {
     let (athanor, standing) = (athanor.to_string(), standing.map(|it| it.to_string()));
     let under = [
         ("athanor_id", Value::Text(&athanor)),
         ("standing_id", text(&standing)),
+        ("before", stored(before.0)),
     ];
     home.many(ATTACHED_UNDER, under).map(named)
 }

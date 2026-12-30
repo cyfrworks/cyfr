@@ -6,7 +6,7 @@
 //! turn was asked to act there.
 
 use arca::EitherRead;
-use prima::{Reason, SharedThreadId, ThreadId};
+use prima::{SharedThreadId, ThreadId};
 use sanctum::ops::{SharedThreadHandlers, SharedThreadRemove};
 
 use super::*;
@@ -42,21 +42,6 @@ impl Operation for Draw {
     }
 }
 
-const ELSEWHERE: Refusal = Refusal::new(
-    Class::NotFound,
-    Reason::new("not_found"),
-    "There is nothing here.",
-);
-
-/// The one door of this owner: `place` is compared with the thread before
-/// anything is opened.
-fn compared(thread: ThreadRef, place: Option<Place>) -> Result<(), Refusal> {
-    match place {
-        Some(place) if !place.is_of(thread) => Err(ELSEWHERE),
-        Some(_) | None => Ok(()),
-    }
-}
-
 /// What happens between the Gate's yes and the owner's transaction.
 type Meanwhile = Box<dyn FnOnce() -> BoxFuture<'static, ()> + Send>;
 
@@ -78,7 +63,7 @@ impl Home {
                 wait.await;
                 let drawn = store.write(Lane::Normal, move |tx| {
                     let thread = call.args().thread;
-                    compared(thread, call.place(tx)?)?;
+                    call.acts_in(tx, thread)?;
                     match thread {
                         ThreadRef::Own(_) => drop(call.enter(tx)?),
                         ThreadRef::Shared(thread) => drop(call.seat(tx, thread)?),
@@ -94,7 +79,7 @@ impl Home {
                 wait.await;
                 let kept = again.read(move |tx| {
                     let thread = call.args().thread;
-                    compared(thread, call.place(tx)?)?;
+                    call.acts_in(tx, thread)?;
                     let is_there = match (thread, call.read(tx)?) {
                         (ThreadRef::Own(_), EitherRead::Athanor(_)) => true,
                         (ThreadRef::Shared(_), EitherRead::Shared(_)) => true,
@@ -187,6 +172,35 @@ fn a_place_is_a_turns_own_thread_and_the_one_it_was_asked_beside() {
     let alone = Place::new(own(1), None);
     assert!(alone.is_of(ThreadRef::Own(own(1))));
     assert!(!alone.is_of(ThreadRef::Shared(there)));
+}
+
+/// What a turn was refused with is told again to that turn. Another of its
+/// person's may have been asked elsewhere, and is told that the key is taken:
+/// nothing of the thread, and not what the first was refused with.
+#[tokio::test]
+async fn a_refusal_is_told_again_to_the_turn_that_was_refused_and_to_no_other() {
+    let home = home();
+    let me = home.alice().await;
+    let there = home.makes(&me, "Studio").await;
+    let asks = async |caller: &Caller, is_first: bool| {
+        let first = move |_: Admitted<Draw>| -> BoxFuture<'static, Result<String, Refusal>> {
+            assert!(is_first, "it was refused already");
+            Box::pin(async { Err(Repeat::<Draw>::unanswerable()) })
+        };
+        let repeat = |_: Repeat<Draw>| -> BoxFuture<'static, Result<String, Refusal>> {
+            unreachable!("it was not answered")
+        };
+        let call = keyed("k1", in_thread(there));
+        let gate = home.sanctum.gate();
+        why(gate.answer::<Draw>(caller, call, first, repeat).await)
+    };
+    let person = person_of(&me);
+    let (_, beside) = home.turn(person, 1, Place::new(own(1), Some(there)));
+    let refused = asks(&beside, true).await;
+    assert_eq!(asks(&beside, false).await, refused);
+    let (_, elsewhere) = home.turn(person, 2, Place::new(own(1), None));
+    let taken = at(Class::Conflict, "idempotency_key_reused", Stage::Once);
+    assert_eq!(asks(&elsewhere, false).await, taken);
 }
 
 #[tokio::test]

@@ -199,7 +199,7 @@ Every upward dependency is inverted through an explicit trait port:
 | Fetching account-directory log bytes and an account's name | `sanctum::DirectoryTransport` | `cyfrd` | Pinned HTTP client |
 | Sending an outbound HTTP request that carries no credential, to a registry or an external tool server | `sanctum::OutwardHttp` | `cyfrd` | Pinned HTTP client under Prima's address policy |
 | What kind of own thread a canvas belongs to, and whether it is archived | `canvas::OwnThreads` | `aqua::ports::Threads` | Stateless (uses caller's `AthanorRead`) |
-| Reading one person's file at one revision when bringing a canvas asset | `canvas::Files` | `cyfrd` adapter over `opus::Files::at` | Stateless (uses caller's `AthanorRead`) |
+| Reading one person's file as it stands when bringing a canvas asset | `canvas::Files` | `cyfrd` adapter over `opus::Files::at` | Stateless (uses caller's `AthanorRead`) |
 | Executing a build order on Locus | `compendium::BuildRunner` | `opus::ports::BuildClient` | Locus client |
 | Reading committed Aqua messages and turns for Memory capture | `aqua_memory::CaptureSource` | `cyfrd::CaptureBridge` forwarding to `aqua::ports::Capture` | Stateless (uses caller's `WriteTx<'x>` and `CaptureScope<'_, 'x>`, preserving zero Cargo dependency between `aqua` and `aqua-memory`) |
 | Speaking a chat platform protocol | `prima::chat::ChatBridge` | Each crate under `crates/bridges/` | Attach orders via Sanctum |
@@ -320,7 +320,7 @@ The Gate returns `Admitted<Op>`, the sole capability accepted by handlers. Insid
 | `Health` | `GET /api/health`, `/api/health/ready` | Process liveness/readiness only | — |
 | `Telemetry` | `GET /api/health/metrics` (loopback listener only) | Listener binding; counts and timings only, no identifiers | — |
 
-**Non-HTTP admin socket.** `cyfrd`'s admin socket is a local Unix socket inside the home's runtime directory restricted to the home's OS user. It answers three fixed zero-argument queries (`roster`, `dump`, `link-text`) for `cyfrd admin` without HTTP, the Gate, or an `AdmissionEntry` ([cyfr-host.md](modules/cyfr-host.md) §3.1).
+**Non-HTTP admin socket.** `cyfrd`'s admin socket is a local Unix socket inside the home's runtime directory restricted to the home's OS user. It answers three fixed queries (`roster`, `dump`, `link-text`) and does two things about an outbox record that a consumer gave up on, by its number (`retry`, `dismiss`), for `cyfrd admin` without HTTP, the Gate, or an `AdmissionEntry` ([cyfr-host.md](modules/cyfr-host.md) §3.1).
 
 *Browser* and *machine* `Origin` rules are defined in [SECURITY.md](SECURITY.md) §8.1. The two operation doors enforce the rule matching whichever credential is presented. Emissary's route table ([emissary.md](modules/emissary.md) §3.2) and `prima::AdmissionEntry` bind directly to `contracts/admission.json`, and an automated check asserts parity across `contracts/admission.json`, code, and this table.
 
@@ -340,7 +340,7 @@ A share is a single owner's explicit grant of one credential of their vault to a
 
 ### 5.5 Speaking where others can read
 
-Every run and turn accumulates `read_scopes`: the scope it started in and every scope it has read since. A run, and a turn in a person's own thread, start with that person's athanor, and a run that a turn or another run asks for starts with all that one has read as well; a turn started in the context of a shared thread starts with that thread alone. Before writing into a shared thread, a pure function checks whether all currently seated members could have read every scope in `read_scopes`. If not, an `aloud` line prompts the acting person with the exact proposed text and source names. A turn's canvas batch follows the same rule through `canvas.apply`: its card shows everything the batch would put in front of others, and a batch too long to show whole is refused as `disclosure_too_long`, never summarized ([canvas.md](modules/canvas.md) §4.6). Persisted content carries its `source_scopes` forward—a note created from one thread still tags that source when loaded into a later turn.
+Every run and turn accumulates `read_scopes`: the scope it started in and every scope it has read since. A run and a turn start with their person's athanor. A run that a turn or another run asks for starts with all that one has read as well, and a turn asked beside a shared thread with that thread and all that was drawn on by what was last said there. Before writing into a shared thread, a pure function checks whether all currently seated members could have read every scope in `read_scopes`. If not, an `aloud` line prompts the acting person with the exact proposed text and source names. A turn's canvas batch follows the same rule through `canvas.apply`: its card shows everything the batch would put in front of others, and a batch too long to show whole is refused as `disclosure_too_long`, never summarized ([canvas.md](modules/canvas.md) §4.6). Persisted content carries its `source_scopes` forward—a note created from one thread still tags that source when loaded into a later turn.
 
 ### 5.6 Credentials
 

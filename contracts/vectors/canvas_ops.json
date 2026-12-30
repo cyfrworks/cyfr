@@ -791,6 +791,55 @@
           "ops": [{"add":{"is":{"note":{"text":"x"}},"node":"b"}}]
         }
       ]
+    },
+    {
+      "files": {
+        "data/brick.png": {
+          "picture": [4096,4096]
+        },
+        "data/moss.png": {
+          "picture": [2048,2048]
+        },
+        "data/oak.png": {
+          "picture": [4096,4096]
+        }
+      },
+      "name": "a scene holds a picture once for each way it is read, blocky and smooth",
+      "steps": [
+        {
+          "base": 0,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":1}},
+          "ops": [{"add":{"is":{"scene":{}},"node":"yard"}},{"bring":{"asset":"brick","file":"data/brick.png","seen":1}},{"bring":{"asset":"oak","file":"data/oak.png","seen":1}},{"bring":{"asset":"moss","file":"data/moss.png","seen":1}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","material":{"texture":"brick"},"size":{"x":1000,"y":1000,"z":1000}}},"node":"one"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","material":{"texture":"oak"},"size":{"x":1000,"y":1000,"z":1000}}},"node":"two"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","material":{"texture":"moss"},"size":{"x":1000,"y":1000,"z":1000}}},"node":"three"}},{"add":{"at":{"inside":"yard"},"is":{"solid":{"form":"cuboid","material":{"texture":"brick"},"size":{"x":1000,"y":1000,"z":1000}}},"node":"four"}}],
+          "then": {"batch":{"assets":[{"asset":"brick","blob":"sha256:7350e5c08ef169bcfce0bfa1899b5e23bc34d8753c2e1ac945d1f70e58a46a27","height":4096,"media":"png","size":1000,"texture_bytes":89478486,"width":4096},{"asset":"moss","blob":"sha256:db9c0b4b39c8414b35f2a3e4ffef30c23eaca1223428b1583d15bc090131e22c","height":2048,"media":"png","size":1000,"texture_bytes":22369622,"width":2048},{"asset":"oak","blob":"sha256:bf100d75cc22d7f6951a3e9b0178381978b84b8e6a261f9451110aaf53b519fa","height":4096,"media":"png","size":1000,"texture_bytes":89478486,"width":4096}],"at":1000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"geometry":"sha256:2a92a8946e5e69ee1ac6972deba065a937ede819d3a8925fa65da97f58e14732","inside":"yard","is":{"solid":{"form":"cuboid","material":{"texture":"brick"},"size":{"x":1000,"y":1000,"z":1000}}},"made":1,"node":"four","order":-12884901888},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"geometry":"sha256:2a92a8946e5e69ee1ac6972deba065a937ede819d3a8925fa65da97f58e14732","inside":"yard","is":{"solid":{"form":"cuboid","material":{"texture":"brick"},"size":{"x":1000,"y":1000,"z":1000}}},"made":1,"node":"one","order":0},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"geometry":"sha256:2a92a8946e5e69ee1ac6972deba065a937ede819d3a8925fa65da97f58e14732","inside":"yard","is":{"solid":{"form":"cuboid","material":{"texture":"moss"},"size":{"x":1000,"y":1000,"z":1000}}},"made":1,"node":"three","order":-8589934592},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"geometry":"sha256:2a92a8946e5e69ee1ac6972deba065a937ede819d3a8925fa65da97f58e14732","inside":"yard","is":{"solid":{"form":"cuboid","material":{"texture":"oak"},"size":{"x":1000,"y":1000,"z":1000}}},"made":1,"node":"two","order":-4294967296},{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":1,"is":{"scene":{}},"made":1,"node":"yard","order":0,"rect":{"h":400,"w":640,"x":0,"y":0}}],"revision":1}}
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"invalid_argument","reason":"scene_textures_too_large"}},
+          "ops": [{"set":{"node":"four","to":{"solid":{"material":{"blocky":true,"texture":"brick"}}}}}]
+        },
+        {
+          "base": 1,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":2}},
+          "ops": [{"set":{"node":"four","to":{"solid":{"material":{"blocky":true,"texture":"moss"}}}}}],
+          "then": {"batch":{"assets":[{"asset":"moss","blob":"sha256:db9c0b4b39c8414b35f2a3e4ffef30c23eaca1223428b1583d15bc090131e22c","height":2048,"media":"png","size":1000,"texture_bytes":22369622,"width":2048}],"at":2000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":2,"geometry":"sha256:2a92a8946e5e69ee1ac6972deba065a937ede819d3a8925fa65da97f58e14732","inside":"yard","is":{"solid":{"form":"cuboid","material":{"blocky":true,"texture":"moss"},"size":{"x":1000,"y":1000,"z":1000}}},"made":1,"node":"four","order":-12884901888}],"revision":2}}
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"refused":{"class":"invalid_argument","reason":"scene_textures_too_large"}},
+          "ops": [{"add":{"at":{"inside":"yard"},"is":{"voxels":{"blocks":[{"key":"a","material":{"texture":"oak"}}],"edge":1000,"fills":[{"block":"a","from":{"x":0,"y":0,"z":0},"to":{"x":1,"y":1,"z":1}}]}},"node":"wall"}}]
+        },
+        {
+          "base": 2,
+          "by": {"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},
+          "came": {"applied":{"more":0,"replaced":[],"revision":3}},
+          "ops": [{"add":{"at":{"inside":"yard"},"is":{"voxels":{"blocks":[{"key":"a","material":{"texture":"moss"}}],"edge":1000,"fills":[{"block":"a","from":{"x":0,"y":0,"z":0},"to":{"x":1,"y":1,"z":1}}]}},"node":"wall"}}],
+          "then": {"batch":{"assets":[{"asset":"moss","blob":"sha256:db9c0b4b39c8414b35f2a3e4ffef30c23eaca1223428b1583d15bc090131e22c","height":2048,"media":"png","size":1000,"texture_bytes":22369622,"width":2048}],"at":3000,"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"gone":[],"nodes":[{"by":{"person":"usr_01a09fee-045b-770b-b745-a62792bb8798","through":"hand"},"changed":3,"geometry":"sha256:000823deedba335d4a4a9b5b38ff1df07941e9b7be4dbdb4afce549d90b73775","inside":"yard","is":{"voxels":{"blocks":[{"key":"a","material":{"texture":"moss"}}],"edge":1000,"fills":[{"block":"a","from":{"x":0,"y":0,"z":0},"to":{"x":1,"y":1,"z":1}}]}},"made":3,"node":"wall","order":-17179869184}],"revision":3}}
+        }
+      ]
     }
   ],
   "comment": "What a batch of operations on a canvas comes to (canvas.md §4.5, §4.7). Each case begins with a canvas that has nothing, and does its steps in order: the operations `ops` of whoever `by` names, who had read the revision `base`. `came` is what they are answered, or the class and the reason they are refused with; `then` is the item every reader of `canvas.changes` is told, for a step that changed anything. `files` are those a batch may bring in: a model with its parts by place and name, or a picture with its edges. `came` and `then` are written by crates/canvas/src/scene/tests/vectors.rs (CANVAS_VECTORS=write), which holds the rules to them; Prism's application holds its own reader to `then`."

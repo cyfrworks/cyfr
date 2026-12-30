@@ -20,6 +20,7 @@ use prima::{Class, HomeId, Mark, Refusal};
 use sanctum::{Custody, Floor, Foundation, RestoreError, Unfollowed, Witness as _};
 use tokio::time::{Instant, sleep, timeout_at};
 
+use crate::admin::dumps;
 use crate::description::Description;
 use crate::listen::Listeners;
 use crate::scope::Scope;
@@ -397,7 +398,7 @@ pub(crate) async fn home(
     let left = |why| format!("what the last opening left cannot be settled: {why}");
     settled.map_err(|why| Stop::Faulted(left(why)))?;
     home.follow().await?;
-    home.start();
+    home.start(dumps(&description));
     // The last there is: nothing outside reaches the home before all of it is
     // at work. What began ends with `root` where one of these is not had.
     home.lets_in(Listeners::bind(&description).await?);
