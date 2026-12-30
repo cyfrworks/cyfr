@@ -133,11 +133,10 @@ impl Watch {
         self.rose.changed().await.is_ok()
     }
 
-    /// Whether one has, and is not heard of yet. Asking hears of it.
+    /// Whether one has, and is not heard of yet. Asking hears of it, and of
+    /// none that rises meanwhile without saying so: both are one look.
     pub fn has_risen(&mut self) -> bool {
-        let has_risen = self.rose.has_changed().unwrap_or(false);
-        self.rose.mark_unchanged();
-        has_risen
+        self.rose.borrow_and_update().has_changed()
     }
 }
 
@@ -1180,6 +1179,37 @@ mod tests {
         assert!(!watch.has_risen());
         heads.rises(head);
         assert!(watch.has_risen() && !watch.has_risen());
+    }
+
+    /// What rises as somebody asks is said then or the next time.
+    #[test]
+    fn none_that_rises_while_it_is_asked_is_lost() {
+        const ROUNDS: usize = 20_000;
+        let heads = Arc::new(Heads::default());
+        let head = HEAD.within(scope(1));
+        let mut watch = Watch::new(&heads);
+        watch.of([head]);
+        let (begins, ends) = (std::sync::Barrier::new(2), std::sync::Barrier::new(2));
+        std::thread::scope(|threads| {
+            threads.spawn(|| {
+                for _ in 0..ROUNDS {
+                    begins.wait();
+                    heads.rises(head);
+                    ends.wait();
+                }
+            });
+            let mut heard = 0;
+            for _ in 0..ROUNDS {
+                begins.wait();
+                let mut has_risen = false;
+                for _ in 0..20 {
+                    has_risen |= watch.has_risen();
+                }
+                ends.wait();
+                heard += usize::from(has_risen | watch.has_risen());
+            }
+            assert_eq!(heard, ROUNDS);
+        });
     }
 
     #[tokio::test]
