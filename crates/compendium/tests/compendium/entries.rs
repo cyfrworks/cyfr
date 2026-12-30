@@ -783,7 +783,10 @@ async fn the_room_of_a_version_is_taken_up_by_no_other() {
     assert_eq!(small.artifact(), large.artifact());
     let follows = async |staged: &Shipped| {
         let seed = home.compendium.seed();
-        let filling = seed.stage(athanor, &[staged.clone()]).await.unwrap();
+        let filling = seed
+            .stage(athanor, std::slice::from_ref(staged))
+            .await
+            .unwrap();
         let (compendium, large) = (home.compendium.clone(), large.clone());
         let followed = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
             let grant = arca::testkit::athanor(tx, athanor);
