@@ -812,6 +812,52 @@ test("nothing is kept of what was ended: no order of keys, buttons and windows m
   assert.deepEqual(asked(), ["allow_once"]);
 });
 
+test("a pointer's click is the press of the pointer that came up, by the button that went down, and of no other that is there", () => {
+  const { layer, button, home, wait, hand, page, window } = layered();
+  const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);
+  layer.take(line);
+  // The mouse goes down too soon, and Enter ends its press once the card is armed. A finger goes down on the same answer and stays. The mouse comes up: its click is no press, the finger's being there or not.
+  hand.down(button("Allow once"));
+  wait(GUARD_MS);
+  hand.enter(button("Allow once"));
+  hand.release(button("Allow once"), "Enter");
+  hand.down(button("Allow once"), 10);
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), []);
+  hand.off(button("Allow once"), 10, "pointercancel");
+  // A mouse's second button, in either order, and whichever comes up first: the left one's click is no press.
+  hand.down(button("Allow once"), 1, 1);
+  page.dispatch("mousedown", { target: button("Allow once"), button: 0 });
+  button("Allow once").dispatch("click", { pointerId: 1, detail: 1 });
+  hand.off(button("Allow once"), 1);
+  hand.down(button("Allow once"));
+  page.dispatch("mousedown", { target: button("Allow once"), button: 0 });
+  page.dispatch("mousedown", { target: button("Allow once"), button: 1 });
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), []);
+  // Enter or Space held while Tab takes the focus to the next answer and back chooses nothing as it comes up.
+  for (const key of ["Enter", " "] as const) {
+    if (key === "Enter") hand.enter(button("Allow once"));
+    else hand.space(button("Allow once"));
+    for (const shiftKey of [false, true]) page.dispatch("keydown", { target: button("Allow once"), key: "Tab", code: "Tab", shiftKey });
+    hand.release(button("Allow once"), key);
+  }
+  assert.deepEqual(asked(), []);
+  // A key held while the focus goes to the application's frame and back chooses nothing: it may have come up there.
+  hand.enter(button("Allow once"));
+  window.blur();
+  window.focus();
+  hand.release(button("Allow once"), "Enter");
+  assert.deepEqual(asked(), []);
+  // A button held while a script of the application moves the focus to its frame and back, with the window never without it, is a press as ever.
+  hand.down(button("Allow once"));
+  window.blur();
+  window.soon();
+  window.focus();
+  hand.up(button("Allow once"));
+  assert.deepEqual(asked(), ["allow_once"]);
+});
+
 test("a key whose coming up is never told costs the one press after it, and stands in the way of nothing more", () => {
   const { layer, button, home, wait, hand } = layered();
   const asked = () => home.sent.filter(({ t }) => t === "call").map(({ args }) => args.verdict);

@@ -13,6 +13,7 @@ use prima::{AthanorId, Class, PersonId, Reason, Refusal, ShareId, SharedThreadId
 use crate::Core;
 use crate::gate::{Found, NOWHERE};
 use crate::live::{Live, whose};
+use crate::people::Belief;
 use crate::rows::{Audience, EntryRow, ShareRow, ShareUse, Subject, ThreadState};
 use crate::tables::{Rows, RowsMut};
 
@@ -123,7 +124,8 @@ impl Shares {
         share: ShareId,
     ) -> Result<SharedUse<'x>, Refusal> {
         let core = &self.core;
-        let owner = core.judge.shared(&core.rows(tx), person, share)?;
+        let belief = Belief::of(core, tx);
+        let owner = core.judge.shared(&core.rows(tx), belief, person, share)?;
         let grant = AthanorGrant::mint(&core.cap, tx, owner.athanor, Access::Share, owner.standing);
         Ok(SharedUse {
             share,
@@ -168,6 +170,23 @@ pub(crate) fn revoke_all(core: &Core, tx: &WriteTx<'_>, athanor: AthanorId) -> R
     core.judge.end_all(&core.rows_mut(tx), athanor)
 }
 
+/// Whether `person` may use `share` in this transaction still: that very one,
+/// whatever else they could use in its place.
+pub(crate) fn stands(
+    core: &Core,
+    tx: &WriteTx<'_>,
+    person: PersonId,
+    share: ShareId,
+) -> Result<bool, Refusal> {
+    let belief = Belief::of(core, tx);
+    match core.judge.shared(&core.rows(tx), belief, person, share) {
+        Ok(_) => Ok(true),
+        Err(why) if why.class == Class::NotFound => Ok(false),
+        // Trouble of the home's own says nothing of it.
+        Err(why) => Err(why),
+    }
+}
+
 /// What is decided of shares.
 pub(crate) trait Sharing: Send + Sync {
     /// The owner of `share`, as found now, if `person` is of its audience
@@ -175,6 +194,7 @@ pub(crate) trait Sharing: Send + Sync {
     fn shared(
         &self,
         rows: &Rows<'_, '_>,
+        belief: Belief,
         person: PersonId,
         share: ShareId,
     ) -> Result<Found, Refusal>;
@@ -207,6 +227,7 @@ pub(crate) trait Sharing: Send + Sync {
     fn offered(
         &self,
         rows: &Rows<'_, '_>,
+        belief: Belief,
         person: PersonId,
     ) -> Result<Vec<(ShareRow, EntryRow)>, Refusal>;
 }
@@ -215,11 +236,12 @@ impl Sharing for Live {
     fn shared(
         &self,
         rows: &Rows<'_, '_>,
+        belief: Belief,
         person: PersonId,
         share: ShareId,
     ) -> Result<Found, Refusal> {
         let share = rows.share(share)?.ok_or(NOT_SHARED)?;
-        opened(rows, &share, person)?.ok_or(NOT_SHARED)
+        opened(rows, belief, &share, person)?.ok_or(NOT_SHARED)
     }
 
     fn count(
@@ -264,9 +286,10 @@ impl Sharing for Live {
     fn offered(
         &self,
         rows: &Rows<'_, '_>,
+        belief: Belief,
         person: PersonId,
     ) -> Result<Vec<(ShareRow, EntryRow)>, Refusal> {
-        offered(rows, person)
+        offered(rows, belief, person)
     }
 }
 
@@ -288,12 +311,18 @@ fn sits(rows: &Rows<'_, '_>, person: PersonId, thread: SharedThreadId) -> Result
     Ok(open && rows.seat(thread, person)?.is_some())
 }
 
-/// Whether `audience` has `person` in it now: someone the home lets in, and
-/// that very person or one with a seat in that thread where it names one.
-fn has(rows: &Rows<'_, '_>, audience: Audience, person: PersonId) -> Result<bool, Refusal> {
+/// Whether `audience`, as `owner` names it, has `person` in it now: someone
+/// the home lets in, and that very person where it names one, or one who sits
+/// in that thread with `owner`.
+fn has(
+    rows: &Rows<'_, '_>,
+    owner: PersonId,
+    audience: Audience,
+    person: PersonId,
+) -> Result<bool, Refusal> {
     let named = match audience {
         Audience::Person(one) => one == person,
-        Audience::Thread(thread) => sits(rows, person, thread)?,
+        Audience::Thread(thread) => sits(rows, owner, thread)? && sits(rows, person, thread)?,
         Audience::Everyone => true,
     };
     Ok(named && standing(rows, person)?.is_some())
@@ -301,16 +330,17 @@ fn has(rows: &Rows<'_, '_>, audience: Audience, person: PersonId) -> Result<bool
 
 /// The owner of `share`, as found now, if `person` may use it: it is live,
 /// they are of its audience and not its owner, a credential it is of may
-/// still be lent, and its owner stands.
+/// still be lent, and its owner stands and their account is believed.
 fn opened(
     rows: &Rows<'_, '_>,
+    belief: Belief,
     share: &ShareRow,
     person: PersonId,
 ) -> Result<Option<Found>, Refusal> {
     let Some(owner) = rows.athanor(share.athanor)?.map(|row| row.person) else {
         return Ok(None);
     };
-    if !share.live || person == owner || !has(rows, share.audience, person)? {
+    if !share.live || person == owner || !has(rows, owner, share.audience, person)? {
         return Ok(None);
     }
     if let Subject::Entry(entry) = share.subject {
@@ -319,6 +349,9 @@ fn opened(
             return Ok(None);
         }
     }
+    if !rows.person(owner)?.is_some_and(|row| belief.holds(&row)) {
+        return Ok(None);
+    }
     standing(rows, owner)
 }
 
@@ -326,11 +359,12 @@ fn opened(
 /// their ids.
 pub(crate) fn offered_to(
     rows: &Rows<'_, '_>,
+    belief: Belief,
     person: PersonId,
 ) -> Result<Vec<(ShareRow, Found)>, Refusal> {
     let mut offered = Vec::new();
     for share in rows.shares_to(person)? {
-        if let Some(owner) = opened(rows, &share, person)? {
+        if let Some(owner) = opened(rows, belief, &share, person)? {
             offered.push((share, owner));
         }
     }
@@ -341,10 +375,11 @@ pub(crate) fn offered_to(
 /// with the share it is used by.
 pub(crate) fn offered(
     rows: &Rows<'_, '_>,
+    belief: Belief,
     person: PersonId,
 ) -> Result<Vec<(ShareRow, EntryRow)>, Refusal> {
     let mut offered = Vec::new();
-    for (share, _) in offered_to(rows, person)? {
+    for (share, _) in offered_to(rows, belief, person)? {
         if let Subject::Entry(entry) = share.subject
             && let Some(entry) = rows.entry(entry)?
         {
@@ -359,9 +394,10 @@ pub(crate) fn offered(
 /// that is bound to methods and paths.
 fn may_be_shared(entry: &EntryRow) -> Result<(), Refusal> {
     match entry.kind {
-        CredentialKind::ApiKey | CredentialKind::Bundle => {}
+        CredentialKind::ApiKey => {}
         CredentialKind::Oauth => return Err(AN_ACCOUNT),
-        CredentialKind::OauthClient
+        CredentialKind::Bundle
+        | CredentialKind::OauthClient
         | CredentialKind::Registry
         | CredentialKind::Chat
         | CredentialKind::Signing => return Err(ATTACHES_NOWHERE),
@@ -409,7 +445,7 @@ pub(crate) fn may_share_with(
     audience: Audience,
 ) -> Result<(), Refusal> {
     match audience {
-        Audience::Person(person) if person == owner || !has(rows, audience, person)? => {
+        Audience::Person(person) if person == owner || !has(rows, owner, audience, person)? => {
             Err(NOBODY_ELSE)
         }
         Audience::Thread(thread) if !sits(rows, owner, thread)? => Err(NOWHERE),
@@ -443,9 +479,22 @@ fn end_where(
     athanor: AthanorId,
     ends: impl Fn(&ShareRow) -> bool,
 ) -> Result<(), Refusal> {
-    let made = rows.shares_of(athanor)?.into_iter();
-    made.filter(|share| share.live && ends(share))
-        .try_for_each(|share| end(rows, share))
+    let live = rows.live_shares_of(athanor)?.into_iter();
+    live.filter(ends).try_for_each(|share| end(rows, share))
+}
+
+/// Ends every share `person` made with `thread`, in the commit that takes
+/// their seat there away: they share with those they sit with.
+pub(crate) fn unseated(
+    rows: &RowsMut<'_, '_>,
+    thread: SharedThreadId,
+    person: PersonId,
+) -> Result<(), Refusal> {
+    let Some(owner) = rows.athanor_of(person)? else {
+        return Ok(());
+    };
+    let live = rows.live_shares_with(owner.id, thread)?;
+    live.into_iter().try_for_each(|share| end(rows, share))
 }
 
 /// Ends what is shared of a credential that was stored again as `now`, if
@@ -590,7 +639,8 @@ mod tests {
     }
 
     fn offered(core: &Core, tx: &WriteTx<'_>, person: PersonId) -> Vec<(ShareRow, EntryRow)> {
-        core.judge.offered(&core.rows(tx), person).unwrap()
+        let belief = Belief::of(core, tx);
+        core.judge.offered(&core.rows(tx), belief, person).unwrap()
     }
 
     #[tokio::test]
@@ -640,7 +690,9 @@ mod tests {
         let sanctum = home().await;
         let changed = after(&sanctum, |core, tx| {
             let rows = core.rows_mut(tx);
-            let enters = || [2, 3].map(|n| core.judge.shared(&rows, person(n), share(2)).is_ok());
+            let belief = Belief::of(core, tx);
+            let shared = |person| core.judge.shared(&rows, belief, person, share(2));
+            let enters = || [2, 3].map(|n| shared(person(n)).is_ok());
             assert_eq!(enters(), [true, true]);
             let row = rows.share(share(2))?.unwrap();
             share_with(&rows, row, Audience::Person(person(3)))?;
@@ -689,7 +741,9 @@ mod tests {
             let audience = Audience::Thread(thread);
             let row = rows.share(share(1))?.unwrap();
             share_with(&rows, row, audience)?;
-            let enters = || core.judge.shared(&rows, person(2), share(1)).is_ok();
+            let belief = Belief::of(&core, tx);
+            let shared = || core.judge.shared(&rows, belief, person(2), share(1));
+            let enters = || shared().is_ok();
             let shares = || may_share_with(&rows, person(1), audience).is_ok();
             assert_eq!((enters(), shares()), (true, true));
             let mut closed = rows.thread(thread)?.unwrap();

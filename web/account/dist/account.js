@@ -568,24 +568,8 @@
   __export(add_exports, {
     adding: () => adding,
     readDevice: () => readDevice,
-    run: () => run,
-    signInWithPasskey: () => signInWithPasskey
+    run: () => run
   });
-
-  // app_sign_in.js
-  var APP = "CYFR-App/1";
-  var APP_TITLE = "Sign in to CYFR";
-  function readAppSignIn(params, userAgent) {
-    if (params.get("app") !== "1" || !userAgent.split(" ").includes(APP)) return null;
-    const attempt2 = params.get("attempt");
-    const named2 = params.get("known");
-    const known = named2 ? named2.split(",") : [];
-    if (!unb64(attempt2, 32) || named2 === null || !known.every(isDigest)) refuse("bad_link");
-    return { attempt: attempt2, known };
-  }
-  var listedOf = (state, kids) => kids.find((kid2) => state.keys.some((key) => key.kind === "device" && key.kid === kid2));
-  var doneFragment = ({ attempt: attempt2 }, { identifier: identifier2, kid: kid2 }) => `done=${identifier2}&kid=${kid2}&attempt=${attempt2}`;
-  var noneFragment = ({ attempt: attempt2 }) => `none&attempt=${attempt2}`;
 
   // registry.js
   var PROTOCOL2 = "cyfr-registry-request/v2";
@@ -864,133 +848,6 @@
     };
   }
 
-  // view.js
-  var WORDS = {
-    unreachable: "CYFR could not be reached. Check your connection and try again.",
-    expired: "This request has expired. Start again at your CYFR.",
-    too_large: "This link does not work here.",
-    invalid_fragment: "This link does not work here.",
-    bad_link: "This link does not work here.",
-    bad_config: "This page is not set up correctly. Try again later.",
-    gone: "This account no longer exists.",
-    not_found: "This account is not known here.",
-    no_account: "That passkey does not belong to an account here.",
-    unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
-    not_proven: "That passkey could not be checked. Try again.",
-    no_passkey: "This account has no passkey. Add one with your recovery code first.",
-    name_taken: "That name is taken. Choose another.",
-    name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
-    policy_changed: "The terms changed. Accept them to finish.",
-    name_unknown: "No one has that @name yet. Check what you typed.",
-    not_a_code: "That is not a recovery code. Check what you typed.",
-    typo: "That recovery code has a typo. Check each group.",
-    code_replaced: "That recovery code no longer works.",
-    other_code: "That recovery code is for another account.",
-    stale_head: "Your account changed meanwhile. Start again.",
-    duplicate_key: "That is already on your account.",
-    cancelled: "The passkey was not used. Try again.",
-    made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
-    already_held: "This device or password manager already has your passkey. Make the new one on another.",
-    timed_out: "That took too long. Try again.",
-    no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
-    rate_limited: "Too many tries. Wait a minute and try again."
-  };
-  var UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here. Ask for the change again at your CYFR.";
-  function words(error) {
-    if (error instanceof Unreachable) return WORDS.unreachable;
-    if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
-    if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
-    if (refusedPasskey(error)) return WORDS.cancelled;
-    if (error?.name === "InvalidStateError") return WORDS.already_held;
-    return "Something went wrong. Try again.";
-  }
-  var $ = (doc, id) => doc.getElementById(id);
-  function only(doc, id) {
-    for (const section of doc.querySelectorAll("main > section")) section.hidden = section.id !== id;
-  }
-  function say(doc, id, text2) {
-    const element2 = $(doc, id);
-    element2.textContent = text2;
-    element2.hidden = text2 === "";
-  }
-  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
-  var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR" : audience;
-  function tell(doc, id, error) {
-    say(doc, id, words(error));
-    const request = error.detail?.request;
-    if (request?.purpose !== "sign_in") return;
-    const again = $(doc, "start-again");
-    again.textContent = `Start again at ${cyfrAt(request.audience)}`;
-    again.setAttribute("href", request.return);
-    again.hidden = false;
-  }
-  var refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError";
-  async function attempt(doc, button, errorId, action) {
-    button.disabled = true;
-    say(doc, errorId, "");
-    try {
-      await action();
-    } catch (error) {
-      tell(doc, errorId, error);
-      button.hidden = Boolean(error.detail?.request);
-    } finally {
-      button.disabled = false;
-    }
-  }
-  function keyRow(doc, { kid: kid2, label, current: current2 }, remove) {
-    const row = doc.createElement("li");
-    row.setAttribute("data-kid", kid2);
-    const text2 = doc.createElement("span");
-    text2.textContent = label;
-    row.append(text2);
-    if (current2) return row;
-    const ask = doc.createElement("button");
-    ask.type = "button";
-    ask.textContent = "Remove";
-    ask.addEventListener("click", () => {
-      const question = doc.createElement("span");
-      question.textContent = `Remove ${label}? It stops working at every CYFR.`;
-      const yes = doc.createElement("button");
-      yes.type = "button";
-      yes.className = "danger";
-      yes.textContent = "Remove";
-      yes.addEventListener("click", () => remove(yes));
-      const keep = doc.createElement("button");
-      keep.type = "button";
-      keep.textContent = "Keep";
-      keep.addEventListener("click", () => row.replaceChildren(text2, ask));
-      row.replaceChildren(text2, question, yes, keep);
-    });
-    row.append(ask);
-    return row;
-  }
-  function factRow(doc, [label, lines]) {
-    const term = doc.createElement("dt");
-    term.textContent = label;
-    const value = doc.createElement("dd");
-    value.append(
-      ...lines.map((line) => {
-        const text2 = doc.createElement("bdi");
-        text2.textContent = line;
-        return text2;
-      })
-    );
-    return [term, value];
-  }
-  function drawCode(doc, slot, code) {
-    const groups = code.split("-");
-    slot.replaceChildren(
-      ...groups.flatMap((group, i) => i < groups.length - 1 ? [doc.createTextNode(`${group}-`), doc.createElement("wbr")] : [doc.createTextNode(group)])
-    );
-  }
-  async function copyCode(button, code, clipboard = globalThis.navigator?.clipboard) {
-    try {
-      await clipboard.writeText(code);
-      button.textContent = "Copied";
-    } catch (_error) {
-    }
-  }
-
   // local_time.js
   var FORM = { day: "numeric", month: "short", year: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" };
   function shownTime(at, locale = void 0, seconds = false) {
@@ -1075,10 +932,6 @@
   async function newPasskey(env2, identifier2, name, exclude = []) {
     return passkeyAdded(await env2.passkeys.create({ userId: userId(identifier2), name, challenge: env2.random(32), exclude }));
   }
-  function endAppSignIn(doc, env2, app, answer2) {
-    only(doc, "signed-in");
-    env2.end(doneFragment(app, answer2));
-  }
   async function appendOnce(dir, identifier2, entry, retry, refused = () => {
   }) {
     if (retry) {
@@ -1117,6 +970,144 @@
     return `${what}${current2 ? " (the passkey in use)" : ""}, added ${shownTime(at, locale)}`;
   }
 
+  // view.js
+  var WORDS = {
+    unreachable: "CYFR could not be reached. Check your connection and try again.",
+    expired: "This request has expired. Start again at your CYFR.",
+    too_large: "This link does not work here.",
+    invalid_fragment: "This link does not work here.",
+    bad_link: "This link does not work here.",
+    bad_config: "This page is not set up correctly. Try again later.",
+    gone: "This account no longer exists.",
+    not_found: "This account is not known here.",
+    no_account: "That passkey does not belong to an account here.",
+    unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
+    not_proven: "That passkey could not be checked. Try again.",
+    no_passkey: "This account has no passkey. Add one with your recovery code first.",
+    name_taken: "That name is taken. Choose another.",
+    name_empty: "Type your @name.",
+    name_invalid: "Use lowercase letters, digits and single hyphens, 39 at most.",
+    policy_changed: "The terms changed. Accept them to finish.",
+    code_empty: "Type your recovery code.",
+    not_a_code: "That is not a recovery code. Check what you typed.",
+    typo: "That recovery code has a typo. Check each group.",
+    code_replaced: "That recovery code no longer works.",
+    other_code: "That recovery code is for another account.",
+    stale_head: "Your account changed meanwhile. Start again.",
+    duplicate_key: "That is already on your account.",
+    cancelled: "The passkey was not used. Try again.",
+    made_not_added: "A new passkey was made on your device but was not added to your account, so it signs in nowhere. Press Add a passkey to try again, or delete that passkey from your device.",
+    already_held: "This device or password manager already has your passkey. Make the new one on another.",
+    timed_out: "That took too long. Try again.",
+    no_public_key: "This browser's passkeys do not work here. Use Safari, Chrome or Firefox.",
+    rate_limited: "Too many tries. Wait a minute and try again."
+  };
+  var UNSHOWN = "This page cannot show the whole change it is asked to sign, so nothing can be signed here. Ask for the change again at your CYFR.";
+  function words(error) {
+    if (error instanceof Unreachable) return WORDS.unreachable;
+    if (error instanceof Refusal && ["record", "title"].includes(error.detail.field)) return UNSHOWN;
+    if (error instanceof Refusal) return WORDS[error.reason] ?? "Something went wrong. Try again.";
+    if (refusedPasskey(error)) return WORDS.cancelled;
+    if (error?.name === "InvalidStateError") return WORDS.already_held;
+    return "Something went wrong. Try again.";
+  }
+  var $ = (doc, id) => doc.getElementById(id);
+  function only(doc, id) {
+    for (const section of doc.querySelectorAll("main > section")) section.hidden = section.id !== id;
+  }
+  function say(doc, id, text2) {
+    const element2 = $(doc, id);
+    element2.textContent = text2;
+    element2.hidden = text2 === "";
+  }
+  var PRIVATE = /^http:\/\/h-[a-z2-7]{16}\.localhost(?::[0-9]+)?$/;
+  var cyfrAt = (audience) => PRIVATE.test(audience) ? "your CYFR" : audience;
+  function tell(doc, id, error) {
+    say(doc, id, words(error));
+    if (error.detail?.request) showWayBack(doc, error.detail.request);
+  }
+  function showWayBack(doc, request) {
+    const again = $(doc, "start-again");
+    again.textContent = `${request.purpose === "sign_in" ? "Start again at" : "Go back to"} ${cyfrAt(request.audience)}`;
+    again.setAttribute("href", request.return);
+    again.hidden = false;
+  }
+  var refusedPasskey = (error) => error?.name === "NotAllowedError" || error?.name === "AbortError";
+  async function attempt(doc, button, errorId, action) {
+    if (button.getAttribute("aria-disabled") === "true") return;
+    const others = [...doc.querySelectorAll("main button")].filter((other) => other !== button && !other.disabled);
+    for (const other of others) other.disabled = true;
+    button.setAttribute("aria-disabled", "true");
+    say(doc, errorId, "");
+    try {
+      await action();
+    } catch (error) {
+      tell(doc, errorId, error);
+      button.hidden = Boolean(error.detail?.request);
+      if (button.offsetParent === null) focusOn($(doc, errorId));
+    } finally {
+      button.removeAttribute("aria-disabled");
+      for (const other of others) other.disabled = false;
+    }
+  }
+  function focusOn(element2) {
+    element2.tabIndex = -1;
+    element2.focus();
+  }
+  function keyRow(doc, { kid: kid2, label, current: current2 }, remove) {
+    const row = doc.createElement("li");
+    row.setAttribute("data-kid", kid2);
+    const text2 = doc.createElement("span");
+    text2.textContent = label;
+    row.append(text2);
+    if (current2) return row;
+    const ask = doc.createElement("button");
+    ask.type = "button";
+    ask.textContent = "Remove";
+    ask.addEventListener("click", () => {
+      const question = doc.createElement("span");
+      question.textContent = `Remove ${label}? It stops working at every CYFR.`;
+      const yes = doc.createElement("button");
+      yes.type = "button";
+      yes.className = "danger";
+      yes.textContent = "Remove";
+      yes.addEventListener("click", () => remove(yes));
+      const keep = doc.createElement("button");
+      keep.type = "button";
+      keep.textContent = "Keep";
+      keep.addEventListener("click", () => row.replaceChildren(text2, ask));
+      row.replaceChildren(text2, question, yes, keep);
+    });
+    row.append(ask);
+    return row;
+  }
+  function factRow(doc, [label, lines]) {
+    const term = doc.createElement("dt");
+    term.textContent = label;
+    const value = doc.createElement("dd");
+    value.append(
+      ...lines.map((line) => {
+        const text2 = doc.createElement("bdi");
+        text2.textContent = line;
+        return text2;
+      })
+    );
+    return [term, value];
+  }
+  function drawCode(doc, slot, code) {
+    const groups = code.split("-");
+    slot.replaceChildren(
+      ...groups.flatMap((group, i) => i < groups.length - 1 ? [doc.createTextNode(`${group}-`), doc.createElement("wbr")] : [doc.createTextNode(group)])
+    );
+  }
+  async function copyCode(button, code, clipboard = globalThis.navigator?.clipboard) {
+    try {
+      await clipboard.writeText(code);
+      button.textContent = "Copied";
+    } catch (_error) {
+    }
+  }
+
   // pages/add.js
   async function readDevice(params) {
     const pub = unb64(params.get("key"), 32);
@@ -1138,56 +1129,18 @@
       send: () => place.directory.append(session.identifier, signed3)
     };
   }
-  async function signInWithPasskey(env2, place, { known }, device, going) {
-    const session = await namedByPasskey(env2, place.directory);
-    const { identifier: identifier2, state } = session;
-    const listed2 = listedOf(state, [device.kid, ...known]);
-    if (listed2) return { identifier: identifier2, kid: listed2 };
-    if (!going()) return null;
-    const entry = await deviceAdded(env2, session, device);
-    if (!going()) return null;
-    await place.directory.append(identifier2, entry);
-    return { identifier: identifier2, kid: device.kid };
-  }
-  var NOT_TAKEN = /* @__PURE__ */ new Set(["no_account", "unknown_passkey", "not_proven"]);
-  async function runApp(doc, env2, app, ask) {
-    doc.title = APP_TITLE;
-    only(doc, "app");
-    let ended = false;
-    const end = (then) => {
-      if (ended) return;
-      ended = true;
-      then();
-    };
-    const none = () => end(() => env2.end(noneFragment(app)));
-    $(doc, "app-back").addEventListener("click", (event) => {
-      event.preventDefault();
-      none();
-    });
-    try {
-      const answer2 = await ask(() => !ended);
-      end(() => endAppSignIn(doc, env2, app, answer2));
-    } catch (error) {
-      if (refusedPasskey(error) || NOT_TAKEN.has(error?.reason)) none();
-      else if (!ended) say(doc, "app-error", words(error));
-    }
-  }
   async function run(doc, env2) {
     let device;
     let place;
-    let app;
     try {
       const params = new URLSearchParams(env2.location.hash.slice(1));
       device = await readDevice(params);
-      app = readAppSignIn(params, env2.userAgent);
       place = await here(env2);
     } catch (error) {
-      if (app) return runApp(doc, env2, app, () => Promise.reject(error));
       say(doc, "refused-text", words(error));
       only(doc, "refused");
       return;
     }
-    if (app) return runApp(doc, env2, app, (going) => signInWithPasskey(env2, place, app, device, going));
     $(doc, "device-code").textContent = shortCode(device.kid);
     only(doc, "ask");
     const flow = adding(env2, place, device);
@@ -1196,15 +1149,15 @@
       only(doc, "added");
     };
     const button = $(doc, "add");
-    button.addEventListener(
-      "click",
-      () => attempt(doc, button, "ask-error", async () => {
-        if (await flow.sign() === "listed") return only(doc, "added");
-        only(doc, "sending");
-        await attempt(doc, $(doc, "retry"), "sending-error", send);
-      })
-    );
     const retry = $(doc, "retry");
+    button.addEventListener("click", async () => {
+      let signed3 = null;
+      await attempt(doc, button, "ask-error", async () => signed3 = await flow.sign());
+      if (signed3 === "listed") only(doc, "added");
+      if (signed3 !== "signed") return;
+      only(doc, "sending");
+      await attempt(doc, retry, "sending-error", send);
+    });
     retry.addEventListener("click", () => attempt(doc, retry, "sending-error", send));
   }
 
@@ -1431,8 +1384,9 @@
   }
   var codeFor = (identifier2, secret) => encodeRecoveryCode(identifier2, secret);
   async function readCode(text2) {
+    if (!text2.trim()) refuse("code_empty");
     const read2 = await decodeRecoveryCode(text2);
-    if (read2.error) throw new Refusal(read2.error);
+    if (read2.error) refuse(read2.error);
     return { identifier: read2.identifier, key: await recoveryKey(fromB64url(read2.secret)) };
   }
 
@@ -1441,7 +1395,7 @@
   __export(sign_exports, {
     describe: () => describe,
     goBack: () => goBack,
-    offer: () => offer,
+    isLate: () => isLate,
     readSigned: () => readSigned,
     run: () => run3,
     showAsked: () => showAsked,
@@ -1517,9 +1471,6 @@
       ...request.purpose === "registry" ? { signer } : {}
     };
   }
-  function newPasskey2(request, identifier2, key) {
-    return { challenge: request.challenge, identifier: identifier2, key };
-  }
   function fragment(object) {
     return b64(utf8(jcs(object)));
   }
@@ -1558,8 +1509,9 @@
     $(doc, `${id}-facts`).replaceChildren(...(change ? change.facts : []).flatMap((fact) => factRow(doc, fact)));
     $(doc, `${id}-by`).textContent = `Asked by ${cyfrAt(request.audience)}, where your answer goes. Close this page if you did not expect that.`;
   }
+  var isLate = (request, now) => now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity);
   function current(request, now) {
-    if (now >= Math.min(request.expires_at, request.registry_request?.expires_at ?? Infinity)) refuse("expired", { request });
+    if (isLate(request, now)) refuse("expired", { request });
     return request;
   }
   function readSigned(text2, now) {
@@ -1594,14 +1546,6 @@
     const identifier2 = assertion.identifier ?? request.registry_request.identifier;
     return `${request.return}#${fragment(answer(request, { ...assertion, identifier: identifier2 }, chosen.kid))}`;
   }
-  async function offer(request, name, env2) {
-    if (!isHandle(name)) refuse("name_invalid");
-    const place = await here(env2);
-    const identifier2 = (await place.registry.handle(name)).answer?.identifier;
-    if (!identifier2) refuse("name_unknown");
-    const { credentialId, pub } = await env2.passkeys.create({ userId: userId(identifier2), name: `@${name}`, challenge: env2.random(32) });
-    return `${request.return}#${fragment(newPasskey2(request, identifier2, await keyOf({ pub, credentialId })))}`;
-  }
   async function run3(doc, env2) {
     let request;
     try {
@@ -1613,14 +1557,8 @@
       return;
     }
     $(doc, "recover-link").setAttribute("href", `recover#request=${env2.location.hash.slice(1)}`);
-    $(doc, "offer-start").addEventListener("click", () => only(doc, "offer"));
-    $(doc, "offer-back").addEventListener("click", () => only(doc, "ask"));
-    const make = $(doc, "offer-make");
-    make.addEventListener(
-      "click",
-      () => attempt(doc, make, "offer-error", () => goBack(request, env2, () => offer(request, $(doc, "offer-name").value.trim().toLowerCase(), env2)))
-    );
-    $(doc, "offer-way").hidden = request.purpose !== "sign_in";
+    $(doc, "new-link").setAttribute("href", `new#request=${env2.location.hash.slice(1)}`);
+    $(doc, "new-way").hidden = request.purpose !== "sign_in";
     only(doc, "ask");
     const button = $(doc, "use-passkey");
     button.addEventListener("click", () => attempt(doc, button, "ask-error", () => goBack(request, env2, () => sign(request, env2))));
@@ -1742,6 +1680,11 @@
     } catch (_error) {
     }
   }
+  function readName(typed) {
+    const name = typed.trim().toLowerCase();
+    if (!name) refuse("name_empty");
+    return isHandle(name) ? name : refuse("name_invalid");
+  }
   var Creation = class _Creation {
     /** A creation at this page's directory. */
     static async open(env2) {
@@ -1756,12 +1699,13 @@
       this.key = null;
       this.attempt = null;
     }
-    /** Whether `name` can be claimed: resolves, or throws `name_invalid` or `name_taken`. */
-    async check(name) {
-      if (!isHandle(name)) refuse("name_invalid");
+    /** The name `typed`, which can be claimed: throws as `readName` does, or `name_taken`. */
+    async check(typed) {
+      const name = readName(typed);
       const found = await this.registry.handle(name);
       if (found.answer) refuse("name_taken");
       if (found.error !== "handle_not_found") refuse(found.error);
+      return name;
     }
     /**
      * "That's me": draw the recovery secret, sign the genesis with
@@ -1810,12 +1754,16 @@
     }
     /** A new name for an account whose name was taken meanwhile; its claim is signed when sent. */
     rename(name) {
-      if (!isHandle(name)) refuse("name_invalid");
       this.keep({ name, claim: null });
     }
     /** The person accepted the policy this page's configuration names now, the registry having asked for it. */
     acceptPolicy() {
       this.keep({ accepted: this.config.policy.version, accept: null });
+    }
+    /** The account made and its passkey, as `sign` takes them: no other the browser holds may answer for it. */
+    made() {
+      const { identifier: identifier2, add_key: { key } } = this.attempt;
+      return { identifier: identifier2, key };
     }
     keep(fields2) {
       this.attempt = { ...this.attempt, ...fields2 };
@@ -1886,7 +1834,7 @@
     let request = null;
     let creation;
     try {
-      if (params.get("request")) request = readSigned(params.get("request"), env2.now());
+      if (params.get("request")) request = readRequest(parseFragment(params.get("request")));
       if (request && request.purpose !== "sign_in") refuse("bad_link");
       creation = await Creation.open(env2);
     } catch (error) {
@@ -1905,7 +1853,14 @@
     nameInput.addEventListener("input", ready);
     accept.addEventListener("change", ready);
     ready();
-    const finish = () => only(doc, request ? "done-return" : "done");
+    if (request) showAsked(doc, "return-what", request);
+    const finish = () => {
+      env2.readdress(request ? `sign#${params.get("request")}` : "devices");
+      if (!request) return only(doc, "done");
+      if (!isLate(request, env2.now())) return only(doc, "done-return");
+      showWayBack(doc, request);
+      only(doc, "done-late");
+    };
     const proceed = async () => {
       only(doc, "working");
       say(doc, "working-error", "");
@@ -1927,6 +1882,7 @@
         }
         say(doc, "working-error", words(error));
         $(doc, "retry").hidden = false;
+        focusOn($(doc, "working-error"));
       }
     };
     const kept = creation.attempts.list();
@@ -1949,8 +1905,7 @@
     create.addEventListener(
       "click",
       () => attempt(doc, create, "choose-error", async () => {
-        const name = nameInput.value.trim().toLowerCase();
-        await creation.check(name);
+        const name = await creation.check(nameInput.value);
         const code = await creation.begin(name);
         drawCode(doc, $(doc, "code"), code);
         $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code);
@@ -1972,9 +1927,7 @@
     rename.addEventListener(
       "click",
       () => attempt(doc, rename, "rename-error", async () => {
-        const name = $(doc, "rename-name").value.trim().toLowerCase();
-        await creation.check(name);
-        creation.rename(name);
+        creation.rename(await creation.check($(doc, "rename-name").value));
         await proceed();
       })
     );
@@ -1991,7 +1944,7 @@
       })
     );
     const go = $(doc, "continue");
-    go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env2, () => sign(request, env2))));
+    go.addEventListener("click", () => attempt(doc, go, "return-error", () => goBack(request, env2, () => sign(request, env2, creation.made()))));
   }
 
   // pages/recover.js
@@ -2009,7 +1962,7 @@
       return recovery2;
     }
     constructor(env2, place, identifier2, key) {
-      Object.assign(this, { env: env2, place, identifier: identifier2, key, state: null, entries: null, fresh: null, pending: null, landed: null, called: null });
+      Object.assign(this, { env: env2, place, identifier: identifier2, key, state: null, entries: null, pending: null, landed: null, called: null });
     }
     /** The log as it is now, which must still list this code's key: throws `code_replaced`. */
     async reread() {
@@ -2045,41 +1998,38 @@
       await this.reread();
       if (this.state.keys.some((key) => key.kid === kid2)) await this.submit(await this.sign("remove_key", { kid: kid2 }));
     }
-    /** Draw a new code; it is shown and saved before `addCode` or `replace` names it. */
+    /** A new code and its key: the code is shown and saved before `addCode` or `replace` is given the key. */
     async drawCode() {
-      this.fresh = await drawRecovery(this.env.random);
-      const code = await codeFor(this.identifier, this.fresh.secret);
-      this.fresh.secret.fill(0);
-      return code;
+      const { secret, key } = await drawRecovery(this.env.random);
+      const code = await codeFor(this.identifier, secret);
+      secret.fill(0);
+      return { code, key };
     }
-    async addCode() {
+    async addCode(key) {
       await this.reread();
-      return this.submit(await this.sign("add_recovery", { recovery: [...this.state.recovery, this.fresh.key.pubText] }));
+      return this.submit(await this.sign("add_recovery", { recovery: [...this.state.recovery, key.pubText] }));
     }
-    /** Every key removed and the new code the only one: the account starts again from that code. */
-    async replace() {
+    /** Every key removed and the new code's `key` the only one: the account starts again from that code. */
+    async replace(key) {
       await this.reread();
-      return this.submit(await this.sign("recover", { keys: [], recovery: [this.fresh.key.pubText] }));
+      return this.submit(await this.sign("recover", { keys: [], recovery: [key.pubText] }), key);
     }
     sign(kind, own) {
       return signWith(next(this.state, kind, own, { at: this.env.now(), signer: this.key.signer }), this.key);
     }
     /**
      * Append `entry`, then read the log again; with no entry, retry the one
-     * still pending. An entry stays pending until a read shows it: after a
-     * lost response, or a read that failed (`appendOnce`).
+     * still pending. Once it lands, `key` signs what follows. An entry stays
+     * pending until a read shows it: after a lost response, or a read that
+     * failed (`appendOnce`).
      */
-    async submit(entry) {
+    async submit(entry, key = this.key) {
       const retry = entry === void 0;
-      if (!retry) this.pending = entry;
-      const landed = this.pending;
-      const { kind } = landed;
-      const read2 = await appendOnce(this.place.directory, this.identifier, landed, retry, () => this.pending = null);
+      if (!retry) this.pending = { entry, key };
+      const landing = this.pending;
+      const read2 = await appendOnce(this.place.directory, this.identifier, landing.entry, retry, () => this.pending = null);
       this.pending = null;
-      this.landed = landed;
-      if (kind === "recover") this.key = this.fresh.key;
-      if (kind === "recover" || kind === "add_recovery") this.fresh = null;
-      Object.assign(this, read2);
+      Object.assign(this, read2, { landed: landing.entry, key: landing.key });
     }
   };
   async function run5(doc, env2) {
@@ -2154,18 +2104,18 @@
     });
     const addPasskey = $(doc, "add-passkey");
     addPasskey.addEventListener("click", () => act(addPasskey, () => recovery2.addPasskey()));
-    const showCode = async (then) => {
-      const code = await recovery2.drawCode();
+    const showCode = async (change2) => {
+      const { code, key } = await recovery2.drawCode();
       drawCode(doc, $(doc, "code"), code);
       $(doc, "copy").textContent = "Copy";
       $(doc, "copy").onclick = () => copyCode($(doc, "copy"), code);
-      afterSaved = then;
+      afterSaved = () => change2(key);
       only(doc, "show-code");
     };
     const addCode = $(doc, "add-code");
-    addCode.addEventListener("click", () => attempt(doc, addCode, "account-error", () => showCode(() => recovery2.addCode())));
+    addCode.addEventListener("click", () => attempt(doc, addCode, "account-error", () => showCode((key) => recovery2.addCode(key))));
     const replace = $(doc, "replace");
-    replace.addEventListener("click", () => attempt(doc, replace, "account-error", () => showCode(() => recovery2.replace())));
+    replace.addEventListener("click", () => attempt(doc, replace, "account-error", () => showCode((key) => recovery2.replace(key))));
     $(doc, "print").addEventListener("click", () => env2.print());
     const saved = $(doc, "saved");
     saved.addEventListener("click", () => {
@@ -2194,15 +2144,21 @@
     storage: storage(),
     now: () => Date.now(),
     random: (size) => crypto.getRandomValues(new Uint8Array(size)),
-    navigate: (url) => window.location.assign(url),
-    // The address alone changes: the page goes on showing what it shows.
-    end: (fragment2) => window.history.replaceState(null, "", `#${fragment2}`),
-    userAgent: navigator.userAgent,
+    navigate: (url) => window.location.replace(url),
+    // The address alone changes: the page goes on showing what it shows, and
+    // loaded again it is the page of its new address.
+    readdress: (address) => window.history.replaceState(null, "", address),
     print: () => window.print()
   };
   window.addEventListener("hashchange", () => {
     document.body.hidden = true;
     window.location.reload();
+  });
+  document.addEventListener("click", (event) => {
+    const link2 = event.target.closest("a[data-in-place]");
+    if (!link2 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    env.navigate(link2.href);
   });
   PAGES[document.body.dataset.page]?.run(document, env);
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js", { scope: "./" }).catch(() => {

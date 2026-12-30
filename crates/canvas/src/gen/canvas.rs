@@ -22,7 +22,7 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for CanvasActArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.did)?;
+            ::prima::op::check_within("did", &self.did)?;
             ::prima::op::check_text("node", &self.node, 1, 64)?;
             ::prima::op::check_text("seen", &self.seen, 71, 71)?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
@@ -105,9 +105,14 @@ pub mod canvas {
                 9007199254740991,
             )?;
             ::prima::op::check_len("ops", self.ops.len(), 1, 256)?;
-            for item in &self.ops {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "ops",
+                &self.ops,
+                |item| {
+                    ::prima::op::check_within("ops", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             Ok(())
         }
@@ -252,7 +257,7 @@ pub mod canvas {
             Some(args.thread)
         }
     }
-    /// What is on a thread's canvas.
+    /// What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.
     pub struct CanvasRead;
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
@@ -283,7 +288,7 @@ pub mod canvas {
                 ::prima::op::check_text("after", value, 1, 64)?;
             }
             if let Some(value) = &self.of {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("of", value)?;
             }
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             Ok(())
@@ -405,7 +410,7 @@ pub mod canvas {
                 kind: "thread",
             }),
             labels: &[("after", "After"), ("of", "Of it"), ("thread", "Thread")],
-            summary: "What is on a thread's canvas.",
+            summary: "What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"of\":{\"description\":\"Of it\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"outline\":{\"additionalProperties\":false,\"properties\":{},\"required\":[],\"type\":\"object\"}},\"required\":[\"outline\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"nodes\":{\"items\":{\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"maxItems\":64,\"minItems\":1,\"type\":\"array\"}},\"required\":[\"nodes\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"pointed\":{\"additionalProperties\":false,\"properties\":{\"nodes\":{\"items\":{\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"maxItems\":32,\"minItems\":0,\"type\":\"array\"},\"pick\":{\"additionalProperties\":false,\"properties\":{\"asset\":{\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"geometry\":{\"maxLength\":71,\"minLength\":71,\"type\":\"string\"},\"node_index\":{\"maximum\":4095,\"minimum\":0,\"type\":\"integer\"},\"normal\":{\"additionalProperties\":false,\"properties\":{\"x\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"},\"y\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"},\"z\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"}},\"required\":[\"x\",\"y\",\"z\"],\"type\":\"object\"},\"part_name\":{\"maxLength\":128,\"minLength\":1,\"type\":\"string\"},\"point\":{\"additionalProperties\":false,\"properties\":{\"x\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"},\"y\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"},\"z\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"}},\"required\":[\"x\",\"y\",\"z\"],\"type\":\"object\"},\"surface\":{\"additionalProperties\":false,\"properties\":{\"form\":{\"enum\":[\"plane\",\"cylinder\",\"cone\",\"sphere\",\"torus\"],\"type\":\"string\"},\"index\":{\"maximum\":65535,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"form\",\"index\"],\"type\":\"object\"},\"world\":{\"additionalProperties\":false,\"properties\":{\"x\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"},\"y\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"},\"z\":{\"maximum\":10000000000,\"minimum\":-10000000000,\"type\":\"integer\"}},\"required\":[\"x\",\"y\",\"z\"],\"type\":\"object\"}},\"required\":[],\"type\":\"object\"},\"revision\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"row\":{\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"spot\":{\"additionalProperties\":false,\"properties\":{\"x\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"},\"y\":{\"maximum\":1000000,\"minimum\":-1000000,\"type\":\"integer\"}},\"required\":[\"x\",\"y\"],\"type\":\"object\"}},\"required\":[\"nodes\",\"revision\"],\"type\":\"object\"}},\"required\":[\"pointed\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"acts\":{\"maxLength\":64,\"minLength\":1,\"type\":\"string\"}},\"required\":[\"acts\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"parts\":{\"maxLength\":71,\"minLength\":71,\"type\":\"string\"}},\"required\":[\"parts\"],\"type\":\"object\"}]},\"thread\":{\"description\":\"Thread\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"thread\"],\"type\":\"object\"}",
             ),
@@ -435,7 +440,7 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for CanvasTellArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.now)?;
+            ::prima::op::check_within("now", &self.now)?;
             ::prima::op::check_integer(
                 "screen",
                 i128::from(self.screen),
@@ -584,7 +589,7 @@ pub mod canvas {
     impl ::prima::op::Bounded for Acted {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
-            ::prima::op::Bounded::check(&self.did)?;
+            ::prima::op::check_within("did", &self.did)?;
             ::prima::op::check_written("person", &self.person, 40, 40)?;
             ::prima::op::check_integer(
                 "revision",
@@ -634,18 +639,18 @@ pub mod canvas {
     impl ::prima::op::Bounded for Add {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.align_to {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("align_to", value)?;
             }
             if let Some(value) = &self.at {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("at", value)?;
             }
-            ::prima::op::Bounded::check(&self.is)?;
+            ::prima::op::check_within("is", &self.is)?;
             if let Some(value) = &self.name {
                 ::prima::op::check_text("name", value, 1, 120)?;
             }
             ::prima::op::check_text("node", &self.node, 1, 64)?;
             if let Some(value) = &self.rect {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("rect", value)?;
             }
             Ok(())
         }
@@ -762,7 +767,7 @@ pub mod canvas {
     impl ::prima::op::Bounded for Annotation {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.about {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("about", value)?;
             }
             if let Some(value) = &self.text {
                 ::prima::op::check_text("text", value, 0, 1024)?;
@@ -811,7 +816,7 @@ pub mod canvas {
                 ::prima::op::check_integer("height", i128::from(*value), 1, 4096)?;
             }
             if let Some(value) = &self.model {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("model", value)?;
             }
             ::prima::op::check_integer(
                 "size",
@@ -869,19 +874,34 @@ pub mod canvas {
     impl ::prima::op::Bounded for Batch {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("assets", self.assets.len(), 0, 64)?;
-            for item in &self.assets {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "assets",
+                &self.assets,
+                |item| {
+                    ::prima::op::check_within("assets", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
-            ::prima::op::Bounded::check(&self.by)?;
+            ::prima::op::check_within("by", &self.by)?;
             ::prima::op::check_len("gone", self.gone.len(), 0, 2000)?;
-            for item in &self.gone {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "gone",
+                &self.gone,
+                |item| {
+                    ::prima::op::check_within("gone", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_len("nodes", self.nodes.len(), 0, 500)?;
-            for item in &self.nodes {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "nodes",
+                &self.nodes,
+                |item| {
+                    ::prima::op::check_within("nodes", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_integer(
                 "revision",
                 i128::from(self.revision),
@@ -905,7 +925,7 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for BoardView {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.center)?;
+            ::prima::op::check_within("center", &self.center)?;
             ::prima::op::check_integer("zoom", i128::from(self.zoom), 1, 100000)?;
             Ok(())
         }
@@ -1032,13 +1052,13 @@ pub mod canvas {
     impl ::prima::op::Bounded for Camera {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.eye {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("eye", value)?;
             }
             if let Some(value) = &self.field {
                 ::prima::op::check_integer("field", i128::from(*value), 5000, 120000)?;
             }
             if let Some(value) = &self.looks_at {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("looks_at", value)?;
             }
             Ok(())
         }
@@ -1086,7 +1106,7 @@ pub mod canvas {
     impl ::prima::op::Bounded for Card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.layout {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("layout", value)?;
             }
             if let Some(value) = &self.shows {
                 ::prima::op::check_written("shows", value, 40, 40)?;
@@ -1139,7 +1159,7 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Batch(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("batch", held)?;
                 }
                 Self::Reread(_) => {}
             }
@@ -1200,14 +1220,19 @@ pub mod canvas {
             }
             if let Some(value) = &self.values {
                 ::prima::op::check_len("values", value.len(), 0, 200)?;
-                for item in value {
-                    ::prima::op::check_integer(
-                        "values",
-                        i128::from(*item),
-                        -9007199254740991,
-                        9007199254740991,
-                    )?;
-                }
+                ::prima::op::check_each(
+                    "values",
+                    value,
+                    |item| {
+                        ::prima::op::check_integer(
+                            "values",
+                            i128::from(*item),
+                            -9007199254740991,
+                            9007199254740991,
+                        )?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -1262,18 +1287,28 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.along {
                 ::prima::op::check_len("along", value.len(), 0, 200)?;
-                for item in value {
-                    ::prima::op::check_text("along", item, 0, 64)?;
-                }
+                ::prima::op::check_each(
+                    "along",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("along", item, 0, 64)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.decimals {
                 ::prima::op::check_integer("decimals", i128::from(*value), 0, 6)?;
             }
             if let Some(value) = &self.series {
                 ::prima::op::check_len("series", value.len(), 0, 8)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "series",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("series", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.title {
                 ::prima::op::check_text("title", value, 1, 120)?;
@@ -1383,7 +1418,7 @@ pub mod canvas {
     impl ::prima::op::Bounded for Connector {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.from {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("from", value)?;
             }
             if let Some(value) = &self.label {
                 ::prima::op::check_text("label", value, 1, 120)?;
@@ -1392,7 +1427,7 @@ pub mod canvas {
                 ::prima::op::check_text("line", value, 3, 16)?;
             }
             if let Some(value) = &self.to {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("to", value)?;
             }
             if let Some(value) = &self.width {
                 ::prima::op::check_integer("width", i128::from(*value), 1, 64)?;
@@ -1436,7 +1471,7 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Pressed(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("pressed", held)?;
                 }
                 Self::Moved(held) => {
                     ::prima::op::check_integer(
@@ -1449,9 +1484,14 @@ pub mod canvas {
                 Self::Switched(_) => {}
                 Self::Sent(held) => {
                     ::prima::op::check_len("sent", held.len(), 0, 16)?;
-                    for item in held {
-                        ::prima::op::Bounded::check(item)?;
-                    }
+                    ::prima::op::check_each(
+                        "sent",
+                        held,
+                        |item| {
+                            ::prima::op::check_within("sent", item)?;
+                            Ok(())
+                        },
+                    )?;
                 }
             }
             Ok(())
@@ -1502,9 +1542,19 @@ pub mod canvas {
                 }
                 Self::Picked(held) => {
                     ::prima::op::check_len("picked", held.len(), 0, 32)?;
-                    for item in held {
-                        ::prima::op::check_integer("picked", i128::from(*item), 0, 31)?;
-                    }
+                    ::prima::op::check_each(
+                        "picked",
+                        held,
+                        |item| {
+                            ::prima::op::check_integer(
+                                "picked",
+                                i128::from(*item),
+                                0,
+                                31,
+                            )?;
+                            Ok(())
+                        },
+                    )?;
                 }
                 Self::Yes(_) => {}
             }
@@ -1526,7 +1576,7 @@ pub mod canvas {
     impl ::prima::op::Bounded for Filled {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("key", &self.key, 1, 64)?;
-            ::prima::op::Bounded::check(&self.value)?;
+            ::prima::op::check_within("value", &self.value)?;
             Ok(())
         }
     }
@@ -1594,9 +1644,14 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.choices {
                 ::prima::op::check_len("choices", value.len(), 0, 32)?;
-                for item in value {
-                    ::prima::op::check_text("choices", item, 1, 120)?;
-                }
+                ::prima::op::check_each(
+                    "choices",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("choices", item, 1, 120)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_text("key", &self.key, 1, 64)?;
             if let Some(value) = &self.label {
@@ -1637,9 +1692,14 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.fields {
                 ::prima::op::check_len("fields", value.len(), 0, 16)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "fields",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("fields", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.send {
                 ::prima::op::check_text("send", value, 1, 120)?;
@@ -1690,10 +1750,10 @@ pub mod canvas {
                 ::prima::op::check_text("fill", value, 3, 16)?;
             }
             if let Some(value) = &self.layout {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("layout", value)?;
             }
             if let Some(value) = &self.pose {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("pose", value)?;
             }
             if let Some(value) = &self.title {
                 ::prima::op::check_text("title", value, 1, 120)?;
@@ -1769,7 +1829,7 @@ pub mod canvas {
                 ::prima::op::check_text("part_name", value, 1, 128)?;
             }
             if let Some(value) = &self.point {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("point", value)?;
             }
             Ok(())
         }
@@ -1788,7 +1848,7 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for InScene {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.point)?;
+            ::prima::op::check_within("point", &self.point)?;
             ::prima::op::check_text("scene", &self.scene, 1, 64)?;
             Ok(())
         }
@@ -1822,9 +1882,14 @@ pub mod canvas {
             }
             if let Some(value) = &self.shows {
                 ::prima::op::check_len("shows", value.len(), 0, 32)?;
-                for item in value {
-                    ::prima::op::check_text("shows", item, 1, 97)?;
-                }
+                ::prima::op::check_each(
+                    "shows",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("shows", item, 1, 97)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -1889,73 +1954,73 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Card(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("card", held)?;
                 }
                 Self::Table(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("table", held)?;
                 }
                 Self::Form(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("form", held)?;
                 }
                 Self::Chart(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("chart", held)?;
                 }
                 Self::Inspector(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("inspector", held)?;
                 }
                 Self::Slider(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("slider", held)?;
                 }
                 Self::Toggle(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("toggle", held)?;
                 }
                 Self::Button(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("button", held)?;
                 }
                 Self::Markdown(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("markdown", held)?;
                 }
                 Self::Group(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("group", held)?;
                 }
                 Self::Shape(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("shape", held)?;
                 }
                 Self::Note(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("note", held)?;
                 }
                 Self::Connector(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("connector", held)?;
                 }
                 Self::Stroke(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("stroke", held)?;
                 }
                 Self::Image(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("image", held)?;
                 }
                 Self::Annotation(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("annotation", held)?;
                 }
                 Self::Scene(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("scene", held)?;
                 }
                 Self::Solid(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("solid", held)?;
                 }
                 Self::Voxels(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("voxels", held)?;
                 }
                 Self::Model(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("model", held)?;
                 }
                 Self::Light(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("light", held)?;
                 }
                 Self::Camera(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("camera", held)?;
                 }
                 Self::Measure(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("measure", held)?;
                 }
             }
             Ok(())
@@ -2122,7 +2187,7 @@ pub mod canvas {
                 ::prima::op::check_integer("cone", i128::from(*value), 1000, 90000)?;
             }
             if let Some(value) = &self.pose {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("pose", value)?;
             }
             if let Some(value) = &self.strength {
                 ::prima::op::check_integer("strength", i128::from(*value), 0, 100000)?;
@@ -2168,16 +2233,21 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Outline(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("outline", held)?;
                 }
                 Self::Nodes(held) => {
                     ::prima::op::check_len("nodes", held.len(), 1, 64)?;
-                    for item in held {
-                        ::prima::op::check_text("nodes", item, 1, 64)?;
-                    }
+                    ::prima::op::check_each(
+                        "nodes",
+                        held,
+                        |item| {
+                            ::prima::op::check_text("nodes", item, 1, 64)?;
+                            Ok(())
+                        },
+                    )?;
                 }
                 Self::Pointed(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("pointed", held)?;
                 }
                 Self::Acts(held) => {
                     ::prima::op::check_text("acts", held, 1, 64)?;
@@ -2340,10 +2410,10 @@ pub mod canvas {
     impl ::prima::op::Bounded for Measure {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.from {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("from", value)?;
             }
             if let Some(value) = &self.to {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("to", value)?;
             }
             Ok(())
         }
@@ -2527,7 +2597,7 @@ pub mod canvas {
     impl ::prima::op::Bounded for ModelPartsItem {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.material {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("material", value)?;
             }
             ::prima::op::check_integer(
                 "node_index",
@@ -2634,24 +2704,34 @@ pub mod canvas {
             }
             if let Some(value) = &self.params {
                 ::prima::op::check_len("params", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "params",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("params", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.parts {
                 ::prima::op::check_len("parts", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "parts",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("parts", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.plays {
                 ::prima::op::check_text("plays", value, 1, 128)?;
             }
             if let Some(value) = &self.pose {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("pose", value)?;
             }
             if let Some(value) = &self.recipe {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("recipe", value)?;
             }
             Ok(())
         }
@@ -2659,6 +2739,7 @@ pub mod canvas {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct ModelFacts {
+        pub drawn: u64,
         pub geometry_bytes: u64,
         pub high: Vector,
         pub joints: u64,
@@ -2669,7 +2750,6 @@ pub mod canvas {
         pub parts: u64,
         pub plays: u64,
         pub surfaces: bool,
-        pub triangles: u64,
         pub vertices: u64,
     }
     ::prima::object_only!(ModelFacts);
@@ -2680,15 +2760,16 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for ModelFacts {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_integer("drawn", i128::from(self.drawn), 0, 1000000)?;
             ::prima::op::check_integer(
                 "geometry_bytes",
                 i128::from(self.geometry_bytes),
                 0,
                 9007199254740991,
             )?;
-            ::prima::op::Bounded::check(&self.high)?;
+            ::prima::op::check_within("high", &self.high)?;
             ::prima::op::check_integer("joints", i128::from(self.joints), 0, 1000000)?;
-            ::prima::op::Bounded::check(&self.low)?;
+            ::prima::op::check_within("low", &self.low)?;
             ::prima::op::check_integer(
                 "max_texture_edge",
                 i128::from(self.max_texture_edge),
@@ -2699,12 +2780,6 @@ pub mod canvas {
             ::prima::op::check_integer("nodes", i128::from(self.nodes), 0, 1000000)?;
             ::prima::op::check_integer("parts", i128::from(self.parts), 0, 1000000)?;
             ::prima::op::check_integer("plays", i128::from(self.plays), 0, 1000000)?;
-            ::prima::op::check_integer(
-                "triangles",
-                i128::from(self.triangles),
-                0,
-                1000000,
-            )?;
             ::prima::op::check_integer(
                 "vertices",
                 i128::from(self.vertices),
@@ -2730,7 +2805,7 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for Newer {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.by)?;
+            ::prima::op::check_within("by", &self.by)?;
             ::prima::op::check_text("node", &self.node, 1, 64)?;
             ::prima::op::check_integer(
                 "revision",
@@ -2857,12 +2932,12 @@ pub mod canvas {
     impl ::prima::op::Bounded for NodeView {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.acted {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("acted", value)?;
             }
             if let Some(value) = &self.align_to {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("align_to", value)?;
             }
-            ::prima::op::Bounded::check(&self.by)?;
+            ::prima::op::check_within("by", &self.by)?;
             ::prima::op::check_integer(
                 "changed",
                 i128::from(self.changed),
@@ -2878,7 +2953,7 @@ pub mod canvas {
             if let Some(value) = &self.inside {
                 ::prima::op::check_text("inside", value, 1, 64)?;
             }
-            ::prima::op::Bounded::check(&self.is)?;
+            ::prima::op::check_within("is", &self.is)?;
             if let Some(value) = &self.length {
                 ::prima::op::check_integer(
                     "length",
@@ -2904,7 +2979,7 @@ pub mod canvas {
                 9007199254740991,
             )?;
             if let Some(value) = &self.rect {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("rect", value)?;
             }
             if let Some(value) = &self.source {
                 ::prima::op::check_text("source", value, 71, 71)?;
@@ -2971,19 +3046,19 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Add(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("add", held)?;
                 }
                 Self::Set(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("set", held)?;
                 }
                 Self::Place(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("place", held)?;
                 }
                 Self::Remove(held) => {
                     ::prima::op::check_text("remove", held, 1, 64)?;
                 }
                 Self::Bring(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("bring", held)?;
                 }
                 Self::Undo(held) => {
                     ::prima::op::check_integer(
@@ -3103,7 +3178,7 @@ pub mod canvas {
             }
             ::prima::op::check_text("node", &self.node, 1, 64)?;
             if let Some(value) = &self.rect {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("rect", value)?;
             }
             Ok(())
         }
@@ -3228,19 +3303,19 @@ pub mod canvas {
                 ::prima::op::check_integer("node_index", i128::from(*value), 0, 4095)?;
             }
             if let Some(value) = &self.normal {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("normal", value)?;
             }
             if let Some(value) = &self.part_name {
                 ::prima::op::check_text("part_name", value, 1, 128)?;
             }
             if let Some(value) = &self.point {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("point", value)?;
             }
             if let Some(value) = &self.surface {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("surface", value)?;
             }
             if let Some(value) = &self.world {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("world", value)?;
             }
             Ok(())
         }
@@ -3315,7 +3390,7 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for Place {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.at)?;
+            ::prima::op::check_within("at", &self.at)?;
             ::prima::op::check_text("node", &self.node, 1, 64)?;
             Ok(())
         }
@@ -3393,13 +3468,13 @@ pub mod canvas {
     impl ::prima::op::Bounded for Pose {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.at {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("at", value)?;
             }
             if let Some(value) = &self.scale {
                 ::prima::op::check_integer("scale", i128::from(*value), 1, 1000000)?;
             }
             if let Some(value) = &self.turn {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("turn", value)?;
             }
             Ok(())
         }
@@ -3419,7 +3494,7 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for PresentHereItem {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.now)?;
+            ::prima::op::check_within("now", &self.now)?;
             ::prima::op::check_written("person", &self.person, 40, 40)?;
             ::prima::op::check_integer(
                 "screen",
@@ -3457,18 +3532,28 @@ pub mod canvas {
     impl ::prima::op::Bounded for Present {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("here", self.here.len(), 0, 64)?;
-            for item in &self.here {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "here",
+                &self.here,
+                |item| {
+                    ::prima::op::check_within("here", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_len("left", self.left.len(), 0, 64)?;
-            for item in &self.left {
-                ::prima::op::check_integer(
-                    "left",
-                    i128::from(*item),
-                    1,
-                    9007199254740991,
-                )?;
-            }
+            ::prima::op::check_each(
+                "left",
+                &self.left,
+                |item| {
+                    ::prima::op::check_integer(
+                        "left",
+                        i128::from(*item),
+                        1,
+                        9007199254740991,
+                    )?;
+                    Ok(())
+                },
+            )?;
             if let Some(value) = &self.you {
                 ::prima::op::check_integer(
                     "you",
@@ -3631,8 +3716,8 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for SceneView {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.eye)?;
-            ::prima::op::Bounded::check(&self.looks_at)?;
+            ::prima::op::check_within("eye", &self.eye)?;
+            ::prima::op::check_within("looks_at", &self.looks_at)?;
             ::prima::op::check_text("scene", &self.scene, 1, 64)?;
             Ok(())
         }
@@ -3693,23 +3778,28 @@ pub mod canvas {
     impl ::prima::op::Bounded for Set {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.align_to {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("align_to", value)?;
             }
             if let Some(value) = &self.name {
                 ::prima::op::check_text("name", value, 1, 120)?;
             }
             ::prima::op::check_text("node", &self.node, 1, 64)?;
             if let Some(value) = &self.rect {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("rect", value)?;
             }
             if let Some(value) = &self.to {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("to", value)?;
             }
             if let Some(value) = &self.without {
                 ::prima::op::check_len("without", value.len(), 1, 32)?;
-                for item in value {
-                    ::prima::op::check_text("without", item, 1, 97)?;
-                }
+                ::prima::op::check_each(
+                    "without",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("without", item, 1, 97)?;
+                        Ok(())
+                    },
+                )?;
             }
             Ok(())
         }
@@ -3895,7 +3985,7 @@ pub mod canvas {
                 )?;
             }
             if let Some(value) = &self.moves {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("moves", value)?;
             }
             if let Some(value) = &self.step {
                 ::prima::op::check_integer(
@@ -3932,7 +4022,7 @@ pub mod canvas {
     }
     impl ::prima::op::Bounded for SolidAgain {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.step)?;
+            ::prima::op::check_within("step", &self.step)?;
             ::prima::op::check_integer("x", i128::from(self.x), 1, 10000)?;
             ::prima::op::check_integer("y", i128::from(self.y), 1, 10000)?;
             ::prima::op::check_integer("z", i128::from(self.z), 1, 10000)?;
@@ -4011,16 +4101,16 @@ pub mod canvas {
     impl ::prima::op::Bounded for Solid {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.again {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("again", value)?;
             }
             if let Some(value) = &self.material {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("material", value)?;
             }
             if let Some(value) = &self.pose {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("pose", value)?;
             }
             if let Some(value) = &self.size {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("size", value)?;
             }
             Ok(())
         }
@@ -4090,17 +4180,22 @@ pub mod canvas {
     impl ::prima::op::Bounded for Still {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("nodes", self.nodes.len(), 0, 32)?;
-            for item in &self.nodes {
-                ::prima::op::check_text("nodes", item, 1, 64)?;
-            }
+            ::prima::op::check_each(
+                "nodes",
+                &self.nodes,
+                |item| {
+                    ::prima::op::check_text("nodes", item, 1, 64)?;
+                    Ok(())
+                },
+            )?;
             if let Some(value) = &self.pick {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("pick", value)?;
             }
             if let Some(value) = &self.row {
                 ::prima::op::check_text("row", value, 1, 64)?;
             }
             if let Some(value) = &self.spot {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("spot", value)?;
             }
             Ok(())
         }
@@ -4163,9 +4258,19 @@ pub mod canvas {
             }
             if let Some(value) = &self.points {
                 ::prima::op::check_len("points", value.len(), 0, 2000)?;
-                for item in value {
-                    ::prima::op::check_integer("points", i128::from(*item), 0, 20000)?;
-                }
+                ::prima::op::check_each(
+                    "points",
+                    value,
+                    |item| {
+                        ::prima::op::check_integer(
+                            "points",
+                            i128::from(*item),
+                            0,
+                            20000,
+                        )?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.width {
                 ::prima::op::check_integer("width", i128::from(*value), 1, 64)?;
@@ -4291,13 +4396,18 @@ pub mod canvas {
     impl ::prima::op::Bounded for TableRowsItem {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.about {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("about", value)?;
             }
             if let Some(value) = &self.cells {
                 ::prima::op::check_len("cells", value.len(), 0, 24)?;
-                for item in value {
-                    ::prima::op::check_text("cells", item, 0, 256)?;
-                }
+                ::prima::op::check_each(
+                    "cells",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("cells", item, 0, 256)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_text("key", &self.key, 1, 64)?;
             Ok(())
@@ -4341,15 +4451,25 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.columns {
                 ::prima::op::check_len("columns", value.len(), 0, 24)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "columns",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("columns", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.rows {
                 ::prima::op::check_len("rows", value.len(), 0, 200)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "rows",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("rows", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.sort_by {
                 ::prima::op::check_text("sort_by", value, 1, 64)?;
@@ -4397,7 +4517,7 @@ pub mod canvas {
                 ::prima::op::check_text("label", value, 1, 120)?;
             }
             if let Some(value) = &self.moves {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("moves", value)?;
             }
             Ok(())
         }
@@ -4534,7 +4654,7 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("key", &self.key, 1, 64)?;
             if let Some(value) = &self.material {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("material", value)?;
             }
             Ok(())
         }
@@ -4562,8 +4682,8 @@ pub mod canvas {
             if let Some(value) = &self.block {
                 ::prima::op::check_text("block", value, 1, 64)?;
             }
-            ::prima::op::Bounded::check(&self.from)?;
-            ::prima::op::Bounded::check(&self.to)?;
+            ::prima::op::check_within("from", &self.from)?;
+            ::prima::op::check_within("to", &self.to)?;
             Ok(())
         }
     }
@@ -4605,21 +4725,31 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.blocks {
                 ::prima::op::check_len("blocks", value.len(), 0, 64)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "blocks",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("blocks", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.edge {
                 ::prima::op::check_integer("edge", i128::from(*value), 1, 10000000000)?;
             }
             if let Some(value) = &self.fills {
                 ::prima::op::check_len("fills", value.len(), 0, 300)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "fills",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("fills", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.pose {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("pose", value)?;
             }
             Ok(())
         }
@@ -4642,10 +4772,10 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Board(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("board", held)?;
                 }
                 Self::Scene(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("scene", held)?;
                 }
             }
             Ok(())
@@ -4678,10 +4808,10 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_text("node", &self.node, 1, 64)?;
             if let Some(value) = &self.pose {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("pose", value)?;
             }
             if let Some(value) = &self.rect {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("rect", value)?;
             }
             Ok(())
         }
@@ -4728,10 +4858,10 @@ pub mod canvas {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Board(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("board", held)?;
                 }
                 Self::Scene(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("scene", held)?;
                 }
             }
             Ok(())
@@ -4780,25 +4910,35 @@ pub mod canvas {
     impl ::prima::op::Bounded for Where {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.cursor {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("cursor", value)?;
             }
             if let Some(value) = &self.drags {
                 ::prima::op::check_len("drags", value.len(), 0, 16)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "drags",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("drags", item)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.moves {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("moves", value)?;
             }
             if let Some(value) = &self.picked {
                 ::prima::op::check_len("picked", value.len(), 0, 32)?;
-                for item in value {
-                    ::prima::op::check_text("picked", item, 1, 64)?;
-                }
+                ::prima::op::check_each(
+                    "picked",
+                    value,
+                    |item| {
+                        ::prima::op::check_text("picked", item, 1, 64)?;
+                        Ok(())
+                    },
+                )?;
             }
             if let Some(value) = &self.view {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("view", value)?;
             }
             Ok(())
         }
@@ -4830,7 +4970,7 @@ pub mod canvas {
             &self,
             call: ::sanctum::Admitted<CanvasAsset>,
         ) -> ::prima::task::BoxFuture<'_, Result<CanvasAssetAnswer, ::prima::Refusal>>;
-        /// What is on a thread's canvas.
+        /// What is on a thread's canvas. A model's drawn count is two per triangle and one per point or line index drawn, or per vertex when unindexed, across all mesh instances.
         fn read(
             &self,
             call: ::sanctum::Admitted<CanvasRead>,

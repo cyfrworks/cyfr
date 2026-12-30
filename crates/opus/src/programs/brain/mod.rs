@@ -17,6 +17,7 @@
 mod asks;
 mod mind;
 mod rests;
+mod size;
 mod words;
 
 use std::sync::atomic::Ordering;
@@ -24,7 +25,6 @@ use std::sync::atomic::Ordering;
 use prima::{Class, Reason, Refusal, TurnId};
 use sanctum::{Caller, Execution, TurnClaim};
 
-pub use rests::BrainWoke;
 pub(super) use rests::Rests;
 pub use words::*;
 
@@ -59,6 +59,13 @@ const UNFIT: Refusal = invalid(
 const TOO_MANY_TOOLS: Refusal = invalid(
     "brain_tools_too_large",
     "These are more tools than the program takes.",
+);
+
+/// A turn cannot provide the input or permission its program asks for.
+pub const PROGRAM_PERMISSION_DENIED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("program_permission_denied"),
+    "The program asked for input or permission that CYFR cannot provide during a turn.",
 );
 
 /// The generation a driver is told each start is of. A process holds one
@@ -181,13 +188,6 @@ impl Programs<'_> {
         };
         opus.works(mind, turn, &enter, began).await
     }
-
-    /// The next brain that began something by itself while it rested, once
-    /// there is one. It is told of once, and holds what it began unread
-    /// until a turn goes on with it.
-    pub async fn woke(&self) -> BrainWoke {
-        self.opus.held.rests.woke().await
-    }
 }
 
 impl Opus {
@@ -201,7 +201,7 @@ impl Opus {
             program.ok_or(NO_PROGRAM)
         });
         let program = found.await?;
-        (program.way == Way::Brain)
+        (program.way == Some(Way::Brain))
             .then_some(program)
             .ok_or(NO_BRAIN)
     }
@@ -352,19 +352,35 @@ impl Brain {
         self.tells(command).await
     }
 
-    /// Tells the program what its person answered its question `question`,
-    /// once.
+    /// Tells the program the answer to its question `question`, once.
     pub async fn reply(
         &mut self,
         question: &str,
         reply: &BrainReply,
-    ) -> Result<BrainPosted, Refusal> {
+    ) -> Result<BrainReplied, Refusal> {
+        let question = words::id(question).ok_or(UNFIT)?;
+        if !self.mind.question_is_open(&question) {
+            return Ok(BrainReplied::Withdrawn);
+        }
         let command = Command::Reply(Reply {
             id: self.mind.names()?,
-            question: words::id(question).ok_or(UNFIT)?,
+            question: question.clone(),
             outcome: reply.outcome().ok_or(UNFIT)?,
         });
-        self.tells(command).await
+        match self.tells(command).await {
+            Ok(BrainPosted::Taken) => Ok(BrainReplied::Taken),
+            Ok(_) if self.mind.take_refused_question(&question) => Ok(BrainReplied::Refused),
+            Ok(_) => Ok(BrainReplied::Withdrawn),
+            Err(_) if self.mind.over().is_none() && !self.mind.question_is_open(&question) => {
+                Ok(BrainReplied::Withdrawn)
+            }
+            Err(why) => Err(why),
+        }
+    }
+
+    /// Whether the program still waits on a question it carried.
+    pub fn question_is_open(&self, question: &str) -> bool {
+        words::id(question).is_some_and(|id| self.mind.question_is_open(&id))
     }
 
     async fn tells(&mut self, command: Command) -> Result<BrainPosted, Refusal> {

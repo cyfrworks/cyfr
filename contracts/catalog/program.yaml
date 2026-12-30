@@ -110,6 +110,41 @@ operations:
     words:
       title: Your programs
 
+  # What was refused is said here and not in program.list: a name is text the
+  # program chose, and no turn is given it.
+  program.refusals:
+    summary: The hosts a program of yours asked for by name and did not reach.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    resource: { arg: program, kind: program }
+    args:
+      type: object
+      additionalProperties: false
+      required: [program]
+      properties:
+        program: { $ref: "#/$defs/Name" }
+    answers:
+      refusals:
+        type: object
+        additionalProperties: false
+        required: [refusals]
+        properties:
+          # Of the program as it is now, the last first, since this CYFR
+          # started.
+          refusals:
+            type: array
+            maxItems: 16
+            items: { $ref: "#/$defs/Refusal" }
+    words:
+      title: What this program was refused
+      labels: { program: Program }
+
   program.delete:
     summary: Remove a program, with the folder it kept.
     effect: destructive
@@ -210,9 +245,9 @@ $defs:
     maxLength: 40
     x-rust: prima::EntryId
     examples: [ent_01a09fee-07cc-791f-a598-e7f90608c9e2]
-  # At its terminal alone, as a server of tools, as what your Aqua thinks
-  # with, or as the browser your Aqua uses.
-  Way: { type: string, enum: [terminal, mcp, brain, browser] }
+  # At its terminal alone, as a server of tools, or as what your Aqua thinks
+  # with.
+  Way: { type: string, enum: [terminal, mcp, brain] }
   # For a shell. No credential goes here: whatever else the program starts
   # can read it. Whoever adds a program signs for it, so what it runs and is
   # given is short enough to be shown to them.
@@ -305,9 +340,11 @@ $defs:
   Program:
     type: object
     additionalProperties: false
-    required: [program, way, revision, command, folder, environment, keys, hosts, sessions, ended]
+    required: [program, revision, command, folder, environment, keys, hosts, sessions, ended]
     properties:
       program: { $ref: "#/$defs/Name" }
+      # Without it, it can no longer be used: it is neither opened nor changed,
+      # and is there to be removed.
       way: { $ref: "#/$defs/Way" }
       revision: { $ref: "#/$defs/Revision" }
       command: { $ref: "#/$defs/Command" }
@@ -333,6 +370,19 @@ $defs:
         type: array
         maxItems: 4
         items: { $ref: "#/$defs/Ended" }
+  Refusal:
+    type: object
+    additionalProperties: false
+    required: [host, reason, at]
+    properties:
+      # As the program asked for it: its text, and never CYFR's own words.
+      host: { type: string, minLength: 1, maxLength: 253 }
+      reason: { $ref: "#/$defs/RefusalReason" }
+      at: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  # not_named: it is none of the hosts the program may reach.
+  # no_ipv4: it is one of them, and has no IPv4 address, which is all that a
+  # program reaches.
+  RefusalReason: { type: string, enum: [not_named, no_ipv4] }
   Session:
     type: object
     additionalProperties: false

@@ -35,7 +35,6 @@ type controlVectors struct {
 	Version       int             `json:"version"`
 	MaxLineBytes  int             `json:"max_line_bytes"`
 	MaxInputBytes int             `json:"max_input_bytes"`
-	MaxInputDepth int             `json:"max_input_depth"`
 	MaxOpen       int             `json:"max_open"`
 	Valid         json.RawMessage `json:"valid"`
 	Invalid       json.RawMessage `json:"invalid"`
@@ -269,9 +268,9 @@ func refusedAs(t *testing.T, why string, line []byte, reason Reason, field strin
 
 func TestTheControlFiguresAreTheVectors(t *testing.T) {
 	v := loadControl(t)
-	got := []int{ControlVersion, MaxLineBytes, MaxInputBytes, MaxInputDepth, MaxOpen,
+	got := []int{ControlVersion, MaxLineBytes, MaxInputBytes, MaxOpen,
 		MaxEventLineBytes, MaxEventStringBytes, EventBurst, EventsPerSecond}
-	want := []int{v.Version, v.MaxLineBytes, v.MaxInputBytes, v.MaxInputDepth, v.MaxOpen,
+	want := []int{v.Version, v.MaxLineBytes, v.MaxInputBytes, v.MaxOpen,
 		v.Events.MaxLineBytes, v.Events.MaxStringBytes, v.Events.Budget.Burst, v.Events.Budget.PerSecond}
 	if !slices.Equal(got, want) {
 		t.Fatalf("the figures %v, the vectors' %v", got, want)

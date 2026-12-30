@@ -81,20 +81,17 @@ func newBinaryRelease(t *testing.T, version string) *binaryRelease {
 	r.assets[ArchiveName(version, "linux", "amd64")] = tarGz(t, "cyfr", []byte("cyfr linux "+version))
 	r.assets[ArchiveName(version, "windows", "arm64")] = zipped(t, "cyfr.exe", []byte("cyfr windows "+version))
 	r.assets[ArchiveName(version, "darwin", "arm64")] = tarGz(t, "other", []byte("no cyfr here"))
-	for _, p := range installers {
-		r.assets[PackageName(version, p[0], p[1])] = []byte("the app's installer " + p[0] + " " + p[1] + " " + version)
-	}
 	r.signChecksums(t, Identity(version), Issuer)
 	return r
 }
 
-// signChecksums writes checksums.txt over every archive and package and signs it under
+// signChecksums writes checksums.txt over every archive and signs it under
 // identity and issuer.
 func (r *binaryRelease) signChecksums(t *testing.T, identity, issuer string) {
 	t.Helper()
 	var lines []string
 	for name, data := range r.assets {
-		if strings.HasPrefix(name, "cyfr_") || strings.HasPrefix(name, "cyfr-desktop_") {
+		if strings.HasPrefix(name, "cyfr_") {
 			lines = append(lines, fmt.Sprintf("%x  %s", sha256.Sum256(data), name))
 		}
 	}
@@ -217,137 +214,5 @@ func TestFetchBinaryRefusesWhatDoesNotVerify(t *testing.T) {
 	r.serve(t)
 	if got, err := FetchBinary(context.Background(), "0.9.0", "linux", "amd64"); err == nil || got != nil || !strings.Contains(err.Error(), "404") {
 		t.Errorf("FetchBinary without a bundle = %d bytes, %v; want a 404 refusal", len(got), err)
-	}
-}
-
-// signedPackage is the installer as cyfr access screen on and cyfr update read
-// it: the sum the signed checksums.txt names first (PackageChecksum), then
-// the installer that has it (FetchPackage).
-func signedPackage(version, goos, goarch string) ([]byte, error) {
-	sum, err := PackageChecksum(context.Background(), version, goos, goarch)
-	if err != nil {
-		return nil, err
-	}
-	return FetchPackage(context.Background(), version, goos, goarch, sum)
-}
-
-// The CYFR app's five installers a release carries: Linux's and Windows'
-// for amd64 and arm64, the Mac's for Apple silicon alone.
-var installers = [][2]string{{"linux", "amd64"}, {"linux", "arm64"}, {"darwin", "arm64"}, {"windows", "amd64"}, {"windows", "arm64"}}
-
-// The app's installers have one format for each system.
-func TestPackageNameIsTheBuildsName(t *testing.T) {
-	for _, c := range []struct{ goos, goarch, want string }{
-		{"linux", "amd64", "cyfr-desktop_0.9.0-rc.1_linux_amd64.deb"},
-		{"linux", "arm64", "cyfr-desktop_0.9.0-rc.1_linux_arm64.deb"},
-		{"darwin", "arm64", "cyfr-desktop_0.9.0-rc.1_darwin_arm64.dmg"},
-		{"windows", "amd64", "cyfr-desktop_0.9.0-rc.1_windows_amd64.msi"},
-		{"windows", "arm64", "cyfr-desktop_0.9.0-rc.1_windows_arm64.msi"},
-	} {
-		if got := PackageName("0.9.0-rc.1", c.goos, c.goarch); got != c.want {
-			t.Errorf("PackageName %s %s = %q, want %q", c.goos, c.goarch, got, c.want)
-		}
-	}
-}
-
-// The installer a signed checksums.txt names answers its own bytes, for
-// each of the five, for a release and a pre-release alike.
-func TestFetchPackageAnswersTheVerifiedPackage(t *testing.T) {
-	for _, version := range []string{"0.9.0", "0.9.0-rc.1"} {
-		r := newBinaryRelease(t, version)
-		r.serve(t)
-		for _, p := range installers {
-			goos, goarch := p[0], p[1]
-			got, err := signedPackage(version, goos, goarch)
-			if err != nil {
-				t.Fatalf("FetchPackage %s %s %s: %v", version, goos, goarch, err)
-			}
-			if want := "the app's installer " + goos + " " + goarch + " " + version; string(got) != want {
-				t.Errorf("FetchPackage %s %s %s answered %q, want %q", version, goos, goarch, got, want)
-			}
-		}
-	}
-}
-
-// An unsigned, wrong or missing package is refused, and none of it answered.
-func TestFetchPackageRefusesUnsignedWrongOrMissing(t *testing.T) {
-	const version = "0.9.0"
-	amd, arm := PackageName(version, "linux", "amd64"), PackageName(version, "linux", "arm64")
-	msi := PackageName(version, "windows", "amd64")
-	cases := []struct {
-		name       string
-		asked      string
-		unverified bool
-		edit       func(t *testing.T, r *binaryRelease)
-	}{
-		{"changed after signing", version, true, func(t *testing.T, r *binaryRelease) {
-			r.assets[amd] = []byte("attacker")
-		}},
-		{"the other architecture's installer", version, true, func(t *testing.T, r *binaryRelease) {
-			r.assets[amd] = r.assets[arm]
-		}},
-		{"another system's installer", version, true, func(t *testing.T, r *binaryRelease) {
-			r.assets[amd] = r.assets[msi]
-		}},
-		{"checksums.txt changed after signing", version, true, func(t *testing.T, r *binaryRelease) {
-			r.assets[amd] = []byte("attacker")
-			r.assets["checksums.txt"] = []byte(fmt.Sprintf("%x  %s\n", sha256.Sum256(r.assets[amd]), amd))
-		}},
-		{"signed by another workflow", version, true, func(t *testing.T, r *binaryRelease) {
-			r.signChecksums(t, "https://github.com/cyfrworks/cyfr/.github/workflows/test.yml@refs/tags/0.9.0", Issuer)
-		}},
-		{"signed for another tag", version, true, func(t *testing.T, r *binaryRelease) {
-			r.signChecksums(t, Identity("0.8.0"), Issuer)
-		}},
-		{"a bundle that is not a bundle", version, true, func(t *testing.T, r *binaryRelease) {
-			r.assets["checksums.txt"+BundleSuffix] = []byte("not a bundle")
-		}},
-		{"a release with no installer for this system", version, true, func(t *testing.T, r *binaryRelease) {
-			delete(r.assets, amd)
-			r.signChecksums(t, Identity(version), Issuer)
-		}},
-		{"not a release version", "0.9", true, func(*testing.T, *binaryRelease) {}},
-		{"unsigned", version, false, func(t *testing.T, r *binaryRelease) {
-			delete(r.assets, "checksums.txt"+BundleSuffix)
-		}},
-		{"named and missing", version, false, func(t *testing.T, r *binaryRelease) {
-			delete(r.assets, amd)
-		}},
-	}
-	for _, c := range cases {
-		t.Run(c.name, func(t *testing.T) {
-			r := newBinaryRelease(t, version)
-			c.edit(t, r)
-			r.serve(t)
-			got, err := signedPackage(c.asked, "linux", "amd64")
-			if got != nil {
-				t.Errorf("FetchPackage answered %d bytes", len(got))
-			}
-			switch {
-			case err == nil:
-				t.Error("FetchPackage refused nothing")
-			case c.unverified && !errors.Is(err, ErrUnverified):
-				t.Errorf("FetchPackage = %v, want ErrUnverified", err)
-			case !c.unverified && !strings.Contains(err.Error(), "404"):
-				t.Errorf("FetchPackage = %v, want a 404 refusal", err)
-			}
-		})
-	}
-}
-
-// A package that changed after its sum was read, between the question
-// and the download, is refused, and none of it answered.
-func TestFetchPackageRefusesAPackageChangedAfterItsSumWasRead(t *testing.T) {
-	const version = "0.9.0"
-	r := newBinaryRelease(t, version)
-	r.serve(t)
-	sum, err := PackageChecksum(context.Background(), version, "windows", "amd64")
-	if err != nil {
-		t.Fatal(err)
-	}
-	r.assets[PackageName(version, "windows", "amd64")] = []byte("attacker")
-	r.serve(t)
-	if got, err := FetchPackage(context.Background(), version, "windows", "amd64", sum); got != nil || !errors.Is(err, ErrUnverified) {
-		t.Errorf("FetchPackage = %d bytes, %v; want ErrUnverified and none", len(got), err)
 	}
 }

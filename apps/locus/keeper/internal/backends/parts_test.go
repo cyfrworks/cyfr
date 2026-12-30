@@ -10,10 +10,12 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/backends/backendstest"
+	"github.com/cyfr/locus/keeper/internal/frame"
 	"github.com/cyfr/locus/keeper/internal/homekeys"
 	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
@@ -557,6 +559,68 @@ func TestAKeeperThatHoldsItsAskerHoldsNoOtherHome(t *testing.T) {
 		t.Fatalf("A's second hello answered %s", got.Raw)
 	}
 	noAnswer(t, hello, "A's first hello, which the keeper holds,")
+}
+
+// While a scratch status masks one home's stderr, a sweep of that home
+// can finish and another home's session can still be read.
+func TestAStatusMasksAfterGivingUpItsHomeTable(t *testing.T) {
+	a, b := twoHomes(t)
+	if got := a.c.Hello(t); got.Status != 200 {
+		t.Fatal(got.Raw)
+	}
+	a.sync(t, a.theOwner(), 600_000, program("scratch", nil))
+	idA := a.open(t, a.theOwner(), 1, nil)
+	idB := b.runs(t)
+	a.spawnOf(t, idA).push(t, keeperclient.Event{
+		Kind: keeperclient.EventData, Stream: frame.StreamStderr, Data: []byte("before " + canary),
+	})
+	b.writes(t, idB, []byte("ready\n"))
+
+	started, resume := make(chan struct{}), make(chan struct{})
+	unpause := sync.OnceFunc(func() { close(resume) })
+	defer unpause()
+	a.svc.bufs.maskStderr = func(s lb.StderrSnapshot, secrets []string) string {
+		close(started)
+		<-resume
+		return s.Tail(secrets)
+	}
+	status := a.async(func() backendstest.Answer {
+		return a.c.Control(t, "status", map[string]any{
+			"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}},
+		})
+	})
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the first home's status did not reach masking")
+	}
+
+	part := a.svc.partOf(homeA)
+	swept := make(chan struct{})
+	go func() {
+		a.svc.sweeps(part)
+		close(swept)
+	}()
+	other := b.async(func() backendstest.Answer {
+		return b.c.Session(t, b.theOwner(), "recv", map[string]any{
+			"session": idB, "after": 0, "max_wait_ms": 0,
+		})
+	})
+	if got := answerWithin(t, other, "the other home's output"); got.Status != 200 || !strings.Contains(got.Raw, `"text":"ready"`) {
+		t.Fatalf("the other home's receive answered %s", got.Raw)
+	}
+	select {
+	case <-swept:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the sweep waited for the first home's status to finish masking")
+	}
+	if a.svc.partOf(homeA) != part {
+		t.Fatal("the sweep retired an active part")
+	}
+	unpause()
+	if got := answerWithin(t, status, "the first home's status"); got.Status != 200 || !strings.Contains(got.Raw, `"stderr_tail":"before [REDACTED]"`) {
+		t.Fatalf("the first home's status answered %s", got.Raw)
+	}
 }
 
 // A home's client of the keeper puts the home before every athanor it names,

@@ -35,6 +35,7 @@ fn decision(row: DecisionRow) -> Decision {
         class,
         decision: row.id,
         ended_at: row.ended_at,
+        more: (row.more > 0).then_some(row.more),
         operation: row.named,
     }
 }

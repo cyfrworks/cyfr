@@ -2,12 +2,12 @@
 # SPDX-License-Identifier: Apache-2.0
 # Copyright 2026 CYFR Works Inc.
 #
-# Proves that an image a release build loaded starts on this runner's
-# architecture and answers, before release.yml hands its digest to the merge:
-# the arm64 build runs on an arm64 runner, so an arm64 image nothing could
-# start never reaches a version tag.
+# Proves that an image Docker has here starts on this runner's architecture and
+# answers. release.yml asks it of each image it pushed, as that image is pulled,
+# before its digest is handed to the merge: arm64's on an arm64 runner, so that
+# one nothing could start never reaches a version tag.
 #
-# Usage: scripts/ci/image-boots.sh cyfr|cyfr-enterprise|cyfr-locus LOADED
+# Usage: scripts/ci/image-boots.sh cyfr|cyfr-enterprise|cyfr-locus IMAGE
 #
 #   cyfr        the home's image, its two programs each in a container of its
 #               own and under its own user, confined as docker-compose.yml
@@ -42,11 +42,12 @@
 # answered, 1 it did not within the bound, 64 usage.
 set -euo pipefail
 
-usage() { echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus LOADED" >&2; exit 64; }
+usage() { echo "usage: $0 cyfr|cyfr-enterprise|cyfr-locus IMAGE" >&2; exit 64; }
 [ "$#" -eq 2 ] && [ -n "$2" ] || usage
 kind=$1
 image=$2
 root="$(cd "$(dirname "$0")/../.." && pwd)"
+python3 -I "$root/tests/release-boot/test_seams.py" --image-programs "$kind" "$image"
 name="${PROOF_RUN_PREFIX:-}image-boots-$$-$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
 # Every container and volume a kind may make.
 containers=("$name" "$name-guard" "$name-teller" "$name-stop")
