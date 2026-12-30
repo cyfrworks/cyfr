@@ -1273,8 +1273,8 @@ async fn a_person_sees_their_own_sessions_and_ends_the_one_they_are_in() {
     let left = home.listed(&other).await;
     assert_eq!(left["sessions"].as_array().unwrap().len(), 2);
     // A device is in no session to end.
-    let of_a_device = ends(&device_of(&let_in), own(&other));
-    assert_eq!(why(of_a_device.await), none);
+    let device = device_of(&let_in);
+    assert_eq!(why(ends(&device, own(&other)).await), none);
     // Whoever is in one ends another of theirs, and goes on.
     let another = home.alice().await;
     assert_eq!(
