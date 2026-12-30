@@ -8,12 +8,13 @@
 //! key the runner mints, and run as an attempt of this runner's subtree
 //! (`crate::subtree::Tree`), its call waiting for its answer. A lost
 //! admission is asked again under the same key, so CYFR admits one child
-//! however its answer is lost. CYFR answers the child's assignment, its
-//! attempt's keys sealed under the parent's attempt's seal key and the
-//! input its digest binds (the child's call document); a child is asked
+//! however its answer is lost. CYFR answers what admits the child, its
+//! assignment and its attempt's keys sealed under the parent's attempt's seal
+//! key, which the relay's service reads too, and beside it the child's attempt
+//! and the input its digest binds (the child's call document); a child is asked
 //! for its secrets at each get, as its root is. The
-//! child runs only when its keys open, they and its assignment name the
-//! same attempt, its assignment names this runner's service and boot, the
+//! child runs only when its keys open, they, its assignment and the answer
+//! beside them name the same attempt, its assignment names this runner's service and boot, the
 //! parent's member and the subtree's athanor, its input is the digest's
 //! and a JSON object, and the relay carries its attempt. One admitted
 //! that fails any of these, or that the subtree does not start, is given
@@ -275,21 +276,27 @@ async fn run_child(
     key: &str,
     ticket: &Ticket,
 ) -> wasmtime::Result<Result<String, Error>> {
-    if let Err(refusal) = ticket.admit(budget::CHILD_ANSWER_BYTES).await {
+    let argument = ticket.room.bytes();
+    let room = budget::child_room(crate::wire::embedded_len(&body) as u64);
+    if let Err(refusal) = ticket.admit(room).await {
         return Ok(Err(refusal));
     }
     let admitting = run.host.post_written(Callback::AdmitChild, &body, ticket);
     let (outcome, opening) = admitting.await;
     drop(body);
     // The admission is read at once: the opening goes before the child
-    // runs.
+    // runs, and the room beyond its output's.
     drop(opening);
+    ticket.room.shrink_to(argument + budget::CHILD_ANSWER_BYTES);
     ended(Callback::AdmitChild, &outcome)?;
-    let answer = match outcome {
-        Outcome::Answered(Reading::Ok(answer)) => answer,
+    let (admits, answer) = match outcome {
+        Outcome::Answered(Reading::Admitted { admits, answer }) => (admits, answer),
+        // An answer that says it grants and admits nobody names nothing to
+        // give back.
+        Outcome::Answered(Reading::Ok(_)) => return Ok(Err(call_failed())),
         other => return Ok(Err(host_refusal(run, Callback::AdmitChild, other))),
     };
-    let start = match admitted(run, key, answer).await? {
+    let start = match admitted(run, key, admits, answer).await? {
         Ok(start) => start,
         Err(refusal) => return Ok(Err(refusal)),
     };
@@ -349,11 +356,12 @@ async fn run_child(
 async fn admitted(
     run: &Run,
     key: &str,
+    mut admits: Json,
     mut answer: Json,
 ) -> wasmtime::Result<Result<Start, Error>> {
     // The child is identified by its assignment first: one that does not
     // read names nothing to give back, and is left to the parent's close.
-    let token = match member(&mut answer, "assignment") {
+    let token = match member(&mut admits, "assignment") {
         Some(Value::String(token)) => Token::from_wire(token),
         _ => return Ok(Err(call_failed())),
     };
@@ -363,17 +371,21 @@ async fn admitted(
     let execution_id = &assignment.attempt.execution_id;
     // Checked whole while each part is still the answer's, which clears
     // them all as it drops; taken apart only once it is known good.
-    let whole = {
-        let projected = answer.value();
-        matches!(projected.get("attempt_keys"), Some(Value::String(_)))
-            && matches!(projected.get("input"), Some(Value::String(_)))
-    };
+    let whole = matches!(admits.value().get("attempt_keys"), Some(Value::String(_)))
+        && matches!(answer.value().get("input"), Some(Value::String(_)));
     if !whole {
         release(run, key, execution_id, "its admission is incomplete").await?;
         return Ok(Err(call_failed()));
     }
+    // What admits it was read by the relay's service too: an answer beside it
+    // that is another child's is none of this one's.
+    let named = answer.value().get("attempt").and_then(Value::as_str);
+    if named != Some(assignment.attempt.attempt.as_str()) {
+        release(run, key, execution_id, "its answer names another").await?;
+        return Ok(Err(call_failed()));
+    }
     let (Some(Value::String(sealed)), Some(Value::String(input))) = (
-        member(&mut answer, "attempt_keys"),
+        member(&mut admits, "attempt_keys"),
         member(&mut answer, "input"),
     ) else {
         unreachable!("checked whole")

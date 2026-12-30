@@ -17,7 +17,7 @@ use super::pressed;
 use crate::engine::Engine;
 use crate::messages::{self, By};
 use crate::tables::{AquaTables, CURSORS, GIVEN_UP};
-use crate::threads::Threads;
+use crate::threads;
 
 pub(crate) struct Wake(pub(crate) Engine);
 
@@ -52,14 +52,15 @@ impl Consumer for Wake {
         // here, nor once the thread is free, where that is asked again.
         let live = match engine.sanctum.standings().hold(tx, standing) {
             Ok(live) => live,
-            Err(why) if matches!(why.class, Class::Unavailable | Class::Timeout) => {
-                return Err(why);
-            }
-            Err(_) => return Ok(Reaction::Done),
+            Err(why) if why.class == Class::Unauthenticated => return Ok(Reaction::Done),
+            Err(why) => return Err(why),
         };
         // It may have been paused, and its thread thrown away, since.
-        let is_there = |(note, _): &(Note, ScopeSet)| Threads::get(&rows, note.thread).is_ok();
-        let Some((note, drew_on)) = note.filter(is_there) else {
+        let thread = match &note {
+            Some((note, _)) => threads::find(&rows, note.thread)?,
+            None => None,
+        };
+        let (Some((note, drew_on)), Some(_)) = (note, thread) else {
             return Ok(Reaction::Done);
         };
         let key = format!(
@@ -96,7 +97,7 @@ fn used<'x>(
     let Acted { thread, revision } = record.read()?;
     let told = engine.canvas.take_told(rows, thread, revision)?;
     // It may have been thrown away since.
-    let Some(told) = told.filter(|_| Threads::get(rows, thread).is_ok()) else {
+    let (Some(told), Some(_)) = (told, threads::find(rows, thread)?) else {
         return Ok(Reaction::Done);
     };
     let key = format!("home:canvas:{thread}:{}", revision.0);

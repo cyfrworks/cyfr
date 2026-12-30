@@ -531,6 +531,13 @@ pub fn json_len<T: Serialize + ?Sized>(value: &T) -> usize {
     count.0
 }
 
+/// How many bytes `text` is inside a JSON string, a document's quotes and
+/// backslashes escaped once more.
+pub fn embedded_len(text: &str) -> usize {
+    let escaped = text.bytes().filter(|byte| matches!(byte, b'"' | b'\\'));
+    text.len() + escaped.count()
+}
+
 /// What an answer at this wire's version says. Its `Debug` prints nothing
 /// the answer carries, the refusal's name included.
 #[derive(PartialEq)]

@@ -655,9 +655,11 @@ async fn what_a_person_writes_reaches_their_aqua_once_and_its_answer_comes_back(
     let cookie = chats.cookie.clone();
     let sent = chats.house.calls(&cookie, "message.send", &args).await;
     assert_eq!(sent.status, 200);
-    thread.turn("failed");
-    let failed = "Your Aqua could not answer.".to_owned();
-    assert_eq!(chats.hears().await, ("77".to_owned(), failed));
+    // One that could not answer says why, and what its person can do.
+    thread.fails("key_refused");
+    let failed = "Your Aqua could not answer. The model’s provider did not take the key. \
+                  Replace it with one that works, then ask again.";
+    assert_eq!(chats.hears().await, ("77".to_owned(), failed.to_owned()));
     chats.hears_nothing().await;
 }
 

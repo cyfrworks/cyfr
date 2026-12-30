@@ -36,6 +36,12 @@ pub(crate) const NOT_FOUND: Refusal = Refusal::new(
     Reason::new("entry_not_found"),
     "There is no such entry here.",
 );
+/// Of one that is there, and whose person uses no version of it.
+pub(crate) const NOT_ACTIVE: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("entry_not_active"),
+    "This is switched off. Choose a version of it under Entries first.",
+);
 pub(crate) const CHANGED: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("version_immutable"),

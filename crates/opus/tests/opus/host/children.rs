@@ -220,6 +220,36 @@ async fn two_that_ask_at_once_under_one_key_are_handed_one_child() {
     assert_eq!(ids[0], ids[1]);
 }
 
+/// What admits a child is what the runtime of a Locus keeps of the answer until it
+/// has all of it: 64 KiB hold it, 96 as it is sealed, for the most that a manifest
+/// can name.
+#[tokio::test]
+async fn what_admits_a_child_that_reaches_all_it_can_name_is_within_64_kib() {
+    let (home, mut worker) = home(vec![], FakeCustody::default()).await;
+    let label = "a".repeat(62);
+    let last = "b".repeat(63);
+    let domains: Vec<String> = (10..74)
+        .map(|n| format!("{n}{}.{label}.{label}.{last}", &label[1..]))
+        .collect();
+    assert_eq!((domains.len(), domains[0].len()), (64, 253));
+    home.holds_reagent(
+        "child",
+        json!({ "caps": { "egress": { "domains": domains } } }),
+    )
+    .await;
+    let names = json!({ "dependencies": { "static": [CHILD] } });
+    home.holds_reagent("parent", names).await;
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let asked = asks_for("ck_1", CHILD);
+    let answer = runner.call(Callback::AdmitChild, &asked).await.ok();
+    let (assignment, _) = runner.child(&answer);
+    let authority = Authority::read(&assignment.authority).unwrap();
+    assert_eq!(authority.egress.domains, domains);
+    let parts = ["assignment", "attempt_keys"].map(|name| answer.get(name).unwrap());
+    let bytes: usize = parts.iter().map(|it| it.as_text().unwrap().len()).sum();
+    assert!((40_000..64 * 1024).contains(&bytes), "{bytes}");
+}
+
 #[tokio::test]
 async fn a_child_the_manifest_does_not_name_is_refused_and_the_refusal_is_told() {
     let (home, mut worker) = family(vec![]).await;

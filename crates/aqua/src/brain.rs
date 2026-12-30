@@ -11,8 +11,8 @@ use aqua_core::{
 };
 use opus::ops::RunStartArgs;
 use opus::{
-    BrainAsks, BrainBlock, BrainFailure, BrainOption, BrainQuestion, BrainReply, BrainSaid,
-    BrainStop, BrainTool, BrainToolKind, RunEnd,
+    BrainAsks, BrainBlock, BrainFailure, BrainNo, BrainOption, BrainProgram, BrainQuestion,
+    BrainReply, BrainSaid, BrainStop, BrainTool, BrainToolKind, RunEnd,
 };
 use prima::json::{self, Document, Value};
 use prima::model::{CHAT, ChatArgs, DESCRIBE, DescribeArgs, Tool, read_description};
@@ -442,6 +442,23 @@ const SAID_NOTHING: Refusal = Refusal::new(
     Reason::new("program_said_nothing"),
     "The program gave no answer.",
 );
+/// The program may have what it was asked, and nobody heard. Its post stays
+/// named, for the program to answer still.
+const PERHAPS_TOLD: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("program_uncertain"),
+    "It is not known whether the program was asked this.",
+);
+const SIGNED_OUT: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("program_signed_out"),
+    "Sign the program in first.",
+);
+const NOT_READY: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("program_not_ready"),
+    "Install or update the program first.",
+);
 
 /// A turn can use a one-time rejection or decline a prompt that permits it.
 pub(crate) fn rejection(question: &BrainQuestion) -> Option<BrainReply> {
@@ -485,14 +502,25 @@ pub(crate) const NOT_KNOWN_TOLD: Refusal = Refusal::new(
     "It is not known whether the program was asked this. Ask again if you like.",
 );
 
+/// Why a program that did not take what the turn asks gave no answer to it.
+pub(crate) fn not_taken(how: &BrainNo) -> Refusal {
+    match how {
+        BrainNo::NotDone {
+            program: Some(BrainProgram::Missing | BrainProgram::Blocked | BrainProgram::Outdated(_)),
+            ..
+        } => NOT_READY,
+        BrainNo::NotDone {
+            signed_out: true, ..
+        } => SIGNED_OUT,
+        BrainNo::Uncertain => PERHAPS_TOLD,
+        BrainNo::NotDone { .. } | BrainNo::Unsupported | BrainNo::Skipped => BRAIN_FAILED,
+    }
+}
+
 /// How a failure of a program reads to the turn's person.
 pub(crate) fn failed(kind: BrainFailure) -> Refusal {
     let (class, reason, message) = match kind {
-        BrainFailure::Authentication => (
-            Class::SetupRequired,
-            "program_signed_out",
-            "Sign the program in first.",
-        ),
+        BrainFailure::Authentication => return SIGNED_OUT,
         BrainFailure::RateLimited | BrainFailure::UsageLimited => (
             Class::RateLimited,
             "program_rate_limited",
@@ -614,9 +642,8 @@ impl Hearing {
                     done(BrainEnd::Said(said))
                 }
             }
-            BrainSaid::Rests { .. } | BrainSaid::NotTaken { .. } => {
-                done(BrainEnd::Failed(BRAIN_FAILED))
-            }
+            BrainSaid::NotTaken { why, .. } => done(BrainEnd::Failed(not_taken(&why.how))),
+            BrainSaid::Rests { .. } => done(BrainEnd::Failed(BRAIN_FAILED)),
             BrainSaid::Failed { kind, .. } => done(BrainEnd::Failed(failed(kind))),
             BrainSaid::Over(_) => done(BrainEnd::Failed(BRAIN_OVER)),
             // What it writes is whole in what it says, and the rest is its

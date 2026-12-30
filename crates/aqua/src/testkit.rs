@@ -54,7 +54,7 @@ pub const BEFORE_RIGHTS: &str = "
     ALTER TABLE aqua_messages DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN standing_rev;
     ALTER TABLE aqua_turns DROP COLUMN began_after;
-    DELETE FROM migrations WHERE domain = 'aqua_' AND number >= 8;
+    DELETE FROM migrations WHERE domain = 'aqua_' AND number >= 9;
 ";
 
 /// Takes over every turn of `aqua`'s home that goes on and that nobody
@@ -209,14 +209,15 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 7] = [
+const ADDED_SINCE: [&str; 8] = [
     "stopped_at",
     "waits",
     "record",
-    "standing_rev",
-    "began_after",
     "brain_program",
     "brain_began",
+    "handed_out",
+    "standing_rev",
+    "began_after",
 ];
 
 /// Whether `statement` is of the tables as those migrations leave them.

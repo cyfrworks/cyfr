@@ -707,6 +707,20 @@ async fn a_turn_asks_a_registry_only_with_what_its_person_allowed() {
     let mine = home.calls::<Fetch>(&me).await;
     assert_eq!(home.goes_out(&mine, KEY).await, Ok(()));
 
+    // Replaced after it was let out, it is another: what is on its way asks
+    // for nothing more with it.
+    home.stores(&me, a_key("ghcr", "registry", KEY, 2)).await;
+    let changed = || Err("revision_not_next".to_owned());
+    assert_eq!(home.goes_out(&call, KEY).await, changed());
+    // And a yes that was not used yet is asked for anew.
+    let card = home.does(&next, what(KEY)).await.card();
+    answer(home.says(&me, card, "allow_once").await);
+    home.stores(&me, a_key("ghcr", "registry", KEY, 3)).await;
+    let again = home.does(&next, what(KEY)).await.card();
+    assert_ne!(again, card);
+    answer(home.says(&me, again, "allow_once").await);
+    assert_eq!(home.does(&next, what(KEY)).await, Came::Done);
+
     // Allowed for good, it is so of that registry with that credential.
     let card = home.does(&next, what(KEY)).await.card();
     answer(home.says(&me, card, "allow_always").await);

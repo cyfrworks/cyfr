@@ -210,7 +210,10 @@ impl Cards {
             facts,
         };
         match self.check(tx, line)? {
-            Checked::Allowed(_) => {
+            Checked::Allowed(allowed) => {
+                // As it was handed over: what is entered after is another.
+                let held = allowed.credential.as_ref().map(|it| it.binding.revision);
+                let credential = credential.map(|entry| (entry, held.unwrap_or_default()));
                 call.allows(tx, credential);
                 Ok(Leave::Given)
             }

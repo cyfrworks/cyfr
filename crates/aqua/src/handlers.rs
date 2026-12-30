@@ -990,7 +990,7 @@ mod tests {
                 let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(me)));
                 let next = of
                     .turns(tx, &rows)
-                    .card_settled(card, true, prima::Seq(1))?;
+                    .card_settled(card, true, Some(prima::Seq(1)))?;
                 Ok::<_, Refusal>(next.is_some())
             });
             assert!(!started.await.unwrap());
@@ -1024,7 +1024,7 @@ mod tests {
 
     fn a_model() -> crate::ops::crew::Brain {
         crate::ops::crew::Brain::Model(crate::ops::crew::Model {
-            reagent: "r:local.openai:2.0.3".to_owned(),
+            reagent: "r:local.openai".to_owned(),
             model: "m-1".to_owned(),
         })
     }

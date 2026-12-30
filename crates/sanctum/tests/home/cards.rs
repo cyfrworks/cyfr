@@ -12,7 +12,7 @@ use sanctum::ops::system::CardLine;
 use sanctum::ops::{SystemAnswers, SystemBroaden, SystemCard, SystemForget};
 use sanctum::testing::{
     allows_once, answers_kept, by_device, chat_of, denies, disclosed, ends_at, enters_anew,
-    gives_more, lets, lets_in, makes, neighbour, renews, revokes,
+    gives_more, lets, lets_in, makes, may_do, neighbour, renews, revokes,
 };
 
 use super::*;
@@ -1073,6 +1073,125 @@ async fn an_answer_ends_with_the_credential_it_was_given_for() {
     assert!(is_allowed(&home.checks(line()).await));
     enters_anew(&home.sanctum, id(OTHER)).await;
     asked_card(home.checks(line()).await);
+}
+
+/// What was allowed once is the use of the credential as it was when its person
+/// was asked: one that was replaced or narrowed since goes out by no leave that
+/// was given before, and is asked about anew. An account whose tokens were
+/// renewed is as it was.
+#[tokio::test]
+async fn leave_for_one_use_ends_with_the_credential_it_was_given_for() {
+    let home = home();
+    let me = home.alice().await;
+    let line = |number| asks(&me, number, "code", credential("openai"));
+    let changed = "revision_not_next";
+    home.stores(&me, a_key("Key", "api_key", KEY, 1)).await;
+
+    // Replaced once it was allowed, and while the card waited.
+    home.asked_and(&me, line(1), "allow_once").await;
+    home.stores(&me, a_key("Key", "api_key", KEY, 2)).await;
+    assert_eq!(refused(home.checks(line(1)).await), changed);
+    let card = asked_card(home.checks(line(2)).await);
+    home.stores(&me, a_key("Key", "api_key", KEY, 3)).await;
+    answer(home.says(&me, card, "allow_once").await);
+    assert_eq!(refused(home.checks(line(2)).await), changed);
+    // Its number is used up: the same thing again is another question.
+    let used = home.sanctum.store().read({
+        let (cards, line) = (home.sanctum.cards(), line(2));
+        move |tx| cards.is_used_up(tx, line.by, line.fence, line.number)
+    });
+    assert!(used.await.unwrap());
+    home.asked_and(&me, line(3), "allow_once").await;
+    assert!(is_allowed(&home.checks(line(3)).await));
+
+    makes(&home.sanctum, id(KEY), CredentialKind::Oauth, None, false).await;
+    home.asked_and(&me, line(4), "allow_once").await;
+    renews(&home.sanctum, id(KEY)).await;
+    assert!(is_allowed(&home.checks(line(4)).await));
+    home.asked_and(&me, line(5), "allow_once").await;
+    enters_anew(&home.sanctum, id(KEY)).await;
+    assert_eq!(refused(home.checks(line(5)).await), changed);
+    // An account that may do something else since it was renewed is held to
+    // what it could do, as an answer for good is.
+    home.asked_and(&me, line(6), "allow_once").await;
+    may_do(&home.sanctum, id(KEY), &["mail.send"]).await;
+    assert_eq!(refused(home.checks(line(6)).await), changed);
+}
+
+/// The same of a credential that somebody else shares: its owner enters it anew
+/// or narrows it, and whoever was allowed to use it once is asked about what it
+/// is now, though it is shared with them still.
+#[tokio::test]
+async fn leave_for_one_use_of_what_is_shared_is_for_the_credential_it_was() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let key = |revision| {
+        let mut key = a_key("Key", "api_key", KEY, revision);
+        key["destination"]["paths"] = json!(["/v1"]);
+        key
+    };
+    home.stores(&me, key(1)).await;
+    let everyone = json!({ "everyone": {} });
+    let share = home.lends_key(person_of(&me), KEY, everyone).await;
+    let line = |number| asks(&him, number, "code", credential("openai"));
+
+    home.asked_and(&him, line(1), "allow_once").await;
+    assert!(is_allowed(&home.checks(line(1)).await));
+    home.asked_and(&him, line(2), "allow_once").await;
+    home.stores(&me, key(2)).await;
+    assert_eq!(refused(home.checks(line(2)).await), "revision_not_next");
+    home.asked_and(&him, line(3), "allow_once").await;
+    let mut narrower = key(3)["destination"].take();
+    narrower["paths"] = json!(["/v1/chat"]);
+    home.seals();
+    let narrower = json!({ "entry": KEY, "destination": narrower });
+    answer(home.update(&me, narrower).await);
+    assert_eq!(refused(home.checks(line(3)).await), "revision_not_next");
+    assert!(home.offered(person_of(&him), share).await.is_some());
+    home.asked_and(&him, line(4), "allow_once").await;
+    assert!(is_allowed(&home.checks(line(4)).await));
+}
+
+/// A card that waits for leave to use a credential ends with it, whether it is
+/// open or was left for its person, and one of somebody it is shared with too:
+/// whoever asked is told.
+#[tokio::test]
+async fn a_card_ends_with_the_credential_it_asks_about() {
+    let home = home();
+    let me = home.alice().await;
+    lets_in(&home.sanctum, &bob()).await;
+    let him = home.signs_in(&bob()).await.unwrap().0;
+    let mut key = a_key("Key", "api_key", KEY, 1);
+    key["destination"]["paths"] = json!(["/v1"]);
+    home.stores(&me, key).await;
+    home.stores(&me, a_key("Other", "api_key", BOT, 1)).await;
+    home.lends_key(person_of(&me), KEY, json!({ "everyone": {} }))
+        .await;
+    let line = |of: &Caller, number| asks(of, number, "code", credential("openai"));
+    let mut cards = Vec::new();
+    for (of, number) in [(&me, 1), (&me, 2), (&him, 1)] {
+        cards.push(asked_card(home.checks(line(of, number)).await));
+    }
+    let left = home.sanctum.store().write(Lane::Normal, {
+        let (sanctum, card) = (home.sanctum.clone(), cards[1]);
+        move |tx| sanctum.cards().leave(tx, card)
+    });
+    left.await.unwrap();
+    let owed = home.owed();
+    answer(home.revoke(&me, KEY).await);
+    assert!(home.waiting(&me).await.is_empty() && home.waiting(&him).await.is_empty());
+    assert!(home.owed() > owed, "whoever asked is told");
+    for (of, card) in [(&me, cards[0]), (&him, cards[2])] {
+        let args = json!({ "card": card, "revision": 0, "verdict": "allow_once" });
+        assert_eq!(why(home.settle(of, raw(args)).await).1, "card_settled");
+    }
+    // Nobody answered no. Whoever asked asks again, and hears what is so.
+    for (of, number) in [(&me, 1), (&me, 2), (&him, 1)] {
+        let said = refused(home.checks(line(of, number)).await);
+        assert_eq!(said, "no_credential_fits");
+    }
 }
 
 /// An answer that ends at a time ends there: the call asks again, and the

@@ -9,7 +9,7 @@ use arca::{
     AthanorTx, Consumer, ConsumerSpec, Delivered, Head, Lane, OutboxRecord, Reaction, RecordKind,
     ScopedRead, ScopedTx, WriteTx,
 };
-use compendium::Runnable;
+use compendium::{Moved, Runnable};
 use prima::digest::Digest;
 use prima::json::{self, MAX_DEPTH, Members, Value, object};
 use prima::locus::authority::{Authority, parse_duration};
@@ -355,6 +355,33 @@ impl Runs<'_> {
         }
     }
 
+    /// The default that `id`'s person had changed as it began, by name, where
+    /// each credential it could use goes to the host of that alone. None where
+    /// one goes anywhere else: which it lacked is not known then. Nor of a run
+    /// whose entry was made anew since.
+    pub fn moved(&self, rows: &impl ScopedRead, id: RunId) -> Result<Option<String>, Refusal> {
+        let run = match &self.opus.engine {
+            Engine::Locus => rows::run(rows, id)?.filter(|run| run.changes.is_some()),
+            #[cfg(feature = "testkit")]
+            Engine::Scripted(_) => None,
+        };
+        let Some(run) = run else {
+            return Ok(None);
+        };
+        let runnable = match run.runnable(&self.opus.compendium.entries(), rows) {
+            Ok(runnable) => runnable,
+            Err(why) if undecided(&why) => return Err(why),
+            Err(_) => return Ok(None),
+        };
+        let by_it = |moved: &Moved| {
+            let mut needs = runnable.needs.iter();
+            needs.all(|need| need.hosts == [&*moved.host] && moved.needs.contains(&need.name))
+        };
+        let mut moved = runnable.moved.iter();
+        let moved = moved.find(|it| !it.needs.is_empty() && by_it(it));
+        Ok(moved.map(|it| it.default.clone()))
+    }
+
     /// What it said after `after`, in order.
     pub fn events(
         &self,
@@ -433,19 +460,19 @@ impl Runs<'_> {
         found.map_or(Ok(()), |run| self.end(tx, run))
     }
 
-    /// Tells every run of the athanor of `tx` that waits at `card` what its
-    /// person answered, in the transaction that heard of it. The call that
-    /// waited is made again, and decided then.
+    /// Tells every run of the athanor of `tx` that waits at `card` that it
+    /// ended, in the transaction that heard of it. The call that waited is made
+    /// again, and decided then, or it was answered no.
     pub fn card_settled(
         &self,
         tx: &AthanorTx<'_, '_>,
         card: CardId,
-        allowed: bool,
+        asks_again: bool,
     ) -> Result<(), Refusal> {
         if !matches!(self.opus.engine, Engine::Locus) {
             return Ok(());
         }
-        for run in rows::settle(tx, card, allowed)? {
+        for run in rows::settle(tx, card, asks_again)? {
             let next = match rows::parked(tx, run)? {
                 Some(other) => rows::Told::State("parked", Some(other)),
                 None => rows::Told::State("running", None),
@@ -480,10 +507,10 @@ impl Consumer for Settled {
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
         let Self(opus) = self;
-        let CardSettled { card, allowed } = record.read()?;
+        let settled: CardSettled = record.read()?;
         if let Entered::Athanor(grant) = opus.sanctum.reactions().enter(tx, record)? {
             opus.runs()
-                .card_settled(&tx.athanor(&grant), card, allowed)?;
+                .card_settled(&tx.athanor(&grant), settled.card, settled.asks_again())?;
         }
         Ok(Reaction::Done)
     }

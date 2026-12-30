@@ -24,7 +24,6 @@ const SWITCHED_OFF = "It is not used until you choose a version again, unless so
 /** What goes with an entry that is removed, and with one of which no version was ever stored. */
 const REMOVED = "Removes every stored version of this entry, its source, its builds and every approval you gave for it. What starts it by itself is paused.";
 const REMOVED_UNBUILT = "Removes its source, its builds and every approval you gave for it.";
-const kindOf = (value: unknown) => (value === null ? "null" : Array.isArray(value) ? "list" : typeof value);
 /** Said where a version is another than the one whose files were being read. */
 const REMADE = "This version was removed and made again meanwhile. This is what it holds now.";
 /** What a copy of an entry is, by the kind of entry. */
@@ -174,7 +173,7 @@ export function entry(ground: Ground, named: string): View {
   const input = (fields: object) => fields as Record<string, unknown>;
 
   function drawn(inspected: Inspected, defaults: Record<string, unknown>): HTMLElement[] {
-    const { entry, active, offered, follows, origin, described, versions, changes } = inspected;
+    const { entry, active, offered, follows, origin, described, versions, changes, unused } = inspected;
     const using = active ? at(entry, active) : undefined;
     const stored = versions.map(({ version, digest, origin, stored_at }) => row(
       version,
@@ -204,10 +203,9 @@ export function entry(ground: Ground, named: string): View {
     }
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) {
-      // What another version has and this one has not, or as another kind of value, does nothing here.
-      const own = (described?.manifest.defaults ?? {}) as Record<string, unknown>;
-      const idle = Object.keys(changes).filter((name) => !Object.hasOwn(own, name) || kindOf(own[name]) !== kindOf(changes[name]));
-      parts.push(part("Changed defaults", facts(changes), described !== undefined && idle.length > 0 && el("p", { class: "quiet" }, `Not used by version ${described.version}: ${idle.join(", ")}.`)));
+      const idle = (unused ?? []).map(({ default: name, address, version }) => el("p", { class: "quiet" },
+        `Version ${active}, which is in use, ${address ? `does not send to your ${name}: it has an address of its own` : `does not use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : address ? "No version here can send to what you wrote. Write https:// and the name of a host, with a path if it needs one, and no port." : "No version here does."}`));
+      parts.push(part("Changed defaults", facts(changes), ...idle));
     }
     if (using && (Object.keys(defaults).length > 0 || changes)) parts.push(page.form("entry.activate", [{ name: "changes", kind: "json", value: changes ? JSON.stringify(changes, null, 2) : "{}" }], ({ changes }) => ({ entry: using, changes }), read, "Change its defaults", changeable(defaults), { of: () => entry }));
     if (using) parts.push(page.form("entry.deactivate", [], () => ({ entry }), read, undefined, SWITCHED_OFF, { of: () => entry }));

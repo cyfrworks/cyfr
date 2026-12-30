@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Tx, WriteTx};
+use arca::{AthanorGrant, Tx, WriteTx};
 use prima::digest::Digest;
 use prima::op::Fresh;
 use prima::secret::eq_ct;
@@ -127,7 +127,7 @@ impl Standings {
         kind: StandingKind,
     ) -> Result<StandingId, Refusal> {
         let core = &self.core;
-        core.judge.mint(core, tx, own(owner)?, kind)
+        core.judge.mint(core, tx, owner.athanor(), kind)
     }
 
     /// Its person pauses it. Nothing acts by it until they give it back.
@@ -140,7 +140,7 @@ impl Standings {
     ) -> Result<(), Refusal> {
         let core = &self.core;
         core.judge
-            .turn(core, tx, own(owner)?, id, Turn::Suspend(PAUSED))
+            .turn(core, tx, owner.athanor(), id, Turn::Suspend(PAUSED))
     }
 
     /// Its person gives it back. One that a restore suspended is given back
@@ -162,7 +162,7 @@ impl Standings {
             None => By::Person,
         };
         core.judge
-            .turn(core, tx, own(owner)?, id, Turn::GiveBack(by))
+            .turn(core, tx, owner.athanor(), id, Turn::GiveBack(by))
     }
 
     /// Ends it for good. One that has ended stays so.
@@ -173,7 +173,7 @@ impl Standings {
         id: StandingId,
     ) -> Result<(), Refusal> {
         let core = &self.core;
-        core.judge.turn(core, tx, own(owner)?, id, Turn::Revoke)
+        core.judge.turn(core, tx, owner.athanor(), id, Turn::Revoke)
     }
 
     /// Has the secret of `entry` be what signs whatever is sent to
@@ -188,7 +188,8 @@ impl Standings {
         entry: EntryId,
     ) -> Result<(), Refusal> {
         let core = &self.core;
-        core.judge.sign_with(core, tx, own(owner)?, standing, entry)
+        core.judge
+            .sign_with(core, tx, owner.athanor(), standing, entry)
     }
 
     /// Joins the caller's transaction: live now, or refused. Whoever claims
@@ -202,7 +203,7 @@ impl Standings {
         let (found, kind) = core.judge.hold(&rows, id)?;
         let revision = core.judge.acting(&rows, id)?;
         let revision = revision.ok_or(NOBODY.at(Stage::Whose))?;
-        let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, Access::Own, found.standing);
+        let grant = AthanorGrant::mint(&core.cap, tx, found.athanor, found.standing);
         Ok(StandingLive {
             person: found.person,
             kind,
@@ -224,15 +225,6 @@ impl Standings {
     ) -> Result<Option<Revision>, Refusal> {
         let core = &self.core;
         core.judge.acting(&core.rows(tx), id)
-    }
-}
-
-/// The athanor of `owner`, whose own person acts there. Whoever visits it by
-/// a share makes and ends nothing that acts for its owner.
-fn own(owner: &AthanorGrant<'_>) -> Result<AthanorId, Refusal> {
-    match owner.access() {
-        Access::Own => Ok(owner.athanor()),
-        Access::Share => Err(NOT_ITS_PERSON),
     }
 }
 

@@ -37,13 +37,6 @@ pub use locus::{FakeLocus, Guest};
 /// and in order: Opus's own, and the one below it that its tables name.
 pub const DOMAINS: [arca::DomainSpec; 2] = [compendium::DOMAIN, crate::DOMAIN];
 
-/// Speaks for the programs of `opus`'s people to the service that runs them, as
-/// a home that is started does: a process whose session is over is ended by
-/// nobody else.
-pub fn speaks(opus: &Opus) -> prima::task::Work {
-    opus.speaks_for_programs()
-}
-
 /// `who` has `bytes` as the file at `path` from here on, written by a run of
 /// theirs that had read `drew_on`.
 pub async fn writes_from(opus: &Opus, who: PersonId, path: &str, bytes: &[u8], drew_on: ScopeSet) {
@@ -106,6 +99,13 @@ pub fn fires_from(
         }
         _ => panic!("{schedule} says nothing"),
     }
+}
+
+/// Speaks for the programs of `opus`'s people to the service that runs them, as
+/// a home that is started does: a process whose session is over is ended by
+/// nobody else.
+pub fn speaks(opus: &Opus) -> prima::task::Work {
+    opus.speaks_for_programs()
 }
 
 /// A run a test's Opus was asked to start.

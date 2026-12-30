@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex, OnceLock, mpsc};
 use std::task::{Context, Poll, Wake, Waker};
 
 use aqua::Aqua;
-use aqua::ops::thread::{Author, ThreadEvent, TurnChange};
+use aqua::ops::thread::{Author, ThreadEvent, TurnChange, Unanswered};
 use aqua::ops::{
     MessageHandlers, MessageSend, MessageSendAnswer, ThreadEvents, ThreadHandlers, ThreadStop,
     ThreadStopAnswer,
@@ -78,6 +78,7 @@ pub(crate) struct Asked {
     pub(crate) name: String,
     pub(crate) args: serde_json::Value,
     pub(crate) idem: Option<String>,
+    pub(crate) first_at: Option<arca::WallTime>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -93,6 +94,7 @@ impl Handlers for Owners {
                 name: call.name.to_string(),
                 args: serde_json::from_str(call.raw.args.get()).unwrap(),
                 idem: call.raw.idem.clone(),
+                first_at: call.raw.first_at,
             });
             let first = self.answering.lock().unwrap().pop_front();
             let aqua = self.aqua.get().and_then(std::sync::Weak::upgrade);
@@ -104,6 +106,16 @@ impl Handlers for Owners {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
                 return Box::pin(async move {
                     let outcome = writes(sanctum, call).await;
+                    if let Some(first) = first {
+                        first().await;
+                    }
+                    outcome
+                });
+            }
+            if call.name.as_str() == "file.offer" {
+                let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
+                return Box::pin(async move {
+                    let outcome = offers(sanctum, call).await;
                     if let Some(first) = first {
                         first().await;
                     }
@@ -179,6 +191,22 @@ async fn lists(sanctum: &Sanctum, aqua: &Arc<Aqua>, call: Dispatch) -> Outcome {
     let gate = sanctum.gate();
     let listed = gate.answer::<CardList>(&call.caller, call.raw, lists, sanctum::unrepeatable);
     listed.await
+}
+
+/// A file a turn offers to somebody, whom the Gate lets it reach or not.
+async fn offers(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
+    use opus::ops::{FileOffer, FileOfferAnswer};
+    let offers = |_| -> BoxFuture<'static, _> {
+        Box::pin(async {
+            Ok(FileOfferAnswer::Offered {
+                offer: prima::OfferId::mint(1, [9; 10]),
+                expires_at: 1_000,
+            })
+        })
+    };
+    let gate = sanctum.gate();
+    let offered = gate.answer::<FileOffer>(&call.caller, call.raw, offers, sanctum::unrepeatable);
+    offered.await
 }
 
 /// The picture a turn looks at, as whoever keeps its person's files answers.
@@ -879,7 +907,7 @@ async fn a_message_is_answered_with_what_a_tool_found() {
         .iter()
         .map(|run| (run.entry.to_string(), run.function.as_str()))
         .collect();
-    let brain = ("r:local.openai:2.0.3".to_owned(), prima::model::CHAT);
+    let brain = ("r:local.openai".to_owned(), prima::model::CHAT);
     let http = ("r:local.http:2.0.4".to_owned(), "api#read");
     assert_eq!(named, [brain.clone(), http, brain]);
     // The brain is told what it said, what it asked for and what that found.
@@ -930,6 +958,23 @@ pub(crate) async fn turn(home: &Home, thread: ThreadId) -> TurnId {
     loop {
         if let ThreadEvent::Turn(turn) = events.next().await.unwrap().data {
             return turn.id;
+        }
+    }
+}
+
+/// Why the last turn of `thread` gave no answer, as `me` is told.
+pub(crate) async fn unanswered(home: &Home, thread: ThreadId) -> Option<Unanswered> {
+    let mut events = home.events(&person(me()), thread, None).await.unwrap();
+    let mut last = None;
+    loop {
+        let mut next: BoxFuture<'_, _> = Box::pin(events.next());
+        match until_it_waits(&mut next).await {
+            Some(Some(event)) => {
+                if let ThreadEvent::Turn(turn) = event.data {
+                    last = turn.why;
+                }
+            }
+            Some(None) | None => return last,
         }
     }
 }
@@ -1502,8 +1547,10 @@ async fn a_turn_that_cannot_be_written_ends_and_faults_nothing() {
     let tried = began.elapsed();
     assert!(tried > std::time::Duration::from_secs(20), "{tried:?}");
     assert!(tried < std::time::Duration::from_secs(60), "{tried:?}");
-    let read = lines([(1, "person: Hi"), (3, "Stopped")]);
+    // Nobody stopped it, and its person is told what keeps it from answering.
+    let read = lines([(1, "person: Hi"), (3, "Failed")]);
     assert_eq!(home.read(me(), thread).await, read);
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::NoRoom));
     // Once there is room, whatever is said next is answered.
     clock.leave_free(1 << 40);
     arca::testkit::look_at_disk(home.sanctum.store());
@@ -1628,21 +1675,106 @@ async fn a_turn_does_nothing_more_once_the_home_let_its_person_go() {
 
 #[tokio::test]
 async fn a_brain_that_does_not_answer_fails_the_turn_and_says_nothing() {
-    const WHY: Refusal = Refusal::new(Class::Unavailable, Reason::new("test"), "Not now.");
-    let declined = json!({ "err": { "kind": "rate-limited", "message": "sk-secret" } });
+    let refused = |class, reason| Refusal::new(class, Reason::new(reason), "sk-secret");
+    let failed = |class, reason| Ok(RunState::Ended(RunEnd::Failed(refused(class, reason))));
+    let declined = |kind: &str| {
+        let declined = json!({ "err": { "kind": kind, "message": "sk-secret" } });
+        ended(&declined)
+    };
     let failures = [
-        ended(&declined),
-        Ok(RunState::Ended(RunEnd::Failed(WHY))),
-        Ok(RunState::Ended(RunEnd::Lapsed)),
-        Err(WHY),
+        (declined("secret-denied"), Unanswered::KeyMissing),
+        (declined("authentication"), Unanswered::KeyRefused),
+        (declined("unknown-model"), Unanswered::ModelUnknown),
+        (declined("invalid-request"), Unanswered::NotTaken),
+        (declined("rate-limited"), Unanswered::ToldToWait),
+        (declined("overloaded"), Unanswered::ProviderSilent),
+        (declined("no such kind"), Unanswered::NothingSaid),
+        (ended(&says(" ")), Unanswered::NothingSaid),
+        (
+            Ok(RunState::Ended(RunEnd::Lapsed)),
+            Unanswered::NobodyAllowed,
+        ),
+        (Ok(RunState::Ended(RunEnd::Stopped)), Unanswered::RunStopped),
+        // The request may have gone through, and nobody is told to repeat it.
+        (
+            Ok(RunState::Ended(RunEnd::Uncertain)),
+            Unanswered::ModelUnsure,
+        ),
+        (
+            Err(refused(Class::Uncertain, "answer_lost")),
+            Unanswered::ModelUnsure,
+        ),
+        (
+            Err(refused(Class::InvalidArgument, "model_key_elsewhere")),
+            Unanswered::KeyElsewhere,
+        ),
+        (failed(Class::Unavailable, "test"), Unanswered::NothingRuns),
+        (failed(Class::Internal, "test"), Unanswered::Fault),
+        (
+            Err(refused(Class::NotFound, "entry_not_found")),
+            Unanswered::ReagentMissing,
+        ),
+        (
+            Err(refused(Class::NotFound, "entry_not_active")),
+            Unanswered::ReagentOff,
+        ),
     ];
-    for failure in failures {
+    for (failure, why) in failures {
         let home = home(Scripted::default().then(failure));
         let thread = home.say("k1", "Hi").await;
         home.carry().await;
         let read = lines([(1, "person: Hi"), (3, "Failed")]);
-        assert_eq!(home.read(me(), thread).await, read);
+        assert_eq!(home.read(me(), thread).await, read, "{why:?}");
+        assert_eq!(unanswered(&home, thread).await, Some(why));
     }
+}
+
+/// One answer takes so many steps and so long, and no more: its person is
+/// told which it was. Of a turn that answered no reason is told.
+#[tokio::test]
+async fn a_turn_that_is_spent_or_takes_too_long_says_so() {
+    let mut script = Scripted::default();
+    for _ in 0..16 {
+        script = script.then(ended(&calls("rm-rf", "{}")));
+    }
+    let home = home(script.then(ended(&says("Hello."))));
+    let thread = home.say("k1", "Hi").await;
+    home.carry().await;
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::Spent));
+    home.say("k2", "Go on").await;
+    home.carry().await;
+    assert_eq!(unanswered(&home, thread).await, None);
+
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(Scripted::default(), parts, None);
+    let thread = home.say("k1", "Hi").await;
+    clock.advance_ms(61 * 60 * 1_000);
+    home.carry().await;
+    // Their session is over by then as well, and they read it in this one.
+    clock.set_back_ms(61 * 60 * 1_000);
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::TooLong));
+}
+
+/// What was looked at for one question goes with it, and none of it can be left
+/// out: once that is more than a model takes, its person is told to ask for
+/// less at once.
+#[tokio::test]
+async fn a_question_that_cannot_be_made_to_fit_says_so() {
+    let mut script = Scripted::default();
+    for _ in 0..12 {
+        script = script.then(ended(&calls("note-list", "{}")));
+    }
+    let home = home(script);
+    for _ in 0..12 {
+        home.tool_says(&json!({ "read": "a".repeat(32_000) }), ScopeSet::new());
+    }
+    let thread = home.say("k1", "Read it all").await;
+    home.carry().await;
+    assert_eq!(unanswered(&home, thread).await, Some(Unanswered::TooMuch));
 }
 
 #[tokio::test]

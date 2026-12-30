@@ -605,8 +605,9 @@ arca::statements! { OpusTables;
     ADD_OFFER = insert opus_file_offers (offer_id, n, sender, recipient, name, size, digest, source_scopes,
         snapshot, holder, state, thread_rev, offered_at, expires_at, call_key);
     // The first end stands, and lets the copies go.
-    END_OFFER = update opus_file_offers set "state = :state, snapshot = NULL, holder = NULL"
-        where "offer_id = :offer_id AND state = 'offered' AND :seat IN (sender, recipient)";
+    END_OFFER = end opus_file_offers by offer_id of (sender, recipient)
+        from state "offered" to "ended" since thread_rev until expires_at
+        letting go of snapshot held by holder;
 
     RECEIPTS = query "SELECT r.n, r.name, r.folder, r.size, r.digest, r.state, r.place, r.source_scopes
         FROM own_opus_file_receipts r WHERE r.offer_id = :offer_id ORDER BY r.n";

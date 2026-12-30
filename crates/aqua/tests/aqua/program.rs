@@ -8,11 +8,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use aqua::ops::thread::Unanswered;
 use aqua::ops::{CrewHandlers, CrewSet, CrewSetAnswer};
 use aqua::ports::Capture;
 use compendium::testkit::{self, Shelf};
 use opus::ops::{ProgramCreate, ProgramHandlers};
-use opus::testkit::locus::backends::FakeBackends;
+use opus::testkit::locus::backends::{Code, FakeBackends, Operation};
 use opus::testkit::programs::brain::FakeBrain;
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Exit, Token, Work};
@@ -22,7 +23,7 @@ use sanctum::testing::{self, athanor_of, person};
 use serde_json::{Value, json};
 
 use super::assistant::hears;
-use super::turns::{Home, home_with_programs, lines, me, raw, turn, turns_of};
+use super::turns::{Home, home_with_programs, lines, me, raw, turn, turns_of, unanswered};
 
 const COMMAND: &str = "cyfr-claude-code";
 const DENIED: &str =
@@ -172,6 +173,8 @@ async fn program_permission_is_denied_once_and_the_turn_can_finish() {
         assert_eq!(last(&home, thread).await, status);
         if !takes_reply {
             assert_eq!(failed_reason(&home, id).await, format!("Failed: {DENIED}"));
+            let why = unanswered(&home, thread).await;
+            assert_eq!(why, Some(Unanswered::ProgramDenied));
         }
         let read = home.read(me(), thread).await;
         assert!(
@@ -325,6 +328,8 @@ async fn program_permission_denial_has_one_reason() {
             .unwrap();
         assert_eq!(last(&home, thread).await, "Failed");
         assert_eq!(failed_reason(&home, id).await, format!("Failed: {DENIED}"));
+        let why = unanswered(&home, thread).await;
+        assert_eq!(why, Some(Unanswered::ProgramDenied));
     }
 }
 
@@ -463,6 +468,96 @@ fn lists_notes() -> impl Fn(&Value) -> Option<Vec<Value>> + Send + Sync + 'stati
 /// What `me` reads last in `thread`.
 async fn last(home: &Home, thread: prima::ThreadId) -> String {
     home.read(me(), thread).await.pop().unwrap().1
+}
+
+/// A program that cannot answer says why in its driver's own closed words,
+/// and its person is told that, and nothing the program wrote.
+#[tokio::test]
+async fn a_program_that_cannot_answer_says_whether_it_is_to_be_installed_or_signed_in() {
+    // One it is to take later is given to it again once its turn is over.
+    let refused = |told: &Value, how: &str, is: &str, again: bool| {
+        if how.starts_with("later ") && !again {
+            return vec![
+                json!({ "t": "later", "id": told["id"] }),
+                json!({ "t": "idle", "answered": [], "stop": "end_turn" }),
+            ];
+        }
+        let mut refused = FakeBrain::refuses(&told["id"], "not done", "sk-secret");
+        refused[how.trim_start_matches("later ")] = is.into();
+        vec![refused]
+    };
+    let failed = |told: &Value, kind: &str| {
+        let id = &told["id"];
+        vec![
+            json!({ "t": "accepted", "id": id }),
+            json!({ "t": "error", "type": kind, "message": "sk-secret" }),
+            json!({ "t": "idle", "answered": [id], "stop": "error" }),
+        ]
+    };
+    for (how, is, why) in [
+        ("program", "missing", Unanswered::ProgramNotReady),
+        ("account", "signed_out", Unanswered::ProgramSignedOut),
+        // It may have it, whether that is said at once or later.
+        ("why", "uncertain", Unanswered::ProgramUnsure),
+        ("later why", "uncertain", Unanswered::ProgramUnsure),
+        ("", "authentication", Unanswered::ProgramSignedOut),
+        ("", "usage_limited", Unanswered::ToldToWait),
+        ("", "unknown_model", Unanswered::ModelUnknown),
+        ("", "provider_error", Unanswered::ProgramFailed),
+    ] {
+        let posted = AtomicBool::new(false);
+        let script = move |told: &Value| {
+            (told["t"] == "post").then(|| match how {
+                "" => failed(told, is),
+                how => refused(told, how, is, posted.swap(true, Ordering::Relaxed)),
+            })
+        };
+        let (home, _, _service) = thinking(script).await;
+        let thread = home.say("k1", "Hello.").await;
+        home.carry().await;
+        assert_eq!(last(&home, thread).await, "Failed", "{how} {is}");
+        assert_eq!(unanswered(&home, thread).await, Some(why), "{how} {is}");
+    }
+}
+
+/// A driver looks at its program before it asks it anything. One that is not
+/// there or too old ends there, and is no program that broke down. One whose folder is full
+/// is not opened at all.
+#[tokio::test]
+async fn a_program_that_does_not_start_says_what_would_have_it_start() {
+    for ends in ["outdated", "unrunnable"] {
+        let ending = move |told: &Value| {
+            (told["t"] == "start").then(|| vec![json!({ "t": "ending", "why": ends })])
+        };
+        let (home, program, _service) = thinking(ending).await;
+        let thread = home.say("k1", "Hello.").await;
+        home.carry().await;
+        let why = unanswered(&home, thread).await;
+        assert_eq!(why, Some(Unanswered::ProgramNotReady), "{ends}");
+        assert!(program.heard("post").is_empty());
+    }
+
+    let (home, _, service) = thinking(|_| None).await;
+    service.refuses(Operation::Open, Code::HomeOverCap);
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let why = unanswered(&home, thread).await;
+    assert_eq!(why, Some(Unanswered::FolderFull));
+}
+
+/// One that is taken away leaves an Aqua that has nothing to think with.
+#[tokio::test]
+async fn a_program_that_is_not_there_is_said_to_be_missing() {
+    let (home, _, _service) = thinking(|_| None).await;
+    let with = json!({ "name": "aqua", "brain": { "program": { "name": "another" } } });
+    let caller = person(me());
+    let call = home.sanctum.gate();
+    let call = call.admit::<CrewSet>(&caller, raw(&with, "c2")).await;
+    CrewHandlers::set(&*home.aqua, call.unwrap()).await.unwrap();
+    let thread = home.say("k1", "Hello.").await;
+    home.carry().await;
+    let why = unanswered(&home, thread).await;
+    assert_eq!(why, Some(Unanswered::ProgramMissing));
 }
 
 fn card() -> prima::CardId {

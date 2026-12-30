@@ -19,6 +19,7 @@ import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { canonical } from "../src/jcs.ts";
 import { CallArgumentsError, callProblem } from "../../test/call-arguments.ts";
+import { messageSendHasWords } from "../../app/src/gen/message.ts";
 import { ME, reads } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
 
@@ -388,13 +389,19 @@ export async function stubHome(options: Options): Promise<StubHome> {
         } catch {
           return { refusal: refusal("invalid_argument", "binding_mismatch", "That secret was sealed for something else.", "handler") };
         }
-        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, kind, name: args.name, revision, state: "live" });
+        const { provider } = args;
+        entries.set(entry, { default: false, disclosable, entry, hosts: destination.hosts, ...(args.destination ? { destination } : {}), kind, name: args.name, revision, state: "live", ...(provider ? { provider } : {}), ...(client ? { client } : {}) });
         return { ok: { stored: { entry, revision } } };
       }
       case "vault.providers":
         return { ok: { providers: { providers: [], more: false } } };
       case "vault.list":
-        return { ok: { entries: { entries: [...entries.values()], more: false } } };
+        if (args.entry) {
+          const held = entries.get(args.entry);
+          const { hosts: _, ...entry } = held ?? {};
+          return held ? { ok: { entry: { entry } } } : { refusal: refusal("not_found", "credential_not_found", "There is no such credential in your vault.", "handler") };
+        }
+        return { ok: { entries: { entries: [...entries.values()].map(({ destination: _, client: __, ...listed }) => listed), more: false } } };
       case "channel.pair": {
         // Only a stored chat credential is a bot.
         if (entries.get(args.bot)?.kind !== "chat") return { refusal: refusal("invalid_argument", "not_a_chat_credential", "That credential is not a chat bot's.", "handler") };
@@ -542,15 +549,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const asked = line("Send your OpenAI key?", "Your Aqua asks a model to answer.", [
       fact("To", "https://api.openai.com/v1/chat/completions"),
       fact("With", "OpenAI key"),
-      fact("Asked by", "r:local.openai:2.0.3"),
+      fact("Asked by", "r:local.openai:2.1.0"),
     ]);
     mine.card = asked.card;
     say({ turn: { id: mine.id, state: "waiting" } }, of);
     const verdict = await asked.verdict;
     if (turn !== mine) return;
     turn = undefined;
-    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed" } }, of);
-    say({ message: { at: Date.now(), author: { aqua: ME }, body: `You said: ${body}`, id: id("msg") } }, of);
+    if (verdict === "deny") return void say({ turn: { id: mine.id, state: "failed", why: "provider_silent" } }, of);
+    const reply = messageSendHasWords(body) ? `You said: ${body}` : "You sent an attachment.";
+    say({ message: { at: Date.now(), author: { aqua: ME }, body: reply, id: id("msg") } }, of);
     say({ turn: { id: mine.id, state: "answered" } }, of);
   }
 

@@ -683,7 +683,7 @@ mod tests {
     #[test]
     fn a_scrolls_folder_is_its_own_and_nothing_in_it_says_which() {
         let named = |text: &str| mount(&EntryRef::parse(text).unwrap());
-        assert_eq!(named("s:local.cyfr:1.0.0"), "cyfr");
+        assert_eq!(named("s:local.cyfr:1.1.0"), "cyfr");
         assert_eq!(named("s:local.cyfr"), "cyfr");
         assert_eq!(named("s:alice.cyfr"), "alice.cyfr");
         assert_eq!(named("s:api.stripe.com.cyfr"), "api.stripe.com.cyfr");
