@@ -34,7 +34,7 @@
 | Property | Value |
 |---|---|
 | Path | `crates/cyfrd`: `main.rs`, `description`, `opening`, `wiring`, `scope`, `listen`, `locus`, `outward`, `status`, `admin`, `gen/roster.rs` |
-| Binary | `cyfrd`, static, no shared libraries. Embedded: the browser host's content-hashed static assets, `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) ([Prism](prism.md) §2), and the catalog digest that `contracts-gen` writes |
+| Binary | `cyfrd`, static, no shared libraries, with the catalog digest from `contracts-gen` embedded. It reads the browser host's static assets from the Prism directory at startup and verifies the hashes of `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) ([Prism](prism.md) §2). |
 | May depend on | Every shipped workspace crate except `teller`, and none of the development-only ones (`contracts-gen`, `workspace-check`, `cyfr-fixture`; [Architecture](../ARCHITECTURE.md) §2.2); `tokio`, `rustix`, `tracing` |
 | Unsafe | `#![forbid(unsafe_code)]` |
 | Release profile | `testkit` features trigger a compile error; `panic = "unwind"` (required by §4.3); debug symbols stored in a separate file |
@@ -239,7 +239,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
         directory: Arc::new(PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?),
         custody, tasks: tasks.clone(),
     }));
-    let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), quota.clone()));
+    let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), outward.clone(), quota.clone()));
     let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, d.egress.clone(), outward, quota.clone()));
     let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads)));   // canvas::Files, canvas::OwnThreads
     let aqua        = Arc::new(Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), canvas.clone(), quota));

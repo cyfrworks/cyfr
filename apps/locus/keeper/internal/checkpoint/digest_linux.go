@@ -47,6 +47,9 @@ type file interface {
 }
 
 func digestOf(ctx context.Context, f file, most int64, trim bool) (string, error) {
+	if err := context.Cause(ctx); err != nil {
+		return "", err
+	}
 	info, err := f.Stat()
 	if err != nil {
 		return "", err
@@ -71,6 +74,9 @@ func digestOf(ctx context.Context, f file, most int64, trim bool) (string, error
 			defer work.Done()
 			buf, zeros := make([]byte, chunkBytes), make([]byte, chunkBytes)
 			for i := range next {
+				if ctx.Err() != nil {
+					return
+				}
 				at := i * chunkBytes
 				n := min(chunkBytes, size-at)
 				// Less than was asked for is the file's end moved: what the
@@ -91,6 +97,9 @@ func digestOf(ctx context.Context, f file, most int64, trim bool) (string, error
 	}
 	feed := func() error {
 		for at := int64(0); at < size; {
+			if err := context.Cause(ctx); err != nil {
+				return err
+			}
 			// From the next byte the volume keeps anything of, on.
 			data, err := unix.Seek(int(f.Fd()), at, unix.SEEK_DATA)
 			if errors.Is(err, unix.ENXIO) {

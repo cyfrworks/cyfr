@@ -199,8 +199,12 @@ impl Home {
         at: u64,
         files: &[(&str, &str)],
     ) -> Result<SourceWriteAnswer, Refusal> {
-        let mut answer = SourceWriteAnswer::Changed { revision: at };
-        for (at, (path, text)) in (at..).zip(files) {
+        let mut answer = SourceWriteAnswer::Written { revision: at };
+        for (path, text) in files {
+            // Each at what the one before it answered.
+            let SourceWriteAnswer::Written { revision: at } = answer else {
+                break;
+            };
             let content = Some(Content::Text((*text).to_owned()));
             answer = self.write_one(named, at, path, content).await?;
         }

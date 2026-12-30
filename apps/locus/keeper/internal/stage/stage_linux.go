@@ -400,15 +400,14 @@ func checkSocket(fd int) error {
 	return nil
 }
 
-// makeHome makes a scratch home, which must not exist yet; a kept home and
-// a role's run folder must exist and be the uid's and 0700, and a kept
-// home's work folder a folder of the uid's.
+// makeHome creates a scratch home, restores a kept home's mode, or checks
+// a role's run folder. A kept home's work folder must belong to its uid.
 func makeHome(spec Spec) error {
 	if spec.Role != "" {
 		return home.CheckOwnDir(spec.Home, spec.UID, errors.New("not the role's run folder"))
 	}
 	if spec.Kept {
-		if err := home.CheckKeptHome(spec.Home, spec.UID); err != nil {
+		if err := home.RestoreKeptHomeMode(spec.Home, spec.UID); err != nil {
 			return err
 		}
 		return home.CheckWork(spec.Work, spec.UID)

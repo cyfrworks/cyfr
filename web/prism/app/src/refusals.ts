@@ -19,7 +19,7 @@ export const REFUSED: Record<Reason, string> = {
   pulls_open: "Several entries are still on their way. Wait for one to end, then try again.",
   registries_full: "There are as many registries as there may be. Remove one, then add this one.",
   registry_address_invalid: "A registry’s address is like https://registry.example, with nothing after it. Write it so.",
-  registry_address_refused: "Your CYFR may not reach this registry: its address is a private one. Whoever runs your CYFR can allow it.",
+  registry_address_refused: "Your CYFR does not reach that registry’s address. Check the address, or ask whoever runs your CYFR which addresses are allowed.",
   registry_answer_unknown: "The registry answered something your CYFR does not read, or more than it reads. Check that its address is a registry’s.",
   registry_credential_gone: `The credential chosen for this registry can no longer be used. Choose another for it ${THERE}.`,
   registry_credential_missing: `The registry gives this to nobody without a credential. Choose one for it ${THERE}.`,

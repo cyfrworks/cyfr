@@ -36,8 +36,9 @@ const people = async (session) => (await session.call("door.list", { show: "peop
 
 /**
  * Has somebody who has no account come in at `home` by the `code` of an
- * invitation: the home's request goes to the page where an account is made,
- * which signs it once there is one and sends the browser back with the answer.
+ * invitation: the home's request goes to the sign page, whose "Get your @name"
+ * takes it on to the page where an account is made, which signs it once there
+ * is one and sends the browser back with the answer.
  * That page of the home's is not its client's here: the answer is taken out of
  * its address and posted as a client there posts it.
  */
@@ -45,7 +46,8 @@ async function joinsAnew(page, keys, home, code, name) {
   const { read } = await client.post("/auth/invite", {});
   const isReturn = (url) => url.origin === home.origin && url.pathname === "/login";
   await page.route(isReturn, (route) => route.fulfill({ contentType: "text/html; charset=utf-8", body: "<!doctype html><title>back</title>" }));
-  await page.goto(`${DIR.origin}/account/new#request=${read.request}`);
+  await page.goto(`${DIR.origin}/account/sign#${read.request}`);
+  await page.locator("#new-link").click();
   const made = await createAccount(page, keys, { name, secrets });
   assert.deepEqual([made.section, made.error], ["done-return", null]);
   const { label, left, error } = await continueToCyfr(page, keys, home);
