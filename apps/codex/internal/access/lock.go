@@ -69,8 +69,14 @@ func (e *Engine) lockFolder(command string) (func(), error) {
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
+	locked, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, fmt.Errorf("access: take the lock: %w", err)
+	}
 	e.mu.Lock()
 	e.lock = f
+	e.locked.Store(&locked)
 	e.holder = holderRecord{Command: command, Host: host, PID: os.Getpid(), Started: time.Now().UTC()}
 	err = e.writeJSON(e.path(holderFile), e.holder)
 	e.mu.Unlock()
@@ -105,26 +111,22 @@ func LockFile(path string) (release func(), busy bool, err error) {
 // no unfinished journal names are removed, the holder record goes, the
 // lock is let go and its descriptor is closed. A docker child still
 // holding the descriptor keeps the lock until it exits (unlockExclusive). In
-// another folder that is at the path by then nothing is removed (atLock).
+// another folder that is at the path by then nothing is removed (still).
 func (e *Engine) unlock() {
-	e.mu.Lock()
-	still := e.lock == nil || e.atLock()
-	e.mu.Unlock()
-	if still {
-		e.dropFiles(nil, false)
-	}
+	e.dropFiles(nil, false)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.lock == nil {
 		return
 	}
-	if still {
+	if e.still() == nil {
 		os.Remove(e.path(holderFile))
 		SyncDir(e.path())
 	}
 	unlockExclusive(e.lock)
 	e.lock.Close()
 	e.lock = nil
+	e.locked.Store(nil)
 }
 
 // recordWait bounds how long a refused taker keeps trying while no live
@@ -200,15 +202,20 @@ func (e *Engine) writeHolder() error {
 	return e.writeJSON(e.path(holderFile), e.holder)
 }
 
-// atLock is whether the folder at the engine's path is the one it holds the lock
-// of: a link on the way there may lead to another since. e.mu is held.
-func (e *Engine) atLock() bool {
-	held, err := e.lock.Stat()
-	if err != nil {
-		return false
+// still refuses where the folder at the engine's path is no longer the one that it
+// holds the lock of: a link on the way there may lead to another since, whose lock
+// is somebody else's. Every file the engine writes or removes, every docker call
+// under the lock and every mark is behind it, so that no wait for Docker comes
+// between the question and what is done.
+func (e *Engine) still() error {
+	locked := e.locked.Load()
+	if locked == nil {
+		return nil
 	}
-	now, err := os.Stat(e.path(lockFile))
-	return err == nil && os.SameFile(held, now)
+	if now, err := os.Stat(e.path(lockFile)); err != nil || !os.SameFile(*locked, now) {
+		return fmt.Errorf("access: %s is no longer the folder that this command locked, so nothing is changed there. Run it again", e.dir)
+	}
+	return nil
 }
 
 // requireLock refuses a method that changes the stack without the lock, or in
@@ -219,10 +226,7 @@ func (e *Engine) requireLock() error {
 	if e.lock == nil {
 		return errors.New("access: the engine's lock is not held; take it with Lock first")
 	}
-	if !e.atLock() {
-		return fmt.Errorf("access: %s is no longer the folder that this command locked, so nothing is changed there. Run it again", e.dir)
-	}
-	return nil
+	return e.still()
 }
 
 // refusal is access_busy: the watchdog and its deadline while a docker

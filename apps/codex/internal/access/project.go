@@ -14,6 +14,8 @@ import (
 	"path/filepath"
 	"regexp"
 	"strings"
+
+	"gopkg.in/yaml.v3"
 )
 
 // ProjectVar is the setting of .env that names the folder's Docker Compose
@@ -73,6 +75,8 @@ type naming struct {
 	// fresh is a name minted for the folder just now, which Docker holds nothing
 	// of.
 	fresh bool
+	// ours is whether its .env has a setting of CYFR's.
+	ours bool
 	// folder is where the folder was when it took that project, "" where it has
 	// no record of that.
 	folder string
@@ -97,6 +101,9 @@ func namingOf(dir string) (naming, error) {
 		var ref *Refusal
 		if n.name, n.stated, ref = d.project(); ref != nil {
 			return naming{}, ref
+		}
+		for key := range d.env {
+			n.ours = n.ours || strings.HasPrefix(key, "CYFR_")
 		}
 	}
 	var c claim
@@ -146,6 +153,34 @@ func (d *dotenv) project() (name string, stated bool, ref *Refusal) {
 func holdsHome(dir string) bool {
 	for _, of := range []string{"home", "teller"} {
 		if _, err := os.Lstat(filepath.Join(dir, "data", of)); !errors.Is(err, fs.ErrNotExist) {
+			return true
+		}
+	}
+	return false
+}
+
+// holdsCYFR is whether the folder dir, which says n, still has something of a CYFR:
+// the settings, the files cyfr keeps, what a CYFR keeps, or a compose file that runs
+// one, or that does not read.
+func holdsCYFR(dir string, n naming) bool {
+	if n.said || n.ours || holdsHome(dir) {
+		return true
+	}
+	if _, err := os.Lstat(filepath.Join(dir, stateDir)); !errors.Is(err, fs.ErrNotExist) {
+		return true
+	}
+	for _, name := range ComposeMainFiles {
+		data, err := os.ReadFile(filepath.Join(dir, name))
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		var c struct {
+			Services map[string]any `yaml:"services"`
+		}
+		if err != nil || yaml.Unmarshal(data, &c) != nil {
+			return true
+		}
+		if _, runs := c.Services[CyfrService]; runs {
 			return true
 		}
 	}
