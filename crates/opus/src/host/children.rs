@@ -124,7 +124,7 @@ impl Opus {
         }
         let run = rows::run(&live.rows, known.run)?.ok_or(rows::CORRUPT)?;
         let entries = of.compendium.entries();
-        let runnable = entries.runnable(&live.rows, &run.entry)?;
+        let runnable = run.runnable(&entries, &live.rows)?;
         let deadline = rows::live(&live.home, known.run)?.and_then(|it| it.deadline);
         let deadline = deadline.ok_or(rows::CORRUPT)?;
         self.handed_over(of, live, &run, &runnable, child, deadline)
@@ -201,6 +201,7 @@ impl Opus {
                 id,
                 entry: &runnable.entry,
                 manifest: runnable.manifest,
+                changes: runnable.changes.as_deref(),
                 function,
                 origin: run.origin,
                 person: live.attempt.person,
@@ -241,7 +242,7 @@ impl Opus {
         child: &Child,
         deadline: u64,
     ) -> Step<Answer> {
-        let input = call_document(&child.function, &child.args);
+        let input = call_document(runnable, &child.function, &child.args);
         let endpoint = of.locus.endpoint()?;
         let assigned = self.assign(&Given {
             endpoint,

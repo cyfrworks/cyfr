@@ -17,6 +17,7 @@ mod asking;
 mod builds;
 mod bundle;
 mod component;
+mod defaults;
 mod entries;
 mod events;
 mod handlers;
@@ -54,6 +55,7 @@ pub use builds::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, BuildState, BuildView, Builds, Library,
     Output, Plan, Toolchain,
 };
+pub use defaults::Moved;
 pub use entries::{Activation, Entries, EntryView, Forked, Runnable};
 pub use events::{
     BUILD_ENDED, BuildEnded, ENTRY_ACTIVATED, ENTRY_DEACTIVATED, ENTRY_PUBLISHED, ENTRY_REMOVED,

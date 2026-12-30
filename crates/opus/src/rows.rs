@@ -15,6 +15,7 @@ use arca::{
     AthanorTx, Change, Changed, Head, HomeRead, HomeTx, Params, Query, Record, Row, ScopedRead,
     ScopedTx, StoreError, Value,
 };
+use compendium::{Entries, Runnable};
 use prima::digest::Digest;
 use prima::json;
 use prima::locus::authority::{Limits, parse_duration};
@@ -612,6 +613,8 @@ pub(crate) struct Run {
     pub(crate) id: RunId,
     /// What it runs, at its version.
     pub(crate) entry: EntryRef,
+    /// What its person had changed of the entry's defaults as it began.
+    pub(crate) changes: Option<String>,
     pub(crate) function: String,
     pub(crate) origin: Origin,
     pub(crate) standing: Option<StandingId>,
@@ -667,6 +670,7 @@ impl Record for Run {
         Ok(Self {
             id: run(row.text("run_id")?)?,
             entry: EntryRef::parse(row.text("entry")?).map_err(|_| CORRUPT)?,
+            changes: optional(row, "changes")?,
             function: row.text("function")?.to_owned(),
             origin: Origin::from_name(row.text("origin")?).ok_or(CORRUPT)?,
             standing: standing_id(row)?,
@@ -680,6 +684,18 @@ impl Record for Run {
             end,
             held,
         })
+    }
+}
+
+impl Run {
+    /// What it runs, as it began: a version is never changed, and what its
+    /// person changes of the defaults from then on is of later runs.
+    pub(crate) fn runnable(
+        &self,
+        entries: &Entries,
+        rows: &impl ScopedRead,
+    ) -> Result<Runnable, Refusal> {
+        entries.runnable_with(rows, &self.entry, self.changes.clone())
     }
 }
 
@@ -725,6 +741,7 @@ fn seen(rows: &impl ScopedRead, run: Run) -> Result<RunView, StoreError> {
         id: run.id,
         entry: run.entry,
         function: run.function,
+        changes: run.changes,
         state,
         origin: run.origin,
         standing: run.standing,
@@ -772,6 +789,7 @@ pub(crate) struct Admits<'a> {
     pub(crate) id: RunId,
     pub(crate) entry: &'a EntryRef,
     pub(crate) manifest: Digest,
+    pub(crate) changes: Option<&'a str>,
     pub(crate) function: &'a str,
     pub(crate) origin: Origin,
     pub(crate) person: PersonId,
@@ -811,6 +829,7 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("run_id", Value::Text(&run)),
         ("entry", Value::Text(&entry)),
         ("manifest", Value::Text(&manifest)),
+        ("changes", new.changes.map_or(Value::Null, Value::Text)),
         ("function", Value::Text(new.function)),
         ("origin", Value::Text(new.origin.name())),
         ("standing_id", text(&standing)),

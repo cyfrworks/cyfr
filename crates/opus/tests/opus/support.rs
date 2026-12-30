@@ -15,8 +15,9 @@ use std::sync::{Arc, Mutex, OnceLock, Weak};
 
 use arca::testkit::opening_in;
 use arca::{FileStanding, Lane, LeaseKeeper, Quota};
+use compendium::ops::EntryActivate;
 use compendium::testkit::FakeBuilds;
-use compendium::{Compendium, Shipped};
+use compendium::{Acted, Compendium, Shipped};
 use opus::ops::{RunHandlers, RunStart, RunStartAnswer, ToolserverCall, ToolserverCallAnswer};
 use opus::ports::LocusDial;
 pub use opus::testkit::locus::runtime::Runtime;
@@ -540,6 +541,17 @@ impl Home {
         let shipped = [Shipped::read(&root, &entry).unwrap()];
         let filled = compendium::testkit::fill(&self.compendium, self.athanor, &shipped);
         filled.await.unwrap();
+    }
+
+    /// `entry.activate` by the home's first person, who makes `changes` of the
+    /// version's defaults.
+    pub async fn changes(&self, entry: &str, changes: serde_json::Value) {
+        let args = json!({ "entry": entry, "changes": changes });
+        let call = RawCall::new(to_raw_value(&args).unwrap().into());
+        let gate = self.sanctum.gate();
+        let call = gate.admit::<EntryActivate>(&person(self.me), call).await;
+        let activated = self.compendium.entries().activate(call.unwrap()).await;
+        assert!(matches!(activated.unwrap(), Acted::Done(_)));
     }
 
     /// One round of what Opus does by itself, as its own task does it: the

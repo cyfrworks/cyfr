@@ -272,7 +272,7 @@ The driver table lives in `apps/locus/keeper/internal/drivers/drivers.json`.
 
 | Role | Connection | Vectors |
 |---|---|---|
-| Runtime | The home's stream, `cyfr-locus/5` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
+| Runtime | The home's stream, `cyfr-locus/6` | `locus_stream.json`, `worker_api.json`, `worker_auth.json`, `wire_json.json`, `instance_wire.json`, `authority_wire.json`, `locus_pool.json`, `locus_roles.json`, `host_api.json`, `guest_error.json` |
 | Builds | Client | `locus_builds.json` |
 | Backends | Client | `locus_backends.json`, `program_logins.json` |
 

@@ -9,7 +9,7 @@ use std::sync::Arc;
 use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
-use prima::json::{self, Document};
+use prima::json::{self, Document, Members};
 use prima::locus::authority::{Egress, Limits};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision};
 use sanctum::Admitted;
@@ -20,6 +20,7 @@ use crate::Core;
 use crate::activation::{Active, Follows, Release};
 use crate::asking::{Acted, about};
 use crate::bundle::{self, Files};
+use crate::defaults::Moved;
 use crate::events::{ENTRY_REMOVED, EntryRemoved, owe};
 use crate::manifest::{MANIFEST, Manifest, Need, Storage};
 use crate::ops::{EntryActivate, EntryDeactivate, EntryFork, EntryPublish, EntryPull, EntryRemove};
@@ -66,13 +67,6 @@ const CHANGED_MEANWHILE: Refusal = Refusal::new(
     "The entry changed meanwhile. Try again.",
 );
 
-const NOT_ITS_DEFAULTS: Refusal = Refusal::new(
-    Class::Conflict,
-    Reason::new("changes_do_not_fit"),
-    "What you changed of the defaults does not fit this version. Say what they are to be, or nothing \
-     of them.",
-);
-
 /// An entry's one version, as it was stored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntryView {
@@ -87,7 +81,7 @@ pub struct EntryView {
 }
 
 /// A reagent's version with everything a run of it is held to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Runnable {
     /// At its version.
     pub entry: EntryRef,
@@ -101,6 +95,12 @@ pub struct Runnable {
     pub asks: Vec<String>,
     /// The reagents it may invoke, each at a version.
     pub invokes: Vec<EntryRef>,
+    /// Its defaults, with what its person changed in their place.
+    pub defaults: Members,
+    /// What its person changed of them, as RFC 8785 writes it.
+    pub changes: Option<String>,
+    /// The addresses among those that go to another host than it ships with.
+    pub moved: Vec<Moved>,
 }
 
 /// Which version of an entry runs from now on.
@@ -153,24 +153,41 @@ impl Entries {
         })
     }
 
-    /// The reagent at the version named, or at the active one.
+    /// The reagent at the version named, or at the active one, as its person
+    /// has it now: what they changed of its defaults is of whichever version
+    /// runs, and one that cannot be so does not.
     pub fn runnable(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Runnable, Refusal> {
+        let last = rows::last(rows, entry, rows::activated(rows, entry)?.as_ref())?;
+        self.runnable_with(rows, entry, last.changes)
+    }
+
+    /// The same as a run began with it, whatever its person changed since.
+    pub fn runnable_with(
+        &self,
+        rows: &impl ScopedRead,
+        entry: &EntryRef,
+        changes: Option<String>,
+    ) -> Result<Runnable, Refusal> {
         if entry.kind != EntryKind::Reagent {
             return Err(NOT_FOUND);
         }
         let held = self.core.held(rows, entry)?;
         let artifact = held.blob(rows);
         let manifest = held.manifest;
+        let given = manifest.given(changes.as_deref())?;
         Ok(Runnable {
             entry: manifest.entry,
             manifest: manifest.digest,
             artifact,
             limits: manifest.limits,
-            egress: manifest.egress,
+            egress: given.egress,
             storage: manifest.storage,
-            needs: manifest.needs,
+            needs: given.needs,
             asks: manifest.asks,
             invokes: manifest.invokes,
+            defaults: given.defaults,
+            changes,
+            moved: given.moved,
         })
     }
 
@@ -199,11 +216,9 @@ impl Entries {
             let last = rows::last(&rows, entry, before.as_ref())?;
             let changes = match &op.args().changes {
                 Some(changes) => changed(&held.manifest, changes)?,
-                None => match last.changes {
-                    Some(changes) => Some(kept(&held.manifest, &changes)?),
-                    None => None,
-                },
+                None => last.changes,
             };
+            let given = held.manifest.given(changes.as_deref())?;
             let active = Active::chosen(version.version(), changes.is_some(), last.revision);
             let chosen = |revision| {
                 Acted::Done(Activation {
@@ -227,6 +242,17 @@ impl Entries {
             let next = Activated { active, changes };
             let said = op.args().changes.is_some();
             let mut asks = activating(&held, before.as_ref(), &next, said)?;
+            let was = match &before {
+                Some(before) => {
+                    let ran = format!("{}:{}", entry.unversioned(), before.active.version);
+                    let ran = EntryRef::parse(&ran).map_err(|_| CORRUPT)?;
+                    Some((core.held(&rows, &ran)?.manifest, before.changes.as_deref()))
+                }
+                None => None,
+            };
+            let was = was.as_ref().map(|(ran, changes)| (ran, *changes));
+            asks.facts
+                .extend(held.manifest.sends_elsewhere(&given, was)?);
             if let Some((digest, runs)) = &read {
                 if *digest != held.artifact {
                     return Err(CHANGED_MEANWHILE);
@@ -460,14 +486,6 @@ pub struct Forked {
 fn changed(manifest: &Manifest, changes: &Document) -> Result<Option<String>, Refusal> {
     let text = manifest.customized(changes.value())?;
     Ok((text != "{}").then_some(text))
-}
-
-/// What a person changed in another version, held to the defaults of this
-/// one: a version that has no such default, or one of another kind, is not
-/// what they changed.
-fn kept(manifest: &Manifest, changes: &str) -> Result<String, Refusal> {
-    let changes = json::read(changes.as_bytes()).map_err(|_| CORRUPT)?;
-    manifest.customized(&changes).map_err(|_| NOT_ITS_DEFAULTS)
 }
 
 /// Whether their person made an entry of their own from any version of
