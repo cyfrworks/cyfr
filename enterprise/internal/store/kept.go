@@ -155,7 +155,8 @@ func (s *Store) comes(tx *sql.Tx, home, node, from string, kept bool, shown [][]
 // it does, the home is known to the Locus here no more by that one's word: that is gone before
 // the step is written, and where it does not go nothing is. So whoever opens the home finds
 // nothing of the other's, and that one may take what it withdraws for ended, whether or not
-// the home comes to open here.
+// the home comes to open here. Where the step is not on the disk in the end, the Locus knows
+// less than hostd.db says: the home is not placed here then before the other node says so anew.
 func (s *Store) gives(home string, step func(*sql.Tx) error) error {
 	return s.write(func(tx *sql.Tx) error {
 		_, has, err := whose(tx, home)

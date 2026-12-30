@@ -165,7 +165,7 @@ func (s *Store) Heed(c Credential, key ed25519.PublicKey, kept bool, shown [][]b
 // While has do done if what was heeded of a home's credential is what counts here still, and
 // before anything else is written down: neither does the home come to this node meanwhile, nor
 // is another's word heeded. So what was allowed before the home came does nothing to it
-// after. It is ErrOwn once this node has a row of the home, *Elses where another's word
+// after. It is ErrOwn once the home is this node's own (whose), *Elses where another's word
 // counts by now, and *Behind where something later was heeded. Of one that is another node's
 // yet (Home.Theirs) nothing is given by any but that one's word. What the home was known by
 // before it came may be taken away still.
@@ -325,7 +325,7 @@ func (a *Awaited) Error() string {
 	if a.Transfer == "" {
 		return fmt.Sprintf("this node stands by for the home, which the node %s has: it is placed here by that one's word alone for as long as it does. `cyfr-hostd standby clear %s` ends that, and `cyfr-hostd standby takeover %s` has the home be this node's", a.By, a.Home, a.Home)
 	}
-	return fmt.Sprintf("the home is on its way here from the node %s, by whose word alone it is placed here until then: `cyfr-hostd transfer abandon %s`, typed there, has it stay there", a.By, a.Transfer)
+	return fmt.Sprintf("the home is on its way here from the node %s, by whose word alone it is placed here until then: `cyfr-hostd transfer abandon %s`, typed here or there, has it stay there", a.By, a.Transfer)
 }
 
 func awaited(tx *sql.Tx, home, has string) error {

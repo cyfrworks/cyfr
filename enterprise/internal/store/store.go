@@ -200,7 +200,9 @@ INSERT INTO run VALUES (1, '');
 PRAGMA user_version = 9;`
 
 // theirs is Home.Theirs of a row of homes. One of which something is left, as it was to
-// be taken away, is whose it was until then.
+// be taken away, is whose it was until then. One that is moving by a transfer that is preparing
+// is the other node's: on the node that a home leaves it is moving only from draining on, which
+// the same step writes (Shift, held).
 const theirs = `(state IN ('standby', 'removed') AND EXISTS (SELECT 1 FROM standbys WHERE home_id = homes.id AND standbys.state = 'standing')
 	OR state IN ('moving', 'removed') AND EXISTS (SELECT 1 FROM transfers WHERE home_id = homes.id AND transfers.state = 'preparing'))`
 

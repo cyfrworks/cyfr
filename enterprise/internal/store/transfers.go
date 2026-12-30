@@ -135,7 +135,8 @@ func moveTransfer(tx *sql.Tx, t Transfer) error {
 }
 
 // isTrusted fails unless the node is trusted, by that key: a transfer begins with
-// one that is, or not at all, and Untrust waits for its end from then on.
+// one that is, or not at all, and Untrust waits for its end from then on, unless the node is
+// held for a restore.
 func isTrusted(tx *sql.Tx, id string, public ed25519.PublicKey) error {
 	if err := isNode(tx, id); err != nil {
 		return err
