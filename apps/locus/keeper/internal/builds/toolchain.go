@@ -63,7 +63,9 @@ const probePipeWait = time.Second
 // ended (its exact pid, as exec.CommandContext ends one) and its pipes
 // waited for probePipeWait at most, and the answer is ctx's error. Nothing
 // but a probe that runs asks ctx: a toolchain that is not on the PATH is
-// unavailable whatever ctx is. An unsuccessful probe answers its error.
+// unavailable whatever ctx is. An ordinary nonzero compiler exit also means
+// the toolchain is unavailable. A probe that cannot run to an exit answers
+// its error.
 func available(ctx context.Context, language string) (bool, error) {
 	switch language {
 	case "rust":
@@ -82,6 +84,10 @@ func available(ctx context.Context, language string) (bool, error) {
 		if err != nil {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
+			}
+			var exited *exec.ExitError
+			if errors.As(err, &exited) && exited.Exited() {
+				return false, nil
 			}
 			return false, err
 		}

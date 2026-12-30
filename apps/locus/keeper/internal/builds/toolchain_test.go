@@ -219,6 +219,17 @@ func TestStartupProbeTimeoutDoesNotReportRustMissing(t *testing.T) {
 	}
 }
 
+func TestStartupReportsJavaScriptWhenRustExitsNonzero(t *testing.T) {
+	stubs(t, "exit 1\n", "cargo", "rustc", "node", "npm")
+	svc, err := NewService(t.Context(), ServiceOptions{})
+	if err != nil {
+		t.Fatalf("JavaScript cannot serve: %v", err)
+	}
+	if svc.toolchains["rust"].Available || !svc.toolchains["javascript"].Available {
+		t.Fatalf("%+v, want Rust unavailable and JavaScript available", svc.toolchains)
+	}
+}
+
 // A build is given RUSTUP_HOME, LANG and LC_ALL of the role's environment
 // where they are set and not empty, RUSTUP_HOME as the role's user's
 // .rustup where it is not, and no other name: no LC_CTYPE and no proxy
