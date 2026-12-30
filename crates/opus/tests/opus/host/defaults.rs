@@ -326,8 +326,9 @@ async fn a_run_that_is_refused_another_has_read_what_that_was_made_from() {
     let (run, _, mut runner) = attached(&home, &mut worker, calls, "api#go").await;
     let scopes = async || home.run(run).await.unwrap().read_scopes;
     assert_eq!(scopes().await, ScopeSet::from_iter([own]));
-    let asked = runner.call(Callback::AdmitChild, &asks_for("ck_1", old));
-    assert_eq!(guest(asked.await), "dispatch_error");
+    let asks = asks_for("ck_1", old);
+    let refused = runner.call(Callback::AdmitChild, &asks).await;
+    assert_eq!(guest(refused), "dispatch_error");
     assert_eq!(scopes().await, ScopeSet::from_iter([own, shared]));
 }
 
