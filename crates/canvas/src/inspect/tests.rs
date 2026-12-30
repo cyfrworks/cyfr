@@ -1327,6 +1327,17 @@ fn a_texture_is_as_its_header_says_in_every_level() {
         other[at] ^= 1;
         assert_eq!(reason(&other), "asset_texture_broken", "{at}");
     }
+    // It is of one sample or of two, and of nothing more.
+    for (long, found) in [
+        (28, "asset_texture_broken"),
+        (43, "asset_texture_broken"),
+        (44, "none"),
+        (60, "none"),
+    ] {
+        let mut file = Ktx2::uastc(4, 4, 1);
+        file.described = long;
+        assert_eq!(reason(&file.done()), found, "{long}");
+    }
     // A note is a word, a nul and what is said of it.
     let mut unsaid = Ktx2::uastc(4, 4, 1);
     unsaid.notes = vec![("KTXwriter", "it")];

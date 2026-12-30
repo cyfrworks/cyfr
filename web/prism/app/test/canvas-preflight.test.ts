@@ -218,6 +218,26 @@ test("a picture inside a file is sized from its own first bytes, charged, and sc
   assert.deepEqual([basis.pictures[0]?.media, basis.texture_bytes], ["ktx2", 64 * 64 * 16]);
 });
 
+test("a picture's header is read to its last byte and no further", () => {
+  const size = (text: string) => {
+    const read = checked(() => picture(Uint8Array.from(text, (letter) => letter.charCodeAt(0)), DESK, 16));
+    return "ok" in read ? [read.ok.media, read.ok.width, read.ok.height] : read.refused;
+  };
+  const extended = "RIFF\x16\0\0\0WEBPVP8X\x0a\0\0\0\x10\0\0\0\xff\x07\0\0\0\0";
+  assert.deepEqual(size(extended), ["webp", 2048, 1]);
+  assert.match(String(size(extended.slice(0, -1))), /no kind that is drawn here/);
+  // One pixel, without loss: its size is in the first five bytes of its only chunk.
+  const lossless = "RIFF\x11\0\0\0WEBPVP8L\x05\0\0\0\x2f\0\0\0\0";
+  assert.deepEqual(size(lossless), ["webp", 1, 1]);
+  assert.match(String(size(lossless.replace("\x2f", "\x2e"))), /no kind that is drawn here/);
+});
+
+test("a list of none names no byte, whether or not the file holds any", () => {
+  const empty = { asset: { version: "2.0" }, buffers: [{ byteLength: 0 }], bufferViews: [{ buffer: 0, byteLength: 0 }], accessors: [{ bufferView: 0, componentType: 5126, count: 0, type: "SCALAR" }] };
+  assert.equal(refusedBy(glb(empty)), "");
+  assert.match(refusedBy(glb({ ...empty, accessors: [{ ...empty.accessors[0], count: 1 }] })), /reaches past its end/);
+});
+
 const readsKtx2 = (bytes: Uint8Array, edge = 4096) => checked(() => readKtx2(bytes, edge));
 const whyNot = (bytes: Uint8Array, edge = 4096): string => {
   const read = readsKtx2(bytes, edge);

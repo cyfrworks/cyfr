@@ -685,7 +685,8 @@ A model or picture enters a canvas one way, whoever made it: it is a file of the
 - **Starting shapes.** Morphed positions are computed once for each mesh and distinct set of starting weights. The bounds come from placing each morphed point by its node or by the joints that hold it. One file takes at most 8,000,000 position adjustments, one per point per active position target each time a morphed shape is computed.
 - **Structure.** The node graph is a tree. At most 1,024 meshes, 2,048 primitives, 256 materials, 128 textures, 64 pictures, 32 skins, 4,096 animation channels, and 1,000,000 keyframes in all. A VRM has at most 256 springs, 1,024 spring joints, and 256 colliders.
 - **Pictures.** PNG, JPEG, and WebP sizes are read from their headers and counted as 4 bytes a pixel and a third more for smaller copies.
-- **KTX2.** A 2D picture (`pixelDepth` 0, `layerCount` 0, `faceCount` 1) of 1 to 13 levels, no more than its longer edge can have, with both edges a multiple of 4. `vkFormat` is undefined, `KTXorientation` is `rd` or absent, and `KTXswizzle` is `rgba` or absent. A level is `max(1, w >> level)` by `max(1, h >> level)` pixels and `⌈w ÷ 4⌉ × ⌈h ÷ 4⌉` blocks, and its bytes lie inside the file. The rest goes by the encoding, and any other is refused:
+- **What a renderer does not draw by.** A piece may morph beside others that do not, those that do between as many shapes. A movement's channel without a node, a texture's third and later sets of places, and an attribute of the file's own are taken, and draw nothing.
+- **KTX2.** A 2D picture (`pixelDepth` 0, `layerCount` 0, `faceCount` 1) of 1 to 13 levels, no more than its longer edge can have, with both edges a multiple of 4. `vkFormat` is undefined, `KTXorientation` is `rd` or absent, and `KTXswizzle` is `rgba` or absent. Its data format descriptor is one basic block, of one sample or two. A level is `max(1, w >> level)` by `max(1, h >> level)` pixels and `⌈w ÷ 4⌉ × ⌈h ÷ 4⌉` blocks, and its bytes lie inside the file. The rest goes by the encoding, and any other is refused:
 
 | Encoding | `supercompressionScheme` | Every level's `uncompressedByteLength` |
 |---|---|---|
@@ -941,7 +942,7 @@ No Canvas test needs Locus, a browser, or a GPU.
 | `canvas_pointing.json` | Rust, TypeScript | Parts of a glTF file with repeated, empty, and misleading names; `surface` from whole and broken tags; each outcome of §4.10 |
 | `canvas_layout.json` | Rust, TypeScript | A document and every node's rectangle. The home works them out; Prism asserts that it draws them |
 | `canvas::testkit::FakeCanvas` | Aqua, `cyfrd` | The real `scene` rules over memory, behind the handler trait: read, apply, and act with no store, a scripted second writer, and a scripted `asked` |
-| `tests/fixtures/canvas_assets/` | Every suite, as files: Rust and TypeScript read them by path, and no crate depends on another for them | Small valid `.glb`, `.vrm`, and `.ktx2` files, one broken file for each refusal, and `index.json` with the verdict and facts of each |
+| `tests/fixtures/canvas_assets/` | Every suite, as files: Rust and TypeScript read them by path, and no crate depends on another for them | Small valid `.glb`, `.vrm`, and `.ktx2` files, one broken file for each refusal, one that keeps and one that breaks each rule that two readers could take otherwise, and `index.json` with the verdict and facts of each |
 
 **What Canvas takes from its neighbours, and what stands in for each in its tests:**
 

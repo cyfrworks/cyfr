@@ -84,6 +84,16 @@ test("a file's picture is charged once for each texture the graphics card makes 
   assert.deepEqual([file.pictures[0]?.uploads, file.texture_upload_bytes], [1, once]);
 });
 
+test("a texture laid by a set of places that is not drawn by is left out, said to be, and charged as one that nothing is drawn with", async () => {
+  const colour = (more: object) => ({ pbrMetallicRoughness: { baseColorTexture: { index: 0, ...more } }, emissiveTexture: { index: 0 } });
+  const moved = (texCoord: number) => ({ extensions: { KHR_texture_transform: { texCoord } } });
+  for (const [more, drawn] of [[{ texCoord: 1 }, 2], [{ texCoord: 2 }, 1], [{ texCoord: 8 }, 1], [{ texCoord: 8, ...moved(1) }, 2], [moved(8), 1]] as const) {
+    const { file, model } = await made(square([png(8, 8)], { textures: [{ source: 0 }] }, [colour(more)]));
+    assert.deepEqual([textures(model).length, model.missing], [drawn, drawn === 2 ? [] : ["A picture of it is laid in a way that is not drawn here."]], JSON.stringify(more));
+    assert.equal(file.pictures[0]?.uploads, 1);
+  }
+});
+
 test("every place a material has for a texture is counted as it is drawn, whether it is a colour's or not", async () => {
   for (const [nth, [says, colour]] of SLOTS.entries()) {
     // Beside a base colour of the same picture, one more that is a colour's is the same texture, and one of figures is another.

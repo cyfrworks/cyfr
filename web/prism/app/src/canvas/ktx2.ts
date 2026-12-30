@@ -12,6 +12,8 @@ const HEADER_BYTES = 80;
 const LEVEL_BYTES = 24;
 /** The most levels there are. */
 export const KTX2_LEVELS = 13;
+/** How long a data format descriptor is: its own length, and one basic block of 24 bytes and 16 for each of its samples. A picture has one of colour, and may have one of alpha. */
+const DESCRIPTORS = [44, 60];
 /** The colour models of a Basis Universal texture, as its data format descriptor names them. */
 const ETC1S = 163;
 const UASTC = 166;
@@ -66,14 +68,15 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
   if (levels < 1 || levels > KTX2_LEVELS || levels > Math.floor(Math.log2(Math.max(width, height))) + 1) unfit("Its texture has more levels than its size can have.");
   if (bytes.length < plus(HEADER_BYTES, times(levels, LEVEL_BYTES))) unfit("Its texture's levels are cut short.");
 
-  const [dfdAt, dfdLength, kvdAt, kvdLength, sgdAt, sgdLength] = [u32(48), u32(52), u32(56), u32(60), u64(64), u64(72)];
-  if (dfdLength < 16) unfit("Its texture does not say how it is encoded.");
+  const [dfdAt, dfdLength, kvdAt, kvdLength] = [u32(48), u32(52), u32(56), u32(60)];
   within(dfdAt, dfdLength);
+  if (!DESCRIPTORS.includes(dfdLength) || u32(dfdAt) !== dfdLength || u32(dfdAt + 4) !== 0 || u32(dfdAt + 8) >>> 16 !== dfdLength - 4) unfit("Its texture does not say how it is encoded.");
   const [model, transfer] = [bytes[dfdAt + 12], bytes[dfdAt + 14]];
-  if (kvdLength > 0) held(bytes.subarray(within(kvdAt, kvdLength), kvdAt + kvdLength), view, kvdAt);
+  held(bytes.subarray(within(kvdAt, kvdLength), kvdAt + kvdLength), view, kvdAt);
 
   let encoding: Ktx2Encoding;
   if (scheme === 1 && model === ETC1S) {
+    const [sgdAt, sgdLength] = [u64(64), u64(72)];
     if (sgdLength === 0) unfit("Its texture lacks what unpacks it.");
     within(sgdAt, sgdLength);
     encoding = "etc1s";
@@ -97,14 +100,15 @@ export function readKtx2(bytes: Uint8Array, edge: number): Ktx2 {
 
 /** What is said beside the texture: which way up it is, and which channel is which. */
 function held(data: Uint8Array, view: DataView, from: number): void {
-  const text = new TextDecoder();
-  for (let at = 0; at + 4 <= data.length; ) {
-    const length = view.getUint32(from + at, true);
-    if (length === 0 || at + 4 + length > data.length) unfit("Its texture's notes are cut short.");
+  const text = new TextDecoder("utf-8", { ignoreBOM: true });
+  for (let at = 0; at < data.length; ) {
+    const length = at + 4 <= data.length ? view.getUint32(from + at, true) : 0;
     const entry = data.subarray(at + 4, at + 4 + length);
+    // Each is a word, a nul and what is said of it, which a nul may end.
     const end = entry.indexOf(0);
-    const key = text.decode(entry.subarray(0, Math.max(0, end)));
-    const value = text.decode(entry.subarray(end + 1)).replace(/\0+$/, "");
+    if (end < 0 || entry.length < length) unfit("Its texture's notes are cut short.");
+    const key = text.decode(entry.subarray(0, end));
+    const value = text.decode(entry.subarray(end + 1)).replace(/\0$/, "");
     if (key === "KTXorientation" && value !== "rd") unfit("Its texture is the other way up.");
     if (key === "KTXswizzle" && value !== "rgba") unfit("Its texture swaps its channels.");
     at += 4 + Math.ceil(length / 4) * 4;

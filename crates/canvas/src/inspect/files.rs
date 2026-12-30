@@ -230,6 +230,8 @@ pub(super) struct Ktx2 {
     pub(super) faces: u32,
     pub(super) scheme: u32,
     pub(super) model: u8,
+    /// How long what says how it is encoded is: 44 bytes for one sample.
+    pub(super) described: usize,
     pub(super) notes: Vec<(&'static str, &'static str)>,
     /// What its levels share.
     pub(super) shared: Vec<u8>,
@@ -265,6 +267,7 @@ impl Ktx2 {
             faces: 1,
             scheme: 0,
             model: 166,
+            described: 44,
             notes: vec![("KTXorientation", "rd"), ("KTXwriter", "canvas")],
             shared: Vec::new(),
             levels: (0..levels).map(level).collect(),
@@ -362,11 +365,16 @@ impl Ktx2 {
             })
             .collect();
         let bits = if self.scheme == 1 { 63 } else { 127 };
-        let mut described = [44_u32, 0, 40 << 16 | 2].map(u32::to_le_bytes).concat();
+        let long = self.described as u32;
+        let mut described = [long, 0, (long - 4) << 16 | 2]
+            .map(u32::to_le_bytes)
+            .concat();
         described.extend([self.model, 1, 2, 0, 3, 3, 0, 0]);
         described.extend([0; 8]);
         described.extend([0, 0, bits, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
         described.extend([0xff; 4]);
+        described.extend_from_within(28..);
+        described.truncate(self.described);
 
         let described_at = 80 + 24 * self.levels.len();
         let noted_at = described_at + described.len();

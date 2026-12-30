@@ -56,7 +56,7 @@ import {
 } from "three";
 
 import { own } from "./checked.ts";
-import { ATTRIBUTES, type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, type Picture, elements, isSrgb, laidBy, pictureOf, samplerOf } from "./glb.ts";
+import { type GltfMaterial, type GltfPrimitive, type GltfTextureInfo, type Inspected, type Picture, ATTRIBUTES, elements, isLaid, isSrgb, laidBy, pictureOf, samplerOf, setOf } from "./glb.ts";
 import { MorphedPart, type Patch, type Reach, SkinnedPart, morphed, patchesOf, strokesOf } from "./shaped3d.ts";
 
 /** A texture as a graphics card holds it: a level at a time from the largest, each in the blocks of one compressed format or in plain pixels. */
@@ -183,10 +183,14 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   function textured(info: GltfTextureInfo | undefined, colour = false): Texture | null {
     const shared = info ? textures[info.index] : undefined;
     if (!info || !shared) return null;
+    if (!isLaid(info)) {
+      missing.push("A picture of it is laid in a way that is not drawn here.");
+      return null;
+    }
     const moved = (info.extensions as Extended | undefined)?.KHR_texture_transform;
-    if (!moved && (info.texCoord ?? 0) === 0 && !colour) return shared.made;
+    if (!moved && setOf(info) === 0 && !colour) return shared.made;
     const made = another(shared.made, (made) => {
-      made.channel = number(moved?.texCoord, info.texCoord ?? 0);
+      made.channel = setOf(info);
       // A colour that says it is linear is drawn as it is.
       if (colour && shared.srgb) made.colorSpace = SRGBColorSpace;
       if (Array.isArray(moved?.offset)) made.offset.fromArray(moved.offset as number[]);
@@ -269,7 +273,7 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
   function geometry(primitive: GltfPrimitive): BufferGeometry {
     const made = new BufferGeometry();
     for (const [name, index] of Object.entries(primitive.attributes)) {
-      const to = own(ATTRIBUTES, name)?.as;
+      const to = own(ATTRIBUTES, name);
       if (to !== undefined) made.setAttribute(to, buffer(index));
     }
     const mode = primitive.mode ?? 4;
@@ -388,7 +392,7 @@ export async function buildModel(file: Inspected, decodes: Decode = decode): Pro
       const made = (tracks[nth] ?? []).flatMap(({ node, path, times, values, steps }) => {
         const mode = steps ? InterpolateDiscrete : InterpolateLinear;
         const target = nodes[node] as Object3D;
-        if (path === "morphTargetInfluences") return target.children.filter((child) => child.userData.part).map((child) => new NumberKeyframeTrack(`${child.uuid}.${path}`, times, values, mode));
+        if (path === "morphTargetInfluences") return target.children.filter((child) => (child as Mesh).morphTargetInfluences).map((child) => new NumberKeyframeTrack(`${child.uuid}.${path}`, times, values, mode));
         return [path === "quaternion" ? new QuaternionKeyframeTrack(`${target.uuid}.${path}`, times, values, mode) : new VectorKeyframeTrack(`${target.uuid}.${path}`, times, values, mode)];
       });
       return new AnimationClip(animation.name ?? `Movement ${nth + 1}`, -1, made);

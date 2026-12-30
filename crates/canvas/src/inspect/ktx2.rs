@@ -167,15 +167,19 @@ impl Level {
     }
 }
 
-/// The colour model of the first block of a data format descriptor, which is
-/// the basic one of Khronos.
+/// The colour model of a data format descriptor, which is its own length and
+/// one block after it, the basic one of Khronos: 24 bytes, and 16 for each of
+/// its samples. A picture has one of colour, and may have one of alpha.
 fn colour_model(descriptor: &[u8]) -> Option<u8> {
-    let (size, rest) = take_u32(descriptor)?;
-    let (0, rest) = take_u32(rest)? else {
+    let (size, block) = take_u32(descriptor)?;
+    let (0, rest) = take_u32(block)? else {
         return None;
     };
-    let (_, rest) = take_u32(rest)?;
-    let is_whole = usize::try_from(size) == Ok(descriptor.len());
+    // The version it is of, and how long it is.
+    let (word, rest) = take_u32(rest)?;
+    let is_whole = usize::try_from(size) == Ok(descriptor.len())
+        && usize::try_from(word >> 16) == Ok(block.len())
+        && matches!(block.len(), 40 | 56);
     is_whole.then_some(*rest.first()?)
 }
 

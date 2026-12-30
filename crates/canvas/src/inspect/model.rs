@@ -402,9 +402,23 @@ fn fits(accessor: &Accessor<'_>, shapes: &[Shape], numbers: &[Number]) -> bool {
         && (accessor.number == Number::F32 || accessor.normalized)
 }
 
+/// What a share of a whole that may be less than none is written as.
+const EITHER_WAY: &[Number] = &[
+    Number::F32,
+    Number::I8,
+    Number::U8,
+    Number::I16,
+    Number::U16,
+];
+
+/// What `name` says of a point, whichever set of it that is.
+fn kind_of(name: &str) -> &str {
+    name.split_once('_').map_or(name, |(kind, _)| kind)
+}
+
 fn is_attribute(name: &str, accessor: &Accessor<'_>) -> bool {
     const SHARES: &[Number] = &[Number::F32, Number::U8, Number::U16];
-    match name.split_once('_').map_or(name, |(kind, _)| kind) {
+    match kind_of(name) {
         "POSITION" | "NORMAL" => fits(accessor, &[Shape::Vec3], &[Number::F32]),
         "TANGENT" => fits(accessor, &[Shape::Vec4], &[Number::F32]),
         "TEXCOORD" => fits(accessor, &[Shape::Vec2], SHARES),
@@ -414,6 +428,16 @@ fn is_attribute(name: &str, accessor: &Accessor<'_>) -> bool {
             accessor.shape == Shape::Vec4 && matches!(accessor.number, Number::U8 | Number::U16)
         }
         // One of the file's own, which nothing draws by.
+        _ => true,
+    }
+}
+
+/// Whether `accessor` is laid as what a shape adds to `name`.
+fn is_moved(name: &str, accessor: &Accessor<'_>) -> bool {
+    match kind_of(name) {
+        "POSITION" | "NORMAL" | "TANGENT" => fits(accessor, &[Shape::Vec3], &[Number::F32]),
+        "TEXCOORD" => fits(accessor, &[Shape::Vec2], EITHER_WAY),
+        "COLOR" => fits(accessor, &[Shape::Vec3, Shape::Vec4], EITHER_WAY),
         _ => true,
     }
 }
@@ -474,11 +498,7 @@ fn primitive<'b, 'a>(
     for target in targets {
         for (name, moved) in needed(target.as_object())? {
             let moved = needed(as_named(moved, accessors))?;
-            let is_one = match &**name {
-                "POSITION" | "NORMAL" | "TANGENT" => fits(moved, &[Shape::Vec3], &[Number::F32]),
-                _ => true,
-            };
-            if !is_one || moved.count != points.count {
+            if !is_moved(name, moved) || moved.count != points.count {
                 return Err(MALFORMED);
             }
         }
@@ -696,17 +716,10 @@ impl<'b, 'a> Course<'b, 'a> {
     /// Its values are such as move `path` of a node whose mesh has `morphs`
     /// shapes, and there is one for every time.
     fn moves(&self, path: &str, morphs: usize) -> Read<()> {
-        const TURNS: &[Number] = &[
-            Number::F32,
-            Number::I8,
-            Number::U8,
-            Number::I16,
-            Number::U16,
-        ];
         let (is_one, each) = match path {
             "translation" | "scale" => (fits(self.values, &[Shape::Vec3], &[Number::F32]), 1),
-            "rotation" => (fits(self.values, &[Shape::Vec4], TURNS), 1),
-            "weights" => (fits(self.values, &[Shape::Scalar], TURNS), morphs),
+            "rotation" => (fits(self.values, &[Shape::Vec4], EITHER_WAY), 1),
+            "weights" => (fits(self.values, &[Shape::Scalar], EITHER_WAY), morphs),
             _ => return Err(MALFORMED),
         };
         let each = self.each.checked_mul(each);
