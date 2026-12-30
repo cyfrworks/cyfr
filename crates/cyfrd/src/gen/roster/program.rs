@@ -49,6 +49,16 @@ pub(super) mod program {
                 }
             });
         table
+            .operation::<
+                ::opus::ops::ProgramRefusals,
+            >({
+                let owner = owner.clone();
+                move |call| {
+                    let owner = owner.clone();
+                    Box::pin(async move { owner.refusals(call).await })
+                }
+            });
+        table
             .keyed::<
                 ::opus::ops::ProgramSession,
             >(
@@ -102,6 +112,7 @@ pub(super) mod program {
         held.operation::<::opus::ops::ProgramCreate>().await;
         held.operation::<::opus::ops::ProgramDelete>().await;
         held.operation::<::opus::ops::ProgramList>().await;
+        held.operation::<::opus::ops::ProgramRefusals>().await;
         held.operation::<::opus::ops::ProgramSession>().await;
         held.operation::<::opus::ops::ProgramUpdate>().await;
         held.stream::<::opus::ops::ProgramOutput>().await;

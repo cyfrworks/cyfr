@@ -212,7 +212,8 @@ impl RunHandlers for Opus {
             let args = call.args();
             let listed = Listed {
                 before: args.before,
-                entry: args.entry.clone(),
+                // A name has no capitals.
+                named: args.named.as_deref().map(str::to_ascii_lowercase),
                 open: args.open.unwrap_or_default(),
                 most: AT_ONCE + 1,
             };

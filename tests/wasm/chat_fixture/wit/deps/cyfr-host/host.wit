@@ -214,9 +214,9 @@ interface invoke {
         /// The need whose edge the child runs through, when the manifest
         /// names one.
         need: option<string>,
-        /// One of the person's vault entries, by name, whose credential the
-        /// child's run uses; none for none. No credential travels in
-        /// `args`.
+        /// Leave it out: a child that names a credential is refused. Its run
+        /// uses what its own manifest declares, as the person answers. No
+        /// credential travels in `args`.
         connection: option<string>,
     }
 

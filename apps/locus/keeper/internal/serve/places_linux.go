@@ -110,7 +110,8 @@ func kindOfRole(c *client, kind string) bool {
 // handlePlace enters a place of a new id in the keeper's one admission,
 // answered `placed` once it has room or refused `no_memory` (admit); one
 // of an id the keeper already holds, or of a kind its role does not place,
-// is refused at once.
+// is refused at once. One read before its role's end and handled after it
+// enters nothing, and nothing answers it.
 func (s *server) handlePlace(c *client, req *protocol.Request) {
 	if !kindOfRole(c, req.Kind) {
 		s.log.Warn("place %s refused: role %s does not place a %s", req.ID, c.role.spec.Name, req.Kind)
@@ -123,6 +124,10 @@ func (s *server) handlePlace(c *client, req *protocol.Request) {
 		return
 	}
 	s.mu.Lock()
+	if c.ended() {
+		s.mu.Unlock()
+		return
+	}
 	_, held := c.places[req.ID]
 	// A session of a person whose disk is being removed is placed no more
 	// (removeDisk).

@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 //! What a person and their Aqua are told of what a run returned, and of what
-//! it was called with.
+//! it was called with, and how runs are found.
 
 use opus::ops::run::{Answered, Run, RunEvent, State};
 use opus::ops::{
@@ -10,7 +10,7 @@ use opus::ops::{
     RunsChanges, RunsHandlers,
 };
 use prima::op::Projected;
-use prima::{Generation, RunId, TurnId};
+use prima::{Generation, RunId, ScopeId, ScopeSet, SharedThreadId, TurnId};
 use sanctum::testing::person;
 use sanctum::{Admitted, Caller, RawCall, RawSubject, TurnClaim};
 use serde_json::value::to_raw_value;
@@ -38,6 +38,12 @@ world cases {
     export api;
 }
 ";
+
+/// A turn of the home's first person.
+fn turn_of(home: &Home) -> Caller {
+    let turn = TurnId::mint(1, [5; 10]);
+    Caller::Turn(TurnClaim::new(turn, Generation::FIRST, home.me, None))
+}
 
 async fn admits<O: prima::Operation>(
     home: &Home,
@@ -147,8 +153,7 @@ async fn a_returned_error_is_told_by_the_declared_type_wherever_a_run_is_told() 
 async fn a_child_keeps_what_it_was_called_with_as_the_run_that_asked_does() {
     let (home, mut worker) = family(vec![]).await;
     let me = person(home.me);
-    let turn = TurnClaim::new(TurnId::mint(1, [5; 10]), Generation::FIRST, home.me, None);
-    let turn = Caller::Turn(turn);
+    let turn = turn_of(&home);
     let given = r#"{"n":1}"#;
     for (who, thread, kept) in [
         (&me, None, Some(given)),
@@ -167,5 +172,67 @@ async fn a_child_keeps_what_it_was_called_with_as_the_run_that_asked_does() {
             assert_eq!(run.input.as_deref(), kept);
             assert_eq!(listed.input.as_deref(), kept);
         }
+    }
+}
+
+/// Whether a run had ended, and how, is read of it by whoever stops it: a
+/// turn that does has read what the run drew on, as one that asks for it has.
+#[tokio::test]
+async fn a_turn_that_stops_a_run_has_read_what_the_run_drew_on() {
+    let (home, mut worker) = family(vec![LineAnswer::Allow]).await;
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let path = "data/studio.md";
+    let drew_on = ScopeSet::from_iter([studio]);
+    home.papers
+        .has(home.athanor, path, b"of the studio", drew_on);
+    let (id, _, mut runner) = attached(&home, &mut worker, CHILD, "api#go").await;
+    let read = format!(r#"{{"action":"read","ask_no":1,"path":"{path}"}}"#);
+    runner.call(Callback::Storage, &read).await.ok();
+
+    let read = ScopeSet::from_iter([ScopeId::Athanor(home.athanor), studio]);
+    for stopped in ["stopped", "ended"] {
+        let args = to_raw_value(&json!({ "run": id })).unwrap();
+        let (opus, turn) = (home.opus.clone(), turn_of(&home));
+        let answered = home.sanctum.gate().answer::<RunStop>(
+            &turn,
+            RawCall::new(args.into()),
+            |call| Box::pin(async move { RunHandlers::stop(&*opus, call).await }),
+            sanctum::unrepeatable,
+        );
+        let answered = answered.await.unwrap();
+        assert!(answered.get().contains(stopped), "{}", answered.get());
+        assert_eq!(answered.read, read);
+    }
+}
+
+#[tokio::test]
+async fn runs_are_found_by_any_part_of_their_reagents_name() {
+    let (home, _worker) = home(vec![], FakeCustody::default()).await;
+    home.holds_version("odd", "1.0.0-RC1", json!({})).await;
+    let odd_version = "r:local.odd:1.0.0-RC1";
+    let mut runs = Vec::new();
+    for entry in [HTTP, OPENAI, odd_version] {
+        runs.push(home.start(entry, "api#go", json!({})).await);
+    }
+    let [http, openai, odd] = runs[..] else {
+        panic!("three were started")
+    };
+    let me = person(home.me);
+    for (named, mut found) in [
+        ("http", vec![http]),
+        ("OpenAI", vec![openai]),
+        ("r:local.http", vec![http]),
+        (odd_version, vec![odd]),
+        ("rc1", vec![odd]),
+        ("local.", vec![http, openai, odd]),
+        ("%", vec![]),
+        ("nobody", vec![]),
+    ] {
+        let list = admits::<RunList>(&home, &me, json!({ "named": named })).await;
+        let RunListAnswer::Runs { runs, .. } = RunHandlers::list(&*home.opus, list).await.unwrap();
+        let mut listed: Vec<_> = runs.iter().map(|run| run.run).collect();
+        listed.sort();
+        found.sort();
+        assert_eq!(listed, found, "{named}");
     }
 }
