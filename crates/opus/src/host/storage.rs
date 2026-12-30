@@ -124,7 +124,7 @@ pub(crate) trait Tree: Send + Sync {
         act: Act,
         contents: Vec<u8>,
         room: Room,
-    ) -> BoxFuture<'a, Result<Puts, Refusal>>;
+    ) -> BoxFuture<'a, Result<Puts, NotBrought>>;
 
     /// Whether there was a file at `path` to delete, and what whoever is told
     /// so has read by it.
@@ -190,15 +190,28 @@ fn too_large(what: &str, bytes: u64, most: u64) -> Answer {
 
 /// How far an act had come when it came to nothing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Came {
+pub(crate) enum Came {
     /// It was still to be decided whether there is room for it. Nothing of it
     /// was begun, whatever the store could not do.
     Nowhere,
     /// It was begun, and whatever its person allowed is as it was.
     Begun,
-    /// What its person allowed is used up: they are asked before it is made
-    /// again.
-    Allowed,
+    /// It was under way: what is there was being read, or what its person
+    /// allowed is used up, and they are asked before it is made again.
+    Underway,
+}
+
+/// Why nothing was brought, and how far that had come.
+pub(crate) struct NotBrought {
+    pub(crate) why: Refusal,
+    pub(crate) came: Came,
+}
+
+impl From<Refusal> for NotBrought {
+    fn from(why: Refusal) -> Self {
+        let came = Came::Begun;
+        Self { why, came }
+    }
 }
 
 /// What a guest is told of an act that came to nothing. `Class::guest_case`
@@ -218,7 +231,7 @@ fn refused(why: &Refusal, came: Came) -> Answer {
         Class::Conflict | Class::Stale => "storage_conflict",
         Class::InvalidArgument => "invalid_request",
         Class::Forbidden | Class::RateLimited => "storage_quota_exceeded",
-        _ if came == Came::Allowed => return Answer::failed(&why.message),
+        _ if came == Came::Underway => return Answer::failed(&why.message),
         _ => return Answer::refused("unavailable"),
     };
     Answer::guest(kind, &why.message)
@@ -275,8 +288,8 @@ impl Opus {
             let Some(path) = path else { continue };
             let puts = match tree.brings(&by, &path, act, contents.clone(), room).await {
                 Ok(puts) => puts,
-                Err(why) if why == KEEPS_CHANGING => continue,
-                Err(why) => return self.not_brought(of, &why, Came::Begun).await,
+                Err(NotBrought { why, .. }) if why == KEEPS_CHANGING => continue,
+                Err(NotBrought { why, came }) => return self.not_brought(of, &why, came).await,
             };
             match self.puts(&of, stored, Some(puts)).await {
                 Ok(()) => {
@@ -387,33 +400,36 @@ impl Opus {
         let told = match stored.act {
             Act::Read => match tree.read(&by, &path, most).await {
                 Ok(Found::Contents { bytes, drew_on }) => {
-                    return self.file_read(of, named, &bytes, drew_on).await;
+                    self.file_read(&of, named, &bytes, drew_on).await
                 }
                 Ok(Found::TooLarge(bytes)) => Ok(too_large("file", bytes, most)),
                 Ok(Found::Nothing) => Ok(Answer::guest(
                     "not_found",
                     &format!("There is no file {named}."),
                 )),
-                Err(why) => Err(why),
+                Err(why) => Err(Stopped::Undone(why)),
             },
-            Act::List => tree.list(&by, &path).await.map(|files| {
-                let size: usize = files.iter().map(|name| name.len() + 3).sum();
-                if size as u64 > most {
-                    return too_large("listing", size as u64, most);
-                }
-                let files = files.iter().map(|name| name.as_str().into());
-                member("files", Value::List(files.collect()))
-            }),
+            Act::List => {
+                let files = tree.list(&by, &path).await;
+                files.map_err(Stopped::Undone).map(|files| {
+                    let size: usize = files.iter().map(|name| name.len() + 3).sum();
+                    if size as u64 > most {
+                        return too_large("listing", size as u64, most);
+                    }
+                    let files = files.iter().map(|name| name.as_str().into());
+                    member("files", Value::List(files.collect()))
+                })
+            }
             _ => {
                 let is = tree.exists(&by, &path).await;
-                is.map(|is| member("exists", Value::Bool(is)))
+                is.map_err(Stopped::Undone)
+                    .map(|is| member("exists", Value::Bool(is)))
             }
         };
         match told {
             Ok(answer) => answer,
-            Err(why) => {
-                let stopped = Stopped::Undone(why);
-                self.stopped(of, stored.ask_no, stopped, Came::Allowed)
+            Err(stopped) => {
+                self.stopped(of, stored.ask_no, stopped, Came::Underway)
                     .await
             }
         }
@@ -430,6 +446,9 @@ impl Opus {
                 Answer::Unsure
             }
             Stopped::Undone(why) => self.undone(of, &why, came).await,
+            // What could not be decided was not begun, but for the end of
+            // what was under way.
+            Stopped::Failed(why) if came == Came::Underway => self.undone(of, &why, came).await,
             stopped => stopped.answer(ask_no),
         }
     }
@@ -539,23 +558,28 @@ impl Opus {
 
     /// Answers a file's contents, once the run is written down as having
     /// read the athanor they are of and all that they were written from.
-    async fn file_read(&self, of: Of, named: &str, bytes: &[u8], drew_on: ScopeSet) -> Answer {
-        let joined = self.step(move |tx| {
-            let live = of.live(tx, false)?;
-            let mut drew_on = drew_on;
+    async fn file_read(
+        &self,
+        of: &Of,
+        named: &str,
+        bytes: &[u8],
+        drew_on: ScopeSet,
+    ) -> Result<Answer, Stopped> {
+        let at = of.clone();
+        let joined = self.guarded(of, move |tx, _| {
+            let live = at.live(tx, false)?;
+            let mut drew_on = drew_on.clone();
             drew_on.insert(live.rows.scope());
             rows::reads(&live.rows, &live.run, &drew_on)?;
             Ok(())
         });
-        if let Err(answer) = joined.await {
-            return answer;
-        }
-        Answer::Ok(object([
+        joined.await?;
+        Ok(Answer::Ok(object([
             ("content", b64::encode(bytes).as_str().into()),
             ("encoding", "base64".into()),
             ("path", named.into()),
             ("size", (bytes.len() as u64).into()),
-        ]))
+        ])))
     }
 }
 
@@ -630,10 +654,10 @@ mod tests {
                 "guest_error",
             ),
         ];
-        for (class, nowhere, begun, allowed) in told {
+        for (class, nowhere, begun, underway) in told {
             assert_eq!(word(class, Came::Nowhere), nowhere, "{class:?}");
             assert_eq!(word(class, Came::Begun), begun, "{class:?}");
-            assert_eq!(word(class, Came::Allowed), allowed, "{class:?}");
+            assert_eq!(word(class, Came::Underway), underway, "{class:?}");
         }
     }
 
