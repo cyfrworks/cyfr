@@ -538,14 +538,20 @@ pub(crate) async fn pull(
         digest,
         signed: place.signer.is_some(),
     };
-    let athanor = core.store().read({
-        let op = op.clone();
+    let version = Arc::new(version);
+    let found = core.store().read({
+        let (op, version) = (op.clone(), version.clone());
         move |tx| {
             let grant = op.enter(tx)?;
-            Ok::<_, Refusal>(grant.athanor())
+            let has = rows::holds(&tx.athanor(&grant), &version)?;
+            Ok::<_, Refusal>((grant.athanor(), has))
         }
     });
-    let athanor = athanor.await?;
+    let (athanor, has) = found.await?;
+    // What they have already takes no room.
+    if has {
+        return Ok(Acted::Done(pulled));
+    }
     let staged = core.stage_version(athanor, &version, provenance).await?;
     let stored = core.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&op.enter(tx)?);

@@ -711,7 +711,7 @@ impl Quota for Waits {
 }
 
 /// So many bytes and no more, for everyone.
-struct At(u64);
+pub struct At(pub u64);
 
 impl Quota for At {
     fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
@@ -760,9 +760,42 @@ async fn what_a_version_says_of_itself_is_charged_with_what_it_is() {
     assert!(inspect(&home, "r:local.mine").await.is_err());
     assert_eq!(forks(250_000, "r:local.mine").await, Ok(()));
     assert_eq!(forks(250_000, "r:local.yours").await, full);
+    // The same again is the one that was made, for which there is no more room.
+    assert_eq!(forks(250_000, "r:local.mine").await, Ok(()));
+    assert_eq!(forks(1, "r:local.mine").await, Ok(()));
+    assert_eq!(home.sanctum.store().collect().await, Ok(0));
     remove(&home, "r:local.mine").await.unwrap();
     home.sanctum.store().collect().await.unwrap();
     assert_eq!(forks(250_000, "r:local.yours").await, Ok(()));
+}
+
+/// What one version was given room for is taken up by none that says more of
+/// itself, though it is of the same name and has the same component.
+#[tokio::test]
+async fn the_room_of_a_version_is_taken_up_by_no_other() {
+    let home = Home::new();
+    let athanor = athanor_of(me());
+    let more = format!(r#","defaults":{{"note":"{}"}}"#, "x".repeat(20_000));
+    let [small, large] = ["", more.as_str()].map(|more| {
+        let root = release("mixed", "mixed", "1.0.0", more);
+        Shipped::read(&root, &entry("r:local.mixed:1.0.0")).unwrap()
+    });
+    assert_eq!(small.artifact(), large.artifact());
+    let follows = async |staged: &Shipped| {
+        let seed = home.compendium.seed();
+        let filling = seed.stage(athanor, &[staged.clone()]).await.unwrap();
+        let (compendium, large) = (home.compendium.clone(), large.clone());
+        let followed = home.sanctum.store().write(arca::Lane::Normal, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            compendium.seed().follow(tx, &grant, &[large], filling)
+        });
+        followed.await.map(|stored| stored.len())
+    };
+    let refused = follows(&small).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "seed_not_staged");
+    assert!(inspect(&home, "r:local.mixed").await.is_err());
+    assert_eq!(home.sanctum.store().collect().await, Ok(1));
+    assert_eq!(follows(&large).await, Ok(1));
 }
 
 /// What a person changed of an entry's defaults is stored for them too, once,

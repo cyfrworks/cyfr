@@ -316,7 +316,9 @@ impl Seed {
         for one in shipped {
             let met = Met::by(&rows, one)?;
             if met.needs_its_bytes() {
-                let at = staged.iter().position(|(it, _)| it.entry() == one.entry());
+                // The room is for what that very version says of itself.
+                let of = Digests::of(&one.0);
+                let at = staged.iter().position(|(it, _)| Digests::of(&it.0) == of);
                 let (_, put) = staged.swap_remove(at.ok_or(NOT_STAGED)?);
                 stored.extend(gives(tx, &rows, one, put)?);
             }
@@ -367,8 +369,8 @@ impl Seed {
     }
 }
 
-/// Stores `one`, which there is room for in `put`, as what a release gave the athanor of
-/// `rows`.
+/// Stores `one`, which there is room for in `put`, as what a release gave the
+/// athanor of `rows`.
 fn gives(
     tx: &WriteTx<'_>,
     rows: &AthanorTx<'_, '_>,

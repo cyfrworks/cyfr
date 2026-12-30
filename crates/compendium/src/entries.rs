@@ -359,7 +359,15 @@ impl Entries {
             }
         });
         let (held, blob) = read.await?;
-        let fork = Fork::of(&held, &into, self.core.bytes(&blob).await?)?;
+        let fork = Arc::new(Fork::of(&held, &into, self.core.bytes(&blob).await?)?);
+        // The same fork again takes no room, and is asked of nobody.
+        let stands = self.core.store().read({
+            let (op, fork) = (op.clone(), fork.clone());
+            move |tx| fork.stands(&tx.athanor(&op.enter(tx)?))
+        });
+        if let Some(stands) = stands.await? {
+            return Ok(Acted::Done(stands));
+        }
         let tree = match into.kind {
             EntryKind::Reagent => None,
             EntryKind::Tincture => {
@@ -385,7 +393,7 @@ impl Entries {
             Some(files) => Some(core.fits(payer, bundle::write(&files)).await?),
             None => None,
         };
-        let (asks, fork) = (fork.about()?, Arc::new(fork));
+        let asks = fork.about()?;
         let cards = core.sanctum.cards();
         let asked = cards.asks(&op, {
             let (op, fork, asks) = (op.clone(), fork.clone(), asks.clone());
@@ -404,7 +412,7 @@ impl Entries {
         };
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            // The same fork again is the one that was made.
+            // It may have been made meanwhile.
             if let Some(stands) = fork.stands(&rows)? {
                 return Ok(Acted::Done(stands));
             }

@@ -605,49 +605,61 @@ async fn an_athanor_whose_versions_do_not_tell_what_it_lacks_is_given_up_on_for_
 }
 
 /// Theirs is left whole, nobody waits for them, and they are brought it once
-/// they have room.
+/// they have room: whether there is none for any of it, or for the first of two
+/// and not for both.
 #[tokio::test]
 async fn a_person_who_is_full_keeps_what_runs_and_shuts_the_home_to_nobody() {
     let first = ships(&["r:local.a:1.0.0"]);
     let next = ships(&["r:local.a:1.1.0", "r:local.b:1.0.0"]);
-    let place = Place::made(&first).await;
-    let open = place.opens(&first);
-    let hers = open.athanor(&open.alice().await).await;
-    resident(&open.sanctum, someone()).await;
-    let theirs = athanor_of(someone());
-    assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
-    open.closes().await;
+    // What the first of the two takes: its artifact, and what its row keeps.
+    let takes = "SELECT sum(artifact_bytes + stored_bytes) FROM compendium_versions";
+    let takes = Place::made(&next[..1]).await.count(takes);
+    for more in [0, takes] {
+        let place = Place::made(&first).await;
+        let open = place.opens(&first);
+        let hers = open.athanor(&open.alice().await).await;
+        resident(&open.sanctum, someone()).await;
+        let theirs = athanor_of(someone());
+        assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
+        open.closes().await;
 
-    let sizes =
-        format!("SELECT sum(size) FROM blobs WHERE charged_to = '{hers}' AND state = 'live'");
-    let has = place.count(&sizes);
-    let of_hers = format!("SELECT * FROM compendium_versions WHERE athanor_id = '{hers}'");
-    let before = read_by_hand(&place.0, &of_hers);
-    let open = place.opens(&next);
-    // There is room for the first of the two, and not for both.
-    let a = u64::try_from(
-        std::fs::read(
-            release("one", "a", "1.1.0", "").join("entries/local/r/a/1.1.0/reagent.wasm"),
-        )
-        .unwrap()
-        .len(),
-    )
-    .unwrap();
-    open.ceiling_of(hers, Ok(has + a));
-    let followed = open.follows().await.unwrap();
-    assert_eq!((followed.brought, waiting(followed)), (1, (1, 0)));
-    assert_eq!(open.sanctum.store().parked().await, Ok(Vec::new()));
-    assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
-    assert_eq!(open.runs(hers, "r:local.b").await, None);
-    assert_eq!(open.runs(theirs, "r:local.a").await, version("1.1.0"));
-    assert_eq!(open.runs(theirs, "r:local.b").await, version("1.0.0"));
-    open.closes().await;
-    assert_eq!(read_by_hand(&place.0, &of_hers), before);
+        let has = place.count(&format!(
+            "SELECT (SELECT sum(size) FROM blobs WHERE charged_to = '{hers}' AND state = 'live')
+                + (SELECT sum(stored_bytes) FROM compendium_versions WHERE athanor_id = '{hers}')"
+        ));
+        let of_hers = || {
+            let versions = format!("SELECT * FROM compendium_versions WHERE athanor_id = '{hers}'");
+            let blobs =
+                format!("SELECT * FROM blobs WHERE charged_to = '{hers}' AND state = 'live'");
+            [versions, blobs].map(|of| read_by_hand(&place.0, &of))
+        };
+        let before = of_hers();
+        let open = place.opens(&next);
+        open.ceiling_of(hers, Ok(has + more));
+        let followed = open.follows().await.unwrap();
+        assert_eq!((followed.brought, waiting(followed)), (1, (1, 0)), "{more}");
+        assert_eq!(open.sanctum.store().parked().await, Ok(Vec::new()));
+        assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
+        assert_eq!(open.runs(hers, "r:local.b").await, None);
+        assert_eq!(open.runs(theirs, "r:local.a").await, version("1.1.0"));
+        assert_eq!(open.runs(theirs, "r:local.b").await, version("1.0.0"));
+        open.closes().await;
+        assert_eq!(of_hers(), before, "{more}");
 
-    let (open, _) = place.followed(&next).await;
-    assert_eq!(open.runs(hers, "r:local.a").await, version("1.1.0"));
-    assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
-    open.closes().await;
+        // The first alone is brought in that very room, where there is any.
+        let open = place.opens(&next[..1]);
+        open.ceiling_of(hers, Ok(has + more));
+        let waits = usize::from(more == 0);
+        assert_eq!(open.follows().await.map(waiting), Ok((waits, 0)), "{more}");
+        let runs = if more == 0 { "1.0.0" } else { "1.1.0" };
+        assert_eq!(open.runs(hers, "r:local.a").await, version(runs));
+        open.closes().await;
+
+        let (open, _) = place.followed(&next).await;
+        assert_eq!(open.runs(hers, "r:local.a").await, version("1.1.0"));
+        assert_eq!(open.runs(hers, "r:local.b").await, version("1.0.0"));
+        open.closes().await;
+    }
 }
 
 /// One nobody may enter is passed over, and one whose file is put back is as
