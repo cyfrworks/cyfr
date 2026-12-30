@@ -500,7 +500,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
         return { ok: { updated: { thread: Object.assign(held, change) } } };
       }
       case "shared_thread.create": {
-        const made = { thread: id("sth"), kind: "group", title: args.title, seated: 1, others: [], archived: false, aqua_listens: true };
+        const made = { thread: id("sth"), kind: "group", title: args.title, seated: 1, others: [], archived: false, aqua_listens: false };
         sharedThreads.push(made);
         return { ok: { created: { thread: made.thread } } };
       }

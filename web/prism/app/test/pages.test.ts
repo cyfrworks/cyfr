@@ -1346,6 +1346,28 @@ test("a name that comes late is said where the other was: in the lines drawn, th
   view.end?.();
 });
 
+test("whether one's Aqua listens in a shared thread is one box that shows how it stands at the home, and a change that was refused is not shown as made", async () => {
+  const { ground: on, kernel } = await ground({ "shared_thread.update": { updated: { thread: SHARED } } });
+  const changes: Json[] = [];
+  const open = async (more: Json) => (await shown(threadView(on, { kind: "group", title: "Plans", known() {}, changed: (change) => void changes.push(change), ...more }, SHARED))).classed("manage")[0] as Page;
+  const box = (manage: Page) => manage.tagged("input").find((made) => made.getAttribute("type") === "checkbox") as (Page & { checked: boolean }) | undefined;
+  const press = async (made: Page & { checked: boolean }) => {
+    made.checked = !made.checked;
+    made.dispatch("change");
+    await settle();
+  };
+  assert.equal(box(await open({ aqua_listens: false }))?.checked, false);
+  const made = box(await open({ aqua_listens: true })) as Page & { checked: boolean };
+  assert.equal(made.checked, true);
+  await press(made);
+  assert.deepEqual([made.checked, kernel.asked("shared_thread.update"), changes], [false, [{ thread: SHARED, aqua_listens: false }], [{ aqua_listens: false }]]);
+  kernel.answers["shared_thread.update"] = refusal("slow_down", "Wait a moment.");
+  await press(made);
+  assert.deepEqual([made.checked, made.disabled, changes.length], [false, false, 1]);
+  // Where it is not known, it is not said.
+  assert.equal(box(await open({})), undefined);
+});
+
 test("whoever is seated or unseated by the person themselves is told to the list at once", async () => {
   const { ground: on, kernel } = await ground({ "shared_thread.remove": { unseated: { open: true, person: OTHER_PERSON, thread: SHARED } }, "shared_thread.add": { seated: { person: OTHER_PERSON, thread: SHARED } } });
   const changes: Json[] = [];
@@ -1354,6 +1376,8 @@ test("whoever is seated or unseated by the person themselves is told to the list
   manage.open = true;
   manage.dispatch("toggle");
   for (let turn = 0; turn < 3; turn++) await settle();
+  // What it comes to is said before it is done.
+  assert.match(manage.textContent, /Whoever leaves or is removed reads nothing more here, and what they share with this thread ends for good\./);
   await twice(manage, "Remove");
   await settle();
   assert.deepEqual([kernel.asked("shared_thread.remove"), changes], [[{ thread: SHARED, person: OTHER_PERSON }], [{}]]);

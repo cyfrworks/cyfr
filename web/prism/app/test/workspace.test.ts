@@ -363,10 +363,11 @@ test("a shared thread that is begun here stands in the one list, beside a person
 test("a thread is begun with whoever is chosen by name: several who are seated as it is made, or one alone", async () => {
   const [bob, eve] = ["usr_01a09fee-045b-770b-b745-a62792bb8790", "usr_01a09fee-045b-770b-b745-a62792bb8791"];
   const paired = SHARED.replace(/.$/, "9");
-  const { body, press, heading, asked, turns } = await opened(1200, {
+  const answers: Record<string, unknown> = {
     "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }, { person: eve, name: "eve" }], more: false } },
     "shared_thread.pair": { paired: { thread: paired } },
-  });
+  };
+  const { body, press, heading, asked, turns } = await opened(1200, answers);
   const list = body.classed("threads")[0] as Page;
   const folded = list.classed("new-thread")[0] as Page & { open: boolean };
   folded.open = true;
@@ -394,8 +395,11 @@ test("a thread is begun with whoever is chosen by name: several who are seated a
   await press("New thread", folded);
   assert.deepEqual([asked("shared_thread.pair"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
   picks(chooses("With whom"), bob);
+  answers["shared_thread.list"] = { threads: { threads: [{ thread: paired, kind: "pair", others: [bob], seated: 2, archived: true, aqua_listens: true }], more: false } };
   await press("New thread", folded);
   assert.deepEqual([asked("shared_thread.pair"), heading()], [[{ person: bob }], "@bob"]);
+  // The two had one already, and it is shown as its person keeps it.
+  assert.ok((body.classed("manage")[0] as Page).button("Bring back"));
   assert.doesNotMatch(list.textContent, /usr_/);
 });
 

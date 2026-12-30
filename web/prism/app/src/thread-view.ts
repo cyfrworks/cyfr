@@ -46,10 +46,12 @@ export interface Kept {
   kind?: "group" | "pair";
   /** Whether its person put it away. */
   archived?: boolean;
+  /** Of a shared one, where this page knows: whether its person's Aqua listens there. */
+  aqua_listens?: boolean;
   /** Something was said in a thread nobody had named: this is it. */
   known(thread: string): void;
-  /** It was renamed, put away, brought back or left, or who sits in it is another: the list says it as it is now. */
-  changed(change: { title?: string; archived?: boolean; gone?: true }): void;
+  /** It was renamed, put away, brought back or left, its person's Aqua listens or no more, or who sits in it is another: the list says it as it is now. */
+  changed(change: { title?: string; archived?: boolean; aqua_listens?: boolean; gone?: true }): void;
 }
 
 /** One thing of a thread as it is drawn, and what ends with it. */
@@ -577,9 +579,8 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
   const { kernel, people } = ground;
   const shared = isShared(thread);
   const trouble = el("p", { class: "trouble", role: "alert" });
-  const feedback = el("p", { class: "feedback", role: "status" });
   const does = async (run: () => Promise<unknown>, then: () => void) => {
-    trouble.textContent = feedback.textContent = "";
+    trouble.textContent = "";
     try {
       await run();
       then();
@@ -647,7 +648,19 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
     if (person === undefined) return void (trouble.textContent = "Choose who to add first.");
     return does(() => kernel.call("shared_thread.add", { thread, person }), () => (void read(), kept.changed({}), seat.clear()));
   });
-  const listens = (on: boolean) => button(on ? "Have your Aqua listen" : "Stop your Aqua listening", () => does(() => update({ aqua_listens: on }), () => void (feedback.textContent = on ? "Your Aqua listens here." : "Your Aqua listens here no more.")));
+  const listens = el("input", { type: "checkbox" });
+  listens.checked = kept.aqua_listens === true;
+  listens.addEventListener("change", async () => {
+    const on = listens.checked;
+    listens.disabled = true;
+    // It shows how it stands at the home, and not what was asked.
+    listens.checked = !on;
+    await does(() => update({ aqua_listens: on }), () => {
+      listens.checked = on;
+      kept.changed({ aqua_listens: on });
+    });
+    listens.disabled = false;
+  });
   const called = shared ? "People and settings" : "Thread settings";
   const folded = floating(el(
     "details",
@@ -657,13 +670,13 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
       el("label", {}, el("span", {}, "Thread title"), name),
       el("div", { class: "acts" }, rename, putAway),
       ...(shared ? [
-        el("p", { class: "quiet" }, isPair ? "This thread is between the two of you, and stays so. Either of you can rename it." : "Anyone seated here can rename the thread, add someone, or remove a seat."),
+        el("p", { class: "quiet" }, isPair ? "This thread is between the two of you, and stays so. Either of you can rename it." : "Anyone here can rename the thread, add someone or remove a seat. Whoever leaves or is removed reads nothing more here, and what they share with this thread ends for good."),
         seatStatus,
         seats,
         ...(isPair ? [] : [el("label", {}, el("span", {}, "Who to add"), seat.element), el("div", { class: "acts" }, add)]),
-        el("div", { class: "acts" }, listens(true), listens(false)),
+        kept.aqua_listens !== undefined && el("label", {}, listens, el("span", {}, "Your Aqua listens here"), el("small", {}, "It may read this thread while it works in your others. Otherwise only when you ask it here.")),
       ] : []),
-      trouble, feedback,
+      trouble,
     ),
   ));
   if (shared) {

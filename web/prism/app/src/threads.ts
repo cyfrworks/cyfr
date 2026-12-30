@@ -14,17 +14,17 @@ import { why } from "./thread.ts";
 import { type Choice, begun, sharedThreads, told } from "../../shared/src/names.ts";
 
 const DAY_MS = 86_400_000;
-/** A shared thread as the list has it: what someone titled it, if anyone did, of a pair who the other one is, and whether the person put it away. A title and a person are never one field. */
-export type Shared = { title?: string; with?: string; kind?: "group" | "pair"; others?: string[]; seated?: number; archived?: boolean };
+/** A shared thread as the list has it: what someone titled it, if anyone did, of a pair who the other one is, and whether the person put it away and has their Aqua listen there. A title and a person are never one field. */
+export type Shared = { title?: string; with?: string; kind?: "group" | "pair"; others?: string[]; seated?: number; archived?: boolean; aqua_listens?: boolean };
 
 /** Every shared thread the person sits in, as the home has it, those they put away among them. The list of them and whoever chooses among them read this. */
 async function shared({ kernel }: Ground): Promise<Map<string, Shared>> {
   const sits = new Map<string, Shared>();
   for (let after: string | undefined, more = true; more; ) {
     const { threads: page } = await kernel.call("shared_thread.list", after ? { after } : {});
-    for (const { thread, kind, title, others, seated, archived } of page.threads) {
+    for (const { thread, kind, title, others, seated, archived, aqua_listens } of page.threads) {
       const other = kind === "pair" ? others[0] : undefined;
-      sits.set(thread, { kind, others, seated, archived, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
+      sits.set(thread, { kind, others, seated, archived, aqua_listens, ...(title !== undefined && { title }), ...(other !== undefined && { with: other }) });
     }
     after = page.threads.at(-1)?.thread;
     more = page.more && after !== undefined;
@@ -151,8 +151,8 @@ export class Threads {
     if (this.#here?.startsWith("sth_") && !this.#shared.has(this.#here)) this.#shared.set(this.#here, {});
   }
 
-  /** A thread was renamed, put away, brought back or left. */
-  change(thread: string, { gone, ...is }: { title?: string; archived?: boolean; gone?: true }): void {
+  /** A thread was renamed, put away, brought back or left, or its person's Aqua listens there, or no more. */
+  change(thread: string, { gone, ...is }: { title?: string; archived?: boolean; aqua_listens?: boolean; gone?: true }): void {
     if (gone) this.#shared.delete(thread);
     const shared = this.#shared.get(thread);
     if (shared) this.#shared.set(thread, { ...shared, ...is });
@@ -241,13 +241,14 @@ export class Threads {
         if (kind.value === "shared") {
           const people = several.read();
           const { created } = await kernel.call("shared_thread.create", { title: called, ...(people.length > 0 && { people }) });
-          this.#shared.set(created.thread, { kind: "group", title: called, others: people, seated: 1 + people.length, archived: false });
+          this.#shared.set(created.thread, { kind: "group", title: called, others: people, seated: 1 + people.length, archived: false, aqua_listens: false });
           return open(created.thread, true);
         }
         if (whom !== undefined && kind.value === "pair") {
           const { paired } = await kernel.call("shared_thread.pair", { person: whom });
-          // One the two have already keeps what they titled it, and is put away where it was.
-          this.#shared.set(paired.thread, { archived: false, ...this.#shared.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
+          // The two may have one already, with a title and as each of them keeps it: that is the home's to say.
+          this.#shared.set(paired.thread, { ...this.#shared.get(paired.thread), kind: "pair", with: whom, others: [whom], seated: 2 });
+          await this.read();
           return open(paired.thread);
         }
         const { created } = await kernel.call("thread.create", { title: called, ...(kind.value === "crew" ? { member: crew.value.trim() } : {}) });
