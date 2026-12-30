@@ -104,7 +104,7 @@ async function drawn(revision: Revision, nodes: NodeView[], assets: Asset[]) {
   page();
   const home = new FakeHome({ "canvas.read": paged(revision, nodes, { assets }) });
   // A picture stays on its way: nothing here waits for one.
-  home.asset = () => new Promise(() => {});
+  home.assetAnswer = () => new Promise(() => {});
   const made = canvasView({
     port: home,
     thread: THREAD,

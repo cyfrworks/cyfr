@@ -5,6 +5,8 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { afterEach, test } from "node:test";
 
+import { VAULT_PUT } from "../../test/fixture-calls.ts";
+import { fixtureId } from "../../test/fixture-names.ts";
 import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
 import { Guard } from "../src/cards.ts";
@@ -62,6 +64,8 @@ async function document_(with_: { store?: FakeStore; page?: string; fragment?: s
     post: async (path, body, { headers = {} } = {}) => {
       posts.push([path, body, headers]);
       shown.push([address, [...store.held.values()]]);
+      const wrong = home.checkPost(path, body);
+      if (wrong) return wrong;
       if (with_.unreached) return undefined;
       const unread = busy-- > 0;
       const status = unread || with_.often ? 429 : with_.refuses ? 403 : 200;
@@ -283,7 +287,7 @@ test("the application stays across reconnects, and its streams end when the acti
 test("back from the account's pages, only the tab that asked settles the card and makes the call", async () => {
   // The originating tab: it holds the call, and left to sign its card.
   const store = new FakeStore();
-  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e", name: "OpenAI", kind: "api_key" }, idem: "k1" } }));
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: VAULT_PUT, idem: "k1" } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
   const origin = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
   origin.home.greet();
@@ -352,7 +356,7 @@ test("a link that sets up a home or invites to it is signed for, and its word go
     // The tab had left to sign in, and kept something of whoever was here before.
     const store = new FakeStore();
     store.setItem("cyfr.handoff", JSON.stringify({ kind: "sign_in" }));
-    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1" } }));
+    store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: VAULT_PUT, idem: "k1" } }));
     const kernel = await document_({ store, page, fragment: word });
     // The word is out of the address and in the tab, in place of all it kept: loaded again, the page is as it was.
     const kept = [["cyfr.handoff", JSON.stringify({ kind: page.slice(1), [name]: word })]];
@@ -689,7 +693,7 @@ test("another session's ready drops all that the last one showed, and shows what
   app.send({ t: "host", id: 2, act: "share_form" });
   app.send({ t: "op", id: 3, op: "message.send", args: { body: "hi" }, idem: "k1" });
   await settle();
-  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e" }, idem: "k1" } }));
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: VAULT_PUT, idem: "k1" } }));
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
   assert.deepEqual([kernel.frames().length, kernel.form.open, kernel.system.open], [1, true, true]);
 
@@ -716,7 +720,7 @@ test("another session's ready drops all that the last one showed, and shows what
 test("the application opens no form over a card, and what the kernel says over one is put beneath it, its guard begun anew", async () => {
   // Back from signing: the kernel says what was stored, and a card waits too.
   const store = new FakeStore();
-  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: { entry: "e", name: "OpenAI", kind: "api_key" }, idem: "k1" } }));
+  store.setItem("cyfr.waiting", JSON.stringify({ [CARD]: { op: "vault.put", args: VAULT_PUT, idem: "k1" } }));
   store.setItem("cyfr.handoff", JSON.stringify({ kind: "confirm", card: CARD, revision: 2 }));
   const kernel = await document_({ store, page: "/login", fragment: "c2lnbmVk" });
   kernel.home.greet("app1");
@@ -903,7 +907,7 @@ test("a call whose card nobody waits for here is not made again when the card is
   app.send({ t: "host", id: 2, act: "share_form" });
   await until(() => kernel.form.open);
   const [what, who] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement];
-  [what.value, who.value] = ["t:local.a:1.0.0", "sam"];
+  [what.value, who.value] = ["t:local.a:1.0.0", fixtureId("usr", 1)];
   kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
   const calls = () => kernel.home.sent.filter(({ op }) => op === "share.create");
   await until(() => calls().length === 1);

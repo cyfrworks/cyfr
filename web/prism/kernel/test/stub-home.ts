@@ -18,6 +18,7 @@ import type { Duplex } from "node:stream";
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
 import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { canonical } from "../src/jcs.ts";
+import { CallArgumentsError, callProblem } from "../../test/call-arguments.ts";
 import { ME, reads } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
 
@@ -183,6 +184,17 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   const opened: Opened[] = [];
   const heard: string[] = [];
+  const invalidCalls: string[] = [];
+  const invalid = (op: string, args: unknown) => {
+    const why = callProblem(op, args);
+    if (why) {
+      if (!invalidCalls.includes(why)) {
+        invalidCalls.push(why);
+        console.error(why);
+      }
+      return refusal("invalid_argument", "malformed_arguments", why, "shaped");
+    }
+  };
   const probes: { url: string; cookie: boolean; status?: number }[] = [];
   /** Notes a request a ring was planted to make, and how it was answered once it is. */
   const probed = (request: IncomingMessage, at: string, response?: ServerResponse) => {
@@ -326,6 +338,8 @@ export async function stubHome(options: Options): Promise<StubHome> {
 
   async function call(frame: Json): Promise<Json> {
     const { op, args } = frame;
+    const bad = invalid(op, args);
+    if (bad) return { refusal: bad };
     switch (op) {
       case "vault.intake":
         return { ok: { intake: { home: HOME, athanor: ATHANOR, kid: KID, public_key: intakeKey } } };
@@ -634,19 +648,22 @@ export async function stubHome(options: Options): Promise<StubHome> {
       response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": `cyfr_session=${token}; HttpOnly; SameSite=Strict; Path=/` });
       return void response.end("{}");
     }
-    if (request.method === "POST" && pathname === "/api/v2/call/session.end") {
-      if (request.headers.origin !== origin) return void response.writeHead(403, shared).end();
-      // It ends the session it is told, and no other.
-      if ((await body(request)).session !== sessionOf(request)) return void response.writeHead(409, shared).end();
-      response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
-      return ended();
-    }
-    if (request.method === "POST" && pathname === "/api/v2/call/canvas.asset") {
+    const op = /^\/api\/v2\/call\/([^/]+)$/.exec(pathname)?.[1];
+    if (request.method === "POST" && op) {
       const send = (status: number, value: Json) =>
         void response.writeHead(status, { ...shared, "content-type": TYPES.json }).end(JSON.stringify(value));
       if (request.headers.origin !== origin) return send(403, refusal("forbidden", "another_origin", "This request is from another origin.", "surface"));
-      if (!sessionOf(request)) return send(401, refusal("unauthenticated", "no_session", "Sign in first.", "surface"));
+      if (op !== "session.end" && !sessionOf(request)) return send(401, refusal("unauthenticated", "no_session", "Sign in first.", "surface"));
       const asked = await body(request);
+      const bad = invalid(op, asked);
+      if (bad) return send(400, bad);
+      if (op === "session.end") {
+        // It ends the session it is told, and no other.
+        if (asked.session !== sessionOf(request)) return void response.writeHead(409, shared).end();
+        response.writeHead(200, { ...shared, "content-type": TYPES.json, "set-cookie": "cyfr_session=; Max-Age=0; HttpOnly; SameSite=Strict; Path=/" }).end('{"ended":{}}');
+        return ended();
+      }
+      if (op !== "canvas.asset") return send(404, refusal("not_found", "not_offered_here", `There is no ${op} here.`, "known"));
       const asset = asked.thread === thread && canvas?.assets?.find((asset: Json) => asset.blob === asked.blob);
       const bytes = asset && assets.get(asked.blob);
       if (!bytes) return send(404, refusal("not_found", "not_found", "There is nothing here.", "handler"));
@@ -737,6 +754,7 @@ document.getElementById("sign").onclick = () => {
         server.closeAllConnections();
         await new Promise((resolve) => server.close(resolve));
       }
+      if (invalidCalls.length) throw new CallArgumentsError(invalidCalls.join("\n"));
     },
   };
 }

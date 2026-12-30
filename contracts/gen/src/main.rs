@@ -60,6 +60,7 @@ fn fragments(root: &Path) -> Result<Fragments, String> {
     let mut fragments = emit::all(&families)?;
     fragments.extend(digest::fragments(&digest));
     fragments.extend(emit::native::fragments(&families, &digest));
+    fragments.extend(emit::schema::test_calls(&families));
     Ok(fragments)
 }
 

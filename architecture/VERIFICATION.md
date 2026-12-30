@@ -188,7 +188,7 @@ A PR touching both sets runs both lanes. Any unrecognized path defaults to the f
 
 **Classifying generated fragments by owning family.** Editing an Aqua or `canvas` catalog family regenerates fragments inside fortress directories (`crates/cyfrd/src/gen/roster/`, `web/prism/kernel/src/gen/allow/`, and `apps/prism/host/src/gen/`). A dedicated lane classifier program handles this safely rather than relying on fragile path globs:
 
-1. **Identify generated files.** A file counts as generated only if it matches one of the six per-family generator output patterns, or is the catalog digest constant ([contracts.md](modules/contracts.md) §4.2):
+1. **Identify generated files.** A file counts as generated only if it matches one of the six per-family generator output patterns or is an output shared by every family ([contracts.md](modules/contracts.md) §4.2):
 
    | Output | Path pattern |
    |---|---|
@@ -199,7 +199,7 @@ A PR touching both sets runs both lanes. Any unrecognized path defaults to the f
    | Native host lists | `apps/prism/host/src/gen/<family>.rs` |
    | Conformance examples | `contracts/generated/conformance/<family>.json` |
 
-   Generated fragments inherit their family owner's lane. Both hosts' fragments hold what that family adds to the `kernel_only` and `door: http` lists. The catalog digest is one constant over every family, written into `cyfrd`, `apps/prism/host/src/gen/`, `web/prism/kernel/src/gen/`, and `web/prism/app/src/gen/`; it takes the lane of the family whose change moved it. Because every output derives its index at build time (each Rust crate's `build.rs` sorts `src/gen/*.rs` into `OUT_DIR`, included by a static `src/gen.rs`), there are no checked-in module index files to classify.
+   Generated fragments inherit their family owner's lane. Both hosts' fragments hold what that family adds to the `kernel_only` and `door: http` lists. The catalog digest and Prism test argument schemas (`web/prism/test/generated/call-arguments.json`) are shared outputs. The changes to the catalog that regenerate them determine the lane. Each Rust crate's `build.rs` sorts `src/gen/*.rs` into `OUT_DIR`, included by a static `src/gen.rs`. There are no checked-in module index files to classify.
 2. **Verify generator fidelity.** Run `contracts-gen check` first; any hand-edited fragment inside a fortress directory fails immediately rather than sneaking through as generated output.
 3. **Check authority impact.** Run `contracts-gen diff main`; if any authority field changed, any operation crossed the `kernel_only` boundary, or any operation gained or lost `door: http`, escalate to the fortress lane regardless of family.
 

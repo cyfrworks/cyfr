@@ -5,6 +5,7 @@
 // what it shows as its home changes.
 
 import assert from "node:assert/strict";
+import { checkedCall } from "../../test/checked-calls.ts";
 import { test } from "node:test";
 
 import { type Home, portTransport } from "../src/bridge.ts";
@@ -52,10 +53,19 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     "shared_thread.list": { threads: { threads: [], more: false } },
     "canvas.read": { canvas: { revision: 0, nodes: [], assets: [] } },
   };
-  async function answer(under: number, { t, id, op, args, draft }: Json): Promise<void> {
+  async function answer(under: number, { t, id, op, args, draft, thread, blob }: Json): Promise<void> {
     if (t === "host") return says({ t: "ret", id, ok: { state: "closed" } });
     if (t === "draft") keptDraft = draft;
+    if (t === "asset") {
+      const why = checkedCall("canvas.asset", { thread, blob });
+      const refusal = why
+        ? { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" }
+        : { class: "not_found", reason: "not_found", message: "There is no such asset here.", stage: "handler" };
+      return tells({ epoch: under, msg: { t: "ret", id, refusal } });
+    }
     if (t !== "op") return;
+    const why = checkedCall(op, args);
+    if (why) return tells({ epoch: under, msg: { t: "ret", id, refusal: { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" } } });
     const held = op in answers ? await answers[op] : defaults[op] ?? reads(op, args);
     const msg = held ? { t: "ret", id, ok: held } : { t: "ret", id, refusal: { class: "not_found", reason: "x", message: `No ${op}.`, stage: "known" } };
     tells({ epoch: under, msg });

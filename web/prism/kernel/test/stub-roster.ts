@@ -9,7 +9,7 @@ type Json = Record<string, any>;
 
 export const ME = "usr_01a09fee-045b-770b-b745-a62792bb8701";
 export const OTHER_PERSON = "usr_01a09fee-045b-770b-b745-a62792bb8702";
-const RUN = "run_01a09fee-045b-770b-b745-a62792bb8798";
+export const RUN = "exec_01a09fee-045b-770b-b745-a62792bb8798";
 const STANDING = "std_01a09fee-045b-770b-b745-a62792bb8798";
 const SHARE = "shr_01a09fee-045b-770b-b745-a62792bb8798";
 const DIGEST = `sha256:${"ab".repeat(32)}`;
