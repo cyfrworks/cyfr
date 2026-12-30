@@ -307,6 +307,30 @@ printf 'source %s\nwasm %s\nrustc 1.100.0\n' "$(tree_digest "$ra/src")" "$(shasu
 run "$stamp_check" "$ra" --check
 check stamp_ok
 
+# The build's own cases have a cargo and a rustc that only play them: the
+# binary holds what BUILT says.
+label="a build that holds a path below the builder's home is refused and not laid"
+stamp_repo
+mkdir -p "$scratch/bin" "$scratch/home/.cargo"
+cat > "$scratch/bin/cargo" <<'EOF'
+#!/bin/sh
+[ "$1" = build ] || exit 0
+mkdir -p target/wasm32-wasip2/release && printf '%s' "$BUILT" > target/wasm32-wasip2/release/model.wasm
+EOF
+cat > "$scratch/bin/rustc" <<'EOF'
+#!/bin/sh
+case "$1" in --print) echo /sysroot ;; -vV) echo "commit-hash: 0" ;; *) echo "rustc 1.100.0 (0)" ;; esac
+EOF
+chmod +x "$scratch/bin/cargo" "$scratch/bin/rustc"
+laid=$(cat "$ra/reagent.wasm")
+PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= BUILT="at $scratch/home/.cargo/a.rs" run "$stamp_check" "$ra" --feature one
+if [ "$code" -eq 1 ] && has_err "holds a path below $scratch/home" && [ "$(cat "$ra/reagent.wasm")" = "$laid" ]; then
+  PATH="$scratch/bin:$PATH" HOME="$scratch/home" CARGO_HOME= BUILT="at /cargo/a.rs" run "$stamp_check" "$ra" --feature one
+  if [ "$code" -eq 0 ] && [ "$(cat "$ra/reagent.wasm")" = "at /cargo/a.rs" ]; then pass "$label"; else fail "$label"; fi
+else
+  fail "$label"
+fi
+
 label="the stamp check refuses a stamp naming a missing source"
 stamp_repo
 sed -i.bak 's#^from .*#from seed/entries/local/r/gone/2.0.0#' "$rb/src/build.stamp" && rm "$rb/src/build.stamp.bak"

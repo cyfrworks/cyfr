@@ -386,7 +386,7 @@ Each need is a credential, by a name of your own: a lowercase letter, then up to
 | `type` | Yes | The kind and whose it is: `api_key:example.com`, or `oauth:<provider>` for an account |
 | `reason` | Yes | Why, for the person who is asked |
 | `hosts` | With `attach` | Where it may go. Each has to be within `caps.egress.domains` |
-| `attach` | | How CYFR puts it into the request: `in` is `header` or `query`, `name` is the header or the parameter, and `template` has `{value}` where the value goes |
+| `attach` | | How CYFR puts it into the request: `in` is `header` or `query`, `name` is the header or the parameter, and `template` has `{value}` where the value goes. A credential fits only if it was stored to go in this very place |
 | `fields` | | The names your code reads it by, for a need without `attach` |
 | `required` | | `true` unless said |
 
@@ -394,11 +394,11 @@ Each need is a credential, by a name of your own: a lowercase letter, then up to
 
 Without `attach`, the reagent reads the value itself with [`secrets.get`](#cyfrhostsecrets--get-and-token). That works only with a credential its person lets code see. A run that has read one starts no other run and calls no tool.
 
-**Which credential is used.** The person's own, or one that somebody shares with them, whose destination covers the request. One whose provider is the need's comes first, then the one marked to be used first, then their own before a shared one. The card says which it is, and which others would fit. When none fits, the call fails as `setup_required`: say in your result that a key is missing.
+**Which credential is used.** The person's own, or one that somebody shares with them, whose destination covers the request. It fits only if it was stored to go in the very place that `attach` names. One whose provider is the need's comes first, then the one marked to be used first, then their own before a shared one. The card says which it is, and which others would fit. When none fits, the call fails as `setup_required`: say in your result that a key is missing.
 
 ### `defaults`
 
-Each has a name and the value it ships with: `{"base_url": "https://api.example.com/v1", "days": 3}`. A person changes one on the entry's page in **Entries**, to another value of the same kind: a text stays a text, and a number a number. What they changed stays through every later version, and every run has it. If you take a default away or change its kind, a run of that version is refused for whoever changed it, until they undo that.
+Each has a name and the value it ships with: `{"base_url": "https://api.example.com/v1", "days": 3}`. A person changes one on the entry's page in **Entries**, to another value of the same kind: a text stays a text, and a number a number. What they changed stays through every later version, and every run has it. A version that has no such default, or one of another kind, runs as it ships, and the change waits for one that has it.
 
 A run reads them from the environment variable `CYFR_DEFAULTS`: one JSON object with every default, those that were changed in place of yours.
 
@@ -415,7 +415,7 @@ The environment holds nothing else. Never ask for a secret this way: a default i
 "defaults": {"base_url": "https://api.example.com/v1"}
 ```
 
-The run then reaches the host of that address, and no other in its place. Such a default starts with `https://` and names one host, with a path if it needs one. It has no port, no question mark and no `/` at its end. A key goes to a changed host only where its person allowed that key for it.
+The run then reaches the host of that address, and no other in its place. Such a default starts with `https://` and names one host, with a path if it needs one. It has no port, no question mark and no `/` at its end. A key goes to a changed host only where its person allowed that key for it. A version that cannot send where its person says is not run, and says so: where you once left an address to them, go on leaving it under the same name.
 
 ## Questions at a guarded call
 

@@ -5,6 +5,8 @@
 //! thread is said there and waits its turn, their answer is good however
 //! long they take, and none of it is lost to who was quicker.
 
+use std::time::Duration;
+
 use arca::Delivery;
 use opus::RunState;
 use opus::testkit::Scripted;
@@ -17,8 +19,8 @@ use aqua::ops::ThreadStopAnswer;
 
 use super::assistant::{asked_on, fires, hears, owes, schedule, workspace};
 use super::turns::{
-    Home, Meanwhile, calls, ended, home, home_with, me, says, turn, turns_of, until_it_waits,
-    waiting,
+    Home, Meanwhile, calls, ended, held_up, home, home_with, me, says, turn, turns_of,
+    until_it_waits, waiting,
 };
 
 fn card(n: u8) -> CardId {
@@ -255,6 +257,62 @@ async fn a_yes_after_more_than_an_hour_is_a_yes() {
     let told = prima::json::write(&home.runs.started()[1].input);
     assert!(told.contains(r#"{\"added\":{\"note\":\"1\"}}"#), "{told}");
     assert_eq!(home.fence(me(), id).await, None);
+    assert_eq!(stands(&home, id).await, "answered");
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_card_renews_the_hour_while_a_call_is_running() {
+    a_card_renews_a_running_call(true).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_card_renews_the_hour_when_a_running_call_answers() {
+    a_card_renews_a_running_call(false).await;
+}
+
+async fn a_card_renews_a_running_call(timer_elapsed: bool) {
+    let mut both = calls("note-add", r#"{"body":"Milk"}"#);
+    both["ok"]["content"].as_array_mut().unwrap().push(json!({
+        "tool-call": { "id": "c2", "name": "note-list", "arguments": "{}" }
+    }));
+    let script = Scripted::default()
+        .then(ended(&both))
+        .then(ended(&says("Done.")));
+    let clock = arca::testkit::clock();
+    let parts = Parts {
+        clock: clock.clone(),
+        ..Parts::default()
+    };
+    let home = home_with(script, parts, None);
+    testing::resident(&home.sanctum, me()).await;
+    let card = card(5);
+    asks_first(&home, card);
+    home.tool_says(&json!({ "notes": ["Bread"] }), ScopeSet::new());
+    keeps(&home);
+    // Even an extra dispatch is answered, so the test can count retries.
+    keeps(&home);
+    home.before_the_answer(Box::new(|| Box::pin(async {})));
+    let (answer, held) = held_up();
+    home.before_the_answer(held.unwrap());
+
+    let thread = home.say("k1", "Check the notes and keep one").await;
+    let id = turn(&home, thread).await;
+    let mut carried = home.carried().unwrap();
+    assert_eq!(until_it_waits(&mut carried).await, None);
+    assert_eq!(home.tools_asked(), ["note.add", "note.list"]);
+    clock.advance_ms(59 * 60 * 1_000);
+    settles(&home, card, true).await;
+    clock.advance_ms(2 * 60 * 1_000);
+    if timer_elapsed {
+        tokio::time::advance(Duration::from_secs(60 * 60 + 1)).await;
+        assert_eq!(until_it_waits(&mut carried).await, None);
+    }
+
+    answer.send(()).expect("the same tool call still waits");
+    assert_eq!(until_it_waits(&mut carried).await, Some(Exit::Done));
+    assert_eq!(home.tools_asked(), ["note.add", "note.list", "note.add"]);
+    let told = prima::json::write(&home.runs.started()[1].input);
+    assert!(told.contains("Bread"), "{told}");
     assert_eq!(stands(&home, id).await, "answered");
 }
 

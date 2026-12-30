@@ -12,8 +12,8 @@ use std::sync::atomic::AtomicU64;
 use aqua_core::{
     Board, BrainEnd, BrainRequest, CANVAS_APPLY, CallId, CardEdit, CardLink, CardOf, CardsSpec,
     Decision, Delta, EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Picture, Place,
-    Pointed, ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, ToolCall, ToolOutcome,
-    Transcript, TurnEnded, TurnEvent, TurnState, step,
+    Pointed, ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, TimerId, ToolCall,
+    ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
 use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WriteTx};
 use opus::Opus;
@@ -624,8 +624,12 @@ impl Turns<'_, '_, '_> {
     /// Says what the step `of` came to, and begins the next turn if this
     /// one's end leaves something unanswered. The turn is at that step, by
     /// which these rows were entered.
-    pub(crate) fn land(&self, of: &Open, events: Vec<TurnEvent>) -> Result<Landed, Refusal> {
-        let mut turn = self.turn(of.turn)?;
+    pub(crate) fn land(
+        &self,
+        mut turn: TurnRow,
+        of: &Open,
+        events: Vec<TurnEvent>,
+    ) -> Result<Landed, Refusal> {
         for event in &events {
             match event {
                 // A program that answers, or calls for something, has heard
@@ -649,6 +653,16 @@ impl Turns<'_, '_, '_> {
             }
         }
         let turn = self.take(turn, Some(of), events)?;
+        self.landed(turn)
+    }
+
+    /// Ends the turn without settling the open step, so its run is stopped.
+    pub(crate) fn time_out(&self, turn: TurnRow) -> Result<Landed, Refusal> {
+        let turn = self.take(turn, None, vec![TurnEvent::Timeout(TimerId::Turn)])?;
+        self.landed(turn)
+    }
+
+    fn landed(&self, turn: TurnRow) -> Result<Landed, Refusal> {
         let landed = if turn.live {
             Landed::On
         } else {
@@ -667,17 +681,16 @@ impl Turns<'_, '_, '_> {
     }
 
     /// The step of `of`'s turn that speaks, with all the turn has drawn on.
-    pub(crate) fn speaking(&self, of: &Open, fence: Generation) -> Result<OpenStep, Refusal> {
-        let turn = self.turn(of.turn)?;
-        Ok(OpenStep {
+    pub(crate) fn speaking(of: &Open, turn: &TurnRow, fence: Generation) -> OpenStep {
+        OpenStep {
             turn: turn.id,
             fence,
             seq: of.seq,
             person: turn.person,
             standing: turn.standing,
-            member: turn.member,
-            read: turn.state.read_scopes,
-        })
+            member: turn.member.clone(),
+            read: turn.state.read_scopes.clone(),
+        }
     }
 
     /// Records each kind of program prompt denial once in the turn's own thread.

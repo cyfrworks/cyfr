@@ -738,9 +738,8 @@ impl Quota for Waits {
 struct At(u64);
 
 impl Quota for At {
-    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
-        let ceiling = CapacityCeiling::At(self.0);
-        Box::pin(async move { Ok(ceiling) })
+    fn ceiling(&self, _: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
+        Box::pin(async { Ok(CapacityCeiling::At(self.0).into()) })
     }
 }
 
