@@ -689,7 +689,8 @@ pub(crate) struct Moving {
 }
 
 /// What everything drew on that whoever moves something `way` is told of, also
-/// where it is refused: what would go, and what is in its place already.
+/// where it is refused: what would go, and what is in its place already. Where
+/// nothing would go, that is all they are told.
 pub(crate) fn met_by(rows: &impl ScopedRead, way: &Way) -> Result<ScopeSet, Refusal> {
     let (goes, place) = match way {
         Way::File(path, to) => (find(rows, path)?.map(|it| it.drew_on), Some(to.clone())),
@@ -698,8 +699,10 @@ pub(crate) fn met_by(rows: &impl ScopedRead, way: &Way) -> Result<ScopeSet, Refu
             (whole.map(|it| it.drew_on), to.as_file())
         }
     };
+    let Some(mut met) = goes else {
+        return Ok(ScopeSet::new());
+    };
     let taken = place.map(|place| taken_by(rows, &place)).transpose()?;
-    let mut met = goes.unwrap_or_default();
     met.absorb(&taken.flatten().unwrap_or_default());
     Ok(met)
 }
