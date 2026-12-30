@@ -82,7 +82,7 @@ type home struct {
 	turn chan struct{}
 	// last is the last opening whose hello was taken, welcomed since or not, and
 	// by the key it was held to: no earlier one by that key comes back after it.
-	// It is nil for none, and again once the home is known here no more.
+	// It is nil for none, and again once the home's file is gone.
 	last *locusstream.Opening
 	by   macenvelope.Key
 	// opening is what of it is here, or was last, and ended closes once
@@ -309,7 +309,7 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	if it.last != nil && !it.by.Equal(known.Key) {
 		// The home is not who had its id before: no opening of theirs, here or
 		// over, says anything of this one's.
-		if _, why, err := h.still(ctx, hello.Home, known); why != "" || err != nil {
+		if _, why, err := h.still(ctx, it, hello.Home, known); why != "" || err != nil {
 			return nil, why, err
 		}
 		if o := it.opening; o != nil && !o.Ended() {
@@ -339,14 +339,12 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 		case <-ctx.Done():
 			return nil, "", ctx.Err()
 		}
-	}
-	// The home may have been given another key while this waited.
-	known, why, err := h.still(ctx, hello.Home, known)
-	if why == locusstream.UnknownHome {
-		it.last = nil
-	}
-	if why != "" || err != nil {
-		return nil, why, err
+		// The home may have been given another key meanwhile.
+		now, why, err := h.still(ctx, it, hello.Home, known)
+		if why != "" || err != nil {
+			return nil, why, err
+		}
+		known = now
 	}
 	o := NewOpening(h.ctx, hello.Home, next, known.Key, h.keys.Clock)
 	o.reports, o.signs = it.reports, h.locus.Sign
@@ -358,13 +356,17 @@ func (h *Homes) welcomed(ctx context.Context, hello locusstream.Hello, known hom
 	return o, "", nil
 }
 
-// still is what home is known by now, where that is the key known says, or why a
-// hello that was held to it is not taken: the key the keeper said last is the one
-// a home has.
-func (h *Homes) still(ctx context.Context, home string, known homekeys.Known) (homekeys.Known, locusstream.Unwelcome, error) {
-	now, err := h.keys.Of(ctx, home)
+// still is what the home of that id is known by now, where that is the key known
+// says, or why a hello that was held to it is not taken: the key the keeper said
+// last is the one a home has. One whose file is gone begins anew, once nothing of
+// it is here; it's turn is its caller's.
+func (h *Homes) still(ctx context.Context, it *home, id string, known homekeys.Known) (homekeys.Known, locusstream.Unwelcome, error) {
+	now, err := h.keys.Of(ctx, id)
 	switch {
 	case errors.Is(err, homekeys.ErrUnknown):
+		if homekeys.WhyUnknown(err) == homekeys.Gone && (it.opening == nil || it.opening.Ended()) {
+			it.last = nil
+		}
 		return homekeys.Known{}, locusstream.UnknownHome, nil
 	case err != nil:
 		return homekeys.Known{}, "", err
@@ -403,8 +405,7 @@ func (h *Homes) endOpening(it *home, why string) {
 }
 
 // ends ends o where it is it's opening still, in its turn; forgets is that
-// the home is known here no more, so that whoever has its id next begins
-// anew.
+// the home's file is gone, so that whoever has its id next begins anew.
 func (h *Homes) ends(it *home, o *Opening, why string, forgets bool) {
 	it.turn <- struct{}{}
 	defer func() { <-it.turn }()
