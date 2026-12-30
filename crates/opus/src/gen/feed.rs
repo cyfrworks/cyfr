@@ -399,6 +399,12 @@ pub mod feed {
             skip_serializing_if = "Option::is_none"
         )]
         pub seen: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub seen_paused: Option<bool>,
         pub shape: ::prima::json::Document,
     }
     ::prima::object_only!(FeedSetArgs);
@@ -474,11 +480,12 @@ pub mod feed {
                 ("label", "Shown as"),
                 ("name", "Called"),
                 ("seen", "The revision it is changed from"),
+                ("seen_paused", "Seen paused"),
                 ("shape", "Holds to"),
             ],
             summary: "Keep what a reagent's function returns fresh, for a page to read by name.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Seen paused\",\"type\":\"boolean\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",
             ),
             title: "Keep this fresh",
             sentence: Some(

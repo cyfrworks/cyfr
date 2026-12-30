@@ -6,7 +6,7 @@
 
 use arca::{
     AthanorTx, Head, Lane, OutboxRecord, Record, RecordKind, Row, ScopedRead, ScopedTx, Tx, Value,
-    WallTime,
+    WallTime, WriteTx,
 };
 use prima::json;
 use prima::{Class, Reason, Refusal, Revision, RunId, StandingId};
@@ -73,12 +73,12 @@ const NOT_FOUND: Refusal = Refusal::new(
 const CHANGED_SINCE: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("schedule_changed"),
-    "The schedule was changed meanwhile. Look at it again.",
+    "The schedule was changed, paused or resumed meanwhile. Look at it again.",
 );
 const UNSEEN: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("schedule_unseen"),
-    "A change says which schedule it is of, and at which revision that was.",
+    "A change says which schedule it is of, at which revision that was, and whether it was paused.",
 );
 
 /// A schedule as its athanor's rows have it.
@@ -120,10 +120,20 @@ impl Schedule {
         triggers::ending(of, &self.title, triggers::named(&self.starts), set)
     }
 
-    /// The same before it is paused, or goes on.
-    fn turning(&self, goes_on: bool) -> Result<About, arca::StoreError> {
+    /// The same before it is paused in `tx`.
+    fn pausing(&self, tx: &WriteTx<'_>) -> Result<About, arca::StoreError> {
+        let facts = vec![
+            Fact::written("Called", &self.title),
+            Fact::written("Starts", triggers::named(&self.starts)),
+        ];
+        triggers::turning(tx, (self.id, self.id.to_string()), self.revision, facts)
+    }
+
+    /// The same before it goes on: all that it then does.
+    fn resuming(&self, tx: &WriteTx<'_>, is_by_a_turn: bool) -> Result<About, Refusal> {
+        let facts = does(&self.title, &self.when, &self.starts, is_by_a_turn)?;
         let of = (self.id, self.id.to_string());
-        triggers::turning(of, &self.title, triggers::named(&self.starts), goes_on)
+        Ok(triggers::turning(tx, of, self.revision, facts)?)
     }
 
     /// Whether it is as `args` say already.
@@ -147,6 +157,28 @@ fn said(when: &When) -> String {
         }
         When::At(at) => fire::utc(*at),
     }
+}
+
+/// All that a schedule called `title` does, as a card shows it.
+fn does(
+    title: &str,
+    when: &When,
+    starts: &Starts,
+    is_by_a_turn: bool,
+) -> Result<Vec<Fact>, Refusal> {
+    let mut facts = vec![
+        Fact::written("Called", title),
+        Fact::written("When", said(when)),
+        Fact::written("Starts", triggers::named(starts)),
+    ];
+    facts.extend(match starts {
+        Starts::Reagent(reagent) => {
+            let input = json::write(reagent.input.value());
+            triggers::shown_whole("With", &input, is_by_a_turn)?
+        }
+        Starts::Thread(note) => triggers::shown_whole("Says", &note.note, is_by_a_turn)?,
+    });
+    Ok(facts)
 }
 
 /// What a turn's person is asked before a schedule is as `args` say, in the
@@ -179,16 +211,7 @@ fn setting(
             ScheduleState::Over => facts.push(Fact::said("Is now", "Over")),
         }
     }
-    facts.push(Fact::written("Called", &args.title));
-    facts.push(Fact::written("When", said(&args.when)));
-    facts.push(Fact::written("Starts", triggers::named(&args.starts)));
-    facts.extend(match &args.starts {
-        Starts::Reagent(reagent) => {
-            let input = json::write(reagent.input.value());
-            triggers::shown_whole("With", &input, is_by_a_turn)?
-        }
-        Starts::Thread(note) => triggers::shown_whole("Says", &note.note, is_by_a_turn)?,
-    });
+    facts.extend(does(&args.title, &args.when, &args.starts, is_by_a_turn)?);
     let was = before.map(|(it, state)| (it.id, &it.title, &it.when, &it.starts, state));
     let so = (&args.title, &args.when, &args.starts);
     Ok(triggers::about(on, entry, (was, so), facts)?)
@@ -424,8 +447,9 @@ impl Schedules<'_> {
     /// Sets a schedule, a new one or one there is. What is so already stays as
     /// it is. One that is changed goes on or stays paused as it did, and is due
     /// when it was unless its time is what changes: also one whose time has
-    /// come, and that nobody has started yet. The person of a turn is asked
-    /// before anything changes.
+    /// come, and that nobody has started yet. What its person saw of it, its
+    /// revision and whether it was paused, is still so or nothing changes. The
+    /// person of a turn is asked before anything does.
     pub(crate) async fn set(
         &self,
         op: Admitted<ScheduleSet>,
@@ -444,7 +468,8 @@ impl Schedules<'_> {
                 triggers::written(&args.when)?,
                 triggers::written(&args.starts)?,
             );
-            if args.schedule.is_some() != args.seen.is_some() {
+            let seen = args.seen.zip(args.seen_paused);
+            if [args.seen.is_some(), args.seen_paused.is_some()] != [args.schedule.is_some(); 2] {
                 return Err(UNSEEN);
             }
             let before = args.schedule.map(|id| {
@@ -460,7 +485,8 @@ impl Schedules<'_> {
                     next: it.next(*stands),
                 });
             }
-            if before.as_ref().map(|(it, _)| it.revision) != args.seen {
+            let is = |(it, stands): &(Schedule, Stands)| (it.revision, *stands == Stands::Paused);
+            if before.as_ref().map(is) != seen {
                 return Err(CHANGED_SINCE);
             }
             let now = rows.now().0;
@@ -550,7 +576,7 @@ impl Schedules<'_> {
             if triggers::stands(&opus, tx, &rows, it.id)? == Stands::Paused {
                 return Ok(paused);
             }
-            let about = it.turning(false)?;
+            let about = it.pausing(tx)?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(SchedulePauseAnswer::Asked { card });
             }
@@ -581,7 +607,7 @@ impl Schedules<'_> {
                 return Ok(ScheduleResumeAnswer::Resumed { schedule: id, next });
             }
             triggers::reagent(&opus, &rows, &it.starts)?;
-            let about = it.turning(true)?;
+            let about = it.resuming(tx, op.is_by_a_turn())?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleResumeAnswer::Asked { card });
             }

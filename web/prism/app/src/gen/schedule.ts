@@ -39,6 +39,7 @@ export type ScheduleResumeAnswer = { asked: { card: CardId } } | { resumed: { ne
 export interface ScheduleSetArgs {
   schedule?: StandingId;
   seen?: Revision;
+  seen_paused?: boolean;
   starts: Starts;
   title: Title;
   when: When;
@@ -172,6 +173,7 @@ export const operations = {
       "labels": {
         "schedule": "Schedule",
         "seen": "The revision it is changed from",
+        "seen_paused": "Seen paused",
         "starts": "Starts",
         "title": "Called",
         "when": "When"

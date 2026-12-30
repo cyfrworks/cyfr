@@ -45,6 +45,7 @@ export interface FeedSetArgs {
   label: Label;
   name: Name;
   seen?: Revision;
+  seen_paused?: boolean;
   shape: Shape;
 }
 export type FeedSetAnswer = { asked: { card: CardId } } | { set: { feed: StandingId; name: Name; revision: Revision } };
@@ -183,6 +184,7 @@ export const operations = {
         "label": "Shown as",
         "name": "Called",
         "seen": "The revision it is changed from",
+        "seen_paused": "Seen paused",
         "shape": "Holds to"
       },
       "sentence": "It runs under your name until you end it, whether you are here or not.",

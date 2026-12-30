@@ -738,6 +738,7 @@
           "args": {
             "schedule": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "seen": 9007199254740991,
+            "seen_paused": true,
             "starts": {
               "thread": {
                 "note": {
@@ -782,6 +783,7 @@
           "args": [
             "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
             9007199254740991,
+            true,
             {
               "thread": {
                 "note": {
@@ -1071,6 +1073,68 @@
           },
           "expect": "refused",
           "why": "seen a text"
+        },
+        {
+          "args": {
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "accepted",
+          "why": "seen_paused left out"
+        },
+        {
+          "args": {
+            "seen_paused": null,
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "seen_paused null"
+        },
+        {
+          "args": {
+            "seen_paused": "true",
+            "starts": {
+              "reagent": {
+                "entry": "r:local.http",
+                "function": "a",
+                "input": {}
+              }
+            },
+            "title": "a",
+            "when": {
+              "cron": {
+                "expression": "aaaaaaaaa",
+                "zone": -840
+              }
+            }
+          },
+          "expect": "refused",
+          "why": "seen_paused a text"
         },
         {
           "args": {

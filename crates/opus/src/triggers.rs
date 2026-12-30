@@ -598,19 +598,19 @@ pub(crate) fn ending(
     about(on, None, (id, set), facts)
 }
 
-/// What a turn's person is asked before `id` starts nothing, or goes on, which
-/// they call `called` and has start `starts`.
+/// What a turn's person is asked before `id` starts nothing, or goes on, as it
+/// is set at `revision`: once that is another, or its right was turned either
+/// way since, what they said is not of it. An answer for good is for `on`, which
+/// names this one and no other.
 pub(crate) fn turning(
+    tx: &WriteTx<'_>,
     (id, on): (StandingId, String),
-    called: &str,
-    starts: String,
-    goes_on: bool,
+    revision: u64,
+    facts: Vec<Fact>,
 ) -> Read<About> {
-    let facts = vec![
-        Fact::written("Called", called),
-        Fact::written("Starts", starts),
-    ];
-    about(on, None, (id, goes_on), facts)
+    let turned = tx.last_told::<Changes>(&id.to_string())?;
+    let turned = turned.map(|told| told.revision.0);
+    about(on, None, (id, revision, turned), facts)
 }
 
 /// What a card shows of `text`, all of it: nobody is asked about what they are

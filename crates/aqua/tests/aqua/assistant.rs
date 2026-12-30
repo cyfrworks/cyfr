@@ -925,7 +925,7 @@ async fn a_note_is_said_as_it_was_when_its_schedule_fired() {
     let ThreadCreateAnswer::Created { thread: other } =
         op!(&home, ThreadHandlers::create, ThreadCreate, "w2", other);
     let set = json!({
-        "schedule": schedule, "seen": 1, "title": "Say it", "when": { "at": 4_102_444_800_000_u64 },
+        "schedule": schedule, "seen": 1, "seen_paused": false, "title": "Say it", "when": { "at": 4_102_444_800_000_u64 },
         "starts": { "thread": { "thread": other, "note": "Good evening" } },
     });
     let call = admitted::<ScheduleSet>(&home, me(), "sch2", &set).await;

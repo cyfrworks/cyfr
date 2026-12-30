@@ -112,7 +112,7 @@ export function automation(ground: Ground): View {
           if (line && at) throw new Missing("It starts again and again, or once: clear the other.");
           // What was not touched is what it was, to the millisecond.
           const when = line ? { cron: { expression: line, zone: Number(of ?? zone()) } } : { at: once !== undefined && at === day ? once : time(at) };
-          return { schedule, seen: is.revision, title, when, starts: started(rest) };
+          return { schedule, seen: is.revision, seen_paused: is.state === "paused", title, when, starts: started(rest) };
         }, () => (shows(), again()), `Change ${is.title}`, is.state === "paused" ? "It is paused, and starts nothing until you resume it." : undefined, { of: () => schedule });
         form.setAttribute("open", "");
         shows(form);
@@ -150,7 +150,7 @@ export function automation(ground: Ground): View {
         const is = await page.does(() => whole(kernel.call("feed.inspect", { name }).then(({ feed }) => feed)), undefined, says);
         if (!is) return;
         const runs = is.state === "paused" ? "It is paused, and runs again once you resume it." : "It then runs at once.";
-        const form = page.form("feed.set", filledIn(kept, { ...is }), (filled) => ({ ...filled, name, seen: is.revision }) as never, () => (shows(), again(), results.again()), `Change ${is.label}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
+        const form = page.form("feed.set", filledIn(kept, { ...is }), (filled) => ({ ...filled, name, seen: is.revision, seen_paused: is.state === "paused" }) as never, () => (shows(), again(), results.again()), `Change ${is.label}`, `Any change clears what it last returned. ${runs}`, { of: () => name });
         form.setAttribute("open", "");
         shows(form);
       };
