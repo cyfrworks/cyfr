@@ -58,7 +58,7 @@ const variables = (stored: Stored): Column[] => [
   {
     name: "entry",
     label: "Credential",
-    pick: (_, { entry = "" }, isThere) => picks(stored, isThere, { fits: isShown, stood: () => entry, lacks: () => "You have no credential that code may see. Choose that as you store one." }),
+    pick: (_, { entry = "" }, isThere) => picks(stored, isThere, { fits: isShown, stood: () => entry, lacks: () => "You have no credential that code may see. Allow that as you store one." }),
     has: ({ kind }) => kind === "entry",
   },
   {
@@ -96,7 +96,7 @@ const posted = (key: Row) => ({ url: urlOf(key), methods: ["POST"] });
 function untaken({ provider = "" }: Row, runs: Runs): string | undefined {
   const { providers, none } = askedBy(runs);
   if (providers.includes(provider)) return undefined;
-  return none ? `${none} Remove this key.` : `${driverOf(runs.command)} asks ${providers.join(" or ")} with a key, and not ${provider}. Choose that, or remove this key.`;
+  return none ? `${none} Remove this key.` : `${driverOf(runs.command)} asks ${providers.join(" or ")} with a key, and not ${provider}. Choose another provider, or remove this key.`;
 }
 
 /** The environment that was filled in, beside the one that `is`. */

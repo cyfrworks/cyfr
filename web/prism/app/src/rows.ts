@@ -121,10 +121,12 @@ export function rows(columns: Column[], is: Row[], { adds = "Add another", wrong
     const shows = () => {
       const shown = its();
       for (const part of parts) part.element.hidden = !shown.includes(part);
-      const says = shown.flatMap(({ picks }) => (picks?.choices.state === "whole" && picks.lacks()) || []);
+      const why = (isFilled() && wrong?.(stands())) || "";
+      wrongly.textContent = why;
+      // Nothing is to be stored for a row that cannot be sent so.
+      const says = why !== "" ? [] : shown.flatMap(({ picks }) => (picks?.choices.state === "whole" && picks.lacks()) || []);
       lacks.replaceChildren(...says.filter((one) => one !== undefined && one !== false));
       lacks.hidden = says.length === 0;
-      wrongly.textContent = (isFilled() && wrong?.(stands())) || "";
     };
     const follows = () => {
       for (const { name, picks, stands } of parts) if (picks && stands() !== "") chosen.add(name);

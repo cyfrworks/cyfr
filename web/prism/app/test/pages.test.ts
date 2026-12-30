@@ -949,7 +949,7 @@ test("a key is offered for the providers that the program's driver asks, and for
   await sets(adding, "Called", "codex");
   // What was chosen is neither changed nor left out unsaid.
   for (const [command, says] of [
-    ["cyfr-codex codex", "cyfr-codex asks openai with a key, and not anthropic. Choose that, or remove this key."],
+    ["cyfr-codex codex", "cyfr-codex asks openai with a key, and not anthropic. Choose another provider, or remove this key."],
     ["/opt/cyfr/bin/cyfr-antigravity agy", "cyfr-antigravity takes no key. Sign in to it instead. Remove this key."],
     ["bash", "A key is given to a program that begins with its driver, and bash is none of cyfr-claude-code, cyfr-codex, cyfr-opencode, cyfr-grok. Remove this key."],
   ] as const) {
@@ -1029,6 +1029,17 @@ test("where no credential fits, what is missing is said, and one that is stored 
   happens("focus");
   await turns();
   assert.equal(reads(), before + 1);
+  end();
+});
+
+test("nobody is sent to store a key that the program's driver does not take", async () => {
+  const { made, end } = await programming();
+  const adding = await thinks(made, "cyfr-claude-code claude");
+  const [key] = (await rowsOf(adding, KEYS, "Add a key", [{ "Its address": "https://gateway.example" }])) as [Page];
+  assert.ok(key.button("Add a credential"));
+  await sets(adding, "Command", "cyfr-codex codex");
+  assert.match(wrongIn(key), /Choose another provider, or remove this key\./);
+  assert.throws(() => key.button("Add a credential"));
   end();
 });
 
