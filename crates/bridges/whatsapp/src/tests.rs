@@ -98,7 +98,7 @@ fn posted() -> Vec<(&'static str, Vec<Pushed>)> {
 /// Whom each transcript of something the bot says writes to, what comes of
 /// it, and its buttons.
 fn outgoing() -> Vec<(&'static str, &'static str, Result<u32, BridgeError>)> {
-    use BridgeError::{CannotWriteNow, Malformed, Unauthorized, Unavailable};
+    use BridgeError::{CannotWriteNow, Refused, Unauthorized, Unavailable};
     vec![
         ("pair-with-code", ROBIN, Ok(101)),
         ("pair-from-a-person-with-no-number", NAMELESS, Ok(102)),
@@ -113,7 +113,7 @@ fn outgoing() -> Vec<(&'static str, &'static str, Result<u32, BridgeError>)> {
             Err(CannotWriteNow),
         ),
         ("refused-bad-token", ROBIN, Err(Unauthorized)),
-        ("refused-malformed", ROBIN, Err(Malformed)),
+        ("refused-malformed", ROBIN, Err(Refused)),
         ("refused-rate-limited", ROBIN, Err(Unavailable)),
         ("refused-too-many-to-one-person", ROBIN, Err(Unavailable)),
         ("refused-server-error", ROBIN, Err(Unavailable)),
@@ -272,7 +272,7 @@ fn a_chat_is_named_by_a_number_of_the_business_and_a_person() {
 /// Numbers Meta gives for a failure go before the status it comes with.
 #[test]
 fn a_failure_is_told_apart_by_its_number() {
-    use BridgeError::{CannotWriteNow, Malformed, Unauthorized, Unavailable};
+    use BridgeError::{CannotWriteNow, Malformed, Refused, Unauthorized, Unavailable};
     let sent = |status, body: &str| {
         let body = body.as_bytes().to_vec();
         wire::sent(&prima::chat::BridgeResponse { status, body })
@@ -286,8 +286,8 @@ fn a_failure_is_told_apart_by_its_number() {
         (299, Unauthorized),
         (4, Unavailable),
         (131_048, Unavailable),
-        (100, Malformed),
-        (131_026, Malformed),
+        (100, Refused),
+        (131_026, Refused),
     ] {
         for status in [400, 403] {
             assert_eq!(sent(status, &failed(code)), Err(why), "{code} {status}");
@@ -297,7 +297,7 @@ fn a_failure_is_told_apart_by_its_number() {
         (401, "", Unauthorized),
         (429, "", Unavailable),
         (503, "<html>", Unavailable),
-        (302, "", Malformed),
+        (302, "", Refused),
         (200, "", Malformed),
         (200, r#"{"messages":[]}"#, Malformed),
     ] {

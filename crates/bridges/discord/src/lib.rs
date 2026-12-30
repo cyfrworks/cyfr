@@ -251,7 +251,7 @@ impl ChatBridge for Discord {
         Box::pin(async move {
             let path = format!("channels/{}/messages", out.chat);
             // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Malformed);
+            let mut delivered = Err(BridgeError::Refused);
             let text = wire::escaped(&out.text());
             let texts = pieces(&text, wire::MAX_MESSAGE_CHARS, |_| 1);
             for (nth, text) in texts.iter().enumerate() {
@@ -261,7 +261,10 @@ impl ChatBridge for Discord {
                 let sent = cx.send(message).await;
                 delivered = match sent.and_then(|sent| wire::sent(&sent)) {
                     Ok(message) => Ok(Delivered { message }),
-                    Err(_) if delivered.is_ok() => return Err(BridgeError::Uncertain),
+                    // The rest is not said again, or all of it would be.
+                    Err(why) if delivered.is_ok() && why != BridgeError::Refused => {
+                        return Err(BridgeError::Uncertain);
+                    }
                     Err(why) => return Err(why),
                 };
             }

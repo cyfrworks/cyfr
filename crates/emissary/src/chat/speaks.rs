@@ -226,7 +226,7 @@ impl Round {
                         said: What::Item(at),
                         wrote,
                     }),
-                    Went::Nowhere => {}
+                    Went::Unknown => {}
                     // `says` waits where a message goes later.
                     Went::Later | Went::Over => break,
                 }
@@ -273,7 +273,7 @@ impl Round {
                         wrote,
                     });
                 }
-                Went::Nowhere => drop(lock(&chat.shown).insert(card.card)),
+                Went::Unknown => drop(lock(&chat.shown).insert(card.card)),
                 // What waited then may be answered by the time its person
                 // writes: those that wait still are read anew.
                 Went::Later => {
@@ -295,7 +295,7 @@ impl Round {
         if self.voice.windows.of(self.voice.channel).is_shut {
             return Went::Later;
         }
-        self.voice.delivers(card).await
+        self.voice.tells(card).await
     }
 
     fn reads(&self, name: &'static str, subject: &impl Serialize, over: Token) -> Reading {

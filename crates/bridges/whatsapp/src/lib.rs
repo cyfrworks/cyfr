@@ -87,11 +87,11 @@ impl ChatBridge for WhatsApp {
         out: Outbound,
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
-            let (number, whom) = wire::parties(&out.chat).ok_or(BridgeError::Malformed)?;
+            let (number, whom) = wire::parties(&out.chat).ok_or(BridgeError::Refused)?;
             let template = Template::parse("Bearer {}").map_err(|_| BridgeError::Malformed)?;
             let url = self.base.at(&format!("{VERSION}/{number}/messages"));
             // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Malformed);
+            let mut delivered = Err(BridgeError::Refused);
             let most = if out.buttons.is_empty() {
                 wire::MAX_MESSAGE_CHARS
             } else {
@@ -117,7 +117,10 @@ impl ChatBridge for WhatsApp {
                 let sent = cx.send(request).await;
                 delivered = match sent.and_then(|sent| wire::sent(&sent)) {
                     Ok(message) => Ok(Delivered { message }),
-                    Err(_) if delivered.is_ok() => return Err(BridgeError::Uncertain),
+                    // The rest is not said again, or all of it would be.
+                    Err(why) if delivered.is_ok() && why != BridgeError::Refused => {
+                        return Err(BridgeError::Uncertain);
+                    }
                     Err(why) => return Err(why),
                 };
             }

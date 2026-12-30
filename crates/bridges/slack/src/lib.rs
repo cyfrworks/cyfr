@@ -163,7 +163,7 @@ impl ChatBridge for Slack {
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Malformed);
+            let mut delivered = Err(BridgeError::Refused);
             let is_card = !out.buttons.is_empty() || out.link.is_some();
             let texts = if is_card {
                 pieces(&out.body, wire::MAX_BLOCK_CHARS, |_| 1)
@@ -177,7 +177,10 @@ impl ChatBridge for Slack {
                 let sent = self.call(cx, bot, Some(&message)).await;
                 delivered = match sent.and_then(|sent| wire::sent(&sent)) {
                     Ok(message) => Ok(Delivered { message }),
-                    Err(_) if delivered.is_ok() => return Err(BridgeError::Uncertain),
+                    // The rest is not said again, or all of it would be.
+                    Err(why) if delivered.is_ok() && why != BridgeError::Refused => {
+                        return Err(BridgeError::Uncertain);
+                    }
                     Err(why) => return Err(why),
                 };
             }

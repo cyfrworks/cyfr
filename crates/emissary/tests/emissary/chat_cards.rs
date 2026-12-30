@@ -399,3 +399,62 @@ async fn what_a_platform_takes_later_is_said_once_its_person_writes() {
     assert!(cards[0].contains("here.example"), "{cards:?}");
     chats.hears_nothing().await;
 }
+
+/// What a chat is told in the place of what its platform refuses.
+const NOT_TAKEN: &str =
+    "Your CYFR has something for you that this chat did not take. Open CYFR to read it.";
+
+/// A platform may find something wrong with one answer, or with one card, and
+/// goes on taking others. Its person is told that there is something, once,
+/// and where.
+#[tokio::test]
+async fn what_a_platform_refuses_is_said_to_be_in_cyfr() {
+    let mut chats = Chats::new().await;
+    let channel = chats.paired().await;
+    chats.house.begins_by(BegunBy::Standing(channel));
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let thread = chats.house.thread.clone();
+    chats.refuses([BridgeError::Refused]);
+    thread.aqua_says("Something it does not like.");
+    assert_eq!(chats.hears().await, said(NOT_TAKEN));
+    thread.aqua_says("Your plants.");
+    assert_eq!(chats.hears().await, said("Your plants."));
+
+    chats.refuses([BridgeError::Refused]);
+    let card = chats.house.asks_leave(&chats.cookie, "one.example").await;
+    assert_eq!(chats.hears().await, said(NOT_TAKEN));
+    // It waits as it did, and is not shown again as others come.
+    assert!(chats.waits(card).await);
+    chats.house.asks_leave(&chats.cookie, "two.example").await;
+    assert!(chats.hears().await.1.contains("two.example"));
+    chats.hears_nothing().await;
+
+    // One that may have gone out is not said again, and not said to be
+    // missing.
+    for unknown in [BridgeError::Uncertain, BridgeError::Malformed] {
+        chats.refuses([unknown]);
+        thread.aqua_says("Perhaps.");
+        thread.aqua_says("Surely.");
+        assert_eq!(chats.hears().await, said("Surely."));
+    }
+}
+
+/// Whoever blocks a bot is told nothing by it. What their Aqua said meanwhile
+/// waits for them to come back, and nothing is tried until they do.
+#[tokio::test]
+async fn a_chat_that_takes_nothing_is_told_all_of_it_once_its_person_writes() {
+    let mut chats = Chats::new().await;
+    let channel = chats.paired().await;
+    chats.house.begins_by(BegunBy::Standing(channel));
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let thread = chats.house.thread.clone();
+    chats.refuses([BridgeError::Refused; 2]);
+    thread.aqua_says("Your plants.");
+    thread.aqua_says("And your bins.");
+    chats.hears_nothing().await;
+
+    assert_eq!(chats.writes("77", "I am back").await, Ok(()));
+    assert_eq!(chats.hears().await, said("Your plants."));
+    assert_eq!(chats.hears().await, said("And your bins."));
+    chats.hears_nothing().await;
+}

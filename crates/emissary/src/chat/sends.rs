@@ -53,7 +53,7 @@ fn why(refused: &Refusal) -> BridgeError {
         Class::Uncertain => BridgeError::Uncertain,
         // The token is not one for that address, or not for a chat.
         Class::Forbidden => BridgeError::Unauthorized,
-        Class::InvalidArgument => BridgeError::Malformed,
+        Class::InvalidArgument => BridgeError::Refused,
         _ => BridgeError::Unavailable,
     }
 }

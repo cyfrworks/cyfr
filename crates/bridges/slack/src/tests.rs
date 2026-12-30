@@ -142,7 +142,7 @@ fn incoming() -> Vec<(&'static str, Vec<Inbound>, BridgeError)> {
 /// What each transcript of something the bot says sends, and what comes of
 /// it.
 fn outgoing() -> Vec<(&'static str, Outbound, Result<&'static str, BridgeError>)> {
-    use BridgeError::{Malformed, Unauthorized, Unavailable};
+    use BridgeError::{Refused, Unauthorized, Unavailable};
     let card = Outbound {
         buttons: vec![
             button("Deny", ChatVerdict::Deny),
@@ -174,12 +174,12 @@ fn outgoing() -> Vec<(&'static str, Outbound, Result<&'static str, BridgeError>)
         (
             "refused-malformed",
             first_text("refused-malformed"),
-            Err(Malformed),
+            Err(Refused),
         ),
         (
             "refused-no-such-chat",
             first_text("refused-no-such-chat"),
-            Err(Malformed),
+            Err(Refused),
         ),
         (
             "refused-rate-limited",
@@ -405,8 +405,30 @@ fn one_too_long_goes_in_pieces_and_the_last_has_the_buttons() {
     let nothing = Transcript::of_steps("nothing", &steps(&[])).plays();
     assert_eq!(
         nothing.sends(&bridge(), text("")),
-        Err(BridgeError::Malformed)
+        Err(BridgeError::Refused)
     );
+}
+
+/// Slack says that it did not do a thing. What it says nothing of may have
+/// been done.
+#[test]
+fn a_refusal_is_told_apart_from_an_answer_that_says_nothing() {
+    use BridgeError::{Malformed, Refused};
+    let read = |status, body: &str| {
+        let body = body.as_bytes().to_vec();
+        wire::result(&prima::chat::BridgeResponse { status, body }).map(drop)
+    };
+    for (status, body, why) in [
+        (200, r#"{"ok":false,"error":"is_archived"}"#, Refused),
+        (200, r#"{"ok":false}"#, Refused),
+        (302, "", Refused),
+        (404, "<html>", Refused),
+        (200, "", Malformed),
+        (200, "<html>", Malformed),
+        (200, r#"{"ts":"1"}"#, Malformed),
+    ] {
+        assert_eq!(read(status, body), Err(why), "{status} {body}");
+    }
 }
 
 #[test]

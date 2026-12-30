@@ -288,6 +288,9 @@ pub enum BridgeError {
     Unauthorized,
     /// It answered with an error, or not at all. Asking again may work.
     Unavailable,
+    /// The platform will not take the message, or not the rest of it, however
+    /// often it is asked.
+    Refused,
     /// The message may have been delivered.
     Uncertain,
     /// The platform lets a bot write only for a while after its person did,

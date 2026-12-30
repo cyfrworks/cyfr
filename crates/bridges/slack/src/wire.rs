@@ -17,8 +17,9 @@ pub(crate) fn result(response: &BridgeResponse) -> Result<Value, BridgeError> {
     if response.status == 429 || response.status >= 500 {
         return Err(BridgeError::Unavailable);
     }
-    let answer = json::read(&response.body).map_err(|_| BridgeError::Malformed)?;
-    if answer.get("ok").and_then(Value::as_bool) == Some(true) {
+    let answer = json::read(&response.body).unwrap_or(Value::Null);
+    let is_done = answer.get("ok").and_then(Value::as_bool);
+    if is_done == Some(true) {
         return Ok(answer);
     }
     // Slack answers a failure with 200 too, and says which by a word.
@@ -42,7 +43,9 @@ pub(crate) fn result(response: &BridgeResponse) -> Result<Value, BridgeError> {
             | "service_unavailable"
             | "request_timeout",
         ) => BridgeError::Unavailable,
-        _ => BridgeError::Malformed,
+        // It says neither that it did this nor that it did not.
+        _ if response.status == 200 && is_done.is_none() => BridgeError::Malformed,
+        _ => BridgeError::Refused,
     })
 }
 

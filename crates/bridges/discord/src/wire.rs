@@ -301,6 +301,6 @@ pub(crate) fn sent(response: &BridgeResponse) -> Result<String, BridgeError> {
         429 | 500.. => Err(BridgeError::Unavailable),
         // It will not do this, however often it is asked: the person wants
         // nothing from the bot, or the message is none.
-        _ => Err(BridgeError::Malformed),
+        _ => Err(BridgeError::Refused),
     }
 }

@@ -137,7 +137,7 @@ impl ChatBridge for Telegram {
     ) -> BoxFuture<'a, Result<Delivered, BridgeError>> {
         Box::pin(async move {
             // One with nothing in it is no message.
-            let mut delivered = Err(BridgeError::Malformed);
+            let mut delivered = Err(BridgeError::Refused);
             let text = out.text();
             let texts = pieces(&text, wire::MAX_MESSAGE_UNITS, char::len_utf16);
             for (nth, text) in texts.iter().enumerate() {
@@ -157,7 +157,10 @@ impl ChatBridge for Telegram {
                 let sent = self.call(cx, "sendMessage", &message).await;
                 delivered = match sent.and_then(|sent| wire::sent(&sent)) {
                     Ok(message) => Ok(Delivered { message }),
-                    Err(_) if delivered.is_ok() => return Err(BridgeError::Uncertain),
+                    // The rest is not said again, or all of it would be.
+                    Err(why) if delivered.is_ok() && why != BridgeError::Refused => {
+                        return Err(BridgeError::Uncertain);
+                    }
                     Err(why) => return Err(why),
                 };
             }

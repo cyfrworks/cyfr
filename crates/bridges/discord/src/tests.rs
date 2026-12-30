@@ -180,15 +180,15 @@ fn incoming() -> Vec<(&'static str, Begins, Vec<Inbound>, BridgeError)> {
 
 /// What becomes of each transcript of something the bot says.
 fn outgoing() -> Vec<(&'static str, Result<u32, BridgeError>)> {
-    use BridgeError::{Malformed, Unauthorized, Unavailable};
+    use BridgeError::{Refused, Unauthorized, Unavailable};
     vec![
         ("pair-with-code", Ok(102)),
         ("text-and-reply", Ok(104)),
         ("reply-with-no-mentions", Ok(105)),
         ("card-with-buttons", Ok(107)),
         ("refused-bad-token", Err(Unauthorized)),
-        ("refused-blocked-by-user", Err(Malformed)),
-        ("refused-malformed", Err(Malformed)),
+        ("refused-blocked-by-user", Err(Refused)),
+        ("refused-malformed", Err(Refused)),
         ("refused-rate-limited", Err(Unavailable)),
         ("refused-rate-limited-everywhere", Err(Unavailable)),
         ("refused-server-error", Err(Unavailable)),
@@ -436,10 +436,7 @@ fn one_too_long_goes_in_pieces_and_the_last_has_the_buttons() {
         ..out
     };
     let played = Transcript::of_steps("nothing", &json!([])).plays();
-    assert_eq!(
-        played.sends(&bridge(), nothing),
-        Err(BridgeError::Malformed)
-    );
+    assert_eq!(played.sends(&bridge(), nothing), Err(BridgeError::Refused));
 }
 
 #[test]

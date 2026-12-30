@@ -164,6 +164,6 @@ pub(crate) fn sent(response: &BridgeResponse) -> Result<String, BridgeError> {
         // Too many of them, or trouble of its own.
         (Some(1 | 2 | 4 | 80_007 | 130_429 | 131_000 | 131_016 | 131_048 | 131_056), _)
         | (_, 429 | 500..) => BridgeError::Unavailable,
-        _ => BridgeError::Malformed,
+        _ => BridgeError::Refused,
     })
 }

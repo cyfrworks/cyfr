@@ -234,7 +234,7 @@ fn only_a_person_writing_to_the_bot_alone_is_heard() {
 
 #[test]
 fn what_telegram_refuses_is_told_apart() {
-    use BridgeError::{Malformed, Unauthorized, Unavailable};
+    use BridgeError::{Malformed, Refused, Unauthorized, Unavailable};
     for (answer, why) in [
         (failed(401), Unauthorized),
         (failed(404), Unauthorized),
@@ -243,9 +243,9 @@ fn what_telegram_refuses_is_told_apart() {
         (failed(429), Unavailable),
         (failed(500), Unavailable),
         ((502, "<html>".to_owned()), Unavailable),
-        (failed(400), Malformed),
-        (failed(403), Malformed),
-        ((302, String::new()), Malformed),
+        (failed(400), Refused),
+        (failed(403), Refused),
+        ((302, String::new()), Refused),
         ((200, "not json".to_owned()), Malformed),
         ((200, r#"{"result":[]}"#.to_owned()), Malformed),
         ((200, r#"{"ok":true}"#.to_owned()), Malformed),
@@ -308,8 +308,11 @@ fn one_too_long_for_telegram_goes_in_pieces_and_never_twice() {
     // What stops the second leaves the first where it is.
     let api = Api::of([sent(1), failed(500)]);
     assert_eq!(sends(&api, &long), Err(BridgeError::Uncertain));
+    // One that is refused is told apart: its person has the first alone.
+    let api = Api::of([sent(1), failed(400)]);
+    assert_eq!(sends(&api, &long), Err(BridgeError::Refused));
     let api = Api::of([]);
-    assert_eq!(sends(&api, ""), Err(BridgeError::Malformed));
+    assert_eq!(sends(&api, ""), Err(BridgeError::Refused));
     assert!(api.asked().is_empty());
 }
 
@@ -418,15 +421,15 @@ fn incoming() -> Vec<(&'static str, Vec<Inbound>, BridgeError)> {
 
 /// What becomes of each transcript of something the bot says.
 fn outgoing() -> Vec<(&'static str, Result<&'static str, BridgeError>)> {
-    use BridgeError::{Malformed, Unavailable};
+    use BridgeError::{Refused, Unavailable};
     vec![
         ("pair-with-code", Ok("42")),
         ("pair-by-start-link", Ok("44")),
         ("text-and-reply", Ok("46")),
         ("reply-kept-as-written", Ok("47")),
         ("card-with-buttons", Ok("50")),
-        ("refused-blocked-by-user", Err(Malformed)),
-        ("refused-malformed", Err(Malformed)),
+        ("refused-blocked-by-user", Err(Refused)),
+        ("refused-malformed", Err(Refused)),
         ("refused-rate-limited", Err(Unavailable)),
     ]
 }
