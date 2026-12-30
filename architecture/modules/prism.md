@@ -414,7 +414,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 
 ### 4.8 Connecting a provider account
 
-A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider.
+A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider *(native return-link delivery and live shell provider handling in `apps/prism/shell` are Not built yet)*.
 
 ```text
  host ─ vault.authorize {…, returns} ─► Sanctum ─ begin ─► Teller keeps the PKCE verifier
@@ -569,10 +569,10 @@ The application implements the workspace on the generated client: the thread lis
 
 **One generation, one home.** A native client enrolls several homes and shows one. Each showing is a **generation** of the `main` WebView, and a generation serves the home it was created for and no other, as a browser page serves its origin.
 
-- **The host keeps every home live.** `prism-host` holds each enrolled home's device channel, session, `/sync`, and `system.cards` whichever home is shown. A card of any home is presented on the system surface when it arrives, under that home's own line (§4.5).
+- **The host keeps every home live.** `prism-host` models each enrolled home's device channel, session, `/sync`, and `system.cards` whichever home is shown *(live network transport wiring is Not built yet — `apps/prism/shell` starts with stub `Transport` in `absent::parts()`)*. A card of any home is presented on the system surface when it arrives, under that home's own line (§4.5).
 - **The host owns the switcher.** It is the `homes` page of the system surface, also opened from the desktop app's own menu and by the application's `host {act: "homes"}`. It lists each home's name, origin, connection state, and waiting cards, and no application code draws or reads it. No third WebView exists for it.
-- **Switching destroys before it creates.** The host closes the bridge, ends the realm's streams and waiting requests, empties its byte cache and grants, and destroys the `main` WebView with its data store and its web content process. Only when those are gone does it raise the generation, create the next `main` WebView under the same label and capability, and open its bridge to the new home. Nothing of one generation—a handle, a buffer, a channel payload, storage, or a process—exists in the next.
-- **Android switches by restarting.** One process has one WebView profile and one renderer there, so a new WebView alone would not be a new realm. A switch takes the wipe-and-restart path of §4.15: the process ends and the next one starts on the chosen home. Every home's connection is made again, unattended, as at any start.
+- **Switching destroys before it creates.** The host closes the bridge, ends the realm's streams and waiting requests, empties its byte cache and grants, and asks the platform to destroy the non-persistent `main` WebView window. On desktop, `apps/prism/shell` waits for window destruction (`WindowEvent::Destroyed`) before raising the generation and creating the next `main` WebView under the same label and capability; independent verification of underlying web-content process termination (`tests/prism-app-proof`), live transport, and the embedded application bundle are *(Not built yet)*.
+- **Android switches by restarting** *(Not built yet — mobile builds are refused at compile time)*. One process has one WebView profile and one renderer there, so a new WebView alone would not be a new realm. A switch takes the wipe-and-restart path of §4.15: the process ends and the next one starts on the chosen home. Every home's connection is made again, unattended, as at any start.
 - **A draft for each home.** What the person has typed and not sent would otherwise end with the realm. The application hands it to the host as `draft`; the host keeps the newest for that home, in memory alone, and gives it back in the first `home` message of that home's next generation and to no other. It is dropped when the home is removed, at sign-out, and when the process ends, an Android switch included.
 - **One renderer.** There is one WebGL2 context and one allocation ledger at a time, on every device.
 - **How long a switch takes** is measured on the reference devices and recorded with the release (§6.4); no figure is promised here.
@@ -726,15 +726,15 @@ The renderer holds on every engine in §2:
 - **Homes.** The list of homes is a host page, and the switcher (§4.12). Adding one takes an address or an invitation link; removing one ends its realm if it is shown and drops its certificate, its draft, and this device's admission there. Signing out of the account hides every home until the same account signs in again and confirms it.
 - **A home on this computer.** Desktop packages carry the `cyfr` CLI as a sidecar. Only the host runs it, with a fixed argument list, to start a local home and read the address and one-use setup link it prints; the device's first `hello` there brings the setup token. A handheld carries no sidecar.
 
-**The application's storage.** The application keeps nothing between launches or between generations, and each platform is held to that in its own way. On a desktop and on iOS the store below is made new for each generation and destroyed with it:
+**The application's storage.** The application keeps nothing between launches or between generations, and each platform is held to that in its own way. On a desktop and on iOS *(Not built yet)* the store below is made new for each generation and destroyed with it:
 
 | Host | How |
 |---|---|
 | Browser | The frame's origin is opaque: it has no cookies and no storage |
-| macOS, iOS | A non-persistent website data store |
+| macOS, iOS *(iOS: Not built yet)* | A non-persistent website data store |
 | Windows | An in-private WebView2 profile |
 | Linux | An ephemeral WebKitGTK session |
-| Android | Below: the system WebView has no non-persistent mode |
+| Android *(Not built yet)* | Below: the system WebView has no non-persistent mode |
 
 On every host the build also refuses an application bundle that names a storage API.
 
@@ -929,7 +929,7 @@ A platform ships the native client only while all five rows hold for it. Each ro
 | Browser host | `/sync` frame vectors, recorded `system.cards` payloads, and a stub home (`web/prism/kernel/test/stub-home.ts`) |
 | `prism-host` | The same vectors, an in-process stub home, `FakeHolder` (every `HolderState`, either `HolderKind`), and `FakePresence` (each `PresenceKind` and `PresenceError`), and a scripted `LockWatch` |
 | `prism` shell | `prism-host` with a scripted bridge; a fake system port replaying `system_port.json` |
-| `prism-platform` | `prism-host`'s `Holder` and `Presence` traits, proven per platform by §6.2 |
+| `prism-platform` *(Not built yet)* | `prism-host`'s `Holder` and `Presence` traits, proven per platform by §6.2 |
 | `web/account/` | `native_sign_in.json` |
 | Emissary, Sanctum, Teller | `sync_wire.json` with `catalog` and `release`, `catalog_digest.json`, `oauth_return.json`, the device vectors, card record types, and `system.settle` in `contracts/catalog` |
 
