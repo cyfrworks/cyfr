@@ -12,7 +12,7 @@ use prima::{AthanorId, Generation, PersonId, RunId};
 use sanctum::cards::ToolServer;
 
 use crate::core::tools::Declared;
-use crate::ops::toolserver::{Address, At, ServerState};
+use crate::ops::toolserver::{Address, At, FailingFor, ServerState};
 use crate::programs::rows::{Program, program};
 use crate::tables::{
     ADD_TOOL, ADD_TOOL_ASK, ADD_TOOL_SERVER, DROP_TOOL, DROP_TOOL_ASK, DROP_TOOL_SERVER,
@@ -55,6 +55,11 @@ fn number(number: u64) -> Value<'static> {
 
 fn or_null(text: Option<&str>) -> Value<'_> {
     text.map_or(Value::Null, Value::Text)
+}
+
+/// The reason a row names. One it has no more is none that is known.
+fn named(reason: &str) -> Option<FailingFor> {
+    serde_json::from_value(reason.into()).ok()
 }
 
 fn digest(text: &str) -> Result<Digest, StoreError> {
@@ -101,7 +106,7 @@ pub(super) struct Server {
     pub(super) patterns: Option<Vec<String>>,
     pub(super) revision: u64,
     pub(super) state: ServerState,
-    pub(super) reason: Option<String>,
+    pub(super) reason: Option<FailingFor>,
     /// Of all it last said it offers.
     pub(super) offers: Option<Digest>,
     pub(super) tools: u64,
@@ -178,7 +183,7 @@ impl Record for Server {
                 "failing" => ServerState::Failing,
                 _ => return Err(CORRUPT),
             },
-            reason: maybe(row, "reason")?.map(str::to_owned),
+            reason: maybe(row, "reason")?.and_then(named),
             offers: maybe(row, "tools_digest")?.map(digest).transpose()?,
             tools: count(row, "tools")?,
             runs: None,
@@ -376,18 +381,24 @@ pub(super) fn connected(
     state(rows, server, "connected", None, Some(offers))
 }
 
-/// The server did not answer as it should, for this reason of the home's
-/// own. What it offers stays as it last said it: one that never did offers
+/// The server did not answer as it should, for this reason. What it offers stays as it last said it: one that never did offers
 /// nothing, whatever another in its place said.
 pub(super) fn failing(
     rows: &impl ScopedTx,
     server: &Server,
-    reason: &str,
+    reason: FailingFor,
 ) -> Result<(), StoreError> {
     if server.offers.is_none() {
         rows.run(DROP_TOOLS, [("server", Value::Text(&server.name))])?;
     }
-    state(rows, server, "failing", Some(reason), server.offers)
+    let reason = json(&reason)?;
+    state(
+        rows,
+        server,
+        "failing",
+        Some(reason.trim_matches('"')),
+        server.offers,
+    )
 }
 
 fn state(

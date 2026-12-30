@@ -846,14 +846,15 @@ summary::-webkit-details-marker { display: none; }
 .filling { display: contents; }
 .form-panel fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
 .form-panel legend { margin-block-end: var(--space-1); padding: 0; color: var(--ink-secondary); font-weight: var(--weight-medium); }
-.named, .named-rows { display: grid; gap: var(--space-2); justify-items: start; }
-.named { margin-block-start: var(--space-2); }
-.named-rows { width: 100%; }
-.named-row { display: flex; gap: var(--space-2); width: 100%; }
-.named-row input { flex: 1; min-width: 0; }
+.filled, .filled-rows { display: grid; gap: var(--space-2); justify-items: start; }
+select + .filled { margin-block-start: var(--space-2); }
+.filled-rows { width: 100%; }
+.filled-row { display: flex; flex-wrap: wrap; gap: var(--space-2); width: 100%; }
+.filled-row :is(input, textarea) { flex: 1 1 8rem; min-width: 0; }
 .filling small { font-size: 12px; font-weight: var(--weight-normal); }
 .picker { display: grid; gap: var(--space-1); }
 .picker select[size] { padding: var(--space-1); }
+.picker .unread { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
 .form-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: var(--space-2); }
 .new-thread { margin-block: var(--space-2) 0; }
 .new-thread > summary { width: 100%; background: var(--surface-raised); }
