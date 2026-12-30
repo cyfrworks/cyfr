@@ -746,10 +746,67 @@ test("a disconnected image is read and decoded again when the same canvas recove
   made.end?.();
 });
 
-test("replacing an image, rereading the canvas and closing it each abort the prior asset read", async () => {
+test("every node that shows one file draws one picture of it, counted once, and it is let go of when none of them is near", async () => {
+  const closed: number[] = [];
+  let decoded = 0;
+  const bitmap = async () => ({ close: () => void closed.push(decoded) }) as ImageBitmap;
+  const wall = Array.from({ length: 12 }, (_, nth) => view(`pic${nth}`, { image: { asset: "photo", says: `Yard ${nth}` } }, at(40 + nth * 60, 40, 50, 50)));
+  const { made, home, node } = await canvas(wall, { assets: [picture(1024, 512)], files: { [BLOB]: png(1024, 512).buffer as ArrayBuffer }, bitmap: (...given) => (decoded++, bitmap(...given)) });
+  await settle(8);
+  const { ledger } = made.viewports;
+  assert.deepEqual([home.asked("asset").length, decoded, ledger.total, ledger.of(`picture ${BLOB}@desk`)], [1, 1, 1024 * 512 * 4, 1024 * 512 * 4]);
+  // Looked at elsewhere, nothing of it is held. Looked at again, it is read again.
+  made.camera.x = 70_000;
+  made.resize();
+  assert.deepEqual([closed.length, ledger.total], [1, 0]);
+  made.camera.x = 500;
+  made.resize();
+  await settle(8);
+  assert.deepEqual([home.asked("asset").length, decoded, ledger.total], [2, 2, 1024 * 512 * 4]);
+
+  // A picture there is no room for is a placeholder that says so on each node that shows it, and is not decoded.
+  ledger.limit = 1024 * 512 * 4 - 1;
+  made.camera.x = 70_000;
+  made.resize();
+  made.camera.x = 500;
+  made.resize();
+  await settle(8);
+  assert.deepEqual([decoded, ledger.total, words(node("pic0"), "cv-placeholder"), words(node("pic11"), "cv-placeholder")], [2, 0, ["Yard 0 is not drawn: this screen has no memory left for its picture."], ["Yard 11 is not drawn: this screen has no memory left for its picture."]]);
+});
+
+test("a picture of the board gives way to what is looked at after it, and says so", async () => {
+  const OTHER = `sha256:${"7".repeat(64)}`;
+  const closed: string[] = [];
+  const nodes = [view("near", { image: { asset: "photo", says: "Near" } }, at(40, 40, 50, 50)), view("far", { image: { asset: "far_1", says: "Far" } }, at(70_000, 40, 50, 50)), view("stays", { note: { text: "n" } }, at(40, 200, 5, 5))];
+  const { made, node } = await canvas(nodes, { assets: [picture(1024, 512), { ...picture(1024, 512), asset: "far_1", blob: OTHER }], files: { [BLOB]: png(1024, 512).buffer as ArrayBuffer, [OTHER]: png(1024, 512).buffer as ArrayBuffer }, bitmap: async (blob) => ({ close: () => void closed.push(String(blob.size)) }) as ImageBitmap });
+  await settle(8);
+  const { ledger } = made.viewports;
+  // A scene that needs the room takes it: the picture is closed, counted no more, and says why it is not drawn.
+  assert.equal(ledger.reserve("yard", ledger.limit, () => {}), true);
+  await settle(8);
+  assert.deepEqual([closed.length, ledger.of(`picture ${BLOB}@desk`), words(node("near"), "cv-placeholder")], [1, 0, ["Near is not drawn: its picture was let go of to make room for what is looked at now."]]);
+});
+
+test("a chart and a scene's last picture are drawn no larger than their longest side, however large their node is", async () => {
+  const chart = (id: string, w: number, h: number, y: number) => view(id, { chart: { title: "Sales", series: [{ label: "A", values: [1, 2] }] } }, at(40, y, w, h));
+  const { node, frame } = await canvas([...yard(), chart("small", 480, 320, 460), chart("vast", 20_000, 20_000, 800)], { assets: [model()], files: { [BLOB]: plate() } });
+  await settle(8);
+  const sized = (of: Page | undefined) => [(of as Page & { width: number }).width, (of as Page & { height: number }).height];
+  assert.deepEqual([sized(node("small").tagged("canvas")[0]), sized(node("vast").tagged("canvas")[0])], [[896, 448], [2048, 2041]]);
+  // Looked at from close by, a scene reaches far past the screen: its last picture is of the scene whole, at no more than its longest side.
+  const slot = node("yard").classed("cv-content")[0] as Page;
+  slot.rect = { x: -9000, y: -4000, width: 20_000, height: 10_000 };
+  frame();
+  assert.deepEqual(sized(node("yard").classed("cv-poster")[0]), [2048, 1024]);
+  slot.rect = { x: 40, y: 40, width: 640, height: 400 };
+  frame();
+  assert.deepEqual(sized(node("yard").classed("cv-poster")[0]), [640, 400]);
+});
+
+test("naming another file on an image, rereading the canvas and closing it each abort the prior asset read", async () => {
   const signals: AbortSignal[] = [];
   const { made, home } = await canvas([photo], {
-    assets: [picture(640, 480)],
+    assets: [picture(640, 480), { ...picture(640, 480), asset: "photo_2", blob: `sha256:${"7".repeat(64)}` }],
     asset: (_thread, _blob, signal) => {
       assert.ok(signal);
       signals.push(signal);
@@ -757,7 +814,7 @@ test("replacing an image, rereading the canvas and closing it each abort the pri
     },
   });
   assert.deepEqual(signals.map(({ aborted }) => aborted), [false]);
-  home.says("canvas.changes", batch(5, [{ ...photo, made: 5, changed: 5 }]));
+  home.says("canvas.changes", batch(5, [{ ...photo, is: { image: { asset: "photo_2", says: "The yard in summer" } }, made: 5, changed: 5 }]));
   assert.deepEqual(signals.map(({ aborted }) => aborted), [true, false]);
   home.says("canvas.changes", { reread: true });
   await settle();

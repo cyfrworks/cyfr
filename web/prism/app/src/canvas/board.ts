@@ -209,17 +209,22 @@ export function canvasView(options: CanvasOptions): CanvasView {
   const old = new Set<NodeId>();
   /** Nodes whose drawing waits for an input method to finish. */
   const waiting = new Set<NodeId>();
-  /** The picture of each image node: what was decoded of it, or why nothing was. */
+  /** A file's picture as this screen holds it: what was decoded of it, or why nothing was. */
   interface Picture {
-    of: string;
     bitmap?: ImageBitmap;
     why?: string;
     pending?: AbortController;
     retry?: true;
   }
-  const pictures = new Map<NodeId, Picture>();
+  /** One picture for each decoding of a file, however many nodes show it. */
+  const pictures = new Map<string, Picture>();
+  /** Which picture each image node near the view shows. A picture no node shows is let go of. */
+  let showing = new Map<NodeId, string>();
   /** Which decoding of which file a picture is: a file decoded for a desk is not the one a hand holds. */
   const decoding = (blob: string) => `${blob}@${options.posture()}`;
+  /** What a picture is counted under in the ledger: no node has a name with a space in it. */
+  const holder = (of: string) => `picture ${of}`;
+  const pictureOf = (node: NodeId) => pictures.get(showing.get(node) ?? "");
   /** What was last done with each control, as its home told it: for which node of the name and which revision, and the act once it is read. */
   const lastActs = new Map<NodeId, { of: string; act?: Acted }>();
   /** What became of the last use of each control: which node of its name it was, and what is said of it. */
@@ -287,8 +292,9 @@ export function canvasView(options: CanvasOptions): CanvasView {
     name,
     messages: () => options.messages?.() ?? [],
     picture: (node) => {
-      const held = pictures.get(node);
-      return held?.bitmap && { of: held.of, image: held.bitmap };
+      const of = showing.get(node);
+      const held = pictureOf(node);
+      return of !== undefined && held?.bitmap && { of, image: held.bitmap };
     },
     opened: () => {
       // Whoever looks at the board sees this screen's person at what they opened.
@@ -483,7 +489,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       if (now.width !== size.width || now.height !== size.height) return view.resize();
       const ratio = pixelRatio(globalThis.devicePixelRatio ?? 1);
       const [wide, high] = [Math.round(size.width * ratio), Math.round(size.height * ratio)];
-      const painted = { camera, size, ratio, store, palette, selected, marquee, others: presence.others, name, picture: (node: NodeId) => pictures.get(node)?.bitmap };
+      const painted = { camera, size, ratio, store, palette, selected, marquee, others: presence.others, name, picture: (node: NodeId) => pictureOf(node)?.bitmap };
       for (const [layer, paints] of [[ink, paint], [over, paintOver]] as const) {
         const context = (layer as Partial<HTMLCanvasElement>).getContext?.("2d");
         if (!context) continue;
@@ -493,42 +499,96 @@ export function canvasView(options: CanvasOptions): CanvasView {
     });
   }
 
-  /** Why a node is not drawn as itself, where it is not: from its asset's facts, and from what became of its file. */
-  function refusal(of: NodeView): string | undefined {
-    const image = propsOf(of, "image");
-    if (!image) return undefined;
-    const asset = store.asset(image.asset);
+  /** Why an image node's file is not one this screen reads at all, from its asset's facts. */
+  function unfit(of: NodeView): string | undefined {
+    const asset = store.asset(propsOf(of, "image")?.asset);
     if (!asset) return "its picture is not on this canvas.";
     if (asset.model || asset.media === "ktx2") return "what it names is no picture a board shows.";
     const past = canvasFit().assets.get(asset.asset);
     if (past !== undefined) return past;
     const fits = preflightAsset(asset, budgetOf(options.posture()), 16);
-    if ("refused" in fits) return fits.refused;
-    const held = pictures.get(of.node);
-    return held?.of === decoding(asset.blob) ? held.why : undefined;
+    return "refused" in fits ? fits.refused : undefined;
   }
 
-  function dropPicture(node: NodeId): void {
-    const held = pictures.get(node);
-    pictures.delete(node);
+  /** Why a node is not drawn as itself, where it is not: from its asset's facts, and from what became of its file. */
+  function refusal(of: NodeView): string | undefined {
+    const image = propsOf(of, "image");
+    if (!image) return undefined;
+    return unfit(of) ?? pictures.get(decoding(store.asset(image.asset)?.blob ?? ""))?.why;
+  }
+
+  /** Lets go of a picture: what reads it is called off, and what was decoded of it is closed and counted no more. */
+  function dropPicture(of: string): void {
+    const held = pictures.get(of);
+    pictures.delete(of);
     held?.pending?.abort();
     held?.bitmap?.close();
+    viewports.ledger.release(holder(of));
     if (held?.bitmap && !ended) repaint();
   }
 
-  /** Asks for the pictures of the image nodes that are near, once each: held to its own first bytes, and decoded at the size this screen holds it. */
-  function picture(of: NodeView): void {
+  /** Nothing is drawn of a picture, and every node that shows it says why in its place. */
+  function refuse(of: string, held: Picture, why: string): void {
+    if (pictures.get(of) !== held) return;
+    held.why = why;
+    for (const [node, shown] of showing) if (shown === of) old.add(node);
+    sync();
+  }
+
+  /**
+   * Has an image node that is near show its file's picture, which is read
+   * once for all the nodes that show it: held to its own first bytes,
+   * decoded at the size this screen holds it, and counted in the ledger
+   * before it is decoded. `shows` takes which picture the node shows.
+   */
+  function picture(of: NodeView, shows: Map<NodeId, string>): void {
     const asset = store.asset(propsOf(of, "image")?.asset);
-    const was = pictures.get(of.node);
-    // What is held is kept only while it is this file's, decoded for this way of holding the screen, and the canvas still has room for the file.
-    if (asset && was?.of === decoding(asset.blob) && refusal(of) === was.why) return;
-    // What was decoded of another file, or for another way of holding the screen, is let go of before anything stands in its place.
-    dropPicture(of.node);
-    if (store.away || !asset || refusal(of) !== undefined) return;
+    if (!asset || unfit(of) !== undefined) return;
+    const key = decoding(asset.blob);
+    const was = pictures.get(key);
+    if (was) {
+      shows.set(of.node, key);
+      return viewports.ledger.viewed(holder(key));
+    }
+    if (store.away) return;
+    shows.set(of.node, key);
     const pending = new AbortController();
-    const held: Picture = { of: decoding(asset.blob), pending };
-    pictures.set(of.node, held);
-    /** Nothing is drawn of it, and why is said in its place. */
+    const held: Picture = { pending };
+    pictures.set(key, held);
+    void (async () => {
+      try {
+        const { bytes } = await port.asset(thread, asset.blob, pending.signal);
+        if (pending.signal.aborted) return;
+        const read = checked(() => readPicture(new Uint8Array(bytes), budgetOf(options.posture()), 16));
+        if ("refused" in read) return refuse(key, held, read.refused);
+        const { media, width, height, shrink } = read.ok;
+        const [wide, high] = shrink > 1 ? [Math.ceil(width / shrink), Math.ceil(height / shrink)] : [width, height];
+        // Room is made for it before it is decoded: what is let go of for it is the scene or the picture looked at longest ago.
+        const takes = viewports.ledger.reserve(holder(key), wide * high * 4, () => {
+          held.bitmap?.close();
+          delete held.bitmap;
+          repaint();
+          // Room is made in the middle of whatever asked for it: the nodes say so once that is done.
+          queueMicrotask(() => ended || refuse(key, held, "its picture was let go of to make room for what is looked at now."));
+        });
+        if (!takes) return refuse(key, held, "this screen has no memory left for its picture.");
+        const sized: ImageBitmapOptions = shrink > 1 ? { resizeWidth: wide, resizeHeight: high, resizeQuality: "high" } : {};
+        const bitmap = await (options.bitmap ?? createImageBitmap)(new Blob([bytes], { type: `image/${media}` }), sized);
+        if (pictures.get(key) !== held || held.why !== undefined) return bitmap.close();
+        held.bitmap = bitmap;
+        repaint();
+        world.changed();
+      } catch (error) {
+        if (assetInterrupted(error)) held.retry = true;
+        viewports.ledger.release(holder(key));
+        refuse(key, held, "its picture could not be read.");
+      } finally {
+        delete held.pending;
+      }
+    })();
+  }
+
+  /** Nothing is drawn of it, and why is said in its place. */
     const refuse = (why: string) => {
       if (pictures.get(of.node) !== held) return;
       held.why = why;
@@ -614,6 +674,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     plane.style.transform = `translate(${size.width / 2 - camera.x * camera.zoom}px, ${size.height / 2 - camera.y * camera.zoom}px) scale(${camera.zoom})`;
 
     const wanted = new Set<NodeId>();
+    const shows = new Map<NodeId, string>();
     const near = camera.seen(size, NEAR);
     viewports.postured();
     /** What is shown one under another, at the size its words need. */
@@ -632,7 +693,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
         if (of.hidden) continue;
         const kind = kindOf(of);
         const rect = of.rect && { x: origin.x + of.rect.x, y: origin.y + of.rect.y, w: of.rect.w, h: of.rect.h };
-        if (kind === "image" && (flows || (rect && meets(rect, near)))) picture(of);
+        if (kind === "image" && (flows || (rect && meets(rect, near)))) picture(of, shows);
         // In the column every node has a line, and so has what a world's card is open on. On the board only the kinds that are elements do, and a picture that is not drawn.
         if (!flows && !ELEMENTS.includes(kind) && refusal(of) === undefined) continue;
         // A scene that fills the stage is drawn wherever the board is looked at.
@@ -653,7 +714,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
     };
     if (walks) {
       // A world shows each picture on what stands for it, and the one node its card is open on as itself.
-      for (const { view: of } of store.outline()) if (kindOf(of) === "image" && !of.hidden) picture(of);
+      for (const { view: of } of store.outline()) if (kindOf(of) === "image" && !of.hidden) picture(of, shows);
       if (world.node !== undefined && store.view(world.node)) walk(undefined, world.slot, { x: 0, y: 0 }, undefined, world.node);
       else world.slot.replaceChildren();
     } else walk(undefined, column ? stack : plane, { x: 0, y: 0 });
@@ -670,11 +731,10 @@ export function canvasView(options: CanvasOptions): CanvasView {
       old.delete(node);
     }
     for (const node of [...lastActs.keys()]) if (!store.view(node)) lastActs.delete(node);
-    for (const node of [...pictures.keys()]) {
-      const view = store.view(node);
-      const asset = view && store.asset(propsOf(view, "image")?.asset);
-      if (!asset || pictures.get(node)?.of !== decoding(asset.blob)) dropPicture(node);
-    }
+    // A picture that no node near the view shows any more is let go of, with what it was counted for.
+    showing = shows;
+    const kept = new Set(shows.values());
+    for (const of of [...pictures.keys()]) if (!kept.has(of)) dropPicture(of);
     // One scene alone fills the stage, in the same context.
     const lone = walks || inspected === undefined ? undefined : mounted.get(inspected)?.made;
     if (lone && lone.element.parentElement !== alone) alone.replaceChildren(button("Back to the board", () => drawing.inspect(inspected as NodeId), { class: "cv-back" }), lone.element);
@@ -686,7 +746,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
 
   function told(change: Told): void {
     whole = undefined;
-    for (const node of change.all ? pictures.keys() : change.remade) dropPicture(node);
+    if (change.all) for (const of of [...pictures.keys()]) dropPicture(of);
     for (const node of change.remade) statuses.delete(node);
     // What a hand holds of a node that is another by now, or gone, it holds no more.
     for (const held of [dragging, pressed?.from]) for (const [node, { made }] of held ?? []) if (change.all || store.view(node)?.made !== made) held?.delete(node);
@@ -944,8 +1004,8 @@ export function canvasView(options: CanvasOptions): CanvasView {
     pointing: () => (selected.length === 0 ? undefined : pointing(picked?.revision ?? store.revision, selected, { ...(picked?.pick ? { pick: picked.pick } : {}), ...(picked?.row === undefined ? {} : { row: picked.row }) })),
     reach(live, restarted = false) {
       if (!restarted && store.away === !live) return;
-      for (const [node, held] of pictures) {
-        if ((live && held.retry) || (!live && held.pending)) dropPicture(node);
+      for (const [of, held] of [...pictures]) {
+        if ((live && held.retry) || (!live && held.pending)) dropPicture(of);
       }
       store.reach(live, restarted);
       viewports.reach(live);
@@ -976,7 +1036,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       store.end();
       presence.end();
       viewports.end();
-      for (const node of pictures.keys()) dropPicture(node);
+      for (const of of [...pictures.keys()]) dropPicture(of);
     },
   };
 

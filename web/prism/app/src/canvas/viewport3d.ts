@@ -107,6 +107,8 @@ export const RESTORE_MS = 5000;
 export const HIDDEN_MS = 30_000;
 /** How old the last picture of a scene that plays may be. */
 export const POSTER_MS = 1000;
+/** The longest side of a scene's last picture, in its own pixels. */
+export const POSTER_EDGE = 2048;
 /** A frame longer than this, in a hand, is drawn with fewer pixels. */
 const SLOW_MS = 24;
 
@@ -300,7 +302,7 @@ export class Viewports {
     if (posture === this.#posture) return;
     this.#posture = posture;
     for (const [scene, shown] of this.#shown) if (!shown.evicted) this.#release(scene, shown);
-    this.ledger.shrink(budgetOf(posture).ledger_bytes, (scene) => this.#evict(scene));
+    this.ledger.shrink(budgetOf(posture).ledger_bytes);
     for (const [scene, shown] of this.#shown) if (!shown.evicted) void this.#make(scene);
   }
 
@@ -450,7 +452,7 @@ export class Viewports {
   #charge(scene: NodeId, shown: Shown, what: string, bytes: number): boolean {
     const held = shown.charges.get(what) ?? 0;
     if (bytes <= held) this.ledger.free(scene, held - bytes);
-    else if (!this.ledger.reserve(scene, bytes - held, (other) => this.#evict(other))) return false;
+    else if (!this.ledger.reserve(scene, bytes - held, () => this.#evict(scene))) return false;
     shown.charges.set(what, bytes);
     return true;
   }
@@ -800,8 +802,13 @@ export class Viewports {
       // Its last picture, for when it cannot be drawn: of a scene at rest whenever it is drawn, and of one that plays every so often, whatever the others do.
       if (shown.seen?.moves && ms - shown.posterAt < POSTER_MS) continue;
       shown.posterAt = ms;
-      [shown.poster.width, shown.poster.height] = [Math.round(rect.w), Math.round(rect.h)];
-      (shown.poster as Partial<HTMLCanvasElement>).getContext?.("2d")?.drawImage(this.#canvas, rect.x * ratio, rect.y * ratio, rect.w * ratio, rect.h * ratio, 0, 0, rect.w, rect.h);
+      // No larger than the longest side a poster has, however far its scene reaches past the screen, and made anew only where its size is another.
+      const small = Math.min(1, POSTER_EDGE / rect.w, POSTER_EDGE / rect.h);
+      const [wide, high] = [Math.max(1, Math.round(rect.w * small)), Math.max(1, Math.round(rect.h * small))];
+      if (shown.poster.width !== wide || shown.poster.height !== high) [shown.poster.width, shown.poster.height] = [wide, high];
+      const ink = (shown.poster as Partial<HTMLCanvasElement>).getContext?.("2d");
+      ink?.clearRect(0, 0, wide, high);
+      ink?.drawImage(this.#canvas, rect.x * ratio, rect.y * ratio, rect.w * ratio, rect.h * ratio, 0, 0, wide, high);
     }
     this.#last = moves ? ms : 0;
     if (moves) this.#ask();

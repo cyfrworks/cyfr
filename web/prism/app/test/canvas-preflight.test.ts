@@ -339,20 +339,20 @@ test("one ledger counts what is on the graphics card, and what would pass it rel
   assert.deepEqual([DESK.ledger_bytes, HAND.ledger_bytes], [512 * MiB, 192 * MiB]);
   const ledger = new Ledger(HAND.ledger_bytes);
   const released: string[] = [];
-  const release = (scene: string) => void released.push(scene);
-  assert.ok(ledger.reserve("yard", 80 * MiB, release) && ledger.reserve("hall", 60 * MiB, release) && ledger.reserve("lab", 40 * MiB, release));
+  const release = (scene: string) => () => void released.push(scene);
+  assert.ok(ledger.reserve("yard", 80 * MiB, release("yard")) && ledger.reserve("hall", 60 * MiB, release("hall")) && ledger.reserve("lab", 40 * MiB, release("lab")));
   ledger.viewed("yard");
   // The hall was looked at longest ago: it goes first, and that is enough.
-  assert.equal(ledger.reserve("lab", 30 * MiB, release), true);
+  assert.equal(ledger.reserve("lab", 30 * MiB, release("lab")), true);
   assert.deepEqual([released, ledger.total, ledger.of("lab"), ledger.of("hall")], [["hall"], 150 * MiB, 70 * MiB, 0]);
   // What would not fit even alone is not made, and nothing is released for it.
-  assert.equal(ledger.reserve("yard", 193 * MiB, release), false);
+  assert.equal(ledger.reserve("yard", 193 * MiB, release("yard")), false);
   assert.deepEqual([released, ledger.total], [["hall"], 150 * MiB]);
   // What fits only once every other scene is gone releases them all, and never the scene that asks.
-  assert.equal(ledger.reserve("lab", 100 * MiB, release), true);
+  assert.equal(ledger.reserve("lab", 100 * MiB, release("lab")), true);
   assert.deepEqual([released, ledger.total, ledger.of("lab")], [["hall", "yard"], 170 * MiB, 170 * MiB]);
-  assert.equal(ledger.reserve("lab", 23 * MiB, release), false);
-  assert.equal(ledger.reserve("lab", Number.NaN, release), false);
+  assert.equal(ledger.reserve("lab", 23 * MiB, release("lab")), false);
+  assert.equal(ledger.reserve("lab", Number.NaN, release("lab")), false);
   ledger.release("lab");
   assert.equal(ledger.total, 0);
 });

@@ -257,15 +257,20 @@ function drawToggle(view: NodeView, toggle: Kinds["toggle"], drawing: Drawing): 
   return [button(toggle.label ?? "", async () => told(await drawing.store.act(view.node, seenOf(view), { switched: !on })), { role: "switch", "aria-checked": String(on), class: "cv-switch" })];
 }
 
+/** The longest side of the surface a chart is drawn on, in its own pixels. */
+export const CHART_EDGE = 2048;
+
 function drawChart(view: NodeView, chart: Kinds["chart"], drawing: Drawing): Child[] {
   const series = drawnSeries(chart);
   const along = chart.along ?? [];
   const picture = el("canvas", { class: "cv-chart", role: "img", "aria-label": `${chart.title ?? "Chart"}: ${series.map(({ label }) => label).join(", ")}` });
   const [width, height] = [Math.max(120, (view.rect?.w ?? 480) - 32), Math.max(80, (view.rect?.h ?? 320) - 96)];
-  picture.width = width * 2;
-  picture.height = height * 2;
+  // Twice its pixels where that fits, and never more than the longest side a chart is drawn at: a larger one is the same drawing, stretched.
+  const dense = Math.min(2, CHART_EDGE / width, CHART_EDGE / height);
+  picture.width = Math.round(width * dense);
+  picture.height = Math.round(height * dense);
   const ink = (picture as Partial<HTMLCanvasElement>).getContext?.("2d");
-  if (ink) chartInk(ink, chart, width, height, drawing.palette);
+  if (ink) chartInk(ink, chart, width, height, dense, drawing.palette);
   // What the picture shows, for whoever does not see it.
   const read = el(
     "table",
@@ -279,11 +284,11 @@ function drawChart(view: NodeView, chart: Kinds["chart"], drawing: Drawing): Chi
 /** The series of a chart as they are drawn: each by its label, or its key, with the figures it has. */
 const drawnSeries = (chart: Kinds["chart"]): { label: string; values: readonly number[] }[] => (chart.series ?? []).map(({ key, label, values }) => ({ label: label ?? key, values: values ?? [] }));
 
-function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: number, height: number, palette: Palette): void {
+function chartInk(ink: CanvasRenderingContext2D, chart: Kinds["chart"], width: number, height: number, dense: number, palette: Palette): void {
   const series = drawnSeries(chart);
   const all = series.flatMap(({ values }) => values);
   const colours = ["blue", "orange", "green", "purple", "teal", "pink", "red", "gray"].map((name) => palette.theme(name));
-  ink.scale(2, 2);
+  ink.scale(dense, dense);
   if (all.length === 0) return;
   if (chart.drawn_as === "pie") {
     const parts = series.map(({ values }) => Math.max(0, values[0] ?? 0));

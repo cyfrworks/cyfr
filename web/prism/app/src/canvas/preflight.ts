@@ -301,15 +301,17 @@ export function preflightScene(nodes: readonly NodeView[], assetOf: (asset: Asse
 }
 
 /**
- * One running total of the geometry and texture bytes on the graphics card,
- * across every mounted scene. What would pass the total first releases the
- * scenes looked at longest ago; if it still does not fit, it is not made.
+ * One running total of what a canvas holds decoded: the geometry and texture
+ * bytes on the graphics card of every mounted scene, and each picture of the
+ * board. Whatever holds something says how it is let go of. What would pass
+ * the total first releases what was looked at longest ago; if it still does
+ * not fit, it is not made.
  */
 export class Ledger {
   /** The most it holds: a desk's, or a hand's. */
   limit: number;
-  /** What each scene holds, the one looked at longest ago first. */
-  readonly #scenes = new Map<NodeId, number>();
+  /** What each holder has and how it lets go of it, the one looked at longest ago first. */
+  readonly #held = new Map<string, { bytes: number; release: () => void }>();
   #total = 0;
 
   constructor(limit: number) {
@@ -320,62 +322,63 @@ export class Ledger {
     return this.#total;
   }
 
-  of(scene: NodeId): number {
-    return this.#scenes.get(scene) ?? 0;
+  of(holder: string): number {
+    return this.#held.get(holder)?.bytes ?? 0;
   }
 
-  /** `scene` is being looked at: it is the last to be released. */
-  viewed(scene: NodeId): void {
-    const held = this.#scenes.get(scene);
+  /** `holder` is being looked at: it is the last to be released. */
+  viewed(holder: string): void {
+    const held = this.#held.get(holder);
     if (held === undefined) return;
-    this.#scenes.delete(scene);
-    this.#scenes.set(scene, held);
+    this.#held.delete(holder);
+    this.#held.set(holder, held);
   }
 
   /**
-   * Takes `bytes` for `scene`, releasing other scenes to their posters where
-   * it must. `release` lets go of a scene's uploads. Answers whether the
-   * bytes were taken.
+   * Takes `bytes` for `holder`, releasing others where it must: a scene to
+   * its poster, a picture to a placeholder. `release` lets go of what
+   * `holder` has, when room is made for another. Answers whether the bytes
+   * were taken.
    */
-  reserve(scene: NodeId, bytes: number, release: (scene: NodeId) => void): boolean {
+  reserve(holder: string, bytes: number, release: () => void): boolean {
     if (!Number.isSafeInteger(bytes) || bytes < 0 || bytes > this.limit) return false;
-    this.#make(this.limit - bytes, release, scene);
+    this.#make(this.limit - bytes, holder);
     if (this.#total + bytes > this.limit) return false;
-    const held = this.of(scene);
-    this.#scenes.delete(scene);
-    this.#scenes.set(scene, held + bytes);
+    const held = this.of(holder);
+    this.#held.delete(holder);
+    this.#held.set(holder, { bytes: held + bytes, release });
     this.#total += bytes;
     return true;
   }
 
-  /** Gives back `bytes` that `scene` took: what was let go of, or was never made after all. */
-  free(scene: NodeId, bytes: number): void {
-    const held = this.#scenes.get(scene);
+  /** Gives back `bytes` that `holder` took: what was let go of, or was never made after all. */
+  free(holder: string, bytes: number): void {
+    const held = this.#held.get(holder);
     if (held === undefined) return;
-    const back = Math.min(held, Math.max(0, bytes));
-    this.#scenes.set(scene, held - back);
+    const back = Math.min(held.bytes, Math.max(0, bytes));
+    held.bytes -= back;
     this.#total -= back;
   }
 
-  /** Lets go of everything `scene` holds. */
-  release(scene: NodeId): void {
-    this.#total -= this.of(scene);
-    this.#scenes.delete(scene);
+  /** Counts nothing for `holder` any more: it has let go of everything. */
+  release(holder: string): void {
+    this.#total -= this.of(holder);
+    this.#held.delete(holder);
   }
 
-  /** The screen holds less than it did: scenes are released, the one looked at longest ago first, until what is left fits. */
-  shrink(limit: number, release: (scene: NodeId) => void): void {
+  /** The screen holds less than it did: holders are released, the one looked at longest ago first, until what is left fits. */
+  shrink(limit: number): void {
     this.limit = limit;
-    this.#make(limit, release);
+    this.#make(limit);
   }
 
-  /** Releases scenes other than `keep` until no more than `most` is held. */
-  #make(most: number, release: (scene: NodeId) => void, keep?: NodeId): void {
-    for (const other of [...this.#scenes.keys()]) {
+  /** Releases holders other than `keep` until no more than `most` is held. */
+  #make(most: number, keep?: string): void {
+    for (const [other, { release }] of [...this.#held]) {
       if (this.#total <= most) break;
       if (other === keep) continue;
       this.release(other);
-      release(other);
+      release();
     }
   }
 }
