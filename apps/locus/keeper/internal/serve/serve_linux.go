@@ -16,6 +16,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -198,6 +199,7 @@ func Main(args []string) int {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
 	}
+	roots = searched(roots, homeRoots, cfg, accounts)
 	keptRoot := ""
 	if cfg.Kept != nil {
 		if err := home.CheckKeptRoot(cfg.Kept.Root, heldGID(cfg, roleAccounts, accounts)); err != nil {
@@ -979,8 +981,9 @@ type server struct {
 	// would end; nil in production.
 	retiring func(acct Account, paths []string, grace time.Duration) int
 	// onStep, nil in production, is called as a disk's removal passes
-	// each of its steps (removeDisk, retireDisk), and a VM's waking its own
-	// (rester.resume), named: tests hold one there.
+	// each of its steps (removeDisk, retireDisk), a VM's waking its own
+	// (rester.resume), and a pooled uid's look before it is lent (drawPooled),
+	// named: tests hold one there.
 	onStep  func(step string)
 	waiters map[int]*child
 	// keptLive counts the live spawns of each disk's uid; keptOps holds
@@ -1772,28 +1775,12 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 		}
 		return s.startScratchInMachine(c, req, m.athanor, spec.Reach, reach, limits)
 	}
-	s.mu.Lock()
-	var p *pool.Pool
-	if known {
-		p = s.pools[req.Pool]
-	}
-	var uid int
-	var ok bool
-	if p != nil {
-		uid, ok = p.Allocate(func(uid int) bool {
-			c, err := procfs.ScanUID("/proc", uid, 0)
-			if err != nil || c.Total() > 0 {
-				return true
-			}
-			found, err := residue.Find(s.roots, uid)
-			return err != nil || !found.Empty()
-		})
-	}
-	s.mu.Unlock()
-	switch {
-	case p == nil:
+	p := s.pools[req.Pool]
+	if !known || p == nil {
 		return nil, protocol.CodeUnknownPool
-	case !ok:
+	}
+	uid, ok := s.drawPooled(p)
+	if !ok {
 		return nil, protocol.CodeCapacity
 	}
 
@@ -1817,6 +1804,53 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 	s.announce(sp, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
 	go s.watchLeader(sp)
 	return sp, ""
+}
+
+// searched is roots with the folders that spawns share, the roles' homes at
+// homeRoots and the kept-homes root, and less what no spawn of another uid's has
+// any part of: the folders that the pooled uids and the disks' own, and what is
+// set apart in the kept-homes root.
+func searched(roots residue.Roots, homeRoots []string, cfg Config, accounts map[int]Account) residue.Roots {
+	roots.Shared = slices.Clone(homeRoots)
+	roots.Lent = func(uid int) bool {
+		_, pooled := accounts[uid]
+		return pooled || cfg.Kept != nil && cfg.Kept.Contains(uid)
+	}
+	if cfg.Kept != nil {
+		roots.Shared = append(roots.Shared, cfg.Kept.Root)
+		roots.Apart = cfg.Kept.Apart
+	}
+	return roots
+}
+
+// drawPooled takes a uid of p that nothing is under: one that a process runs
+// under, or that owns an entry where it could have left one, is quarantined
+// (sweep), and the next is tried. Each is looked at once it is taken, without
+// s.mu, so no other's start, release or message waits for the look. It
+// answers false when p has no uid left.
+func (s *server) drawPooled(p *pool.Pool) (int, bool) {
+	for {
+		s.mu.Lock()
+		uid, ok := p.Allocate(nil)
+		s.mu.Unlock()
+		if !ok {
+			return 0, false
+		}
+		s.stepped("looking")
+		c, err := procfs.ScanUID("/proc", uid, 0)
+		if err == nil && c.Total() == 0 {
+			var found residue.Found
+			if found, err = residue.Find(s.roots, uid); err == nil && found.Empty() {
+				return uid, true
+			}
+		}
+		s.mu.Lock()
+		err = p.Quarantine(uid)
+		s.mu.Unlock()
+		if err != nil {
+			s.log.Error("uid %d: %v", uid, err)
+		}
+	}
 }
 
 // beginStart counts a spawn start of c in flight (c.starts) unless c's end
