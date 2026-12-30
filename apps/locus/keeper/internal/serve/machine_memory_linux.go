@@ -119,24 +119,21 @@ func (s *server) tendMemory(m *machine) {
 			s.memoryLost(m, err)
 			return
 		}
-		if late {
-			// A synchronous disk flush can stall Firecracker's API while its
-			// guest still runs. Give memory restoration a fresh window once
-			// the API answers. The guest connection still reports its loss.
-			if !mem.returning.IsZero() {
-				mem.returning = time.Now()
+		if !late {
+			if r := s.restOf(&mem, line); r != nil {
+				// It has slept and woken, or was not to be put to sleep: what
+				// follows its memory now is what it is left with.
+				if line = r.sleep(); line == nil {
+					return
+				}
+				answered = -1
+				continue
 			}
-		} else if r := s.restOf(&mem, line); r != nil {
-			// It has slept and woken, or was not to be put to sleep: what
-			// follows its memory now is what it is left with.
-			if line = r.sleep(); line == nil {
-				return
-			}
-			answered = -1
-			continue
 		}
 		var soon <-chan time.Time
 		if late {
+			// A synchronous disk flush can stall Firecracker's API while the
+			// guest still runs. Its connection still reports a genuine loss.
 			soon = time.After(lookRest)
 		} else if again {
 			soon = time.After(balloonPoll)
