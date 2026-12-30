@@ -50,7 +50,7 @@ const press = async (on: Page) => {
   on.button("Dismiss").click();
   await settle();
 };
-const armed = (on: Page) => on.tagged("button").some((made) => made.textContent === "Dismiss: press again");
+const armed = (on: Page) => on.tagged("button").some((made) => made.says === "Dismiss: press again");
 /** What is said to go with a card once it is dismissed. */
 const goes = (on: Page) => on.classed("tc-goes")[0]?.tagged("li").map((one) => one.textContent);
 const said = (on: Page) => [on.classed("tc-said")[0]?.textContent, on.classed("trouble").map((trouble) => trouble.textContent).join("")];

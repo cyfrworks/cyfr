@@ -324,7 +324,8 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
         return undefined;
       }
       shows(goes, ...(within.cards.length > 0 ? ["Dismissed with it:", el("ul", {}, ...within.cards.map(({ key, title }) => el("li", {}, `${key} · ${title}`)))] : []));
-      return { label: "Dismiss", seen: of };
+      // It is read in the note that asks for the second press.
+      return { label: "Dismiss", seen: of, comes: goes };
     },
   );
   dismiss.setAttribute("title", "Drops this card, and what is inside it");
@@ -332,6 +333,7 @@ export function cardView(cards: Cards, id: string, { aqua, placed, brief }: Show
   function release(): void {
     presses++;
     goes.replaceChildren();
+    element.append(goes);
   }
   dismiss.addEventListener("blur", release);
   /** Takes a first press back: whatever became another since is not what was pressed for. The button asks anew, as when its person turns away from it. */

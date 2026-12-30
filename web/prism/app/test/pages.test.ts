@@ -30,7 +30,7 @@ import { ME, OTHER_PERSON, RUN, reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest, fixtureId } from "../../test/fixture-names.ts";
 import { type Choice, titled } from "../../shared/src/names.ts";
 import { FakeKernel, refusal } from "./home.ts";
-import { Page, page, settle } from "./page.ts";
+import { Page, happens, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -310,17 +310,22 @@ test("what asks for a second press waits for it however long that takes, and no 
   page();
   let done = 0;
   const made = sure("Remove", () => void done++) as unknown as Page;
+  document.body.append(made as unknown as Node);
   made.click();
   t.mock.timers.tick(3_600_000);
-  assert.deepEqual([made.textContent, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
+  assert.deepEqual([made.says, document.activeElement === (made as unknown), done], ["Remove: press again", true, 0]);
   made.click();
-  assert.deepEqual([made.textContent, done], ["Remove", 1]);
+  assert.deepEqual([made.says, done], ["Remove", 1]);
 
   made.click();
   made.dispatch("blur");
-  assert.equal(made.textContent, "Remove");
+  assert.equal(made.says, "Remove");
+  // Where the page is another size the button may be elsewhere: it is asked anew.
   made.click();
-  assert.deepEqual([made.textContent, done], ["Remove: press again", 1]);
+  happens("resize");
+  assert.equal(made.says, "Remove");
+  made.click();
+  assert.deepEqual([made.says, done], ["Remove: press again", 1]);
 });
 
 test("what a first press reads is there before the second is asked for, and one that was let go or pressed again meanwhile asks nothing", async () => {
@@ -328,15 +333,16 @@ test("what a first press reads is there before the second is asked for, and one 
   const done: string[] = [];
   const ready: ((found?: { label: string; seen: string }) => void)[] = [];
   const made = sure<string>("Dismiss", (seen) => void done.push(seen), () => new Promise((resolve) => ready.push(resolve))) as unknown as Page;
+  document.body.append(made as unknown as Node);
   const finds = async (look: number, seen?: string) => {
     ready[look]?.(seen === undefined ? undefined : { label: `Dismiss ${seen}`, seen });
     await settle();
-    return made.textContent;
+    return made.says;
   };
   // Pressed again while it reads, it reads anew: what the older press finds asks nothing.
   made.click();
   made.click();
-  assert.deepEqual([made.textContent, ready.length, done], ["Dismiss", 2, []]);
+  assert.deepEqual([made.says, ready.length, done], ["Dismiss", 2, []]);
   assert.equal(await finds(0, "one"), "Dismiss");
   made.dispatch("blur");
   assert.equal(await finds(1, "two"), "Dismiss");
@@ -346,7 +352,7 @@ test("what a first press reads is there before the second is asked for, and one 
   made.click();
   assert.equal(await finds(3, "four"), "Dismiss four: press again");
   made.click();
-  assert.deepEqual([made.textContent, done], ["Dismiss", ["four"]]);
+  assert.deepEqual([made.says, done], ["Dismiss", ["four"]]);
 });
 
 test("only an administrator is shown the people of a CYFR and what changes its limits", async () => {
@@ -454,7 +460,7 @@ test("a decision says what was asked, what came of it and why, in words a person
     `FailedYou · ${when(at)} · This confirmation was already used.`,
     `Not knownA run · ${when(at)}`,
   ]);
-  const text = made.textContent ?? "";
+  const text = made.says ?? "";
   assert.ok(text.includes("Add this credential") && text.includes("Something this CYFR does not know"), text);
   for (const unread of ["vault.put", "invalid_argument", "confirmation_required"]) assert.ok(!text.includes(unread), unread);
 });
@@ -693,7 +699,7 @@ test("a run that returned its error is told from one that did what it was asked,
   await settle();
   assert.deepEqual(made.classed("events")[0]?.tagged("li").map((said) => said.textContent), ["running", "returned an error"]);
   assert.ok(made.tagged("dd").some((fact) => fact.textContent === "returned an error"));
-  assert.ok(made.textContent.includes('{"url":"https://bad.example/","all":"of it"}'));
+  assert.ok(made.says.includes('{"url":"https://bad.example/","all":"of it"}'));
   view.end?.();
   // One that says nothing of what it was given has no part for it.
   const silent = await shown(run(on, fixtureId("exec", 4)));
@@ -941,7 +947,7 @@ test("a program that can no longer be used says so, and is there to be removed",
   const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
   const view = automation(on);
   const made = await shown(view);
-  assert.match(made.textContent, /Can no longer be used\. You can remove it\./);
+  assert.match(made.says, /Can no longer be used\. You can remove it\./);
   for (const act of ["Open a terminal", "Change"]) assert.throws(() => made.button(act), act);
   await twice(made, "Remove this program");
   assert.deepEqual(kernel.asked("program.delete"), [{ program: "web" }]);
@@ -976,7 +982,7 @@ test("a program for thinking is installed from its row, and what came of it is s
 test("a program for thinking that keeps no folder is not installed, and says why", async () => {
   const { made, end } = await programming();
   for (const label of ["Install or update", "Sign in"]) assert.throws(() => made.button(label));
-  assert.match(made.textContent, /It keeps no folder, so nothing can be installed in it and no sign-in stays\./);
+  assert.match(made.says, /It keeps no folder, so nothing can be installed in it and no sign-in stays\./);
   assert.ok(made.button("Open a terminal"));
   end();
 });
@@ -1205,7 +1211,28 @@ test("what cannot be taken back says what it comes to before it is done", async 
   const { made, kernel } = await serving(() => ({}));
   made.button("Disconnect this server").click();
   assert.deepEqual(kernel.asked("toolserver.delete"), []);
-  assert.match(made.classed("feedback")[0]?.textContent ?? "", /stays under Programs with its folder/);
+  // It is said at the button, and over the page: nothing there moves, and nothing above the button is said.
+  const asks = made.classed("asks")[0] as Page;
+  assert.match(asks.textContent, /^Disconnect this server: press again.*stays under Programs with its folder/);
+  assert.deepEqual([asks.parentElement?.button("Disconnect this server").textContent, made.classed("feedback")[0]?.textContent], ["Disconnect this server", ""]);
+});
+
+test("a second press counts on the button that was pressed first, and on no other", async () => {
+  const entries = ["One", "Two"].map((name, nth) => ({ entry: fixtureId("ent", nth), name, kind: "api_key", state: "live", destination: { scheme: "https", hosts: ["api.example"], port: 443, methods: ["GET"], paths: ["/v1"] } }));
+  const { ground: on, kernel } = await ground({ "vault.list": { entries: { entries, more: false } }, "vault.revoke": ({ entry }: Json) => ({ revoked: { entry } }) });
+  const made = await shown(settings(on, "credentials"));
+  const { title } = words("vault.revoke");
+  const [one, two] = made.tagged("button").filter(({ textContent }) => textContent === title) as [Page, Page];
+  const asking = () => made.classed("asks").map((note) => note.parentElement?.closest(".row")?.tagged("strong")[0]?.textContent);
+  one.click();
+  assert.deepEqual([asking(), kernel.asked("vault.revoke")], [["One"], []]);
+  // A press on another is a first press there, and takes back the one before.
+  one.dispatch("blur");
+  two.click();
+  assert.deepEqual([asking(), kernel.asked("vault.revoke"), one.says], [["Two"], [], title]);
+  two.click();
+  await settle();
+  assert.deepEqual([made.classed("asks").length, kernel.asked("vault.revoke")], [0, [{ entry: fixtureId("ent", 1) }]]);
 });
 
 test("a program's terminal is typed to and watched, and what moves its cursor is not shown", async () => {
@@ -1987,7 +2014,7 @@ test("what can be done with who sits in a thread is as it is known to be by now:
     manage.open = true;
     manage.dispatch("toggle");
     for (let turn = 0; turn < 8; turn++) await settle();
-    const has = () => manage.tagged("button").map(({ textContent }) => textContent).filter((label) => /^(Leave|Remove|Add someone)/.test(label));
+    const has = () => manage.tagged("button").map(({ says }) => says).filter((label) => /^(Leave|Remove|Add someone)/.test(label));
     return { view, manage, has };
   };
 

@@ -40,25 +40,54 @@ export function icon(name: string, picture: SymbolName, run: () => unknown): HTM
 export const copyButton = (name: string, run: () => unknown): HTMLButtonElement =>
   button("", run, { class: "icon copy", "aria-label": name, title: "Copy" });
 
+/** How wide a note may be, to be read well, and what it keeps clear of the edges. */
+const NOTE = { widest: 480, clear: 8 };
+
+/** Puts `note` at `made`, over what is there: beneath it, or above where there is no room, and to the side that has more. Nothing on the page moves by it. */
+function places(note: HTMLElement, made: HTMLElement): void {
+  const on = made.parentElement as HTMLElement;
+  on.append(note);
+  const { left, right, top, bottom } = made.getBoundingClientRect();
+  // What can be seen of the page that scrolls it, without its scrollbars.
+  const page = made.closest(".page") ?? document.documentElement;
+  const seen = page.getBoundingClientRect();
+  const [from, to] = [Math.max(seen.left, 0), Math.max(seen.left, 0) + page.clientWidth];
+  const isEnd = left + right > from + to;
+  note.style.maxWidth = `${Math.min(NOTE.widest, (isEnd ? right - from : to - left) - NOTE.clear)}px`;
+  if (isEnd) note.style.right = `${on.offsetWidth - made.offsetLeft - made.offsetWidth}px`;
+  else note.style.left = `${made.offsetLeft}px`;
+  const needs = note.offsetHeight + NOTE.clear;
+  const isOver = bottom + needs > Math.min(seen.bottom, innerHeight) && top - needs > Math.max(seen.top, 0);
+  if (isOver) note.style.bottom = `${on.offsetHeight - made.offsetTop}px`;
+  else note.style.top = `${made.offsetTop + made.offsetHeight}px`;
+}
+
 /**
- * A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again or turns to something else. A sandboxed page has no dialog to ask in.
- * With `look` the first press reads what would be done, which the button then says, and the second does it to what was `seen` then. With `says` what it comes to is said beside it as it asks.
+ * A button for what cannot be taken back: it asks once more in its own place, and goes on asking until its person presses it again, turns to something else or has the page be another size. A sandboxed page has no dialog to ask in.
+ * It stays as it is where it is, so that the second press is on what the first was on: that it asks, and what `comes` of it, is said in a note at it.
+ * With `look` the first press reads what would be done, which the note then says with what `comes` of that, and the second does it to what was `seen` then.
  */
-export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unknown, look?: () => Promise<{ label: string; seen: Seen } | undefined>, says?: () => unknown): HTMLButtonElement {
-  let asks: { seen: Seen } | undefined;
+export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unknown, look?: () => Promise<{ label: string; seen: Seen; comes?: Child } | undefined>, comes?: Child): HTMLButtonElement {
+  let asks: { seen: Seen; note: HTMLElement } | undefined;
   /** Which look is the last: an older one, or one whose person has turned away, asks nothing. */
   let looks = 0;
   const settle = () => {
+    asks?.note.remove();
+    removeEventListener("resize", settle);
     asks = undefined;
     looks++;
-    made.textContent = label;
+    made.removeAttribute("aria-label");
     made.classList.remove("sure");
   };
-  const ask = (label: string, seen: Seen) => {
-    asks = { seen };
-    made.textContent = `${label}: press again`;
+  const ask = (label: string, seen: Seen, comes: Child) => {
+    const says = `${label}: press again`;
+    const note = el("div", { class: "asks", role: "status" }, el("strong", {}, says), comes);
+    asks = { seen, note };
+    made.setAttribute("aria-label", says);
     made.classList.add("sure");
-    says?.();
+    places(note, made);
+    // It lies where it was put, and the button may be elsewhere by then.
+    addEventListener("resize", settle);
   };
   const made = button(label, async () => {
     if (asks) {
@@ -68,10 +97,10 @@ export function sure<Seen = undefined>(label: string, run: (seen: Seen) => unkno
     }
     // Some browsers give a button that is pressed no focus, and so could never tell that it lost it.
     made.focus();
-    if (!look) return ask(label, undefined as Seen);
+    if (!look) return ask(label, undefined as Seen, comes);
     const mine = ++looks;
     const found = await look();
-    if (found && mine === looks) ask(found.label, found.seen);
+    if (found && mine === looks) ask(found.label, found.seen, found.comes);
   });
   made.addEventListener("blur", settle);
   return made;
