@@ -10,7 +10,7 @@ use prima::digest::Digest;
 use prima::json::Value as Json;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
-use prima::{EntryRef, ScopeSet};
+use prima::{EntryRef, ScopeSet, ThreadId};
 use sanctum::authority::StandingKind;
 use sanctum::testing::{people, work_ended};
 
@@ -403,6 +403,10 @@ impl RunReaders for Waits {
     fn waits(&self, _: &AthanorRead<'_, '_>, _: RunId) -> Result<bool, Refusal> {
         Ok(self.0.load(Ordering::SeqCst))
     }
+
+    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<String>, Refusal> {
+        Ok(None)
+    }
 }
 
 #[tokio::test]
@@ -635,6 +639,10 @@ struct WaitsFor(Mutex<Vec<RunId>>);
 impl RunReaders for WaitsFor {
     fn waits(&self, _: &AthanorRead<'_, '_>, run: RunId) -> Result<bool, Refusal> {
         Ok(self.0.lock().unwrap().contains(&run))
+    }
+
+    fn called(&self, _: &AthanorRead<'_, '_>, _: ThreadId) -> Result<Option<String>, Refusal> {
+        Ok(None)
     }
 }
 

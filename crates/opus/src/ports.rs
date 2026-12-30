@@ -10,7 +10,7 @@ use arca::AthanorRead;
 use prima::locus::identity::Identities;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
-use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq, StandingId};
+use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet, Seq, StandingId, ThreadId};
 use sanctum::cards::{Defining, Definition};
 use sanctum::{BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -235,10 +235,19 @@ impl Fences {
 }
 
 /// Who waits for how a run ended, beside whoever hears of ends from the outbox:
-/// what it returned is kept until they have it. `aqua` implements it.
+/// what it returned is kept until they have it. Their threads have names, which
+/// it says as well. `aqua` implements it.
 pub trait RunReaders: Send + Sync {
     /// Whether anything of this athanor still waits for `run`.
     fn waits(&self, rows: &AthanorRead<'_, '_>, run: RunId) -> Result<bool, Refusal>;
+
+    /// What `thread`, one of this athanor's own, is called to its person, who
+    /// is asked about a note in it. None where nobody has it.
+    fn called(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        thread: ThreadId,
+    ) -> Result<Option<String>, Refusal>;
 }
 
 /// The tools outside servers offer, as each last declared them.

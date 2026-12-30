@@ -976,6 +976,27 @@ pub(super) async fn workspace(home: &Home) -> prima::ThreadId {
     thread
 }
 
+/// A card about a note names the thread it goes to by what its person calls it.
+#[tokio::test]
+async fn a_thread_is_called_what_its_person_knows_it_by() {
+    let home = home(Scripted::default());
+    let called = async |thread: prima::ThreadId| {
+        let read = home.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor_of(me()));
+            opus::ports::RunReaders::called(&aqua::ports::Readers, &tx.athanor(&grant), thread)
+        });
+        read.await.unwrap()
+    };
+    let daily = called(home.say("k1", "Hi").await).await.unwrap();
+    let day = daily.strip_prefix("Daily, ").expect("it says its day");
+    assert_eq!(day.split('-').map(str::len).collect::<Vec<_>>(), [4, 2, 2]);
+    let titled = called(workspace(&home).await).await;
+    assert_eq!(titled.as_deref(), Some("Mornings"));
+    let with_ada = called(super::unreadable::with_ada(&home).await).await;
+    assert_eq!(with_ada.as_deref(), Some("Sums, with ada"));
+    assert_eq!(called(prima::ThreadId::mint(1, [9; 10])).await, None);
+}
+
 /// A schedule of `me`'s that says `note` in `thread` when it fires.
 pub(super) async fn schedule(home: &Home, thread: prima::ThreadId, note: &str) -> StandingId {
     use opus::ops::{ScheduleHandlers, ScheduleSet, ScheduleSetAnswer};
