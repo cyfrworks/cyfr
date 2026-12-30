@@ -40,20 +40,19 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use prima::digest::Digest;
-use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{Activation, AthanorId, Class, Reason, Refusal, ScopeId};
 
 use crate::engine::Engine;
 use crate::error::StoreError;
 use crate::objects::{Object, Objects};
-use crate::storage::StorageAllowance;
+use crate::storage::{StorageAllowance, StorageCeiling};
 use crate::store::{Lane, OpeningId, Store};
 
-/// How much one person may store. Sanctum answers it, and Arca adds up what
-/// they already do.
+/// How much one person may store. Sanctum supplies the policy, and Arca reads
+/// it and adds up what the person stores in the transaction that charges them.
 pub trait Quota: Send + Sync {
-    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>>;
+    fn ceiling(&self, payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>>;
 }
 
 /// What this opening knows of bytes and no row says.
@@ -373,8 +372,8 @@ pub struct Blobs {
 }
 
 impl Blobs {
-    /// Reads the payer's storage ceiling before a transaction writes rows.
-    /// The writer checks their usage when it applies the change.
+    /// Prepares the payer's quota policy. The writer reads their ceiling and
+    /// checks their usage when it applies the change.
     pub async fn allowance(&self, payer: AthanorId) -> Result<StorageAllowance, Refusal> {
         let ceiling = self.quota.ceiling(payer).await?;
         Ok(StorageAllowance::new(self.store.opening(), payer, ceiling))
@@ -384,16 +383,13 @@ impl Blobs {
     /// store and what they were charged for besides both count, and so does
     /// what the disk has free and was promised for.
     pub async fn charge(&self, payer: AthanorId, bytes: u64) -> Result<Charge, Refusal> {
-        let limit = self.allowance(payer).await?.limit();
-        if limit == Some(0) {
-            return Err(OVER_QUOTA);
-        }
+        let allowance = self.allowance(payer).await?;
         // The writer adds it up, so that two that come at once are one after
         // the other, and each sees the other's. What it answers with is the
         // charge itself: whoever stopped waiting has it given back.
-        let charge = move |engine: &Engine| engine.charge(payer, bytes, limit);
+        let charge = move |engine: &Engine| engine.charge(payer, bytes, &allowance);
         let charged = self.store.ask::<_, StoreError>(Lane::Normal, false, charge);
-        charged.await?.ok_or(OVER_QUOTA)
+        Ok(charged.await?)
     }
 
     /// Writes `bytes` in `scope`, to be published by a transaction of this

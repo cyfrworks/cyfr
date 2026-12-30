@@ -14,16 +14,38 @@ use crate::engine::{Engine, unsigned};
 use crate::error::StoreError;
 use crate::sql;
 use crate::store::OpeningId;
+use crate::tx::ReadTx;
 
-/// The ceiling read from the home's quota policy for one person.
+type ReadCeiling = dyn Fn(&ReadTx<'_>) -> Result<CapacityCeiling, StoreError> + Send + Sync;
+
+/// A ceiling the quota policy supplies to the writer.
+pub struct StorageCeiling(Box<ReadCeiling>);
+
+impl StorageCeiling {
+    /// Reads the quota policy in the transaction that charges the bytes.
+    pub fn in_transaction(
+        read: impl Fn(&ReadTx<'_>) -> Result<CapacityCeiling, StoreError> + Send + Sync + 'static,
+    ) -> Self {
+        Self(Box::new(read))
+    }
+}
+
+impl From<CapacityCeiling> for StorageCeiling {
+    /// A policy with a fixed ceiling.
+    fn from(ceiling: CapacityCeiling) -> Self {
+        Self::in_transaction(move |_| Ok(ceiling))
+    }
+}
+
+/// The home's quota policy for one payer in this opening.
 pub struct StorageAllowance {
     opening: OpeningId,
     payer: AthanorId,
-    ceiling: CapacityCeiling,
+    ceiling: StorageCeiling,
 }
 
 impl StorageAllowance {
-    pub(crate) fn new(opening: OpeningId, payer: AthanorId, ceiling: CapacityCeiling) -> Self {
+    pub(crate) fn new(opening: OpeningId, payer: AthanorId, ceiling: StorageCeiling) -> Self {
         Self {
             opening,
             payer,
@@ -35,10 +57,11 @@ impl StorageAllowance {
         self.opening == opening && self.payer == payer
     }
 
-    pub(crate) fn limit(&self) -> Option<u64> {
-        match self.ceiling {
-            CapacityCeiling::Unlimited => None,
-            CapacityCeiling::At(limit) => Some(limit),
+    pub(crate) fn limit(&self, tx: &ReadTx<'_>) -> Result<Option<u64>, StoreError> {
+        match (self.ceiling.0)(tx)? {
+            CapacityCeiling::Unlimited => Ok(None),
+            CapacityCeiling::At(0) => Err(StoreError::StorageQuota),
+            CapacityCeiling::At(limit) => Ok(Some(limit)),
         }
     }
 }
@@ -52,14 +75,14 @@ pub enum RowQuota<'a> {
     Ending,
 }
 
-/// The one sum of stored bytes. Passing the active stagings excludes promises
-/// whose staging is already gone and only waiting to be collected.
+/// The one sum of stored bytes. It includes held stagings until they are
+/// abandoned or published.
 pub(crate) fn sum(columns: &[&RowBytes]) -> String {
     let mut query = String::from(
         "SELECT coalesce(sum(bytes), 0), coalesce(min(bytes), 0) FROM (
          SELECT size AS bytes FROM blobs
          WHERE charged_to = ?1 AND state IN ('staged', 'live')
-         AND (state = 'live' OR ?2 IS NULL OR instr(?2, char(10) || held_by || char(10)) > 0)",
+         AND (state = 'live' OR instr(?2, char(10) || held_by || char(10)) > 0)",
     );
     for charge in columns {
         let column = sql::name(charge.column);
@@ -75,11 +98,7 @@ pub(crate) fn sum(columns: &[&RowBytes]) -> String {
 }
 
 impl Engine {
-    pub(crate) fn stored_bytes(
-        &self,
-        payer: AthanorId,
-        stagings: Option<&str>,
-    ) -> Result<u64, StoreError> {
+    pub(crate) fn stored_bytes(&self, payer: AthanorId, stagings: &str) -> Result<u64, StoreError> {
         let stored = self.own("stored_bytes", |db| {
             db.row(
                 &db.names.stored_bytes,
@@ -96,16 +115,16 @@ impl Engine {
     pub(crate) fn within_bytes<T>(
         &self,
         payer: AthanorId,
-        allowance: &StorageAllowance,
+        limit: Option<u64>,
         write: impl FnOnce() -> Result<T, StoreError>,
     ) -> Result<T, StoreError> {
-        let Some(limit) = allowance.limit() else {
+        let Some(limit) = limit else {
             return write();
         };
         let stagings = self.had();
-        let before = self.stored_bytes(payer, Some(&stagings))?;
+        let before = self.stored_bytes(payer, &stagings)?;
         let written = write();
-        let checked = self.stored_bytes(payer, Some(&stagings)).and_then(|after| {
+        let checked = self.stored_bytes(payer, &stagings).and_then(|after| {
             let used = after.checked_add(self.depot.promised(payer));
             if after > before && used.is_none_or(|used| used > limit) {
                 Err(StoreError::StorageQuota)

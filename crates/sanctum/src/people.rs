@@ -12,8 +12,8 @@ use std::task::Poll;
 use std::time::Duration;
 
 use arca::{
-    Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, Store, StoreError, Tx,
-    WallTime, WriteTx,
+    Lane, OutboxRecord, Quota, RecordKind, ReserveState, SecurityCap, StorageCeiling, Store,
+    StoreError, Tx, WallTime, WriteTx,
 };
 use p256::ecdsa::signature::Verifier as _;
 use prima::b64;
@@ -1455,18 +1455,19 @@ impl People {
 /// everyone, and no ceiling where the home sets none. What the home holds of
 /// everyone's is held to its disk by the store itself, as it charges.
 pub(crate) struct StorageQuota {
-    pub(crate) store: Store,
     pub(crate) cap: Arc<SecurityCap>,
 }
 
 impl Quota for StorageQuota {
-    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<CapacityCeiling, Refusal>> {
+    fn ceiling(&self, _payer: AthanorId) -> BoxFuture<'_, Result<StorageCeiling, Refusal>> {
         let cap = self.cap.clone();
-        Box::pin(self.store.read(move |tx| {
-            let caps = Settings::of(&Rows::of(tx.read_security(&cap)))?.caps;
-            let most = caps.athanor_bytes;
-            Ok(most.map_or(CapacityCeiling::Unlimited, CapacityCeiling::At))
-        }))
+        let ceiling = StorageCeiling::in_transaction(move |tx| {
+            let caps = Settings::of(&Rows::of(tx.security(&cap)))?.caps;
+            Ok(caps
+                .athanor_bytes
+                .map_or(CapacityCeiling::Unlimited, CapacityCeiling::At))
+        });
+        Box::pin(async { Ok(ceiling) })
     }
 }
 
