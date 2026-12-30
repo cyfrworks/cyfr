@@ -73,9 +73,19 @@ fn covers(wider: &str, host: &str) -> bool {
 }
 
 impl Places {
-    /// Those that one of `wider` has in it.
-    fn within(&self, wider: &BTreeSet<String>) -> BTreeSet<String> {
-        let is_within = |host: &str| wider.iter().any(|it| covers(it, host));
+    /// Whether a host or a pattern of these has the host of `place` in it, which
+    /// may be sent to then, whatever becomes of `place`.
+    fn reach(&self, place: &str) -> bool {
+        let host = host_in(place).unwrap_or(place);
+        self.hosts.iter().any(|it| covers(it, host))
+    }
+
+    /// Those that one of `places` has in it, or that are at the host of one.
+    fn beside(&self, places: &BTreeSet<String>) -> BTreeSet<String> {
+        let is_within = |host: &str| {
+            let mut places = places.iter().map(|it| host_in(it).unwrap_or(it));
+            places.any(|it| covers(it, host))
+        };
         let addresses = self.addresses.keys();
         let addresses = addresses.filter(|it| host_in(it).is_some_and(is_within));
         let hosts = self.hosts.iter().filter(|it| is_within(it));
@@ -134,11 +144,12 @@ impl Sends {
             (sends.requests.beyond(&other.requests), keys.collect())
         };
         let (requests, keys) = of(self, before);
-        let left = before.requests.beyond(&self.requests);
+        let mut left = before.requests.beyond(&self.requests);
+        left.retain(|place| !self.requests.reach(place));
         Elsewhere {
             requests,
             keys,
-            stays: self.requests.within(&left),
+            stays: self.requests.beside(&left),
             left,
             reads: self.reads,
             others: Others::default(),
@@ -153,7 +164,7 @@ pub(crate) struct Elsewhere {
     keys: BTreeSet<String>,
     /// Where it would send no more.
     left: BTreeSet<String>,
-    /// Where it sends still, of what is within any of that.
+    /// Where it sends still, within any of that or at the same host.
     stays: BTreeSet<String>,
     /// Whether its code is shown a secret.
     reads: bool,

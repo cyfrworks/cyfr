@@ -1322,6 +1322,91 @@ async fn a_card_says_what_stays_of_a_pattern_that_is_narrowed() {
     assert_eq!(said[0].1, format!("{}, {}, {more}", many[0], many[1]));
 }
 
+/// No card says that an entry sends to a place no more while a wider name of
+/// the version it would run has that in it: a run may go there all the same.
+#[tokio::test]
+async fn a_card_says_of_no_place_that_it_goes_while_it_may_be_sent_to() {
+    let (a, b) = ("https://a.example", "https://b.example");
+    let (x, x1) = ("https://x.fam.example", "https://x.fam.example/v1");
+    let (all, one) = ("*.fam.example", "x.fam.example");
+    let home = Turned::new().await;
+    for (version, hosts, at) in [
+        ("1.0.0", vec!["{at}", all], x),
+        ("1.1.0", vec![all], x),
+        ("2.0.0", vec!["{at}", one], a),
+        ("3.0.0", vec!["{at}", "*"], a),
+        ("3.1.0", vec!["*"], a),
+        ("4.0.0", vec!["{at}"], a),
+        ("4.1.0", vec!["{at}", "{to}"], a),
+        ("4.2.0", vec!["{to}"], a),
+    ] {
+        let says = json!({
+            "caps": { "egress": { "domains": hosts } },
+            "defaults": { "at": at, "to": x },
+        });
+        home.ships_sending(version, &says).await;
+    }
+    let (sends_to, less, instead, stays) = (
+        "Sends requests to?",
+        "No longer sends to?",
+        "Instead of?",
+        "Still sends to?",
+    );
+    let at = |at: &str| Some(json!({ "at": at }));
+    for (first, next, says) in [
+        // A pattern has it in it, its host is there by its own name, and any
+        // host is.
+        (sends("1.0.0", None), sends("1.1.0", None), vec![]),
+        (
+            sends("2.0.0", at(x1)),
+            sends("2.0.0", Some(json!({}))),
+            vec![(sends_to, a)],
+        ),
+        (
+            sends("3.0.0", at(x1)),
+            sends("3.0.0", at(b)),
+            vec![(sends_to, b)],
+        ),
+        (sends("3.0.0", at(x)), sends("3.1.0", None), vec![]),
+        // So it is with a wider one that is new itself.
+        (
+            sends("4.0.0", at(x1)),
+            sends("1.1.0", None),
+            vec![(sends_to, all)],
+        ),
+        // Another address of the same host stays, and is said to.
+        (
+            sends("4.1.0", at(x1)),
+            sends("4.2.0", None),
+            vec![(less, x1), (stays, x)],
+        ),
+        // Of what goes for good it is said as ever.
+        (
+            sends("4.0.0", at(x1)),
+            sends("4.0.0", at(b)),
+            vec![(sends_to, b), (instead, x1)],
+        ),
+    ] {
+        home.does("entry.activate", first.clone()).await;
+        let card = home.asked("entry.activate", &next).await;
+        let (_, _, facts) = home.shown(card).await;
+        let labels = [
+            sends_to,
+            less,
+            instead,
+            stays,
+            "No longer sends to",
+            "Instead of",
+        ];
+        let places = facts.iter().filter(|(it, _)| labels.contains(&&**it));
+        let places: Vec<_> = places.map(|(it, value)| (&**it, &**value)).collect();
+        assert_eq!(places, says, "{first} {next}");
+        home.says(card, "deny").await.unwrap();
+        home.does("entry.activate", sends("4.0.0", Some(json!({}))))
+            .await;
+    }
+}
+
 /// A version nobody was told the places of is not run by its name while the
 /// entry is switched off either, and says what helps then: it is chosen.
 #[tokio::test]
