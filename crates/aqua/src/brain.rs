@@ -34,12 +34,14 @@ fn of_turns(catalog: &Catalog, name: &str) -> Option<&'static prima::OpDecl> {
 }
 
 /// What a turn is offered of `tools`: those that are operations a turn may
-/// call, and what a turn does itself. It is an offer, and the Gate decides
-/// every call.
+/// call, and what a turn does itself. One that is of a shared thread alone is
+/// offered where the turn was asked `beside` one. It is an offer, and the Gate
+/// decides every call.
 pub(crate) fn offered(catalog: &Catalog, tools: &[String], beside: bool) -> ToolList {
     let mut names: Vec<String> = Vec::new();
     for name in tools {
-        if of_turns(catalog, name).is_some() && !names.contains(name) {
+        let told = of_turns(catalog, name).and_then(|decl| declared(decl, beside));
+        if told.is_some() && !names.contains(name) {
             names.push(name.clone());
         }
     }
@@ -675,7 +677,11 @@ mod tests {
         let expected = ["run.start", "note.add", "put_cards", "say_aloud"];
         assert_eq!(offered.0, expected);
         let alone = super::offered(&catalog(), &who.tools, false);
-        assert!(!alone.0.contains(&"say_aloud".to_owned()));
+        let beside = super::offered(&catalog(), &who.tools, true);
+        for shared in ["say_aloud", "file.offer", "file.withdraw"] {
+            let is_offered = |tools: &ToolList| tools.0.iter().any(|it| it == shared);
+            assert!(is_offered(&beside) && !is_offered(&alone), "{shared}");
+        }
         for tool in told(&catalog(), &offered, true) {
             assert!(Document::parse(&tool.parameters).is_ok(), "{}", tool.name);
             assert!(!tool.description.is_empty(), "{}", tool.name);
