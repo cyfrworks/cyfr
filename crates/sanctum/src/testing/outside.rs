@@ -90,8 +90,18 @@ impl Outside {
 
     /// The next request is answered so once that is told.
     pub fn answers_once(&self, status: u16, headers: Vec<(String, String)>) -> Sender<()> {
+        self.answers_once_with(status, headers, Vec::new())
+    }
+
+    /// The same, with a body behind the answer.
+    pub fn answers_once_with(
+        &self,
+        status: u16,
+        headers: Vec<(String, String)>,
+        body: Vec<Vec<u8>>,
+    ) -> Sender<()> {
         let (tells, comes) = channel();
-        let answer = (status, headers, Vec::new(), false);
+        let answer = (status, headers, body, false);
         self.script().answers.push_back(Came::Once(comes, answer));
         tells
     }

@@ -101,6 +101,7 @@ async fn stands(home: &Home, named: &str) -> (Option<(BuildState, Option<String>
         from: None,
         functions: None,
         log: None,
+        release: None,
         webhook: None,
     };
     let call = home.admit::<EntryInspect>(args).await;
@@ -135,6 +136,7 @@ async fn log(home: &Home, build: RunId) -> String {
         from: None,
         functions: None,
         log: Some(build),
+        release: None,
         webhook: None,
     };
     let call = home.admit::<EntryInspect>(args).await;
@@ -225,6 +227,7 @@ async fn two_athanors_build_the_same_version_with_other_bytes() {
         from: None,
         functions: None,
         log: None,
+        release: None,
         webhook: None,
     };
     let mut ids = Vec::new();
@@ -483,6 +486,7 @@ async fn a_tincture_made_from_a_built_one_can_be_built() {
             from: None,
             functions: None,
             log: None,
+            release: None,
             webhook: None,
         };
         let call = home.admit::<EntryInspect>(args).await;
@@ -1471,6 +1475,7 @@ impl Live {
             from: None,
             functions: None,
             log: None,
+            release: None,
             webhook: None,
         };
         let call = self.admits::<EntryInspect>(args).await;

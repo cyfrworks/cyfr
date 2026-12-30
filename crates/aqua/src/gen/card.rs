@@ -80,6 +80,7 @@ pub mod card {
             recorded: true,
             resource: None,
             labels: &[("acts", "What to do"), ("thread", "Thread")],
+            whether: &[],
             as_written: &[],
             summary: "Answer, dismiss or change cards of a thread.",
             args_schema: None,
@@ -204,6 +205,7 @@ pub mod card {
                 ("inside", "Inside"),
                 ("thread", "Thread"),
             ],
+            whether: &[],
             as_written: &[],
             summary: "The cards of a thread, in the order they were put there.",
             args_schema: Some(
@@ -302,6 +304,7 @@ pub mod card {
                 ("thread", "Thread"),
                 ("url", "Address"),
             ],
+            whether: &[],
             as_written: &[],
             summary: "Whether a card holds a link, before you are sent to it.",
             args_schema: None,

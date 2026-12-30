@@ -182,12 +182,6 @@ export const turns = {
     "summary": "Gather what was written.",
     "title": "Gather"
   },
-  "note.publish": {
-    "approval": "none",
-    "effect": "external",
-    "summary": "Show a note to everyone here.",
-    "title": "Publish"
-  },
   "note.write": {
     "approval": "scoped",
     "effect": "write",

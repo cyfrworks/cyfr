@@ -184,6 +184,7 @@ fn declared(name: &'static str, effect: Effect, scope: ScopeClass) -> OpDecl {
         resource: None,
         labels: &[],
         as_written: &[],
+        whether: &[],
         summary: "",
         args_schema: None,
         title: "Act",
@@ -643,7 +644,7 @@ fn reads_alone(name: &str) -> bool {
 /// whether the kernel alone sends it.
 #[test]
 fn what_is_signed_for_is_signed_for_under_its_row() {
-    let table: [(Fresh, &[(&str, bool)]); 12] = [
+    let table: [(Fresh, &[(&str, bool)]); 13] = [
         (
             Fresh::ChannelPairing,
             &[("channel.create", true), ("channel.pair", true)],
@@ -670,6 +671,7 @@ fn what_is_signed_for_is_signed_for_under_its_row() {
                 ("toolserver.update", false),
             ],
         ),
+        (Fresh::Publication, &[("entry.publish", false)]),
         (Fresh::QuestionAlwaysAny, &[("system.broaden", true)]),
         (
             Fresh::RegistryChoice,
