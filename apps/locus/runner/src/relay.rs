@@ -82,6 +82,15 @@ pub const MAX_PATH_BYTES: usize = 8192;
 pub const MAX_CALLS: usize = 64;
 pub const MAX_FETCHES: usize = 16;
 
+/// The places of those fetches that have a connection of their own at the
+/// service, which is every pinned one, and how many one has over http and
+/// over https, where TLS holds more of it. The service carries no more at
+/// once: the runner waits for a fetch's places before it asks for its pin
+/// (`Relay::connection`), which is good for a short time only.
+pub const CONNECTION_PLACES: usize = 42;
+pub const PLAIN_PLACES: usize = 3;
+pub const SECURED_PLACES: usize = 7;
+
 /// The most of those calls that guests' imports hold at once
 /// (`crate::host::is_guests`): the other 16 places are only the runner's
 /// own calls', so no number of calls guests start keeps an attach, a
@@ -1191,7 +1200,10 @@ fn read_headers(frame: &Fields<'_>, name: &str) -> Result<Vec<Header>, Fault> {
 /// waiting before it had one leaves nothing behind, and one that stopped
 /// after leaves its call outstanding until the answer, which is then
 /// discarded. A fetch past `MAX_FETCHES` open is refused unsent
-/// (`Unfetched::Busy`): the service closes the channel for either.
+/// (`Unfetched::Busy`): the service closes the channel for either. A pinned
+/// one waits for its connection's places before its pin is asked for
+/// (`Relay::connection`), and an attached one, whose connection is CYFR's,
+/// for none.
 ///
 /// A fetch's answer is held in its `Inbox` as it arrives, whoever reads it:
 /// its head, its body as bytes, never more than the credit the runner
@@ -1215,6 +1227,14 @@ pub struct Relay {
     closed: tokio::sync::watch::Receiver<bool>,
     places: Arc<tokio::sync::Semaphore>,
     guest_places: Arc<tokio::sync::Semaphore>,
+    connections: Arc<tokio::sync::Semaphore>,
+}
+
+/// The places of one fetch's connection (`Relay::connection`), given back as
+/// it is dropped.
+#[derive(Debug)]
+pub struct Connection {
+    _places: tokio::sync::OwnedSemaphorePermit,
 }
 
 enum Command {
@@ -1521,6 +1541,23 @@ impl Relay {
             closed,
             places,
             guest_places: Arc::new(tokio::sync::Semaphore::new(MAX_GUEST_CALLS)),
+            connections: Arc::new(tokio::sync::Semaphore::new(CONNECTION_PLACES)),
+        }
+    }
+
+    /// The places of a pinned fetch's connection, over https or http, once
+    /// enough others of the runner's are over: whoever holds them, as its
+    /// fetch's entry does until its end, may ask for a pin and use it.
+    pub async fn connection(&self, secured: bool) -> Connection {
+        let places = if secured {
+            SECURED_PLACES
+        } else {
+            PLAIN_PLACES
+        };
+        let all = self.connections.clone();
+        let taken = all.acquire_many_owned(places as u32).await;
+        Connection {
+            _places: taken.expect("the relay's places are never closed"),
         }
     }
 

@@ -66,7 +66,9 @@
 // and what it carried reaches the owner so, in the order the connection carried
 // it: each frame of a stream's bytes as one data event, the next handed
 // only once the owner has said with Taken that it took the last, and the
-// ends of streams where they came; the next frame is read only then. What the relay writes past
+// ends of streams where they came. The next frame is read meanwhile and none
+// behind it, except that a piece of the relay stream was taken: a write waits
+// for that, and it is told as it comes. What the relay writes past
 // that waits in the socket, then in the relay, and the spawn's own writes
 // behind it, so nothing a spawn writes waits in this role's memory
 // uncounted. What the connection carried before

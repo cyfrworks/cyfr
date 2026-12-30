@@ -58,6 +58,8 @@ export interface Field {
   like?: string;
   /** Its text is read to the letter: the spaces at its ends are its own. */
   exact?: boolean;
+  /** Told what stands there whenever that was changed, for another field that hangs on it. */
+  typed?(text: string): void;
   /** A control of its own, of several parts, in the place of one of `kind`. */
   make?(): Control;
 }
@@ -613,11 +615,12 @@ export function turns(): () => () => boolean {
 export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" | "pair_form" | "share_form", then: Listing) =>
   button(label, () => fills(page, () => kernel.form(act), () => then.again()), { class: "primary" });
 
-/** Has the kernel's own form that `opens` filled in, says where it waits for a signature, and goes on with `then` once it is done. */
-export async function fills(page: Page, opens: () => ReturnType<Kernel["form"]>, then: () => unknown): Promise<void> {
+/** Has the kernel's own form that `opens` filled in, says where it waits for a signature, and goes on with `then` once it is done. Resolves to how it ended. */
+export async function fills(page: Page, opens: () => ReturnType<Kernel["form"]>, then: () => unknown): Promise<Awaited<ReturnType<Kernel["form"]>>["state"] | undefined> {
   const filled = await page.does(opens);
   if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
   if (filled?.state === "done") await then();
+  return filled?.state;
 }
 
 /** One thing in a list: what it is, how it stands, and what can be done with it. */
@@ -673,7 +676,7 @@ export function holds(field: HTMLInputElement | HTMLTextAreaElement | HTMLSelect
 const MANY = 12;
 
 /** A choice of one among `choices`, by what they are called: no person types what stands for one. */
-export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Omit<Control, "read" | "wants"> & { read(): string | undefined; wants(): string | undefined } {
+export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Omit<Control, "read" | "wants"> & { read(): string | undefined; wants(): string | undefined; empties(): void } {
   let value = first;
   const find = el("input", { type: "search", "aria-label": `Find: ${label}`, placeholder: "Find", autocomplete: "off" });
   const select = el("select", { "aria-label": label });
@@ -721,6 +724,11 @@ export function picker(label: string, choices: Choices, { value: first = "", opt
     clear() {
       value = first;
       find.value = "";
+      show();
+    },
+    /** Nothing is chosen any more, not even what it began with. */
+    empties() {
+      value = "";
       show();
     },
   };
@@ -777,7 +785,7 @@ export function offersPeople({ people }: Ground, choices: Choices, folded: HTMLD
   people.says(folded, () => void ((folded.open || choices.state === "whole") && choices.anew()));
 }
 
-function control({ kind = "text", value, options = [], choices, optional, like, exact, make }: Field, label: string): Control {
+function control({ kind = "text", value, options = [], choices, optional, like, exact, typed: tells, make }: Field, label: string): Control {
   if (make) return make();
   const first = value === undefined ? "" : String(value);
   if (choices) return picker(label, choices, { value: first, ...(optional ? { optional } : {}) });
@@ -788,6 +796,7 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
   }
   const element =
     kind === "choice" ? el("select", {}, ...options.map(([of, label]) => el("option", { value: of }, label))) : kind === "source" ? el("textarea", { rows: "16", class: "source", spellcheck: "false" }) : kind === "long" || kind === "json" ? el("textarea", { rows: "4", placeholder: like }) : el("input", { type: kind === "number" ? "number" : "text", placeholder: like, autocomplete: "off" });
+  if (tells) element.addEventListener("change", () => tells(element.value));
   const stands = holds(element, kind === "choice" ? first || (options[0]?.[0] ?? "") : first);
   const read = (): Value => {
     // What nobody touched is read as it was given, whatever the control made of it.
@@ -803,5 +812,9 @@ function control({ kind = "text", value, options = [], choices, optional, like, 
       return undefined;
     }
   };
-  return { element, read, clear: () => void (element.value = kind === "choice" ? element.value : first) };
+  const clear = () => {
+    element.value = kind === "choice" ? element.value : first;
+    tells?.(element.value);
+  };
+  return { element, read, clear };
 }

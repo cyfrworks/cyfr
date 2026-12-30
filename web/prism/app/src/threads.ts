@@ -24,6 +24,8 @@ export type Answers = "known" | "asked" | { unknown: string };
 export interface Stands {
   /** One of the person's own, as the home lists it. */
   listed?: Thread;
+  /** Of the one of a day: which day. */
+  day?: number;
   /** What someone titled it, if anyone did. It is never what the other of a pair is called. */
   title?: string;
   /** Of a pair: who the other one is. */
@@ -53,7 +55,7 @@ const named = (title: string | undefined): { title?: string } => {
   return seen === undefined ? {} : { title: seen };
 };
 /** How one of the person's own stands, by its row. */
-const own = (listed: Thread): Stands => ({ listed, archived: listed.archived, ...named(listed.title) });
+const own = (listed: Thread): Stands => ({ listed, archived: listed.archived, ...(listed.kind === "daily" && listed.day !== undefined && { day: listed.day }), ...named(listed.title) });
 /** The name right after `thread`'s, whether or not a thread has it: what was made before that begins with this one. */
 function after(thread: string): string {
   const digits = [...thread];
@@ -180,7 +182,7 @@ export class Threads {
 
   /** The thread of the day `of`: null where there is none, and nothing where that is not known. */
   daily(of: number): string | null | undefined {
-    for (const [id, { listed }] of this.#said) if (listed?.kind === "daily" && listed.day === of) return id;
+    for (const [id, is] of this.#said) if (is.day === of) return id;
     return this.#isWhole ? null : undefined;
   }
 
@@ -207,9 +209,9 @@ export class Threads {
   async look(): Promise<void> {
     const looking = ++this.#looking;
     const thread = this.#here;
-    const before = thread === undefined ? undefined : this.#said.get(thread)?.listed;
+    const { listed: before, day: of } = (thread !== undefined && this.#said.get(thread)) || {};
     const reading = this.#readings.own;
-    const isKnown = thread === undefined || !thread.startsWith("thr_") || (before !== undefined && before.member === undefined);
+    const isKnown = thread === undefined || !thread.startsWith("thr_") || of !== undefined || (before !== undefined && before.member === undefined);
     this.#answers = isKnown ? "known" : "asked";
     this.#changed();
     // One that is not listed just now is read by itself all the same where what is known of it is old.
@@ -320,10 +322,17 @@ export class Threads {
     this.#draw();
   }
 
-  /** `thread` is the one that is open, once the home said which it is: today's too is one of its day, and stays that as the day ends. The list that is shown may be of others, so it is read by itself where it is in none. */
+  /** `thread` was made by what its person said today: it is today's, whatever can be read of it by now. */
+  begun(thread: string): void {
+    if (!this.#said.has(thread)) this.#said.set(thread, { day: day() });
+  }
+
+  /** `thread` is the one that is open: today's too is one of its day, and stays that as the day ends. The list that is shown may be of others, so it is read by itself where it is in none. */
   opens(thread: string): void {
-    if (this.#here === thread) return;
-    if (!this.#said.get(thread)?.listed) return void this.#finds(thread);
+    if (isShared(thread)) return;
+    const is = this.#said.get(thread);
+    if (!is?.listed) void this.#finds(thread);
+    if (this.#here === thread || (!is?.listed && is?.day === undefined)) return;
     this.#here = thread;
     void this.look();
     this.#draw();
