@@ -126,13 +126,14 @@ export async function run(doc, env) {
     only(doc, "added")
   }
   const button = $(doc, "add")
-  button.addEventListener("click", () =>
-    attempt(doc, button, "ask-error", async () => {
-      if ((await flow.sign()) === "listed") return only(doc, "added")
-      only(doc, "sending")
-      await attempt(doc, $(doc, "retry"), "sending-error", send)
-    })
-  )
   const retry = $(doc, "retry")
+  button.addEventListener("click", async () => {
+    let signed = null
+    await attempt(doc, button, "ask-error", async () => (signed = await flow.sign()))
+    if (signed === "listed") only(doc, "added")
+    if (signed !== "signed") return
+    only(doc, "sending")
+    await attempt(doc, retry, "sending-error", send)
+  })
   retry.addEventListener("click", () => attempt(doc, retry, "sending-error", send))
 }
