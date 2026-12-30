@@ -155,6 +155,9 @@ pub struct Crewed {
 /// What a revision is, for writing one.
 struct Content<'a> {
     text: &'a str,
+    /// Whether that is its person's own, of one a release has a text for: also
+    /// where the two read alike.
+    own: bool,
     tools: Option<&'a [String]>,
     brain: Option<&'a Brain>,
 }
@@ -164,6 +167,7 @@ impl<'a> Content<'a> {
     const fn told(text: &'a str) -> Self {
         Self {
             text,
+            own: false,
             tools: None,
             brain: None,
         }
@@ -173,7 +177,11 @@ impl<'a> Content<'a> {
     fn digest(&self) -> Result<Digest, Refusal> {
         let brain = self.brain.map(serde_json::to_value).transpose();
         let brain = brain.map_err(|_| UNREADABLE)?;
-        let all = serde_json::json!([self.text, self.tools, brain]);
+        let all = if self.own {
+            serde_json::json!([self.text, self.tools, brain, "own"])
+        } else {
+            serde_json::json!([self.text, self.tools, brain])
+        };
         Ok(Digest::of(all.to_string().as_bytes()))
     }
 }
@@ -314,13 +322,20 @@ fn unwritten() -> Member {
     }
 }
 
-/// The text the release has of `name`, which stands as `row`: none but the
-/// soul and the rules came with one.
-fn release_text(
+/// What a release has of the soul or the rules.
+struct Brought {
+    /// The revision it brought them as, and 0 where none did.
+    revision: u64,
+    text: String,
+}
+
+/// What the release has of `name`, which stands as `row`: none but the soul and
+/// the rules came with anything.
+fn brought(
     rows: &impl ScopedRead,
     name: &str,
     row: Option<&CrewRow>,
-) -> Result<Option<String>, Refusal> {
+) -> Result<Option<Brought>, Refusal> {
     let unshipped = match name {
         SOUL => AS_SHIPPED,
         RULES => "",
@@ -330,9 +345,27 @@ fn release_text(
         Some(_) => rows.one(CREW_SHIPPED, [("name", Value::Text(name))])?,
         None => None,
     };
-    Ok(Some(
-        brought.map_or_else(|| unshipped.to_owned(), |row| row.text),
-    ))
+    let unshipped = || Brought {
+        revision: 0,
+        text: unshipped.to_owned(),
+    };
+    Ok(Some(brought.map_or_else(unshipped, |row| Brought {
+        revision: row.revision,
+        text: row.text,
+    })))
+}
+
+/// Whether the text of `row` is its person's own, of one that came with
+/// `brought`: another than that, or the same, chosen to stay as it is.
+fn has_own_text(row: &CrewRow, brought: &Brought) -> Result<bool, Refusal> {
+    let (tools, brain) = (said_tools(row)?, said_brain(row)?);
+    let kept = Content {
+        text: &row.text,
+        own: true,
+        tools: tools.as_deref(),
+        brain: brain.as_ref(),
+    };
+    Ok(row.text != brought.text || row.content == kept.digest()?.to_string())
 }
 
 /// Writes a revision of `name`, and puts `name` at it unless it stands beside
@@ -528,14 +561,23 @@ impl Crew {
         if args.seen != at {
             return Ok(CrewSetAnswer::Changed { revision: at });
         }
-        let release = release_text(rows, name, stands.as_ref())?;
+        let release = brought(rows, name, stands.as_ref())?;
         let is_new = stands.is_none() && release.is_none();
         if is_new && after(rows, "member", "", MOST)?.len() as u64 >= MOST {
             return Err(TOO_MANY);
         }
-        let text = args.text.as_ref().or(release.as_ref()).ok_or(NEEDS_TEXT)?;
+        // Their own words are given up for those that were seen, and no others.
+        if let (Some(row), Some(release), None) = (&stands, &release, &args.text)
+            && has_own_text(row, release)?
+            && args.release != Some(release.revision)
+        {
+            return Ok(CrewSetAnswer::Changed { revision: at });
+        }
+        let comes = release.as_ref().map(|it| &it.text);
+        let text = args.text.as_ref().or(comes).ok_or(NEEDS_TEXT)?;
         let content = Content {
             text,
+            own: args.text.is_some() && comes.is_some(),
             tools: args.tools.as_deref(),
             brain: args.brain.as_ref(),
         };
@@ -544,7 +586,7 @@ impl Crew {
             (Some(row), _) => {
                 row.retired == retired && row.content == content.digest()?.to_string()
             }
-            (None, Some(release)) => content.digest()? == Content::told(release).digest()?,
+            (None, Some(release)) => content.digest()? == Content::told(&release.text).digest()?,
             (None, None) => false,
         };
         if !is_as_it_is {
@@ -560,7 +602,7 @@ impl Crew {
                 retired,
                 shipped: stands.as_ref().and_then(|row| row.shipped.as_deref()),
                 goes: Goes::There {
-                    offered: offered.filter(|_| release.as_ref() != Some(text)),
+                    offered: offered.filter(|_| comes != Some(text)),
                 },
             };
             let revision = revise(rows, (name, kind), &content, stands.as_ref(), set)?;
@@ -572,12 +614,17 @@ impl Crew {
     /// `name` as its person chose it, with what the release has of the rest.
     pub fn inspect(rows: &impl ScopedRead, name: &str) -> Result<Whole, Refusal> {
         let row = one(rows, name)?;
-        let text = release_text(rows, name, row.as_ref())?;
+        let brought = brought(rows, name, row.as_ref())?;
+        let own = match (&row, &brought) {
+            (Some(row), Some(brought)) => has_own_text(row, brought)?,
+            _ => true,
+        };
         let is_told_only = name == RULES;
         let release = Release {
             brain: (!is_told_only).then(default_brain),
+            revision: brought.as_ref().map_or(0, |it| it.revision),
             tools: (!is_told_only).then(|| unsaid_tools(name)),
-            text,
+            text: brought.map(|it| it.text),
         };
         let Some(row) = row else {
             // What came with no release is there once somebody wrote it.
@@ -601,7 +648,7 @@ impl Crew {
             offered: row.offered.is_some(),
             retired: row.retired,
             revision: row.revision,
-            text: (release.text.as_ref() != Some(&row.text)).then(|| row.text.clone()),
+            text: own.then(|| row.text.clone()),
             tools: said_tools(&row)?,
             release,
         })
@@ -635,7 +682,8 @@ impl Crew {
                 brings(&brought, false, there)?;
                 continue;
             };
-            let follows = release_text(rows, name, Some(row))?.as_ref() == Some(&row.text);
+            let had = self::brought(rows, name, Some(row))?.ok_or(UNREADABLE)?;
+            let follows = !has_own_text(row, &had)?;
             let (tools, brain) = (said_tools(row)?, said_brain(row)?);
             if follows && tools.is_none() && brain.is_none() {
                 brings(&brought, row.retired, there)?;
@@ -647,6 +695,7 @@ impl Crew {
             if follows {
                 let content = Content {
                     text,
+                    own: false,
                     tools: tools.as_deref(),
                     brain: brain.as_ref(),
                 };

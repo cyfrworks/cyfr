@@ -58,6 +58,7 @@ async function fill(on: Page, title: string, values: Record<string, string | boo
     const control = field.tagged("input", "select", "textarea")[0] as Page;
     if (typeof value === "boolean") control.checked = value;
     else control.value = value;
+    control.dispatch("input");
   }
   made.open = true;
   made.button(title).click();
@@ -864,7 +865,7 @@ test("a file of a message's is shown once it is asked for, as a picture or as it
 
 const CAME = { brain: { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5.2" } }, tools: ["note.add"] };
 /** One of the crew whole, with what its person chose in `has`. */
-const whole = (name: string, revision: number, has: Json, release: Json = CAME) => ({ name, revision, retired: false, offered: false, release, ...has });
+const whole = (name: string, revision: number, has: Json, release: Json = CAME) => ({ name, revision, retired: false, offered: false, release: { revision: 1, ...release }, ...has });
 /** What is asked of the home once the form of `one` was filled in with `values`, and what the form says. */
 async function changesCrew(one: ReturnType<typeof whole>, values: Json) {
   const member = { ...CAME, text: "", ...one, shipped: false };
@@ -880,31 +881,33 @@ async function changesCrew(one: ReturnType<typeof whole>, values: Json) {
 
 test("what nobody chose of one of the crew is shown as CYFR comes with it, and is chosen by no other change", async () => {
   const labels = words("crew.set").labels as Record<"text" | "tools" | "brain" | "retired", string>;
-  const [Reagent, Model, Program, Words, Uses] = ["For a model: the reagent that asks it", "Which model", "For a program: its name", "What it is told", "What it may use"];
+  const [Reagent, Model, Program] = ["For a model: the reagent that asks it", "Which model", "For a program: its name"];
   const release = { ...CAME, text: "You are Aqua." };
   const aqua = (has: Json = {}) => whole("aqua", 2, has, release);
-  const as = { name: "aqua", seen: 2 };
+  const as = { name: "aqua", seen: 2, release: 1 };
+  const own = { name: "aqua", seen: 2 };
   const sends = async (has: Json, values: Json) => (await changesCrew(aqua(has), values)).sent;
   assert.deepEqual(await sends({}, {}), [as]);
   // Another sentence is their own, and chooses no model and no tools.
-  assert.deepEqual(await sends({}, { [labels.text]: "Be brief." }), [{ ...as, text: "Be brief." }]);
+  assert.deepEqual(await sends({}, { [labels.text]: "Be brief." }), [{ ...own, text: "Be brief." }]);
   assert.deepEqual(await sends({}, { [labels.tools]: "file.read, note.add" }), [{ ...as, tools: ["file.read", "note.add"] }]);
-  assert.deepEqual(await sends({}, { [Uses]: "own", [labels.tools]: "" }), [{ ...as, tools: [] }]);
+  assert.deepEqual(await sends({ tools: ["note.add"] }, { [labels.tools]: "" }), [{ ...as, tools: [] }]);
   assert.deepEqual(await sends({}, { [labels.brain]: "model", [Reagent]: "r:local.openrouter:2.0.4", [Model]: "m-1" }), [{ ...as, brain: { model: { reagent: "r:local.openrouter:2.0.4", model: "m-1" } } }]);
   // What they chose goes with every change until they choose what CYFR comes with.
   const program = { name: "claude", effort: "high", access: "plan" };
   const mine = { text: "Mine.", tools: ["file.read"], brain: { program } };
-  assert.deepEqual(await sends(mine, { [Model]: "opus" }), [{ ...as, ...mine, brain: { program: { ...program, model: "opus" } } }]);
-  assert.deepEqual(await sends(mine, { [Words]: "release" }), [{ ...as, tools: mine.tools, brain: mine.brain }]);
-  assert.deepEqual(await sends(mine, { [Words]: "release", [Uses]: "release", [labels.brain]: "release" }), [as]);
-  assert.deepEqual(await sends(mine, { [labels.brain]: "program", [Program]: "codex" }), [{ ...as, ...mine, brain: { program: { name: "codex" } } }]);
+  assert.deepEqual(await sends(mine, { [Model]: "opus" }), [{ ...own, ...mine, brain: { program: { ...program, model: "opus" } } }]);
+  // A program goes with its model, effort and access, and another begins with its own.
+  const opus = { ...mine, brain: { program: { ...program, model: "opus" } } };
+  assert.deepEqual(await sends(opus, { [Program]: "codex" }), [{ ...own, ...mine, brain: { program: { name: "codex" } } }]);
+  assert.deepEqual(await sends(opus, { [Program]: "codex", [Model]: "gpt-5.2" }), [{ ...own, ...mine, brain: { program: { name: "codex", model: "gpt-5.2" } } }]);
 
   const half = await changesCrew(aqua(), { [labels.brain]: "model", [Reagent]: "r:local.openrouter:2.0.4" });
   assert.deepEqual([half.sent, half.trouble], [[], "Say which model it is, and which reagent asks it."]);
   // One is let go of for the other, and nothing that was filled in for the one that is not chosen is dropped unsaid.
   const gpt = { brain: { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } } };
   assert.deepEqual(await sends(gpt, { [labels.brain]: "program", [Program]: "claude" }), [{ ...as, brain: { program: { name: "claude" } } }]);
-  assert.deepEqual(await sends(mine, { [labels.brain]: "model", [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), [{ ...as, ...mine, ...gpt }]);
+  assert.deepEqual(await sends(mine, { [labels.brain]: "model", [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), [{ ...own, ...mine, ...gpt }]);
   const [kept, named] = [await changesCrew(aqua(mine), { [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), await changesCrew(aqua(gpt), { [Program]: "claude" })];
   assert.deepEqual([kept.sent, named.sent], [[], []]);
   assert.match(kept.trouble ?? "", /named a reagent, and chose a program/);
@@ -915,8 +918,40 @@ test("what nobody chose of one of the crew is shown as CYFR comes with it, and i
   // Their Aqua itself stays. One they added has no words but their own, and may be retired.
   assert.ok(!half.labels.includes(labels.retired));
   const ada = await changesCrew(whole("Ada", 3, { text: "Be brief." }), { [labels.retired]: true });
-  assert.ok(!ada.labels.includes(Words));
+  assert.equal(ada.labels.filter((label) => label === "Whose").length, 1);
   assert.deepEqual(ada.sent, [{ name: "Ada", seen: 3, text: "Be brief.", retired: true }]);
+});
+
+test("a part is its person's own or as CYFR comes with it by the choice that is shown, whatever was typed", async () => {
+  const labels = words("crew.set").labels as Record<"text" | "tools", string>;
+  /** What is sent of the words and the tools, once each was typed in or chosen as `does` says. */
+  const sends = async (has: Json, does: (choice: Page, typed: Page) => void) => {
+    const one = whole("aqua", 2, has, { ...CAME, text: "You are Aqua." });
+    const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [{ ...CAME, text: "", ...one, shipped: false }] } }, "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "aqua" ? one : whole(name, 1, {}, { text: "Be kind." }) } }), "crew.set": { set: { revision: 9 } } });
+    const made = await shown(settings(on, "aqua"));
+    made.button("Change").click();
+    for (let turn = 0; turn < 3; turn++) await settle();
+    const open = form(made, "Change aqua");
+    const parts = open.tagged("fieldset");
+    assert.equal(parts.length, 2);
+    for (const part of parts) does(part.tagged("select")[0] as Page, part.tagged("input", "textarea")[0] as Page);
+    await fill(made, "Change aqua", {});
+    const { text, tools, release } = kernel.asked("crew.set")[0] as Json;
+    return { text, tools, release };
+  };
+  const types = (typed: Page, value: string) => ((typed.value = value), typed.dispatch("input"));
+  const chooses = (choice: Page, value: string) => ((choice.value = value), choice.dispatch("change"));
+  const release = { text: undefined, tools: undefined, release: 1 };
+  assert.deepEqual(await sends({}, () => {}), release);
+  // Whoever types has words of their own, and the choice says so. Chosen again, the release's are had, and what was typed is a draft.
+  assert.deepEqual(await sends({}, (choice, typed) => (types(typed, "note.list"), assert.equal(choice.value, "own"))), { text: "note.list", tools: ["note.list"], release: undefined });
+  assert.deepEqual(await sends({}, (choice, typed) => (types(typed, "note.list"), chooses(choice, "release"))), release);
+  // Nothing is typed, and what is there is to stay as it is.
+  assert.deepEqual(await sends({}, (choice) => chooses(choice, "own")), { text: "You are Aqua.", tools: ["note.add"], release: undefined });
+  const mine = { text: "Mine.", tools: ["file.read"] };
+  assert.deepEqual(await sends(mine, () => {}), { ...mine, release: undefined });
+  assert.deepEqual(await sends(mine, (choice) => chooses(choice, "release")), release);
+  assert.ok(labels.text && labels.tools);
 });
 
 test("one who is added to the crew is given what CYFR comes with, unless something is named", async () => {
@@ -956,7 +991,51 @@ test("the words a release has for a changed Aqua or its rules stand beside them,
   own.button("Take these words").click();
   await settle();
   await twice(await opens("Change"), "Put all of it back as CYFR comes with it");
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "rules", seen: 4 }, { name: "aqua", seen: 2, brain: model }, { name: "aqua", seen: 2 }]);
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "rules", seen: 4, release: 1 }, { name: "aqua", seen: 2, release: 1, brain: model }, { name: "aqua", seen: 2, release: 1 }]);
+});
+
+test("words a release has brought since are shown before they are taken", async () => {
+  let held: Json = { ...whole("rules", 4, { text: "Be kind." }, { text: "Be careful." }), offered: true };
+  const aqua = whole("aqua", 2, {}, { ...CAME, text: "You are Aqua." });
+  const { ground: on, kernel } = await ground({
+    "crew.list": { crew: { members: [{ ...CAME, ...aqua, text: "", shipped: true }] } },
+    "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "rules" ? held : aqua } }),
+    "crew.set": ({ release }: Json) => (release === held.release.revision ? { set: { revision: 5 } } : { changed: { revision: 4 } }),
+  });
+  const made = await shown(settings(on, "aqua"));
+  made.button("Change the rules").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  held = { ...held, release: { revision: 5, text: "Be very careful." } };
+  const take = async () => {
+    (made.classed("ships")[0] as Page).button("Take these words").click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  await take();
+  assert.equal(made.classed("ships")[0]?.tagged("pre")[0]?.textContent, "Be very careful.");
+  assert.match(made.classed("trouble").map((one) => one.textContent).join(), /changed since you opened this, and nothing was done/);
+  await take();
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "rules", seen: 4, release: 1 }, { name: "rules", seen: 4, release: 5 }]);
+  assert.equal(made.classed("ships").length, 0);
+});
+
+test("all that was changed elsewhere of a program is shown before it is written over, and what no form asks for stays as it is now", async () => {
+  const at = (revision: number, program: Json) => whole("Ada", revision, { text: "Be brief.", brain: { program: { name: "claude", ...program } } });
+  let held = at(3, { model: "opus", effort: "low" });
+  const { ground: on, kernel } = await ground({
+    "crew.list": { crew: { members: [{ ...CAME, ...held, shipped: false }] } },
+    "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "Ada" ? held : whole(name, 1, {}, { text: "Be kind." }) } }),
+    "crew.set": ({ seen }: Json) => (seen === held.revision ? { set: { revision: seen + 1 } } : { changed: { revision: held.revision } }),
+  });
+  const made = await shown(settings(on, "aqua"));
+  made.button("Change").click();
+  for (let turn = 0; turn < 3; turn++) await settle();
+  held = at(4, { model: "sonnet", effort: "high", access: "plan" });
+  await fill(made, "Change Ada", { [words("crew.set").labels.text as string]: "Be kind." });
+  const open = form(made, "Change Ada");
+  assert.deepEqual(open.tagged("dd").map((of) => of.textContent), ["the program claude, model sonnet, effort high, access plan"]);
+  open.button("Save mine over it").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual(kernel.asked("crew.set").at(-1), { name: "Ada", seen: 4, text: "Be kind.", brain: { program: { name: "claude", model: "opus", effort: "high", access: "plan" } } });
 });
 
 test("a crew member who was changed elsewhere is not saved over unseen: what was typed stays, and what is there now is shown", async () => {

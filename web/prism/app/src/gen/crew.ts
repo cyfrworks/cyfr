@@ -19,6 +19,7 @@ export type CrewListAnswer = { crew: { members: Array<Member>; next?: Name } };
 export interface CrewSetArgs {
   brain?: Brain;
   name: Name;
+  release?: Revision;
   retired?: boolean;
   seen: Revision;
   text?: Text;
@@ -55,6 +56,7 @@ export interface Program {
 
 export interface Release {
   brain?: Brain;
+  revision: Revision;
   text?: Text;
   tools?: Tools;
 }
@@ -110,6 +112,7 @@ export const operations = {
       "labels": {
         "brain": "Thinks with",
         "name": "Who",
+        "release": "In the words of",
         "retired": "Retired",
         "seen": "Changed from",
         "text": "Told",

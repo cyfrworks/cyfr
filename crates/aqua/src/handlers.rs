@@ -1067,6 +1067,7 @@ mod tests {
         let args = crate::ops::CrewSetArgs {
             brain: Some(brain),
             name,
+            release: None,
             retired: None,
             seen: crew.revision,
             text: None,

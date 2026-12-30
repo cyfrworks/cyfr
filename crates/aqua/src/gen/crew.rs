@@ -161,6 +161,12 @@ pub mod crew {
             deserialize_with = "::prima::op::present",
             skip_serializing_if = "Option::is_none"
         )]
+        pub release: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
         pub retired: Option<bool>,
         pub seen: u64,
         #[serde(
@@ -188,6 +194,14 @@ pub mod crew {
                 ::prima::op::check_within("brain", value)?;
             }
             ::prima::op::check_text("name", &self.name, 1, 64)?;
+            if let Some(value) = &self.release {
+                ::prima::op::check_integer(
+                    "release",
+                    i128::from(*value),
+                    0,
+                    9007199254740991,
+                )?;
+            }
             ::prima::op::check_integer(
                 "seen",
                 i128::from(self.seen),
@@ -248,6 +262,7 @@ pub mod crew {
             labels: &[
                 ("brain", "Thinks with"),
                 ("name", "Who"),
+                ("release", "In the words of"),
                 ("retired", "Retired"),
                 ("seen", "Changed from"),
                 ("text", "Told"),
@@ -409,6 +424,7 @@ pub mod crew {
             skip_serializing_if = "Option::is_none"
         )]
         pub brain: Option<Brain>,
+        pub revision: u64,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -433,6 +449,12 @@ pub mod crew {
             if let Some(value) = &self.brain {
                 ::prima::op::check_within("brain", value)?;
             }
+            ::prima::op::check_integer(
+                "revision",
+                i128::from(self.revision),
+                0,
+                9007199254740991,
+            )?;
             if let Some(value) = &self.text {
                 ::prima::op::check_text("text", value, 0, 16384)?;
             }

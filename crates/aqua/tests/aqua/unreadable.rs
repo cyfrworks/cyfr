@@ -8,7 +8,8 @@ use std::collections::BTreeSet;
 
 use aqua::ops::thread::ThreadEvent;
 use aqua::ops::{
-    CrewHandlers, CrewSet, CrewSetAnswer, ThreadCreate, ThreadCreateAnswer, ThreadHandlers,
+    CrewHandlers, CrewInspect, CrewInspectAnswer, CrewSet, CrewSetAnswer, ThreadCreate,
+    ThreadCreateAnswer, ThreadHandlers,
 };
 use aqua::testkit::delivers;
 use arca::testkit::by_hand;
@@ -100,11 +101,7 @@ async fn nobody_answers_for_one_who(breaks: &str, mends: &str) {
     let place = Place::new();
     let (home, lease) = opens(&place);
     testing::resident(&home.sanctum, me()).await;
-    sets(
-        &home,
-        json!({ "name": "ada", "seen": 0, "text": "You are Ada." }),
-    )
-    .await;
+    sets(&home, json!({ "name": "ada", "text": "You are Ada." })).await;
     let caller = person(me());
     let with = json!({ "title": "Sums", "member": "ada" });
     let thread = admitted::<ThreadCreate>(&home, me(), "t1", &with).await;
@@ -131,7 +128,7 @@ async fn nobody_answers_for_one_who(breaks: &str, mends: &str) {
     home.stop(me(), thread).await.unwrap();
     sets(
         &home,
-        json!({ "name": "ada", "seen": 1, "text": "You are Ada.", "retired": true }),
+        json!({ "name": "ada", "text": "You are Ada.", "retired": true }),
     )
     .await;
     let more = json!({ "body": "And 3+3?", "thread": thread });
@@ -267,8 +264,16 @@ async fn answers(home: &Home, thread: ThreadId, nth: usize) -> Option<String> {
     }
 }
 
-/// `me` changes their crew.
-async fn sets(home: &Home, args: serde_json::Value) {
+/// `me` changes what `args` says of one of their crew, and leaves the rest.
+async fn sets(home: &Home, mut args: serde_json::Value) {
+    let looks = json!({ "name": args["name"] });
+    let looks = admitted::<CrewInspect>(home, me(), "i", &looks).await;
+    let stands = CrewHandlers::inspect(&*home.aqua, looks).await.ok();
+    let stands = stands.map(|CrewInspectAnswer::Crew { crew }| crew);
+    args["seen"] = stands.as_ref().map_or(0, |it| it.revision).into();
+    if let (None, Some(text)) = (args.get("text"), stands.and_then(|it| it.text)) {
+        args["text"] = text.into();
+    }
     let call = admitted::<CrewSet>(home, me(), "s", &args).await;
     let set = CrewHandlers::set(&*home.aqua, call).await;
     assert!(matches!(set, Ok(CrewSetAnswer::Set { .. })), "{args}");

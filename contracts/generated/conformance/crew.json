@@ -10,7 +10,9 @@
               "crew": {
                 "name": "a",
                 "offered": false,
-                "release": {},
+                "release": {
+                  "revision": 0
+                },
                 "retired": false,
                 "revision": 0
               }
@@ -38,6 +40,7 @@
                       "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
                     }
                   },
+                  "revision": 9007199254740991,
                   "text": {
                     "$repeat": [
                       "a",
@@ -313,6 +316,7 @@
               }
             },
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "release": 9007199254740991,
             "retired": true,
             "seen": 9007199254740991,
             "text": {
@@ -353,6 +357,7 @@
               }
             },
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            9007199254740991,
             true,
             9007199254740991,
             {
@@ -1093,6 +1098,59 @@
           },
           "expect": "refused",
           "why": "name a number"
+        },
+        {
+          "args": {
+            "name": "a",
+            "seen": 0
+          },
+          "expect": "accepted",
+          "why": "release left out"
+        },
+        {
+          "args": {
+            "name": "a",
+            "release": null,
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "release null"
+        },
+        {
+          "args": {
+            "name": "a",
+            "release": -1,
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "release one below its least"
+        },
+        {
+          "args": {
+            "name": "a",
+            "release": 9007199254740992,
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "release one past its most"
+        },
+        {
+          "args": {
+            "name": "a",
+            "release": 0.5,
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "release a fraction"
+        },
+        {
+          "args": {
+            "name": "a",
+            "release": "0",
+            "seen": 0
+          },
+          "expect": "refused",
+          "why": "release a text"
         },
         {
           "args": {

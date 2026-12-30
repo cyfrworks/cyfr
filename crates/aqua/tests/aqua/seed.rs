@@ -406,10 +406,9 @@ async fn an_athanor_whose_crew_does_not_read_is_given_up_on_for_that() {
 /// What `me` changes of `name`, on what it is now, as they are answered.
 async fn changes(home: &Home, name: &str, mut args: serde_json::Value) -> Whole {
     args["name"] = name.into();
-    args["seen"] = looks_at(home, name)
-        .await
-        .map_or(0, |it| it.revision)
-        .into();
+    let stands = looks_at(home, name).await;
+    args["seen"] = stands.as_ref().map_or(0, |it| it.revision).into();
+    args["release"] = stands.map_or(0, |it| it.release.revision).into();
     let gate = home.sanctum.gate();
     let caller = person(me());
     let call = gate.admit::<CrewSet>(&caller, raw(&args, "s")).await;
@@ -484,6 +483,69 @@ async fn a_person_sees_what_a_release_offers_and_has_it_back_as_it_came() {
         brings(&home, &Release::of("v3")).await;
         assert_eq!(stands().await, (None, false, ships("v3")));
         assert_eq!(stands_at(&home, name).await.content, ships("v3").unwrap());
+    }
+}
+
+/// The words a release brought are taken by whoever was shown them. Another
+/// release came since, with others: nothing is changed, and those are shown.
+/// The same goes for whoever has all of it back.
+#[tokio::test]
+async fn words_of_a_release_are_taken_as_they_were_shown_or_not_at_all() {
+    for more in [json!({}), json!({ "tools": ["note.add"] })] {
+        let home = home(Scripted::default());
+        brings(&home, &Release::of("v1")).await;
+        let mine = changes(&home, SOUL, json!({ "text": "Mine." })).await;
+        brings(&home, &Release::of("v2")).await;
+        let shown = looks_at(&home, SOUL).await.unwrap();
+        brings(&home, &Release::of("v3")).await;
+        let takes = async |release: Option<u64>| {
+            let mut args = more.clone();
+            (args["name"], args["seen"]) = (SOUL.into(), mine.revision.into());
+            if let Some(release) = release {
+                args["release"] = release.into();
+            }
+            let args: CrewSetArgs = serde_json::from_value(args).unwrap();
+            writes(&home, move |rows| Crew::set(rows, &args)).await
+        };
+        for old in [Some(shown.release.revision), None] {
+            let answer = takes(old).await;
+            assert_eq!(
+                answer,
+                CrewSetAnswer::Changed {
+                    revision: mine.revision
+                }
+            );
+        }
+        let now = looks_at(&home, SOUL).await.unwrap();
+        assert_eq!(now.text.as_deref(), Some("Mine."));
+        assert_eq!(now.release.text.as_deref(), Some("The soul, v3."));
+        let answer = takes(Some(now.release.revision)).await;
+        assert!(matches!(answer, CrewSetAnswer::Set { .. }));
+        let now = looks_at(&home, SOUL).await.unwrap();
+        assert_eq!((now.text, now.offered), (None, false));
+        assert_eq!(stands_at(&home, SOUL).await.content, "The soul, v3.");
+    }
+}
+
+/// Whoever wants the words to stay as they are has them as their own, though
+/// they read as the release's do. The next release is offered beside them.
+#[tokio::test]
+async fn words_that_were_chosen_to_stay_do_though_they_read_as_the_release_s() {
+    for (name, of) in [(SOUL, "soul"), (RULES, "rules")] {
+        let home = home(Scripted::default());
+        let ships = |release: &str| Some(format!("The {of}, {release}."));
+        brings(&home, &Release::of("v1")).await;
+        let kept = changes(&home, name, json!({ "text": ships("v1") })).await;
+        assert_eq!((&kept.text, kept.offered), (&ships("v1"), false));
+        // Said again it makes no revision.
+        let again = changes(&home, name, json!({ "text": ships("v1") })).await;
+        assert_eq!(again.revision, kept.revision);
+        brings(&home, &Release::of("v2")).await;
+        let now = looks_at(&home, name).await.unwrap();
+        assert_eq!((now.text, now.offered), (ships("v1"), true));
+        assert_eq!(now.release.text, ships("v2"));
+        let back = changes(&home, name, json!({})).await;
+        assert_eq!((back.text, back.offered), (None, false));
     }
 }
 

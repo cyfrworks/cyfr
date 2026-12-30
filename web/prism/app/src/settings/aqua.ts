@@ -6,7 +6,7 @@
 import { words } from "../catalog.ts";
 import { button, el, sure } from "../dom.ts";
 import type { Brain, Whole } from "../gen/crew.ts";
-import { type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, several, when } from "../parts.ts";
+import { type Control, type Field, type Ground, Missing, type Page, type There, facts, part, pill, row, several, when } from "../parts.ts";
 
 /** Where something remembered was learned. */
 const REMEMBERED = { person: "you said it", aqua: "your Aqua kept it", turn: "from what your Aqua did", run: "from a run" };
@@ -18,24 +18,46 @@ const RULES = "rules";
 const AS_IT_COMES = "As CYFR comes with it";
 
 const thinksWith = (brain: Brain) => ("model" in brain ? `${brain.model.model}, by ${brain.model.reagent}` : `the program ${brain.program.name}`);
+/** The same, with all that was chosen of a program. */
+const thinksWhole = (brain: Brain) => {
+  if ("model" in brain) return thinksWith(brain);
+  const { model, effort, access } = brain.program;
+  return [thinksWith(brain), model && `model ${model}`, effort && `effort ${effort}`, access && `access ${access}`].filter(Boolean).join(", ");
+};
 /** What stands under a name, by the words of the form that changes it. */
 const told = ({ name, text, tools, brain, retired }: Whole): [label: string, value: string][] => {
   const { labels } = words("crew.set");
   const said: [string, string] = [labels.text ?? "", text ?? AS_IT_COMES];
-  return name === RULES ? [said] : [said, [labels.tools ?? "", tools?.join(", ") ?? AS_IT_COMES], [labels.brain ?? "", brain ? thinksWith(brain) : AS_IT_COMES], [labels.retired ?? "", retired ? "Yes" : "No"]];
+  return name === RULES ? [said] : [said, [labels.tools ?? "", tools?.join(", ") ?? AS_IT_COMES], [labels.brain ?? "", brain ? thinksWhole(brain) : AS_IT_COMES], [labels.retired ?? "", retired ? "Yes" : "No"]];
 };
 
 /** What comes of a change, as it is said before it is made. */
 const COMES = {
-  aqua: "Your Aqua goes by this from your next message on. What you leave as CYFR comes with it follows each new release. What you choose stays yours. It thinks with the one you choose, a model or a program, and with the other no more.",
+  aqua: "Your Aqua goes by this from your next message on. What you leave as CYFR comes with it follows each new release. What you choose stays yours. It thinks with the one you choose, a model or a program, and with the other no more. Another program begins with a model, an effort and an access of its own.",
   rules: "All of your crew go by this from your next message on, beside what each is told. Left as CYFR comes with it, it follows each new release.",
-  member: "They go by this from your next message on. They think with the one you choose, a model or a program, and with the other no more. One who is retired answers no more, and your Aqua answers in their threads.",
+  member: "They go by this from your next message on. They think with the one you choose, a model or a program, and with the other no more. Another program begins with a model, an effort and an access of its own. One who is retired answers no more: your Aqua answers what is said in their threads from then on.",
 };
 
-/** The choice between what CYFR comes with and a person's own, before the field that holds it. */
-const whose = (name: string, label: string, own: string, isOwn: boolean): Field => ({ name, kind: "choice", label, options: [["release", AS_IT_COMES], ["own", own]], value: isOwn ? "own" : "release" });
-/** Whether a part is its person's own now: as they chose, and where they chose nothing anew, once they typed another. */
-const isOwn = (choice: string, was: boolean, typed: string, shown: string) => ((choice === "own") !== was ? choice === "own" : was || typed !== shown);
+/**
+ * A part that is as CYFR comes with it, or its person's own: the choice, and what is theirs. Whoever types makes it
+ * theirs, as the choice then says. What it says as it is sent is so, whatever was typed before. Reads as what is
+ * theirs, and as null where it is left to the release.
+ */
+function whose(name: string, label: string, own: string, held: { label: string; long?: true; value: string; isOwn: boolean }): Field {
+  const make = (): Control => {
+    const choice = el("select", {}, el("option", { value: "release" }, AS_IT_COMES), el("option", { value: "own" }, own));
+    const typed = held.long ? el("textarea", { rows: "4" }) : el("input", { type: "text", autocomplete: "off" });
+    const clear = () => void ([choice.value, typed.value] = [held.isOwn ? "own" : "release", held.value]);
+    clear();
+    typed.addEventListener("input", () => void (choice.value = "own"));
+    return {
+      element: el("div", {}, el("label", {}, el("span", {}, "Whose"), choice), el("label", {}, el("span", {}, held.label), typed)),
+      read: () => (choice.value === "own" ? typed.value : null),
+      clear,
+    };
+  };
+  return { name, label, make };
+}
 
 /** What someone thinks with, field by field. */
 const thinking = (release: string, brain?: Brain): Field[] => [
@@ -45,7 +67,7 @@ const thinking = (release: string, brain?: Brain): Field[] => [
   { name: "program", label: "For a program: its name", optional: true, like: "claude", ...(brain && "program" in brain ? { value: brain.program.name } : {}) },
 ];
 /** What was filled in of a brain. None is what CYFR comes with. What was filled in for another than the one that is chosen is asked about, and never dropped. */
-function chosen({ thinks, reagent, model, program }: Record<string, any>, was?: Brain): { brain?: Brain } {
+function chosen({ thinks, reagent, model, program }: Record<string, any>, was?: Brain, now = was): { brain?: Brain } {
   const [wasModel, wasProgram] = [was && "model" in was ? was.model : undefined, was && "program" in was ? was.program : undefined];
   if (thinks === "release") {
     if (was === undefined && (reagent || model || program)) throw new Missing("Say whether they think with a model or with a program of yours, or leave out which.");
@@ -58,10 +80,10 @@ function chosen({ thinks, reagent, model, program }: Record<string, any>, was?: 
   }
   if (!program) throw new Missing("Say which program of yours it is.");
   if (reagent && reagent !== wasModel?.reagent) throw new Missing("You named a reagent, and chose a program. Choose the model, or take the reagent out.");
-  // How hard a program thinks and what it may do go with that program, and no form asks for them.
-  const { effort, access } = (wasProgram?.name === program ? wasProgram : undefined) ?? { effort: undefined, access: undefined };
-  // The model that is written there still is the other one's where a program is chosen in its place.
-  const its = wasModel?.model === model ? undefined : model;
+  // How hard a program thinks and what it may do go with that program, and no form asks for them: they are as they stand `now`.
+  const { effort, access } = (now && "program" in now && now.program.name === program ? now.program : undefined) ?? { effort: undefined, access: undefined };
+  // The model that is written there still is that of what was chosen before, and goes with it.
+  const its = wasProgram?.name === program || (wasModel ?? wasProgram)?.model !== model ? model : undefined;
   return { brain: { program: { name: program, ...(its ? { model: its } : {}), ...(effort ? { effort } : {}), ...(access ? { access } : {}) } } };
 }
 
@@ -69,10 +91,12 @@ export function aqua(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const look = async (name: string): Promise<Whole> => (await kernel.call("crew.inspect", { name })).crew.crew;
   /** Whoever is called `name` now, for the form that would write over them, told apart from `was` where that was opened on them. */
-  const there = async (name: string, was?: Whole): Promise<There> => {
+  const there = async (name: string, was?: Whole, looked: (now: Whole) => void = () => {}): Promise<There> => {
     const now = await look(name);
+    looked(now);
     const before = new Map(was && told(was));
     const others = told(now).filter(([label, value]) => before.get(label) !== value);
+    if (was && now.release.revision !== was.release.revision) others.push(["The words CYFR comes with", now.release.text ?? ""]);
     return {
       revision: now.revision,
       now: {
@@ -92,41 +116,49 @@ export function aqua(ground: Ground, page: Page): void {
     const text = one.text ?? release.text ?? "";
     const tools = (one.tools ?? release.tools ?? []).join(", ");
     const done = () => (changing.replaceChildren(), again());
+    /** What it was found to be since, where a form was shown that. */
+    let since: Whole | undefined;
+    const labels = words("crew.set").labels;
     const form = page.form(
       "crew.set",
       [
-        ...(release.text === undefined ? [] : [whose("words", "What it is told", "My own words", one.text !== undefined)]),
-        { name: "text", kind: "long", value: text, optional: release.text !== undefined },
-        ...(isMember ? [...thinking(`${AS_IT_COMES}: ${release.brain ? thinksWith(release.brain) : ""}`, brain), whose("uses", "What it may use", "Only these", one.tools !== undefined), { name: "tools", optional: true, value: tools }] : []),
+        release.text === undefined ? { name: "text", kind: "long", value: text } : whose("text", "What it is told", "My own words", { label: labels.text ?? "", long: true, value: text, isOwn: one.text !== undefined }),
+        ...(isMember ? [...thinking(`${AS_IT_COMES}: ${release.brain ? thinksWith(release.brain) : ""}`, brain), whose("tools", "What it may use", "Only these", { label: labels.tools ?? "", value: tools, isOwn: one.tools !== undefined })] : []),
         // The person's Aqua itself stays.
         ...(isMember && name !== SOUL ? [{ name: "retired", kind: "check" as const, value: one.retired }] : []),
       ],
-      (filled, over = revision) => ({
-        name,
-        seen: over,
-        ...(release.text === undefined || isOwn(filled.words, one.text !== undefined, filled.text ?? "", text) ? { text: filled.text ?? "" } : {}),
-        ...(isMember ? chosen(filled, brain) : {}),
-        ...(isMember && isOwn(filled.uses, one.tools !== undefined, several(filled.tools ?? "").join(", "), tools) ? { tools: several(filled.tools ?? "") } : {}),
-        ...(filled.retired ? { retired: true } : {}),
-      }),
+      (filled, over) => {
+        const now = over === undefined ? one : (since ?? one);
+        return {
+          name,
+          seen: over ?? revision,
+          ...(filled.text === null ? { release: now.release.revision } : { text: filled.text }),
+          ...(isMember ? chosen(filled, brain, now.brain) : {}),
+          ...(isMember && filled.tools !== null ? { tools: several(filled.tools) } : {}),
+          ...(filled.retired ? { retired: true } : {}),
+        };
+      },
       done,
       `Change ${name}`,
       name === SOUL || name === RULES ? COMES[name] : COMES.member,
-      { of: () => name, over: { there: () => there(name, one) } },
+      { of: () => name, over: { there: () => there(name, one, (now) => void (since = now)) } },
     );
     form.setAttribute("open", "");
     // What CYFR has for it stands beside what its person chose, with the way back.
     const isChosen = one.text !== undefined || one.tools !== undefined || brain !== undefined;
-    const back = async () => {
-      const answer = await page.does(() => kernel.call("crew.set", { name, seen: revision }));
-      if (answer && "changed" in answer) page.say(`${name} was changed elsewhere since you opened this, and nothing was done. Open it again to see it as it is now.`);
-      else if (answer) done();
+    /** Has the words that are shown here, and what is `kept` beside them. Where others came since, those are shown and nothing is done. */
+    const take = async (kept: { tools?: string[]; brain?: Brain }) => {
+      const answer = await page.does(() => kernel.call("crew.set", { name, seen: revision, release: release.revision, ...kept }));
+      if (answer && "changed" in answer) {
+        await change(name, again);
+        page.say(`${name} or the words CYFR comes with changed since you opened this, and nothing was done. This is how both are now.`);
+      } else if (answer) done();
     };
     const comes = release.text !== undefined && isChosen && el("section", { class: "ships" },
       ...(one.text === undefined ? [] : [el("h3", {}, one.offered ? "A release has brought new words" : "The words CYFR comes with"), el("pre", {}, release.text)]),
       el("div", { class: "acts" },
-        one.text !== undefined && page.act("crew.set", { name, seen: revision, ...(one.tools ? { tools: one.tools } : {}), ...(brain ? { brain } : {}) }, done, "Take these words"),
-        (one.tools !== undefined || brain !== undefined) && sure("Put all of it back as CYFR comes with it", back),
+        one.text !== undefined && button("Take these words", () => take({ ...(one.tools ? { tools: one.tools } : {}), ...(brain ? { brain } : {}) })),
+        (one.tools !== undefined || brain !== undefined) && sure("Put all of it back as CYFR comes with it", () => take({})),
       ),
     );
     changing.replaceChildren(form, ...(comes ? [comes] : []));

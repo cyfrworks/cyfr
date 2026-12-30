@@ -98,8 +98,11 @@ operations:
         text: { $ref: "#/$defs/Text" }
         tools: { $ref: "#/$defs/Tools" }
         brain: { $ref: "#/$defs/Brain" }
-        # One that is retired answers no more, and keeps what it was. Your
-        # Aqua itself answers in its threads.
+        # The release whose words were seen, where a text of your own is given
+        # up for them. Another has come since: this is answered `changed`.
+        release: { $ref: "#/$defs/Revision" }
+        # One that is retired begins no answer more, and keeps what it was.
+        # What is said in its threads from then on your Aqua itself answers.
         retired: { type: boolean }
     answers:
       # The revision it is at now.
@@ -109,7 +112,8 @@ operations:
         required: [revision]
         properties:
           revision: { $ref: "#/$defs/Revision" }
-      # It is another than was seen, and nothing was changed.
+      # It, or the release whose words it was to have, is another than was
+      # seen, and nothing was changed.
       changed:
         type: object
         additionalProperties: false
@@ -118,7 +122,7 @@ operations:
           revision: { $ref: "#/$defs/Revision" }
     words:
       title: Change your crew
-      labels: { name: Who, seen: Changed from, text: Told, tools: May use, brain: Thinks with, retired: Retired }
+      labels: { name: Who, seen: Changed from, text: Told, tools: May use, brain: Thinks with, release: In the words of, retired: Retired }
 
 $defs:
   Name: { type: string, minLength: 1, maxLength: 64 }
@@ -193,7 +197,11 @@ $defs:
   Release:
     type: object
     additionalProperties: false
+    required: [revision]
     properties:
+      # Another one whenever a release brings another text, and 0 where none
+      # brought any.
+      revision: { $ref: "#/$defs/Revision" }
       text: { $ref: "#/$defs/Text" }
       tools: { $ref: "#/$defs/Tools" }
       brain: { $ref: "#/$defs/Brain" }
