@@ -418,6 +418,69 @@ async fn a_name_draws_on_what_it_was_chosen_from_for_as_long_as_the_file_has_it(
     assert_eq!(lists("data/").await, all(&[own]));
 }
 
+/// What a folder is called was chosen as it came to be, and stays so for as long
+/// as anything is in it: whatever that is called, whoever put it there, and
+/// though what made the folder is gone.
+#[tokio::test]
+async fn a_folder_draws_on_what_its_name_was_chosen_from_for_as_long_as_it_is_there() {
+    let me = home().sender;
+    let (own, read) = (ScopeId::Athanor(athanor_of(me)), elsewhere(9));
+    let moves = async |home: &Home, who: &Caller, from: &str, to: &str| {
+        let args = FileMoveArgs {
+            path: path(from),
+            to: path(to),
+        };
+        home.has_read::<FileMove>(who, &args, handler!(r#move))
+            .await;
+    };
+    let lists = async |home: &Home, folder: &str| {
+        let args = FileListArgs {
+            folder: path(folder),
+            after: None,
+            whole: None,
+        };
+        home.has_read::<FileList>(&home.turn(me), &args, handler!(list))
+            .await
+    };
+    let (told, clean) = (all(&[own, read]), all(&[own]));
+    let mine = by_device(me);
+    // A turn that read elsewhere makes it, of a file its person wrote.
+    let made = async |to: &str| {
+        let home = home();
+        home.puts(me, "data/a.txt", TEN).await;
+        let turn = home.turn(me);
+        home.turn_reads(me, &all(&[read]));
+        moves(&home, &turn, "data/a.txt", to).await;
+        assert_eq!(lists(&home, "data/").await, told, "{to}");
+        home
+    };
+
+    let home = made("data/Tuesday/a.txt").await;
+    moves(&home, &mine, "data/Tuesday/a.txt", "data/Tuesday/b.txt").await;
+    assert_eq!(lists(&home, "data/").await, told, "it is called otherwise");
+    home.puts(me, "data/Tuesday/deep/c.txt", TEN).await;
+    home.deletes(me, "data/Tuesday/b.txt").await;
+    assert_eq!(lists(&home, "data/").await, told, "another is there");
+    home.puts(me, "data/mine/d.txt", TEN).await;
+    moves(&home, &mine, "data/mine/", "data/Tuesday/mine/").await;
+    home.deletes(me, "data/Tuesday/deep/c.txt").await;
+    assert_eq!(lists(&home, "data/").await, told, "a folder is there");
+    moves(&home, &mine, "data/Tuesday/mine/d.txt", "data/d.txt").await;
+    assert_eq!(lists(&home, "data/").await, clean, "nothing is there");
+    home.puts(me, "data/Tuesday/a.txt", TEN).await;
+    assert_eq!(lists(&home, "data/").await, clean, "it is another");
+
+    // What a file in it is called says nothing of the folder, nor of what
+    // else is there.
+    let home = made("data/a said.txt").await;
+    home.puts(me, "data/mine/b.txt", TEN).await;
+    moves(&home, &mine, "data/a said.txt", "data/mine/a said.txt").await;
+    assert_eq!(lists(&home, "data/mine/").await, told);
+    home.puts(me, "data/mine/c.txt", TEN).await;
+    home.deletes(me, "data/mine/a said.txt").await;
+    assert_eq!(lists(&home, "data/").await, clean);
+}
+
 /// A folder is called what it is by all that is in it, and not by the file
 /// that comes first.
 #[tokio::test]

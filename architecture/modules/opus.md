@@ -116,7 +116,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 | `opus_programs`, `opus_sessions` | Program definitions; sessions with their generation, way, and kept folder ID |
 | `opus_disks` | Where the athanor's disk is, a node of the hosting group or the home's own Locus, and the disk's identity and last checkpoint as its Locus last signed for them (§4.16) |
 | `opus_disks_left` (`Home`) | The nodes that may have a folder or a disk which is nobody's any more, until each has none, with a revision that rises with each that is left there |
-| `opus_files` | `(athanor_id, path)` → blob, size, digest, revision, and `source_scopes`, which is what whoever wrote it had read, and `name_scopes`, which is what its name was chosen from: the person's file tree under `data/` |
+| `opus_files` | `(athanor_id, path)` → blob, size, digest, revision, and `source_scopes`, which is what whoever wrote it had read, `name_scopes`, which is what its name was chosen from, and `folder_scopes`, which is what the names of the folders it is in were: the person's file tree under `data/` |
 | `opus_file_offers` (`Shared`) | `(shared_thread_id, offer)`: sender, recipient, name, size, original digest, snapshot blob, state, expiry, and `source_scopes`, which only its sender's queries find |
 | `opus_file_receipts` | In the recipient's athanor: custody blob, state, chosen and issued path, completer claim, and `source_scopes`, the thread it was offered in |
 | `opus_usage` (`Home`) | Memory usage aggregated by person, kind, program name, and day |
