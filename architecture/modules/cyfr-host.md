@@ -16,7 +16,7 @@
 - Listeners and sealing each accepted connection with its ingress identity.
 - Process supervision: `Scope`, the reserved runtime, and the stall watchdog.
 - Graceful shutdown: draining connections, settling in-flight work, and releasing the lease.
-- `cyfrd admin` commands invoked by the local `cyfr` CLI, plus the local admin socket queried by three of them (`roster`, `dump`, `link-text`).
+- `cyfrd admin` commands invoked by the local `cyfr` CLI, plus the local admin socket that five of them ask (`roster`, `dump`, `link-text`, `retry`, `dismiss`).
 - Lifecycle status lines read by a hosting supervisor.
 
 **Never owns**
@@ -55,7 +55,9 @@ The binary exposes `serve` for running a home and `admin` subcommands for local 
 | `cyfrd admin schema` | None (no home, file, or lock) | Prints two compile-time lines: this release's migration fingerprint (`CYFR_SCHEMA=`) and release identifier (`CYFR_RELEASE=`) |
 | `cyfrd admin holders` | Database file (read-only, without a lock) | Prints the active lease holder as `CYFR_LIVE_SLOTS=<json>` |
 | `cyfrd admin roster` | Running home via its admin socket | Prints open state and activation ID as `CYFR_ROSTER=<json>` |
-| `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, lane waits, and home notices |
+| `cyfrd admin dump` | Running home via its admin socket | Prints active scopes, queue depths, lane waits, and what whoever looks after the home is to know of it: whether its disk is nearly full, since when its rollback witness has not answered (`unwitnessed_since`), and what consumers of the outbox gave up on (`given_up`). Each has a line there with how many records, since when, what that leaves undone, and the first 20 by their number, kind, scope, time and reason, and whether they may be let go of. `seen_to` has the last 20 things that were done about such records and what came of them |
+| `cyfrd admin retry --record <number>` | Running home via its admin socket | Has a record that was given up on tried again, by every consumer that gave up on it ([arca.md](arca.md) §4.4), and prints which. Refused (`78`) where nobody gave up on it |
+| `cyfrd admin dismiss --record <number>` | Running home via its admin socket | Lets go of such a record for good and prints, for each consumer, what stays undone. Refused (`78`) where nobody gave up on it, while another consumer still has it, and always where something is being erased by it |
 | `cyfrd admin link-text` | Running home via its admin socket | Prints the live link text as `CYFR_LINK_TEXT=` (empty line and exit `0` while `cyfr-link` has not reported a link yet; refused if no tunnel listener is configured; never logged or included in `roster`/`dump`) |
 | `cyfrd admin restore-declare` | Exclusive access to the database file (takes the OS lock and refuses if a home is running) | Writes the restore marker and prints `CYFR_RESTORE_ID=` and `CYFR_RESTORE_DECLARED=`, pinned by `restore_barrier.json` |
 | `cyfrd admin setup-link` | Exclusive access to the database file; for a home that is kept in object storage also its claim, and its Teller and its witness, which say the floor | Generates and prints a new setup link once. A home that is another node's (`76`), whose storage, Teller, or witness does not answer (`75`), that is older than what was served, whose restore is declared, or that was claimed before and is described without `replica` (`78`) gets none, and nothing of it changes |
@@ -63,7 +65,7 @@ The binary exposes `serve` for running a home and `admin` subcommands for local 
 
 `schema`, `holders`, `roster`, `link-text`, and `restore-declare` serve the local `cyfr` CLI's lifecycle and update workflows using stable `CYFR_*=` line prefixes. Because `cyfr update` queries a *running* container for its schema before stopping anything, `schema` must require no database file or lock.
 
-**The admin socket** is `run/admin.sock` (§4.1), mode `0600`, owned by the home's user. `cyfrd` serves it and `cyfrd admin` calls it inside the same container or, on a hosting machine, under the same user. It answers only `roster`, `dump`, and `link-text` (`roster` and `dump` with counts, IDs, and timestamps; `link-text` with the live link credential held in memory, which is never logged and rejects embedded control characters). It verifies the caller's UID, accepts no arguments, reaches no Gate, and speaks no HTTP—so it needs no network listener, behaves identically for self-hosted and hosted homes, and exposes nothing outside the machine.
+**The admin socket** is `run/admin.sock` (§4.1), mode `0600`, owned by the home's user. `cyfrd` serves it and `cyfrd admin` calls it inside the same container or, on a hosting machine, under the same user. It answers only `roster`, `dump`, `link-text`, `retry`, and `dismiss` (`roster` and `dump` with counts, IDs, timestamps, and the home's own names and sentences for what failed; `link-text` with the live link credential held in memory, which is never logged and rejects embedded control characters). `retry` and `dismiss` take one argument, the number of a record, and nothing else is ever read from whoever asks. They are an operator's power over the home's own bookkeeping: neither names a person, reads what a record carries, or gives anybody a right. The socket verifies the caller's UID, reaches no Gate, and speaks no HTTP—so it needs no network listener, is the same in self-hosted and hosted homes, and exposes nothing outside the machine. On a hosting machine nobody can ask for `dump`, `retry` or `dismiss` yet *(Not built yet)*: the description comes to the home by a pipe that it alone has read, and `cyfr-hostd` has no command for these.
 
 ### 3.2 The description
 
@@ -297,13 +299,14 @@ Structured logs write via `tracing` to standard error as JSON lines, with spans 
 
 ### 4.10 The way to Locus
 
-`locus.rs` implements `opus::ports::LocusDial`, the home's one connection to its Locus's runtime ([Opus](opus.md) §4.11). Nothing of Locus connects to a home.
+`locus.rs` implements `opus::ports::LocusDial`: the home's one connection to its Locus's runtime, and a connection to the builds or the backends role for each question that is asked ([Opus](opus.md) §4.11). Nothing of Locus connects to a home.
 
 - **Pinned.** The file `identities` names (`locus_homes.json`) says each Locus's Ed25519 key. It is read at every dial, since a Locus writes it as it starts; without it nothing is dialed. A certificate is taken only for a key that is named. Its names, dates, and issuer mean nothing and are not read.
 - **Proved.** TLS 1.3 alone, ALPN `cyfr-locus/6`, Ed25519 as the only signature scheme. `rustls` verifies the handshake's signature under the certificate's key, so whoever shows a Locus's certificate without its private key is refused before the home has said anything.
+- **Certified.** A role that has no key of the Locus's is taken by a certificate that one of those keys signed, for that role's name and at that time, and by no other (`locus_homes.json`'s `certificates`). ALPN is `http/1.1`. `rustls` checks it as it does any server's, with the name and the key of each Locus as its trust anchors.
 - **Fresh.** No session is resumed and no early data is sent. The hello is made over the bytes TLS exports for this connection, and is worth nothing on another.
 - **Placed.** `place.rs` implements `opus::ports::LocusPlaces` where the description has a `place`: it asks at that socket, a connection for each question, for a place and for its end ([enterprise.md](enterprise.md) §4.9). An answer is taken only for the handle and the node that were asked for. The Locus of a place is dialed in the same way, by the key that the answer names instead of the file's. What it is known by is dropped with the place, and `cyfrd` tells its Teller nothing of it: whose word a Teller takes is root's to say.
-- **Said once.** Why no Locus is reached goes to standard error when it changes, not at every dial.
+- **Said once.** Why no Locus is reached, or a role of it and where it was looked for, goes to standard error when it changes, not at every dial. A role that does not take the connection within 4 seconds is said so, since a port that a firewall holds shut answers nothing.
 
 ## 5. Security rules
 
@@ -323,7 +326,7 @@ Every change to `cyfrd` must maintain six security invariants:
 | Check | Budget | How |
 |---|---|---|
 | Description: every accepted and refused case of `host_control.json` | < 1 s | Pure unit tests |
-| Whom the home takes for its Locus: a pinned key, another, a copied certificate without its key, another scheme or protocol, TLS 1.2, no identities | < 1 s | A TLS server in the test's own process |
+| Whom the home takes for its Locus: a pinned key, another, a copied certificate without its key, another scheme or protocol, TLS 1.2, no identities; and for a role of it: its certificate, one of another role, Locus or time, and the Locus's own | < 1 s | A TLS server in the test's own process |
 | `Scope`: restart limits, escalation, close order, effect outliving its caller | < 1 s | Paused-time tests |
 | Next wake and idle detection | < 1 s | Pure unit tests |
 | Opening order | < 10 s | Temporary home folder with `testkit` components recording when each step touched them; each step fails once to prove nothing after it ran |

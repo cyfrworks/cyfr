@@ -12,96 +12,145 @@ import { type CanvasView, canvasView } from "./canvas/board.ts";
 import { LIGHTS, type Spoken } from "./canvas/landmarks.ts";
 import { canvasPort } from "./canvas/port.ts";
 import { Cards, cardView } from "./cards.ts";
-import { type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
+import { words } from "./catalog.ts";
+import { type Child, type View, button, copyButton, el, floating, icon, sure } from "./dom.ts";
 import { aquaFace, brew, symbol } from "./icons.ts";
+import { givenAt } from "../../shared/src/names.ts";
+import { type Asked, type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
-import type { Attached, PlacedCard, Thread as Listed, Unanswered } from "./gen/thread.ts";
+import type { Attached, Author, PlacedCard, Unanswered } from "./gen/thread.ts";
+import { type PickedFile, Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
-import { type Ground, bytes, facts, row, when } from "./parts.ts";
-import { Draft, FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
+import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
+import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
 import { messageSendHasWords } from "./gen/message.ts";
+import { TODAY, first } from "./first.ts";
+import { help } from "./help.ts";
+import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { UNANSWERED } from "./unanswered.ts";
 
+/** What a window hears as its person comes back to it. */
+const SEEN = ["focus", "visibilitychange"];
 /** The most files a message carries. */
 const FILES = 2;
 
 /** What is told of the messages while they are out of sight. */
-const NEWS = { waiting: "Your Aqua is waiting for an answer", working: "Your Aqua is working", new: "New messages" };
+const NEWS = { waiting: (who: string) => `${who} is waiting for an answer`, working: (who: string) => `${who} is working`, new: () => "New messages" };
 
 /** Whether the messages have a place of their own beside the canvas, or lie over it: as chosen in one thread, the next one opens. */
 let pinned = true;
 
-/** What the threads' list says of the one that is shown, and hears of it. */
-export interface Kept {
-  /** Today's has none until something is said in it. */
-  listed?: Listed;
+/** How the one that is shown stands as it is opened, and what is done with it above this page. */
+export interface Kept extends Stands {
   /** This page opened the thread just made by its own create call. */
   fresh?: true;
-  /** What a shared one is called, where this page knows. */
-  title?: string;
   /** Something was said in a thread nobody had named: this is it. */
   known(thread: string): void;
-  /** It was renamed, put away or left. */
-  changed(change: { title?: string; gone?: true }): void;
+  /** Has it changed. How it stands then is told by `stands`, to whichever page of it is open by then. */
+  update(change: Change): Promise<void>;
+  /** What was said of it is of before, or could not be read: it is to be asked again. */
+  stale?(): void;
+  /** Something was asked here of the person's Aqua alone, and is said in `thread`, today's. */
+  asked?(thread: string): void;
+  /** Its person left it, or who sits in it is another. */
+  changed(change: { gone?: true }): void;
 }
 
 /** One thing of a thread as it is drawn, and what ends with it. */
-type Shown = View & { item: Item };
+interface Shown extends View {
+  item: Item;
+  said?: Dated;
+  /** Says anew whose it is: it is known by now, or they are called something else. */
+  named(): void;
+  /** Says anew when it was made, by the time zone there is now. */
+  dated(): void;
+}
+/** When a message was said, as the home has it: its day, and the way to show that with its time or its time alone. */
+interface Dated {
+  day: string;
+  begins(isFirst: boolean): void;
+}
+
+const zoneNow = () => new Intl.DateTimeFormat().resolvedOptions().timeZone;
 
 /** A thread's view. Today's is shown before it is known which thread it is, and is told once it is. */
 export interface ThreadView extends View {
   adopt(thread: string): void;
   reach(live: boolean, restarted: boolean): void;
-  restoreDraft(draft: string): void;
-  rename(title: string): void;
+  /** The home said how it stands, or a change of it is on its way. */
+  stands(now: Stands): void;
 }
 
-export function threadView(ground: Ground, kept: Kept, named?: string, live = true, drafts = new Draft(ground.kernel)): ThreadView {
+export function threadView(ground: Ground, kept: Kept, named?: string, live = true, desk: Desk = new Drafts(ground.kernel).at("")): ThreadView {
   const { kernel, people } = ground;
   const said = el("ol", { class: "said", "aria-label": "Messages", "aria-live": "polite" });
   const blank = el("div", { class: "message-empty", hidden: "" }, symbol("threads"), el("strong", {}, "No messages yet"),
-    el("p", {}, isShared(named) ? "Send the first message to everyone here." : "Send a message to start working with your Aqua."),
+    el("p", {}, isShared(named) ? "Send the first message to everyone here." : ""),
   );
+  /** In its place, for whoever has said nothing here at all. */
+  let begins: HTMLElement | undefined;
   const history = el("p", { class: "message-empty quiet", role: "status", hidden: "" });
   // The journal has no end-of-replay notice. Only a fresh create confirms an empty thread.
   let empty = kept.fresh === true;
+  /** How it stands, as the home last said. */
+  let is: Stands = kept;
+  /** Who answers here. Nothing is sent before it is known. */
+  const isKnown = () => (is.answers ?? "known") === "known";
+  /** Who answers what is said here next: the one of the crew it is with, as long as they are there. Nobody is named before that is known. */
+  const answering = () => (!isKnown() || (named !== undefined && !is.listed) ? undefined : is.listed?.member !== undefined && is.listed.retired !== true ? is.listed.member : "your Aqua");
+  /** Whether one of the crew may answer here: so it is in a thread of the person's own that is of no day, for as long as the home has not said that it is with nobody. */
+  const mayBeCrews = () => named !== undefined && !isShared(named) && (is.listed ? is.listed.member !== undefined : is.day === undefined);
+  /** Who said or placed `item`, of those that are not this page's person. Where one of the crew may have, that is nobody's before it is known whose. */
+  const signs = ({ member, unsigned }: Item, author: Author | undefined) => (unsigned && mayBeCrews() && author && "aqua" in author ? "" : people.by(author, member));
+  /** Who answers what was said here last. */
+  const answered = () => thread.state.turn?.member ?? "Your Aqua";
+  /** The thread where what was asked here of the person's Aqua alone is answered, followed for how that goes. */
+  let elsewhere: { of: Asked; thread: Thread } | undefined;
+  /** To where it is answered. It is said here no more then. */
+  const opens = button("Open it", () => {
+    const { asked } = desk;
+    desk.asked = undefined;
+    if (asked) ground.go({ page: "thread", thread: asked.thread });
+  });
   const flask = brew();
   const turnWords = el("span");
+  /** The turn for which its row was read again. */
+  let relisted: string | undefined;
   /** Where its person goes to have their Aqua answer again. */
   const turnWay = el("span");
   const turn = el("p", { class: "turn", role: "status", hidden: "" }, flask, turnWords, turnWay);
   const trouble = el("p", { class: "trouble", role: "alert" });
-  const body = el("textarea", { rows: "2", placeholder: "Say something to your Aqua", "aria-label": "Message" });
+  /** Why nothing can be sent just now, though it can be written. */
+  const waits = el("p", { class: "waits quiet", role: "status", hidden: "" });
+  const body = el("textarea", { rows: "2", "aria-label": "Message" });
+  /** Who reads what is written. It stands there whatever is in the box. */
+  const readers = el("p", { class: "readers quiet", id: "message-readers" });
   const files = icon("Attach files", "attach", chooseFiles);
   const chosen = el("div", { class: "chosen", hidden: "" });
   const aside = el("input", { type: "checkbox" });
-  const send = button("Send", say, { class: "send" });
+  const send = button("Send", () => say(), { class: "send" });
   const stop = button("Stop", () => void thread.stop(), { hidden: "" });
   const pictures = new Pictures();
   /** The bytes of what was attached here, by the message that carried them: they are shown as they were, and not read back. */
-  const sentHere = new Map<string, Attachment[]>();
-  let attached: Attachment[] = [];
+  const sentHere = new Map<string, readonly Attachment[]>();
   /** Each thing in the thread as it is drawn: what did not change is not drawn anew. */
   let shown = new Map<number, Shown>();
+  /** The time zone that the times are shown in. */
+  let zone = zoneNow();
   /** The thread's cards, once it is known which thread this is: the thread and its canvas draw the same ones. */
   let cards: Cards | undefined;
   let known = named;
   /** Nobody looks at it any more: a picture that comes now would be let go by nobody. */
   let over = false;
+  let toldOver = false;
   /** The thread's canvas, once it is known which thread this is. */
   let canvas: CanvasView | undefined;
-  /** What is picked out on the canvas, and whether its person left it out of what they say next. */
-  let pointed: Pointing | undefined;
-  let left = false;
-  /**
-   * Counts each time the person says whom their next words are for, and
-   * each time what goes with them becomes another. What a sending took with
-   * it is put back to rest only where neither was said anew since: an
-   * answer to earlier words changes nothing of the words to come.
-   */
-  let toWhom = 0;
-  let withWhat = 0;
-  let composing = 0;
+  /** What was on its way as this page was opened: its person did not see it go. */
+  const { sending: before } = desk;
+  /** That one, and those that did not go. */
+  const unsent = el("div", { class: "unsent", hidden: "" });
+  /** Whether the canvas was told that what is picked out goes with the words. */
+  let attached = false;
   const points = el("p", { class: "pointing quiet", role: "status", hidden: "" });
   const talk = el("section", { class: "talk", id: "thread-messages", "aria-label": "Messages" });
   const board = el("section", { class: "board", "aria-label": "Thread canvas", hidden: "" });
@@ -181,10 +230,10 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     for (const way of [toggle, messagesTab]) {
       if (news) way.setAttribute("data-news", news);
       else way.removeAttribute("data-news");
-      if (news) way.setAttribute("aria-description", NEWS[news]);
+      if (news) way.setAttribute("aria-description", NEWS[news](answered()));
       else way.removeAttribute("aria-description");
     }
-    toggle.setAttribute("title", news ? NEWS[news] : (toggle.textContent ?? ""));
+    toggle.setAttribute("title", news ? NEWS[news](answered()) : (toggle.textContent ?? ""));
   }
 
   /** The messages may have come into sight or gone out of it: by a press, or because the window is a hand's now, or a desk's. */
@@ -200,49 +249,77 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     canvas?.resize();
   }
 
-  const thread = new Thread(kernel, draw, named, people.me?.person, live, drafts);
-  function updateSend(sending = thread.state.sending): void {
-    send.disabled = sending || !hasMessage(body.value, attached);
+  const thread = new Thread(kernel, draw, named, people.me?.person, live);
+  /** Changes what is being written, and nothing of any other draft. */
+  const write = (change: Partial<Draft>) => {
+    desk.write({ ...desk.draft, ...change });
+    composes();
+  };
+
+  /** Shows what lies on the thread's desk: what is being written, and what did not go. */
+  function composes(): void {
+    const { draft: { text, aside: alone, files: carried, pointing: to }, sending, last, picking, isOver } = desk;
+    if (body.value !== text) body.value = text;
+    body.disabled = aside.disabled = isOver;
+    files.disabled = isOver || picking !== undefined;
+    aside.checked = alone;
+    body.setAttribute("placeholder", !isShared(named) ? ["Say something", answering()].filter(Boolean).join(" to ") : alone ? "Ask something" : "Say something");
+    if (isShared(named) && readers.getAttribute("data-alone") !== String(alone)) {
+      readers.setAttribute("data-alone", String(alone));
+      readers.replaceChildren(alone ? aquaFace() : symbol("shared"), alone ? "Only you and your Aqua read this" : "Everyone here reads this");
+    }
+    chosen.hidden = carried.length === 0 && !picking;
+    chosen.replaceChildren(...carried.map((file) => button(`${file.name} ×`, () => write({ files: desk.draft.files.filter((held) => held !== file) }), { "aria-label": `Take ${file.name} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "It waits for the files you choose."), button("Without them", () => desk.without())] : []));
+    // What goes with the words is said above them, with the way to leave it out.
+    const many = to?.nodes.length ?? 0;
+    points.hidden = many === 0;
+    points.replaceChildren(...(many === 0 ? [] : [
+      symbol("canvas"), el("span", {}, el("strong", {}, "Pointing"), ` · ${many === 1 ? "1 Canvas item" : `${many} Canvas items`}`),
+      // It stays picked out.
+      button("Leave it out", () => write({ pointing: undefined }), { "aria-label": "Leave it out of the next message" }),
+    ]));
+    if (attached !== many > 0) canvas?.attached((attached = many > 0));
+    const waits = before !== undefined && sending === before;
+    unsent.hidden = !waits && desk.unsent.length === 0;
+    unsent.replaceChildren(...(waits ? [el("div", { role: "status" }, ...brief(before, "On its way: "))] : []), ...desk.unsent.map(drawUnsent));
+    trouble.textContent = thread.state.trouble ?? last?.why ?? "";
+    send.disabled = sending !== undefined || picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
   }
 
-  function audience(): void {
-    if (!isShared(named)) return;
-    body.setAttribute("placeholder", aside.checked ? "Ask your Aqua privately" : "Say something to everyone here");
+  /** One that did not go, with whom it is for, as it was written: it is sent again as that, or dropped. */
+  function drawUnsent(one: Unsent): HTMLElement {
+    const whom = isShared(named) && (one.draft.aside ? "For your Aqua alone: " : "For everyone here: ");
+    const again = button("Send again", () => say(one));
+    again.disabled = desk.sending !== undefined || !isKnown();
+    return el("div", { role: "group", "aria-label": "Not sent" },
+      el("p", { role: "alert" }, el("strong", {}, "Not sent."), ` ${one.why}`),
+      ...brief(one.draft, whom && el("strong", {}, whom)),
+      el("div", { class: "acts" }, again, button("Discard", () => desk.drop(one))),
+    );
   }
+
+  /** What one is, after `says`: its words, of which the first are shown where they are many, and below them how many files go with it, and which. */
+  const brief = ({ text, files }: Draft, says: Child): HTMLElement[] => {
+    const carried = files.length > 0 && `${files.length === 1 ? "1 file" : `${files.length} files`}: ${files.map(({ name }) => name).join(", ")}`;
+    return [text, carried].filter((line) => line !== false && line !== "").map((line, nth) => el("p", { class: "quiet" }, nth === 0 && says, line));
+  };
 
   function showHistory(state: State): void {
     const hasItems = state.items.length > 0;
     if (hasItems || state.turn !== undefined) empty = false;
     blank.hidden = !live || !empty;
+    if (!isShared(named) && !begins) (blank.children[2] as HTMLElement).textContent = ["Send a message to start working", answering()].filter(Boolean).join(" with ") + ".";
     history.hidden = hasItems || !blank.hidden || state.trouble !== undefined;
     history.textContent = history.hidden ? "" : live
       ? "Messages appear here as your CYFR sends them."
       : "Earlier messages are out of reach.";
   }
 
-  audience();
-
-  /** What goes with the next words is said above them, with the way to leave it out. */
+  /** What is picked out goes with what is being written. */
   function pointing(to: Pointing | undefined, by: "hand" | "home" = "hand"): void {
-    // What left the canvas is taken out of what goes with the next words. Where nothing goes with them, because it was sent or left out, nothing is put there by it.
-    if (by === "home" && (pointed === undefined || left)) return;
-    // Only its person's own doing is a new choice of what goes with their words: what the home took away is still what they chose, less what is gone, and goes to rest with the words it was sent with.
-    if (by === "hand") withWhat++;
-    [pointed, left] = [to, false];
-    const many = to?.nodes.length ?? 0;
-    points.hidden = many === 0;
-    points.replaceChildren(...(many === 0 ? [] : [
-      symbol("canvas"), el("span", {}, el("strong", {}, "Pointing"), ` · ${many === 1 ? "1 Canvas item" : `${many} Canvas items`}`),
-      button("Leave it out", leaveOut, { "aria-label": "Leave it out of the next message" }),
-    ]));
-    canvas?.attached(many > 0);
-  }
-
-  /** What is picked out stays picked out, and does not go with the next words. */
-  function leaveOut(): void {
-    withWhat++;
-    left = points.hidden = true;
-    canvas?.attached(false);
+    // What left the canvas is taken out of what goes with the words. Where nothing goes with them, because it was sent or left out, nothing is put there by it.
+    if (by === "home" && desk.draft.pointing === undefined) return;
+    write({ pointing: to });
   }
 
   /** Whether words are an Aqua's or the home's, and so Markdown. What a person wrote is shown as they wrote it. */
@@ -252,7 +329,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** The newest of what stands in the thread, as a world tells it. */
   const spoken = (): Spoken[] =>
-    thread.state.items.slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : people.by(item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: people.by(item.card.author), says: item.card.title, at: item.card.at }));
+    thread.state.items.slice(-LIGHTS).map((item) => ("said" in item ? { id: String(item.place), who: item.said.mine ? "You" : signs(item, item.said.author), says: spokenText(item.said), ...(isMarkdown(item.said) ? { isMarkdown: true } : {}), ...(item.said.at === undefined ? {} : { at: item.said.at }) } : { id: String(item.place), who: signs(item, item.card.author), says: item.card.title, at: item.card.at }));
 
   /** Shows a message where it stands among the others, wherever they were. */
   function showMessage(id: string): void {
@@ -283,10 +360,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       pointed: pointing,
       // Nothing is sent by it: the words are the person's to write, to their own Aqua alone, with what they asked about.
       askAqua(about) {
-        pointing(about);
-        toWhom++;
-        aside.checked = true;
-        audience();
+        write({ pointing: about, aside: true });
         keepMessages(true);
         shows("talk");
         body.focus();
@@ -300,6 +374,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   function draw(state: State): void {
+    // Whoever was let out is in the list no more: it is read, and says so.
+    if (state.isOver && !toldOver) {
+      toldOver = true;
+      kept.changed({});
+    }
     if (state.thread && !known) {
       kept.known((known = state.thread));
       draws(known);
@@ -310,29 +389,70 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     const isNew = now.size !== shown.size || [...now].some(([place, held]) => shown.get(place) !== held);
     for (const [place, held] of shown) if (now.get(place) !== held) held.end?.();
     shown = now;
+    const here = zoneNow();
+    if (zone !== here) for (const { dated } of now.values()) dated();
+    zone = here;
+    let before: string | undefined;
+    for (const { said } of now.values()) {
+      if (!said) continue;
+      said.begins(said.day !== before);
+      before = said.day;
+    }
     if (isNew) {
       said.replaceChildren(...[...now.values()].map(({ element }) => element));
       canvas?.spoke();
     }
     showHistory(state);
     const failed = state.turn?.why && UNANSWERED[state.turn.why];
-    const does = thread.working ? "Your Aqua is working…" : state.turn?.state === "failed" ? ["Your Aqua could not answer.", failed?.says].filter(Boolean).join(" ") : "";
+    // Who answers this one. Who answers next is as the one it is with stands now.
+    const who = answered();
+    const does = thread.working ? `${who} is working…` : state.turn?.state === "failed" ? [`${who} could not answer.`, failed?.says].filter(Boolean).join(" ") : "";
     const waiting = state.turn?.state === "waiting";
-    const notice = [state.elsewhere, does].filter(Boolean).join(" ");
+    const { asked } = desk;
+    if (elsewhere?.of !== asked) attends(asked);
+    // The list was read before the one it is with was retired, or brought back.
+    const { turn: last } = state;
+    if (is.listed?.member !== undefined && last?.state === "working" && last.id !== relisted && (last.member === undefined) !== (is.listed.retired === true)) {
+      relisted = last.id;
+      kept.stale?.();
+    }
+    const instead = isKnown() && is.listed?.retired === true && `${is.listed.member} is retired: your Aqua answers what you say here.`;
+    const notice = [asked && says(asked), instead, does].filter(Boolean).join(" ");
     const noticeChanged = turnWords.textContent !== notice;
     if (noticeChanged) {
       turnWords.textContent = notice;
-      turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []));
+      if (!asked) turnWay.replaceChildren(...(failed?.way ? [leads(failed.way)] : []));
+      // It stays as it is while other words come to stand before it, and keeps the keyboard.
+      else if (turnWay.children[0] !== opens) turnWay.replaceChildren(opens);
     }
     turn.hidden = notice === "";
     turn.setAttribute("data-standing", waiting ? "waiting" : "");
     flask.toggleAttribute("hidden", !thread.working || waiting);
-    trouble.textContent = state.trouble ?? "";
-    updateSend(state.sending);
+    composes();
     stop.hidden = !thread.working;
     tellNews();
     // The newest line stays visible when the turn notice takes up room.
     if (follows && (isNew || noticeChanged)) said.scrollTop = said.scrollHeight;
+  }
+
+  /** Follows the thread where `asked` is answered, and that of what was asked before no more. */
+  function attends(asked: Asked | undefined): void {
+    elsewhere?.thread.end();
+    elsewhere = asked && { of: asked, thread: new Thread(kernel, () => draw(thread.state), asked.thread, people.me?.person, live) };
+  }
+
+  /** How it goes with what was asked of the person's Aqua alone. A turn that was begun before it is of something else. */
+  function says({ message, thread: of }: Asked): string {
+    const turn = elsewhere?.thread.state.turn;
+    const on = dayIn(of);
+    const where = on === day() ? "Today" : `your thread of ${dateOf(on)}`;
+    switch (turn && givenAt(turn.id) >= givenAt(message) ? turn.state : "working") {
+      case "answered": return `Your Aqua has answered you in ${where}.`;
+      case "waiting": return `Your Aqua is waiting for you in ${where}.`;
+      case "failed": return `Your Aqua could not answer you. You see why in ${where}.`;
+      case "stopped": return `Your Aqua was stopped before it answered you in ${where}.`;
+      default: return `Asked your Aqua alone. It answers in ${where}, where only you see it.`;
+    }
   }
 
   /** A button to where something is put right. */
@@ -340,19 +460,51 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     return button(label, () => (to === "credential" ? asked(() => kernel.form("secret_form"), "That form could not be opened.") : ground.go(to)));
   }
 
-  const drawItem = (item: Item): Shown => ("said" in item ? { item, element: drawSaid(item.said) } : { item, ...drawCard(item.card) });
+  /** No browser says that its time zone is another: it is looked at as its person comes back to the page, and with whatever is drawn. */
+  const moved = () => void (zone !== zoneNow() && draw(thread.state));
 
-  function drawSaid(message: Said): HTMLElement {
+  const drawItem = (item: Item): Shown => ("said" in item ? { item, ...drawSaid(item.said, item) } : { item, ...drawCard(item.card, item) });
+
+  function drawSaid(message: Said, item: Item): Omit<Shown, "item"> {
     const { id, mine, author, at, attachments = [] } = message;
     const cls = mine ? "mine" : author && "home" in author ? "home" : author && "person" in author ? "peer" : "theirs";
-    const who = mine ? "You" : people.by(author);
-    const by = isShared(known) && !mine ? el("span", { class: "by" }, who) : undefined;
+    const by = isShared(known) && !mine ? el("span", { class: "by" }) : undefined;
     const here = sentHere.get(id) ?? [];
     const with_ = attachments.map((file, nth) => drawFile(file, id, nth, here[nth]?.base64));
     const hasWords = messageSendHasWords(message.body);
     const what = hasWords ? (isMarkdown(message) ? drawn(message.body, ground.asks) : [message.body]) : [];
-    const attributes = { class: cls, "data-by": by ? undefined : who, title: [who, when(at)].filter(Boolean).join(", ") };
-    return el("li", attributes, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
+    const line = el("li", { class: cls }, by, ...what, ...with_, hasWords && copyButton("Copy", () => ground.asks.copy(message.body)));
+    let whole = when(at);
+    const named = () => {
+      const who = mine ? "You" : signs(item, author);
+      if (by) by.textContent = who;
+      else line.setAttribute("data-by", who);
+      line.setAttribute("title", [who, whole].filter(Boolean).join(", "));
+    };
+    people.says(line, named);
+    if (at === undefined) return { element: line, named, dated() {} };
+    // A thread is drawn with each thing that comes, and long ones are long: the words are made once, for as long as the time zone is the same.
+    const made = () => ({ day: new Date(at).toDateString(), time: new Date(at).toLocaleTimeString(undefined, { timeStyle: "short" }) });
+    let { day, time } = made();
+    let shows: boolean | undefined;
+    return {
+      element: line,
+      named,
+      dated() {
+        whole = when(at);
+        ({ day, time } = made());
+        shows = undefined;
+        named();
+      },
+      said: {
+        get day() {
+          return day;
+        },
+        begins(isFirst) {
+          if (shows !== isFirst) (by ?? line).setAttribute("data-at", (shows = isFirst) ? whole : time);
+        },
+      },
+    };
   }
 
   /** One file of a message's: what it is, itself once its person asks to see it, and the way to save it. */
@@ -390,95 +542,115 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   /** A card where it was put, as the home has it now. A card is heard of in a thread that is known. */
-  function drawCard(card: PlacedCard): View {
-    const view = cardView(cards as Cards, card.id, { aqua: (person) => people.by({ aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: people.by(card.author) } });
-    const attributes = { class: "card", "aria-label": `Card: ${card.title}`, title: when(card.at) };
-    return { element: el("li", attributes, view.element), end: () => view.end?.() };
+  function drawCard(card: PlacedCard, item: Item): Omit<Shown, "item"> {
+    const view = cardView(cards as Cards, card.id, { aqua: (person) => signs(item, { aqua: person }), placed: { title: card.title, card_kind: card.card_kind, by: () => signs(item, card.author) } });
+    const element = el("li", { class: "card", "aria-label": `Card: ${card.title}` }, view.element);
+    const dated = () => element.setAttribute("title", when(card.at));
+    dated();
+    people.says(element, view.named);
+    return { element, named: view.named, dated, end: () => view.end?.() };
   }
 
-  async function say(): Promise<void> {
-    const text = body.value;
-    const carried = attached;
-    if (thread.state.sending || !hasMessage(text, carried)) return;
-    const draft = composing;
-    body.value = "";
-    attach([]);
-    const [to, with_] = [toWhom, withWhat];
-    const id = await thread.send(text, carried, aside.checked, left ? undefined : pointed);
-    if (id !== undefined) {
-      // What is said next is said to everyone again, with nothing of the canvas, unless its person says otherwise.
-      // Where they have said so while these words were on their way, that is of the words to come, and stands.
-      if (toWhom === to) {
-        aside.checked = false;
-        audience();
-      }
-      if (withWhat === with_) pointing(undefined);
-      return void (carried.length > 0 && sentHere.set(id, carried));
-    }
-    // What was not said is not lost: it is there to be said again.
-    if (!over && composing === draft) body.value = text;
-    if (attached.length === 0) attach(carried);
-    else updateSend();
+  /** Sends what is written, or `again` one that did not go. */
+  async function say(again?: Unsent): Promise<void> {
+    if (!again) desk.write({ ...desk.draft, text: body.value });
+    const { text, files } = again?.draft ?? desk.draft;
+    // What is written stays, and is sent when its person sends it again, knowing to whom.
+    if (!isKnown() || !hasMessage(text, files)) return;
+    const outcome = await desk.send((draft) => thread.send(draft), again);
+    if (!outcome || "why" in outcome) return;
+    if (files.length > 0) sentHere.set(outcome.message, files);
+    if (outcome.asked) kept.asked?.(outcome.asked.thread);
   }
-  aside.addEventListener("change", () => {
-    toWhom++;
-    audience();
-  });
-  body.addEventListener("input", () => {
-    composing++;
-    thread.editDraft(body.value);
-    updateSend();
-  });
+  aside.addEventListener("change", () => write({ aside: aside.checked }));
+  body.addEventListener("input", () => write({ text: body.value }));
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      void say();
+      // A key that is held says nothing more: it was pressed before what is shown by now.
+      if (!event.repeat) void say();
     }
   });
 
-  function attach(files: Attachment[]): void {
-    attached = files;
-    chosen.hidden = files.length === 0;
-    chosen.replaceChildren(...files.map((file) => button(`${file.name} ×`, () => attach(attached.filter((held) => held !== file)), { "aria-label": `Take ${file.name} off` })));
-    updateSend();
-  }
-  async function chooseFiles(): Promise<void> {
-    files.disabled = true;
-    const picked = await asked(() => kernel.pick({ accept: [], many: true }), "Files could not be picked.");
-    files.disabled = false;
-    if (over || !picked?.length) return;
-    const empty = picked.find(({ size, bytes }) => size === 0 || bytes.byteLength === 0);
-    const withBytes = empty ? picked.filter(({ size, bytes }) => size > 0 && bytes.byteLength > 0) : picked;
-    const tooBig = withBytes.find(({ size }) => size > FILE_BYTES);
-    if (tooBig) return void (trouble.textContent = `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.`);
-    if (attached.length + withBytes.length > FILES) return void (trouble.textContent = `A message carries ${FILES} files at most.`);
-    const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
-    attach([...attached, ...read]);
-    if (empty) trouble.textContent = `${empty.name} is empty. Choose a file with content.`;
+  /** Has files chosen for what is being written. */
+  function chooseFiles(): void {
+    void desk.picks(async (called) => {
+      let picked: PickedFile[];
+      try {
+        picked = await kernel.pick({ accept: [], many: true }, called);
+      } catch (error) {
+        return { files: [], why: why(error, "Files could not be picked.") };
+      }
+      const empty = picked.find(({ size, bytes }) => size === 0 || bytes.byteLength === 0);
+      const withBytes = empty ? picked.filter(({ size, bytes }) => size > 0 && bytes.byteLength > 0) : picked;
+      const tooBig = withBytes.find(({ size }) => size > FILE_BYTES);
+      if (tooBig) return { files: [], why: `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.` };
+      if (desk.draft.files.length + withBytes.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
+      const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
+      return { files: read, ...(empty && { why: `${empty.name} is empty. Choose a file with content.` }) };
+    });
   }
 
   const shared = isShared(named);
-  const title = named === undefined || kept.listed?.kind === "daily" ? undefined : (kept.listed?.title ?? kept.title ?? "Shared thread");
-  const heading = el("h1", { title }, title ?? "Today");
+  /** The day this is the thread of, where it is one's: the one the list says, or today, before there is a thread. */
+  const ofDay = () => is.day ?? (named === undefined ? day() : undefined);
+  const heading = el("h1", {});
+  // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Each has its line, and what is cut of either is in its hint.
+  const kind = el("p", {});
+  const crew = el("p", { class: "quiet" });
+  const helps = el("div", { class: "page-help" });
+  let helped = "";
+  function head(): void {
+    const other = is.with === undefined ? undefined : people.name(is.with);
+    const of = ofDay();
+    const called = of === day() ? "Today" : of !== undefined ? dateOf(of) : (is.title ?? other ?? (is.listed ? "No title" : shared ? "Shared thread" : "Thread"));
+    heading.textContent = called;
+    helps.hidden = of === undefined;
+    const says = of === undefined ? "" : of === day() ? `${TODAY} Write to it below.` : "This is your thread with your Aqua of that day. What you write here stays in it, and is answered here.";
+    // What is open there stays, as long as it says the same.
+    if (says !== helped) helps.replaceChildren(...((helped = says) ? [help(ground, says)] : []));
+    if (of !== undefined) heading.removeAttribute("title");
+    else heading.setAttribute("title", called);
+    // With whom of the crew it is, whether or not that one is there still.
+    crew.textContent = is.listed?.member ?? "";
+    crew.hidden = crew.textContent === "";
+    kind.hidden = is.kind === undefined && is.with === undefined;
+    if (kind.hidden) return;
+    kind.setAttribute("class", isOfTwo(is) ? "quiet with pair" : "quiet with");
+    kind.textContent = isOfTwo(is) ? (other === undefined ? "Two people" : `With ${other}`) : "Group";
+    kind.setAttribute("title", kind.textContent);
+  }
+  people.says(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });
-  const tools = title === undefined || named === undefined ? undefined : manage(ground, kept, named, title, presence, live);
-  const crew = kept.listed?.kind === "crew" ? kept.listed.member : undefined;
+  const tools = ofDay() !== undefined || named === undefined ? undefined : manage(ground, kept, named, presence, live);
   const element = el(
     "section",
     { class: "thread" },
     el("header", { class: "thread-head" },
-      heading, crew && el("p", { class: "quiet" }, crew), presence,
+      shared ? el("div", { class: "thread-called" }, heading, kind) : heading, crew, helps, presence,
       tools?.element, panel,
     ),
     tabs,
     panes,
   );
+  /** Says that nothing is sent until it is known who answers, and lets its person have that asked again where it could not be found out. */
+  function wait(): void {
+    const now = is.answers ?? "known";
+    waits.hidden = now === "known";
+    if (now === "known") waits.replaceChildren();
+    else if (now === "asked") waits.replaceChildren("Finding out who answers here…");
+    else waits.replaceChildren(el("span", {}, `It could not be found out who answers here, so nothing can be sent. ${now.unknown}`), button("Try again", () => {
+      body.focus();
+      kept.stale?.();
+    }));
+  }
+
   talk.append(
     el("div", { class: "message-log" }, said, blank, history),
     turn,
     trouble,
     el("div", { class: "composer" },
-      points, chosen, body,
+      unsent, shared && readers, points, chosen, body, waits,
       el("div", { class: "compose-actions" },
         files,
         shared && el("label", { class: "aside" }, aside, " Ask my Aqua alone"),
@@ -486,21 +658,37 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       ),
     ),
   );
+  if (shared) body.setAttribute("aria-describedby", readers.id);
   flask.setAttribute("hidden", "");
   panel.append(pin);
   keepBeside();
   keepMessages(true);
   shows("talk");
   showHistory(thread.state);
-  updateSend();
+  desk.shows = () => draw(thread.state);
+  draw(thread.state);
   if (known) draws(known);
   addEventListener("resize", looked);
+  for (const seen of SEEN) addEventListener(seen, moved);
+  // What the canvas says of who drew, used or spoke is said anew with their names.
+  people.says(element, () => canvas?.named());
   return {
     element,
     adopt: (of) => thread.adopt(of),
-    rename(title) {
-      heading.textContent = title;
-      heading.setAttribute("title", title);
+    stands(now) {
+      const might = mayBeCrews();
+      is = now;
+      if (might !== mayBeCrews()) {
+        for (const { named } of shown.values()) named();
+        canvas?.named();
+      }
+      // Today's is empty for as long as there is none.
+      if (named === undefined) empty = is.empty !== undefined && thread.state.items.length === 0;
+      if (is.empty === "first" && !begins) blank.replaceChildren((begins = first(ground)));
+      head();
+      tools?.stands(now);
+      wait();
+      draw(thread.state);
     },
     reach(reached, restarted) {
       if (restarted) empty = false;
@@ -509,19 +697,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       canvas?.reach(live, restarted);
       cards?.reach(live, restarted);
       thread.reach(live, restarted);
+      elsewhere?.thread.reach(live, restarted);
       showHistory(thread.state);
-    },
-    restoreDraft(draft) {
-      if (composing !== 0) return;
-      body.value = draft;
-      thread.restoreDraft(draft);
-      updateSend();
     },
     end() {
       over = true;
+      desk.closes();
       removeEventListener("resize", looked);
+      for (const seen of SEEN) removeEventListener(seen, moved);
       tools?.reach(false, false);
       thread.end();
+      elsewhere?.thread.end();
       cards?.end();
       pictures.end();
       canvas?.end?.();
@@ -529,14 +715,16 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   };
 }
 
+const isOfTwo = (is: Stands): boolean => is.with !== undefined || is.kind === "pair";
+const AWAY = new Refused({ class: "unavailable", reason: "out_of_reach", message: "Your CYFR is out of reach.", stage: "surface" });
+
 /** How a thread is kept: its name, whether it is put away, and who sits in it. */
-function manage(ground: Ground, kept: Kept, thread: string, title: string, presence: HTMLElement, live: boolean) {
+function manage(ground: Ground, kept: Kept, thread: string, presence: HTMLElement, live: boolean) {
   const { kernel, people } = ground;
   const shared = isShared(thread);
   const trouble = el("p", { class: "trouble", role: "alert" });
-  const feedback = el("p", { class: "feedback", role: "status" });
-  const does = async (run: () => Promise<unknown>, then: () => void) => {
-    trouble.textContent = feedback.textContent = "";
+  const does = async (run: () => Promise<unknown>, then = () => {}) => {
+    trouble.textContent = "";
     try {
       await run();
       then();
@@ -544,49 +732,109 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
       trouble.textContent = why(error, "That could not be done.");
     }
   };
-  const name = el("input", { "aria-label": "Title", maxlength: "120", value: title });
-  const update = (change: { title?: string; archived?: boolean; aqua_listens?: boolean }) => (shared ? kernel.call("shared_thread.update", { thread, ...change }) : kernel.call("thread.update", { thread, ...change }));
-  const rename = button("Rename", () => name.value.trim() !== "" && does(() => update({ title: name.value.trim() }), () => kept.changed({ title: name.value.trim() })));
-  const archived = kept.listed?.archived === true;
-  const putAway = button(archived ? "Bring back" : "Put away", () => does(() => update({ archived: !archived }), () => kept.changed({ gone: true })));
+  // One that nobody titled has none to change: what it is called by meanwhile is no title.
+  const name = el("input", { "aria-label": "Title", maxlength: "120", placeholder: "No title" });
+  let title = "";
+  /** How it stands. */
+  let known: Stands = kept;
+  /** Whether it is two people's, by what is known now: one that was opened by its address says so only once the list of threads was read. */
+  const isPair = () => isOfTwo(known);
+  const rename = button("Rename", () => name.value.trim() !== "" && does(() => kept.update({ title: name.value.trim() })));
+  /** Whether it is put away. Nothing is asked of that before it is known. */
+  let archived: boolean | undefined;
+  const putAway = button("", () => does(() => kept.update({ archived: !archived })));
   const seats = el("div", { class: "rows" });
+  let seated: string[] = [];
+  /** Says who sits here, by what each is called now. */
+  function whoSits(): void {
+    presence.replaceChildren(symbol(isPair() ? "person" : "shared"), el("span", {}, `${seated.length} here`));
+    presence.setAttribute("title", seated.map((person) => people.name(person)).join(", "));
+  }
+  people.says(presence, whoSits);
   let reading = 0;
   const seatStatus = el("p", { class: "quiet", role: "status" });
-  async function read(): Promise<void> {
-    if (!live) return;
+  const again = button("Try again", () => read(), { hidden: "" });
+  /** Each who sits here, and the way to end their seat, which two people's thread has not: it stays theirs. */
+  function drawSeats(): void {
+    seats.replaceChildren(
+      ...seated.map((person) => {
+        const isMe = person === people.me?.person;
+        const leaves = () => does(() => kernel.call("shared_thread.remove", { thread, person }), () => (isMe ? kept.changed({ gone: true }) : (read(), kept.changed({}))));
+        const who = el("span", {});
+        people.says(who, () => void (who.textContent = people.name(person)));
+        return row(who, "", !isPair() && sure(isMe ? "Leave" : "Remove", leaves));
+      }),
+    );
+  }
+  /** Reads who sits here. It fails where that is not read whole, or where another reading or the loss of the home overtook it. */
+  async function reads(): Promise<void> {
+    if (!live) throw AWAY;
     const mine = ++reading;
-    const seated: string[] = [];
+    again.hidden = true;
+    const here: string[] = [];
     seatStatus.textContent = "Reading seats…";
     try {
       for (let more = true; more; ) {
-        const after = seated.at(-1);
+        const after = here.at(-1);
         const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
-        if (mine !== reading) return;
-        for (const one of page.people) {
-          people.learn(one);
-          seated.push(one.person);
-        }
+        if (mine !== reading) throw AWAY;
+        here.push(...page.people);
         more = page.more && page.people.length > 0;
       }
-      const names = seated.map((person) => people.name(person));
-      presence.replaceChildren(symbol("shared"), el("span", {}, `${names.length} here`));
+      seated = here;
       presence.hidden = false;
-      presence.setAttribute("title", names.join(", "));
-      seats.replaceChildren(
-        ...seated.map((person) => {
-          const isMe = person === people.me?.person;
-          const leaves = () => does(() => kernel.call("shared_thread.remove", { thread, person }), () => (isMe ? kept.changed({ gone: true }) : void read()));
-          return row(people.name(person), "", sure(isMe ? "Leave" : "Remove", leaves));
-        }),
-      );
+      drawSeats();
+      whoSits();
       seatStatus.textContent = "";
     } catch (error) {
-      if (mine === reading) seatStatus.textContent = why(error, "Seats could not be read.");
+      if (mine === reading) {
+        seatStatus.textContent = why(error, "Seats could not be read.");
+        again.hidden = false;
+      }
+      throw error;
     }
   }
-  const person = el("input", { "aria-label": "Who to seat, by their id here", placeholder: "usr_…" });
-  const add = button("Add someone", () => person.value.trim() !== "" && does(() => kernel.call("shared_thread.add", { thread, person: person.value.trim() }), () => (void read(), void (person.value = ""))));
-  const listens = (on: boolean) => button(on ? "Have your Aqua listen" : "Stop your Aqua listening", () => does(() => update({ aqua_listens: on }), () => void (feedback.textContent = on ? "Your Aqua listens here." : "Your Aqua listens here no more.")));
+  /** Reads who sits here, and, where someone may be added, who else is here with it: nobody is chosen before both are whole. */
+  function read(): void {
+    if (isPair() || !folded.open) return void reads().catch(() => {});
+    void others.again(async () => {
+      const [left] = await Promise.all([people.others(() => seated), reads()]);
+      return left;
+    });
+  }
+  const others = new Choices("Nobody is left to add.", { ofPeople: true });
+  const seat = picker("Who to add", others);
+  const add = button("Add someone", () => {
+    // Nobody is seated beside two people. The list may have said that it is theirs since this was drawn.
+    if (isPair()) return shows();
+    const person = seat.read();
+    if (person === undefined) return void (trouble.textContent = seat.wants() ?? "Choose who to add first.");
+    return does(() => kernel.call("shared_thread.add", { thread, person }), () => (read(), kept.changed({}), seat.clear()));
+  });
+  const listens = el("input", { type: "checkbox" });
+  listens.addEventListener("change", () => {
+    const on = listens.checked;
+    // It shows how it stands at the home, and not what was asked.
+    listens.checked = !on;
+    void does(() => kept.update({ aqua_listens: on }));
+  });
+  const listening = el("label", {}, listens, el("span", {}, "Your Aqua listens here"), el("small", {}, "It may read this thread while it works in your others. Otherwise only when you ask it here."));
+  others.watch(() => void (add.disabled = others.state !== "whole"));
+  add.disabled = true;
+  const about = el("p", { class: "quiet" });
+  const [retry, adding] = [el("div", { class: "filling" }), el("div", { class: "filling" })];
+  /** What it was last shown as: two people's, or a group's. */
+  let shownAs: boolean | undefined;
+  /** Shows what can be done with who sits here, by what is known of it now. What does not change is left as it is, with a press that waits for its second. */
+  function shows(): void {
+    if (shownAs === isPair()) return;
+    shownAs = isPair();
+    about.textContent = shownAs ? "This thread is between the two of you, and stays so. Either of you can rename it." : `Anyone here can rename the thread, add someone or remove a seat. Whoever leaves or is removed: ${words("shared_thread.remove").sentence}`;
+    // In a group the list of who can be added has the seats read again with it.
+    retry.replaceChildren(...(shownAs ? [again] : []));
+    adding.replaceChildren(...(shownAs ? [] : [el("label", {}, el("span", {}, "Who to add"), seat.element), el("div", { class: "acts" }, add)]));
+    drawSeats();
+  }
   const called = shared ? "People and settings" : "Thread settings";
   const folded = floating(el(
     "details",
@@ -596,28 +844,51 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
       el("label", {}, el("span", {}, "Thread title"), name),
       el("div", { class: "acts" }, rename, putAway),
       ...(shared ? [
-        el("p", { class: "quiet" }, "Anyone seated here can rename the thread, add someone, or remove a seat."),
-        seatStatus,
+        about,
+        seatStatus, retry,
         seats,
-        el("label", {}, el("span", {}, "Person ID"), person),
-        el("div", { class: "acts" }, add),
-        el("div", { class: "acts" }, listens(true), listens(false)),
+        adding,
+        listening,
       ] : []),
-      trouble, feedback,
+      trouble,
     ),
   ));
   if (shared) {
-    void read();
-    folded.addEventListener("toggle", () => folded.open && void read());
+    shows();
+    read();
+    people.says(folded, () => void ((folded.open || others.state === "whole") && others.anew()));
+    folded.addEventListener("toggle", () => folded.open && read());
   }
+  function stands(is: Stands): void {
+    const now = is.title ?? "";
+    // A day's has none, and nothing else of it is kept either.
+    folded.hidden = is.listed?.kind === "daily";
+    // What somebody has begun to type there stays.
+    if (name.value === title) name.value = now;
+    title = now;
+    ({ archived } = is);
+    putAway.textContent = archived === undefined ? "Put away or bring back" : archived ? "Bring back" : "Put away";
+    // A change is of what is shown: nothing more is asked while one is on its way.
+    rename.disabled = is.asks === true;
+    putAway.disabled = is.asks === true || archived === undefined;
+    listens.checked = is.aqua_listens === true;
+    listens.disabled = is.asks === true;
+    listening.hidden = is.aqua_listens === undefined;
+    known = is;
+    if (shared) shows();
+    whoSits();
+  }
+  stands(kept);
   return {
     element: folded,
+    stands,
     reach(reached: boolean, restarted: boolean): void {
       if (!shared || (live === reached && !restarted)) return;
       live = reached;
       reading++;
-      if (live) void read();
-      else seatStatus.textContent = "Seats are out of reach.";
+      if (live) return read();
+      seatStatus.textContent = "Seats are out of reach.";
+      others.lost(AWAY.message);
     },
   };
 }

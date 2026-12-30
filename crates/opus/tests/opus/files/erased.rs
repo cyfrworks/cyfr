@@ -262,3 +262,35 @@ fn an_athanor_is_erased_though_the_disk_is_nearly_full() {
         assert!(gone.is_empty(), "{gone:?}");
     });
 }
+
+/// An athanor that is erased takes along what a consumer gave up on there: it is
+/// listed no more, and there is nothing to try again that would write it or its
+/// person down once more.
+#[tokio::test]
+async fn an_erased_athanor_leaves_nothing_to_be_tried_again() {
+    let (folder, clock) = (Folder::new(), testkit::clock());
+    let home = Home::within(&folder, clock.clone()).await;
+    let goes = home.sender;
+    home.closes().await;
+    is_known(&folder, goes);
+    let scope = athanor_of(goes).to_string();
+    let planted = format!(
+        "INSERT INTO outbox (seq, scope_id, kind, source_id, source_revision, payload, at) VALUES
+             (800000, '{scope}', 'sanctum.athanor.made', '{scope}', 99, '{{\"person\":\"{goes}\"}}', 1);
+         INSERT INTO opus_cursors VALUES ('opus.usage', 800000)
+             ON CONFLICT (consumer) DO UPDATE SET seq = 800000;
+         INSERT INTO opus_parked VALUES ('opus.usage', 800000, 1);"
+    );
+    testkit::by_hand(&folder, &planted);
+    let home = Home::within(&folder, clock).await;
+    let store = home.sanctum.store().clone();
+    assert_eq!(store.parked().await.unwrap().len(), 1);
+    home.denies().await;
+    home.erased().await;
+    assert_eq!(store.parked().await, Ok(Vec::new()));
+    let none = store.retry(prima::Seq(800_000)).await;
+    assert_eq!(none, Err(arca::Unseen::NotParked));
+    drop(store);
+    home.closes().await;
+    assert_eq!(left(&folder, &scope), Vec::<String>::new());
+}

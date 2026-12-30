@@ -371,6 +371,47 @@ async fn a_picture_that_changed_or_went_since_is_said_and_nothing_is_shown_for_i
     }
 }
 
+/// That the file is another by now is said of the one that is there: the turn
+/// has read what that was written from before the model is told, and so has
+/// the run that tells it. Of a file that is gone there is nothing to read.
+#[tokio::test]
+async fn a_picture_that_is_another_by_now_is_read_from_what_that_was_written_from() {
+    let studio = ScopeId::Shared(prima::SharedThreadId::mint(1, [9; 10]));
+    let own = ScopeId::Athanor(athanor_of(me()));
+    for (is_gone, read) in [(false, vec![own, studio]), (true, vec![own])] {
+        let script = Scripted::default()
+            .then(looks_at(PATH))
+            .then(takes(&["image/png"]))
+            .then(Ok(RunState::Running));
+        let (home, ..) = home_of(script).await;
+        let opus = home.opus.clone();
+        let another: Meanwhile = Box::new(move || {
+            Box::pin(async move {
+                let (from, bytes) = (ScopeSet::from_iter([studio]), png(3, 700));
+                opus::testkit::writes_from(&opus, me(), PATH, &bytes, from).await;
+            })
+        });
+        let what = if is_gone {
+            meanwhile(&home, "is gone")
+        } else {
+            another
+        };
+        home.before([None, Some(what)]);
+        let thread = home.say("k1", "Look").await;
+        let id = turn(&home, thread).await;
+        let mut carried = home.carried().unwrap();
+        assert_eq!(until_it_waits(&mut carried).await, None);
+        let read = ScopeSet::from_iter(read);
+        assert_eq!(home.drawn(id, 1).await, read);
+        let asked = home.runs.started().pop().unwrap();
+        assert_eq!(asked.function, CHAT);
+        assert_eq!(home.runs.view(asked.run).unwrap().read_scopes, read);
+        home.answers(2, &says("I see.")).await;
+        assert_eq!(carried.await, Exit::Done);
+        assert_eq!(home.drew(id).await, read);
+    }
+}
+
 /// Only the very bytes that were looked at are shown. Others at the same
 /// place and the same revision are another picture.
 #[tokio::test]
@@ -727,4 +768,71 @@ async fn a_program_told_in_words_what_its_call_came_to_is_shown_the_picture_with
         .unwrap()
         .len();
     assert_eq!(pending, 2);
+}
+
+/// A new process whose picture leaves no room for the first of two calls is told
+/// what both came to, each by its own tool though the program gave both one id.
+#[tokio::test]
+async fn a_new_process_can_tell_two_results_of_one_id_apart_where_a_call_is_left_out() {
+    let answers = Arc::new(Mutex::new(0));
+    let heard = answers.clone();
+    let (home, program, _service) = thinking(move |told| {
+        let accepted = json!({ "t": "accepted", "id": told["id"] });
+        let asks = |name: &str, arguments: Value| {
+            json!({ "t": "ask", "ask": "c1", "name": name, "arguments": arguments })
+        };
+        let mut answers = heard.lock().unwrap();
+        match (told["t"].as_str(), *answers) {
+            (Some("start"), _) if !told["session"].is_null() => Some(vec![json!({ "t": "gone" })]),
+            (Some("post"), 0) => Some(vec![
+                accepted,
+                json!({ "t": "said", "message": "m1", "text": "a".repeat(100_000) }),
+                asks("note-list", json!({})),
+            ]),
+            (Some("answer"), 0) => {
+                *answers = 1;
+                Some(vec![accepted, asks("file-look", json!({ "path": PATH }))])
+            }
+            // The first process says nothing more once both are answered.
+            (Some("answer"), _) => {
+                *answers = 2;
+                Some(vec![accepted])
+            }
+            (Some("post"), 1) => Some(vec![accepted]),
+            _ => None,
+        }
+    })
+    .await;
+    home.looks();
+    home.tool_says(&json!({ "notes": [] }), ScopeSet::new());
+    testing::resident(&home.sanctum, me()).await;
+    draws(&home, PATH, &png(1, 131_072)).await;
+    let thread = home.say("k1", "Look at both").await;
+    let mut carried: BoxFuture<'static, Exit> = home.carried().unwrap();
+    while *answers.lock().unwrap() < 2 {
+        let left =
+            std::future::poll_fn(|cx| std::task::Poll::Ready(carried.as_mut().poll(cx).is_ready()));
+        assert!(!left.await, "it has left already");
+        tokio::time::sleep(std::time::Duration::from_micros(100)).await;
+    }
+    drop(carried);
+    aqua::testkit::recovers(&home.aqua).await;
+    home.carry().await;
+    assert_eq!(last(&home, thread).await, "Answered");
+    let posts = program.heard("post");
+    let post = posts.last().unwrap();
+    let texts = |of: &str| -> Vec<String> {
+        let blocks = post[of].as_array().unwrap().iter();
+        blocks
+            .filter_map(|it| it["text"].as_str().map(str::to_owned))
+            .collect()
+    };
+    let [came, called] = &texts("context")[..] else {
+        panic!("what the first came to, and the second call")
+    };
+    assert_eq!(came, "Your call note-list (c1) came to:\n{\"notes\":[]}");
+    assert!(called.contains("You called file-look (c1)"), "{called}");
+    let content = texts("content");
+    assert!(content[0].contains("file-look (c1) came to:"));
+    assert!(content[1].contains("your call c1 (file-look)"));
 }

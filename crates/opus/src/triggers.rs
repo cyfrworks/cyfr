@@ -32,7 +32,7 @@ use sanctum::{CallKey, StandingLive};
 
 use crate::core::fire::{self, Cron, Due, Fired};
 use crate::ops::schedule::{Note, Reagent, Starts, When};
-use crate::rows::HomeRows;
+use crate::rows::{self, HomeRows};
 use crate::runs::{Begun, Ending, NewRun, Origin, RunEnd, settle, settle_anywhere, undecided};
 use crate::schedules::SCHEDULE_CHANGED;
 use crate::standing::Changes;
@@ -516,7 +516,7 @@ pub(crate) fn wake<'x>(
     let after = given_back.min(rows.now().0);
     let is_decided = armed(rows, id)? == Some(by);
     let starts = |starts: &Starts| match starts {
-        Starts::Reagent(reagent) => opus.compendium.entries().is_used(rows, &reagent.entry),
+        Starts::Reagent(reagent) => compendium::is_used(rows, &reagent.entry),
         Starts::Thread(_) => Ok(true),
     };
     if let Some(schedule) = schedules::find(rows, id)? {
@@ -532,7 +532,7 @@ pub(crate) fn wake<'x>(
             return Ok(reached_at(rows, id, &webhook.slug)?);
         }
     } else if let Some(feed) = feeds::find(rows, id)? {
-        if opus.compendium.entries().is_used(rows, &feed.version)? {
+        if compendium::is_used(rows, &feed.version)? {
             if is_decided {
                 return Ok(());
             }
@@ -616,25 +616,6 @@ pub(crate) fn turning(
     Ok(about(on, None, (id, revision, turned), facts)?)
 }
 
-/// What a card shows of `text`, all of it: nobody is asked about what they are
-/// shown in part, and what is set by its person themselves is on no card.
-pub(crate) fn shown_whole(
-    label: &str,
-    text: &str,
-    is_by_a_turn: bool,
-) -> Result<Vec<Fact>, Refusal> {
-    const TOO_LONG: Refusal = Refusal::new(
-        Class::InvalidArgument,
-        Reason::new("proposal_too_long"),
-        "This is too long to be shown whole to the person who is asked about it. They can set it themselves.",
-    );
-    match Fact::in_full(label, text) {
-        Some(facts) => Ok(facts),
-        None if is_by_a_turn => Err(TOO_LONG),
-        None => Ok(Vec::new()),
-    }
-}
-
 /// What `starts` names, as a card shows it.
 pub(crate) fn named(starts: &Starts) -> String {
     match starts {
@@ -709,12 +690,11 @@ pub(crate) fn page<T>(mut found: Vec<T>) -> (Vec<T>, bool) {
 /// describes it, and that version: the one named, or the active one. Nothing
 /// is set to start one of which no version is active.
 pub(crate) fn function(
-    opus: &Opus,
     rows: &impl ScopedRead,
     entry: &EntryRef,
     name: &str,
 ) -> Result<(EntryRef, json::Value), Refusal> {
-    match opus.compendium.entries().start(rows, entry, name)? {
+    match compendium::start(rows, entry, name)? {
         Start::Unused => Err(UNUSED),
         Start::Unknown(_) => Err(NO_FUNCTION),
         Start::Function(version, function) => Ok((version, function)),
@@ -724,14 +704,13 @@ pub(crate) fn function(
 /// The reagent `starts` names, and its function, which there is. None for a
 /// note.
 pub(crate) fn reagent<'s>(
-    opus: &Opus,
     rows: &impl ScopedRead,
     starts: &'s Starts,
 ) -> Result<Option<(&'s Reagent, json::Value)>, Refusal> {
     let Starts::Reagent(reagent) = starts else {
         return Ok(None);
     };
-    let (_, function) = function(opus, rows, &reagent.entry, &reagent.function)?;
+    let (_, function) = function(rows, &reagent.entry, &reagent.function)?;
     Ok(Some((reagent, function)))
 }
 
@@ -773,7 +752,7 @@ impl<'t, 'x> Acts<'t, 'x> {
         function: &str,
         input: &json::Value,
     ) -> Result<Option<Begun>, Refusal> {
-        match self.begins_in_time(origin, entry, function, input)? {
+        match self.begins_in_time(origin, entry, function, input, &ScopeSet::new())? {
             Ok(begun) => Ok(Some(begun)),
             Err(why) if why.class == Class::NotFound => Ok(None),
             Err(why) => Err(why),
@@ -789,10 +768,11 @@ impl<'t, 'x> Acts<'t, 'x> {
         entry: &EntryRef,
         function: &str,
         input: &json::Value,
+        drew_on: &ScopeSet,
     ) -> Result<Result<Begun, Refusal>, Refusal> {
         // Read in the transaction that begins it: whoever pauses what starts
         // an entry hears of it later.
-        let is_used = self.opus.compendium.entries().is_used(&self.rows, entry);
+        let is_used = compendium::is_used(&self.rows, entry);
         let begun = is_used.and_then(|is_used| {
             if !is_used {
                 return Err(UNUSED);
@@ -805,7 +785,7 @@ impl<'t, 'x> Acts<'t, 'x> {
                 entry,
                 function,
                 input,
-                drew_on: &ScopeSet::new(),
+                drew_on,
                 key: None,
             };
             self.opus.begin(&self.rows, new)
@@ -1002,10 +982,10 @@ fn carry_over(
 pub(crate) fn says(
     rows: &AthanorTx<'_, '_>,
     (id, by): (StandingId, Revision),
-    note: &Note,
+    (note, drew_on): (&Note, &ScopeSet),
     record: OutboxRecord,
 ) -> Result<(), Refusal> {
-    let source = record.source_id.clone();
+    let (source, sources) = (record.source_id.clone(), rows::write_scopes(drew_on)?);
     let owed = rows.emit(record)?;
     let (id, thread) = (id.to_string(), note.thread.to_string());
     let kept = [
@@ -1015,6 +995,7 @@ pub(crate) fn says(
         ("owed", stored(owed.0)),
         ("thread_id", Value::Text(&thread)),
         ("note", Value::Text(&note.note)),
+        ("source_scopes", Value::Text(&sources)),
     ];
     Ok(ScopedTx::run(rows, ADD_NOTE, kept).map(drop)?)
 }
@@ -1036,10 +1017,11 @@ pub(crate) fn unsaid(
     Ok(ScopedTx::run(rows, DROP_NOTES_BEFORE, which)?.0 == FORGETS)
 }
 
-/// A note as it was kept, and what said it.
+/// A note as it was kept, what said it, and what it was written from.
 struct Noted {
     by: (StandingId, Revision),
     note: Note,
+    drew_on: ScopeSet,
 }
 
 impl Record for Noted {
@@ -1051,31 +1033,47 @@ impl Record for Noted {
                 thread: ThreadId::parse(row.text("thread_id")?).map_err(|_| CORRUPT)?,
                 note: row.text("note")?.to_owned(),
             },
+            drew_on: rows::read_scopes(row.text("source_scopes")?)?,
         })
     }
 }
 
+/// What the schedule, the webhook or the feed `id` is called to its person: a
+/// feed by its label, and not by the name a page reads it by. None once it is
+/// gone.
+pub(crate) fn called(rows: &impl ScopedRead, id: StandingId) -> Read<Option<String>> {
+    if let Some(schedule) = schedules::find(rows, id)? {
+        return Ok(Some(schedule.title));
+    }
+    if let Some(webhook) = webhooks::find(rows, id)? {
+        return Ok(Some(webhook.title));
+    }
+    Ok(feeds::find(rows, id)?.map(|feed| feed.binding.label))
+}
+
 impl Opus {
     /// What a schedule or a webhook said as it fired, and where, as it was
-    /// set then: for whoever consumes `record`, a `SCHEDULE_FIRED` or a
-    /// `WEBHOOK_RECEIVED`, once and in the transaction that passes it. None
-    /// where its right to say it was gone since, though it was given back, and
-    /// where what it said is not kept, as of one an older release told: nobody
-    /// knows its words, and the next is said as it is set.
+    /// set then, with what it was written from: for whoever consumes `record`,
+    /// a `SCHEDULE_FIRED` or a `WEBHOOK_RECEIVED`, once and in the transaction
+    /// that passes it. None where its right to say it was gone since, though
+    /// it was given back, and where what it said is not kept, as of one an
+    /// older release told: nobody knows its words, and the next is said as it
+    /// is set.
     pub fn take_note(
         &self,
         tx: &WriteTx<'_>,
         rows: &AthanorTx<'_, '_>,
         record: &Delivered<'_>,
-    ) -> Result<Option<Note>, Refusal> {
+    ) -> Result<Option<(Note, ScopeSet)>, Refusal> {
         let of = [("source_id", Value::Text(record.source_id()))];
         let kept: Option<Noted> = ScopedRead::one(rows, NOTE, of)?;
         ScopedTx::run(rows, DROP_NOTE, of)?;
-        let Some(Noted { by: (id, by), note }) = kept else {
+        let Some(Noted { by, note, drew_on }) = kept else {
             return Ok(None);
         };
+        let (id, by) = by;
         let acting = self.sanctum.standings().acting(tx, id)?;
-        Ok((acting == Some(by)).then_some(note))
+        Ok((acting == Some(by)).then_some((note, drew_on)))
     }
 
     /// Gives `begun` out without having whoever claimed it wait for the

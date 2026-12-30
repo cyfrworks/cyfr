@@ -25,8 +25,8 @@ use crate::tables::{
     ATTACHED_NOW, ATTACHED_UNDER, CLOSED, CLOSES_OWED, DETACHED, DROP_FOLDER, DROP_PROGRAM,
     DROP_SESSION, END_ATTACHED, END_SESSION, FAULTS_OF, FIRST_SESSION_END, FOLDER_OF, FOLDERS,
     HAS_ATHANOR, HOLDS_SESSION, NEXT_VERSION, OPEN_OF_VERSION, OpusTables, PROGRAM, PROGRAM_BY_KEY,
-    PROGRAM_OF, PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_PROGRAM,
-    SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
+    PROGRAM_OF, PROGRAMS, RUNS_SESSION, SESSION, SESSION_BY_KEY, SESSIONS_OF, SET_FOLDER,
+    SET_PROGRAM, SHOWN_VERSION, TAKE_ATTACHED, TAKE_SESSION, UNWRITTEN_ENDS, WRITTEN_END,
 };
 
 /// A row that does not read as what was written there.
@@ -131,31 +131,42 @@ impl Record for Program {
     }
 }
 
+/// The program `name` as its person signed for it, for one that is given a
+/// credential: in its environment, or on what it asks a provider. `server` is
+/// what it is known by at the service.
+pub(super) fn as_signed(
+    (name, server): (&str, &str),
+    way: Option<Way>,
+    definition: &Definition,
+) -> Result<Option<cards::Program>, StoreError> {
+    let shown = definition.shown().map(|(entry, named)| {
+        let named = named.map(str::to_owned);
+        cards::EntryField { entry, named }
+    });
+    let environment: Vec<_> = shown.collect();
+    let keys = definition.keys.iter().map(|key| cards::ProgramKey {
+        entry: key.entry,
+        url: key.url.clone(),
+        placement: key.provider.placed(),
+    });
+    let keys: Vec<_> = keys.collect();
+    if environment.is_empty() && keys.is_empty() {
+        return Ok(None);
+    }
+    let digest = definition.digest(way);
+    Ok(Some(cards::Program {
+        name: name.to_owned(),
+        server: server.to_owned(),
+        definition: digest.map_err(|_| StoreError::Internal)?,
+        environment,
+        keys,
+    }))
+}
+
 impl Program {
-    /// It as its person signed for it, for one that is given a credential: in
-    /// its environment, or on what it asks a provider.
+    /// The same of this one.
     pub(crate) fn as_signed(&self) -> Result<Option<cards::Program>, StoreError> {
-        let shown = self.definition.shown().map(|(entry, field)| {
-            let field = field.to_owned();
-            cards::EntryField { entry, field }
-        });
-        let environment: Vec<_> = shown.collect();
-        let keys = self.definition.keys.iter().map(|key| cards::ProgramKey {
-            entry: key.entry,
-            url: key.url.clone(),
-        });
-        let keys: Vec<_> = keys.collect();
-        if environment.is_empty() && keys.is_empty() {
-            return Ok(None);
-        }
-        let digest = self.definition.digest(self.way);
-        Ok(Some(cards::Program {
-            name: self.name.clone(),
-            server: self.server.clone(),
-            definition: digest.map_err(|_| StoreError::Internal)?,
-            environment,
-            keys,
-        }))
+        as_signed((&self.name, &self.server), self.way, &self.definition)
     }
 }
 
@@ -229,6 +240,16 @@ pub(crate) fn set_program(
         ("seen", stored(seen)),
     ];
     Ok(rows.run(SET_PROGRAM, now)?.0 > 0)
+}
+
+/// The program `name` keeps `folder` from here on, in the place of the one it
+/// had.
+pub(crate) fn set_folder(rows: &impl ScopedTx, name: &str, folder: &str) -> Result<(), StoreError> {
+    let now = [
+        ("folder_id", Value::Text(folder)),
+        ("name", Value::Text(name)),
+    ];
+    rows.run(SET_FOLDER, now).map(drop)
 }
 
 pub(crate) fn drop_program(rows: &impl ScopedTx, name: &str) -> Result<(), StoreError> {
@@ -376,7 +397,7 @@ pub(crate) fn add_session(rows: &AthanorTx<'_, '_>, new: &Opens<'_>) -> Result<(
         ("ended", Value::Null),
         ("written", Value::Integer(0)),
         ("close_owed", Value::Integer(0)),
-        ("began_after", stored(rows.last_record()?.0)),
+        ("record", stored(rows.last_record()?.0)),
     ];
     HomeRows::run(rows, ADD_ATTACHED, attached).map(drop)
 }

@@ -80,7 +80,7 @@ impl Engine {
     }
 
     /// Charges `payer` for `bytes`, unless that is past their ceiling with all they
-    /// store and all they were charged for besides. What was staged for them
+    /// store that does not give way and all they were charged for besides. What was staged for them
     /// and nobody has any more, and so nobody can publish, is not theirs to
     /// pay for while it waits to be collected. Where the disk has no room for
     /// all of them above what is kept free, with all it was promised for, it
@@ -93,7 +93,10 @@ impl Engine {
     ) -> Result<Charge, StoreError> {
         self.transact(Point::Charge, Lane::Normal, |tx| {
             let room = match allowance.limit(tx)? {
-                Some(limit) => limit.saturating_sub(self.stored_bytes(payer, &self.had())?),
+                Some(limit) => {
+                    let stored = self.stored_bytes(payer, &self.had())?;
+                    limit.saturating_sub(stored.saturating_sub(self.yielding_bytes(payer)?))
+                }
                 None => u64::MAX,
             };
             let free = self.reserve.free().unwrap_or(0);

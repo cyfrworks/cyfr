@@ -393,9 +393,9 @@ impl RawCall {
 #[derive(Clone)]
 pub struct RawSubject(pub Arc<RawValue>);
 
-/// What a call made by name is answered: the declared answer, as JSON, with
-/// every scope it drew on, or why there is none and which card would change
-/// that.
+/// What a call made by name is answered: the declared answer, as JSON, or why
+/// there is none and which card would change that. Either has with it every
+/// scope it was told from.
 pub type Outcome = Result<Answered, GateRejection>;
 
 /// A call's answer, and whose rows it was read from. Whoever passes the
@@ -709,7 +709,7 @@ pub(crate) struct Ended {
     pub(crate) bytes: usize,
     /// What it came to, if it was answered.
     pub(crate) came_to: Option<CameTo>,
-    /// What the answer was read from.
+    /// What the answer was read from, or the refusal told from.
     pub(crate) read: ScopeSet,
     /// Whether the call got into no transaction: every one it tried refused
     /// it, because the right it stood on had ended.
@@ -752,11 +752,25 @@ impl Footing {
         self.refused.load(Ordering::Relaxed) && !self.entered.load(Ordering::Relaxed)
     }
 
+    fn draws(&self, scope: ScopeId) {
+        let mut drawn = self.drawn.lock();
+        drawn
+            .as_mut()
+            .unwrap_or_else(|held| held.get_mut())
+            .insert(scope);
+    }
+
+    /// What the call's owner said it drew on. A refusal is told from that and
+    /// nothing else: the call may have got to none of the rows it names.
+    fn drawn(&self) -> ScopeSet {
+        let drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
+        drawn.clone()
+    }
+
     /// Everything an answer drew on: the rows `reach` names in `athanor`'s
     /// person's reach, and what its owner added.
     pub(crate) fn read(&self, reach: Reach, athanor: AthanorId) -> ScopeSet {
-        let drawn = self.drawn.lock().unwrap_or_else(PoisonError::into_inner);
-        let mut read = drawn.clone();
+        let mut read = self.drawn();
         match reach {
             Reach::Own => read.insert(ScopeId::Athanor(athanor)),
             Reach::Shared(thread) => read.insert(ScopeId::Shared(thread)),
@@ -966,7 +980,7 @@ pub(crate) trait Judge:
         met: &'a Met,
         basis: &'a Basis,
         footing: &'a Arc<Footing>,
-    ) -> BoxFuture<'a, Result<Recorded, Refusal>>;
+    ) -> BoxFuture<'a, Result<Recorded, GateRejection>>;
 
     /// Writes down how `met`, which has no row, ended: with nothing changed
     /// and answered so, or refused, whichever step or owner refused it. Past
@@ -1040,7 +1054,14 @@ impl Core {
             return Err(ENDED);
         }
         let found = &basis.found;
-        let standing = self.judge.stands(&self.rows(tx), basis)?;
+        let standing = match self.judge.stands(&self.rows(tx), basis) {
+            // What waits for an account to be read again waits for nothing
+            // where that was closed since.
+            Err(why) if crate::people::is_paused(&why) && self.is_closed_on(tx, basis)? => {
+                return Err(ENDED);
+            }
+            standing => standing?,
+        };
         let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, standing);
         if let Some(execution) = basis.execution {
             // The owner's rows are its person's own: an attempt or a step of
@@ -1066,6 +1087,23 @@ impl Core {
             taken::enters(self, tx, basis.taking.as_ref())?;
         }
         Ok(grant)
+    }
+
+    /// Whether the account of whoever `basis` found was closed since what they
+    /// do was asked for, of an attempt or a step that is open.
+    fn is_closed_on<'x>(&self, tx: &impl Tx<'x>, basis: &Basis) -> Result<bool, Refusal> {
+        let (Some(execution), found) = (basis.execution, &basis.found) else {
+            return Ok(false);
+        };
+        let grant = AthanorGrant::mint(&self.cap, tx, found.athanor, found.standing);
+        let rows = tx.read_athanor(&grant);
+        if !self.fences.holds(&rows, execution)? {
+            return Ok(false);
+        }
+        match self.fences.asked_by(&rows, execution)? {
+            Some(record) => crate::live::is_closed_since(&self.rows(tx), found.person, record),
+            None => Ok(false),
+        }
     }
 
     /// Where the step of a turn that calls may act, if all the right stands
@@ -1359,7 +1397,6 @@ impl Gate {
         let (args, reach, mut basis, actor) = self.refuse_recorded(&met, decided).await?;
         let (judge, footing) = (&self.core.judge, Arc::default());
         let recorded = judge.record(&self.core, &met, &basis, &footing).await;
-        let recorded = recorded.map_err(GateRejection::from);
         let recorded = self.refuse_recorded(&met, recorded).await?;
         // What it does first, or what its first was read from.
         let (claim, first) = match recorded {
@@ -1383,6 +1420,7 @@ impl Gate {
                     basis,
                     reach,
                     key,
+                    footing,
                     core,
                 };
                 Passed::Repeat(call, read)
@@ -1499,11 +1537,15 @@ impl Gate {
         let mut call = match self.pass::<O>(caller, raw).await? {
             Passed::First(call) => call,
             // What it is answered is the first call's record, which has
-            // ended, and so is what that was read from. One that is refused
-            // is written down as any refusal is.
-            Passed::Repeat(call, read) => {
+            // ended, and so is what that was read from, with whatever its
+            // owner looked at anew. One that is refused is written down as any
+            // refusal is.
+            Passed::Repeat(call, mut read) => {
                 let place = Some(Seq(call.key.claim.0));
-                let again = repeat(call).await.map_err(GateRejection::from);
+                let footing = call.footing.clone();
+                let again = repeat(call).await;
+                read.absorb(&footing.drawn());
+                let again = again.map_err(|why| GateRejection::from(why).told_from(read.clone()));
                 let answer = as_json(&self.refuse_recorded(&met, again).await?)?;
                 return Ok(Answered {
                     answer,
@@ -1528,7 +1570,10 @@ impl Gate {
         let answer = first(call).await;
         let came_to = answer.as_ref().ok().and_then(O::comes_to);
         let outcome = answer.and_then(|answer| as_json(&answer));
-        let read = footing.read(reach, athanor);
+        let read = match &outcome {
+            Ok(_) => footing.read(reach, athanor),
+            Err(_) => footing.drawn(),
+        };
         if let Some(unsaid) = unsaid {
             unsaid.said();
         }
@@ -1554,12 +1599,15 @@ impl Gate {
             }
             (None, Ok(_)) => {}
         }
-        Ok(Answered {
-            answer: outcome?,
-            read,
-            place: working.as_ref().map(|it| Seq(it.record.0)),
-            is_repeat: false,
-        })
+        match outcome {
+            Ok(answer) => Ok(Answered {
+                answer,
+                read,
+                place: working.as_ref().map(|it| Seq(it.record.0)),
+                is_repeat: false,
+            }),
+            Err(why) => Err(GateRejection::from(why).told_from(read)),
+        }
     }
 
     /// Decides one subscription, by what its subject names. It stands until
@@ -1758,7 +1806,7 @@ impl<O: Operation> Admitted<O> {
     }
 
     /// Whether a step of a turn called, whose person may have to be asked.
-    pub fn is_by_a_turn(&self) -> bool {
+    pub(crate) fn is_by_a_turn(&self) -> bool {
         matches!(self.execution(), Some(Execution::Turn { .. }))
     }
 
@@ -1893,25 +1941,30 @@ impl<O: Operation> Admitted<O> {
         read.ok_or(NOT_OPEN)
     }
 
+    /// Fails for a turn that `thread` is not the place of (`place`), as if
+    /// there were no such thread. An owner whose operation names one asks
+    /// this before it opens anything: a seat there does not say that this turn
+    /// was asked to act there. A person has no place, and goes by their right
+    /// alone.
+    pub fn acts_in<'x>(&self, tx: &impl Tx<'x>, thread: ThreadRef) -> Result<(), Refusal> {
+        is_there(self.place(tx)?, thread)
+    }
+
     /// Where the turn that calls may act, read under its live fence in `tx`:
     /// its own thread, and the one it was asked beside. None for a person's
-    /// call. An owner whose operation names a thread compares it with this
-    /// before it opens anything: a seat there does not say that this turn was
-    /// asked to act there.
+    /// call.
     pub fn place<'x>(&self, tx: &impl Tx<'x>) -> Result<Option<Place>, Refusal> {
         let place = self.core.place(tx, &self.admission.basis);
         self.footing.note(&place);
         place
     }
 
-    /// Says that the answer draws on `scope` beside the rows the call
-    /// reached: whoever is answered has read it too.
+    /// Says that what the call is told draws on `scope`, beside the rows an
+    /// answer of it reached: whoever is told has read it too. It holds of a
+    /// refusal as well, so an owner says it before it may refuse for what it
+    /// found there.
     pub fn drew_on(&self, scope: ScopeId) {
-        let mut drawn = self.footing.drawn.lock();
-        drawn
-            .as_mut()
-            .unwrap_or_else(|held| held.get_mut())
-            .insert(scope);
+        self.footing.draws(scope);
     }
 
     /// Uses up the signature the call was repeated with, in the transaction
@@ -1962,6 +2015,7 @@ pub struct Repeat<O: Operation> {
     basis: Basis,
     reach: Reach,
     key: CallKey,
+    footing: Arc<Footing>,
     core: Arc<Core>,
 }
 
@@ -1980,6 +2034,12 @@ impl<O: Operation> Repeat<O> {
         matches!(self.basis.execution, Some(Execution::Turn { .. }))
     }
 
+    /// Says that what is told draws on `scope` as well, which the first call
+    /// may not have: of what its owner looks at as it is by now.
+    pub fn drew_on(&self, scope: ScopeId) {
+        self.footing.draws(scope);
+    }
+
     /// What the first call was kept under.
     pub fn key(&self) -> &CallKey {
         &self.key
@@ -1990,10 +2050,10 @@ impl<O: Operation> Repeat<O> {
         self.core.read(tx, &self.basis, self.reach)
     }
 
-    /// Where the turn that calls may act, as `Admitted::place` says of a first
-    /// call, in the snapshot that reads the kept answer.
-    pub fn place<'x>(&self, tx: &ReadTx<'x>) -> Result<Option<Place>, Refusal> {
-        self.core.place(tx, &self.basis)
+    /// Fails as `Admitted::acts_in` does of a first call, in the snapshot that
+    /// reads the kept answer.
+    pub fn acts_in(&self, tx: &ReadTx<'_>, thread: ThreadRef) -> Result<(), Refusal> {
+        is_there(self.core.place(tx, &self.basis)?, thread)
     }
 
     /// The caller's own athanor, if the right the first call stood on stands
@@ -2019,6 +2079,14 @@ impl<O: Operation> Repeat<O> {
     /// done, and what came of it is not known.
     pub const fn unanswerable() -> Refusal {
         NOT_KNOWN
+    }
+}
+
+/// Fails unless `thread` is of `place`, or whoever calls has none.
+fn is_there(place: Option<Place>, thread: ThreadRef) -> Result<(), Refusal> {
+    match place {
+        Some(place) if !place.is_of(thread) => Err(NOWHERE.at(Stage::Handler)),
+        Some(_) | None => Ok(()),
     }
 }
 

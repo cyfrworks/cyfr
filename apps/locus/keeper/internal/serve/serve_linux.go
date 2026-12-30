@@ -765,6 +765,10 @@ type spawn struct {
 	// spawn for, an `exited`'s `memory`, once its exit settled one; "" for
 	// none. Its release counts it (forget). s.mu guards it.
 	killedFor string
+	// retiring is what its retirement began the end of its leader with, or of
+	// its guest's: SIGKILL, or SIGTERM where it has a grace; 0 before, and for
+	// one that had ended already. s.mu guards it.
+	retiring unix.Signal
 
 	// exitOnce settles the leader's one `exited`, sent or never to be:
 	// whichever of its watcher and the retirement comes first reads the
@@ -811,13 +815,17 @@ type spawn struct {
 	// its refusal, with its exit settled as none; guestEvents carries its
 	// guest's exit and release to its follower (followGuest); guestEnded
 	// closes once its guest released it, or is lost to it (gone), lost
-	// saying which and lostMemory why.
+	// saying which, lostMemory why, and lostKilled that the keeper killed the
+	// VM. followed is nil until its follower follows it, and closes once that
+	// has settled its exit; s.mu guards the field.
 	announced   chan struct{}
 	guestEvents chan []byte
 	guestEnded  chan struct{}
+	followed    chan struct{}
 	goneOnce    sync.Once
 	lost        bool
 	lostMemory  *string
+	lostKilled  bool
 	// spliceMu guards ends and spliced, its standard streams' two halves
 	// and the channel that closes once they are joined no more.
 	spliceMu sync.Mutex
@@ -1525,7 +1533,7 @@ func (s *server) handle(c *client, req *protocol.Request) {
 		s.handleReport(c, req)
 	case protocol.TypePacksHold, protocol.TypePacksPut:
 		s.handlePacks(c, req)
-	case protocol.TypeIdentity, protocol.TypeHomeKey, protocol.TypeVouch:
+	case protocol.TypeIdentity, protocol.TypeHomeKey, protocol.TypeVouch, protocol.TypeCertify:
 		s.handleHomes(c, req)
 	case protocol.TypeAttest:
 		s.handleAttest(c, req)
@@ -1537,15 +1545,22 @@ func (s *server) handle(c *client, req *protocol.Request) {
 // and the role homes make their streams to who this Locus is too. The role whose
 // sessions keep homes, which runs people's programs, is told no more of that than
 // its name, with this Locus's word for the key the role drew: the key that signs
-// stays here. A keeper that runs for no home knows none of it.
+// stays here. So it does for every role but the one homes make their streams to,
+// which are given a certificate of the key each shows its homes, for the role
+// whose channel this is and for no other. A keeper that runs for no home knows
+// none of it.
 func (s *server) handleHomes(c *client, req *protocol.Request) {
-	if !s.servesHomes() || req.Type == protocol.TypeIdentity && !c.role.spec.Homes || req.Type == protocol.TypeVouch && !c.role.spec.Kept {
+	spec := c.role.spec
+	if !s.servesHomes() || req.Type == protocol.TypeIdentity && !spec.Homes || req.Type == protocol.TypeVouch && !spec.Kept ||
+		req.Type == protocol.TypeCertify && spec.Homes {
 		s.send(c, protocol.NewError(req.ID, "", protocol.CodeUnavailable))
 		return
 	}
 	go func() {
-		reply, err := protocol.HomesReply(s.cfg.Locus, s.locus, c.role.spec.Name, req)
-		if err != nil {
+		reply, err := protocol.HomesReply(s.cfg.Locus, s.locus, spec.Name, req)
+		if err != nil && req.Type == protocol.TypeCertify {
+			s.log.Error("the key of the role %s is not certified: %v", spec.Name, err)
+		} else if err != nil {
 			s.homes.lock()
 			s.tells(req.HomeID, err)
 			s.homes.mu.Unlock()
@@ -2032,6 +2047,7 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 		Home:     sp.home,
 		Work:     sp.work,
 		Kept:     sp.kept,
+		Apart:    req.Apart,
 		Argv:     req.Argv,
 		Env:      req.Env,
 		Limits:   limits(sp.kept, req.Rlimits),
@@ -2325,6 +2341,9 @@ func (s *server) reportExit(sp *spawn) {
 		if !reaped && memory == nil {
 			return
 		}
+		s.mu.Lock()
+		retiring := sp.retiring
+		s.mu.Unlock()
 		var code *int
 		var sig *string
 		switch {
@@ -2343,7 +2362,11 @@ func (s *server) reportExit(sp *spawn) {
 		if s.guard != nil {
 			s.guard.Heard()
 		}
-		s.send(sp.client, protocol.NewExited(sp.id, code, sig, memory))
+		exited := protocol.NewExited(sp.id, code, sig, memory)
+		// A leader on its way out as the kill came ended as it says.
+		killed := reaped && sp.leader.status.Signal() == unix.SIGKILL
+		exited.Retired = memory == nil && (retiring == unix.SIGTERM || retiring == unix.SIGKILL && killed)
+		s.send(sp.client, exited)
 	})
 }
 
@@ -2391,6 +2414,33 @@ func (s *server) memoryEnd(sp *spawn) *string {
 	return &memory
 }
 
+// endLeader begins, with s.mu held, the end of sp's leader by its retirement,
+// and keeps what it began with, so that its exit says whose end it was. With no
+// grace the leader is killed here, before the rest: only while it has not
+// ended, under the reaper's lock, so no end of its own is taken for the kill's.
+// With one, the retirement asks it in its own order.
+func (s *server) endLeader(sp *spawn, grace time.Duration) {
+	if sp.leader == nil || sp.leader.reaped() {
+		return
+	}
+	begins := beginsWith(grace)
+	sent := begins
+	if begins != unix.SIGKILL {
+		sent = 0
+	}
+	if proc.SignalChild(sp.leader.pid, sent) {
+		sp.retiring = begins
+	}
+}
+
+// beginsWith is what a retirement with grace begins with.
+func beginsWith(grace time.Duration) unix.Signal {
+	if grace > 0 {
+		return unix.SIGTERM
+	}
+	return unix.SIGKILL
+}
+
 // retire ends a spawn once: every process of its uid is terminated, what
 // the uid left behind is removed and the uid returned to its pool, or
 // quarantined if a process or anything it left survives. With notify,
@@ -2408,6 +2458,7 @@ func (s *server) retire(sp *spawn, grace time.Duration, notify bool) {
 	sp.retireOnce.Do(func() {
 		s.mu.Lock()
 		s.ending(sp)
+		s.endLeader(sp, grace)
 		s.mu.Unlock()
 		go func() {
 			defer close(sp.retired)

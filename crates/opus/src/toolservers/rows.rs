@@ -12,7 +12,7 @@ use prima::{AthanorId, Generation, PersonId, RunId};
 use sanctum::cards::ToolServer;
 
 use crate::core::tools::Declared;
-use crate::ops::toolserver::{Address, At, ServerState};
+use crate::ops::toolserver::{Address, At, FailingFor, ServerState};
 use crate::programs::rows::{Program, program};
 use crate::tables::{
     ADD_TOOL, ADD_TOOL_ASK, ADD_TOOL_SERVER, DROP_TOOL, DROP_TOOL_ASK, DROP_TOOL_SERVER,
@@ -57,6 +57,11 @@ fn or_null(text: Option<&str>) -> Value<'_> {
     text.map_or(Value::Null, Value::Text)
 }
 
+/// The reason a row names. One it has no more is none that is known.
+fn named(reason: &str) -> Option<FailingFor> {
+    serde_json::from_value(reason.into()).ok()
+}
+
 fn digest(text: &str) -> Result<Digest, StoreError> {
     Digest::parse(text).map_err(|_| CORRUPT)
 }
@@ -67,7 +72,7 @@ pub(super) fn json<T: serde::Serialize>(value: &T) -> Result<String, StoreError>
 
 /// The server `name` as its person signed for it, by which the vault gives it
 /// the credential they attached, or none where none is attached.
-fn as_signed(
+pub(super) fn as_signed(
     name: &str,
     at: &At,
     patterns: Option<&Vec<String>>,
@@ -84,6 +89,7 @@ fn as_signed(
         definition: Digest::of(json(&(name, at, patterns))?.as_bytes()),
         url: url.clone(),
         entry: attached.entry,
+        placement: super::placed(attached).map_err(|_| CORRUPT)?,
     }))
 }
 
@@ -100,7 +106,7 @@ pub(super) struct Server {
     pub(super) patterns: Option<Vec<String>>,
     pub(super) revision: u64,
     pub(super) state: ServerState,
-    pub(super) reason: Option<String>,
+    pub(super) reason: Option<FailingFor>,
     /// Of all it last said it offers.
     pub(super) offers: Option<Digest>,
     pub(super) tools: u64,
@@ -177,7 +183,7 @@ impl Record for Server {
                 "failing" => ServerState::Failing,
                 _ => return Err(CORRUPT),
             },
-            reason: maybe(row, "reason")?.map(str::to_owned),
+            reason: maybe(row, "reason")?.and_then(named),
             offers: maybe(row, "tools_digest")?.map(digest).transpose()?,
             tools: count(row, "tools")?,
             runs: None,
@@ -375,18 +381,24 @@ pub(super) fn connected(
     state(rows, server, "connected", None, Some(offers))
 }
 
-/// The server did not answer as it should, for this reason of the home's
-/// own. What it offers stays as it last said it: one that never did offers
+/// The server did not answer as it should, for this reason. What it offers stays as it last said it: one that never did offers
 /// nothing, whatever another in its place said.
 pub(super) fn failing(
     rows: &impl ScopedTx,
     server: &Server,
-    reason: &str,
+    reason: FailingFor,
 ) -> Result<(), StoreError> {
     if server.offers.is_none() {
         rows.run(DROP_TOOLS, [("server", Value::Text(&server.name))])?;
     }
-    state(rows, server, "failing", Some(reason), server.offers)
+    let reason = json(&reason)?;
+    state(
+        rows,
+        server,
+        "failing",
+        Some(reason.trim_matches('"')),
+        server.offers,
+    )
 }
 
 fn state(
@@ -456,6 +468,10 @@ pub(super) struct Ask {
     pub(super) due_at: Option<u64>,
     /// How often in a row it did not answer as it should.
     pub(super) failed: u32,
+    /// The number of the last time it was asked, or that is under way.
+    pub(super) looks: u64,
+    /// The number of the last time of which anything was kept.
+    pub(super) heard: u64,
 }
 
 impl Record for Ask {
@@ -468,6 +484,8 @@ impl Record for Ask {
             asked_at: time(row, "asked_at")?,
             due_at: time(row, "due_at")?,
             failed: u32::try_from(count(row, "failed")?).map_err(|_| CORRUPT)?,
+            looks: count(row, "looks")?,
+            heard: count(row, "heard")?,
         })
     }
 }
@@ -483,19 +501,21 @@ impl Record for Next {
 
 type Home<'t, 'x> = HomeTx<'t, 'x, OpusTables>;
 
-fn times(ask: &Ask) -> [(&'static str, Value<'static>); 5] {
+fn times(ask: &Ask) -> [(&'static str, Value<'static>); 7] {
     [
         ("revision", number(ask.revision)),
         ("used_at", number(ask.used_at)),
         ("asked_at", ask.asked_at.map_or(Value::Null, number)),
         ("due_at", ask.due_at.map_or(Value::Null, number)),
         ("failed", number(ask.failed.into())),
+        ("looks", number(ask.looks)),
+        ("heard", number(ask.heard)),
     ]
 }
 
 pub(super) fn add_ask(home: &Home<'_, '_>, of: AthanorId, ask: &Ask) -> Result<(), StoreError> {
     let (id, of, person) = (ask.id.to_string(), of.to_string(), ask.person.to_string());
-    let [revision, used_at, asked_at, due_at, failed] = times(ask);
+    let [revision, used_at, asked_at, due_at, failed, looks, heard] = times(ask);
     let row = [
         ("ask_id", Value::Text(&id)),
         ("athanor_id", Value::Text(&of)),
@@ -505,12 +525,21 @@ pub(super) fn add_ask(home: &Home<'_, '_>, of: AthanorId, ask: &Ask) -> Result<(
         asked_at,
         due_at,
         failed,
+        looks,
+        heard,
     ];
     home.run(ADD_TOOL_ASK, row).map(drop)
 }
 
 pub(super) fn ask(home: &Home<'_, '_>, id: RunId) -> Result<Option<Ask>, StoreError> {
     home.one(TOOL_ASK, [("ask_id", Value::Text(&id.to_string()))])
+}
+
+/// The number of the last time that the server asked by `id` was asked and
+/// anything of it was kept.
+pub(super) fn heard(home: &HomeRead<'_, '_, OpusTables>, id: RunId) -> Result<u64, StoreError> {
+    let ask: Option<Ask> = home.one(TOOL_ASK, [("ask_id", Value::Text(&id.to_string()))])?;
+    Ok(ask.map_or(0, |ask| ask.heard))
 }
 
 /// Changes when a server is asked, if it is there still.
@@ -524,7 +553,7 @@ pub(super) fn change_ask(
     };
     change(&mut ask);
     let id = id.to_string();
-    let [revision, used_at, asked_at, due_at, failed] = times(&ask);
+    let [revision, used_at, asked_at, due_at, failed, looks, heard] = times(&ask);
     let row = [
         ("ask_id", Value::Text(&id)),
         revision,
@@ -532,6 +561,8 @@ pub(super) fn change_ask(
         asked_at,
         due_at,
         failed,
+        looks,
+        heard,
     ];
     home.run(SET_TOOL_ASK, row).map(drop)
 }

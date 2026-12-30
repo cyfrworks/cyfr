@@ -19,9 +19,11 @@ use compendium::testkit::FakeBuilds;
 use prima::json::Value;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet, StandingId};
-use sanctum::testing::{NoQuota, Outside, numbered};
+use sanctum::testing::{NoQuota, Outside, athanor_of, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
+use crate::core::files::FilePath;
+use crate::files::tree;
 use crate::ops::RunStart;
 use crate::ops::schedule::Starts;
 use crate::ports::Names;
@@ -35,6 +37,24 @@ pub use locus::{FakeLocus, Guest};
 /// and in order: Opus's own, and the one below it that its tables name.
 pub const DOMAINS: [arca::DomainSpec; 2] = [compendium::DOMAIN, crate::DOMAIN];
 
+/// `who` has `bytes` as the file at `path` from here on, written by a run of
+/// theirs that had read `drew_on`.
+pub async fn writes_from(opus: &Opus, who: PersonId, path: &str, bytes: &[u8], drew_on: ScopeSet) {
+    let path = FilePath::parse(path).expect("a file's path");
+    let (blobs, size) = (&opus.blobs, bytes.len() as u64);
+    let charge = tree::charge(blobs, athanor_of(who), size).await;
+    let staged = tree::stage(blobs, charge.expect("there is room"), bytes.to_vec()).await;
+    let staged = staged.expect("the bytes are kept");
+    let wrote = opus.sanctum.store().write(Lane::Normal, move |tx| {
+        let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(who)));
+        tree::write(&rows, &path, tree::Over::All(None), staged, &drew_on)
+    });
+    assert!(matches!(
+        wrote.await,
+        Ok(tree::Wrote::Written(_) | tree::Wrote::Had(_))
+    ));
+}
+
 /// What makes the file of a closed home one that was left before what is due,
 /// and what is said, was kept with the right it is by: a record names the
 /// thread itself then.
@@ -45,10 +65,13 @@ pub const BEFORE_RIGHTS: &str = "
     DROP TABLE opus_notes;
     DROP TABLE opus_armed;
     ALTER TABLE opus_runs DROP COLUMN began_after;
-    ALTER TABLE opus_attached DROP COLUMN began_after;
     ALTER TABLE opus_schedules DROP COLUMN defined;
     ALTER TABLE opus_feeds DROP COLUMN defined;
-    DELETE FROM migrations WHERE domain = 'opus_' AND number >= 11;
+    ALTER TABLE opus_schedules DROP COLUMN source_scopes;
+    ALTER TABLE opus_feeds DROP COLUMN source_scopes;
+    ALTER TABLE opus_tool_asks DROP COLUMN looks;
+    ALTER TABLE opus_tool_asks DROP COLUMN heard;
+    DELETE FROM migrations WHERE domain = 'opus_' AND number >= 14;
 ";
 
 /// Has `schedule`, which starts a note, say it as at `due_at`, whether or not
@@ -59,11 +82,23 @@ pub fn fires(
     schedule: StandingId,
     due_at: u64,
 ) -> Result<(), Refusal> {
+    fires_from(sanctum, tx, schedule, due_at, &ScopeSet::new())
+}
+
+/// The same, of a note that a turn wrote which had read what `drew_on` names.
+pub fn fires_from(
+    sanctum: &Sanctum,
+    tx: &WriteTx<'_>,
+    schedule: StandingId,
+    due_at: u64,
+    drew_on: &ScopeSet,
+) -> Result<(), Refusal> {
     let live = sanctum.standings().hold(tx, schedule)?;
     let rows = tx.athanor(live.grant());
     match schedules::find(&rows, schedule)?.map(|it| it.starts) {
         Some(Starts::Thread(note)) => {
-            schedules::says(&rows, (schedule, live.revision()), due_at, &note)
+            let by = (schedule, live.revision());
+            schedules::says(&rows, by, due_at, (&note, drew_on))
         }
         _ => panic!("{schedule} says nothing"),
     }

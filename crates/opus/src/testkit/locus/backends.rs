@@ -89,6 +89,8 @@ pub struct Start {
     /// Its terminal's size, as it was last set.
     pub size: Option<Size>,
     pub packs: Option<Digest>,
+    /// Whether it has its folder and nothing else of its person's.
+    pub apart: bool,
 }
 
 /// Which it is, and never what it was given.
@@ -504,7 +506,17 @@ impl FakeBackends {
     /// Starts again: another boot, which knows no owner of any home's and has
     /// no process. What was asked of it and not answered yet never is.
     pub fn starts_again(&self) {
-        *lock(&self.serving.began) = Serving::starts();
+        self.begins(Serving::starts());
+    }
+
+    /// The same, and it calls its start `boot`, as another service may have by
+    /// then.
+    pub fn starts_again_as(&self, boot: String) {
+        self.begins(Arc::new(Began::new(boot)));
+    }
+
+    fn begins(&self, began: Arc<Began>) {
+        *lock(&self.serving.began) = began;
         for (_, service) in lock(&self.serving.of).values() {
             service.restart(self.serving.began());
         }

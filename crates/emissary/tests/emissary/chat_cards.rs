@@ -584,6 +584,89 @@ async fn what_waited_too_long_to_be_read_is_not_silent() {
     }
 }
 
+/// The same of a chat for which nothing had waited: its home was away for so
+/// long, or lost its place in the thread. It is told so each time that happens,
+/// and hears what comes after.
+#[tokio::test]
+async fn what_a_chat_missed_is_not_silent_though_nothing_waited_for_it() {
+    for opens_again in [false, true] {
+        let mut chats = Chats::new().await;
+        chats.paired().await;
+        assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+        let thread = chats.house.thread.clone();
+        thread.aqua_says("One.");
+        assert_eq!(chats.hears().await, said("One."));
+        for (missed, after) in [("Two.", "Three."), ("Four.", "Five.")] {
+            chats.hears_nothing().await;
+            if opens_again {
+                chats.closes().await;
+            }
+            // Nobody reads between the two.
+            let gone = thread.aqua_says(missed);
+            thread.forgets(gone);
+            if opens_again {
+                chats.opens_again();
+            }
+            assert_eq!(chats.hears().await, said(NOT_TAKEN), "{opens_again}");
+            thread.aqua_says(after);
+            assert_eq!(chats.hears().await, said(after));
+        }
+        chats.hears_nothing().await;
+    }
+}
+
+/// It is said of one loss once, however often its home opens again, and also
+/// where nothing came after it. What is lost after that is another.
+#[tokio::test]
+async fn what_a_chat_missed_is_said_once_however_often_it_opens_again() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let thread = chats.house.thread.clone();
+    thread.aqua_says("One.");
+    assert_eq!(chats.hears().await, said("One."));
+    chats.hears_nothing().await;
+    for _ in 0..2 {
+        chats.closes().await;
+        thread.aqua_says("Lost.");
+        let gone = thread.aqua_says("And lost.");
+        thread.forgets(gone);
+        chats.opens_again();
+        assert_eq!(chats.hears().await, said(NOT_TAKEN));
+        for _ in 0..2 {
+            chats.hears_nothing().await;
+            chats.closes().await;
+            chats.opens_again();
+        }
+        chats.hears_nothing().await;
+    }
+    thread.aqua_says("Two.");
+    assert_eq!(chats.hears().await, said("Two."));
+}
+
+/// Where even that is not taken it waits, and is said once by the next opening.
+#[tokio::test]
+async fn that_a_chat_missed_something_is_said_once_by_the_next_opening() {
+    let mut chats = Chats::new().await;
+    chats.paired().await;
+    assert_eq!(chats.writes("77", "Hi").await, Ok(()));
+    let thread = chats.house.thread.clone();
+    thread.aqua_says("One.");
+    assert_eq!(chats.hears().await, said("One."));
+    chats.hears_nothing().await;
+    let fails = chats.holds_the_next();
+    thread.aqua_says("Two.");
+    let gone = thread.aqua_says("Three.");
+    thread.forgets(gone);
+    assert_eq!(chats.hears().await, said(NOT_TAKEN));
+    fails.send(BridgeError::CannotWriteNow).unwrap();
+    chats.hears_nothing().await;
+    chats.closes().await;
+    chats.opens_again();
+    assert_eq!(chats.hears().await, said(NOT_TAKEN));
+    chats.hears_nothing().await;
+}
+
 /// What a chat was shown of a card is known to the next opening: it is not
 /// shown again, and nor is one that may have gone out. One that was not is.
 #[tokio::test]

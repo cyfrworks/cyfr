@@ -362,6 +362,64 @@ fn a_file_goes_back_with_what_is_said_of_it() {
     assert_eq!(json!(board.view("m")).get("name"), None);
 }
 
+/// A file and the movement that was said with it go back as far as they go
+/// together: a movement that the file there is then has none of stays as it
+/// is, and so does a file that has none of the movement.
+#[test]
+fn a_file_and_its_movement_go_back_only_where_they_go_together() {
+    let drawn = || {
+        let mut board = Board::default();
+        let lid = [(0, Some("lid"))];
+        board.has_moving("data/1.glb", &lid, &["walk"]);
+        board.has_moving("data/2.glb", &lid, &["jump", "run"]);
+        board.has_moving("data/3.glb", &lid, &["run"]);
+        board.has_moving("data/4.glb", &lid, &["run", "walk"]);
+        let model = json!({ "asset": "a1", "plays": "walk" });
+        let model = json!({ "add": { "node": "m", "is": { "model": model } } });
+        let brings = (1..=4).map(|nth| {
+            let (asset, file) = (format!("a{nth}"), format!("data/{nth}.glb"));
+            json!({ "bring": { "asset": asset, "file": file, "seen": 1 } })
+        });
+        let first = brings.chain([scene("yard"), inside("yard", model)]);
+        board.hand(first.collect()).applied();
+        let swap = of_model(json!({ "asset": "a2", "plays": "run" }));
+        board.hand(json!([swap, named_as("m", "Two")])).applied();
+        board
+    };
+    let shown = |board: &Board| ["asset", "plays", "name"].map(|what| value(board, "m", what));
+    let mut board = drawn();
+    board.hand(undo(2)).applied();
+    assert_eq!(shown(&board), [json!("a1"), json!("walk"), Json::Null]);
+    for (since, stays, left) in [
+        // The file it was of has none of what was said since.
+        (
+            json!({ "plays": "jump" }),
+            ["asset", "plays"].as_slice(),
+            ["a2", "jump"],
+        ),
+        // The file there is since has none of what was said before.
+        (json!({ "asset": "a3" }), &["asset", "plays"], ["a3", "run"]),
+        // And one that has it is as good as the one it was.
+        (json!({ "asset": "a4" }), &["asset"], ["a4", "walk"]),
+    ] {
+        let mut board = drawn();
+        board.hand(json!([of_model(since)])).applied();
+        let mut told = board.hand(undo(2)).applied();
+        told.sort();
+        let stays: Vec<_> = stays.iter().map(|what| ("m", *what)).collect();
+        assert_eq!(told, super::told(&stays));
+        let [asset, plays] = left;
+        assert_eq!(shown(&board), [json!(asset), json!(plays), Json::Null]);
+    }
+    // What is said of one that goes in the same batch goes back with it.
+    let mut board = drawn();
+    let before = board.timeless();
+    let says = of_model(json!({ "plays": "jump" }));
+    board.hand(json!([says, { "remove": "m" }])).applied();
+    board.hand(undo(3)).applied();
+    assert_eq!(board.timeless(), before);
+}
+
 fn align(node: &str, to: &str) -> Json {
     json!({ "set": { "node": node, "align_to": { "node": to, "side": "below" } } })
 }

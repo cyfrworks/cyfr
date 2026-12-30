@@ -54,6 +54,7 @@ export interface Entry {
   entry: EntryId;
   kind: EntryKind;
   name: string;
+  placement?: Placement;
   provider?: Provider;
   revision: number;
   scopes?: Scopes;
@@ -73,10 +74,14 @@ export interface Listed {
   hosts: Array<string>;
   kind: EntryKind;
   name: string;
+  placement?: Placement;
   provider?: Provider;
   revision: number;
+  shareable?: Shareable;
   state: EntryState;
 }
+
+export type Placement = string;
 
 export type Provider = string;
 
@@ -85,6 +90,8 @@ export interface ProviderHere {
 }
 
 export type Scopes = Array<string>;
+
+export type Shareable = "now" | "narrowed";
 
 export interface Operations {
   "vault.list": { args: VaultListArgs; answer: VaultListAnswer };

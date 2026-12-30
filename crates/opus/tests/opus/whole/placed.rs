@@ -9,19 +9,26 @@ use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
-use compendium::BuildRunner;
+use compendium::{BuildRefusal, BuildRunner};
 use opus::ops::{ProgramCreate, ProgramHandlers, ProgramSession};
 use opus::ports::{LocusPlaces, NoPlace, Placed, Room};
 use opus::testkit::locus::backends::Heard;
 use opus::testkit::locus::builds::Reply;
 use opus::testkit::locus::homes::Homes;
+use opus::testkit::locus::pool::{Of, has};
 use opus::testkit::locus::worker::report;
-use opus::{DialedLocus, EgressPolicy, Loci, LocusClient, LocusDial, LocusEndpoint, NoLocus};
+use opus::{
+    DialedLocus, EgressPolicy, Loci, LocusClient, LocusDial, LocusEndpoint, LocusRole, NoLocus,
+    RoleBytes,
+};
 use prima::entry::EntryKind;
+use prima::locus::identity::Identities;
+use prima::locus::pool::HolderKind;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 
 use super::*;
 use crate::builds::{made, order};
+use crate::support::Runtime;
 
 /// What a home starts goes on by itself.
 struct Going;
@@ -224,9 +231,17 @@ struct Counts {
 }
 
 impl LocusDial for Counts {
-    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, String>> {
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>> {
         self.dials.fetch_add(1, Ordering::Relaxed);
         self.dial.dial()
+    }
+
+    fn reaches<'a>(
+        &'a self,
+        role: LocusRole,
+        at: &'a str,
+    ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>> {
+        self.dial.reaches(role, at)
     }
 
     fn comes_to(&self, told: Result<(), &NoLocus>) {
@@ -339,4 +354,266 @@ async fn a_home_that_is_placed_at_home_stays_on_its_own_locus() {
     runs().await;
     tokio::time::sleep(Duration::from_secs(120)).await;
     runs().await;
+}
+
+/// One node, which may come to know the home by another secret.
+struct Renews {
+    locus: FakeLocus,
+    /// Whether its runtime is to be reached.
+    has_runtime: bool,
+    asked: AtomicUsize,
+}
+
+impl Renews {
+    async fn new(has_runtime: bool) -> Arc<Self> {
+        let locus = FakeLocus::of(Homes::of([(home(), [3; 32])]), Default::default()).await;
+        let asked = AtomicUsize::default();
+        Arc::new(Self {
+            locus,
+            has_runtime,
+            asked,
+        })
+    }
+}
+
+impl LocusPlaces for Renews {
+    fn place<'a>(
+        &'a self,
+        _handle: &'a str,
+        _room: Room,
+        _node: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Placed, NoPlace>> {
+        self.asked.fetch_add(1, Ordering::Relaxed);
+        let mut endpoint = self.locus.endpoint(home());
+        if !self.has_runtime {
+            endpoint.dial = Arc::new(Runtime::nowhere());
+        }
+        let node = "1".repeat(32);
+        Box::pin(async move { Ok(Placed { node, endpoint }) })
+    }
+
+    fn release<'a>(
+        &'a self,
+        _handle: &'a str,
+        _node: &'a str,
+        _memory_bytes: u64,
+        _last: bool,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async { true })
+    }
+}
+
+/// A build that such a node refuses has its place asked for again before the next.
+#[tokio::test]
+async fn a_build_asks_again_for_a_node_that_does_not_know_the_home() {
+    let node = Renews::new(false).await;
+    let (_one, at) = hosted(None, node.clone()).await;
+    let builds = opus::ports::BuildClient::new(at);
+    let role = node.locus.builds();
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    node.locus.homes().has(home(), [7; 32]);
+    let refused = builds.run(order(EntryKind::Reagent)).await;
+    assert_eq!(refused.unwrap_err(), BuildRefusal::Unavailable);
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+}
+
+/// And so has a stream that it does not welcome, before the next run.
+#[tokio::test(start_paused = true)]
+async fn a_run_asks_again_for_a_node_that_does_not_know_the_home() {
+    let node = Renews::new(true).await;
+    let (one, _at) = hosted(None, node.clone()).await;
+    node.locus.is_called_by(&one.opus);
+    node.locus.plays(HTTP, |guest| async move {
+        let called = guest.called_with();
+        guest.returns(&called).await.ok();
+    });
+    let run = one.starts(json!({})).await;
+    assert!(matches!(one.ends(run).await, RunEnd::Completed(_)));
+    node.locus.homes().has(home(), [7; 32]);
+    // Its stream is over, and it is dialed again.
+    tokio::time::sleep(Duration::from_secs(5)).await;
+    let run = one.starts(json!({})).await;
+    assert!(matches!(one.ends(run).await, RunEnd::Completed(_)));
+    assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+}
+
+/// What ran on such a node went with the secret, and nobody there says so. It ends
+/// as soon as what runs at a Locus that is gone, whether the home asks for the
+/// place by itself or for another run.
+#[tokio::test(start_paused = true)]
+async fn a_run_ends_soon_where_its_node_does_not_know_the_home() {
+    for is_another_begun in [false, true] {
+        let node = Renews::new(true).await;
+        let (one, _at) = hosted(None, node.clone()).await;
+        node.locus.is_called_by(&one.opus);
+        node.locus.plays(HTTP, |guest| async move {
+            let called = guest.called_with();
+            // It is not over by itself.
+            if json::write(&called).contains("returns") {
+                guest.returns(&called).await.ok();
+            } else {
+                std::future::pending::<()>().await;
+            }
+        });
+        let run = one.starts(json!({ "url": "goes on" })).await;
+        tokio::time::sleep(Duration::from_secs(3)).await;
+        node.locus.homes().has(home(), [7; 32]);
+        if is_another_begun {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            let other = one.starts(json!({ "url": "returns" })).await;
+            assert!(matches!(one.ends(other).await, RunEnd::Completed(_)));
+        }
+        let ended = async {
+            loop {
+                if let RunState::Ended(end) = one.stands(run).await {
+                    return end;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        let ended = tokio::time::timeout(Duration::from_secs(20), ended).await;
+        let RunEnd::Failed(why) = ended.expect("it is over") else {
+            panic!("nobody ended it")
+        };
+        assert_eq!(why.reason.as_str(), "runner_exited");
+        assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+    }
+}
+
+/// What dials a node, whose Locus is whoever it is just now. It takes the one it
+/// was told of and nobody else.
+struct Knows {
+    dial: Arc<dyn LocusDial>,
+    whom: Identities,
+    is: Arc<Mutex<Identities>>,
+}
+
+impl LocusDial for Knows {
+    fn dial(&self) -> BoxFuture<'_, Result<DialedLocus, NoLocus>> {
+        self.dial.dial()
+    }
+
+    fn reaches<'a>(
+        &'a self,
+        role: LocusRole,
+        at: &'a str,
+    ) -> BoxFuture<'a, Result<RoleBytes, NoLocus>> {
+        if *self.is.lock().unwrap() == self.whom {
+            return self.dial.reaches(role, at);
+        }
+        Box::pin(async { Err(NoLocus::Another("its key is another's".to_owned())) })
+    }
+
+    fn whom(&self) -> Option<&Identities> {
+        Some(&self.whom)
+    }
+
+    fn comes_to(&self, told: Result<(), &NoLocus>) {
+        self.dial.comes_to(told);
+    }
+
+    fn vouches(&self, name: &str, statement: &str, signature: &[u8]) -> bool {
+        self.dial.vouches(name, statement, signature)
+    }
+}
+
+/// A node that says who its Locus is as it gives a place.
+struct Says {
+    node: Arc<Renews>,
+    is: Arc<Mutex<Identities>>,
+}
+
+impl LocusPlaces for Says {
+    fn place<'a>(
+        &'a self,
+        handle: &'a str,
+        room: Room,
+        node: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<Placed, NoPlace>> {
+        Box::pin(async move {
+            let Placed { node, endpoint } = self.node.place(handle, room, node).await?;
+            let dial = Arc::new(Knows {
+                dial: endpoint.dial,
+                whom: self.is.lock().unwrap().clone(),
+                is: self.is.clone(),
+            });
+            let endpoint = LocusEndpoint { dial, ..endpoint };
+            Ok(Placed { node, endpoint })
+        })
+    }
+
+    fn release<'a>(
+        &'a self,
+        handle: &'a str,
+        node: &'a str,
+        memory_bytes: u64,
+        last: bool,
+    ) -> BoxFuture<'a, bool> {
+        self.node.release(handle, node, memory_bytes, last)
+    }
+}
+
+/// A node whose Locus is another than it was, as one is that was set up anew, is
+/// taken for that once whoever placed the home there says so, by the same secret
+/// and at the same place.
+#[tokio::test]
+async fn a_node_whose_locus_is_another_is_asked_for_and_taken_for_that() {
+    let who = |key: u8| {
+        let key = prima::b64::encode_url(&[key; 32]);
+        let text = format!(r#"{{"loci":{{"loc_a":{{"tls_key":"{key}"}}}},"v":1}}"#);
+        Identities::read(text.as_bytes()).unwrap()
+    };
+    let node = Renews::new(false).await;
+    let is = Arc::new(Mutex::new(who(1)));
+    let says = Arc::new(Says {
+        node: node.clone(),
+        is: is.clone(),
+    });
+    let (_one, at) = hosted(None, says).await;
+    let builds = opus::ports::BuildClient::new(at);
+    let role = node.locus.builds();
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    *is.lock().unwrap() = who(2);
+    let refused = builds.run(order(EntryKind::Reagent)).await;
+    assert_eq!(refused.unwrap_err(), BuildRefusal::Unavailable);
+    role.replies(Reply::built(made()));
+    assert!(builds.run(order(EntryKind::Reagent)).await.is_ok());
+    assert_eq!(node.asked.load(Ordering::Relaxed), 2);
+}
+
+/// What a node counts is believed of those whose work it has, and of nobody else.
+#[tokio::test(start_paused = true)]
+async fn a_node_counts_for_whom_it_has_and_for_nobody_else() {
+    let (one, [first, second], _builds) = placed().await;
+    let other = one.of_the_other();
+    for (locus, home) in [(&first, &one), (&second, &other)] {
+        has(&home.opus, home.me).await.unwrap();
+        locus.is_called_by(&home.opus);
+        locus.plays(HTTP, |guest| async move {
+            let called = guest.called_with();
+            guest.returns(&called).await.ok();
+        });
+        let run = home.starts(json!({})).await;
+        home.ends(run).await;
+    }
+    let today = one.sanctum.store().now().0 / 86_400_000;
+    let work = |of: &Home| Of::one(home(), athanor_of(of.me), today, HolderKind::Run);
+    let told = async |of: &Home| {
+        let days = json!({ "days": 1 });
+        crate::usage::told(&of.sanctum, &of.opus, &person(of.me), days).await
+    };
+    let read = || tokio::time::sleep(Duration::from_secs(12));
+    first.runs().counts(work(&one), 5_000);
+    second.runs().counts(work(&other), 7_000);
+    read().await;
+    let is = |amount| (vec![(today, "run", amount)], Vec::new());
+    assert_eq!((told(&one).await, told(&other).await), (is(5), is(7)));
+    // The second never had anything of the first person's.
+    second.runs().counts(work(&one), 9_000_000);
+    read().await;
+    assert_eq!((told(&one).await, told(&other).await), (is(5), is(7)));
 }

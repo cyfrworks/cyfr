@@ -41,6 +41,19 @@ arca::domain! {
         canvas_parked: Home,
     }
     blobs { canvas_assets.digest held_by holder }
+    sources {
+        canvas_nodes (node, props) from source_scopes,
+        canvas_assets (asset, names) from source_scopes,
+        canvas_acts (did) from source_scopes,
+    }
+    sourceless {
+        canvas_scenes: "A canvas's revision.",
+        canvas_gone: "Which nodes went, told to whoever names one.",
+        canvas_log: "Which nodes changed, each of which has its own.",
+        canvas_history: "What was there before, each node of it with its own.",
+        canvas_answers: "The Gate keeps what an answer was read from.",
+        canvas_told: "What is told says its own.",
+    }
 }
 
 arca::statements! { CanvasTables;
@@ -52,12 +65,13 @@ arca::statements! { CanvasTables;
     HAS_NODE = query "SELECT n.kind FROM own_canvas_nodes n
         WHERE n.thread_id = :thread AND n.node = :node";
     ADD_NODE = insert canvas_nodes (
-        thread_id, node, kind, inside, place, props, marks, holds, assets, x, y, w, h, made,
+        thread_id, node, kind, inside, place, props, marks, folded, holds, assets, x, y, w, h, made,
         changed, person_id, by_hand, people, used_at, used_by, bytes, copies, triangles, memory,
         source_scopes
     );
     SET_NODE = update canvas_nodes
         set "kind = :kind, inside = :inside, place = :place, props = :props, marks = :marks,
+            folded = :folded,
             holds = :holds, assets = :assets, x = :x, y = :y, w = :w, h = :h, made = :made,
             changed = :changed, person_id = :person_id, by_hand = :by_hand, people = :people,
             used_at = :used_at, used_by = :used_by, bytes = :bytes, copies = :copies,
@@ -231,7 +245,7 @@ impl Record for Node {
             kind: kinds::of_word(row.text("kind")?).ok_or(corrupt("kind"))?,
             inside: unless_null(row, "inside", || node_id(row, "inside"))?,
             order: row.integer("place")?,
-            bag: Bag::stored(props, row.text("marks")?.to_owned()),
+            bag: Bag::stored(props, row.text("marks")?.to_owned(), number(row, "folded")?),
             holds: read_json::<BTreeSet<NodeId>>(row, "holds")?,
             assets: read_json(row, "assets")?,
             placed: placed?,

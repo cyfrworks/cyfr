@@ -9,18 +9,18 @@ use arca::{Lane, ReserveState, ScopedTx, Value};
 use prima::digest::Digest;
 use prima::op::TurnApproval;
 use prima::task::BoxFuture;
-use prima::{Catalog, RunId, StandingId, ThreadId};
+use prima::{Catalog, RunId, ScopeId, ScopeSet, SharedThreadId, StandingId, ThreadId};
 use sanctum::authority::StandingKind;
 use sanctum::ops::system::Verdict;
-use sanctum::testing::{athanor_of, by_device};
-use sanctum::{Caller, RawCall};
+use sanctum::testing::{self, athanor_of, by_device};
+use sanctum::{Caller, Outcome, RawCall};
 use serde_json::json;
 use serde_json::value::to_raw_value;
 
 use crate::files::home::{Home, live_home, shipped_home};
 use crate::ops::{ScheduleHandlers, ScheduleSet};
 use crate::tables::{ADD_TOOL, ADD_TOOL_SERVER, FEEDS, SCHEDULES};
-use crate::triggers::tests::{counts, every_minute, noting, places};
+use crate::triggers::tests::{counts, every_minute, noting, places, shipped};
 use crate::{feeds, schedules};
 
 const KINDS: [(StandingKind, &str); 3] = [
@@ -120,7 +120,8 @@ async fn offers_a_tool(home: &Home) -> Digest {
 #[tokio::test]
 async fn each_operation_asks_a_turn_s_person_as_its_catalog_file_says() {
     let home = shipped_home().await;
-    let turn = home.turn(home.sender);
+    // Files are offered beside the thread alone.
+    let turn = home.turn_beside(home.sender, Some(home.thread));
     home.puts(home.sender, "data/a.txt", b"here").await;
     let catalog = crate::ops::declare(Catalog::default());
     let asks = catalog
@@ -570,16 +571,20 @@ async fn a_turn_asks_about_nothing_its_person_is_shown_in_part() {
         json!({ "title": "Say it", "when": every_minute(), "starts": { "thread": note } })
     };
     for (named, short, long, label) in [
-        ("feed.set", shaped(20), shaped(60), "Holds to"),
-        ("schedule.set", given(4_000), given(4_100), "With"),
+        ("feed.set", shaped(60), shaped(150), "Holds to"),
+        ("schedule.set", given(8_000), given(16_000), "With"),
     ] {
         home.is_asked(&turn, named, short).await;
         let facts = shown(&home).await;
-        assert!(facts.iter().any(|(it, _)| it == label), "{label}");
-        assert!(!facts.iter().any(|(it, _)| it == "Not shown"), "{label}");
+        let pieces = facts.iter().filter(|(it, _)| it == label);
+        let whole: String = pieces.map(|(_, piece)| piece.as_str()).collect();
+        assert!(
+            serde_json::from_str::<serde_json::Value>(&whole).is_ok(),
+            "{label}"
+        );
         let cards = home.cards().await.len();
         let refused = home.is_refused(&turn, named, long.clone()).await;
-        assert_eq!(refused, "proposal_too_long", "{label}");
+        assert_eq!(refused, "line_not_shown", "{label}");
         assert_eq!(home.cards().await.len(), cards);
         home.does(&me, named, long).await.unwrap();
     }
@@ -658,6 +663,7 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
     let new = home.is_asked(&turn, "feed.set", counts("many", 5)).await;
     assert_eq!(set(&home).await, json!([[], []]));
     let of = "api#fetch of r:local.http:2.0.4";
+    const SHAPE: &str = r#"{"fields":{"n":{"nullable":false,"type":"integer"}},"nullable":false,"required":["n"],"type":"object"}"#;
     let expected = [
         ("Called", "many, from r:local.http"),
         ("Shown as", "How many"),
@@ -715,6 +721,18 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
     }
     home.is_asked(&turn, "feed.set", counts("others", 1)).await;
 
+    // What its results hold to is part of it, also where nothing else of it is
+    // another.
+    let home = shipped_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    home.does(&me, "feed.set", counts("many", 5)).await.unwrap();
+    let mut otherwise = counts("many", 5);
+    otherwise["shape"] = json!({ "type": "string", "max": 9 });
+    (otherwise["seen"], otherwise["seen_paused"]) = (json!(feed(&home).await), json!(false));
+    home.is_asked(&turn, "feed.set", otherwise).await;
+    let holds = ("Holds to", r#"{"max":9,"nullable":false,"type":"string"}"#);
+    assert!(shown(&home).await.contains(&facts(&[holds])[0]));
+
     // A yes to one change is to a change of what there was.
     let home = shipped_home().await;
     let (turn, me) = (home.turn(home.sender), by_device(home.sender));
@@ -737,6 +755,167 @@ async fn a_turn_sets_a_feed_as_its_person_allows() {
     assert_ne!(since, card);
 }
 
+/// A turn writes a title, a note and what a reagent is given from all it had
+/// read, so whoever finds what it set has read that too. A person writes what
+/// they set themselves, and says nothing of what they leave as it was.
+#[tokio::test]
+async fn what_a_turn_sets_says_what_it_was_written_from() {
+    let home = shipped_home().await;
+    let me = by_device(home.sender);
+    let own = ScopeId::Athanor(athanor_of(home.sender));
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let [clean, told] = [vec![own], vec![own, studio]].map(ScopeSet::from_iter);
+    // Each time another turn, which has read nothing yet.
+    let finds = async |named: &str| {
+        let later = home.turn(home.sender);
+        home.outcome(&later, named, json!({})).await.unwrap().read
+    };
+    let schedule = json!({ "title": "Tuesday", "when": every_minute(), "starts": noting() });
+    let mut set = json!(null);
+    for (sets, lists, args) in [
+        ("schedule.set", "schedule.list", schedule.clone()),
+        ("feed.set", "feed.list", counts("many", 5)),
+    ] {
+        assert_eq!(finds(lists).await, clean, "{lists}");
+        let turn = home.turn(home.sender);
+        home.turn_reads(home.sender, &told);
+        let card = home.is_asked(&turn, sets, args.clone()).await;
+        home.says(card, Verdict::AllowOnce).await.unwrap();
+        let done = home.does(&turn, sets, args).await.unwrap();
+        assert_eq!(finds(lists).await, told, "{lists}");
+        if sets == "schedule.set" {
+            set = done["set"]["schedule"].clone();
+        }
+    }
+
+    let mut args = schedule;
+    let id = StandingId::parse(set.as_str().unwrap()).unwrap();
+    (args["schedule"], args["seen_paused"]) = (set, json!(false));
+    let note = json!({ "thread": ThreadId::mint(1, [2; 10]), "note": "Mine" });
+    let at_eight = json!({ "cron": { "expression": "0 8 * * *", "zone": 0 } });
+    for (what, now) in [
+        ("title", json!("Mine")),
+        ("starts", json!({ "thread": note })),
+        ("when", at_eight),
+    ] {
+        args[what] = now;
+        args["seen"] = json!(self::schedule(&home, id).await);
+        home.does(&me, "schedule.set", args.clone()).await.unwrap();
+        assert_eq!(finds("schedule.list").await, told, "{what}");
+    }
+    // Whatever of it is said anew, and all of it at once.
+    args["title"] = json!("All mine");
+    args["starts"] = noting();
+    args["when"] = every_minute();
+    args["seen"] = json!(self::schedule(&home, id).await);
+    home.does(&me, "schedule.set", args).await.unwrap();
+    assert_eq!(finds("schedule.list").await, told, "everything");
+}
+
+/// A turn that pauses one, or has one go on, does so from all it had read, though
+/// what is set stays as it was. Whoever finds it since, or is refused of it, has
+/// read that.
+#[tokio::test]
+async fn what_a_turn_pauses_or_has_go_on_is_from_what_that_had_read() {
+    for family in ["schedule", "feed"] {
+        for does in ["pause", "resume"] {
+            let home = shipped_home().await;
+            let own = ScopeId::Athanor(athanor_of(home.sender));
+            let studio = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+            let told = ScopeSet::from_iter([own, studio]);
+            let mut args = stands(&home, family, does == "resume").await;
+            let [does, lists] = [does, "list"].map(|it| format!("{family}.{it}"));
+            // Each time another turn, which has read nothing yet.
+            let later = home.turn(home.sender);
+            let before = home.outcome(&later, &lists, json!({})).await.unwrap();
+            assert_eq!(before.read, ScopeSet::from_iter([own]), "{does}");
+            let turn = home.turn(home.sender);
+            home.turn_reads(home.sender, &told);
+            let card = home.is_asked(&turn, &does, args.clone()).await;
+            home.says(card, Verdict::AllowOnce).await.unwrap();
+            home.does(&turn, &does, args.clone()).await.unwrap();
+            let later = home.turn(home.sender);
+            let since = home.outcome(&later, &lists, json!({})).await.unwrap();
+            assert_eq!(since.read, told, "{does}");
+            // As it is already, and as it was never.
+            for seen in [args["seen"].clone(), json!(99)] {
+                let later = home.turn(home.sender);
+                args["seen"] = seen;
+                let read = match home.outcome(&later, &does, args.clone()).await {
+                    Ok(answer) => answer.read,
+                    Err(why) => why.read().clone(),
+                };
+                assert_eq!(read, told, "{does} {args}");
+            }
+        }
+    }
+}
+
+/// A list says whether there is more, which it knows of the next one alone:
+/// whoever is told so has read what that was written from, and nothing of what
+/// comes after.
+#[tokio::test]
+async fn whoever_is_told_that_a_list_goes_on_has_read_what_the_next_is_from() {
+    const PAGE: usize = 50;
+    let home = shipped_home().await;
+    let me = by_device(home.sender);
+    let own = ScopeId::Athanor(athanor_of(home.sender));
+    let [studio, other] = [7, 8].map(|n| ScopeId::Shared(SharedThreadId::mint(1, [n; 10])));
+    let schedule = |n: usize| json!({ "title": format!("The {n}."), "when": every_minute(), "starts": noting() });
+    let feed = |n: usize| counts(&format!("n{n:02}"), 5);
+    for (sets, lists, args) in [
+        (
+            "schedule.set",
+            "schedule.list",
+            &schedule as &dyn Fn(usize) -> serde_json::Value,
+        ),
+        ("feed.set", "feed.list", &feed),
+    ] {
+        for n in 0..PAGE {
+            // Schedules are listed as they were made.
+            home.clock.advance_ms(1);
+            home.does(&me, sets, args(n)).await.unwrap();
+        }
+        let mut expected = ScopeSet::from_iter([own]);
+        for (n, from) in [(PAGE, studio), (PAGE + 1, other)] {
+            home.clock.advance_ms(1);
+            let turn = home.turn(home.sender);
+            home.turn_reads(home.sender, &ScopeSet::from_iter([own, from]));
+            let card = home.is_asked(&turn, sets, args(n)).await;
+            home.says(card, Verdict::AllowOnce).await.unwrap();
+            home.does(&turn, sets, args(n)).await.unwrap();
+            expected.insert(studio);
+            let later = home.turn(home.sender);
+            let read = home.outcome(&later, lists, json!({})).await.unwrap().read;
+            assert_eq!(read, expected, "{lists} of {}", n + 1);
+        }
+    }
+}
+
+/// `who` sets a schedule so, under a key it is always the same call by.
+async fn sets_once(home: &Home, who: &Caller, args: &serde_json::Value) -> Outcome {
+    let raw = RawCall {
+        idem: Some("once".to_owned()),
+        ..RawCall::new(to_raw_value(args).unwrap().into())
+    };
+    let (gate, first, again) = (
+        home.opus.sanctum.gate(),
+        home.opus.clone(),
+        home.opus.clone(),
+    );
+    let answered = gate.answer::<ScheduleSet>(
+        who,
+        raw,
+        move |call| -> BoxFuture<'static, _> {
+            Box::pin(async move { ScheduleHandlers::set(&first, call).await })
+        },
+        move |call| -> BoxFuture<'static, _> {
+            Box::pin(async move { ScheduleHandlers::set_repeat(&again, call).await })
+        },
+    );
+    answered.await
+}
+
 /// A turn that asks for the same change again under its key is not told that
 /// it was made where its person was only asked.
 #[tokio::test]
@@ -748,32 +927,39 @@ async fn a_change_that_was_only_asked_about_is_not_said_to_be_made() {
         "schedule": id, "seen": schedule(&home, id).await, "seen_paused": false,
         "title": "Evenings", "when": every_minute(), "starts": noting(),
     });
-    let calls = async || {
-        let raw = RawCall {
-            idem: Some("once".to_owned()),
-            ..RawCall::new(to_raw_value(&args).unwrap().into())
-        };
-        let (gate, first, again) = (
-            home.opus.sanctum.gate(),
-            home.opus.clone(),
-            home.opus.clone(),
-        );
-        let answered = gate.answer::<ScheduleSet>(
-            &turn,
-            raw,
-            move |call| -> BoxFuture<'static, _> {
-                Box::pin(async move { ScheduleHandlers::set(&first, call).await })
-            },
-            move |call| -> BoxFuture<'static, _> {
-                Box::pin(async move { ScheduleHandlers::set_repeat(&again, call).await })
-            },
-        );
-        let answered = answered.await.map_err(|why| why.refusal().class);
-        answered.map(|answer| serde_json::from_str::<serde_json::Value>(answer.get()).unwrap())
-    };
-    let first = calls().await.unwrap();
+    let first = sets_once(&home, &turn, &args).await.unwrap();
+    let first: serde_json::Value = serde_json::from_str(first.get()).unwrap();
     assert!(first["asked"]["card"].is_string(), "{first}");
-    assert_eq!(calls().await, Err(prima::Class::Uncertain));
+    let again = sets_once(&home, &turn, &args).await.unwrap_err();
+    assert_eq!(again.class(), prima::Class::Uncertain);
+}
+
+/// What such a call is told goes by the schedule as it is by then, and so by
+/// what that was written from since.
+#[tokio::test]
+async fn a_call_made_again_has_read_what_was_written_since_the_first() {
+    let home = shipped_home().await;
+    let (turn, me) = (home.turn(home.sender), by_device(home.sender));
+    let own = ScopeId::Athanor(athanor_of(home.sender));
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let id = sets(&home, &me, None, "Mornings").await;
+    let mut args = json!({
+        "schedule": id, "seen": schedule(&home, id).await, "seen_paused": false,
+        "title": "Mornings", "when": every_minute(), "starts": noting(),
+    });
+    let first = args.clone();
+    for _ in 0..2 {
+        let read = sets_once(&home, &turn, &first).await.unwrap().read;
+        assert_eq!(read, ScopeSet::from_iter([own]));
+    }
+    home.turn_reads(home.sender, &ScopeSet::from_iter([own, studio]));
+    args["title"] = json!("Evenings");
+    let card = home.is_asked(&turn, "schedule.set", args.clone()).await;
+    home.says(card, Verdict::AllowOnce).await.unwrap();
+    home.does(&turn, "schedule.set", args).await.unwrap();
+    let again = sets_once(&home, &turn, &first).await.unwrap_err();
+    assert_eq!(again.class(), prima::Class::Uncertain);
+    assert!(again.read().contains(&studio));
 }
 
 /// A yes is to ending what they were shown: once it is set otherwise it is
@@ -833,5 +1019,41 @@ async fn a_home_whose_disk_is_nearly_full_takes_no_new_yes_and_uses_one_there_wa
         // The lane it is written in is one that such a home has open.
         let shut = store.write(Lane::Normal, |_| Ok::<_, prima::Refusal>(()));
         assert!(shut.await.is_err());
+    }
+}
+
+/// Whether an entry runs, and has a function of that name, says of it: a turn
+/// that is told, or whose person is asked, has read what that was written from.
+#[tokio::test]
+async fn what_a_turn_would_have_start_by_itself_is_told_from_what_its_entry_is_from() {
+    let home = shipped_home().await;
+    let turn = home.turn(home.sender);
+    let from = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+    let http = shipped().iter().find(|it| it.entry().name() == "http");
+    let (compendium, athanor) = (&home.opus.compendium, athanor_of(home.sender));
+    let sources = ScopeSet::from_iter([from]);
+    let made = compendium::testkit::made_anew(compendium, athanor, http.unwrap().clone(), sources);
+    made.await.unwrap();
+    let schedule = |function: &str| {
+        json!({ "title": "Mornings", "when": every_minute(), "starts": { "reagent": {
+            "entry": "r:local.http", "function": function, "input": {},
+        } } })
+    };
+    let feed = |function: &str| {
+        let mut args = counts("many", 5);
+        args["function"] = json!(function);
+        args
+    };
+    let (gone, there) = ("api#nothing", "api#fetch");
+    for (named, of_none, of_one) in [
+        ("schedule.set", schedule(gone), schedule(there)),
+        ("feed.set", feed(gone), feed(there)),
+    ] {
+        let refused = home.outcome(&turn, named, of_none).await;
+        let refused = refused.map(drop).unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), "function_unknown");
+        assert!(refused.read().contains(&from), "{named} is refused");
+        let asked = home.outcome(&turn, named, of_one).await.unwrap();
+        assert!(asked.read.contains(&from), "{named} asks");
     }
 }

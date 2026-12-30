@@ -113,6 +113,19 @@ impl sanctum::ExecutionFences for RunFences {
         }
     }
 
+    fn asked_by(
+        &self,
+        rows: &arca::AthanorRead<'_, '_>,
+        execution: sanctum::Execution,
+    ) -> Result<Option<prima::Seq>, Refusal> {
+        match execution {
+            sanctum::Execution::Run { run, attempt } => {
+                opus::ports::Fences.asked_by(rows, run, attempt)
+            }
+            sanctum::Execution::Turn { .. } => Ok(None),
+        }
+    }
+
     fn place(
         &self,
         rows: &arca::AthanorRead<'_, '_>,
@@ -126,7 +139,8 @@ impl sanctum::ExecutionFences for RunFences {
 pub enum Served {
     /// Answers this, having read these scopes.
     Returns(&'static str, Vec<ScopeId>),
-    Refuses(Refusal),
+    /// Refuses so, having read these scopes.
+    Refuses(Refusal, Vec<ScopeId>),
     /// Is asked, and never answers.
     Stalls,
 }
@@ -175,7 +189,10 @@ impl Handlers for Servers {
                                     failed: false,
                                 })
                             }
-                            Served::Refuses(why) => Err(why),
+                            Served::Refuses(why, read) => {
+                                read.into_iter().for_each(|scope| call.drew_on(scope));
+                                Err(why)
+                            }
                             Served::Stalls => std::future::pending().await,
                         }
                     })
@@ -355,6 +372,9 @@ impl Home {
             custody: teller,
             handlers: Arc::new(servers.clone()),
             entries: Arc::new(compendium::ports::Facts),
+            definitions: Arc::new(opus::ports::DefinitionTable {
+                egress: egress.clone(),
+            }),
             fences: Arc::new(RunFences(turns.clone())),
             directory: Arc::new(Directory::holding(&[&alice(), &bob()])),
             ..Parts::default()
@@ -474,6 +494,19 @@ impl Home {
         function: &str,
         input: serde_json::Value,
     ) -> Result<RunId, sanctum::GateRejection> {
+        let called = (entry, function, input);
+        let answered = self.answers_start(caller, key, called).await?;
+        let RunStartAnswer::Started { run } = serde_json::from_str(answered.get()).unwrap();
+        Ok(run)
+    }
+
+    /// What `caller` is answered `run.start` by the Gate.
+    pub async fn answers_start(
+        &self,
+        caller: &Caller,
+        key: Option<&str>,
+        (entry, function, input): (&str, &str, serde_json::Value),
+    ) -> Outcome {
         let args = json!({ "entry": entry, "function": function, "input": input });
         let call = RawCall {
             idem: key.map(str::to_owned),
@@ -486,8 +519,7 @@ impl Home {
             |call| Box::pin(async move { RunHandlers::start(&*first, call).await }),
             |call| Box::pin(async move { RunHandlers::start_repeat(&*again, call).await }),
         );
-        let RunStartAnswer::Started { run } = serde_json::from_str(answered.await?.get()).unwrap();
-        Ok(run)
+        answered.await
     }
 
     /// The run as its person sees it.
@@ -597,10 +629,18 @@ impl Home {
         filled.await.unwrap();
     }
 
-    /// `r:local.<name>:1.0.0` is removed, and another is made by its name.
-    pub async fn makes_anew(&self, name: &str, declares: serde_json::Value, bytes: &[u8]) {
+    /// `r:local.<name>:1.0.0` is removed, and another is made by its name, from
+    /// what `sources` name.
+    pub async fn makes_anew(
+        &self,
+        name: &str,
+        declares: serde_json::Value,
+        bytes: &[u8],
+        sources: &[ScopeId],
+    ) {
         let made = shipped(name, "1.0.0", declares, bytes);
-        let made = compendium::testkit::made_anew(&self.compendium, self.athanor, made);
+        let sources = sources.iter().copied().collect();
+        let made = compendium::testkit::made_anew(&self.compendium, self.athanor, made, sources);
         made.await.unwrap();
     }
 

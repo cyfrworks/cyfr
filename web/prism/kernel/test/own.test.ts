@@ -12,12 +12,12 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
-import { type FakeElement, FakeStore, type Json, fakeDocument, settle, wired } from "./fakes.ts";
+import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired, known } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
 const HELD: Record<string, Json> = {
   "pairing.waiting": { waiting: { devices: [{ at: 1, device: "k1", name: "<b>Phone" }] } },
-  "session.list": { listed: { devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }], sessions: [] } },
+  "session.list": { listed: { more: false, devices: [{ at: 1, device: "k2", name: "Old laptop", state: "removed" }, { at: 1, device: "k3", name: "Laptop", state: "admitted" }, { at: 1, device: "k4", name: "Tablet", calls_itself: "Kitchen", state: "suspended" }], sessions: [] } },
   "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "OpenAI", state: "suspended" }, { entry: fixtureId("ent", 2), name: "Live key", state: "live" }], more: false } },
   "channel.list": {
     channels: {
@@ -39,8 +39,9 @@ const HELD: Record<string, Json> = {
 };
 /** Standing answers, a page at a time. */
 const ANSWERS = [
-  { answer: "a1", line: "http", verdict: "allow", caller: "r:local.http", about: "https://wttr.in" },
-  { answer: "a2", line: "credential", verdict: "deny", caller: "Your Aqua", about: "OpenAI" },
+  { answer: "a1", line: "ask", verdict: "allow", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
+  { answer: "a2", line: "http", verdict: "allow", caller: "r:local.http", about: "Requests to wttr.in", may_be_for_any: false },
+  { answer: "a3", line: "credential", verdict: "deny", caller: "Your Aqua", about: "OpenAI", may_be_for_any: false },
 ];
 
 /** The page over a home that answers as `HELD` does, unless `answers` says otherwise. */
@@ -50,7 +51,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
   sync.start();
   home.greet();
   const calls = new Confirmations(sync, new FakeStore(), "https://accounts.example", () => {}, () => {});
-  const forms = new Forms(calls, () => false, new Guard(() => performance.now()));
+  const forms = new Forms(calls, () => false, known(new Guard(() => performance.now())), { alone() {}, shown() {}, async copy() {} });
   const page = forms.dialog as unknown as FakeElement;
   let answered = 1;
   /** Answers what was asked since, and resolves to it. */
@@ -60,7 +61,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
       answered = home.sent.length;
       asked.push(...more);
       for (const { id, op, args } of more) {
-        const paged = { answers: args.after ? { answers: [ANSWERS[1]], more: false } : { answers: [ANSWERS[0]], more: true } };
+        const paged = { answers: args.after ? { answers: ANSWERS.slice(1), more: false } : { answers: [ANSWERS[0]], more: true } };
         const outcome = answers[op] ?? { ok: op === "system.answers" ? paged : (HELD[op] ?? { done: {} }) };
         home.say({ t: "ret", id, ...outcome });
       }
@@ -85,7 +86,7 @@ async function shown(answers: Record<string, Json> = {}, may = () => true) {
     return answer();
   };
   const button = (label: string) => page.querySelectorAll("button").find((made) => made.textContent === label) as FakeElement;
-  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => page.all.find((made) => made.getAttribute("role") === "status")?.textContent };
+  return { home, forms, page, pass, rows, press, button, answer, showing, status: () => (forms.status as unknown as FakeElement).textContent };
 }
 
 test("the page says who acts for its person and how each stands, every page of it, with what may be done about each", async () => {
@@ -95,8 +96,11 @@ test("the page says who acts for its person and how each stands, every page of i
     rows().map((row) => [row.querySelectorAll("p")[0]?.textContent, row.querySelectorAll("button").map((made) => made.textContent)]),
     [
       ["<b>Phone asks to sign in as you", ["Refuse", "Let in"]],
+      ["Tablet, which calls itself Kitchen now, put out by a restore, and waits for you", ["Remove", "Let back in"]],
       ["Old laptop removed", ["Let back in"]],
-      ["r:local.http always allowed: https://wttr.in", ["Forget", "Allow for any reagent"]],
+      ["r:local.http always allowed: drop_table", ["Forget", "Allow for any reagent"]],
+      // An answer that is the asker's alone is never offered to any other.
+      ["r:local.http always allowed: Requests to wttr.in", ["Forget"]],
       ["Your Aqua always denied: OpenAI", ["Forget"]],
       ["Telegram 4729, suspended by a restore", ["Let it allow once", "Use again"]],
       ["Matrix suspended by a restore, may allow something once", ["Stop it allowing once", "Use again"]],
@@ -117,6 +121,8 @@ test("each thing is done by the one operation it says, on that thing", async () 
   const cases: [row: string, label: string, asked: [string, Json]][] = [
     ["<b>Phone", "Let in", ["pairing.settle", { device: "k1", verdict: "admit" }]],
     ["<b>Phone", "Refuse", ["pairing.settle", { device: "k1", verdict: "refuse" }]],
+    ["Tablet", "Remove", ["pairing.remove", { device: "k4" }]],
+    ["Tablet", "Let back in", ["pairing.readmit", { device: "k4" }]],
     ["Old laptop", "Let back in", ["pairing.readmit", { device: "k2" }]],
     ["r:local.http", "Forget", ["system.forget", { answer: "a1" }]],
     ["r:local.http", "Allow for any reagent", ["system.broaden", { answer: "a1" }]],
@@ -146,11 +152,11 @@ test("a row that changed holds back the next, which slid under the pointer", asy
 test("what was done is said, what was refused says why, and what waits for a signature is left to its card", async () => {
   const done = await shown();
   await done.press("Old laptop", "Let back in");
-  assert.deepEqual(done.rows()[1]?.textContent, "Old laptop: done.");
+  assert.deepEqual(done.rows()[2]?.textContent, "Old laptop: done.");
   const refusal = { class: "conflict", reason: "gone", message: "That is not removed any more.", stage: "handler" };
   const refused = await shown({ "pairing.readmit": { refusal } });
   await refused.press("Old laptop", "Let back in");
-  assert.deepEqual([refused.status(), refused.rows()[1]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
+  assert.deepEqual([refused.status(), refused.rows()[2]?.querySelectorAll("button")[0]?.disabled], ["That is not removed any more.", false]);
   const signs = await shown({ "pairing.readmit": { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: CARD } } });
   await signs.press("Old laptop", "Let back in");
   assert.deepEqual([signs.status(), signs.page.open], ["", true]);
@@ -204,6 +210,31 @@ test("a press that was on its way before the page was there, or as a card over i
   assert.deepEqual(await early.press("<b>Phone", "Let in"), [["pairing.settle", { device: "k1", verdict: "admit" }]]);
 });
 
+test("every button of the page is pressed while the line does not say who is signed in: only what takes something away is done, and the rest once it says so", async () => {
+  /** Presses every button of every row and the page's own, and says what the home was asked for it. What takes its row away with it is pressed last. */
+  const all = async (isSure: boolean) => {
+    const { forms, page, pass, answer } = await shown();
+    forms.guard.sure(isSure);
+    const sent: string[] = [];
+    for (const made of page.querySelectorAll("button").sort((a, b) => Number(a.textContent === "Forget") - Number(b.textContent === "Forget"))) {
+      if (made.textContent === "Close") continue;
+      pass();
+      made.click();
+      await settle();
+      for (const _ of await answer()) sent.push(made.textContent);
+    }
+    return { sent: sent.sort(), page };
+  };
+  const before = await all(false);
+  // What refuses, removes, pauses, stops or forgets a yes is done whoever is signed in. Nothing that lets in, gives back, broadens, forgets a no, goes on or invites is.
+  assert.deepEqual(before.sent, ["Forget", "Forget", "Pause", "Refuse", "Remove", "Stop it allowing once", "Stop it allowing once"]);
+  assert.equal(before.page.querySelectorAll("h2")[0]?.textContent, "Security");
+  // Once the line says who is signed in, the rest is done too: the no that was answered for good is forgotten as well.
+  const after = await all(true);
+  assert.equal(after.sent.filter((did) => did === "Forget").length, 3);
+  for (const label of ["Let back in", "Allow for any reagent", "Go on", "Use again"]) assert.ok(after.sent.includes(label), label);
+});
+
 test("an invitation's link is said once, and only an administrator invites", async () => {
   assert.equal((await shown({ "athanor.get": { ok: { athanor: { administrator: false } } } })).button("Invite someone"), undefined);
   const code = Buffer.alloc(32, 7).toString("base64url");
@@ -211,7 +242,10 @@ test("an invitation's link is said once, and only an administrator invites", asy
   pass();
   button("Invite someone").click();
   (page.querySelectorAll("input")[0] as FakeElement).value = " Sam ";
-  page.querySelectorAll("form")[0]?.dispatch("submit");
+  // The form has stood for its guard.
+  const stood = performance.now() + GUARD_MS;
+  mock.method(performance, "now", () => stood);
+  send(page);
   assert.deepEqual(await answer(), [["invitation.create", { label: "Sam" }]]);
-  assert.equal(page.querySelectorAll("p")[0]?.textContent, `https://home.example/invite#${code}`);
+  assert.equal(page.querySelectorAll("p").find((made) => made.getAttribute("class") === "link")?.textContent, `https://home.example/invite#${code}`);
 });

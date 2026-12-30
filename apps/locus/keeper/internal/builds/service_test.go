@@ -247,7 +247,7 @@ func startService(t *testing.T, setup func(*ServiceOptions), wrap func(http.Hand
 		t.Fatal(err)
 	}
 	srv := listener.NewServer(h, stdlog.New(io.Discard, "", 0))
-	go func() { _ = srv.Serve(ln) }()
+	go func() { _ = srv.Serve(listener.Accepting(ln)) }()
 	t.Cleanup(func() { _ = srv.Close() })
 	r.addr = ln.Addr().String()
 	return r

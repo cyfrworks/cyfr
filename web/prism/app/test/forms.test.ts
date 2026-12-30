@@ -17,6 +17,7 @@ import { aqua } from "../src/settings/aqua.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest } from "../../test/fixture-names.ts";
 import { FakeKernel, refusal } from "./home.ts";
+import { People } from "../src/people.ts";
 import { type Page, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
@@ -25,7 +26,7 @@ const ENTRY = "t:local.weather-lookup";
 function setup(answers: Record<string, unknown>) {
   page();
   const kernel = new FakeKernel(new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) }));
-  return { kernel, ground: { kernel: kernel.as, go() {} } as unknown as Ground };
+  return { kernel, ground: { kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground };
 }
 /** An answer that comes when the test says so. */
 function later() {
@@ -140,29 +141,35 @@ test("a form closed while it looks at what is there sends nothing", async () => 
 // ── a member of the crew ─────────────────────────────────────
 
 const member = (revision: number, text: string, name = "Ada") => ({ name, brain: { program: { name: "claude" } }, retired: false, revision, shipped: false, text, tools: ["file.read"] });
+const whole = (revision: number, text: string, name = "Ada") => ({ name, revision, text, brain: { program: { name: "claude" } }, tools: ["file.read"], retired: false, offered: false, release: { brain: { program: { name: "claude" } }, tools: [] } });
 
-/** The crew's page, whose list answers `after` once it was read the first time, and whose home says that everyone is at revision 4. */
+/** The crew's page, opened on Ada, of whom its home answers `after` from then on, and says that everyone is at revision 4. */
 async function crewed(after: () => unknown) {
   let isFirst = true;
   const { kernel, ground } = setup({
-    "crew.list": () => (isFirst ? ((isFirst = false), { crew: { members: [member(3, "Before."), member(3, "Bo's.", "Bo")] } }) : after()),
-    "crew.set": ({ seen, name, text }: Json) => (seen === 4 ? { set: { member: member(5, text, name) } } : { changed: { revision: 4 } }),
+    "crew.list": { crew: { members: [member(3, "Before."), member(3, "Bo's.", "Bo")] } },
+    "crew.inspect": ({ name }: Json) => {
+      if (name !== "Ada") return { crew: { crew: whole(3, "Bo's.", name) } };
+      return isFirst ? ((isFirst = false), { crew: { crew: whole(3, "Before.") } }) : after();
+    },
+    "crew.set": ({ seen }: Json) => (seen === 4 ? { set: { revision: 5 } } : { changed: { revision: 4 } }),
   });
   const app = new AppPage(ground, "Aqua");
   aqua(ground, app);
   const view = app.element as unknown as Page;
   await rest();
-  const changes = (name: string) => {
+  const changes = async (name: string) => {
     view.classed("row").find((row) => row.tagged("strong")[0]?.textContent === name)?.button("Change").click();
+    await rest();
     return form(view, `Change ${name}`);
   };
-  const open = changes("Ada");
+  const open = await changes("Ada");
   (open.tagged("textarea")[0] as Page).value = "My draft.";
   open.button("Change Ada").click();
   await rest();
   return { kernel, view, open, changes };
 }
-const now = () => ({ crew: { members: [member(4, "Elsewhere.")] } });
+const now = () => ({ crew: { crew: whole(4, "Elsewhere.") } });
 
 test("a conflict whose details come after Cancel does not arm the form that is opened next", async () => {
   const fresh = later();
@@ -205,9 +212,9 @@ test("a form that another took the place of leaves the other as it is, and the p
   const { view, open, changes, kernel } = await crewed(now);
   kernel.answers["crew.set"] = () => set.promise;
   open.button("Save mine over it").click();
-  const other = changes("Bo");
+  const other = await changes("Bo");
   (other.tagged("textarea")[0] as Page).value = "Bo's draft.";
-  set.resolve({ set: { member: member(5, "My draft.") } });
+  set.resolve({ set: { revision: 5 } });
   await rest();
   assert.equal(form(view, "Change Bo").tagged("textarea")[0]?.value, "Bo's draft.");
   assert.equal(view.classed("feedback")[0]?.textContent, "Change Ada: It is done.");
@@ -216,7 +223,7 @@ test("a form that another took the place of leaves the other as it is, and the p
 test("what is there now, read too late for a form that another took the place of, arms neither", async () => {
   const fresh = later();
   const { view, open, changes } = await crewed(() => fresh.promise);
-  const other = changes("Bo");
+  const other = await changes("Bo");
   (other.tagged("textarea")[0] as Page).value = "Bo's draft.";
   fresh.resolve(now());
   await rest();
@@ -226,8 +233,8 @@ test("what is there now, read too late for a form that another took the place of
 
 test("someone new takes nobody's place: whoever has the name already is shown first", async () => {
   const { kernel, ground } = setup({
-    "crew.list": now,
-    "crew.set": ({ seen, text }: Json) => (seen === 4 ? { set: { member: member(5, text) } } : { changed: { revision: 4 } }),
+    "crew.inspect": now,
+    "crew.set": ({ seen }: Json) => (seen === 4 ? { set: { revision: 5 } } : { changed: { revision: 4 } }),
   });
   const app = new AppPage(ground, "Aqua");
   aqua(ground, app);
@@ -459,6 +466,83 @@ test("a source file that begins with a byte order mark has it still once it was 
   assert.equal(held.files["a.html"], text);
 });
 
+test("a file that is edited keeps the end of each line outside the edit, and what is typed ends as the line it stands for, or the one before it", async () => {
+  const cases: [text: string, typed: (held: string) => string, saved: string][] = [
+    ["one\r\ntwo\r\nthree\r\n", (held) => held.replace("two", "2\nand a half"), "one\r\n2\r\nand a half\r\nthree\r\n"],
+    ["one\r\ntwo\r\nthree\r\n", (held) => `zero\n${held}four\n`, "zero\r\none\r\ntwo\r\nthree\r\nfour\r\n"],
+    ["one\r\ntwo\r\n", (held) => held.replace("two\n", ""), "one\r\n"],
+    // Lines that end in several ways stay so.
+    ["one\r\ntwo\nthree\rfour", (held) => held.replace("two", "2"), "one\r\n2\nthree\rfour"],
+    ["one\ntwo\r\nthree", (held) => held.replace("three", "3\n4"), "one\ntwo\r\n3\r\n4"],
+    ["one\r\ntwo\nthree\r\nfour", (held) => held.replace("one", "1").replace("three", "3"), "1\r\ntwo\n3\r\nfour"],
+    // Two ends that would read as one lose no line.
+    ["one\rtwo\nthree", (held) => held.replace("two", ""), "one\r\r\nthree"],
+    ["one\ntwo", (held) => `${held}\r\nthree`, "one\ntwo\nthree"],
+  ];
+  for (const [text, typed, saved] of cases) {
+    const { held, view } = await sourced({ "a.txt": text });
+    view.button("Edit").click();
+    await rest();
+    const open = form(view, "Edit a.txt");
+    const area = open.tagged("textarea")[0] as Page;
+    area.value = typed(area.value);
+    open.button("Save").click();
+    await rest();
+    assert.equal(held.files["a.txt"], saved, JSON.stringify(text));
+  }
+});
+
+test("a file that was removed elsewhere while it is edited is said to be, and is written again only as its person says so", async () => {
+  const { held, elsewhere, kernel, view } = await sourced({ "a.txt": "a" });
+  view.button("Edit").click();
+  await rest();
+  const open = form(view, "Edit a.txt");
+  (open.tagged("textarea")[0] as Page).value = "mine";
+  delete held.files["a.txt"];
+  held.revision++;
+  open.button("Save").click();
+  await rest();
+  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], ["a.txt was removed elsewhere since you opened it. Nothing was written, and what you wrote is still here.", "Write it again", "mine"]);
+  // Another is there by then: it is shown, and not written over unseen.
+  elsewhere("a.txt", "theirs");
+  open.button("Write it again").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], open.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
+  delete held.files["a.txt"];
+  held.revision++;
+  open.button("Write it all the same").click();
+  await rest();
+  open.button("Write it again").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], kernel.asked("source.write").at(-1)?.at, open.isConnected], ["mine", 7, false]);
+});
+
+test("a file whose whole entry was removed elsewhere while it is edited keeps its draft, and is written again only as its person says so", async () => {
+  const { held, kernel, view } = await sourced({ "a.txt": "a" });
+  view.button("Edit").click();
+  await rest();
+  const open = form(view, "Edit a.txt");
+  (open.tagged("textarea")[0] as Page).value = "mine";
+  const reads = kernel.answers["entry.inspect"] as (args: Json) => unknown;
+  kernel.answers["entry.inspect"] = (args: Json) => (held.revision === 0 ? refusal("entry_not_found", "There is no such entry here.", "not_found") : reads(args));
+  const goes = () => Object.assign(held, { revision: 0, files: {} });
+  goes();
+  open.button("Save").click();
+  await rest();
+  assert.deepEqual([said(open), sends(open), open.tagged("textarea")[0]?.value], [`The whole source of ${ENTRY} was removed elsewhere since you opened it. Nothing was written, and what you wrote is still here.`, "Write it again", "mine"]);
+  // It was begun anew elsewhere since, with another file of the name: that is shown, and not written over unseen.
+  Object.assign(held, { revision: 1, files: { "a.txt": "theirs" } });
+  open.button("Write it again").click();
+  await rest();
+  assert.deepEqual([held.files["a.txt"], open.tagged("pre")[0]?.textContent], ["theirs", "theirs"]);
+  goes();
+  open.button("Write it all the same").click();
+  await rest();
+  open.button("Write it again").click();
+  await rest();
+  assert.deepEqual([held.files, kernel.asked("source.write").at(-1)?.at, open.isConnected], [{ "a.txt": "mine" }, 0, false]);
+});
+
 test("how a file of one's own was written is said of that file, and not of another name", async () => {
   const written = later();
   const { ground } = setup({ "file.list": { files: { files: [] } }, "file.write": () => written.promise });
@@ -480,8 +564,8 @@ test("how a file of one's own was written is said of that file, and not of anoth
 });
 
 test("what is kept of what ended unread is how, and of the last ones alone", async () => {
-  const { ground } = setup({ "crew.set": ({ name }: Json) => ({ set: { member: member(1, "", name) } }) });
-  const makes = (name: string) => new AppPage(ground, "Example").form("crew.set", [{ name: "text" }], ({ text }) => ({ name, text }), undefined, "Set", undefined, { of: () => name, ended: () => `${name} is set.` }) as unknown as Page;
+  const { ground } = setup({ "crew.set": ({ name }: Json) => ({ set: { revision: name.length } }) });
+  const makes = (name: string) => new AppPage(ground, "Example").form("crew.set", [{ name: "text" }], ({ text }) => ({ name, seen: 0, text }), undefined, "Set", undefined, { of: () => name, ended: () => `${name} is set.` }) as unknown as Page;
   for (let nth = 0; nth < 60; nth++) {
     const made = makes(`n${nth}`);
     made.open = true;
@@ -595,7 +679,7 @@ test("a build that was asked for before its form was closed is said to stand as 
 test("a tool that is being called is not called again by whoever comes back to it, and is said to have failed where it did", async () => {
   const returned = later();
   const { kernel, ground } = setup({
-    "toolserver.list": ({ server, tool }: Json) => (tool ? { tool: { tool, declared: fixtureDigest(1), input_schema: {} } } : server ? { tools: { tools: [{ tool: "pay" }, { tool: "look" }] } } : { servers: { servers: [{ server: "bank", reached: { program: "bank" }, state: "connected", tools: 2, revision: 1 }] } }),
+    "toolserver.list": ({ server, tool }: Json) => (tool ? { tool: { tool, declared: fixtureDigest(1), input_schema: {} } } : server ? { tools: { state: "connected", count: 2, tools: [{ tool: "pay" }, { tool: "look" }] } } : { servers: { servers: [{ server: "bank", reached: { program: "bank" }, state: "connected", tools: 2, revision: 1 }] } }),
     "toolserver.call": () => returned.promise,
   });
   let view: Page;

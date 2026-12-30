@@ -506,6 +506,7 @@ pub mod system {
         pub answer: String,
         pub caller: String,
         pub line: AnswerLine,
+        pub may_be_for_any: bool,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -612,6 +613,12 @@ pub mod system {
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Card {
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub asked_at: Option<u64>,
         pub card: ::prima::CardId,
         #[serde(
             default,
@@ -670,6 +677,14 @@ pub mod system {
     }
     impl ::prima::op::Bounded for Card {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            if let Some(value) = &self.asked_at {
+                ::prima::op::check_integer(
+                    "asked_at",
+                    i128::from(*value),
+                    0,
+                    9007199254740991,
+                )?;
+            }
             ::prima::op::check_written("card", &self.card, 41, 41)?;
             if let Some(value) = &self.deadline {
                 ::prima::op::check_integer(

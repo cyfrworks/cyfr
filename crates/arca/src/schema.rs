@@ -33,6 +33,10 @@ pub(crate) const ARCA_MIGRATIONS: &[Migration] = &[
         name: "0004_blob_pieces",
         sql: include_str!("schema/0004_blob_pieces.sql"),
     },
+    Migration {
+        name: "0005_given_up",
+        sql: include_str!("schema/0005_given_up.sql"),
+    },
 ];
 /// The tables they make.
 pub(crate) const ARCA_TABLES: &[&str] = &[
@@ -40,6 +44,8 @@ pub(crate) const ARCA_TABLES: &[&str] = &[
     "leases",
     "migrations",
     "outbox",
+    "outbox_again",
+    "outbox_log",
     "server_meta",
     "storage_reserve",
 ];
@@ -469,14 +475,15 @@ fn check_table(
             .iter()
             .find(|charge| charge.table == table.name)
         {
-            let name = charge.column;
-            let integer = columns
-                .iter()
-                .any(|column| column.name == name && column.kind == "INTEGER" && column.not_null);
-            if !integer || !sql::nonnegative(&made, name)? {
-                return Err(format!(
-                    "row bytes need {name} INTEGER NOT NULL CHECK ({name} >= 0)"
-                ));
+            for name in [Some(charge.column), charge.yields].into_iter().flatten() {
+                let integer = columns.iter().any(|column| {
+                    column.name == name && column.kind == "INTEGER" && column.not_null
+                });
+                if !integer || !sql::nonnegative(&made, name)? {
+                    return Err(format!(
+                        "row bytes need {name} INTEGER NOT NULL CHECK ({name} >= 0)"
+                    ));
+                }
             }
         }
         let first = columns.iter().find(|column| column.key == 1);

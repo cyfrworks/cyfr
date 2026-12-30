@@ -70,6 +70,7 @@ impl Consumer for Ear {
         subscribes: &[ATHANOR_MADE, CARD_SETTLED],
         cursors: "heard_cursors",
         parked: "heard_parked",
+        undone: "It is not heard.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
@@ -203,6 +204,7 @@ async fn each_record_says_what_its_consumer_needs_and_opens_its_own_athanor() {
                 a_key("Key", "api_key", BOT, 1)["destination"].take(),
             )
             .unwrap(),
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: "api.example.com".to_owned(),

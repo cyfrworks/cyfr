@@ -117,6 +117,13 @@ pub mod athanor {
             administrator: bool,
             athanor: ::prima::AthanorId,
             bytes: u64,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            name: Option<String>,
+            name_read: bool,
             person: ::prima::PersonId,
             state: AthanorGetAthanorState,
         },

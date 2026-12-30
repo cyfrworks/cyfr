@@ -33,11 +33,12 @@ use crate::kept;
 use crate::runs::{Answered, EXPIRED, Origin, RunEnd, RunEvent, RunState, RunView, UncertainPost};
 use crate::tables::{
     ADD_ATTEMPT, ADD_EVENT, ADD_HOLD, ADD_LINE, ADD_LIVE, ADD_PIN, ADD_POST, ADD_RATE, ADD_RUN,
-    ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS, FIRST_END,
-    GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT, LAST_GIVEN, LAST_LINE,
-    LET_GO, LINE, LIVE, OPEN_BEFORE, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables, PARKED, PIN,
-    POST, POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE, SET_POST,
-    SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN, WAITING_AT, WRITTEN,
+    ASKED_BY, ATTEMPT, BY_KEY, CALLED, CLAIM, CLAIMED, CLOSE_LIVE, END_LIVE, END_RUN, EVENTS,
+    FIRST_END, GIVE_OUT, HELD, HOLDS, HOLDS_CREDENTIAL, INPUT, LAPSED, LAST_EVENT, LAST_GIVEN,
+    LAST_LINE, LET_GO, LINE, LIVE, OPEN_BEFORE, OPEN_UNDER, ORPHANED, OVER, OWED, OpusTables,
+    PARKED, PIN, POST, POSTS, RATE, READS, RENEW, RUN, RUNS, SET_ATTEMPT, SET_HOLD, SET_LINE,
+    SET_POST, SET_RATE, SETTLE, SETTLING, TAKEN, TOLD, TOLD_OF, TREE, UNSURE, UNWRITTEN,
+    WAITING_AT, WRITTEN,
 };
 
 /// A row that does not read as what was written there.
@@ -939,8 +940,17 @@ pub(crate) fn admit(rows: &AthanorTx<'_, '_>, new: &Admits<'_>) -> Result<(), St
         ("closed_answer", Value::Null),
         ("kill_owed", Value::Integer(0)),
         ("kept_until", Value::Integer(0)),
+        ("record", stored(rows.last_record()?.0)),
     ];
     HomeRows::run(rows, ADD_LIVE, live).map(drop)
+}
+
+/// The place among the home's records of what asked for `run`, which is open: a
+/// run, or a session of a program.
+pub(crate) fn asked_by(rows: &impl ScopedRead, run: RunId) -> Result<Option<Seq>, StoreError> {
+    let run = run.to_string();
+    let record: Option<Count> = rows.one(ASKED_BY, [("run_id", Value::Text(&run))])?;
+    Ok(record.map(|record| Seq(record.0)))
 }
 
 /// Writes down in its athanor how a run ended, and which case it returned,

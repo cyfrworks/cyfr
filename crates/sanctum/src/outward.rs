@@ -10,7 +10,7 @@ use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits, TellerRefusal};
 use prima::{Class, Reason, Refusal};
 
-use crate::custody::{self, ANSWER_TOO_LARGE, Attached};
+use crate::custody::{self, ANSWER_TOO_LARGE, ANSWER_UNMASKABLE, Attached};
 
 /// Nothing is sent to where a request's host is.
 pub const ELSEWHERE: Refusal = Refusal::new(
@@ -33,6 +33,8 @@ pub enum Unheard {
     Elsewhere,
     /// It is longer than is read.
     TooLong,
+    /// It came in part or compressed, and the teller passes none on so.
+    NotPassedOn,
     /// Nobody was there, or their answer did not come or did not end.
     NoAnswer,
     /// The home's own teller cannot be used, and nobody was asked.
@@ -48,6 +50,8 @@ impl Unheard {
             Some(Self::Elsewhere)
         } else if is([ANSWER_TOO_LARGE.reason, by_teller(TellerRefusal::TooLarge)]) {
             Some(Self::TooLong)
+        } else if why.reason == ANSWER_UNMASKABLE.reason {
+            Some(Self::NotPassedOn)
         } else if why.reason == custody::UNAVAILABLE.reason {
             Some(Self::Ourselves)
         } else {

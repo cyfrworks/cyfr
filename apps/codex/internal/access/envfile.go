@@ -17,14 +17,15 @@ import (
 	"strings"
 )
 
-// composeKey is the first name, in byte order, of the COMPOSE_* settings
-// .env names, which Docker Compose would read to choose the stack's
-// files, project or profiles, or "".
 // refusal is the refusal of a .env no cyfr command reads: one that sets a
-// COMPOSE_* variable, then one whose proxy trust is not its own word.
+// COMPOSE_* variable but the project's name, or one whose project's name or
+// proxy trust is not its own word.
 func (d *dotenv) refusal() *Refusal {
 	if key := d.composeKey(); key != "" {
 		return Refuse("compose_env_refused", map[string]string{"key": key})
+	}
+	if _, _, ref := d.project(); ref != nil {
+		return ref
 	}
 	if key := d.interpolatedTrust(); key != "" {
 		return Refuse("access_trust_interpolated", map[string]string{"key": key})
@@ -48,10 +49,13 @@ func (d *dotenv) interpolatedTrust() string {
 	return ""
 }
 
+// composeKey is the first name, in byte order, of the COMPOSE_* settings
+// .env names beside the project's (ProjectVar), which Docker Compose would
+// read to choose the stack's files or profiles, or "".
 func (d *dotenv) composeKey() string {
 	var keys []string
 	for _, st := range d.statements {
-		if strings.HasPrefix(st.key, "COMPOSE_") {
+		if strings.HasPrefix(st.key, "COMPOSE_") && st.key != ProjectVar {
 			keys = append(keys, st.key)
 		}
 	}
@@ -341,7 +345,7 @@ func EditEnvFile(path string, set map[string]string, unset []string) error {
 
 // readEnv reads the project's .env, nil when there is none, and refuses
 // one compose cannot read (compose_env_refused naming the line) or one
-// that names a COMPOSE_* setting.
+// that names a COMPOSE_* setting beside the project's name.
 func (e *Engine) readEnv() (*dotenv, error) {
 	data, err := os.ReadFile(e.envPath())
 	if errors.Is(err, fs.ErrNotExist) {

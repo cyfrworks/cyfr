@@ -9,8 +9,9 @@
 //! **One generation serves one home.** The `main` WebView is made for a home
 //! and destroyed before another is made. A `Realm` is what the host has of
 //! that generation: the bridge, the bytes and the grants. It is dropped with
-//! it, so nothing of one generation is there for the next. The draft alone
-//! outlasts it, and goes back to that same home.
+//! it, so nothing of one generation is there for the next. The draft and the
+//! name of the page its person was on alone outlast it, and go back to that
+//! same home.
 //!
 //! It is rules, as all of this crate is: the caller does each `Act` in order
 //! and tells what came of it.
@@ -27,7 +28,8 @@ use zeroize::Zeroizing;
 
 use crate::assets::{self, Broker, COVERS};
 use crate::bridge::{
-    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_DOWNLOAD_BYTES, Payload, Refused, Reply,
+    Bridge, Form, FormEnd, FromApp, HomeSays, HostAct, MAX_DOWNLOAD_BYTES, PageName, Payload,
+    Refused, Reply,
 };
 use crate::catalog::Catalog;
 use crate::commands::{Command, MAIN, SYSTEM};
@@ -218,6 +220,8 @@ struct Enrolled {
     /// Counts the home's sessions here.
     epoch: u64,
     draft: Option<String>,
+    /// The page of the application its person is on, as it last said.
+    page: Option<PageName>,
     errands: BTreeMap<u64, (Errands, Call)>,
     held: BTreeMap<CardId, Held>,
 }
@@ -445,6 +449,7 @@ impl Homes {
             session: None,
             epoch: 0,
             draft: None,
+            page: None,
             errands: BTreeMap::new(),
             held: BTreeMap::new(),
         });
@@ -947,6 +952,7 @@ impl Homes {
             name: form.name,
             provider: form.provider,
             destination: form.destination,
+            placement: form.placement,
             disclosable: form.disclosable,
             typed: form.typed,
         };
@@ -1433,8 +1439,10 @@ impl Homes {
         if let (Some(at), Some(state)) = (at, state) {
             let enrolled = &self.homes[at];
             let says = says(enrolled, state);
-            realm.told[0] = realm.bridge.home(&says, None).json;
-            let first = realm.bridge.home(&says, enrolled.draft.as_deref());
+            realm.told[0] = realm.bridge.home(&says, None, None).json;
+            let first = realm
+                .bridge
+                .home(&says, enrolled.draft.as_deref(), enrolled.page);
             realm.says([first], &mut acts);
         }
         self.tell(&mut acts);
@@ -1509,6 +1517,10 @@ impl Homes {
             }
             FromApp::Draft(draft) => {
                 self.homes[at].draft = Some(draft.0);
+                Vec::new()
+            }
+            FromApp::Page(page) => {
+                self.homes[at].page = Some(page);
                 Vec::new()
             }
             FromApp::Host { id, act } => {
@@ -1715,7 +1727,7 @@ impl Homes {
         if !realm.listens {
             return;
         }
-        let home = realm.bridge.home(&says(enrolled, state), None);
+        let home = realm.bridge.home(&says(enrolled, state), None, None);
         for (told, payload) in [home, asking].into_iter().enumerate() {
             if realm.told[told] != payload.json {
                 realm.told[told].clone_from(&payload.json);

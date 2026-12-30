@@ -14,6 +14,7 @@ import (
 
 	"github.com/cyfr/locus/keeper/internal/home"
 	"github.com/cyfr/locus/keeper/internal/wire/locuspool"
+	"github.com/cyfr/locus/keeper/internal/wire/macenvelope"
 	"github.com/cyfr/locus/keeper/internal/wire/wirejson"
 )
 
@@ -51,6 +52,7 @@ const (
 	kLocusName
 	kSecret
 	kSignature
+	kCertificate
 	kAttestedVM
 	kHost
 	kHostReason
@@ -75,7 +77,7 @@ var replyMembers = map[string][]replyMember{
 		{name: "code", kind: kCode}, {name: "held", kind: kHeld, optional: true}},
 	TypeGiveWay:     {{name: "place", kind: kID}},
 	TypeHostRefused: {{name: "spawn_id", kind: kSpawnID}, {name: "host", kind: kHost}, {name: "reason", kind: kHostReason}},
-	TypeExited:      {{name: "spawn_id", kind: kSpawnID}, {name: "code", kind: kInteger, nullable: true}, {name: "signal", kind: kSignal, nullable: true}, {name: "memory", kind: kMemoryEnd, nullable: true}},
+	TypeExited:      {{name: "spawn_id", kind: kSpawnID}, {name: "code", kind: kInteger, nullable: true}, {name: "signal", kind: kSignal, nullable: true}, {name: "memory", kind: kMemoryEnd, nullable: true}, {name: "retired", kind: kBool}},
 	TypeReleased:    {{name: "spawn_id", kind: kSpawnID}},
 	TypeMeasured: {{name: "id", kind: kID}, {name: "kind", kind: kKind}, {name: "athanor", kind: kAthanor, optional: true}, {name: "subject", kind: kID, optional: true},
 		{name: "bytes", kind: kUsedBytes}, {name: "lesser", kind: kBool}, {name: "cpu_us", kind: kMeasuredBytes}, {name: "age_ms", kind: kMeasuredBytes}},
@@ -90,12 +92,15 @@ var replyMembers = map[string][]replyMember{
 	TypeIdentified:   {{name: "id", kind: kID}, {name: "name", kind: kLocusName}, {name: "tls_seed", kind: kSecret}},
 	TypeHomeKeyed:    {{name: "id", kind: kID}, {name: "key", kind: kSecret}},
 	TypeVouched:      {{name: "id", kind: kID}, {name: "name", kind: kLocusName}, {name: "signature", kind: kSignature}},
+	TypeCertified:    {{name: "id", kind: kID}, {name: "certificate", kind: kCertificate}},
 	TypeAttested:     {{name: "id", kind: kID}, {name: "vm", kind: kAttestedVM, optional: true}},
 }
 
 const (
 	// maxCount bounds a reply's uids, pids and pool counts.
 	maxCount = math.MaxUint32
+	// maxCertificate bounds a certificate's bytes.
+	maxCertificate = 1024
 	// maxMeasuredBytes bounds a reading's bytes: the largest integer JSON
 	// carries exactly.
 	maxMeasuredBytes = wirejson.MaxSafeInteger
@@ -119,7 +124,7 @@ var errReply = errors.New("not a reply of this protocol")
 // type names, as a value: Spawned, ErrorReply, Placed, Assigned, GiveWay,
 // HostRefused, Exited, Measured, Released, PoolReply, HomeMade, HomeMeasured,
 // HomeRetired, Homes, Reported, PacksReply, DiskReply, Identified, HomeKeyed,
-// Vouched or Attested. Every line Prima's reader
+// Vouched, Certified or Attested. Every line Prima's reader
 // refuses is refused, and the error names neither the line nor a value of
 // it: a reading not made (a measure without its bytes, or of none) is an
 // error, never a zero; an `exited` carries exactly one of a code and a
@@ -180,6 +185,9 @@ func readValue(kind valueKind, v any) (any, bool) {
 		return text, isText && tokenPattern.MatchString(text)
 	case kSignature:
 		return text, isText && recipient.Signature(text)
+	case kCertificate:
+		raw, ok := macenvelope.DecodeURL(text)
+		return text, isText && ok && len(raw) >= 1 && len(raw) <= maxCertificate
 	case kPool:
 		return text, isText && poolPattern.MatchString(text)
 	case kSpawnID:
@@ -394,7 +402,9 @@ func reply(typ string, read map[string]any) (any, error) {
 		if m, ok := read["memory"].(string); ok {
 			memory = &m
 		}
-		return NewExited(text("spawn_id"), codeOf, signalOf, memory), nil
+		r := NewExited(text("spawn_id"), codeOf, signalOf, memory)
+		r.Retired, _ = read["retired"].(bool)
+		return r, nil
 	case TypeReleased:
 		return NewReleased(text("spawn_id")), nil
 	case TypeMeasured:
@@ -422,6 +432,9 @@ func reply(typ string, read map[string]any) (any, error) {
 		return NewHomeKeyed(text("id"), text("key")), nil
 	case TypeVouched:
 		return NewVouched(text("id"), text("name"), text("signature")), nil
+	case TypeCertified:
+		certificate, _ := macenvelope.DecodeURL(text("certificate"))
+		return NewCertified(text("id"), certificate), nil
 	case TypeAttested:
 		vm, _ := read["vm"].(*AttestedVM)
 		return NewAttested(text("id"), vm), nil

@@ -19,37 +19,37 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{
-    BlobRef, Charge, Head, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob,
-    StoreError, Tx, Value, WriteTx,
+    AthanorTx, BlobRef, Charge, Head, HolderId, Lane, Record, Row, ScopedRead, ScopedTx,
+    StagedBlob, StoreError, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::task::{BoxFuture, Exit, Token};
 use prima::{
     Actor, AthanorId, Class, EntryRef, Generation, PersonId, Reason, Refusal, Revision, RunId,
-    ScopeId, StandingId,
+    ScopeId, ScopeSet, Seq, StandingId,
 };
 use sanctum::asking::{About, Leave};
 use sanctum::cards::Fact;
 use sanctum::{Admitted, Execution, Repeat, STANDING_CHANGED};
 use tokio::time::sleep;
 
-use crate::asking::{Acted, about};
+use crate::asking::{Acted, about, has_read};
 use crate::bundle::{self, Bounds, Files, is_path};
 use crate::component::WIT_BOUNDS;
 use crate::events::{BUILD_ENDED, BuildEnded, owe, random};
 use crate::manifest::{MANIFEST, Manifest};
 use crate::ops::BuildCompile;
-use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
+use crate::rows::{self, CORRUPT, Columns, Count, NOT_FOUND, number, source_scopes, text_or_null};
 use crate::scroll;
 use crate::sources::{self, TREE_BOUNDS, Tree};
 use crate::tables::{
-    ADD_BUILD, ADD_ORDER, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER, END_BUILD,
-    ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS, RUN_BUILD,
-    SET_ORDER,
+    ADD_BUILD, ADD_ORDER, ASKED_BY, BUILD, BUILD_CALLED, CompendiumTables, DROP_BUILD, DROP_ORDER,
+    END_BUILD, ENDED_BUILDS, HOLDS_BUILD, LAPSE_ORDER, LAST_BUILD, OPEN_BUILDS, ORDER, ORDERS,
+    RUN_BUILD, SET_ORDER,
 };
 use crate::version::{Content, Embedded, Provenance, Version, page_files, wit_files};
-use crate::{Core, Put, lock};
+use crate::{Core, Put, entries, lock};
 
 /// The most of a build's outputs (`contracts/vectors/locus_builds.json`).
 const OUTPUT_BOUNDS: Bounds = Bounds {
@@ -330,6 +330,9 @@ pub(crate) struct BuildRow {
     toolchain: String,
     libraries: Vec<Embedded>,
     ordered_by: Actor,
+    /// What it builds was written from, the libraries among it, and all that a
+    /// turn which ordered it had read. So was what comes of it, and its log.
+    pub(crate) drew_on: ScopeSet,
 }
 
 /// What `Record` reads, before it is known whose rows it is of.
@@ -365,6 +368,7 @@ impl Record for Unplaced {
             toolchain: row.text("toolchain")?.to_owned(),
             libraries: serde_json::from_str(row.text("libraries")?).map_err(|_| CORRUPT)?,
             ordered_by: serde_json::from_str(row.text("ordered_by")?).map_err(|_| CORRUPT)?,
+            drew_on: row.drew_on()?,
         };
         Ok(Self(row, log))
     }
@@ -414,6 +418,13 @@ pub(crate) fn is_open(
     Ok(open.is_some_and(|open| open.0 > 0))
 }
 
+/// The place among the home's records of what ordered `build`, which is open.
+pub(crate) fn asked_by(rows: &impl ScopedRead, build: RunId) -> Result<Option<Seq>, Refusal> {
+    let build = build.to_string();
+    let record: Option<Count> = rows.one(ASKED_BY, [("build", Value::Text(&build))])?;
+    Ok(record.map(|record| Seq(record.0)))
+}
+
 fn sources_holder(build: RunId) -> HolderId {
     HolderId(format!("build:{build}:sources"))
 }
@@ -446,12 +457,8 @@ fn forget_ended(rows: &impl ScopedTx, entry: &EntryRef, keep: usize) -> Result<(
 
 /// Fails while a build of `entry` still runs: the version it makes would
 /// bring back an entry that is removed.
-pub(crate) fn none_runs(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedRead,
-    entry: &EntryRef,
-) -> Result<(), Refusal> {
-    let (open, _) = unended(tx, rows)?;
+pub(crate) fn none_runs(rows: &impl ScopedRead, entry: &EntryRef) -> Result<(), Refusal> {
+    let open = unended(rows)?;
     let of_it = |row: &BuildRow| row.view.entry.unversioned() == *entry;
     (!open.iter().any(of_it))
         .then_some(())
@@ -459,42 +466,35 @@ pub(crate) fn none_runs(
 }
 
 /// Deletes every build of an entry that is removed, of which `none_runs`.
-pub(crate) fn forget(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedTx,
-    entry: &EntryRef,
-) -> Result<(), Refusal> {
-    end_lapsed(tx, rows)?;
+pub(crate) fn forget(rows: &impl ScopedTx, entry: &EntryRef) -> Result<(), Refusal> {
     forget_ended(rows, entry, 0)
 }
 
-/// The builds of `rows` that have not ended: those somebody runs, and those
-/// whose order lapsed, which nobody does.
-fn unended(
-    tx: &WriteTx<'_>,
-    rows: &impl ScopedRead,
-) -> Result<(Vec<BuildRow>, Vec<BuildRow>), Refusal> {
-    let home = tx.home::<CompendiumTables>();
+/// The builds of `rows` that have not ended. Those that nobody goes on with are
+/// ended first (`end_over`).
+fn unended(rows: &impl ScopedRead) -> Result<Vec<BuildRow>, Refusal> {
     let found: Vec<Unplaced> = rows.many(OPEN_BUILDS, ())?;
-    let (mut open, mut lapsed) = (Vec::new(), Vec::new());
-    for Unplaced(row, _) in found {
-        let build = row.view.build.to_string();
-        let order: Option<Order> = home.one(ORDER, [("build", Value::Text(&build))])?;
-        let runs = order.is_some_and(|order| !order.lapsed);
-        if runs { &mut open } else { &mut lapsed }.push(row);
-    }
-    Ok((open, lapsed))
+    Ok(found.into_iter().map(|it| it.0).collect())
 }
 
-/// Ends the builds of `rows` whose order lapsed: their person was let in no
-/// more, and is again.
-fn end_lapsed(tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<(), Refusal> {
-    let (_, lapsed) = unended(tx, rows)?;
-    for row in lapsed {
-        abandon(rows, &row)?;
+/// Ends the builds of `rows` that nobody has the right to go on with any more:
+/// whose order lapsed while their person was let in no more, and is again, and
+/// those from before their account was closed, whoever comes to them later.
+pub(crate) fn end_over(core: &Core, tx: &WriteTx<'_>, rows: &impl ScopedTx) -> Result<(), Refusal> {
+    let home = tx.home::<CompendiumTables>();
+    for row in unended(rows)? {
         let build = row.view.build.to_string();
-        let home = tx.home::<CompendiumTables>();
-        home.run(DROP_ORDER, [("build", Value::Text(&build))])?;
+        let build = ("build", Value::Text(&build));
+        match home.one::<Order>(ORDER, [build])?.filter(|it| !it.lapsed) {
+            None => {
+                abandon(rows, &row)?;
+                home.run(DROP_ORDER, [build])?;
+            }
+            Some(order) => match order.enter(core, tx) {
+                Err(why) if !passes(&why) => order.lapse(core, tx)?,
+                _ => {}
+            },
+        }
     }
     Ok(())
 }
@@ -548,6 +548,7 @@ impl Ended<'_> {
             entry: row.view.entry.clone(),
             by: row.ordered_by,
             built: self.outcome == BUILT,
+            drew_on: row.drew_on.clone(),
         };
         owe(rows, BUILD_ENDED, &build, Revision(1), &ended)
     }
@@ -584,25 +585,24 @@ impl Order {
     /// The rows of whoever ordered it, if they may still be there and it is
     /// open.
     fn enter<'x>(&self, core: &Core, tx: &impl Tx<'x>) -> Result<arca::AthanorGrant<'x>, Refusal> {
-        let claim = Execution::Run {
+        core.sanctum
+            .enter_execution(tx, self.person, self.claim(), self.standing)
+    }
+
+    const fn claim(&self) -> Execution {
+        Execution::Run {
             run: self.build,
             attempt: self.generation,
-        };
-        core.sanctum
-            .enter_execution(tx, self.person, claim, self.standing)
+        }
     }
 
     /// Ends an order whose right to go on ended, and its build with it, in
     /// the rows of its own person: they may be here still though the chat they
-    /// ordered it from is not. Nothing it made is kept. Where they are not
-    /// either, the order stays, lapsed, for the first who finds them let in
-    /// again: `Builds::start`, or `end_lapsed`.
+    /// ordered it from is not, or though their account was closed since. Nothing
+    /// it made is kept. Where they are not either, the order stays, lapsed, for
+    /// the first who finds them let in again: `Builds::start`, or `end_over`.
     fn lapse(&self, core: &Core, tx: &WriteTx<'_>) -> Result<(), Refusal> {
-        let theirs = Self {
-            standing: None,
-            ..*self
-        };
-        match theirs.enter(core, tx) {
+        match core.sanctum.looks_after(tx, self.person, self.claim()) {
             Ok(grant) => {
                 let rows = tx.athanor(&grant);
                 if let Some(row) = build(&rows, self.build)? {
@@ -687,11 +687,14 @@ impl Builds {
             let (op, core, entry) = (op.clone(), core.clone(), entry.clone());
             move |tx| {
                 let rows = tx.athanor(&op.enter(tx)?);
-                let libraries = libraries(&core, &rows, &named)?;
-                Ok::<_, Refusal>((sources::needed(&rows, &entry)?, libraries))
+                let (libraries, mut drew_on) = libraries(&core, &rows, &op, &named)?;
+                let tree = sources::needed(&rows, &entry)?;
+                has_read(&op, &tree.drew_on);
+                drew_on.absorb(&tree.drew_on);
+                Ok::<_, Refusal>((tree, libraries, drew_on))
             }
         });
-        let (tree, libraries) = read.await?;
+        let (tree, libraries, drew_on) = read.await?;
         // The build's own copy of the source is the source as it is.
         let planned = self.core.opens(&tree.files, {
             let entry = entry.clone();
@@ -707,6 +710,7 @@ impl Builds {
             plan,
             tree,
             libraries,
+            drew_on,
         };
         let build = RunId::mint(self.core.store().now().0, random()?);
         let order = Order {
@@ -723,11 +727,14 @@ impl Builds {
         };
         let queued = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            planned.stands(tx, &rows)?;
+            // It may be told that the source is another by now, or that its
+            // version is stored already.
+            has_read(&op, &entries::drew_on(&rows, planned.plan.entry())?);
+            end_over(&core, tx, &rows)?;
+            planned.stands(&rows)?;
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, planned.about()?)? {
                 return Ok(Acted::Asked(card));
             }
-            end_lapsed(tx, &rows)?;
             queue(&rows, tx, &order, &op, &planned, copy)?;
             Ok::<_, Refusal>(Acted::Done(view))
         });
@@ -809,12 +816,14 @@ struct Planned {
     plan: Plan,
     tree: Tree,
     libraries: Vec<Embedded>,
+    /// What the source and the libraries were written from.
+    drew_on: ScopeSet,
 }
 
 impl Planned {
     /// Fails where it cannot be ordered as `rows` have things now. What is
     /// built is the source its person reads as they order it.
-    fn stands(&self, tx: &WriteTx<'_>, rows: &impl ScopedRead) -> Result<(), Refusal> {
+    fn stands(&self, rows: &impl ScopedRead) -> Result<(), Refusal> {
         let entry = self.plan.entry();
         if sources::needed(rows, entry)? != self.tree {
             return Err(SOURCE_CHANGED);
@@ -822,8 +831,9 @@ impl Planned {
         if rows::find(rows, entry)?.is_some() {
             return Err(VERSION_STORED);
         }
-        let (open, _) = unended(tx, rows)?;
-        (open.len() < MAX_OPEN).then_some(()).ok_or(TOO_MANY)
+        (unended(rows)?.len() < MAX_OPEN)
+            .then_some(())
+            .ok_or(TOO_MANY)
     }
 
     /// What a turn's person is asked before it is ordered.
@@ -841,31 +851,34 @@ impl Planned {
     }
 }
 
-/// Finds each library in its caller's own rows.
+/// Finds each library in the rows of whoever `op` is of, and all that they
+/// were written from.
 fn libraries(
     core: &Core,
     rows: &impl ScopedRead,
+    op: &Admitted<BuildCompile>,
     named: &[EntryRef],
-) -> Result<Vec<Embedded>, Refusal> {
-    let mut found: Vec<Embedded> = Vec::new();
+) -> Result<(Vec<Embedded>, ScopeSet), Refusal> {
+    let (mut found, mut drew_on): (Vec<Embedded>, _) = (Vec::new(), ScopeSet::new());
     for entry in named {
         let once = !found.iter().any(|it| it.entry == *entry);
         if entry.kind != EntryKind::Reagent || entry.version().is_none() || !once {
             return Err(LIBRARY_INVALID);
         }
-        let held = core.held(rows, entry)?;
+        let held = core.held_for(op, rows, entry)?;
+        drew_on.absorb(&held.drew_on);
         found.push(Embedded {
             entry: entry.clone(),
             digest: held.artifact,
         });
     }
     (found.len() <= MAX_LIBRARIES)
-        .then_some(found)
+        .then_some((found, drew_on))
         .ok_or(LIBRARY_INVALID)
 }
 
 fn queue(
-    rows: &impl ScopedTx,
+    rows: &AthanorTx<'_, '_>,
     tx: &WriteTx<'_>,
     order: &Order,
     op: &Admitted<BuildCompile>,
@@ -879,6 +892,10 @@ fn queue(
     let as_text = |value: serde_json::Result<String>| value.map_err(|_| CORRUPT);
     let libraries = as_text(serde_json::to_string(&planned.libraries))?;
     let by = as_text(serde_json::to_string(&op.actor()))?;
+    // A turn may have read on since it was admitted.
+    let mut drew_on = op.read_scopes(tx)?;
+    drew_on.absorb(&planned.drew_on);
+    let sources = source_scopes(&drew_on)?;
     rows.run(
         ADD_BUILD,
         [
@@ -899,6 +916,7 @@ fn queue(
             ("ordered_by", Value::Text(&by)),
             ("call_key", text_or_null(op.key().map(|key| key.key()))),
             ("ordered_at", Value::Integer(number(rows.now().0)?)),
+            ("source_scopes", Value::Text(&sources)),
         ],
     )?;
     rows.publish_blob(staged, holder, charge)?;
@@ -915,6 +933,7 @@ fn queue(
             ("standing", text_or_null(standing.as_deref())),
             ("generation", Value::Integer(generation)),
             ("scope", Value::Text(&scope)),
+            ("record", Value::Integer(number(rows.last_record()?.0)?)),
         ],
     )?;
     Ok(())
@@ -1039,9 +1058,12 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
         let row = self::build(&rows, order.build)?.ok_or(CORRUPT)?;
         let mut libraries = Vec::new();
         for embedded in &row.libraries {
-            // One that was removed meanwhile is not built in.
+            // One that was removed meanwhile is not built in, nor one that was
+            // made anew from more: its component may be the same, and what it
+            // says of itself another.
             let held = of.held(&rows, &embedded.entry).ok();
             let held = held.filter(|held| held.artifact == embedded.digest);
+            let held = held.filter(|held| held.drew_on.iter().all(|it| row.drew_on.contains(it)));
             let Some(held) = held else { continue };
             let wit = held.wit.as_deref().and_then(wit_files).unwrap_or_default();
             libraries.push((embedded.clone(), held.blob(&rows), wit));
@@ -1248,7 +1270,7 @@ async fn end(core: &Arc<Core>, begun: &Begun, came: Came) -> Result<(), Refusal>
             (Some((version, _)), Some(staged)) => match rows::holds(&rows, &version) {
                 Ok(true) => Ok(version.digest),
                 Ok(false) => staged
-                    .and_then(|staged| rows::store(&rows, &version, staged))
+                    .and_then(|staged| rows::store(&rows, &version, staged, &row.drew_on))
                     .map(|()| version.digest),
                 Err(why) => Err(why),
             },

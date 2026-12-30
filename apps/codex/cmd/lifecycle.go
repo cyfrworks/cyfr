@@ -215,9 +215,9 @@ func ensureEnvFileKeys(path string) ([]envChange, error) {
 
 // newEnv is the .env the first run writes for a new home from the template at
 // path, through the engine's editor (access.EditEnv): the stack's keys
-// (stackKeys), the device settings as devices gives them (deviceEdits) and
+// (stackKeys), project as the name of its stack, the device settings as devices gives them (deviceEdits) and
 // the local head's access settings, every other line of the template kept.
-func newEnv(path string, devices map[string]string) ([]byte, []envChange, access.Derivation, error) {
+func newEnv(path, project string, devices map[string]string) ([]byte, []envChange, access.Derivation, error) {
 	tmpl, err := os.ReadFile(path)
 	if err != nil {
 		return nil, nil, access.Derivation{}, fmt.Errorf("Failed to read %s: %w", path, err)
@@ -231,6 +231,7 @@ func newEnv(path string, devices map[string]string) ([]byte, []envChange, access
 		return nil, nil, access.Derivation{}, err
 	}
 	set := maps.Clone(add)
+	set[access.ProjectVar] = project
 	maps.Copy(set, deviceEdits(values, devices))
 	maps.Copy(values, add)
 	d, err := localHead(values)
@@ -250,13 +251,14 @@ func newEnv(path string, devices map[string]string) ([]byte, []envChange, access
 // the file it replaces was and a new one to whom mode says, so a
 // failed write never leaves a .env holding part of its keys.
 func writeFileAtomic(path string, data []byte, mode os.FileMode) error {
-	return writeFileFor(path, data, mode, func(tmp, target string) error { return access.SettleLike(tmp, target, mode) })
+	return writeFileFor(path, data, mode, func(tmp, target string) error { return access.SettleLike(tmp, target, mode) }, access.ReplaceFile)
 }
 
 // writeFileFor is writeFileAtomic of a file of which settle says on Windows who
 // may open it: asked of the temporary file, before its first byte, and of the one
-// it takes the place of.
-func writeFileFor(path string, data []byte, mode os.FileMode, settle func(tmp, target string) error) error {
+// it takes the place of. place gives the temporary file its name
+// (access.ReplaceFile, access.PlaceFile).
+func writeFileFor(path string, data []byte, mode os.FileMode, settle func(tmp, target string) error, place func(from, to string) error) error {
 	target := path
 	if resolved, err := filepath.EvalSymlinks(path); err == nil {
 		target = resolved
@@ -272,7 +274,7 @@ func writeFileFor(path string, data []byte, mode os.FileMode, settle func(tmp, t
 	}
 	err = errors.Join(err, tmp.Sync(), tmp.Close())
 	if err == nil {
-		err = access.ReplaceFile(tmp.Name(), target)
+		err = place(tmp.Name(), target)
 	}
 	if err != nil {
 		return fmt.Errorf("write %s: %w", path, err)
@@ -390,13 +392,17 @@ func plural(names []string, one, many string) string {
 	return many
 }
 
-// refuseUndeclaredRestore refuses a start while .env bars a restore that
-// has not been declared.
+// refuseUndeclaredRestore refuses a start while a restore that has not been
+// declared bars it.
 func refuseUndeclaredRestore() error {
-	if snapshot, barred := restoreBarred(".env"); barred {
-		return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in .env), so the stack must not start: the restored database would keep every credential the backup carried. Run 'cyfr restore %s' again, which puts every part back from the start and declares it", snapshot, restoreBarrier, snapshot))
+	snapshot, in := standingBar(".env")
+	switch {
+	case in == "":
+		return nil
+	case snapshot == "":
+		return errUnreadBar
 	}
-	return nil
+	return access.NewRedactor(".").Err(fmt.Errorf("A cyfr restore of %s has not been declared (%s is set in %s), so the stack must not start: the restored database would keep every credential the backup carried. Run 'cyfr restore %s' again, which puts every part back from the start and declares it", snapshot, restoreBarrier, in, snapshot))
 }
 
 func init() {
@@ -516,11 +522,7 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 	releaseBuild := version.Version != "dev" && version.Version != ""
 
 	// What the first run cannot complete is refused before anything is
-	// written: a folder Docker cannot name the project after, which every
-	// start would refuse, and a .env every start refuses (envRefused).
-	if err := projectNamed(cmp.Or(o.dir, ".")); err != nil {
-		return err
-	}
+	// written: a .env every start refuses (envRefused).
 	envExisted := o.dir == "" && fileExists(".env")
 	if envExisted {
 		if err := envRefused(".env"); err != nil {
@@ -539,6 +541,12 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 	rel, err := fetchScaffold(version.Version)
 	if err != nil {
 		return scaffoldDownloadFailure(version.Version, err, "cyfr up")
+	}
+	// A folder that lost files of its CYFR may be one that was moved here.
+	if o.dir == "" {
+		if err := ownFolder(ctx, out); err != nil && !errors.Is(err, exec.ErrNotFound) {
+			return err
+		}
 	}
 	// One computer holds one CYFR: where Docker holds another CYFR's
 	// stack, by the networks the release's compose file fixes, the first
@@ -602,7 +610,14 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 		if ctx.Err() != nil {
 			return firstRunInterrupted()
 		}
-		text, _, d, err := newEnv(".env.example", newDevices(ctx))
+		// What Docker holds of the folder, asked before the project is taken,
+		// whose mark is of it from then on.
+		devices := newDevices(ctx)
+		project, err := newProject(ctx)
+		if err != nil {
+			return err
+		}
+		text, _, d, err := newEnv(".env.example", project, devices)
 		if err != nil {
 			return err
 		}
@@ -656,9 +671,8 @@ func initProject(ctx context.Context, o initOptions, out, errOut io.Writer) (err
 
 // oneCYFR refuses a first run, before it writes anything, where this
 // computer already holds another CYFR, naming where, or where Docker
-// cannot be asked whether it does (access HeldBy). The project is the one
-// the first run would start, named after dir, the working directory where it
-// is "".
+// cannot be asked whether it does (access HeldBy). dir is the folder it would
+// be set up in, the working directory where it is "".
 func oneCYFR(ctx context.Context, dir string, compose []byte) error {
 	if dir == "" {
 		var err error
@@ -666,7 +680,7 @@ func oneCYFR(ctx context.Context, dir string, compose []byte) error {
 			return fmt.Errorf("cyfr cannot tell CYFR's folder (%v), so CYFR was not set up", err)
 		}
 	}
-	held, err := access.HeldBy(ctx, access.ProjectName(dir), compose)
+	held, err := access.HeldBy(ctx, dir, compose)
 	if err != nil {
 		return fmt.Errorf("%v, so CYFR was not set up in %s", err, dir)
 	}
@@ -674,18 +688,6 @@ func oneCYFR(ctx context.Context, dir string, compose []byte) error {
 		return nil
 	}
 	return fmt.Errorf("CYFR was not set up in %s: %s", dir, held)
-}
-
-// projectNamed refuses a folder whose name leaves docker compose none for
-// the project (access.ProjectName).
-func projectNamed(dir string) error {
-	if access.ProjectName(dir) != "" {
-		return nil
-	}
-	if abs, err := filepath.Abs(dir); err == nil {
-		dir = abs
-	}
-	return fmt.Errorf("CYFR cannot be set up in %s: Docker names it after the folder, whose name needs a letter a to z or a digit. Nothing was changed. Use a folder with another name", dir)
 }
 
 // envRefused refuses the existing .env at path where every command that
@@ -1038,7 +1040,8 @@ var upCmd = &cobra.Command{
 // upSetUp is cyfr up where CYFR is set up, in its folder (folderHolds): a
 // .env every start refuses refused (envRefused), and one a restore has
 // not declared (refuseUndeclaredRestore), --enterprise refused
-// (refuseEnterprise), with --force a CYFR another schema built
+// (refuseEnterprise), a folder that is a copy of another CYFR's refused before
+// anything is written into it (ownFolder), with --force a CYFR another schema built
 // refused as cyfr update refuses it (updater.readSchema), the keys .env lacks added
 // (ensureEnvFileKeys), with --force the deploy files laid down again
 // (refetchDeployFiles), the .gitignore laid down where a person removed it
@@ -1054,6 +1057,9 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 		return err
 	}
 	if err := refuseEnterprise(o.enterprise); err != nil {
+		return err
+	}
+	if err := ownFolder(ctx, out); err != nil {
 		return err
 	}
 	if o.force && release.IsVersion(version.Version) {
@@ -1081,6 +1087,40 @@ func upSetUp(ctx context.Context, o initOptions, out, errOut io.Writer) error {
 		return err
 	}
 	return runUp(ctx, out, !o.noPull)
+}
+
+// ownFolder refuses the working directory where its project is another folder's, or
+// may be, before anything is written into it. Where Docker holds the project as of a
+// folder that has it no more, it asks at a terminal whether that CYFR was moved here,
+// and on a yes takes the project for this folder, the very one that was asked about;
+// what runs is taken by no answer.
+func ownFolder(ctx context.Context, out io.Writer) error {
+	e, err := openEngine(".")
+	if err != nil {
+		return engineFailure(err)
+	}
+	err = e.CheckOwner(ctx)
+	var moved *access.Moved
+	if !errors.As(err, &moved) || !askTerminal() {
+		return engineFailure(err)
+	}
+	fmt.Fprintf(out, "What Docker holds as %s is of the CYFR in %s, and that folder %s.\n"+
+		"If that CYFR was moved here, to %s, a yes goes on with it.\n"+
+		"If this folder is a copy, or the other is only away, as on a disk that is not plugged in, answer no. A yes would give this folder what Docker holds of that CYFR, the folders its programs keep and their sign-ins among it, and that CYFR would be refused once its folder is back.\n", moved.Project, moved.From, moved.Why, moved.Dir)
+	said, askErr := ask(ctx, bufio.NewReader(askInput), out, "Was that CYFR moved here? (yes/no)", "no")
+	if askErr != nil {
+		return interruption{errQuestionInterrupted}
+	}
+	if said = strings.ToLower(said); said != "yes" && said != "y" {
+		return engineFailure(err)
+	}
+	e.SayMoved(moved)
+	unlock, err := e.Lock("up")
+	if err != nil {
+		return engineFailure(err)
+	}
+	defer unlock()
+	return engineFailure(e.Take(ctx))
 }
 
 // runUp is cyfr up's start of the CYFR in the working directory. A first
@@ -1294,7 +1334,7 @@ var downCmd = &cobra.Command{
 	Annotations: map[string]string{dockerAnnotation: "yes", folderAnnotation: folderStops},
 	Short:       "Stop the CYFR stack",
 	GroupID:     "server",
-	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is CYFR's folder's, started from its compose file and named after the folder, so a folder that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from it. Where CYFR's setup is not finished, it stops what that setup started, or says that nothing of CYFR runs, and that cyfr up finishes the setup.",
+	Long:        "Stop the CYFR stack and remove its containers, keeping its networks. Every service of the project, the proxy of a tailnet or domain address included, whatever .env selects now, is checked stopped before it reports. It takes the stack's lock first, so it never runs inside another cyfr command's start or change, and finishes a change an interrupted command left. The stack is CYFR's folder's, started from its compose file and known to Docker by the name in its .env (COMPOSE_PROJECT_NAME), so a folder that holds no compose file is refused: nothing of a CYFR started elsewhere is stopped from it. Where CYFR's setup is not finished, it stops what that setup started, or says that nothing of CYFR runs, and that cyfr up finishes the setup.",
 	Example:     "  cyfr down",
 	Args:        cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
@@ -1308,8 +1348,8 @@ var downCmd = &cobra.Command{
 
 // runDown is `cyfr down` in the working directory: every service of the
 // project stopped, removed and checked stopped, under the lock. The
-// engine starts the stack from the directory's compose file and names it
-// after the directory, and finds nothing of a home started in another,
+// engine starts the stack from the directory's compose file under the name
+// that is the directory's own, and finds nothing of a home started in another,
 // so a directory that holds no compose file (access.HasComposeFile) is
 // refused before the lock with nothing stopped, rather than a stop of
 // nothing reported as "stopped". A home the first run wrote and a source
@@ -1362,16 +1402,4 @@ func stopStack(ctx context.Context, command string, out io.Writer) (stackEngine,
 		return nil, nil, false, err
 	}
 	return e, unlock, ran, nil
-}
-
-// restoreBarred reports whether the dotenv file at path sets
-// restoreBarrier non-empty, as compose gives it to cyfrd (its last
-// assignment), and the snapshot it names.
-func restoreBarred(path string) (string, bool) {
-	values, err := access.ReadEnvValues(path)
-	if err != nil {
-		return "", false
-	}
-	snapshot := values[restoreBarrier]
-	return snapshot, snapshot != ""
 }

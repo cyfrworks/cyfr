@@ -15,7 +15,9 @@ use arca::{
 };
 use compendium::testkit::FakeBuilds;
 use compendium::{Compendium, Shipped};
-use prima::{AthanorId, Catalog, Operation, PersonId, Revision, ScopeId, ThreadId};
+use prima::{
+    AthanorId, Catalog, Operation, PersonId, Revision, ScopeId, ScopeSet, SharedThreadId, ThreadId,
+};
 use sanctum::authority::StandingKind;
 use sanctum::testing::{
     AllowGate, NoQuota, Outside, Parts, Rights, athanor_of, people, person, resident,
@@ -185,7 +187,7 @@ impl Home {
     }
 
     /// The call of `O` its person makes, let through.
-    async fn admits<O: Operation>(&self, args: serde_json::Value) -> Admitted<O> {
+    pub(crate) async fn admits<O: Operation>(&self, args: serde_json::Value) -> Admitted<O> {
         let (me, args) = (person(self.me), to_raw_value(&args).unwrap());
         let gate = self.sanctum.gate();
         gate.admit(&me, RawCall::new(args.into())).await.unwrap()
@@ -512,6 +514,17 @@ pub(crate) async fn places(
     kind: StandingKind,
     starts: serde_json::Value,
 ) -> StandingId {
+    places_from(sanctum, athanor, kind, (starts, ScopeSet::new())).await
+}
+
+/// The same, a schedule and a feed as a turn sets one that had read what
+/// `drew_on` names.
+async fn places_from(
+    sanctum: &Arc<Sanctum>,
+    athanor: AthanorId,
+    kind: StandingKind,
+    (starts, drew_on): (serde_json::Value, ScopeSet),
+) -> StandingId {
     let of = sanctum.clone();
     let placed = sanctum.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
@@ -519,6 +532,8 @@ pub(crate) async fn places(
         let id = of.standings().mint(tx, &grant, kind)?;
         let (named, starts) = (id.to_string(), starts.to_string());
         let (when, bound) = (every_minute().to_string(), bound().to_string());
+        let sources = rows::write_scopes(&drew_on)?;
+        let sources = ("source_scopes", Value::Text(&sources));
         let entry = if starts.contains(HTTP) {
             Value::Text(HTTP)
         } else {
@@ -541,6 +556,7 @@ pub(crate) async fn places(
                     ("run_count", stored(0)),
                     ("error_count", stored(0)),
                     ("revision", stored(1)),
+                    sources,
                 ];
                 ScopedTx::run(&rows, ADD_SCHEDULE, row)?;
                 due_at(&rows, by, Kind::Schedule, now)?;
@@ -557,6 +573,7 @@ pub(crate) async fn places(
                     ("result_at", Value::Null),
                     ("last_at", Value::Null),
                     ("last_run", Value::Null),
+                    sources,
                 ];
                 ScopedTx::run(&rows, ADD_FEED, row)?;
                 due_at(&rows, by, Kind::Feed, now)?;
@@ -1216,6 +1233,7 @@ async fn what_an_older_home_had_due_goes_on_when_it_is_updated() {
                 ("due", Value::Text(&when)),
                 ("starts", Value::Text(&starts)),
                 ("entry", Value::Text(HTTP)),
+                ("source_scopes", Value::Text("[]")),
                 ("standing_id", Value::Text(&named)),
             ];
             ScopedTx::run(&rows, SET_SCHEDULE, row)?;
@@ -2089,12 +2107,37 @@ async fn a_feed_keeps_the_last_result_that_holds_to_its_shape() {
     assert_eq!(kept(&home).await, [(4, r#"{"value":{"n":6}}"#.to_owned())]);
 }
 
+/// What starts by itself, and what it is given, was written from all that
+/// whoever set it had read. So whatever it starts has read that.
+#[tokio::test]
+async fn what_starts_in_its_time_has_read_what_it_was_set_from() {
+    let home = Home::open().await;
+    let (sanctum, own) = (&home.opus.sanctum, home.athanor());
+    let from = [
+        ScopeId::Athanor(own),
+        ScopeId::Shared(SharedThreadId::mint(1, [7; 10])),
+    ];
+    let from = ScopeSet::from_iter(from);
+    for kind in [StandingKind::Schedule, StandingKind::Feed] {
+        places_from(sanctum, own, kind, (fetching(), from.clone())).await;
+    }
+    assert_eq!(home.claims().await.len(), 2);
+    let runs = home.runs().await;
+    assert_eq!(runs.len(), 2);
+    for run in runs {
+        assert_eq!(run.read_scopes, from, "{:?}", run.origin);
+    }
+}
+
 /// Whoever consumes the record of a note takes what it said as it fired, once,
 /// whatever the schedule is set to say by then.
 #[tokio::test]
 async fn a_note_is_taken_as_it_was_when_it_fired() {
     let home = Home::open().await;
-    let schedule = home.places(StandingKind::Schedule, noting()).await;
+    let from = ScopeSet::from_iter([ScopeId::Shared(SharedThreadId::mint(1, [7; 10]))]);
+    let (sanctum, own) = (&home.opus.sanctum, home.athanor());
+    let set = (noting(), from.clone());
+    let schedule = places_from(sanctum, own, StandingKind::Schedule, set).await;
     let webhook = home.places(StandingKind::Webhook, noting()).await;
     let now = home.clock.now().0;
     assert!(home.claims().await.is_empty());
@@ -2125,10 +2168,12 @@ async fn a_note_is_taken_as_it_was_when_it_fired() {
         thread: ThreadId::mint(1, [1; 10]),
     };
     let at_that_time = format!("{schedule}/{now}");
-    assert!(takes(at_that_time.clone()).await.as_ref() == Some(&said));
+    // With what it was written from, though a person set it otherwise since.
+    let of_a_turn = (said.clone(), from);
+    assert!(takes(at_that_time.clone()).await == Some(of_a_turn));
     assert!(takes(at_that_time).await.is_none());
     let sent = format!("{webhook}/{}", Digest::of(b"d-1").hex());
-    assert!(takes(sent).await == Some(said));
+    assert!(takes(sent).await == Some((said, ScopeSet::new())));
     // Paused and given back since, it says nothing of before.
     assert_eq!(home.sends("d-2").await, Ok(Received::New));
     home.turns(webhook, StandingChange::Suspended).await;
@@ -2245,4 +2290,170 @@ fn bound() -> serde_json::Value {
         "result_shape": args["shape"],
         "actions": [],
     })
+}
+
+/// Whoever is asked about what one of these began is told what it is called.
+#[tokio::test]
+async fn a_schedule_a_webhook_and_a_feed_say_what_they_are_called() {
+    let home = Home::open().await;
+    let kinds = [
+        (StandingKind::Schedule, fetching(), Some("Fetch")),
+        (StandingKind::Webhook, fetching(), Some("Pushes")),
+        (StandingKind::Feed, json!(null), Some("How many")),
+        (StandingKind::Channel, json!(null), None),
+    ];
+    for (kind, starts, expected) in kinds {
+        let id = match kind {
+            StandingKind::Channel => StandingId::mint(1, [9; 10]),
+            kind => home.places(kind, starts).await,
+        };
+        let named = home.among(move |rows| Ok(called(rows, id)?)).await;
+        assert_eq!(named.as_deref(), expected, "{kind:?}");
+    }
+}
+
+impl Home {
+    /// Its person pauses `id`, or gives it back.
+    async fn moves(&self, id: StandingId, back: bool) {
+        let (sanctum, athanor) = (self.sanctum.clone(), self.athanor());
+        let done = self.store().write(Lane::Control, move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            let standings = sanctum.standings();
+            if back {
+                standings.reenable(tx, &grant, id, None)
+            } else {
+                standings.suspend(tx, &grant, id)
+            }
+        });
+        done.await.unwrap();
+    }
+
+    async fn is_acting(&self, id: StandingId) -> bool {
+        let opus = self.opus.clone();
+        let acts = self.store().write(Lane::Control, move |tx| {
+            Ok::<_, Refusal>(acting(&opus, tx, id)?.is_some())
+        });
+        acts.await.unwrap()
+    }
+}
+
+/// A schedule and a webhook were paused and given back, and go on, though that they
+/// were paused is tried again after that: one is due, the other is found, and what
+/// it started runs.
+#[tokio::test]
+async fn what_was_given_back_goes_on_once_its_pause_is_tried_again() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (home, _lease) = Home::in_folder(&folder.0, &clock).await;
+    let changes = || crate::standing::Changes(home.opus.clone());
+    let schedule = home.places(StandingKind::Schedule, noting()).await;
+    let hook = home.webhook().await;
+    home.delivers(changes()).await;
+    let mut given_up = Vec::new();
+    for id in [schedule, hook] {
+        home.moves(id, false).await;
+        given_up.push(arca::testkit::gives_up::<crate::standing::Changes>(home.store()).await);
+    }
+    for id in [schedule, hook] {
+        home.moves(id, true).await;
+    }
+    assert_eq!(home.delivers(changes()).await, 2);
+    assert_eq!(home.sends("d-1").await, Ok(Received::New));
+    let run = home.runs().await[0].id;
+    let before = home.state(run).await;
+    let is = async || {
+        (
+            (
+                home.is_acting(schedule).await,
+                home.next(schedule).await.is_some(),
+            ),
+            (home.is_acting(hook).await, home.is_reached().await),
+            home.state(run).await == before,
+        )
+    };
+    let all_well = ((true, true), (true, true), true);
+    assert_eq!(is().await, all_well);
+    for seq in given_up {
+        home.store().retry(seq).await.unwrap();
+    }
+    assert_eq!(home.delivers(changes()).await, 2);
+    assert_eq!(home.store().parked().await, Ok(vec![]));
+    assert_eq!(
+        is().await,
+        all_well,
+        "(schedule acts, is due), (webhook acts, is found), its run goes on"
+    );
+}
+
+/// The same of all that is somebody's who had left and is back.
+#[tokio::test]
+async fn all_of_somebody_who_is_back_goes_on_once_their_leaving_is_tried_again() {
+    let home = Home::open().await;
+    let changes = || crate::standing::Changes(home.opus.clone());
+    let owes = async |change, rev| {
+        let person = home.me;
+        home.among(move |rows| {
+            let changed = json!(StandingChanged {
+                person,
+                standing: None,
+                change,
+            });
+            Ok(rows.emit(OutboxRecord {
+                kind: STANDING_CHANGED,
+                source_id: person.to_string(),
+                source_revision: Revision(rev),
+                payload: changed,
+            })?)
+        })
+        .await
+    };
+    home.delivers(changes()).await;
+    owes(StandingChange::Suspended, 1001).await;
+    let given_up = arca::testkit::gives_up::<crate::standing::Changes>(home.store()).await;
+    owes(StandingChange::Reenabled, 1002).await;
+    home.delivers(changes()).await;
+    let schedule = home.places(StandingKind::Schedule, noting()).await;
+    let hook = home.webhook().await;
+    home.delivers(changes()).await;
+    let is = async || {
+        (
+            (
+                home.is_acting(schedule).await,
+                home.next(schedule).await.is_some(),
+            ),
+            (home.is_acting(hook).await, home.is_reached().await),
+        )
+    };
+    assert_eq!(is().await, ((true, true), (true, true)));
+    home.store().retry(given_up).await.unwrap();
+    home.delivers(changes()).await;
+    assert_eq!(is().await, ((true, true), (true, true)));
+}
+
+/// That an athanor was made is tried again once Opus is through with erasing it, and
+/// nothing is written down of it or its person by that.
+#[tokio::test]
+async fn an_erased_athanor_is_on_no_list_once_its_making_is_tried_again() {
+    let (folder, clock) = (Folder::new(), arca::testkit::clock());
+    let (home, lease) = Home::in_folder(&folder.0, &clock).await;
+    let person = home.me;
+    home.among(move |rows| {
+        Ok(rows.emit(OutboxRecord {
+            kind: sanctum::ATHANOR_MADE,
+            source_id: "made".to_owned(),
+            source_revision: Revision(1),
+            payload: json!(sanctum::AthanorMade { person }),
+        })?)
+    })
+    .await;
+    let made = arca::testkit::gives_up::<crate::usage::Counted>(home.store()).await;
+    sanctum::testing::purging(&home.sanctum, home.me).await;
+    let purge = Arc::new(crate::purge::Purge(home.opus.clone()));
+    while home.store().deliver(&purge).await.unwrap() != Delivery::Idle {}
+    home.store().retry(made).await.unwrap();
+    home.delivers(crate::usage::Counted(home.sanctum.clone()))
+        .await;
+    drop((home, purge));
+    lease.release().await.unwrap();
+    let left = read_by_hand(&folder.0, "SELECT * FROM opus_usage_athanors");
+    assert_eq!(left, Vec::<Vec<(String, String)>>::new());
 }

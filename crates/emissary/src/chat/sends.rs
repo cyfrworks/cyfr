@@ -104,7 +104,6 @@ impl Attached {
             headers,
             body,
             credential,
-            placement,
         } = request;
         let target: Uri = url.parse().map_err(|_| BridgeError::Malformed)?;
         let (host, port) = at(&target)?;
@@ -123,8 +122,6 @@ impl Attached {
                 headers,
             },
             address,
-            placement,
-            field: None,
             limits: LIMITS,
             body,
         };

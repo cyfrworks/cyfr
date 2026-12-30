@@ -11,17 +11,19 @@ use prima::digest::Digest;
 use prima::op::Fresh;
 use prima::secret::eq_ct;
 use prima::teller::CredentialKind;
-use prima::{AthanorId, Class, EntryId, PersonId, Reason, Refusal, Revision, Stage, StandingId};
+use prima::{
+    AthanorId, Class, EntryId, OpDecl, PersonId, Reason, Refusal, Revision, Stage, StandingId, json,
+};
 
 use crate::Core;
 use crate::authority::{self, CallerKind, Machine, StandingKind};
-use crate::cards::Confirmed;
+use crate::cards::{Arguments, Confirmed};
 use crate::channels;
 use crate::entropy;
 use crate::events::{self, StandingChange, StandingChanged};
 use crate::gate::{Found, NOBODY};
 use crate::live::{Live, whose};
-use crate::rows::{Carried, ChannelRow, StandingRow, StandingState};
+use crate::rows::{Carried, ChannelRow, EntryRow, StandingRow, StandingState};
 use crate::tables::Rows;
 
 /// Why a standing is suspended, by the words `contracts/authority.json`
@@ -486,6 +488,31 @@ fn theirs(rows: &Rows<'_, '_>, owner: AthanorId, id: StandingId) -> Result<Stand
     row.ok_or(NOT_FOUND)
 }
 
+/// What `owner` keeps to sign with, if `entry` is that.
+fn signs_of(rows: &Rows<'_, '_>, owner: AthanorId, entry: EntryId) -> Result<EntryRow, Refusal> {
+    let signs = channels::credential(rows, owner, entry, CredentialKind::Signing)?;
+    signs.ok_or(NO_SIGNING_SECRET)
+}
+
+/// Fails for a call that makes a webhook to be signed with what signs
+/// nothing: nobody is asked to sign for it. Any other operation is none of
+/// this.
+pub(crate) fn may_be_signed(
+    rows: &Rows<'_, '_>,
+    athanor: AthanorId,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<(), Refusal> {
+    let named = asked.get("signed_with").and_then(json::Value::as_text);
+    let is_made = decl.fresh == Some(Fresh::CredentialIssuance);
+    let Some(named) = named.filter(|_| is_made) else {
+        return Ok(());
+    };
+    let named = EntryId::parse(named).map_err(|_| NO_SIGNING_SECRET);
+    let signs = named.and_then(|entry| signs_of(rows, athanor, entry));
+    signs.map(drop).map_err(|why| why.at(Stage::Fresh))
+}
+
 impl Acting for Live {
     fn hold(&self, rows: &Rows<'_, '_>, id: StandingId) -> Result<(Found, StandingKind), Refusal> {
         const NOT_LIVE: Refusal = NOBODY.at(Stage::Whose);
@@ -563,8 +590,7 @@ impl Acting for Live {
         if row.state == StandingState::Revoked {
             return Err(NOT_SO);
         }
-        let signs = channels::credential(&rows, owner, entry, CredentialKind::Signing)?;
-        row.signing = Some(signs.ok_or(NO_SIGNING_SECRET)?.id);
+        row.signing = Some(signs_of(&rows, owner, entry)?.id);
         row.rev += 1;
         Ok(rows.set_standing(&row)?)
     }

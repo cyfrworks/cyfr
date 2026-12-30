@@ -18,15 +18,13 @@ fn before(many: usize, gone: &[&'static str]) -> DomainSpec {
         name,
         scope: TableScope::Security,
     });
+    let migrations = &now.migrations[..many];
+    // A table that a later one makes was not there yet.
+    let is_made = |table: &Table| migrations.iter().any(|it| it.sql.contains(table.name));
+    let kept = now.tables.iter().copied().filter(is_made);
     DomainSpec {
-        migrations: &now.migrations[..many],
-        tables: now
-            .tables
-            .iter()
-            .copied()
-            .chain(gone)
-            .collect::<Vec<_>>()
-            .leak(),
+        migrations,
+        tables: kept.chain(gone).collect::<Vec<_>>().leak(),
         statements: &[],
         ..now
     }
@@ -204,4 +202,39 @@ async fn a_home_with_a_closed_account_knows_that_all_there_was_came_before() {
     let closed = "person_id || ' ' || coalesce(closed_after, 'never')";
     let closed = named(&folder, closed, "sanctum_people");
     assert_eq!(closed, ["gone 0", "late never", "read never"]);
+}
+
+/// A key, an account, one that its person asks for again, and one that was
+/// never made: the last two wait for them at its provider's page.
+const STORED: &str = "
+    INSERT INTO sanctum_people VALUES ('usr', 'did', 1, 'admitted', 1, '', 0, 0, NULL);
+    INSERT INTO sanctum_athanors VALUES ('ath', 'usr', 'Mine', 'live', 1, NULL);
+    INSERT INTO sanctum_vault_entries (entry_id, athanor_id, name, kind, destination,
+            disclosable, preferred, state, revision, entered, grant_hash, grant_attempt,
+            grant_asked, grant_expires_at)
+        VALUES ('key', 'ath', 'Key', 'api_key', '{}', 0, 0, 'live', 1, 1, NULL, NULL, NULL, NULL),
+               ('account', 'ath', 'Mail', 'oauth', '{}', 0, 0, 'live', 1, 1, NULL, NULL, NULL, NULL),
+               ('again', 'ath', 'Files', 'oauth', '{}', 0, 0, 'live', 2, 2, 'a', 'b', '{}', 9),
+               ('never', 'ath', 'Tools', 'oauth', '{}', 0, 0, 'authorizing', 1, 1, 'c', 'd', '{}', 9);";
+
+/// What was stored before a credential said where in a request it goes is
+/// there still, and says that it goes in none. What its person was asked at a
+/// provider's page is asked again.
+#[tokio::test]
+async fn a_credential_from_before_it_had_a_place_in_a_request_has_none() {
+    let (folder, clock) = (Folder::new(), clock());
+    let says = |it: &arca::Migration| it.sql.contains("ADD COLUMN placement");
+    let had = sanctum::DOMAIN.migrations.iter().position(says).unwrap();
+    opens(&folder, &clock, before(had, &[])).await;
+    by_hand(&folder.0, STORED);
+    opens(&folder, &clock, sanctum::DOMAIN).await;
+    let kept = "SELECT entry_id, state, ifnull(placement, 'none') AS placement,
+        ifnull(grant_hash, 'none') AS grant_hash
+        FROM sanctum_vault_entries ORDER BY entry_id";
+    let kept = read_by_hand(&folder.0, kept).into_iter();
+    let kept: Vec<Vec<String>> = kept
+        .map(|row| row.into_iter().map(|(_, value)| value).collect())
+        .collect();
+    let live = |entry: &str| [entry, "live", "none", "none"].map(str::to_owned).to_vec();
+    assert_eq!(kept, ["account", "again", "key"].map(live));
 }

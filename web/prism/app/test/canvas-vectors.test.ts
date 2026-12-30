@@ -15,7 +15,7 @@ import { canvasView } from "../src/canvas/board.ts";
 import { ELEMENTS, called, kindName } from "../src/canvas/controls.ts";
 import { type GltfPrimitive, type Gltf, inspectGlb } from "../src/canvas/glb.ts";
 import { pointing } from "../src/canvas/pick.ts";
-import { DESK } from "../src/canvas/preflight.ts";
+import { DESK, preflightScene } from "../src/canvas/preflight.ts";
 import { Presence } from "../src/canvas/presence.ts";
 import { readTags } from "../src/canvas/sculta.ts";
 import { CanvasStore, type Notice, whyNot } from "../src/canvas/store.ts";
@@ -24,6 +24,7 @@ import { KINDS, kindOf } from "../src/canvas/types.ts";
 import { Cards } from "../src/cards.ts";
 import { Refused } from "../src/kernel.ts";
 import { FakeHome, THREAD, clock, later, page as paged, settle } from "./canvas.ts";
+import { EDGE } from "./card.ts";
 import { Page, page } from "./page.ts";
 
 /** A shared vector, from the repository's root. */
@@ -262,6 +263,44 @@ for (const { name, steps } of ops.cases) {
   });
 }
 
+/** The scenes a document has, each with all that is in it, as a desk finds them. */
+const scenesOf = (nodes: ReadonlyMap<NodeId, NodeView>, assets: readonly Asset[]) => {
+  const isIn = (view: NodeView | undefined, scene: NodeId): boolean => view?.inside !== undefined && (view.inside === scene || isIn(nodes.get(view.inside), scene));
+  return [...nodes.values()].filter((view) => kindOf(view) === "scene").map((scene) => preflightScene([...nodes.values()].filter((view) => isIn(view, scene.node)), (id) => assets.find(({ asset }) => asset === id), DESK, 16));
+};
+/** What a home refuses a scene for, as a desk says the same. */
+const TOO_MUCH: Record<string, RegExp> = { scene_textures_too_large: /^Its pictures take more memory than this screen gives one scene/ };
+
+test("a desk draws every scene its home takes, and would draw none that its home refuses for what a scene holds", () => {
+  let refused = 0;
+  for (const { name, steps } of ops.cases) {
+    const fold = new Fold();
+    const assets: Asset[] = [];
+    for (const { ops: tried, came, then } of steps) {
+      if (then) {
+        fold.hears(then);
+        assets.push(...then.batch.assets.filter(({ asset }) => assets.every((held) => held.asset !== asset)));
+        for (const { refused: why } of scenesOf(new Map(Object.entries(fold.document)), assets)) assert.equal(why, undefined, name);
+        continue;
+      }
+      const says = "refused" in came ? TOO_MUCH[came.refused.reason] : undefined;
+      if (!says) continue;
+      refused++;
+      const nodes = new Map(Object.entries(fold.document));
+      for (const op of tried) {
+        if ("add" in op) nodes.set(op.add.node, { node: op.add.node, is: op.add.is, inside: op.add.at?.inside, order: nodes.size, made: 0, changed: 0, by: WRITER } as NodeView);
+        else if ("set" in op) {
+          const view = nodes.get(op.set.node) as NodeView;
+          const kind = kindOf(view);
+          nodes.set(op.set.node, { ...view, is: { [kind]: { ...(view.is as Record<string, object>)[kind], ...(op.set.to as Record<string, object>)[kind] } } } as unknown as NodeView);
+        } else assert.fail(`nothing here does ${JSON.stringify(op)}`);
+      }
+      assert.ok(scenesOf(nodes, assets).some(({ refused: why }) => says.test(why ?? "")), name);
+    }
+  }
+  assert.ok(refused > 0);
+});
+
 /** The node an operation is on, where that has to be there already. */
 const on = (op: Op): NodeId | undefined => ("set" in op ? op.set.node : "place" in op ? op.place.node : "remove" in op ? op.remove : undefined);
 
@@ -307,7 +346,7 @@ for (const { name, steps } of ops.cases) {
 
 for (const { file, parts, surfaces } of picks.files) {
   test(`the parts a pick can name are those the home finds in ${file.split("/").at(-1)}`, () => {
-    const read = inspectGlb(new Uint8Array(readFileSync(new URL(`../../../../${file}`, import.meta.url))), DESK, 16);
+    const read = inspectGlb(new Uint8Array(readFileSync(new URL(`../../../../${file}`, import.meta.url))), DESK, 16, EDGE);
     assert.ok("ok" in read, "refused" in read ? read.refused : "");
     const found = (read.ok.json.nodes ?? []).flatMap(({ mesh, name }, node_index) => (mesh === undefined ? [] : [{ node_index, ...(name === undefined || name === "" || [...name].length > 128 ? {} : { part_name: name }) }]));
     assert.deepEqual([found, read.ok.tags !== undefined], [parts, surfaces]);

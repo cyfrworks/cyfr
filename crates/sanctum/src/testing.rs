@@ -25,15 +25,16 @@ use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::net::FRAMING_HEADERS;
 use prima::op::CameTo;
+use prima::placement::Placement;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, GrantCode,
     Held, Job, MAX_DATA_BYTES, Sealed, TellerRefusal, WireRefusal,
 };
 use prima::{
-    AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
-    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, Seq,
-    SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation,
+    Ingress, Mark, OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId,
+    ScopeSet, Seq, SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
@@ -55,7 +56,7 @@ use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
     Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers,
-    Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
+    Logged, Naming, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -94,8 +95,8 @@ pub use threads::{
 
 pub use cards::{
     Shown, allows_once, answers_kept, attached, chat_of, chats_of, denies, disclosed, ends_at,
-    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, renames, renews,
-    revokes, stood,
+    enters_anew, gives_more, gives_to, holds_back, lets, lets_in, makes, may_do, places, renames,
+    renews, revokes, stood,
 };
 pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision, lodger, stands};
 pub use devices::{connected, has_device};
@@ -518,6 +519,7 @@ pub struct Decisions(Arc<Mutex<Vec<Row>>>);
 
 struct Row {
     person: Option<PersonId>,
+    actor: Option<Actor>,
     named: Named,
     digest: Digest,
     idem: Option<String>,
@@ -526,8 +528,9 @@ struct Row {
     admitted: bool,
     /// When it came: it holds its key for as long as any call does.
     at: WallTime,
-    /// Once it was answered, with what the answer was read from.
-    ended: Option<Result<ScopeSet, Refusal>>,
+    /// Once it was answered, with what the answer was read from, or refused,
+    /// with what that was told from.
+    ended: Option<Result<ScopeSet, (Refusal, ScopeSet)>>,
 }
 
 impl Decisions {
@@ -543,7 +546,7 @@ impl Decisions {
                 ended: row
                     .ended
                     .clone()
-                    .map(|ended| ended.map(drop).map_err(|why| why.class)),
+                    .map(|ended| ended.map(drop).map_err(|(why, _)| why.class)),
             })
             .collect()
     }
@@ -551,6 +554,7 @@ impl Decisions {
     fn row(core: &Core, met: &Met) -> Row {
         Row {
             person: met.caller.person(),
+            actor: met.caller.actor(),
             named: met.named.clone(),
             digest: met.digest,
             idem: met.idem.as_ref().map(|key| key.as_str().to_owned()),
@@ -560,7 +564,7 @@ impl Decisions {
         }
     }
 
-    fn record(&self, core: &Core, met: &Met) -> Result<Recorded, Refusal> {
+    fn record(&self, core: &Core, met: &Met) -> Result<Recorded, GateRejection> {
         let mut rows = lock(&self.0);
         let row = Self::row(core, met);
         let of_its_key = |(at, it): (usize, &Row)| {
@@ -573,17 +577,20 @@ impl Decisions {
         if let Some((at, it)) = earlier.and_then(|at| Some((at, rows.get(at)?))) {
             let record = RecordId(at as u64);
             if it.named != row.named || it.digest != row.digest {
-                return Err(KEY_TAKEN);
+                return Err(KEY_TAKEN.into());
             }
             return match &it.ended {
-                None if core.at_work.has(record) => Err(STILL_AT_WORK),
-                None => Err(NOT_KNOWN),
-                Some(Err(why)) => Err(why.clone()),
+                None if core.at_work.has(record) => Err(STILL_AT_WORK.into()),
+                None => Err(NOT_KNOWN.into()),
+                Some(Err(_)) if it.actor != row.actor => Err(KEY_TAKEN.into()),
+                Some(Err((why, read))) => {
+                    Err(GateRejection::from(why.clone()).told_from(read.clone()))
+                }
                 Some(Ok(read)) => Ok(Recorded::Again(record, read.clone())),
             };
         }
         if met.is_forgotten(row.at) {
-            return Err(NOT_KNOWN);
+            return Err(NOT_KNOWN.into());
         }
         rows.push(row);
         // At work before anyone else can read the row.
@@ -594,7 +601,11 @@ impl Decisions {
     fn keep(&self, core: &Core, met: &Met, ended: Result<(), &Refusal>) {
         lock(&self.0).push(Row {
             admitted: ended.is_ok(),
-            ended: Some(ended.map(|()| ScopeSet::new()).map_err(Clone::clone)),
+            ended: Some(
+                ended
+                    .map(|()| ScopeSet::new())
+                    .map_err(|why| (why.clone(), ScopeSet::new())),
+            ),
             ..Self::row(core, met)
         });
     }
@@ -605,7 +616,10 @@ impl Decisions {
             // Refused in the transaction it entered, it holds its key no
             // more.
             row.admitted = !ended.frees_key();
-            row.ended = Some(ended.refused.map_or(Ok(ended.read), Err));
+            row.ended = Some(match ended.refused {
+                Some(why) => Err((why, ended.read)),
+                None => Ok(ended.read),
+            });
         }
     }
 }
@@ -740,7 +754,7 @@ impl Judge for Allow {
         met: &'a Met,
         _basis: &'a Basis,
         _footing: &'a Arc<Footing>,
-    ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
+    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
     }
@@ -831,13 +845,14 @@ impl Judge for Allow {
 
 /// A credential no teller sealed, as one is handed to the teller: of
 /// `athanor`, bound to `destination`, or to one address where a test names
-/// none.
+/// none, and to go in `placement`.
 fn attachable(
     core: &Core,
     athanor: AthanorId,
     entry: EntryId,
     kind: CredentialKind,
     destination: Option<Destination>,
+    placement: Option<Placement>,
 ) -> Attachable {
     let anywhere = || Destination {
         hosts: vec![HostPattern::parse("registry.example").expect("a host's name")],
@@ -856,6 +871,7 @@ fn attachable(
             revision: 1,
             kind,
             destination: destination.unwrap_or_else(anywhere),
+            placement,
             disclosable: false,
             oauth: None,
         },
@@ -867,9 +883,10 @@ fn attachable(
 /// a secret's is one its person lets code see.
 fn allow(core: &Core, line: Line) -> Allowed {
     let person = line.by.person().unwrap_or_else(|| people().administrator);
-    let held = |destination| {
+    let held = |destination, placement| {
         let (athanor, entry) = (athanor_of(person), EntryId::mint(1, [1; 10]));
-        attachable(core, athanor, entry, CredentialKind::ApiKey, destination)
+        let kind = CredentialKind::ApiKey;
+        attachable(core, athanor, entry, kind, destination, placement)
     };
     let mut allowed = Allowed {
         line: line.digest,
@@ -878,11 +895,15 @@ fn allow(core: &Core, line: Line) -> Allowed {
         disclosure: None,
     };
     match line.kind {
-        LineKind::Credential { destination, .. } => {
-            allowed.credential = Some(Box::new(held(Some(destination))));
+        LineKind::Credential {
+            destination,
+            placement,
+            ..
+        } => {
+            allowed.credential = Some(Box::new(held(Some(destination), Some(placement))));
         }
         LineKind::Secret { field, to, .. } => {
-            let mut held = held(None);
+            let mut held = held(None, None);
             held.binding.disclosable = true;
             allowed.disclosure = Some(Box::new(Disclosure::unrecorded(held, field, to)));
         }
@@ -952,7 +973,7 @@ impl Judge for Refuse {
         met: &'a Met,
         _basis: &'a Basis,
         _footing: &'a Arc<Footing>,
-    ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
+    ) -> BoxFuture<'a, Result<Recorded, GateRejection>> {
         let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
     }
@@ -1299,6 +1320,11 @@ pub async fn erase(sanctum: &Sanctum) -> Result<Delivery, arca::StoreError> {
     sanctum.core.store.deliver(&consumer).await
 }
 
+/// Has that consumer give up on the next record it is owed.
+pub async fn gives_up_erasing(sanctum: &Sanctum) -> prima::Seq {
+    arca::testkit::gives_up::<crate::purge::Purge>(&sanctum.core.store).await
+}
+
 /// Begins erasing `person`'s athanor, whoever they are.
 pub async fn purging(sanctum: &Sanctum, person: PersonId) {
     let core = sanctum.core.clone();
@@ -1371,6 +1397,46 @@ pub async fn read_at(sanctum: &Sanctum, person: PersonId) -> WallTime {
 pub async fn follow_all(sanctum: &Sanctum) {
     let followed = crate::people::follow_all(&sanctum.core).await;
     followed.expect("the accounts are looked for");
+}
+
+/// Has `person` be someone the home follows from here on: theirs is a
+/// session that goes on, opened as no door opens one.
+pub async fn comes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let opened = sanctum.core.store.write(Lane::Normal, move |tx| {
+        let (now, of) = (tx.now().0, Digest::of(person.to_string().as_bytes()));
+        let mut drawn = [0; 10];
+        drawn.copy_from_slice(&of.as_bytes()[..10]);
+        core.rows_mut(tx).add_session(&crate::rows::SessionRow {
+            id: SessionId::mint(now, drawn),
+            token: of,
+            person,
+            address: "http://localhost".to_owned(),
+            signer: of,
+            ingress: Ingress::Loopback,
+            device: None,
+            opened_at: now,
+            expires_at: now + 365 * 24 * 60 * 60 * 1_000,
+            ended: false,
+        })?;
+        Ok::<_, Refusal>(())
+    });
+    opened.await.expect("the session is written");
+}
+
+/// Ends every session of `person`: the home follows them no more.
+pub async fn goes(sanctum: &Sanctum, person: PersonId) {
+    let core = sanctum.core.clone();
+    let ended = sanctum.core.store.write(Lane::Control, move |tx| {
+        crate::people::end_sessions(&core, tx, person)
+    });
+    ended.await.expect("the sessions are ended");
+}
+
+/// Looks once for the names that are due, as the home does by itself.
+pub async fn reads_names(sanctum: &Sanctum) {
+    let looked = crate::names::look(&sanctum.core).await;
+    looked.expect("the names are looked for");
 }
 
 /// Follows those logs as an open home does, until it is dropped.
@@ -1572,6 +1638,7 @@ impl Definitions for Nothing {
         _operation: &OpName,
         _args: &str,
         _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+        _fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
     }
@@ -1579,6 +1646,10 @@ impl Definitions for Nothing {
 
 impl DirectoryTransport for Nothing {
     fn log(&self, _account: &str, _from: u64) -> BoxFuture<'_, Result<Logged, Refusal>> {
+        Box::pin(async { Err(ABSENT) })
+    }
+
+    fn name(&self, _account: &str) -> BoxFuture<'_, Result<Naming, Refusal>> {
         Box::pin(async { Err(ABSENT) })
     }
 }
@@ -1861,6 +1932,8 @@ impl Default for FakeKept {
                     methods: vec![Method::Post],
                     paths: Vec::new(),
                 },
+                placement: matches!(kind, CredentialKind::ApiKey | CredentialKind::Oauth)
+                    .then(|| Placement::declared("authorization: Bearer {}")),
                 disclosable: matches!(kind, CredentialKind::ApiKey),
                 oauth: None,
             }),

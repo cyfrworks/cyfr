@@ -27,16 +27,16 @@ use crate::ops::note::{Note, NoteBy as Wrote};
 use crate::ops::thread::{Thread, ThreadEvent, ThreadKind as Kind};
 use crate::ops::{
     CardAct, CardActAnswer, CardHandlers, CardList, CardListAnswer, CardListArgs, CardOpenLink,
-    CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewList,
-    CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment, MessageAttachmentAnswer,
-    MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd, NoteAddAnswer, NoteHandlers,
-    NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer, ThreadCreate, ThreadCreateAnswer,
-    ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer, ThreadStop, ThreadStopAnswer,
-    ThreadUpdate, ThreadUpdateAnswer,
+    CardOpenLinkAnswer, CardOpenLinkArgs, CardsChanges, CardsHandlers, CrewHandlers, CrewInspect,
+    CrewInspectAnswer, CrewList, CrewListAnswer, CrewSet, CrewSetAnswer, MessageAttachment,
+    MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd,
+    NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
+    ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList, ThreadListAnswer,
+    ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
-use crate::turns::{self, Begun};
+use crate::turns::Begun;
 use crate::{Aqua, canvas, events};
 
 const NOT_ASIDE: Refusal = Refusal::new(
@@ -258,8 +258,13 @@ impl MessageHandlers for Aqua {
     }
 }
 
-fn thread(row: ThreadRow) -> Thread {
-    Thread {
+fn thread(rows: &impl ScopedRead, row: ThreadRow) -> Result<Thread, Refusal> {
+    let member = row.member.as_deref();
+    let answers = member
+        .map(|name| Crew::answers_there(rows, name))
+        .transpose()?;
+    Ok(Thread {
+        retired: answers.filter(|answers| !answers).map(|_| true),
         archived: row.archived,
         at: row.at.0,
         day: row.day,
@@ -271,7 +276,7 @@ fn thread(row: ThreadRow) -> Thread {
         },
         member: row.member,
         title: row.title,
-    }
+    })
 }
 
 impl ThreadHandlers for Aqua {
@@ -314,9 +319,10 @@ impl ThreadHandlers for Aqua {
             let more = found.len() as u64 > threads::PAGE;
             found.truncate(threads::PAGE as usize);
             let next = found.last().filter(|_| more).map(|thread| thread.id);
+            let threads = found.into_iter().map(|row| thread(&rows, row));
             Ok(ThreadListAnswer::Threads {
                 next,
-                threads: found.into_iter().map(thread).collect(),
+                threads: threads.collect::<Result<_, _>>()?,
             })
         }))
     }
@@ -334,7 +340,7 @@ impl ThreadHandlers for Aqua {
             };
             let changed = Threads::change(&rows, args.thread, &change)?;
             Ok(ThreadUpdateAnswer::Updated {
-                thread: thread(changed),
+                thread: thread(&rows, changed)?,
             })
         }))
     }
@@ -381,9 +387,28 @@ impl CrewHandlers for Aqua {
         }))
     }
 
+    fn inspect(
+        &self,
+        call: Admitted<CrewInspect>,
+    ) -> BoxFuture<'_, Result<CrewInspectAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let crew = Crew::inspect(&rows, &call.args().name)?;
+            Ok(CrewInspectAnswer::Crew { crew })
+        }))
+    }
+
     fn set(&self, call: Admitted<CrewSet>) -> BoxFuture<'_, Result<CrewSetAnswer, Refusal>> {
+        let engine = self.engine.clone();
         Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
-            Crew::set(&tx.athanor(&call.enter(tx)?), call.args())
+            let grant = call.enter(tx)?;
+            let rows = tx.athanor(&grant);
+            let used = |entry: &_| engine.sanctum.in_use(&tx.read_athanor(&grant), entry);
+            let set = Crew::set(&rows, call.args(), used)?;
+            // What waited for somebody who did not read may begin.
+            let next = engine.turns(tx, &rows).looks_again()?;
+            engine.starts_after(tx, next);
+            Ok(set)
         }))
     }
 }
@@ -673,7 +698,7 @@ impl CardHandlers for Aqua {
                             asked: None,
                         };
                         messages::note(&rows, at, &by, said)?;
-                        let next = engine.turns(tx, &rows).begin(thread)?;
+                        let next = engine.turns(tx, &rows).begins_next(thread)?;
                         engine.starts_after(tx, next.into_iter().collect());
                     }
                     acted
@@ -709,14 +734,10 @@ impl CardHandlers for Aqua {
                     (rows.scope(), list_cards(&rows, at, args, whole)?)
                 }
                 own => {
+                    let its = call.place(tx)?.map(|it| ThreadRef::Own(it.thread()));
+                    let thread = own.or(its).ok_or(NO_THREAD_NAMED)?;
+                    call.acts_in(tx, thread)?;
                     let rows = tx.athanor(&call.enter(tx)?);
-                    let thread = match (own, call.execution()) {
-                        (Some(thread), _) => thread,
-                        (None, Some(Execution::Turn { turn, .. })) => {
-                            ThreadRef::Own(turns::thread(&rows, turn)?)
-                        }
-                        (None, _) => return Err(NO_THREAD_NAMED),
-                    };
                     (rows.scope(), list_cards(&rows, thread, args, whole)?)
                 }
             };
@@ -776,6 +797,7 @@ mod tests {
     use super::*;
     use crate::ops::{MessageSendArgs, ThreadStopArgs};
     use crate::tables::{LAST_TURN, TurnRow};
+    use crate::turns;
 
     fn aqua() -> (Arc<Sanctum>, Arc<Aqua>) {
         aqua_of(Parts::default())
@@ -1039,11 +1061,17 @@ mod tests {
         me: prima::PersonId,
         brain: crate::ops::crew::Brain,
     ) {
+        let name = crate::crew::SOUL.to_owned();
+        let looks = crate::ops::CrewInspectArgs { name: name.clone() };
+        let looks = admitted::<CrewInspect>(sanctum, &person(me), &looks).await;
+        let CrewInspectAnswer::Crew { crew } = CrewHandlers::inspect(aqua, looks).await.unwrap();
         let args = crate::ops::CrewSetArgs {
             brain: Some(brain),
-            name: crate::crew::SOUL.to_owned(),
+            in_use: None,
+            name,
+            release: None,
             retired: None,
-            seen: None,
+            seen: crew.revision,
             text: None,
             tools: None,
         };
@@ -1109,7 +1137,7 @@ mod tests {
             // Her first question is posted to a new session, which answers.
             let thread = says("One.").await;
             let answered = owed!(thread, |turns, open| {
-                turns.note_session(open, "s1", Vec::new(), true)?;
+                turns.note_session(open, "s1", Vec::new(), true, &ScopeSet::new())?;
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));
@@ -1125,7 +1153,7 @@ mod tests {
             // The session is gone, and one is begun in its place under the
             // same name. Nothing is posted to it before the home closes.
             let begun = owed!(thread, |turns, open| {
-                turns.note_session(open, "s1", Vec::new(), true)
+                turns.note_session(open, "s1", Vec::new(), true, &ScopeSet::new())
             });
             assert_eq!(begun, Some(Some(0)));
             // Nor before she stops the turn: the next owes it all the same.
@@ -1148,7 +1176,7 @@ mod tests {
             );
             // One that is begun in its place is owed all of it again.
             let other = owed!(thread, |turns, open| {
-                turns.note_session(open, "s2", Vec::new(), true)
+                turns.note_session(open, "s2", Vec::new(), true, &ScopeSet::new())
             });
             assert_eq!(other, Some(Some(0)));
         });
@@ -1227,7 +1255,7 @@ mod tests {
             thinks_with(&sanctum, &aqua, me, a_program()).await;
             let thread = says("One.").await;
             let (session, ..) = begun!(thread, |turns, open| {
-                turns.note_session(open, "s1", Vec::new(), true)?;
+                turns.note_session(open, "s1", Vec::new(), true, &ScopeSet::new())?;
                 turns.note_post(open, &open.idem)?;
                 turns.note_heard(open)?;
                 let said = TurnEvent::BrainDone(BrainEnd::Said("One.".to_owned()));

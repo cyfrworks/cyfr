@@ -9,7 +9,7 @@
 use arca::{AthanorTx, Consumer, ConsumerSpec, Delivered, Reaction, WriteTx};
 use canvas::{ACTED, Acted};
 use opus::{SCHEDULE_FIRED, ScheduleFired, WEBHOOK_RECEIVED, WebhookReceived};
-use prima::{Class, Refusal, ScopeSet, ThreadRef};
+use prima::{Class, Refusal, ThreadRef};
 use sanctum::Entered;
 
 use super::pressed;
@@ -27,6 +27,7 @@ impl Consumer for Wake {
         subscribes: &[SCHEDULE_FIRED, WEBHOOK_RECEIVED, ACTED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What a schedule, a webhook or a control on a canvas said is not in its thread.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
@@ -56,10 +57,10 @@ impl Consumer for Wake {
         };
         // It may have been paused, and its thread thrown away, since.
         let thread = match &note {
-            Some(note) => threads::find(&rows, note.thread)?,
+            Some((note, _)) => threads::find(&rows, note.thread)?,
             None => None,
         };
-        let (Some(note), Some(_)) = (note, thread) else {
+        let (Some((note, drew_on)), Some(_)) = (note, thread) else {
             return Ok(Reaction::Done);
         };
         let key = format!(
@@ -67,17 +68,18 @@ impl Consumer for Wake {
             record.source_id(),
             record.source_revision().0
         );
-        // What it says is its person's own words, written from nothing else.
+        // What it says is its person's own words, or those of a turn that set
+        // it for them, which were written from all that had read.
         let by = By::Home {
             person: live.person(),
             via: Some((standing, Some(live.revision()))),
             surface,
             key: &key,
-            read: &ScopeSet::new(),
+            read: &drew_on,
             asked: Some(record.seq()),
         };
         messages::note(&rows, ThreadRef::Own(note.thread), &by, &note.note)?;
-        let next = engine.turns(tx, &rows).begin(note.thread)?;
+        let next = engine.turns(tx, &rows).begins_next(note.thread)?;
         engine.starts_after(tx, next.into_iter().collect());
         Ok(Reaction::Done)
     }
@@ -108,7 +110,7 @@ fn used<'x>(
         asked: Some(record.seq()),
     };
     messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;
-    let next = engine.turns(tx, rows).begin(thread)?;
+    let next = engine.turns(tx, rows).begins_next(thread)?;
     engine.starts_after(tx, next.into_iter().collect());
     Ok(Reaction::Done)
 }

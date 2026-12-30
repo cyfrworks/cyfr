@@ -20,8 +20,9 @@ use prima::locus::envelope::AUTH_HEADER;
 use prima::locus::pool::HolderKind;
 use prima::mac::{Envelope, Field, FieldType, Key, is_value};
 
-use super::{LocusClient, http, now_ms};
+use super::{LocusClient, Way, http, now_ms};
 use crate::core::usage::{Counter, is_told};
+use crate::ports::LocusRole;
 
 /// The version every request and answer carries as `v`.
 pub(crate) const VERSION: u64 = 2;
@@ -228,13 +229,20 @@ fn day(text: &str) -> Option<i64> {
     Some(years(year) - years(1970) + months + day - 1)
 }
 
+/// Where a role listens.
+pub(crate) struct Listens<'l> {
+    way: &'l Way,
+    role: LocusRole,
+    at: &'l str,
+}
+
 /// How a role is asked for its report.
 pub(crate) enum By<'l> {
     /// Over the home's stream to its Locus.
     Stream(&'l LocusClient),
-    /// Where it listens, as this home, under the key its requests are signed
-    /// with.
-    Http(&'l str, HomeId, Key),
+    /// Where it listens, on this way to it, as this home, under the key its
+    /// requests are signed with.
+    Http(Listens<'l>, HomeId, Key),
 }
 
 impl By<'_> {
@@ -250,14 +258,15 @@ impl By<'_> {
                 let asked = runtime.ask("pool", body.into_bytes(), most, within);
                 (locus.home, asked.await.ok()?)
             }
-            Self::Http(address, home, key) => {
+            Self::Http(there, home, key) => {
                 let header = role.sign(key, *home, now_ms(), body.as_bytes())?;
                 let headers = [
                     (AUTH_HEADER, header.as_str()),
                     ("content-type", "application/json"),
                 ];
                 let body = body.as_bytes();
-                let posted = http::post(address, ROUTE, &headers, body, most, within);
+                let (connects, to) = (there.way.reaches(there.role, there.at), (there.at, ROUTE));
+                let posted = http::post(connects, to, &headers, body, most, within);
                 (*home, posted.await.ok()?)
             }
         };
@@ -276,16 +285,23 @@ impl LocusClient {
 
     /// How `role` is asked, if this home has it.
     fn given(&self, role: Role) -> Option<By<'_>> {
-        let http = |address, key| Some(By::Http(address, self.home, key));
+        let http = |way, role, at, key| Some(By::Http(Listens { way, role, at }, self.home, key));
         match role {
             Role::Runtime => self.has_runs.then_some(By::Stream(self)),
             Role::Builds => {
                 let builds = self.builds.as_ref()?;
-                http(&builds.address, role.key(&builds.key)?)
+                let key = role.key(&builds.key)?;
+                http(&builds.way, LocusRole::Builds, builds.address.as_str(), key)
             }
             Role::Backends => {
                 let backends = self.backends.as_ref()?;
-                http(&backends.address, backends.key.pool().ok()?)
+                let key = backends.key.pool().ok()?;
+                http(
+                    &backends.way,
+                    LocusRole::Backends,
+                    backends.address.as_str(),
+                    key,
+                )
             }
         }
     }
@@ -416,13 +432,14 @@ mod tests {
             let locus = LocusClient::new(home(), Some(endpoint));
             let asked = locus.reporters().into_iter().map(|(role, by)| match by {
                 By::Stream(_) => (role, None),
-                By::Http(address, of, key) => {
+                By::Http(there, of, key) => {
                     let held = match role {
                         Role::Builds => root().builds_key(),
                         _ => root().backends_key(),
                     };
-                    assert!(of == home() && same(&key, &role.key(&held).unwrap()));
-                    (role, Some(address.to_owned()))
+                    assert!(of == home() && there.role.name() == role.name());
+                    assert!(same(&key, &role.key(&held).unwrap()));
+                    (role, Some(there.at.to_owned()))
                 }
             });
             asked.collect::<Vec<_>>()

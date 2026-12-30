@@ -39,10 +39,16 @@ async function watched(ms) {
   }
   form.removeEventListener("close", anew);
   const { x, y, width, height } = dialog.getBoundingClientRect();
-  return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: document.elementFromPoint(x + 4, y + 4) === dialog };
+  return { ...seen, inView: x >= 0 && y >= 0 && x + width <= innerWidth && y + height <= innerHeight, top: dialog.contains(document.elementFromPoint(x + 4, y + 4)) };
 }
 
-/** In the kernel: fills the secret form and submits it. */
+/** In the kernel: presses the open form's key once the form has stood for `ms`, as its person does who has read it. */
+export async function send(ms) {
+  await new Promise((resolve) => setTimeout(resolve, ms));
+  document.querySelector("dialog.form button[type=submit]").click();
+}
+
+/** In the kernel: fills the secret form. */
 export function fill(kind, name, secret, hosts) {
   const of = document.querySelector("dialog.form select");
   of.value = kind;
@@ -51,12 +57,16 @@ export function fill(kind, name, secret, hosts) {
   named.value = name;
   typed.value = secret;
   if (to) to.value = hosts;
-  document.querySelector("dialog.form form").requestSubmit();
+  // The form fills in where in a request it goes, as the hosts are typed.
+  to?.dispatchEvent(new Event("input"));
 }
 
 /** In the application: says `text` in the thread. */
 export function say(text) {
-  document.querySelector(".composer textarea").value = text;
+  const box = document.querySelector(".composer textarea");
+  box.value = text;
+  // It is sent only once the box said that something was typed in it.
+  box.dispatchEvent(new Event("input"));
   document.querySelector(".composer button.send").click();
 }
 
@@ -76,6 +86,8 @@ export function person(page, kernel) {
    */
   async function answer(card, label) {
     await page.waitFor(kernel, `the card "${card}"`, says, CARD, card);
+    // Above all a card says stands the kernel's own line: this CYFR, and who is signed in.
+    await page.waitFor(kernel, "whose card it is", () => document.querySelector("dialog.system").firstElementChild.matches(".whose") && document.querySelector("dialog.system .whose").textContent.startsWith(`${location.origin} `) && /^(@[^ ]+ )?\(…[0-9a-f]{8}\)/.test(document.querySelector("dialog.system .whose .who").textContent));
     assert.equal(await page.call(kernel, () => document.activeElement?.className), "safe", "the safe answer has the focus");
     assert.equal(await page.call(kernel, click, "dialog.system button", label), true);
     const stood = await page.call(kernel, watched, GUARD_MS);
@@ -91,6 +103,7 @@ export function person(page, kernel) {
     await page.call(APP, click, "button", "Add a credential");
     await page.waitFor(kernel, "the secret form", says, FORM, "Add a credential");
     await page.call(kernel, fill, kind, name, secret, hosts);
+    await page.call(kernel, send, GUARD_MS);
     await answer("Store this credential", "Sign");
     await sign();
     await page.waitFor(kernel, "the stored notice", says, FORM, "Stored");

@@ -12,6 +12,7 @@ use prima::{AthanorId, Class, EntryId, PersonId, Reason, Refusal, ShareId, Share
 use crate::Core;
 use crate::gate::{Found, NOWHERE};
 use crate::live::{Live, whose};
+use crate::ops::vault::Shareable;
 use crate::people::Belief;
 use crate::rows::{Audience, EntryRow, ShareRow, ShareUse, ThreadState};
 use crate::tables::{Rows, RowsMut};
@@ -316,6 +317,17 @@ fn may_be_shared(entry: &EntryRow) -> Result<(), Refusal> {
     }
 }
 
+/// The same as its owner is told it before they choose: as it is, or once it is
+/// bound to less. None for one that is lent to nobody.
+pub(crate) fn shareable(entry: &EntryRow) -> Option<Shareable> {
+    match may_be_shared(entry) {
+        _ if !entry.live() => None,
+        Ok(()) => Some(Shareable::Now),
+        Err(why) if why == UNBOUNDED => Some(Shareable::Narrowed),
+        Err(_) => None,
+    }
+}
+
 /// `owner`'s credential `entry`, if they may share it. One that is not theirs
 /// is refused as one that is not there.
 pub(crate) fn may_share(
@@ -391,9 +403,12 @@ pub(crate) fn unseated(
 
 /// Whether others may go on with what they were given of a credential that is
 /// stored again as `now`. They may not where they could do more with it than
-/// that: it goes anywhere it did not go as it `was`, or may be lent no more.
+/// that: it goes anywhere it did not go as it `was`, or elsewhere in a request,
+/// or may be lent no more.
 fn stays_shared(was: &EntryRow, now: &EntryRow) -> bool {
-    may_be_shared(now).is_ok() && now.destination.is_within(&was.destination)
+    may_be_shared(now).is_ok()
+        && now.placement == was.placement
+        && now.destination.is_within(&was.destination)
 }
 
 /// Whether anything is shared of a credential that `replaced` would end.
@@ -423,6 +438,7 @@ pub(crate) fn replaced(
 mod tests {
     use arca::Lane;
     use prima::digest::Digest;
+    use prima::placement::Placement;
 
     use super::*;
     use crate::rows::AnswerRow;
@@ -501,6 +517,7 @@ mod tests {
                 "methods":["POST"],"paths":["/v1"]}"#,
             )
             .unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable: false,
             live: true,
             entered: 1,

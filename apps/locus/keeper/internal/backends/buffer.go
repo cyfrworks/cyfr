@@ -278,6 +278,16 @@ type reading struct {
 	running  bool
 	exitCode *int
 	endedBy  string
+	// stderr is what the process wrote of its errors, once running is false,
+	// and stderrBytes how much that was.
+	stderr      lb.StderrSnapshot
+	stderrBytes uint64
+}
+
+// over has r say how o's process ended, whose lock is its caller's.
+func (r *reading) over(o *output) {
+	r.exitCode, r.endedBy = o.exitCode, o.endedBy
+	r.stderr, r.stderrBytes = o.buf.StderrSnapshot(), o.buf.StderrBytes()
 }
 
 // read answers, of o's entries past after, those an answer of bound bytes
@@ -292,7 +302,7 @@ func (b *buffers) read(o *output, after, bound uint64) (r reading, ready bool, w
 	}
 	r.refused = slices.Clone(o.refusedHosts)
 	if r.running = !o.ended || o.buf.Past(after); !r.running {
-		r.exitCode, r.endedBy = o.exitCode, o.endedBy
+		r.over(o)
 	}
 	b.chargeLocked(o)
 	return r, ready, o.wake
@@ -306,7 +316,7 @@ func (b *buffers) stands(o *output, after uint64) (r reading) {
 	_, _, r.dropped = o.buf.Take(after, 0)
 	r.refused = slices.Clone(o.refusedHosts)
 	if r.running = !o.ended || o.buf.Past(after); !r.running {
-		r.exitCode, r.endedBy = o.exitCode, o.endedBy
+		r.over(o)
 	}
 	b.chargeLocked(o)
 	return r

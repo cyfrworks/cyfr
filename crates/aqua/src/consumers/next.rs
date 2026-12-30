@@ -26,6 +26,7 @@ impl Consumer for Next {
         subscribes: &[ENDED, PERSON_RESUMED, STANDING_CHANGED],
         cursors: CURSORS,
         parked: GIVEN_UP,
+        undone: "What waits in a thread may not be answered before more is said there.",
     };
 
     fn react<'x>(&self, tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<Reaction, Refusal> {
@@ -46,7 +47,7 @@ impl Consumer for Next {
             }
         } else {
             let TurnEnded { turn } = record.read()?;
-            let next = turns.begin(turns::thread(&rows, turn)?)?;
+            let next = turns.begins_next(turns::thread(&rows, turn)?)?;
             next.into_iter().collect()
         };
         engine.starts_after(tx, next);

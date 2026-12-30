@@ -42,7 +42,11 @@ pub(super) fn copy<'x>(tx: &WriteTx<'x>, record: &Delivered<'x>) -> Result<React
 }
 
 /// Emits `payload` in the scope of `ids()`.
-async fn owe(store: &Store, source: &str, payload: serde_json::Value) -> Result<Seq, StoreError> {
+pub(super) async fn owe(
+    store: &Store,
+    source: &str,
+    payload: serde_json::Value,
+) -> Result<Seq, StoreError> {
     let record = changed(source, payload);
     let owed = store.write(Lane::Normal, move |tx| {
         tx.athanor(&testkit::athanor(tx, ids().0)).emit(record)
@@ -117,6 +121,19 @@ async fn what_a_consumer_is_still_to_be_told_of_one_thing_is_known() {
     assert_eq!(last("a").await, Some((first, Revision(1), true)));
     assert!(matches!(last("b").await, Some((.., false))));
     assert_eq!(last("c").await, None);
+
+    // One that it gave up on it is past, and not through with: nor while that is
+    // to be tried again.
+    store.deliver(&copier).await.unwrap();
+    let lost = owe(&store, "d", serde_json::json!({"note": 7})).await;
+    let lost = lost.unwrap();
+    assert_eq!(testkit::gives_up::<Copier>(&store).await, lost);
+    let not_yet = Some((lost, Revision(1), false));
+    assert_eq!(last("d").await, not_yet);
+    store.retry(lost).await.unwrap();
+    assert_eq!(last("d").await, not_yet);
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Passed(lost)));
+    assert_eq!(last("d").await, Some((lost, Revision(1), true)));
 }
 
 #[tokio::test]
@@ -481,7 +498,7 @@ async fn a_revision_that_cannot_be_kept_is_refused() {
 }
 
 /// Passes whatever it is handed.
-struct Other;
+pub(super) struct Other;
 
 impl Consumer for Other {
     type Domain = NoteTables;
@@ -498,7 +515,7 @@ impl Consumer for Other {
 /// The last of them: it ends once the others did. It counts how often it is
 /// asked, which is once for each transaction.
 #[derive(Default)]
-struct Last(AtomicU64);
+pub(super) struct Last(AtomicU64);
 
 impl Last {
     fn asked(&self) -> u64 {
@@ -525,7 +542,7 @@ impl Consumer for Last {
 }
 
 /// `NOTES` with all three of them.
-const THREE: &[DomainSpec] = &[
+pub(super) const THREE: &[DomainSpec] = &[
     PEOPLE,
     DomainSpec::of::<NoteTables>()
         .emitting(&[CHANGED])
@@ -627,14 +644,20 @@ async fn whoever_waits_for_one_that_gave_up_gives_up_too() {
         tokio::task::yield_now().await;
     }
     assert_eq!(store.deliver(&copier).await, Ok(Delivery::Parked(lost)));
-    let of = |consumer: &str| Parked {
+    let of = |consumer: &str, why: &str| Parked {
         consumer: consumer.to_owned(),
         seq: lost,
         scope: Some(athanor_scope()),
         kind: CHANGED.name().to_owned(),
         at: clock.now(),
+        reason: Some(why.to_owned()),
+        undone: Copier::SPEC.undone,
+        erases: false,
     };
-    let both = vec![of("note.copier"), of("note.last")];
+    let both = vec![
+        of("note.copier", "store_failed"),
+        of("note.last", "another_gave_up"),
+    ];
     // Whoever is told so finds it there.
     soon(async {
         while store.parked().await != Ok(both.clone()) {
@@ -924,7 +947,8 @@ async fn records_that_everyone_passed_are_deleted_once_they_are_old() {
 }
 
 /// A later release may have neither the consumer that gave up on it nor its
-/// kind. It is still there for a person, long after it was due to go.
+/// kind. Nobody lists it then, and it is still there, long after it was due to go,
+/// until whoever opens the home lets go of it.
 #[tokio::test]
 async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
     let (folder, clock) = (Folder::new(), testkit::clock());
@@ -943,6 +967,9 @@ async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
         scope: Some(athanor_scope()),
         kind: CHANGED.name().to_owned(),
         at: clock.now(),
+        reason: Some("store_failed".to_owned()),
+        undone: Copier::SPEC.undone,
+        erases: false,
     }];
     assert_eq!(store.parked().await, Ok(given_up.clone()));
     let well = owe(&store, "b", serde_json::json!({})).await.unwrap();
@@ -963,7 +990,6 @@ async fn a_record_that_was_given_up_on_outlives_its_consumer_and_its_kind() {
     };
     soon(pruned()).await;
     assert_eq!(kept(&folder), [lost.0 as i64]);
-    assert_eq!(later.store.parked().await, Ok(given_up));
 }
 
 #[tokio::test]

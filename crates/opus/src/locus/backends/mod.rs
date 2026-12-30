@@ -28,7 +28,7 @@ use prima::teller::SessionOwner;
 use message::Owner;
 
 /// The version every body and every answer carries.
-pub const VERSION: u64 = 13;
+pub const VERSION: u64 = 14;
 
 /// What every key is derived over and every signature begins with.
 pub const LABEL: &str = "cyfr-locus/v1/backends";
@@ -51,6 +51,9 @@ pub const MAX_LINE_BYTES: usize = 1024 * 1024;
 pub const MAX_CHUNK_BYTES: usize = 64 * 1024;
 /// What the service keeps of what one process wrote.
 pub const MAX_BUFFER_BYTES: usize = 8 * 1024 * 1024;
+/// The most the service says of what a process wrote of its errors, as it says
+/// how that ended.
+pub const STDERR_END_BYTES: usize = 8_192;
 /// The most rows, and the most columns, of a terminal.
 pub const MAX_PTY_SIZE: u64 = 1_000;
 /// The longest a reader waits for something to read.

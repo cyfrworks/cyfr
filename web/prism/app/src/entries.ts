@@ -45,7 +45,7 @@ function changeable(defaults: Record<string, unknown>): string {
 
 export function entries(ground: Ground): View {
   const { kernel, go } = ground;
-  const page = new Page(ground, "Entries", "Find reagents and scrolls and choose the versions you use.");
+  const page = new Page(ground, "Entries", "Find reagents and scrolls and choose the versions you use.", "Open Details beside an entry to choose the version you use. What is not here you can get from a registry below, or write yourself.");
   const text = el("input", { type: "search", placeholder: "Find an entry", "aria-label": "Find an entry" });
   const kind = el("select", { "aria-label": "Entry kind" }, ...[["", "All kinds"], ["reagent", "Reagents"], ["scroll", "Scrolls"]].map(([value, label]) => el("option", { value }, label)));
   const found = page.list(
@@ -125,7 +125,7 @@ export function entries(ground: Ground): View {
       "div",
       { class: "page-columns" },
       el("div", {},
-        part("Installed entries", el("p", { class: "quiet" }, "A reagent is a small program that CYFR runs for you. A scroll is a set of instructions that your Aqua and your programs read."), el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+        part("Installed entries", el("p", { class: "quiet" }, "A reagent is a small program that CYFR runs for you. A scroll is a set of instructions for a program that your Aqua thinks with."), el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
         published(page, () => found.again()),
       ),
       part("Toolchains", toolchains.element),
@@ -133,6 +133,15 @@ export function entries(ground: Ground): View {
   );
   return { element: page.element, end: () => clearTimeout(waits) };
 }
+
+/** What to do first on the page of an entry, by its kind and whether a version of it is in use. */
+const HELPS = {
+  reagent: { used: "Press Show its functions to see what it does and what each takes, and run one with Run.", unused: "It runs once one of its versions is in use: choose one under Versions." },
+  scroll: {
+    used: "Press Its files to read a version. The one in use goes to your Aqua where it thinks with a program that takes scrolls.",
+    unused: "Press Its files to read a version. None is in use: Use this version gives it to your Aqua where it thinks with a program that takes scrolls.",
+  },
+};
 
 export function entry(ground: Ground, named: string): View {
   const { kernel, go } = ground;
@@ -175,6 +184,9 @@ export function entry(ground: Ground, named: string): View {
   function drawn(inspected: Inspected, defaults: Record<string, unknown>): HTMLElement[] {
     const { entry, active, offered, follows, origin, described, versions, changes, unused } = inspected;
     const using = active ? at(entry, active) : undefined;
+    // One that is not built yet says what to do itself, and of a tincture there is nothing to do first.
+    const kind = versions.length === 0 || isTincture(entry) ? undefined : isScroll(entry) ? "scroll" : "reagent";
+    page.helps(kind && HELPS[kind][active === undefined ? "unused" : "used"]);
     const stored = versions.map(({ version, digest, origin, stored_at }) => row(
       version,
       el("span", { class: "metadata" },

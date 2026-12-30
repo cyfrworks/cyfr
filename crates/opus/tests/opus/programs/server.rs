@@ -10,10 +10,15 @@ mod declared;
 use std::pin::pin;
 use std::sync::Mutex;
 
-use opus::ops::{ToolserverCall, ToolserverCreate, ToolserverHandlers, ToolserverList};
+use opus::ops::{
+    ProgramErrors, ToolserverCall, ToolserverCheck, ToolserverCreate, ToolserverDelete,
+    ToolserverHandlers, ToolserverInspect, ToolserverList, ToolserverUpdate,
+};
 use opus::testkit::locus::backends::{Code, Operation};
 
+use super::dropped::held;
 use super::*;
+use crate::support::Folder;
 
 /// How such a program answers whoever greets it.
 #[derive(Clone, Copy, Default)]
@@ -95,9 +100,10 @@ impl Told {
     }
 
     /// Plays a server with one tool, which says its arguments back. `hold`
-    /// is answered by nothing, `die` ends it badly and `stop` well, `leave`
-    /// ends it well once it has answered, `many` and `deep` are answered with
-    /// more than is read, and `ask` has it ask CYFR for
+    /// is answered by nothing, `die` ends it badly, `crash` too once it said
+    /// why where errors go, and `stop` well, `leave` ends it well once it has
+    /// answered, `many` and `deep` are answered with more than is read, and
+    /// `ask` has it ask CYFR for
     /// something of its own first. For `consult` it waits until that was
     /// answered.
     pub(super) fn plays(&self, home: &Home) {
@@ -141,6 +147,11 @@ impl Told {
                     (Some("tools/call"), _) => match said["params"]["arguments"]["do"].as_str() {
                         Some("hold") => Vec::new(),
                         Some("die") => vec![Does::Exits(1)],
+                        Some("crash") => {
+                            let why = said["params"]["arguments"]["why"].as_str();
+                            let why = why.unwrap_or("boom: no such file\n").to_owned();
+                            vec![Does::Complains(why.into_bytes()), Does::Exits(1)]
+                        }
                         // It answers once it was answered itself.
                         Some("consult") => {
                             let asks = json!({ "jsonrpc": "2.0", "method": "roots/list",
@@ -224,6 +235,61 @@ impl Home {
         Ok(read(content)["content"].take())
     }
 
+    /// Has the server be asked what it offers.
+    async fn checks(&self) -> Result<Value, GateRejection> {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ToolserverCheck>(
+            &self.who,
+            raw(&json!({ "server": "mine" })),
+            |call| Box::pin(async move { ToolserverHandlers::check(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        Ok(read(answered.await?.get()))
+    }
+
+    async fn disconnects(&self, server: &str) {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ToolserverDelete>(
+            &self.who,
+            raw(&json!({ "server": server })),
+            |call| Box::pin(async move { ToolserverHandlers::delete(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        answered.await.unwrap();
+    }
+
+    /// Has `server` be `program`, whatever it was.
+    pub(super) async fn moves(&self, server: &str, program: &str) {
+        let first = self.opus.clone();
+        let listed = self.sanctum.gate().answer::<ToolserverInspect>(
+            &self.who,
+            raw(&json!({ "server": server })),
+            |call| Box::pin(async move { ToolserverHandlers::inspect(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        let seen = read(listed.await.unwrap().get())["server"]["revision"].take();
+        let first = self.opus.clone();
+        let args = json!({ "server": server, "seen": seen, "at": { "program": program } });
+        let moved = self.sanctum.gate().answer::<ToolserverUpdate>(
+            &self.who,
+            raw(&args),
+            |call| Box::pin(async move { ToolserverHandlers::update(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        moved.await.unwrap();
+    }
+
+    async fn errors_of(&self, program: &str) -> Value {
+        let first = self.opus.clone();
+        let answered = self.sanctum.gate().answer::<ProgramErrors>(
+            &self.who,
+            raw(&json!({ "program": program })),
+            |call| Box::pin(async move { ProgramHandlers::errors(&*first, call).await }),
+            sanctum::unrepeatable,
+        );
+        read(answered.await.unwrap().get())
+    }
+
     async fn server_stands(&self) -> Value {
         let first = self.opus.clone();
         let answered = self.sanctum.gate().answer::<ToolserverList>(
@@ -266,6 +332,190 @@ async fn a_program_is_started_and_greeted_once_and_its_tools_are_used() {
     assert_eq!(own["error"]["code"], json!(-32_601));
     // It is a session of the program like any other.
     assert_eq!(home.stands().await.0, "open");
+}
+
+/// A server that is disconnected leaves nothing running of the program it was,
+/// which stays, and is used by whoever connects it again.
+#[tokio::test]
+async fn a_server_that_is_disconnected_stops_its_program() {
+    let (home, _told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    home.uses(json!({})).await.unwrap();
+    assert_eq!(home.lists().await[0]["sessions"][0]["way"], "mcp");
+    home.disconnects("mine").await;
+    home.backends.until_running(0).await;
+    let left = &home.lists().await[0];
+    assert_eq!(left["sessions"], json!([]));
+    assert_eq!(left["ended"][0]["reason"], "It was closed.");
+    home.connects().await.unwrap();
+    home.uses(json!({ "a": 1 })).await.unwrap();
+}
+
+/// Two ask a server what it offers: one who has waited `waits` times as its
+/// program is changed, and then one who asks it as it is since. The second is
+/// told how it stands. It answers whether the first was told that it changed.
+async fn asked_across_a_change(waits: usize) -> bool {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let (home, told) = (Home::within(&folder, backends, at).await, Told::default());
+    told.plays(&home);
+    told.greets_with(Greets::Never);
+    let made = home.signs_for(&server(), false).await;
+    home.connects().await.unwrap();
+    let mut later = pin!(home.checks());
+    let first = held(home.checks(), waits, async {
+        let changed = json!({ "program": "tools", "seen": made["created"]["revision"],
+            "command": "the-server", "folder": { "scratch": {} },
+            "environment": [{ "name": "TZ", "is": { "text": "UTC" } }] });
+        home.signs_for(&changed, true).await;
+        let before = told.greeted();
+        tokio::select! {
+            _ = &mut later => panic!("it is not greeted yet"),
+            () = told.until(|told| told.greeted() > before) => {}
+        }
+    });
+    // The program answers once the first of them would have left.
+    let answers = async {
+        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+        told.greets_with(Greets::Well);
+        for (process, _) in home.backends.running() {
+            home.backends.has(&process, vec![told.greets_at_last()]);
+        }
+    };
+    let ((first, _), ()) = tokio::join!(first, answers);
+    let connected = json!({ "checked": { "server": "mine", "state": "connected" } });
+    assert_eq!(later.await.unwrap(), connected, "held at {waits}");
+    match first {
+        Ok(first) => {
+            assert_eq!(first, connected, "held at {waits}");
+            false
+        }
+        Err(why) => {
+            assert_eq!(refused(&why).1, "server_changed", "held at {waits}");
+            true
+        }
+    }
+}
+
+/// Whoever had a server asked before its program was changed takes nothing from
+/// whoever asks it as it is since, wherever the first of them was held up.
+#[tokio::test]
+async fn an_asking_from_before_a_change_of_its_program_costs_none_from_after_it() {
+    let all = tokio::task::LocalSet::new();
+    let asked = (0..MOST_WAITS).map(|waits| all.spawn_local(asked_across_a_change(waits)));
+    let asked: Vec<_> = asked.collect();
+    let mut told = Vec::new();
+    all.run_until(async {
+        for asked in asked {
+            told.push(asked.await.unwrap());
+        }
+    })
+    .await;
+    // They were held before they found the server as it was, and after that.
+    assert!(!told[0] && told[MOST_WAITS - 1], "{told:?}");
+}
+/// More than whoever asks waits before their asking begins.
+const MOST_WAITS: usize = 6;
+
+/// So does one that is another program from then on.
+#[tokio::test]
+async fn a_server_that_is_somewhere_else_now_stops_the_program_it_was() {
+    let (home, _told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    let mut other = server();
+    other["program"] = "others".into();
+    home.creates(&other).await.unwrap();
+    home.uses(json!({})).await.unwrap();
+    home.moves("mine", "tools").await;
+    assert_eq!(home.backends.running().len(), 1, "it is where it was");
+    home.moves("mine", "others").await;
+    home.backends.until_running(0).await;
+    assert_eq!(home.lists().await.len(), 2);
+}
+
+/// Its person ends whatever runs of a program, also what is at no terminal.
+#[tokio::test]
+async fn a_session_of_a_server_of_tools_is_ended_by_its_person() {
+    let (home, _told) = Home::with_server().await;
+    let _speaks = home.speaks();
+    home.uses(json!({})).await.unwrap();
+    let session = home.lists().await[0]["sessions"][0]["session"].take();
+    let session = RunId::parse(session.as_str().unwrap()).unwrap();
+    home.closes("tools", session).await.unwrap();
+    home.backends.until_running(0).await;
+    assert_eq!(home.stands().await.0, "ended");
+}
+
+/// What a tool says as it breaks down goes to the teller as all does that a
+/// program writes which is given a credential: written another way it is the
+/// teller alone that knows it. What it cannot look through nobody is shown.
+#[tokio::test(start_paused = true)]
+async fn what_a_program_says_of_its_end_is_shown_without_its_credential() {
+    let home = Home::showing(prima::teller::CredentialKind::ApiKey, server()).await;
+    let told = Told::default();
+    told.plays(&home);
+    home.connects().await.unwrap();
+    let encoded = super::teller::encoded(1);
+    let crash = |why: &str| json!({ "do": "crash", "why": why });
+    let why = format!("no {encoded} there\n");
+    home.uses(crash(&why)).await.unwrap_err();
+    let said = home.errors_of("tools").await;
+    assert_eq!(said["said"]["text"], "no [REDACTED] there\n");
+
+    // As much as is ever told was cut, maybe within one: it begins with a line.
+    home.clock.advance_ms(2_000);
+    let long = format!("{}\n{why}", "x".repeat(9_000));
+    home.uses(crash(&long)).await.unwrap_err();
+    let said = home.errors_of("tools").await;
+    assert_eq!(said["said"]["text"], "no [REDACTED] there\n");
+    home.clock.advance_ms(10_000);
+    home.uses(crash(&"x".repeat(9_000))).await.unwrap_err();
+    let unshown = home.errors_of("tools").await;
+    assert_eq!(unshown["unshown"]["program"], "tools");
+
+    home.clock.advance_ms(60_000);
+    home.uses(json!({})).await.unwrap();
+    home.teller().is_down(true);
+    home.uses(crash(&why)).await.unwrap_err();
+    let unshown = home.errors_of("tools").await;
+    assert_eq!(unshown["unshown"]["program"], "tools");
+}
+
+/// A tool of a person's own that breaks down says why in its own words, to
+/// them, and only for as long as there is a program that said it. One that
+/// keeps a folder may say what they signed in with, and only how much is told.
+#[tokio::test]
+async fn a_program_that_crashed_says_why_in_its_own_words() {
+    let (home, _told) = Home::with_server().await;
+    let nothing = json!({ "nothing": { "program": "tools" } });
+    home.uses(json!({ "do": "die" })).await.unwrap_err();
+    assert_eq!(home.errors_of("tools").await, nothing);
+    home.clock.advance_ms(2_000);
+    home.uses(json!({ "do": "crash" })).await.unwrap_err();
+    let said = home.errors_of("tools").await;
+    assert_eq!(said["said"]["text"], "boom: no such file\n");
+    // It is of the process that ended, whatever begins of the program after
+    // it or goes on beside it.
+    home.clock.advance_ms(4_000);
+    home.uses(json!({})).await.unwrap();
+    assert_eq!(home.errors_of("tools").await, said);
+    home.opens("tools").await.unwrap();
+    home.uses(json!({ "do": "crash" })).await.unwrap_err();
+    let again = home.errors_of("tools").await;
+    assert_eq!(again["said"]["text"], said["said"]["text"]);
+    assert_ne!(again["said"]["at"], said["said"]["at"]);
+    home.deletes("tools").await.unwrap();
+    home.creates(&server()).await.unwrap();
+    assert_eq!(home.errors_of("tools").await, nothing);
+
+    home.deletes("tools").await.unwrap();
+    let mut keeps = server();
+    keeps["folder"] = json!({ "kept": { "megabytes": 16 } });
+    home.creates(&keeps).await.unwrap();
+    home.uses(json!({ "do": "crash" })).await.unwrap_err();
+    let withheld = home.errors_of("tools").await;
+    assert_eq!(withheld["withheld"]["bytes"], 19);
 }
 
 /// Each of several at once is given its own answer.

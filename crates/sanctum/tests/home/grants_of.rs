@@ -8,6 +8,7 @@
 use arca::{AthanorGrant, WriteTx};
 use prima::Reason;
 use prima::op::Fresh;
+use prima::placement::Placement;
 use prima::task::BoxFuture;
 use prima::teller::{Answer, CredentialKind, Envelope, SessionOwner, TellerRefusal};
 use sanctum::cards::{
@@ -139,6 +140,14 @@ fn no_credential() -> Refusal {
     )
 }
 
+fn not_for_server() -> Refusal {
+    Refusal::new(
+        Class::InvalidArgument,
+        Reason::new("server_credential_elsewhere"),
+        "No credential of your vault that you can use is that one and may be sent to this address.",
+    )
+}
+
 fn ended() -> Refusal {
     Refusal::new(
         Class::Unauthenticated,
@@ -154,6 +163,7 @@ fn docs() -> ToolServer {
         definition: digest("docs, as it was signed for"),
         url: URL.to_owned(),
         entry: id(KEY),
+        placement: Placement::declared("authorization: Bearer {}"),
     }
 }
 
@@ -162,7 +172,7 @@ fn docs() -> ToolServer {
 fn coder() -> Program {
     let field = |entry, field: &str| EntryField {
         entry: id(entry),
-        field: field.to_owned(),
+        named: Some(field.to_owned()),
     };
     Program {
         name: "coder".to_owned(),
@@ -184,6 +194,7 @@ fn key(entry: &str, url: &str) -> ProgramKey {
     ProgramKey {
         entry: id(entry),
         url: url.to_owned(),
+        placement: Placement::declared("authorization: Bearer {}"),
     }
 }
 
@@ -209,7 +220,7 @@ fn adds(program: &Program) -> Value {
     let variables = program.environment.iter().enumerate();
     let variables: Vec<_> = variables
         .map(|(nth, it)| {
-            let shown = json!({ "entry": it.entry, "field": it.field });
+            let shown = json!({ "entry": it.entry, "field": it.field() });
             json!({ "name": format!("V{nth}"), "is": { "credential": shown } })
         })
         .collect();
@@ -257,6 +268,7 @@ impl Two {
             revision: 1,
             name: name.to_owned(),
             destination: serde_json::from_value(said["destination"].take()).unwrap(),
+            placement: Some(Placement::declared("authorization: Bearer {}")),
             disclosable,
             live: true,
             entered: 1,
@@ -495,19 +507,19 @@ async fn what_is_signed_for_is_given_its_credentials() {
     let mut expected = vec![
         json!({
             "caller": "Tool server docs", "line": "credential", "verdict": "allow",
-            "about": "Use OpenAI at api.example.com",
+            "about": "Use OpenAI at api.example.com", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program coder", "line": "secret", "verdict": "allow",
-            "about": "Show api_key of OpenAI",
+            "about": "Show api_key of OpenAI", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program coder", "line": "secret", "verdict": "allow",
-            "about": "Show token of Tokens",
+            "about": "Show token of Tokens", "may_be_for_any": false,
         }),
         json!({
             "caller": "Program thinker", "line": "credential", "verdict": "allow",
-            "about": "Use OpenAI at api.example.com",
+            "about": "Use OpenAI at api.example.com", "may_be_for_any": false,
         }),
     ];
     let mut answers = two.answers().await;
@@ -576,7 +588,7 @@ async fn a_definition_is_given_nothing_its_signature_showed_as_something_else() 
         .await;
     let field = |entry: &str, field: &str| EntryField {
         entry: id(entry),
-        field: field.to_owned(),
+        named: Some(field.to_owned()),
     };
     let holds = |environment: Vec<EntryField>| Program {
         environment,
@@ -762,6 +774,80 @@ async fn a_key_of_a_program_goes_to_the_address_it_was_signed_for_with() {
     assert_eq!(two.answers().await.len(), 1);
 }
 
+/// A tool server and a program's provider are each given only a credential
+/// that is bound to go where they read it in a request, and its person is
+/// told where that is.
+#[tokio::test]
+async fn a_definition_is_given_no_credential_that_goes_elsewhere_in_a_request() {
+    let two = Two::new().await;
+    let elsewhere = Placement::declared("x-api-key: {}");
+    let server = Definition::ToolServer(ToolServer {
+        placement: elsewhere.clone(),
+        ..docs()
+    });
+    let provider = Definition::Program(Program {
+        keys: vec![ProgramKey {
+            placement: elsewhere,
+            ..key(KEY, PROVIDER)
+        }],
+        ..thinker()
+    });
+    for definition in [&server, &provider] {
+        let refused = two.defines(definition).await.unwrap_err();
+        assert_eq!(refused.reason.as_str(), "credential_placed_elsewhere");
+        let said = "sent as x-api-key: {}";
+        assert!(refused.message.contains(said), "{}", refused.message);
+    }
+    assert!(two.answers().await.is_empty());
+}
+
+/// What was given a credential that says no place in a request any more, as
+/// one does that was stored before it said one, is told what mends that. To
+/// confirm the definition again would not. Nothing is said of the credential.
+#[tokio::test]
+async fn a_definition_says_how_its_credential_is_to_be_entered_again() {
+    const WORK: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
+    let post = (Method::Post, PROVIDER);
+    for kind in [CredentialKind::ApiKey, CredentialKind::Oauth] {
+        let two = Two::new().await;
+        two.keeps_a(kind, WORK, "Work", false).await;
+        let (server, program) = (
+            ToolServer {
+                entry: id(WORK),
+                ..docs()
+            },
+            Program {
+                keys: vec![key(WORK, PROVIDER)],
+                ..thinker()
+            },
+        );
+        for definition in [
+            Definition::ToolServer(server.clone()),
+            Definition::Program(program.clone()),
+        ] {
+            assert_eq!(two.defines(&definition).await, Ok(()));
+        }
+        testing::places(&two.home.sanctum, id(WORK), None).await;
+        let him = two.him();
+        let its = program.clone();
+        let opens = two.within(him, move |tx, cards, me| cards.program_may(tx, me, &its));
+        for refused in [
+            two.attaches(him, &server, Method::Post).await.map(drop),
+            two.asks(him, (&program, &program.keys[0]), post)
+                .await
+                .map(drop),
+            opens.await.map(drop),
+        ] {
+            let refused = refused.unwrap_err();
+            assert_eq!(refused.reason.as_str(), "credential_placed_elsewhere");
+            let said = &refused.message;
+            let is_told = ["sent as authorization: Bearer {}", "Replace it"];
+            let is_told = is_told.iter().all(|it| said.contains(it));
+            assert!(is_told && !said.contains("Work"), "{said}");
+        }
+    }
+}
+
 /// Nothing is given that its person was not shown as they signed, by another
 /// signature than the call's own, or that could not be used so. A definition
 /// that is refused gives nothing, and its signature is not used up.
@@ -789,7 +875,7 @@ async fn a_definition_is_given_only_what_was_signed_for_with_it() {
     let holds = |entry| Program {
         environment: vec![EntryField {
             entry,
-            field: "api_key".to_owned(),
+            named: Some("api_key".to_owned()),
         }],
         ..coder()
     };
@@ -813,7 +899,11 @@ async fn a_definition_is_given_only_what_was_signed_for_with_it() {
     }
     for definition in &cases {
         let refused = two.defines(definition).await;
-        assert_eq!(refused, Err(no_credential()), "{definition:?}");
+        let why = match definition {
+            Definition::ToolServer(_) => not_for_server(),
+            Definition::Program(_) => no_credential(),
+        };
+        assert_eq!(refused, Err(why), "{definition:?}");
     }
 
     // Not what was shown.
@@ -923,7 +1013,7 @@ async fn what_was_given_is_held_to_its_definition_its_place_and_its_person() {
 
     let changes: [fn(&mut Program, &mut SessionOwner); 6] = [
         |it, _| it.definition = digest("coder, changed"),
-        |it, _| it.environment[0].field = "secret".to_owned(),
+        |it, _| it.environment[0].named = Some("secret".to_owned()),
         |it, _| it.environment[0].entry = id(KEY),
         |_, to| to.server = "srv_2".to_owned(),
         // The two agree, and it is no program of his.
@@ -985,6 +1075,8 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     elsewhere["destination"]["hosts"] = json!(["elsewhere.example"]);
     let mut narrower = wider.clone();
     narrower["destination"]["paths"] = json!(["/mcp"]);
+    let mut placed = wider.clone();
+    placed["placement"] = json!("x-api-key: {}");
     let mut signs = a_key("OpenAI", "signing", KEY, 2);
     signs.as_object_mut().unwrap().remove("destination");
     let on = "Goes on with the new one";
@@ -1007,6 +1099,12 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
             vec![(on, vec![coder_]), (at, vec![server])],
             [false, true],
         ),
+        // What it is attached for reads it in another place of a request.
+        (
+            placed.clone(),
+            vec![(on, vec![coder_]), (stops, vec![server])],
+            [false, true],
+        ),
         (signs, vec![(stops, vec![coder_, server])], [false, false]),
     ] {
         let two = Two::new().await;
@@ -1027,8 +1125,14 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
         two.home.seals();
         answer(two.home.put(&two.bob, with(card, put.clone())).await);
         for (definition, stands) in both.iter().zip(stands) {
-            let expected = if stands { Ok(()) } else { Err(not_confirmed()) };
-            assert_eq!(two.stands(definition).await, expected, "{put}");
+            let why = if put == placed {
+                Reason::new("credential_placed_elsewhere")
+            } else {
+                not_confirmed().reason
+            };
+            let expected = if stands { Ok(()) } else { Err(why) };
+            let came = two.stands(definition).await.map_err(|why| why.reason);
+            assert_eq!(came, expected, "{put}");
         }
     }
 
@@ -1275,6 +1379,7 @@ async fn what_was_given_answers_no_line_and_no_line_gives_it() {
         kind: LineKind::Credential {
             need: "openai".to_owned(),
             destination: destination.clone(),
+            placement: Placement::declared("authorization: Bearer {}"),
             to: To {
                 method: Method::Post,
                 host: "api.example.com".to_owned(),
@@ -1346,6 +1451,7 @@ impl Mailer {
                 revision: 1,
                 name: name.to_owned(),
                 destination: serde_json::from_value(said["destination"].take()).unwrap(),
+                placement: Some(Placement::declared("authorization: Bearer {}")),
                 disclosable,
                 live: true,
                 entered: 1,
@@ -1355,7 +1461,7 @@ impl Mailer {
         }
         let field = |entry, field: &str| EntryField {
             entry: id(entry),
-            field: field.to_owned(),
+            named: Some(field.to_owned()),
         };
         let program = Program {
             environment: vec![

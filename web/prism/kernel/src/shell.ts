@@ -10,13 +10,14 @@ import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
 import { type Guard, SystemLayer } from "./cards.ts";
-import { Confirmations, type Door, type Handoff, type Link, type Store, elsewhere } from "./confirm.ts";
+import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { showOwn } from "./own.ts";
-import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
-import { type Fault, type FromHost, isObject } from "./wire/port.ts";
+import { type Clock, type Dial, type Outcome, type Posted, type Ready, Sync } from "./sync.ts";
+import { account } from "../../shared/src/names.ts";
+import { type Fault, type FromHost, PAGES, type Page, type Refused, isObject } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
 type Answered = Posted & { status: number; headers: { get(name: string): string | null } };
@@ -53,9 +54,44 @@ export interface Browser {
 
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
-const REFUSED = "This link was not accepted.";
+/** What is said of a link the home itself did not take, each by the reason the home gives for it. An invitation that is used, taken back or run out is refused as an account nobody let in is, and the home says no more than that. */
+const DEAD = {
+  setup: ["setup_closed", "This setup link opens nothing. Ask for a new one."],
+  invite: ["not_admitted", "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one."],
+} as const;
+/** What is said where a sign-in did not come to an end for a reason that passes: the link is as good as it was. */
+const AGAIN = "That did not sign you in. Try again.";
+/** Whether `outcome` is the home's own no to a call that was signed for: from where it reads a call on, or before that for being too busy or closing. Not what the kernel says itself: that it could not keep the call, that its answer did not read, or that another window did it. Nor that it may have been done, or that another card is asked for it. */
+const isRefused = (outcome: Outcome): boolean =>
+  "refusal" in outcome && (outcome.refusal.stage !== "surface" || [UNREAD, CLOSING].includes(outcome.refusal.reason)) && !["uncertain", "confirmation_required"].includes(outcome.refusal.class);
+/** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
+const CHECKED = "Whether it is still good is checked once you are signed in.";
+/** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it. */
+const OPENS = {
+  setup: ["Set up this CYFR", `Whoever signs in with this link becomes an administrator of this CYFR. ${CHECKED}`],
+  invite: ["Join this CYFR", `This link lets one person into this CYFR: whoever signs in with it first. ${CHECKED}`],
+  sign_in: ["Sign in to this CYFR", "Its administrators let people in. If you have no place here, ask one of them to let you in."],
+} as const;
+/** What the kernel's line says until the home has said who is signed in, and where it did not. */
+const READING = "Reading who is signed in…";
+/** How much room a field that has the focus keeps below the kernel's line, for the ring around it. */
+const FOCUS_PX = 6;
+const UNSAID = "Your CYFR did not say who is signed in.";
+/** What is said beside an account whose name the home has not read at its registry yet. */
+const UNNAMED = ", name not known yet";
+/** How soon who is signed in is asked again while the home has not said it whole, and how often after the last of these. */
+const SOON_MS = [2_000, 10_000, 60_000];
+const AGAIN_MS = 5 * 60_000;
+/** What is said while the application is closed for having taken the keyboard from what the kernel asks. */
+const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
+/** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
+const PAGE = "cyfr.page";
+/** How often the kernel looks whether the application has the keyboard while its person is asked something. */
+const KEYS_MS = 50;
 /** What a home refuses for want of a place, before it reads what is posted. */
 const UNREAD = "too_many_at_once";
+/** What a home that is closing refuses everything new with. */
+const CLOSING = "home_closing";
 /** Said while the home takes no more from where this page is, which it is asked again. */
 const BUSY = "Your CYFR is busy. Trying again…";
 const STILL_BUSY = "Your CYFR is busy. Try again in a moment.";
@@ -97,9 +133,26 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const signOut = el("button", { type: "button" }, "Sign out");
   const security = el("button", { type: "button" }, "Security");
   const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
-  const stage = el("main");
+  /** The cards its person set aside, counted: pressed, they are asked again. */
+  const aside = browser.guard.button("", () => layer.resume(), { class: "aside", hidden: "" }, "nothing");
+  /** What a link's page says of itself while nobody is signed in, with the way on: the same as the button in the bar. */
+  const outside = el("section", { class: "outside" });
+  const on = el("button", { type: "button", class: "approve" });
+  const stage = el("main", {}, outside);
 
-  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; unmount(): void } | undefined;
+  let shown: { hash: string; bridge: Bridge; assets: Assets; tell(message: FromHost, bytes?: ArrayBuffer[]): void; focused(): boolean; spoke(): boolean; unmount(): void } | undefined;
+  /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
+  let taken = false;
+  /** The page of the application its person is on, as the application last said it: the application that is loaded next opens there. */
+  let place = ((): Page | undefined => {
+    try {
+      return PAGES.find((name) => name === browser.store.getItem(PAGE));
+    } catch {
+      return undefined;
+    }
+  })();
+  /** What had the focus last in each of the kernel's dialogs. */
+  const held = new Map<HTMLElement, EventTarget | null>();
   let wanted: string | undefined;
   let cards: number | undefined;
   let activation = "";
@@ -113,6 +166,16 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let draft = "";
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 1;
+  /** A call of an application's that was signed for and then refused by the home, until that application has heard of it: `to` is the frame that was told, which may be gone before it heard. */
+  let handed: { from: string; refused: Refused; to?: Bridge } | undefined;
+  /** The account that stands on the kernel's line, and how often the home was asked for it. */
+  let stands: string | undefined;
+  /** What the line says of them now: nothing before it was written first. */
+  let said: string | undefined;
+  let reading = 0;
+  /** When it is asked again, and which time that is, while the home has not said it whole. */
+  let again: unknown;
+  let soon = 0;
   let signed = "";
   /** The card its person signed, once, on the account's pages. */
   let handoff: Extract<Handoff, { kind: "confirm" }> | undefined;
@@ -134,11 +197,22 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signedIn.hidden = true;
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
         session++;
+        handed = undefined;
+        reading++;
+        browser.clock.cancel(again);
+        soon = 0;
+        whose();
         wanted = undefined;
         draft = "";
+        place = undefined;
+        held.clear();
+        try {
+          browser.store.removeItem(PAGE);
+        } catch {}
         forms.end();
         confirmations.clear();
-        layer.clear();
+        layer.clear(true);
+        quiet();
         // The home serves the matching page. Reload once for this kernel's digest.
         if (reason === "mismatch" && browser.store.getItem(reason) !== CATALOG_DIGEST) {
           browser.store.setItem(reason, CATALOG_DIGEST);
@@ -164,17 +238,22 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   );
   const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave, (card) => layer.anew(card));
   for (const event of ["online", "focus"]) globalThis.addEventListener?.(event, sync.wake);
+  // The line is as high as its window is narrow.
+  globalThis.addEventListener?.("resize", () => fits());
   const { guard } = browser;
-  const forms = new Forms(confirmations, () => layer.open, guard);
+  const forms = new Forms(confirmations, () => layer.open, guard, { alone, shown: () => void (fits(), signedIn.hidden || who()), copy: (text) => browser.copy(text) });
   const bar = new Bar(guard, () => layer.open || forms.dialog.open);
   const layer = new SystemLayer({
     settle: (card, verdict) => confirmations.settle(card, verdict),
-    sign(card) {
-      if (!confirmations.holds(card.card)) return elsewhere().message;
-      confirmations.leave({ kind: "confirm", card: card.card, revision: card.revision }, card.signing ?? "");
-      return undefined;
-    },
+    sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
+    own: ({ card }) => confirmations.holds(card),
+    shown: () => void (fits(), signedIn.hidden || who()),
+    later(count, until) {
+      // What was set aside is counted in the bar, with when the first of it runs out, where one does: setting a card aside stops no deadline.
+      const soon = until !== undefined ? `${count === 1 ? "," : ", one"} until ${new Date(until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "";
+      [aside.hidden, aside.textContent] = [count === 0, `${count} waiting${soon}`];
+    },
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
       if (open) return;
@@ -203,16 +282,93 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function stand(said?: string): SystemLayer {
     status.textContent = said ?? (browser.pages ? "Sign in to open your CYFR." : "This CYFR names no accounts to sign in with.");
     signIn.hidden = browser.pages === "";
+    // A link's page says in the middle of it what the link does, and has the way on there too.
+    const opens = signIn.hidden ? undefined : OPENS[door.kind];
+    outside.replaceChildren(...(opens ? [el("h2", {}, opens[0]), el("p", {}, opens[1]), el("p", {}, `You sign in with your account at ${new URL(browser.pages).host} and come back here.`), on] : []));
+    on.textContent = signIn.textContent;
     return layer;
+  }
+
+  /**
+   * Says above every card and form which CYFR asks, and of which account,
+   * in the kernel's own words: whoever is signed in under another account
+   * than they think, or at another CYFR, sees it there. The CYFR is said by
+   * this page's whole origin. The account is said as the home says it now:
+   * by a short end of its id, always, and by the name it holds at its
+   * registry, where the home knows one. Until it stands there nothing is
+   * approved and nothing is sent, and what waits for the guard waits anew
+   * as it comes to stand or changes.
+   */
+  function whose(now?: { account: string } | typeof READING | typeof UNSAID): void {
+    const account = isObject(now) ? now.account : undefined;
+    const says = account ?? (typeof now === "string" ? now : "");
+    // What stands there already is left as it is: a card that is being answered is not drawn in again for nothing.
+    if (said === says) return;
+    said = says;
+    for (const { dialog, whose: said } of [layer, forms]) {
+      const row = el("span", { class: "who" }, says, ...(now === UNSAID ? [" ", guard.button("Try again", () => void who(), {}, "nothing")] : []));
+      // The button that asked again goes with what it stood in: the focus it had stays in its dialog.
+      const focused = said.contains(document.activeElement);
+      said.replaceChildren(el("span", {}, location.origin), " ", row);
+      if (focused) dialog.focus({ preventScroll: true });
+    }
+    fits();
+    bar.sure(account !== undefined);
+    if (account === stands) return;
+    stands = account;
+    guard.sure(account !== undefined);
+  }
+
+  /** Keeps what gets the focus in a dialog out from under the line, which stays at its top: a field that is scrolled to stands below it, with room for the ring around it. */
+  function fits(): void {
+    for (const { dialog, whose: line } of [layer, forms]) dialog.style.scrollPaddingTop = `${(line.offsetHeight || 0) + FOCUS_PX}px`;
+  }
+
+  /**
+   * Asks the home who is signed in. Only the newest asking of the session
+   * there is counts. Where the home did not say, or does not know their name
+   * yet, as of somebody who has only just come in, it is asked again in a
+   * while: sooner at first.
+   */
+  async function who(): Promise<void> {
+    const [mine, began] = [++reading, session];
+    browser.clock.cancel(again);
+    if (stands === undefined) whose(READING);
+    const me = await confirmations.call("athanor.get", {});
+    if (mine !== reading || began !== session) return;
+    const { person, name, name_read: isRead } = "ok" in me && isObject(me.ok) && isObject(me.ok.athanor) ? me.ok.athanor : ({} as Record<string, unknown>);
+    const isNamed = typeof name === "string";
+    whose(typeof person === "string" ? { account: `${account(person, isNamed ? name : undefined)}${isNamed || isRead === true ? "" : UNNAMED}` } : UNSAID);
+    if (typeof person === "string" && (isNamed || isRead === true)) return void (soon = 0);
+    again = browser.clock.after(SOON_MS[soon++] ?? AGAIN_MS, () => void who());
+  }
+
+  /**
+   * Hands the refused call there is to the application it came from, once
+   * nothing of the kernel's own is open over it: an application that takes
+   * the focus under a dialog is taken down, and would have the call no
+   * more. It is kept until a frame of that application has heard of it and
+   * spoken since, and no longer. Another application is told nothing of it.
+   */
+  function hand(): void {
+    if (!handed || !shown || asked()) return;
+    if (shown.hash !== handed.from) return void (handed = undefined);
+    if (handed.to === shown.bridge) return;
+    shown.tell({ ...home(), refused: handed.refused });
+    handed.to = shown.bridge;
+    if (shown.spoke()) handed = undefined;
   }
 
   function ready(told: Ready): void {
     signIn.hidden = true;
+    outside.replaceChildren();
     signedIn.hidden = false;
     // Whoever is in needs no link.
     if (waiting) confirmations.returned();
     waiting = undefined;
     browser.arrived();
+    confirmations.session(told.session_id);
+    void who();
     // Another activation is another run of the home, whose streams have ended by now.
     [activation, own] = [told.activation, told.session_id];
     shown?.tell(home());
@@ -223,9 +379,12 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       const { card, revision } = handoff;
       const began = session;
       handoff = undefined;
-      void confirmations.signed(card, revision, signed).then(({ asked, outcome }) => {
+      void confirmations.signed(card, revision, signed).then(({ asked, title, from, outcome }) => {
         if (began !== session) return;
-        forms.done(asked, outcome);
+        // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
+        if (asked && from !== undefined && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args } };
+        forms.done(asked, outcome, title);
+        hand();
         layer.raise();
       });
     }
@@ -253,17 +412,71 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** The home of this page, as the application is told it. */
   const home = (): FromHost & { t: "home" } => ({ t: "home", home: { origin: location.origin, name: new URL(location.origin).host, epoch: session, activation, state: live ? "live" : "lost" } });
 
+  /** Takes the application's frame down, with what it could catch keys by, until its person is done with what the kernel asks: with no page there is nobody to listen. What it asked stays asked. */
+  function alone(): void {
+    if (taken || !shown) return;
+    taken = true;
+    shown.unmount();
+  }
+
+  /**
+   * What is typed while a card or a form of the kernel's is open is typed
+   * to the kernel alone. No browser keeps a frame that its person has
+   * pressed in from taking the focus by a script, drawn or not. So the
+   * application is taken down the moment it takes the focus under a dialog:
+   * the page losing the focus while its window keeps it is that moment,
+   * since nothing else in the page can take it from a modal dialog, and it
+   * is so whoever has the focus a moment later. The dialog says what
+   * happened, and the application is loaded anew once its person is done.
+   * Answers whether it was taken down.
+   */
+  function taking(lost: boolean): boolean {
+    if (!asked() || taken || !shown || !(lost ? document.hasFocus() : shown.focused())) return false;
+    alone();
+    for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = [TAKEN, false];
+    return true;
+  }
+  /** The dialog of the kernel's that is open and on top. */
+  const asked = () => (layer.dialog.open ? layer.dialog : forms.dialog.open ? forms.dialog : undefined);
+  /** Gives the focus back to where it was in the dialog that is open, or to the dialog where that takes none any more. */
+  function back(): void {
+    const dialog = asked();
+    const was = dialog && (held.get(dialog) as (HTMLElement & { disabled?: boolean }) | null | undefined);
+    (was && dialog.contains(was) && !was.disabled ? was : dialog)?.focus();
+  }
+
+  /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
+  function keep(said: Page): void {
+    place = said;
+    try {
+      browser.store.setItem(PAGE, said);
+    } catch {}
+  }
+
+  /** Says no longer, in either dialog, that the application was closed for taking the keyboard. */
+  const quiet = () => {
+    for (const said of [layer.notice, forms.notice]) [said.textContent, said.hidden] = ["", true];
+  };
+
   /** Loads the application the home names, unless its person is asked or fills in something over the one shown. While the home is not there, nothing is asked of it: neither this nor a sign-out. */
   function load(): void {
+    if (!layer.open && !forms.dialog.open) {
+      // Its person is done with what they were asked: nothing says any longer that the application took the keyboard, what it had open is over with it, and it is loaded anew.
+      quiet();
+      if (taken) unload("epoch_over");
+    }
+    hand();
     if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
-    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said) });
+    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep, app: wanted });
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
       [spoke, silent] = [true, SILENT_MS];
+      // It is there to have heard what it was handed.
+      if (handed?.to === bridge) handed = undefined;
       bridge.heard(data);
     };
     // A home that is busy refuses a file of the application's, and the frame is left with nothing that could say so.
@@ -275,17 +488,19 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         unload("epoch_over");
         load();
       });
-    shown = { hash: wanted, bridge, assets, ...mount(stage, wanted, heard, came) };
+    shown = { hash: wanted, bridge, assets, spoke: () => spoke, ...mount(stage, wanted, heard, came) };
     bridge.raise(session);
     bridge.enable();
     assets.connected(true);
-    // Its home is the first thing it hears.
-    shown.tell({ ...home(), ...(draft ? { draft } : {}) });
-    shown.tell({ t: "sys_state", open: false, waiting: 0 });
+    // Its home is the first thing it hears, with what the kernel held for it, and how many cards wait: those that were set aside are among them.
+    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}) });
+    shown.tell({ t: "sys_state", open: false, waiting: layer.waiting });
+    hand();
   }
 
   /** Ends the application there is, and answers what it asked with `why` it is over. */
   function unload(why: Fault): void {
+    taken = false;
     shown?.bridge.shut(why);
     shown?.bridge.over();
     shown?.assets.connected(false);
@@ -314,21 +529,25 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   function later(after: number): string {
     if (after === 0) return STILL_BUSY;
     const said = `That was too often. Try again in ${after} second${after === 1 ? "" : "s"}.`;
-    signIn.disabled = true;
+    // Both ways on wait together: the one in the bar, and the one in the middle of a link's page.
+    signIn.disabled = on.disabled = true;
     browser.clock.after(after * 1_000, () => {
-      signIn.disabled = false;
+      signIn.disabled = on.disabled = false;
       if (status.textContent === said) status.textContent = "";
     });
     return said;
   }
   // Each door is asked for what to sign, and later handed what was signed.
-  signIn.addEventListener("click", async () => {
+  /** Asks the door there is for what the account's pages sign, and leaves for them with it. */
+  const enter = async () => {
     const answer = await post(DOORS[door.kind], {});
     const challenge = answer?.ok ? answer.said : undefined;
     if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave(door, challenge.request);
     else if (answer?.after !== undefined) status.textContent = later(answer.after);
-    else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : UNREACHED;
-  });
+    // Nothing of a link is judged here: its word goes to the home with what is signed. So whatever the home answers now passes, and the same button is pressed again.
+    else status.textContent = answer ? AGAIN : UNREACHED;
+  };
+  for (const button of [signIn, on]) button.addEventListener("click", enter);
 
   security.addEventListener("click", () => {
     const began = session;
@@ -342,7 +561,27 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   // What waited for a form to close is loaded once it has.
   forms.dialog.addEventListener("close", load);
-  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element), stage, forms.dialog, layer.dialog);
+  // A card closes after the application was told how the cards stand: what waits to be handed over is, once the last of the kernel's dialogs is closed, whichever it was.
+  layer.dialog.addEventListener("close", () => hand());
+  for (const dialog of [layer.dialog, forms.dialog]) {
+    dialog.addEventListener("focusin", ({ target }) => void held.set(dialog, target));
+    // What had the focus in a dialog is kept while the dialog is open, and no longer.
+    dialog.addEventListener("close", () => void (dialog.open || held.delete(dialog)));
+  }
+  // The page is told as it loses the focus, and decides then. The focus is given back a moment later, when every browser lets it be. A frame that had the focus before its person was asked tells nothing, so the kernel looks as well.
+  globalThis.addEventListener?.("blur", (event) => {
+    if (event.target !== globalThis) return;
+    // Not every browser says in the event that its window kept the focus: where it says no, it is asked once more a moment later.
+    const seen = taking(true);
+    browser.clock.after(0, () => void ((seen || taking(true)) && back()));
+  });
+  const looks = () => {
+    if (taking(false)) back();
+    browser.clock.after(KEYS_MS, looks);
+  };
+  looks();
+  whose();
+  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element, aside), stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
   const { page } = browser;
   if (page === "/setup" || page === "/invite") {
@@ -381,14 +620,19 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else {
       const { kind, ...word } = left;
       const answer = await post(DOORS[kind], { signed, ...word });
-      // A home that was not reached, or takes no more from here now, has not taken the link: it is as good as it was, for a new signature.
-      if ((!answer || answer.after !== undefined) && isLink(left)) {
+      const { reason, message } = answer?.ok !== true && isObject(answer?.said) ? answer.said : {};
+      const why = typeof message === "string" ? message : "";
+      if (isLink(left) && !answer?.ok) {
+        // Whoever was removed from this CYFR is told that and not of the link, which was good. A link that is refused opens no older session.
+        if (reason === "removed" && why) return stand(why);
+        // What the home itself says of the link is the end of it, and is told as what it is, with what to do about it.
+        if (reason === DEAD[left.kind][0]) return stand(DEAD[left.kind][1]);
+        // Anything else passes: a home that was not reached or is busy, a signature whose time ran out, an answer that was lost. The link is as good as it was, for a new signature.
         invited(left);
-        return stand(answer?.after === undefined ? UNREACHED : later(answer.after));
+        return stand(!answer ? UNREACHED : answer.after !== undefined ? later(answer.after) : why || AGAIN);
       }
       if (answer?.after !== undefined) notice = later(answer.after);
-      // A link that is refused opens no older session.
-      if (!answer?.ok && kind !== "sign_in") return stand(REFUSED);
+      unsigned = why;
     }
   }
   sync.start();
