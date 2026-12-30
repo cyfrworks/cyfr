@@ -1117,6 +1117,33 @@ async fn an_append_is_charged_once_however_often_its_file_grows() {
     assert_eq!(cards()[1][0].1, "spent");
 }
 
+/// The last folder there may be is asked about, and the next is refused with
+/// nobody asked, with its slash or without.
+#[tokio::test]
+async fn a_folder_is_asked_about_to_the_last_byte_of_its_path() {
+    let folder = Folder::new();
+    let (home, mut worker, browser) = live_keeper(&folder).await;
+    let (run, mut runner) = begins(&home, &mut worker, &browser).await;
+    let long = |bytes: usize| {
+        let path = format!("data/notes{}", format!("/{}", "n".repeat(168)).repeat(6));
+        path[..bytes].to_owned()
+    };
+    let denied = [
+        (1, "list", long(1_024)),
+        (2, "exists", format!("{}/", long(1_024))),
+    ];
+    for (ask_no, does, path) in denied {
+        let refused = runner
+            .call(Callback::Storage, &act(ask_no, does, &path))
+            .await;
+        assert_eq!(refused.refused().0, "guest_error", "{does}");
+        assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
+    }
+    let lists = act(3, "list", &long(1_023));
+    let card = asks(&home, run, &mut runner, &lists).await;
+    allows(&home, &browser, card, "allow_once").await;
+}
+
 /// Whatever a person may call a file of theirs, a run can ask about, and does
 /// once they allow it: the longest path, and names with something in them that
 /// nobody sees.

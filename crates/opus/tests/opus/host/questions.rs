@@ -342,3 +342,16 @@ async fn what_no_card_can_show_is_asked_of_nobody() {
     }
     assert_eq!(home.run(run).await.unwrap().state, RunState::Running);
 }
+
+/// What is asked is bounded by what a reagent wrote, and not by what it takes to
+/// spell that out.
+#[tokio::test]
+async fn an_ask_as_long_as_one_may_be_is_asked_whatever_is_in_it() {
+    let (home, mut worker, browser) = live().await;
+    let (run, mut runner) = watched(&home, &mut worker, &browser).await;
+    let operation = format!("{}\\u{{61}}", "a".repeat(4_090));
+    let asked = asks(1, "delete_rows", "Delete rows by name", &operation);
+    let _ = runner.call(Callback::QuestionAsk, &asked).await;
+    let state = home.run(run).await.unwrap().state;
+    assert!(matches!(state, RunState::Parked(_)), "{state:?}");
+}

@@ -1214,13 +1214,22 @@ async fn a_card_names_no_more_than_64_that_have_a_credential() {
         let refused = why(two.home.put(&two.bob, raw(put())).await);
         assert_eq!(refused, too_many, "{many}");
     }
-    // What is too long by itself is too long whatever has it.
+    // The longest list of places there may be has room beside what has it.
     let two = Two::new().await;
     gives_to(&two.home.sanctum, id(KEY), 2, "Use it").await;
     let mut long = put();
-    long["destination"]["paths"] = json!([format!("/{}", "a".repeat(600))]);
-    let refused = why(two.home.put(&two.bob, raw(long)).await);
-    assert_eq!(refused.1, "confirmation_not_shown");
+    let each = |of: fn(usize) -> String| (10..26).map(of).collect::<Vec<_>>();
+    long["destination"]["hosts"] = json!(each(|at| {
+        format!(
+            "{at}{}.example.com",
+            format!(".{}", "h".repeat(59)).repeat(3)
+        )
+    }));
+    long["destination"]["paths"] = json!(each(|at| format!("/{at}{}", "p".repeat(252))));
+    let card = asked(two.home.put(&two.bob, raw(long)).await);
+    let facts = two.home.card(&two.bob, card).await.facts;
+    let said = facts.iter().flat_map(|fact| fact.value.split(", "));
+    assert_eq!(said.filter(|it| it.starts_with("/")).count(), 16);
 }
 
 /// Every way what was given ends ends it for a tool server and for a program,

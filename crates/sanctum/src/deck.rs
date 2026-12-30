@@ -18,7 +18,7 @@ use prima::json::{self, Members, Value};
 use prima::op::{Fresh, Reduces, Resource, TurnApproval};
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, SessionOwner};
-use prima::words::is_unseen;
+use prima::words::{self, is_unseen};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, OpDecl,
     OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, SessionId, ShareId, Stage,
@@ -33,7 +33,7 @@ use crate::called::{self, quoted};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
     Definition, Disclosure, Fact, Lent, Line, LineKind, MAX_PATH_BYTES, Program, ProgramKey,
-    StorageAction, ToolServer, Withdrawal, pieces, preview, spelled, unshowable,
+    StorageAction, ToolServer, Withdrawal, pieces, preview, spelled, spelled_but, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -2269,11 +2269,7 @@ fn broadening(
     let answer = narrow(rows, found.athanor, id.unwrap_or_default(), now)
         .map_err(|why| why.at(Stage::Fresh))?;
     Ok(vec![
-        Also {
-            name: "allows",
-            label: "Always allows",
-            value: Detail::List(pieces(&answer.about)),
-        },
+        Also::says("allows", "Always allows", answer.about),
         Also::says("until_now", "Until now for", answer.named),
         Also::says("from_now", "From now on for", ANYONE),
     ])
@@ -2395,9 +2391,12 @@ fn allow(
 const MAX_NAME_CHARS: usize = 80;
 const MAX_SUMMARY_CHARS: usize = 200;
 const MAX_PAYLOAD_CHARS: usize = 4_096;
+/// Of that as a card shows it, with what nobody would see in it spelled out: as
+/// many as one frame has room for beside all else there may be on a card.
+const MAX_SPELLED_CHARS: usize = 6_144;
 /// Of what a standing answer is about: the longest path is said whole there,
 /// however much of it has to be spelled out.
-const MAX_ABOUT_CHARS: usize = 3_600;
+const MAX_ABOUT_CHARS: usize = 3_700;
 
 /// What ends or indents a line of a text of several.
 const BREAKS: [char; 5] = ['\n', '\r', '\t', '\u{2028}', '\u{2029}'];
@@ -2408,28 +2407,18 @@ fn is_shown(text: &str, most: usize) -> bool {
     is_line(text, most) && !text.chars().any(is_unseen)
 }
 
-/// Whether `text` says something, in no more than `most` characters, and reads
-/// in the order it is written: what turns it around, and what ends its line, is
-/// in none. An answer that stands is kept by it, and the end of a line parts two
-/// of them (`BESIDE`). Whatever else nobody would see in it is spelled out where
-/// it is shown.
+/// Whether `text` says something on one line, in no more than `most` characters,
+/// and reads in the order it is written (`words::is_line`). An answer that stands
+/// is kept by it, and the end of a line parts two of them (`BESIDE`). Whatever else
+/// nobody would see in it is spelled out where it is shown.
 fn is_line(text: &str, most: usize) -> bool {
-    !text.trim().is_empty() && text.chars().count() <= most && grammar::is_shown(text)
+    !text.trim().is_empty() && text.chars().count() <= most && words::is_line(text)
 }
 
 /// The same of a text of several lines.
 fn are_lines(text: &str, most: usize) -> bool {
-    let is_one = |line: &str| line.is_empty() || grammar::is_shown(line);
-    (1..=most).contains(&spelled_lines(text).chars().count()) && text.split(BREAKS).all(is_one)
-}
-
-/// `text` as it is shown on several lines: each as `spelled` spells it.
-fn spelled_lines(text: &str) -> String {
-    let lines = text.split_inclusive(BREAKS).map(|line| {
-        let (line, end) = line.split_at(line.trim_end_matches(BREAKS).len());
-        spelled(line) + end
-    });
-    lines.collect()
+    let is_one = |line: &str| line.is_empty() || words::is_line(line);
+    (1..=most).contains(&text.chars().count()) && text.split(BREAKS).all(is_one)
 }
 
 /// `text` on one line, without what nobody would see in it.
@@ -2547,7 +2536,11 @@ fn shown(
         } => {
             facts.push(fact("Action", action, true));
             facts.extend(whole("It will", summary));
-            payload = Some(spelled_lines(operation));
+            let exactly = spelled_but(operation, &BREAKS);
+            if exactly.chars().count() > MAX_SPELLED_CHARS {
+                return Err(MORE_THAN_A_CARD);
+            }
+            payload = Some(exactly);
             "Allow what a reagent asks"
         }
         LineKind::Tool { server, tool } => {

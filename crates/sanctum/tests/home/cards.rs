@@ -1443,9 +1443,7 @@ async fn whatever_a_file_or_a_tool_may_be_called_is_shown_whole() {
             "a\u{3164}\u{2800}b",
             "a\\u{3164}\\u{2800}b",
         ),
-        // A mark is seen on its letter. Where the two make one letter it would
-        // read as that.
-        ("data/c/".to_owned(), "ที่ cafe\u{301}", "ที่ cafe\\u{301}"),
+        ("data/c/".to_owned(), "ที่ सड़क\u{2028}", "ที่ सड़क\\u{2028}"),
     ]) {
         let path = format!("{folder}{name}");
         let kind = storage(StorageAction::Write, &path, &folder);
@@ -1466,6 +1464,26 @@ async fn whatever_a_file_or_a_tool_may_be_called_is_shown_whole() {
     about.sort_unstable();
     always.sort_unstable();
     assert_eq!(about, always);
+
+    // Two files whose names read alike are two questions, and two answers. Each
+    // says which of them it is of.
+    let mut alike = Vec::new();
+    for (number, path) in (10..).zip(["data/ộ", "data/ô\u{323}", "data/ộ "]) {
+        let kind = storage(StorageAction::Write, path, path);
+        let card = asked_card(home.checks(asks(&me, number, "code", kind)).await);
+        let shows = home.card(&me, card).await;
+        let shown = whole(&shows, "Path");
+        assert!(shown.starts_with("data/ộ"), "{shown}");
+        let allows = whole(&shows, "Always allows");
+        assert_eq!(allows, format!("Write {shown}"));
+        answer(home.says(&me, card, "allow_always").await);
+        alike.push(allows);
+    }
+    let stands = home.stands(&me).await;
+    let kept = |it: &&String| stands.iter().any(|one| one["about"] == ***it);
+    assert_eq!(alike.iter().filter(kept).count(), 3);
+    alike.dedup();
+    assert_eq!(alike.len(), 3);
 
     let name = "t".repeat(200);
     home.served.declares("Mail", &name, "does it");
@@ -1495,7 +1513,17 @@ async fn an_ask_shows_what_would_be_done_whole_or_is_refused() {
     let longest = "é".repeat(4_096);
     let lines = "DROP TABLE users;\r\n\tDROP TABLE \"<b>teams</b>\";\u{2028}-- é";
     let summary = "x".repeat(200);
-    for (number, payload) in (1..).zip([lines, &*longest, " "]) {
+    // It is asked by what it is, and not by what it takes to spell that out.
+    let codes = format!("{}\\u{{61}}", "a".repeat(4_090));
+    let kind = ask("drop_table", &summary, &codes);
+    let card = asked_card(home.checks(asks(&me, 30, "code", kind)).await);
+    let shown = home.card(&me, card).await;
+    let exactly = codes.replace('\\', "\\\\");
+    assert_eq!(shown.payload.as_deref(), Some(&*exactly));
+    assert_eq!(prima::op::Bounded::check(&shown), Ok(()));
+    answer(home.says(&me, card, "deny").await);
+
+    for (number, payload) in (1..).zip([lines, &*longest]) {
         let kind = ask("drop_table", &summary, payload);
         let card = asked_card(home.checks(asks(&me, number, "code", kind)).await);
         let shown = home.card(&me, card).await;
@@ -1609,6 +1637,43 @@ async fn a_tool_is_one_that_is_there_as_it_is_declared() {
     home.served.declares("Mail", "send", "sends it all again");
     let checked = home.checks(uses(11, tool("Mail", "send"))).await;
     assert_eq!(refused(checked), "line_number_reused");
+}
+
+/// What was allowed for good is, however much room it would take to show.
+#[tokio::test]
+async fn a_standing_answer_is_asked_before_the_room_on_a_card_is() {
+    let (home, me) = home_that_asks().await;
+    let first = asks(&me, 1, "code", ask("act", "Check", "the first name"));
+    home.asked_and(&me, first, "allow_always").await;
+    let hidden = "\u{34f}".repeat(4_096);
+    let next = asks(&me, 2, "code", ask("act", "Check", &hidden));
+    let _ = allowed(home.checks(next).await);
+    let other = asks(&me, 3, "code", ask("other", "Check", &hidden));
+    assert_eq!(refused(home.checks(other).await), "line_not_shown");
+}
+
+/// The longest answers there may be stand on one page within one frame.
+#[tokio::test]
+async fn a_page_of_the_longest_answers_is_sent() {
+    let (home, me) = home_that_asks().await;
+    let name = "\u{34f}".repeat(120);
+    let folder = format!(
+        "data/{}/\u{212a}{}/",
+        [&*name; 4].join("/"),
+        "\u{34f}".repeat(24)
+    );
+    let path = format!("{folder}abc");
+    assert_eq!(path.len(), 1_024);
+    let kind = storage(StorageAction::Write, &path, &folder);
+    home.asked_and(&me, asks(&me, 1, "code", kind), "allow_always")
+        .await;
+    let stands = home.stands(&me).await;
+    let about = stands[0]["about"].as_str().unwrap();
+    assert!(about.contains("/ (in another spelling, …"), "{about}");
+    gives_more(&home.sanctum, id_of(&stands[0]), 50).await;
+    let answer = answer(home.answers(&me, json!({})).await);
+    assert_eq!(answer["answers"]["answers"].as_array().unwrap().len(), 50);
+    assert!(serde_json::to_vec(&answer).unwrap().len() < 256 * 1_024);
 }
 
 /// A person's standing answers, page by page in the order they gave them,

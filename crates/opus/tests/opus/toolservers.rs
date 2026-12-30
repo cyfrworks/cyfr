@@ -994,11 +994,15 @@ async fn a_card_says_what_a_change_of_a_server_adds_and_how_it_was() {
             plain(URL),
             Some(json!([" *"])),
             vec![
-                ("New tool", "“ *”"),
+                ("New tool", "“\\u{20}*”"),
                 ("Tools until now", "“set”, “read, write”"),
             ],
         ),
-        (plain(URL), None, vec![EVERY, ("Tools until now", "“ *”")]),
+        (
+            plain(URL),
+            None,
+            vec![EVERY, ("Tools until now", "“\\u{20}*”")],
+        ),
         (plain(URL), Some(json!(long)), all_long),
         (
             with(key, None),

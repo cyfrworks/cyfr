@@ -6,6 +6,8 @@
 //! (`web/prism/shared/src/names.ts`), and `contracts/vectors/names.json` holds
 //! both to them.
 
+use crate::identity::grammar::is_shown;
+
 /// What nobody sees in a text, or what turns it around, beside the control
 /// characters: Unicode's format characters (`Cf`), what a screen draws nothing
 /// for (`Default_Ignorable_Code_Point`), and the blank of Braille.
@@ -42,6 +44,14 @@ const UNSEEN: [(char, char); 26] = [
 pub fn is_unseen(c: char) -> bool {
     let within = |(first, last): &(char, char)| (*first..=*last).contains(&c);
     c.is_control() || UNSEEN.iter().any(within)
+}
+
+/// Whether `text` is one line that reads in the order it is written: there is
+/// something, and nothing in it ends a line, controls anything or has what is
+/// around it read in another order. What nobody sees in it otherwise is for whoever
+/// shows it to say, and no reason to refuse it.
+pub fn is_line(text: &str) -> bool {
+    is_shown(text) && !text.contains(['\u{2028}', '\u{2029}'])
 }
 
 /// A title or a name that somebody wrote, as it is shown: on one line, with one

@@ -129,7 +129,7 @@ impl FilePath {
 impl FolderPath {
     pub(crate) fn parse(text: &str) -> Option<Self> {
         let named = text.strip_suffix('/');
-        (text == ROOT || named.is_some_and(is_path)).then(|| Self {
+        (text == ROOT || text.len() <= MAX_PATH_BYTES && named.is_some_and(is_path)).then(|| Self {
             text: text.to_owned(),
         })
     }

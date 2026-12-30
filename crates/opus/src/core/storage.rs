@@ -157,6 +157,7 @@ mod tests {
             path + "/" + &"b".repeat(left)
         };
         for (path, may) in [
+            (long(1_023), true),
             (long(1_024), true),
             (long(1_025), false),
             (format!("data/{}", "a".repeat(240)), true),
@@ -167,12 +168,21 @@ mod tests {
             ("data/a\u{ad}\u{200b}\u{3164}b".to_owned(), true),
             ("data/a\u{202e}gnp.exe".to_owned(), false),
             ("data/a\u{85}b".to_owned(), false),
+            ("data/a\u{2028}b".to_owned(), true),
         ] {
             let reached = path_of(Act::Read, &path);
             assert_eq!(reached.is_some(), may, "{path:?}");
             assert_eq!(FilePath::parse(&path).is_some(), may, "{path:?}");
-            let listed = path_of(Act::List, &path);
-            assert_eq!(listed.is_some(), may, "{path:?}");
+            // A folder's has a slash more, whoever wrote that, and it counts.
+            let folder = format!("{path}/");
+            let may = may && folder.len() <= 1_024;
+            for (act, path) in [
+                (Act::List, &path),
+                (Act::List, &folder),
+                (Act::Exists, &folder),
+            ] {
+                assert_eq!(path_of(act, path).is_some(), may, "{act:?} {path:?}");
+            }
         }
     }
 

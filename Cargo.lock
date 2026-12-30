@@ -2380,6 +2380,7 @@ dependencies = [
  "getrandom 0.4.4",
  "hpke",
  "icu_normalizer",
+ "icu_properties",
  "p256",
  "prima",
  "sanctum",

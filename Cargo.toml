@@ -96,6 +96,7 @@ hmac = { version = "0.13.0", default-features = false, features = ["zeroize"] }
 hpke = { version = "0.15.3", default-features = false, features = ["aes", "alloc", "nistp"] }
 hyper = { version = "1.13.1", default-features = false, features = ["client", "http1"] }
 icu_normalizer = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
+icu_properties = { version = "2.4.0", default-features = false, features = ["compiled_data"] }
 ipnet = { version = "2.12.3", default-features = false, features = ["std"] }
 jsonschema = { version = "0.67.0", default-features = false }
 libc = { version = "0.2.192", default-features = false }

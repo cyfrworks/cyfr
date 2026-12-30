@@ -525,3 +525,52 @@ async fn a_run_has_its_person_asked_as_what_it_runs() {
     let declared = listed["tool"]["declared"].as_str();
     home.is_asked(&step, get(json!({ "a": 1 }), declared)).await;
 }
+
+/// A tool is found, asked about and used by the name its server gave it. What
+/// nobody sees in that is said on its card, and is no reason to have it gone.
+#[tokio::test]
+async fn a_tool_is_used_by_the_name_its_server_gave_it() {
+    let (home, who) = Home::live_at(Some(&Runtime::nowhere())).await;
+    home.connects_as(&who, "github").await;
+    let long = "n".repeat(200);
+    let names = [&*long, "check✔\u{fe0f}", "café", "cafe\u{301}"];
+    let mut offered: Vec<_> = names.iter().map(|name| tool(name)).collect();
+    offered.push(tool("two\u{2028}lines"));
+    home.offers(json!(offered));
+    home.round().await;
+    let mut shown = Vec::new();
+    for (at, name) in (1..).zip(names) {
+        let one = json!({ "server": "github", "tool": name });
+        let listed = home.list_by(&who, one).await.unwrap();
+        let declared = &listed["tool"]["declared"];
+        let args =
+            json!({ "server": "github", "tool": name, "declared": declared, "arguments": {} });
+        let step = turn(&home, at, Generation::new(1).unwrap());
+        let card = home.is_asked(&step, raw(None, &args)).await;
+        let facts = raised(&home.sanctum, &who, card).await.facts;
+        let said = facts.iter().filter(|fact| fact.label == "Tool");
+        shown.push(said.map(|fact| &*fact.value).collect::<String>());
+        settles(&home.sanctum, &who, card, "allow_once").await;
+        home.is_done(&step, raw(None, &args)).await;
+    }
+    assert_eq!(shown[..3], [&*long, "check✔\\u{fe0f}", "café"]);
+    assert!(shown[3].starts_with("café (in another spelling, …"));
+    let two = json!({ "server": "github", "tool": "two\u{2028}lines" });
+    assert!(home.list_by(&who, two).await.is_err());
+}
+
+/// The card for a server says each tool by its name as that is spelled wherever it
+/// is asked about, and none on more than one line.
+#[tokio::test]
+async fn a_server_is_signed_for_by_the_names_of_its_tools() {
+    let (home, who) = Home::live().await;
+    let named = |tool: &str| json!({ "server": "github", "at": home.at(URL), "tools": [tool] });
+    let asked = home.create(&who, raw(None, &named("check✔\u{fe0f}"))).await;
+    let card = asked.unwrap_err().card().unwrap();
+    let facts = raised(&home.sanctum, &who, card).await.facts;
+    let said = facts.iter().find(|fact| fact.label == "Tool").unwrap();
+    assert_eq!(&*said.value, "“check✔\\u{fe0f}”");
+    let refused = home.create(&who, raw(None, &named("one\u{2028}two"))).await;
+    let why = refused.unwrap_err();
+    assert_eq!(why.refusal().reason.as_str(), "server_tools_invalid");
+}
