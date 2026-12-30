@@ -308,7 +308,9 @@ fn longest(most: usize) -> (String, String) {
 
 /// What `facts` say under `label`, in as many of them as that takes.
 fn said(facts: Vec<system::Fact>, label: &str) -> String {
-    let pieces = facts.into_iter().filter(|it| it.label == label);
+    let pieces = facts
+        .into_iter()
+        .filter(|it| it.label.trim_end_matches(", continued") == label);
     let pieces = pieces.inspect(|it| assert!(it.untrusted));
     pieces.map(|it| it.value).collect()
 }
@@ -593,7 +595,8 @@ async fn a_turn_asks_about_nothing_its_person_is_shown_in_part() {
     ] {
         home.is_asked(&turn, named, short).await;
         let facts = shown(&home).await;
-        let pieces = facts.iter().filter(|(it, _)| it == label);
+        let pieces = facts.iter();
+        let pieces = pieces.filter(|(it, _)| it.trim_end_matches(", continued") == label);
         let whole: String = pieces.map(|(_, piece)| piece.as_str()).collect();
         assert!(
             serde_json::from_str::<serde_json::Value>(&whole).is_ok(),
@@ -608,7 +611,9 @@ async fn a_turn_asks_about_nothing_its_person_is_shown_in_part() {
     // The longest note there may be has room.
     home.is_asked(&turn, "schedule.set", says(4_096)).await;
     let facts = shown(&home).await;
-    let said = facts.iter().filter(|(label, _)| label == "Says");
+    let said = facts
+        .iter()
+        .filter(|(label, _)| label.trim_end_matches(", continued") == "Says");
     assert_eq!(said.map(|(_, note)| note.len()).sum::<usize>(), 4_096);
 }
 

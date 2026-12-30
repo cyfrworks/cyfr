@@ -4,6 +4,7 @@
 package place
 
 import (
+	"context"
 	"crypto/ed25519"
 	"errors"
 	"fmt"
@@ -632,7 +633,7 @@ func (n *node) book() *places.Book { return n.Book.(*places.Book) }
 // parts has the last of the home go from the node, which it went from to the other.
 func (n *node) parts(home, to string, last int64) {
 	n.Helper()
-	must(n.T, errors.Join(n.rows.Follows(home, n.self, to, last), n.rows.Move(home, store.Removed), n.rows.Remove(home)))
+	must(n.T, errors.Join(n.rows.Follows(home, n.self, to, last, false), n.rows.Move(home, store.Removed), n.rows.Remove(home)))
 }
 
 // goes has the home be the node to's by a transfer, as the two write that down, and by its
@@ -646,7 +647,7 @@ func goes(t *testing.T, home string, from, to *node) {
 	to.has(home)
 	must(t, errors.Join(to.rows.Move(home, store.Moving), to.book().Takes(t.Context(), home, from.self, last, true)))
 	to.claims(home, last+1, "")
-	must(t, to.rows.Move(home, store.Closed))
+	to.wasOpen(home)
 	from.parts(home, to.self, last)
 }
 
@@ -658,6 +659,7 @@ func taken(t *testing.T, home string, from, to *node) (last int64) {
 	last = from.lastOf(home)
 	to.has(home)
 	to.claims(home, last+1, "")
+	to.wasOpen(home)
 	must(t, to.book().Takes(t.Context(), home, from.self, last, false))
 	return last
 }
@@ -680,12 +682,12 @@ func TestAHomeThatWentToAnotherNodeKeepsItsDisks(t *testing.T) {
 	asks := b.opened(home)
 	asks.is("where its disk is", asks.place(question{node: k.self}), placed, k)
 	now := k.credential(home, k)
-	if now.By != b.self || now.Epoch <= before.Epoch || !now.Live || now.Opening != b.lastOf(home) || !k.isKept(home) {
+	if now.By != b.self || now.Term <= before.Term || !now.Live || now.Opening != b.lastOf(home) || !k.isKept(home) {
 		t.Errorf("it is written down as %+v, after %+v, and kept: %v", now, before, k.isKept(home))
 	}
 	// Nothing that the node it left says is heeded any more, of any epoch.
 	for _, kind := range []string{asksRevoke, asksForget, asksProvision} {
-		text, err := a.says(k.self, kind, home, ask{Once: "x", Epoch: now.Epoch + 5, Handovers: [][]byte{signs(t, a, home, b.self, 3)}, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+		text, err := a.says(k.self, kind, home, ask{Once: "x", Term: now.Term, Epoch: now.Epoch + 5, Handovers: [][]byte{signs(t, a, home, b.self, 3)}, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
 		must(t, err)
 		if is, err := a.sent(k, text); err != nil || is.Is != others || k.credential(home, k) != now || k.knows(home) == "" {
 			t.Errorf("%s: it is answered %+v, %v", kind, is, err)
@@ -757,7 +759,7 @@ func TestAHomeThatWentOnIsTheLastNodesInTheEnd(t *testing.T) {
 	}
 	for _, one := range []*node{b, c} {
 		for _, kind := range []string{asksForget, asksRevoke, asksProvision} {
-			text, err := one.says(k.self, kind, home, ask{Once: "x", Epoch: 99, Opening: 99, Handovers: old, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+			text, err := one.says(k.self, kind, home, ask{Once: "x", Term: is.Term, Epoch: 99, Opening: 99, Handovers: old, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
 			must(t, err)
 			if got, err := one.sent(k, text); err != nil || got.Is != others || k.credential(home, k) != is || !k.isKept(home) {
 				t.Errorf("%s by %s, with what was signed before it came back: %+v, %v", kind, one.name, got, err)
@@ -792,7 +794,7 @@ func TestANodeThatWasAwayGoesByWhatItHeardLast(t *testing.T) {
 			}
 			before := k.credential(home, k)
 			says := func() (reply, error) {
-				text, err := b.says(k.self, asksRevoke, home, ask{Once: "x", Epoch: 50, Opening: 4, Handovers: old})
+				text, err := b.says(k.self, asksRevoke, home, ask{Once: "x", Term: 1, Epoch: 50, Opening: 4, Handovers: old})
 				must(t, err)
 				return b.sent(k, text)
 			}
@@ -1046,7 +1048,7 @@ func TestAsManyHandoversAsThereAreFitAQuestion(t *testing.T) {
 	for range identity.MostHandovers {
 		shown = append(shown, signs(t, a, home, strings.Repeat("f", 32), 1<<53-1))
 	}
-	text, err := a.says(k.self, asksProvision, home, ask{Once: strings.Repeat("0", 32), Epoch: 1 << 52, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: 1 << 52, Processors: 1 << 10, Opening: 1 << 52, Handovers: shown})
+	text, err := a.says(k.self, asksProvision, home, ask{Once: strings.Repeat("0", 32), Term: 1 << 52, Epoch: 1 << 52, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: 1 << 52, Processors: 1 << 10, Opening: 1 << 52, Handovers: shown})
 	if must(t, err); len(text) > mostSaid {
 		t.Errorf("it takes %d bytes, and %d is the most", len(text), mostSaid)
 	}
@@ -1116,13 +1118,12 @@ func TestAnOperatorSaysWhoseAHomeIsWhereNoNodeCan(t *testing.T) {
 	old := a.opened(home)
 	a.sees()
 	old.is("it is open", old.place(question{node: k.self}), placed, k)
-	live := k.credential(home, k)
 	began := time.Now()
 	must(t, k.Rebind(t.Context(), home, b.self))
 	if took := time.Since(began); took < locusdir.GoneWithin-100*time.Millisecond {
 		t.Errorf("it took %s, and its Locus has longer to end what it had", took)
 	}
-	if is := k.credential(home, k); is.By != b.self || is.Live || is.Epoch <= live.Epoch || k.knows(home) != "" || !k.isKept(home) {
+	if is := k.credential(home, k); is != (store.Credential{Home: home, Node: k.self, By: b.self, Term: 1, Silent: true}) || k.knows(home) != "" || !k.isKept(home) {
 		t.Errorf("it is written down as %+v, and known by %q", is, k.knows(home))
 	}
 	if all, _, _ := k.runs.reserved(""); all != 0 {
@@ -1162,4 +1163,362 @@ func TestAHomeIsRemovedThatWasAtANodeWhichIsGoneForGood(t *testing.T) {
 	}
 	must(t, a.Pool.Untrust(t.Context(), k.self))
 	must(t, a.Forget(t.Context(), home))
+}
+
+// A node says of its home an epoch or a term that there is none of, in whatever it says: nothing
+// is written down of it, and nothing done.
+func TestWhatIsOfNoEpochIsNotHeeded(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	was := k.credential(home, k)
+	for _, kind := range []string{asksProvision, asksReserve, asksRevoke, asksForget} {
+		for _, q := range []ask{{Epoch: -1 << 63}, {Epoch: -1}, {}, {Epoch: store.MostEpoch}, {Epoch: 1<<53 - 1}, {Epoch: 1<<63 - 1}, {Term: -1, Epoch: 9}, {Term: store.MostEpoch, Epoch: 9}, {Term: 1<<63 - 1, Epoch: 9}} {
+			q.Once, q.Secret, q.Memory, q.Processors = "x", control.Secret(strings.Repeat("0a", 32)), gib, 1
+			text, err := a.says(k.self, kind, home, q)
+			must(t, err)
+			if is, err := a.sent(k, text); err != nil || is.Is != failed || k.credential(home, k) != was || k.knows(home) != "" || !k.isKept(home) {
+				t.Errorf("%s of epoch %d of term %d is answered %+v, %v, and it is %+v", kind, q.Epoch, q.Term, is, err, k.credential(home, k))
+			}
+		}
+	}
+}
+
+// again is the home opened at the node of another, closed, and opened once more, after each of
+// the two was started again too, and then removed.
+func (n *node) again(t *testing.T, home string, k *node) {
+	t.Helper()
+	for _, when := range []string{"at first", "and again", "started again", "and once more"} {
+		if when == "started again" {
+			n.ends()
+			k.ends()
+			n.opens()
+			k.opens()
+		}
+		n.sees()
+		asks := n.opened(home)
+		asks.is(when, asks.place(question{node: k.self}), placed, k)
+		n.over(asks.opening)
+		n.settle(t.Context())
+		if k.knows(home) != "" || n.credential(home, k).Live {
+			t.Errorf("%s: it is over, and is known there still: %+v, and here %+v", when, k.credential(home, k), n.credential(home, k))
+		}
+	}
+	defer k.passes()()
+	if err := n.Forget(t.Context(), home); err != nil || k.isKept(home) {
+		t.Errorf("what it keeps is not deleted: %v", err)
+	}
+}
+
+// A node says of its home an epoch a few short of the last there is, or that very one, and an
+// opening that there never was. Whoever has the home next is not told of it: it is counted from
+// the start, at both ends, and has the home placed and removed there as often as it likes.
+func TestTheNextNodeCountsFromTheStart(t *testing.T) {
+	t.Parallel()
+	for what, comes := range map[string]func(t *testing.T, a, b, k *node){
+		"it is signed over": func(t *testing.T, a, b, _ *node) { goes(t, home, a, b) },
+		"the operator says so": func(t *testing.T, a, b, k *node) {
+			b.has(home)
+			must(t, k.Rebind(t.Context(), home, b.self))
+		},
+		"it is signed over, and the operator says so too": func(t *testing.T, a, b, k *node) {
+			goes(t, home, a, b)
+			b.settle(t.Context())
+			must(t, k.Rebind(t.Context(), home, b.self))
+		},
+	} {
+		for _, short := range []int64{1, 2, 3, 4} {
+			t.Run(fmt.Sprintf("%s, %d before the end", what, short), func(t *testing.T) {
+				t.Parallel()
+				a, k := remote(t)
+				b := begins(t, "b", 0)
+				trust(t, b, k)
+				text, err := a.says(k.self, asksRevoke, home, ask{Once: "x", Epoch: store.MostEpoch - short, Opening: a.lastOf(home)})
+				must(t, err)
+				if is, err := a.sent(k, text); err != nil || is.Is != done {
+					t.Fatalf("it is answered %+v, %v", is, err)
+				}
+				comes(t, a, b, k)
+				b.again(t, home, k)
+				if is := k.credential(home, k); is.By != b.self || is.Term != 1 || is.Epoch > 99 {
+					t.Errorf("it is counted by %+v", is)
+				}
+			})
+		}
+	}
+}
+
+// Both nodes are at the end of what they count by, whatever had them be: the one that keeps the
+// home there says who may help. Once its operator has, both begin anew.
+func TestBothNodesCountAnewByTheOperatorsWord(t *testing.T) {
+	t.Parallel()
+	for _, short := range []int64{0, 1, 2, 3} {
+		t.Run(fmt.Sprintf("%d before the end", short), func(t *testing.T) {
+			t.Parallel()
+			a, k := remote(t)
+			at := store.Behind{Epoch: store.MostEpoch - 1 - short}
+			must(t, k.rows.Heed(store.Credential{Home: home, Node: k.self, By: a.self, Epoch: at.Epoch}, a.key.Public(), true, nil))
+			a.sees()
+			for short := short; ; short-- {
+				asks := a.opened(home)
+				got := asks.place(question{node: k.self})
+				a.over(asks.opening)
+				if got.Is != placed {
+					break
+				}
+				if short <= 0 {
+					t.Fatal("it is given a place by an epoch after the last")
+				}
+				a.settle(t.Context())
+			}
+			if err := a.erases(t.Context(), seat{home, k.self}); err == nil || !strings.Contains(err.Error(), "`cyfr-hostd node rebind "+home+" "+a.self+"`") {
+				t.Errorf("why it is not deleted: %v", err)
+			}
+			must(t, k.Rebind(t.Context(), home, a.self))
+			a.again(t, home, k)
+			if is := k.credential(home, k); is.By != a.self || is.Term != 1 || is.Epoch > 99 {
+				t.Errorf("it is counted by %+v", is)
+			}
+		})
+	}
+}
+
+// keepsake is the book of a node that shows what it has kept, and not what stands by the claim.
+type keepsake struct {
+	*places.Book
+	shown [][]byte
+}
+
+func (k *keepsake) Handovers(context.Context, string) ([][]byte, error) { return k.shown, nil }
+
+// A node had the home once and handed it to a fourth, which has kept what was signed for it. The
+// home went on, came to that node again and left it, while the one that keeps its disks was away.
+// Whoever of them speaks first once that is back, and whomever its operator named: what was signed
+// long ago has the fourth get nothing of the home, and who has the home is heeded.
+func TestAnOldHandoverIsOfNoUseWhoeverSpeaksFirst(t *testing.T) {
+	t.Parallel()
+	silent := func(*testing.T, *node, *node) {}
+	leaves := func(t *testing.T, b, _ *node) { b.settle(t.Context()) }
+	for what, one := range map[string]struct {
+		// names is whether the operator named the node between, and early whether that spoke
+		// while it had the home.
+		names, early bool
+		speaks       func(t *testing.T, b, c *node)
+	}{
+		"nobody has spoken yet":                     {speaks: silent},
+		"it spoke while it had the home":            {speaks: silent, early: true},
+		"the one that has the home spoke first":     {speaks: func(t *testing.T, b, c *node) { c.settle(t.Context()); b.settle(t.Context()) }},
+		"it speaks once the home has left it":       {speaks: leaves},
+		"so, and the operator had named it":         {speaks: leaves, names: true},
+		"it is named, and nobody has spoken of yet": {speaks: silent, names: true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			a, k := remote(t)
+			b, c, d := begins(t, "b", 0), begins(t, "c", 0), begins(t, "d", 0)
+			for _, one := range []*node{b, c, d} {
+				trust(t, one, k)
+			}
+			old := signs(t, b, home, d.self, 2)
+			goes(t, home, a, b)
+			if one.names {
+				must(t, k.Rebind(t.Context(), home, b.self))
+			}
+			if one.early {
+				b.settle(t.Context())
+			}
+			goes(t, home, b, c)
+			one.speaks(t, b, c)
+			d.has(home)
+			d.Book = &keepsake{d.book(), [][]byte{old}}
+			d.sees()
+			asks := d.opened(home)
+			if got := asks.place(question{node: k.self}); got.Is == placed || k.credential(home, k).By == d.self {
+				t.Errorf("it gets a place by what was signed two moves ago: %s, and the home is known by %+v", got.Is, k.credential(home, k))
+			}
+			d.over(asks.opening)
+			d.settle(t.Context())
+			defer k.passes()()
+			if err := d.Forget(t.Context(), home); !k.isKept(home) {
+				t.Errorf("it has had the home's disks deleted: %v", err)
+			}
+			c.settle(t.Context())
+			is := k.credential(home, k)
+			if (is.By != c.self) != one.names {
+				t.Errorf("the one that has the home is not heeded: %+v", is)
+			}
+			if one.names && !is.Silent {
+				t.Errorf("the one that the operator named has said no opening, and is taken to have: %+v", is)
+			}
+			// The operator names who has it, where they had named another.
+			must(t, k.Rebind(t.Context(), home, c.self))
+			c.sees()
+			has := c.opened(home)
+			has.is("who has the home", has.place(question{node: k.self}), placed, k)
+			c.over(has.opening)
+		})
+	}
+}
+
+// unread has the homes not be read, once.
+type unread struct {
+	Rows
+	was bool
+}
+
+func (r *unread) Homes() ([]store.Home, error) {
+	if !r.was {
+		r.was = true
+		return nil, errors.New("the disk says no")
+	}
+	return r.Rows.Homes()
+}
+
+// A node cannot read what homes it has at the moment that it is to say which opening it has one
+// by. It says nothing then, and says it the next time: that is not taken for a home that it has
+// not, nor for an opening.
+func TestWhatIsNotReadIsNotSaid(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	goes(t, home, a, b)
+	b.settle(t.Context())
+	old, err := b.Book.Handovers(t.Context(), home)
+	must(t, err)
+	taken(t, home, b, a)
+	must(t, k.Rebind(t.Context(), home, a.self))
+	was := k.credential(home, k)
+	rows := &unread{Rows: a.Rows}
+	a.Rows = rows
+	for _, when := range []string{"it is not read", "it is"} {
+		a.settle(t.Context())
+		if err := k.rows.Whose(home, k.self, b.self, true, old); !errors.As(err, new(*store.Elses)) {
+			t.Errorf("%s: what the node before was given counts: %v", when, err)
+		}
+		if is := k.credential(home, k); when == "it is not read" && (!rows.was || is != was || !a.credential(home, k).Live) || when == "it is" && (is.Silent || is.Opening != a.lastOf(home)) {
+			t.Errorf("%s: it is %+v there, and %+v here", when, is, a.credential(home, k))
+		}
+	}
+}
+
+// A home is open, with something at K, and K goes away. The home goes on from b to c, and b has to
+// do with it again since: it stands by for c, tries to take the home over, or is to have it again.
+// How far the home has come at c is known to b by that, and is no opening of b's. K is back, and b
+// speaks first: nothing of the home is to be known there by its word any more. Who has the home
+// has it there all the same, and by nobody's `node rebind`.
+func TestANodeThatWaitsForAHomeLocksNobodyOut(t *testing.T) {
+	t.Parallel()
+	row := store.Home{ID: home, Host: home + ".example", State: store.Standby, UIDCyfrd: 50_100, UIDTeller: 50_101, Folder: "/srv/again", Replicated: true}
+	stands := func(t *testing.T, b, c *node) store.Stand {
+		stand := store.Stand{ID: strings.Repeat("0", 32), Home: home, Host: row.Host, Primary: c.self, Node: b.self, State: store.StandbyStanding, Started: 1}
+		must(t, b.rows.StandBy(row, false, nil, stand, c.key.Public()))
+		return stand
+	}
+	hears := func(t *testing.T, b, c *node) {
+		_, err := b.rows.Witness(home, store.Mark{Generation: c.lastOf(home)})
+		must(t, err)
+	}
+	takes := func(t *testing.T, b, c *node) {
+		stand := stands(t, b, c)
+		hears(t, b, c)
+		stand.State, stand.Pinned = store.StandbyTaking, "a-version"
+		must(t, b.rows.MoveStand(stand))
+	}
+	comes := func(t *testing.T, b, c *node) store.Transfer {
+		moving := row
+		moving.State = store.Moving
+		transfer := store.Transfer{ID: strings.Repeat("0", 32), Home: home, Host: row.Host, From: c.self, To: b.self, State: store.TransferPreparing, Started: 1}
+		must(t, b.rows.Expect(moving, false, nil, transfer, c.key.Public()))
+		return transfer
+	}
+	for what, does := range map[string]func(t *testing.T, b, c *node){
+		"it has no part in it any more": func(*testing.T, *node, *node) {},
+		"it stands by":                  func(t *testing.T, b, c *node) { stands(t, b, c); hears(t, b, c) },
+		"it stands by, and has not heard how far the home has come": func(t *testing.T, b, c *node) { stands(t, b, c) },
+		"it tries to take the home over":                            takes,
+		"it did, and what it made is taken away": func(t *testing.T, b, c *node) {
+			takes(t, b, c)
+			must(t, b.rows.Move(home, store.Removed))
+		},
+		"it is to have the home again": func(t *testing.T, b, c *node) { comes(t, b, c) },
+		"it was offered the home, which stays where it is": func(t *testing.T, b, c *node) {
+			transfer := comes(t, b, c)
+			hears(t, b, c)
+			transfer.State, transfer.Predecessor = store.TransferHandedOff, c.lastOf(home)
+			must(t, b.rows.MoveTransfer(transfer))
+		},
+	} {
+		for by, first := range map[string]bool{"by its own word": false, "by the word of the one before": true} {
+			t.Run(what+", and it is known "+by, func(t *testing.T) {
+				t.Parallel()
+				a, k := remote(t)
+				b, c := begins(t, "b", 0), begins(t, "c", 0)
+				trust(t, b, k)
+				trust(t, c, k)
+				if first {
+					k.ends()
+					goes(t, home, a, b)
+				} else {
+					goes(t, home, a, b)
+					b.sees()
+					asks := b.opened(home)
+					asks.is("where it was", asks.place(question{node: k.self}), placed, k)
+					k.ends()
+					b.over(asks.opening)
+				}
+				goes(t, home, b, c)
+				c.claims(home, c.lastOf(home)+3, "") // It was open there since.
+				does(t, b, c)
+				k.opens()
+				b.settle(t.Context())
+				c.sees()
+				asks := c.opened(home)
+				asks.is("where its disks are", asks.place(question{node: k.self}), placed, k)
+				if is := k.credential(home, k); is.By != c.self || is.Opening != c.lastOf(home) {
+					t.Errorf("it is known by %+v", is)
+				}
+				c.over(asks.opening)
+				c.settle(t.Context())
+				defer k.passes()()
+				if err := c.Forget(t.Context(), home); err != nil || k.isKept(home) {
+					t.Errorf("what it keeps there is not deleted: %v", err)
+				}
+			})
+		}
+	}
+}
+
+// A home comes back to a node that had it before. Until it is open there that node says nothing
+// for it, and says which opening it has the home by as soon as it is: what it signed as it had it
+// before is of no use from then on.
+func TestAHomeThatComesBackIsSpokenForOnceItIsOpen(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	b, c := begins(t, "b", 0), begins(t, "c", 0)
+	trust(t, b, k)
+	trust(t, c, k)
+	goes(t, home, a, b)
+	b.settle(t.Context())
+	goes(t, home, b, c)
+	old, err := c.Book.Handovers(t.Context(), home)
+	must(t, err)
+	trust(t, c, b)
+	last := c.lastOf(home)
+	c.claims(home, last, b.self)
+	must(t, errors.Join(c.rows.Move(home, store.Moving), c.book().Passes(t.Context(), home, b.self, last)))
+	b.has(home)
+	must(t, errors.Join(b.rows.Move(home, store.Moving), b.book().Takes(t.Context(), home, c.self, last, true)))
+	b.settle(t.Context())
+	if is, owed := k.credential(home, k), b.credential(home, k); is.By != b.self || is.Opening >= last || !owed.Live {
+		t.Errorf("while it is on its way it is known by %+v, and %+v is still to be said", is, owed)
+	}
+	b.claims(home, last+1, "")
+	b.wasOpen(home)
+	b.settle(t.Context())
+	if is, owed := k.credential(home, k), b.credential(home, k); is.By != b.self || is.Opening != last+1 || owed.Live {
+		t.Errorf("once it was open it is known by %+v, and %+v is still to be said", is, owed)
+	}
+	if err := k.rows.Whose(home, k.self, c.self, true, old); !errors.As(err, new(*store.Elses)) {
+		t.Errorf("what it signed as it had it before counts: %v", err)
+	}
 }

@@ -90,7 +90,7 @@ func (e *Standbys) clears(row store.Stand, there []string) error {
 				return nil // That node does once it has heard why.
 			}
 			if has(appoint) {
-				return e.refuses(row)
+				return e.refuses(e.ctx, row)
 			}
 		}
 	}
@@ -179,21 +179,21 @@ func (e *Standbys) declines(row store.Stand, why error) error {
 		e.mu.Unlock()
 		return err
 	}
-	return e.refuses(row)
+	return e.refuses(e.ctx, row)
 }
 
 // before is why a node does not stand by where that is not known any more.
 const before = "it was so before that node was started last: why is in its log"
 
 // refuses tells the other node that this one does not stand by, and why.
-func (e *Standbys) refuses(row store.Stand) error {
+func (e *Standbys) refuses(ctx context.Context, row store.Stand) error {
 	e.mu.Lock()
 	why := e.lately[row.ID]
 	e.mu.Unlock()
 	if why == "" {
 		why = before
 	}
-	return e.says(e.ctx, row, refused, said{Why: why})
+	return e.says(ctx, row, refused, said{Why: why})
 }
 
 // ErrNone is of a home that no node stands by for, as far as this one knows.
@@ -296,6 +296,13 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 		done()
 		return ErrNone
 	}
+	if row.Restored != 0 {
+		if err := e.settles(ctx, t, row, true); err != nil || e.row(t).State.Finished() {
+			done()
+			return err
+		}
+		row = e.row(t)
+	}
 	if row.Primary == e.self {
 		row.State = store.StandbyClearing
 		err := e.is(t, row)
@@ -323,8 +330,38 @@ func (e *Standbys) Clear(ctx context.Context, home string) error {
 	if err := e.leaves(ctx, t, row, "that node's operator has it stand by no more"); err != nil {
 		return err
 	}
-	if err := e.refuses(row); err != nil {
+	if err := e.refuses(ctx, row); err != nil {
 		e.Log.Warn("the other node is told later that this one does not stand by", "standby", row.ID, "why", err)
+	}
+	return nil
+}
+
+// Clears is Clear on a node where no standby goes on, since hostd.db was put back and homes are
+// held yet: one whose files are lost can be declared no more, and is not removed while a node
+// stands by for it. What the home is by now ends the standby (settles).
+func Clears(ctx context.Context, config Config, home string) error {
+	e := still(config)
+	defer e.end()
+	rows, err := e.Rows.Standbys()
+	if err != nil {
+		return err
+	}
+	i := slices.IndexFunc(rows, func(row store.Stand) bool { return row.Home == home && !row.State.Finished() && e.own(row) })
+	if i < 0 {
+		return ErrNone
+	}
+	t := of(rows[i])
+	e.under[t.ID] = t
+	if t.Primary != e.self {
+		return e.Clear(ctx, home)
+	}
+	stop := context.AfterFunc(ctx, e.end)
+	defer stop()
+	if err := e.settles(ctx, t, rows[i], true); err != nil || e.row(t).State.Finished() {
+		return err
+	}
+	if err := e.once(t); err != nil {
+		return fmt.Errorf("it is written down, and done once this is typed again: %w", err)
 	}
 	return nil
 }
@@ -347,6 +384,9 @@ func (e *Standbys) TakeOver(ctx context.Context, home string) error {
 	row := e.row(t)
 	if row.State.Finished() {
 		return ErrNone
+	}
+	if row.Restored == store.Before {
+		return e.again(ctx, t, row)
 	}
 	if row.State == store.StandbyTaking {
 		// It was begun before. Where the home is this node's by that, or opens still,
@@ -372,14 +412,17 @@ func (e *Standbys) TakeOver(ctx context.Context, home string) error {
 		return err
 	}
 	e.Log.Warn("a home is taken over from the node that has it", "standby", row.ID, "home", row.Home, "primary", row.Primary)
+	return e.tries(ctx, t, row, version)
+}
+
+// tries has a home open here that is taken over, and has it be known why where it does not.
+func (e *Standbys) tries(ctx context.Context, t *under, row store.Stand, version string) error {
 	e.shuts(t, "")
-	if err := e.opens(ctx, t, row, version); err != nil {
-		if e.ctx.Err() == nil {
-			e.shuts(t, letters.Printed(err.Error()))
-		}
-		return err
+	err := e.opens(ctx, t, row, version)
+	if err != nil && e.ctx.Err() == nil {
+		e.shuts(t, letters.Printed(err.Error()))
 	}
-	return nil
+	return err
 }
 
 // Listed is a standby as its operator is told of it.
@@ -403,7 +446,7 @@ func (e *Standbys) List() ([]Listed, error) {
 	for i, one := range all {
 		// By the state that was read, which may be another by now.
 		if t := e.under[one.ID]; t != nil {
-			all[i].Stood, all[i].Why = t.watch.stood(), cmp.Or(t.why, t.shut)
+			all[i].Stood, all[i].Why = t.watch.Stood(), cmp.Or(t.why, t.shut)
 		} else if one.State.Finished() {
 			all[i].Why = e.lately[one.ID]
 		}

@@ -13,8 +13,9 @@ use prima::confirm::{Detail, MAX_ITEMS};
 use prima::teller::CredentialKind;
 use prima::{Class, Reason, Refusal};
 
+use crate::called::quoted;
 use crate::cards::Also;
-use crate::deck::{self, Goes, Stands, inert};
+use crate::deck::{self, Goes, MAX_VALUE_CHARS, Stands, inert, shortened};
 use crate::grants;
 use crate::handlers::{kind_named, paths_said};
 use crate::rows::{EntryRow, EntryState};
@@ -171,6 +172,7 @@ fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Wa
         let ways = given.iter().filter(|(_, it)| *it == goes);
         let ways: BTreeSet<_> = ways
             .map(|(answer, _)| format!("{}: {}", answer.named, answer.about))
+            .map(|said| shortened(&said, MAX_VALUE_CHARS))
             .collect();
         if each.len() > MAX_ITEMS || ways.len() > MAX_ITEMS {
             return Err(TOO_MANY);
@@ -238,7 +240,7 @@ pub(crate) fn instead(
     }
     // What is shown leaves out what nobody would see: it is held to as kept.
     let kept: Vec<_> = was.iter().map(|it| (it.name, it.items.clone())).collect();
-    let of = format!("{}. {fate}", inert(&held.name));
+    let of = format!("{}. {fate}", quoted(&held.name));
     let mut shown = vec![Also::says("was_called", "Takes the place of", of)];
     shown.extend(was.into_iter().map(Was::shown));
     Stands::of(shown, &(held.id, &held.name, kept))

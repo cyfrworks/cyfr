@@ -67,6 +67,20 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 /** A title somebody wrote, as it is compared and shown everywhere: on one line, and nothing in it that nobody sees. None where nothing is left. */
 export const titled = (title: string | undefined): string | undefined => (title === undefined ? undefined : asRead(title.replace(/[\s\u2028\u2029]/g, " ").replace(UNSEEN, "")) || undefined);
 
+/** The most characters of what somebody wrote that are said between marks, and compared, with a sign where it goes on: a card of the home's has room for no more. */
+const MOST_QUOTED = 120;
+/** `text` between marks, with none of them in it: whatever somebody wrote there is taken for no other words. None where nothing of it is seen. */
+const withinMarks = (text: string | undefined): string | undefined => {
+  const seen = titled(text);
+  if (seen === undefined) return undefined;
+  const all = [...seen];
+  const said = all.length <= MOST_QUOTED ? seen : `${all.slice(0, MOST_QUOTED - 1).join("")}…`;
+  return `“${said.replace(/[“”„‟"]/g, "'")}”`;
+};
+
+/** What a credential is called among other words: whatever its name is, it is taken for none of them, nor for where the credential goes. By itself, in a field or a row, a name stands as it is. */
+export const quoted = (name: string): string => withinMarks(name) ?? "No name";
+
 /** When `id` was given, in milliseconds: it is a UUIDv7, whose first 48 bits are that time. */
 export const givenAt = (id: string): number => parseInt(letters(id).slice(0, 12), 16);
 /** When something was begun, as the id it was given then says. */
@@ -81,23 +95,33 @@ export function told<One extends { words: string }>(these: One[], more: (one: On
  * `threads` to choose among. Each says first what kind it is and who else sits
  * in it, as the home has them, and then its title, as a title: whatever
  * somebody wrote there is taken for no person. Those that read alike say when
- * they were begun.
+ * they were begun, and are numbered where that is the same too: no two stand
+ * anywhere in the same words.
  */
-export function sharedThreads(threads: readonly Sits[], name: (person: string) => string): Choice[] {
+export function sharedThreads(threads: readonly Sits[], name: (person: string) => string): readonly Choice[] {
   const these = threads.map(({ thread, kind, title, others = [], seated = 1 }) => {
     const who = among(others, seated - 1, name);
     const sits = kind === "pair" ? `With ${who ?? "one person"} alone` : `Group with ${who ?? "nobody else"}`;
-    // The marks around a title are in none.
-    const called = titled(title)?.replace(/[“”„‟"]/g, "'");
-    return { thread, words: called === undefined ? sits : `${sits}: “${called}”` };
+    const called = withinMarks(title);
+    return { thread, words: called === undefined ? sits : `${sits}: ${called}` };
   });
   told(these, ({ thread }) => `, begun ${begun(thread)}`);
-  return these.map(({ thread, words }) => [thread, words]);
+  return apart(these.map(({ thread, words }) => [thread, words]));
 }
 
-/** `choices` as they are shown beside what a picker says of itself, `own`, of which no two read alike: what still would is numbered, in an order that does not change with the list's. */
-export function apart(choices: readonly Choice[], own: readonly string[]): readonly Choice[] {
-  const read = choices.map(([of, words]): Choice => [of, asRead(words)]);
+/** What something is called whose name shows nothing. */
+const NAMELESS = "No name";
+/**
+ * What each of `choices` is called wherever it stands: as its name is seen, and
+ * with a number where another's is seen the same, in an order that does not
+ * change with the list's. No number is one that something else is called by, of
+ * them or of what a picker says of itself, `own`. A row, an option, a button or
+ * what is said aloud of one is made with that, and never with the name it was
+ * given: so no two of them are told apart by something nobody sees. What a home
+ * has spelled out already is `seen` as it is.
+ */
+export function apart(choices: readonly Choice[], own: readonly string[] = [], seen: (words: string) => string = (words) => titled(words) ?? NAMELESS): readonly Choice[] {
+  const read = choices.map(([of, words]): Choice => [of, seen(words)]);
   const alike = new Map<string, string[]>();
   for (const [of, words] of read) alike.set(words, [...(alike.get(words) ?? []), of].sort());
   /** Every label there is: a number is given only where nobody else is called just that. */
@@ -115,3 +139,6 @@ export function apart(choices: readonly Choice[], own: readonly string[]): reado
   }
   return read.map(([of, words]) => [of, shown.get(of) ?? words]);
 }
+
+/** `credentials`, each by its id and its name, as they are called among other words: by their names between marks, with a number behind them where another reads alike. */
+export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, quoted(name)]));

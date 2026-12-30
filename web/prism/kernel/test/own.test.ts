@@ -5,6 +5,7 @@
 // acts for its person.
 
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { GUARD_MS, Guard } from "../src/cards.ts";
@@ -12,6 +13,7 @@ import { Confirmations } from "../src/confirm.ts";
 import { Forms } from "../src/forms.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { showOwn } from "../src/own.ts";
+import { titled } from "../../shared/src/names.ts";
 import { fakeDocument, type FakeElement, FakeStore, type Json, send, settle, wired, known } from "./fakes.ts";
 
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
@@ -37,6 +39,8 @@ const HELD: Record<string, Json> = {
   },
   "athanor.get": { athanor: { administrator: true } },
 };
+/** What a home says that does not do what it is asked just now. */
+const refusal: Json = { refusal: { class: "busy", reason: "busy", message: "Not now.", stage: "handler" } };
 /** Standing answers, a page at a time. */
 const ANSWERS = [
   { answer: "a1", line: "ask", verdict: "allow", caller: "r:local.http", about: "drop_table", may_be_for_any: true },
@@ -248,4 +252,54 @@ test("an invitation's link is said once, and only an administrator invites", asy
   send(page);
   assert.deepEqual(await answer(), [["invitation.create", { label: "Sam" }]]);
   assert.equal(page.querySelectorAll("p").find((made) => made.getAttribute("class") === "link")?.textContent, `https://home.example/invite#${code}`);
+});
+
+test("no two things of the page are called the same, and each button is of what its row says", async () => {
+  // Three are seen the same, however they are written, and one is called as the first of them would be numbered.
+  const names = ["Laptop", "Lap\u200btop", " Laptop", "Laptop (1 of 3)", "Phone"];
+  const called = ["Laptop (1 of 3) (2)", "Laptop (2 of 3)", "Laptop (3 of 3)", "Laptop (1 of 3)", "Phone"];
+  const [devices, chats, entries] = [
+    names.map((name, nth) => ({ at: nth, device: `k${nth}`, name })),
+    names.map((label, nth) => ({ channel: fixtureId("std", nth + 1), platform: "external", label, state: "active", allow_once: false, chat: `at ${nth}` })),
+    names.map((name, nth) => ({ entry: fixtureId("ent", nth + 1), name, state: "suspended" })),
+  ];
+  for (const turned of [false, true]) {
+    const listed = <One>(all: One[]) => (turned ? [...all].reverse() : all);
+    const { rows, pass, answer } = await shown({
+      "pairing.waiting": { ok: { waiting: { devices: listed(devices.slice(0, 2)) } } },
+      // One that asks to come in and one that is here are told apart as well.
+      "session.list": { ok: { listed: { more: false, sessions: [], devices: listed(devices.slice(2)).map((one) => ({ ...one, state: "suspended", calls_itself: "Lap\u200btop" })) } } },
+      "system.answers": { ok: { answers: { more: false, answers: listed(names.map((name, nth) => ({ answer: `a${nth}`, line: "ask", verdict: "allow", caller: "Your Aqua", about: titled(name), may_be_for_any: false }))) } } },
+      "channel.list": { ok: { channels: { more: false, channels: listed(chats) } } },
+      "vault.list": { ok: { entries: { more: false, entries: listed(entries) } } },
+      "pairing.settle": refusal, "pairing.readmit": refusal, "system.forget": refusal, "channel.update": refusal, "system.reenable": refusal,
+    });
+    const says = rows().map((row) => row.querySelectorAll("p")[0]?.textContent as string);
+    assert.equal(new Set(says).size, says.length);
+    const does = async (name: string, stands: string, label: string) => {
+      const at = says.findIndex((words) => (stands === "" ? words === name : words.startsWith(`${name}${stands}`)));
+      pass();
+      rows()[at]?.querySelectorAll("button").find((made) => made.textContent === label)?.click();
+      await settle();
+      return (await answer())[0]?.[1];
+    };
+    for (const [nth, name] of called.entries()) {
+      const isIn = nth >= 2;
+      assert.deepEqual(await does(name, isIn ? ", which calls itself Laptop now, put out" : " asks", isIn ? "Let back in" : "Let in"), { device: `k${nth}`, ...(isIn ? {} : { verdict: "admit" }) });
+      assert.deepEqual(await does(name, " at ", "Pause"), { channel: fixtureId("std", nth + 1), paused: true });
+      assert.deepEqual(await does(name, " suspended", "Use again"), { item: fixtureId("ent", nth + 1) });
+      assert.deepEqual(await does(`Your Aqua always allowed: ${name}`, "", "Forget"), { answer: `a${nth}` });
+    }
+  }
+});
+
+test("what is allowed for good is said to the last space, as the card said it", async () => {
+  const about = ["Write data/a b.md", "Write data/a  b.md", "Write data/a b.md"];
+  const answers = about.map((about, nth) => ({ answer: `a${nth}`, line: "storage", verdict: "allow", caller: "Your Aqua", about, may_be_for_any: false }));
+  const { rows } = await shown({ "system.answers": { ok: { answers: { more: false, answers } } } });
+  const said = rows().map((row) => row.querySelectorAll("p")[0]?.textContent).filter((words) => words?.includes("data/a"));
+  assert.deepEqual(said, ["Write data/a b.md (1 of 2)", "Write data/a  b.md", "Write data/a b.md (2 of 2)"].map((it) => `Your Aqua always allowed: ${it}`));
+  // A browser folds spaces wherever its style does not keep them.
+  const style = readFileSync(new URL("../src/kernel.css", import.meta.url), "utf8");
+  assert.match(style, /(^|, )\.row p[^{]*\{ white-space: pre-wrap; \}/m);
 });

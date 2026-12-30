@@ -5,9 +5,10 @@ import assert from "node:assert/strict"
 import {readFileSync} from "node:fs"
 import {describe, test} from "node:test"
 
-import {unb64} from "../src/encoding.js"
+import {jcs, sha256, unb64} from "../src/encoding.js"
 import {ed25519Key} from "../src/identity.js"
-import {REFUSALS, compose, handleAnswer, readToSign, refusal, signWith} from "../src/registry.js"
+import {REFUSALS, compose, handleAnswer, refusal, sent, signWith, signingBytes, tokensAnswer} from "../src/registry.js"
+import {verifyAssertion} from "../src/webauthn.js"
 
 const vectors = JSON.parse(readFileSync(new URL("../../../contracts/vectors/registry_wire.json", import.meta.url), "utf8"))
 
@@ -31,17 +32,40 @@ describe("registry_wire.json", () => {
     }
   })
 
-  test("reads every Ed25519-signed request, without its signer and sig, as one to sign", () => {
-    for (const [name, {request}] of Object.entries(vectors.requests)) {
-      if (typeof request.sig !== "string") continue
-      const {signer: _signer, sig: _sig, ...toSign} = request
-      assert.equal(readToSign(toSign), toSign, name)
+  test("composes each request about tokens as its passkey signed it, byte for byte", async () => {
+    const {public: point, kid} = vectors.keys.passkey_1
+    const {directory, host} = vectors.verify[0].registry
+    for (const name of ["tokens_mint", "tokens_mint_publisher", "tokens_list", "tokens_revoke"]) {
+      const {request} = vectors.requests[name]
+      const {registry, operation, identifier, nonce, expires_at, body, sig} = request
+      const unsigned = compose({registry, operation, identifier, signer: kid, nonce: unb64(nonce, 16), now: expires_at - 120000, body})
+      assert.equal(sent({...unsigned, sig}), jcs(request), name)
+      const proof = Object.fromEntries(Object.entries(sig).map(([part, text]) => [part, unb64(text, 1, 16384)]))
+      assert.equal(await verifyAssertion(proof, unb64(point, 65), await sha256(signingBytes(request)), directory, host), "ok", name)
     }
   })
 
   test("reads each handle answer for the handle and registry asked, or its refusal", () => {
     for (const {name, bytes, handle, registry, result, error} of vectors.answers) {
       assert.deepEqual(handleAnswer(bytes, handle, registry), result ? {answer: result} : {error}, name)
+    }
+  })
+
+  test("reads each answer about tokens for its operation, or its refusal", () => {
+    for (const {name, operation, bytes, result, error} of vectors.tokens) {
+      assert.deepEqual(tokensAnswer(bytes, operation), result ? {answer: result} : {error}, name)
+      if (result) assert.equal(`${jcs(result)}\n`, bytes, name)
+    }
+  })
+
+  test("takes as a token's namespace what is a handle or a publisher, and nothing else", () => {
+    const {result} = vectors.tokens.find(({operation, result}) => operation === "tokens.mint" && result)
+    const reads = (namespace) => Boolean(tokensAnswer(jcs({...result, namespace}), "tokens.mint").answer)
+    const {handles, publishers} = vectors.slugs
+    for (const namespace of [...handles.valid, ...publishers.valid]) assert.equal(reads(namespace), true, namespace)
+    for (const namespace of [...handles.invalid, ...publishers.invalid]) {
+      const other = handles.valid.includes(namespace) || publishers.valid.includes(namespace)
+      assert.equal(reads(namespace), other, namespace)
     }
   })
 

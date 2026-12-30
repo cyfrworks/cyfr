@@ -171,13 +171,20 @@ async function main(browser, proxyPort) {
   assert.equal((await readLog(DIR, identifier)).head, log.head, "a restore of one home changes the account");
   assert.equal((await signIn(page, keys, X)).landed, true);
   const anew = await sessionOf(page, X);
-  assert.deepEqual([await standing(anew), await standing(atY)], [{ [device.kid]: "removed" }, { [device.kid]: "removed" }]);
-  assert.equal((await greets(onX, X).outcome).code, 4401);
+  assert.deepEqual([await standing(anew), await standing(atY)], [{ [device.kid]: "suspended" }, { [device.kid]: "removed" }]);
+  // Its key is listed, so it waits there, which nobody's word unsigned ends.
+  const waitsAnew = greets(onX, X);
+  const toldTo = async () => {
+    for (const until = Date.now() + READ_MS; Date.now() < until; await sleep(50)) if (waitsAnew.channel.log.some(({ type }) => type === "waits")) return "waits";
+    return waitsAnew.channel.log;
+  };
+  assert.equal(await toldTo(), "waits", "a device that a restore put out does not wait for its person");
+  assert.deepEqual((await anew.call("pairing.waiting", {})).waiting.devices, [], "a device that a restore put out is let in as a new one is");
   await readmits(anew);
-  const { channel: chLast } = await greets(onX, X).outcome;
+  const { channel: chLast } = await waitsAnew.outcome;
   assert.ok(chLast, "a device its person let back in after a restore does not stand");
   chLast.close();
-  step("restore: a home put back from a backup lets in no session and no device from before it, and touches neither the account nor the other home");
+  step("restore: a home put back from a backup lets in no session and no device from before it: that waits until its person signs for it, and neither the account nor the other home is touched");
 }
 
 let proxy, browser;

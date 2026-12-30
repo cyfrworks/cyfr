@@ -7,9 +7,11 @@
 #[path = "server/declared.rs"]
 mod declared;
 
+use std::cell::Cell;
 use std::pin::pin;
 use std::sync::Mutex;
 
+use arca::testkit::read_by_hand;
 use opus::ops::{
     ProgramErrors, ToolserverCall, ToolserverCheck, ToolserverCreate, ToolserverDelete,
     ToolserverHandlers, ToolserverInspect, ToolserverList, ToolserverUpdate,
@@ -351,10 +353,17 @@ async fn a_server_that_is_disconnected_stops_its_program() {
     home.uses(json!({ "a": 1 })).await.unwrap();
 }
 
+/// How often somebody began to ask a server of the home in `folder`.
+fn begun(folder: &Path) -> u64 {
+    let looks = read_by_hand(folder, "SELECT sum(looks) FROM opus_tool_asks");
+    looks[0][0].1.parse().unwrap()
+}
+
 /// Two ask a server what it offers: one who has waited `waits` times as its
 /// program is changed, and then one who asks it as it is since. The second is
-/// told how it stands. It answers whether the first was told that it changed.
-async fn asked_across_a_change(waits: usize) -> bool {
+/// told how it stands. So is the first, unless they had begun before the change:
+/// they are told of that.
+async fn asked_across_a_change(waits: usize) {
     let folder = Folder::new();
     let backends = FakeBackends::serve().await;
     let at = backends.address();
@@ -363,21 +372,33 @@ async fn asked_across_a_change(waits: usize) -> bool {
     told.greets_with(Greets::Never);
     let made = home.signs_for(&server(), false).await;
     home.connects().await.unwrap();
+    let at_first = begun(&folder);
     let mut later = pin!(home.checks());
+    let (at_change, has_left) = (Cell::new(None), Cell::new(false));
     let first = held(home.checks(), waits, async {
         let changed = json!({ "program": "tools", "seen": made["created"]["revision"],
             "command": "the-server", "folder": { "scratch": {} },
             "environment": [{ "name": "TZ", "is": { "text": "UTC" } }] });
         home.signs_for(&changed, true).await;
+        at_change.set(Some(begun(&folder)));
         let before = told.greeted();
         tokio::select! {
             _ = &mut later => panic!("it is not greeted yet"),
             () = told.until(|told| told.greeted() > before) => {}
         }
     });
-    // The program answers once the first of them would have left.
+    let first = async {
+        let first = first.await;
+        has_left.set(true);
+        first
+    };
+    // The program answers once the first of them has left, who began before it
+    // was changed, or asks it as it is as well.
     let answers = async {
-        tokio::time::sleep(std::time::Duration::from_millis(1_500)).await;
+        let both = || at_change.get().is_some_and(|at| begun(&folder) == at + 2);
+        while !has_left.get() && !both() {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
         told.greets_with(Greets::Well);
         for (process, _) in home.backends.running() {
             home.backends.has(&process, vec![told.greets_at_last()]);
@@ -386,16 +407,14 @@ async fn asked_across_a_change(waits: usize) -> bool {
     let ((first, _), ()) = tokio::join!(first, answers);
     let connected = json!({ "checked": { "server": "mine", "state": "connected" } });
     assert_eq!(later.await.unwrap(), connected, "held at {waits}");
-    match first {
-        Ok(first) => {
-            assert_eq!(first, connected, "held at {waits}");
-            false
-        }
-        Err(why) => {
-            assert_eq!(refused(&why).1, "server_changed", "held at {waits}");
-            true
-        }
-    }
+    let first = first.map_err(|why| refused(&why).1.to_owned());
+    let has_begun = at_change.get() > Some(at_first);
+    let expected = if has_begun {
+        Err("server_changed".to_owned())
+    } else {
+        Ok(connected)
+    };
+    assert_eq!(first, expected, "held at {waits}");
 }
 
 /// Whoever had a server asked before its program was changed takes nothing from
@@ -405,16 +424,14 @@ async fn an_asking_from_before_a_change_of_its_program_costs_none_from_after_it(
     let all = tokio::task::LocalSet::new();
     let asked = (0..MOST_WAITS).map(|waits| all.spawn_local(asked_across_a_change(waits)));
     let asked: Vec<_> = asked.collect();
-    let mut told = Vec::new();
     all.run_until(async {
         for asked in asked {
-            told.push(asked.await.unwrap());
+            asked.await.unwrap();
         }
     })
     .await;
-    // They were held before they found the server as it was, and after that.
-    assert!(!told[0] && told[MOST_WAITS - 1], "{told:?}");
 }
+
 /// More than whoever asks waits before their asking begins.
 const MOST_WAITS: usize = 6;
 
@@ -840,6 +857,179 @@ async fn a_greeting_that_failed_is_not_kept() {
         home.uses(json!({ "a": 1 })).await.unwrap(),
         json!([{ "a": 1 }])
     );
+}
+
+/// Whoever waits for a start has it made again where it ended by no fault of the
+/// program's before that was greeted, up to three times, and is told then that it
+/// stopped. A use of a program that was changed is not made of what it is since,
+/// and nothing is started more often for it, also where the program ends by itself
+/// just then.
+#[tokio::test]
+async fn a_start_that_is_cut_short_is_made_so_often_and_no_more() {
+    for (is_changed, exits) in [(false, false), (true, false), (true, true)] {
+        let how = format!("changed: {is_changed}, exits: {exits}");
+        let folder = Folder::new();
+        let backends = FakeBackends::serve().await;
+        let at = backends.address();
+        let (home, told) = (Home::within(&folder, backends, at).await, Told::default());
+        told.plays(&home);
+        let made = home.signs_for(&server(), false).await;
+        home.connects().await.unwrap();
+        home.uses(json!({})).await.unwrap();
+        // It ran well for long enough to be started again at once.
+        home.clock.advance_ms(5 * 60_000);
+        for (process, _) in home.backends.running() {
+            home.backends.has(&process, vec![Does::Exits(0)]);
+        }
+        home.backends.until_running(0).await;
+
+        told.greets_with(Greets::Never);
+        let (before, mut seen) = (told.greeted(), made["created"]["revision"].clone());
+        let mut greeted = before;
+        let mut used = pin!(home.uses(json!({ "a": 1 })));
+        let why = loop {
+            tokio::select! {
+                said = &mut used => break said.unwrap_err(),
+                () = told.until(|told| told.greeted() > greeted) => {}
+            }
+            greeted = told.greeted();
+            assert!(greeted <= before + 3, "{how}");
+            if exits {
+                for (process, _) in home.backends.running() {
+                    home.backends.has(&process, vec![Does::Exits(0)]);
+                }
+            }
+            if is_changed {
+                let changed = json!({ "program": "tools", "seen": seen,
+                    "command": "the-server", "folder": { "scratch": {} },
+                    "environment": [{ "name": "TZ", "is": { "text": format!("UTC-{greeted}") } }] });
+                seen = home.signs_for(&changed, true).await["updated"]["revision"].take();
+            } else {
+                home.backends.starts_again();
+            }
+        };
+        let (times, why) = (told.greeted() - before, refused(&why).1);
+        if is_changed {
+            let whys = ["tool_changed", "tool_server_program_ended"];
+            assert!(whys[..=usize::from(exits)].contains(&why), "{how}: {why}");
+        } else {
+            assert_eq!((times, why), (3, "tool_server_program_ended"), "{how}");
+        }
+    }
+}
+
+/// So does an asking whose start is cut short later: the program had answered its
+/// greeting, and was changed as it was told that it may begin. Whoever asks the
+/// server as it is since is handed nothing of what is over.
+#[tokio::test]
+async fn a_change_as_the_program_is_told_to_begin_costs_nobody_after_it() {
+    let folder = Folder::new();
+    let backends = FakeBackends::serve().await;
+    let at = backends.address();
+    let (home, told) = (Home::within(&folder, backends, at).await, Told::default());
+    told.plays(&home);
+    told.greets_with(Greets::Never);
+    let made = home.signs_for(&server(), false).await;
+    home.connects().await.unwrap();
+    let mut first = pin!(home.checks());
+    tokio::select! {
+        said = &mut first => panic!("{said:?}"),
+        () = told.until(|told| told.greeted() == 1) => {}
+    }
+    home.backends.holds(Operation::Send);
+    let process = home.backends.running().remove(0).0;
+    home.backends.has(&process, vec![told.greets_at_last()]);
+    home.backends.until_heard(Operation::Send).await;
+    let changed = json!({ "program": "tools", "seen": made["created"]["revision"],
+        "command": "the-server", "folder": { "scratch": {} },
+        "environment": [{ "name": "TZ", "is": { "text": "UTC" } }] });
+    home.signs_for(&changed, true).await;
+    told.greets_with(Greets::Well);
+    // The changed program is started though nobody heard yet what the one before
+    // was told.
+    let is_started = async {
+        while home.backends.running().iter().all(|it| it.0 == process) {
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+        home.backends.lets_go(Operation::Send);
+        std::future::pending::<()>().await;
+    };
+    let later = tokio::select! {
+        said = home.checks() => said.unwrap(),
+        () = is_started => unreachable!("it only waits"),
+        () = tokio::time::sleep(std::time::Duration::from_secs(12)) => panic!("{:?}", told.methods()),
+    };
+    assert_eq!(later["checked"]["state"], "connected", "{later:?}");
+    assert_eq!(refused(&first.await.unwrap_err()).1, "server_changed");
+}
+
+/// A program that answers its greeting and ends by itself before it was told that
+/// it may begin is not started again for that use.
+#[tokio::test]
+async fn a_program_that_ends_before_it_may_begin_is_not_started_again() {
+    for exit in [0, 1] {
+        let (home, told) = Home::with_server().await;
+        home.uses(json!({})).await.unwrap();
+        let before = told.greeted();
+        home.backends.starts_again();
+        told.greets_with(Greets::Never);
+        let mut used = pin!(home.uses(json!({ "a": 1 })));
+        tokio::select! {
+            said = &mut used => panic!("{said:?}"),
+            () = told.until(|told| told.greeted() > before) => {}
+        }
+        let process = home.backends.running().remove(0).0;
+        let ends = vec![told.greets_at_last(), Does::Exits(exit)];
+        home.backends.has(&process, ends);
+        told.greets_with(Greets::Well);
+        let why = used.await.unwrap_err();
+        assert_eq!(refused(&why).1, "tool_server_program_ended", "{exit}");
+        assert_eq!(told.greeted() - before, 1, "{exit}");
+    }
+}
+
+/// Nor is one that ended by itself before the service had said that it runs,
+/// whoever asks: it is told of after one start, and by no word of how often it
+/// ended before.
+#[tokio::test]
+async fn a_program_that_ends_as_it_is_opened_is_started_once() {
+    for exit in [0, 1] {
+        for is_used in [true, false] {
+            let how = format!("exit {exit}, used: {is_used}");
+            let (home, starts) = (Home::open().await, Arc::new(Mutex::new(0)));
+            let plays = |home: &Home| {
+                let starts = starts.clone();
+                home.backends.plays("the-server", move || {
+                    let starts = starts.clone();
+                    move |heard: Heard<'_>| match heard {
+                        Heard::Started(_) => {
+                            *starts.lock().unwrap() += 1;
+                            vec![Does::Exits(exit)]
+                        }
+                        _ => Vec::new(),
+                    }
+                });
+            };
+            if is_used {
+                Told::default().plays(&home);
+            } else {
+                plays(&home);
+            }
+            home.creates(&server()).await.unwrap();
+            home.connects().await.unwrap();
+            if is_used {
+                home.uses(json!({})).await.unwrap();
+                home.backends.starts_again();
+                plays(&home);
+                let why = home.uses(json!({ "a": 1 })).await.unwrap_err();
+                assert_eq!(refused(&why).1, "tool_server_program_ended", "{how}");
+            } else {
+                let said = home.checks().await.unwrap();
+                assert_eq!(said["checked"]["state"], "failing", "{how}");
+            }
+            assert_eq!(*starts.lock().unwrap(), 1, "{how}");
+        }
+    }
 }
 
 /// However long a program takes to start, a call waits for it no longer than

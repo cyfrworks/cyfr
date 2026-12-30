@@ -1342,6 +1342,16 @@ test("a thread someone else shared is found in the list, by its title or by who 
   assert.deepEqual(["@bob", "Attic"].map((label) => labels().includes(label)), [false, true]);
 });
 
+test("two of a person's own threads that are titled alike say when each was begun", async () => {
+  const at = (minute: number) => idAt("thr", Date.UTC(2026, 11, 3, 10, minute));
+  const own = (id: string, more: Json) => ({ id, kind: "workspace", title: "Plans", archived: false, at: 1, ...more });
+  const threads = [own(at(1), {}), own(at(2), {}), own(at(3), { title: "Week" }), own(at(4), { kind: "crew", member: "Ada" }), own(at(5), { kind: "crew", member: "Ada" }), own(at(6), { kind: "crew", member: "Bo" })];
+  const { body } = await opened(1200, { "thread.list": ({ archived }: Json) => ({ threads: { threads: archived ? [] : threads } }) });
+  const groups = (body.classed("threads")[0] as Page).classed("thread-group");
+  const said = ["Your threads", "With your crew"].map((title) => groups.find((group) => group.tagged("h2")[0]?.textContent === title)?.classed("thread-link").map((row) => row.classed("begun")[0]?.textContent));
+  assert.deepEqual(said.map((rows) => rows?.map((words) => words && asRead(words))), [[asRead(`Begun ${begun(at(1))}`), asRead(`Begun ${begun(at(2))}`), undefined], [asRead(`Begun ${begun(at(4))}`), asRead(`Begun ${begun(at(5))}`), undefined]]);
+});
+
 test("groups that read alike in the list say when each was begun, and no other thread does", async () => {
   const at = (minute: number) => idAt("sth", Date.UTC(2026, 11, 3, 10, minute));
   const sits = (thread: string, more: Json) => ({ thread, kind: "group", seated: 1, others: [], archived: false, aqua_listens: true, ...more });

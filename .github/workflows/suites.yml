@@ -336,12 +336,38 @@ jobs:
         run: go vet ./...
 
       - name: Test the daemon, and have it wake twenty homes at once
-        run: go test -race -count=1 ./...
+        run: ../scripts/ci/hosting-half.sh rest race
 
       # Only root gives each home users of its own, and only there is it seen
       # that none of them reads what is another's.
       - name: Test the daemon as root, each home as its own users
-        run: sudo env "PATH=$PATH" "GOMODCACHE=$(go env GOMODCACHE)" "GOCACHE=$(go env GOCACHE)" go test -count=1 ./internal/homes/... ./internal/locusdir/... ./internal/witness/... ./internal/place/... ./internal/transfer/... ./internal/standby/... ./test/...
+        run: ../scripts/ci/hosting-half.sh rest root
+
+  # Homes that go from one node to another, or are taken over, have a machine
+  # each way: with the race detector, and as root (scripts/ci/hosting-half.sh).
+  enterprise-moves:
+    name: The hosting daemon's moves and takeovers (${{ matrix.as }})
+    if: contains(format(' {0} ', inputs.suites), ' enterprise ')
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        as: [race, root]
+    defaults:
+      run:
+        working-directory: enterprise
+    steps:
+      - *checkout
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: enterprise/go.mod
+          cache-dependency-path: enterprise/go.sum
+
+      - name: Test that a home is open on one node, whichever ends or is put back
+        run: ../scripts/ci/hosting-half.sh moves ${{ matrix.as }}
 
   keeper:
     name: The keeper

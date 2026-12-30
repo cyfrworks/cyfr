@@ -187,7 +187,7 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 	t.Parallel()
 	n := start(t, 3, nil)
 	n.ask(n.Homes[0].Host, "/")
-	if held, err := n.Bar(t.Context()); err != nil || len(held) != 3 {
+	if held, err := n.Bar(t.Context(), n.Homes[0].ID, n.Homes[1].ID, n.Homes[2].ID); err != nil || len(held) != 3 {
 		t.Fatalf("%v are held, %v", held, err)
 	}
 	for _, home := range n.Homes {
@@ -197,11 +197,12 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 		t.Errorf("a snapshot of a node that serves is of %v", parts)
 	}
 	n.plant(n.Homes[2], "denies it is damaged")
-	declared, _, err := n.Unbar(t.Context(), n.Homes[0].ID, n.Homes[1].ID)
+	is, err := n.Unbar(t.Context(), n.Homes[0].ID, n.Homes[1].ID)
+	declared := is.Declared
 	if err != nil || len(declared) != 2 || declared[0].Restore != "rst_1" {
 		t.Errorf("%v, %v", declared, err)
 	}
-	if _, _, err := n.Unbar(t.Context()); err == nil || !strings.Contains(err.Error(), "it is damaged") {
+	if _, err := n.Unbar(t.Context()); err == nil || !strings.Contains(err.Error(), "it is damaged") {
 		t.Errorf("the last was declared: %v", err)
 	}
 	// Nor by its saying that another was, or two.
@@ -214,8 +215,8 @@ func TestEveryHomeIsBarredAndDeclaredByItsOwnWord(t *testing.T) {
 		"CYFR_RESTORE_ID=" + third.ID + ":rst_1\nCYFR_RESTORE_ID=" + n.Homes[0].ID + ":rst_1\nCYFR_RESTORE_DECLARED=2",
 	} {
 		n.plant(third, "says "+says)
-		if declared, _, err := n.Unbar(t.Context(), third.ID); err == nil {
-			t.Errorf("by %.200q it was declared: %v", says, declared)
+		if is, err := n.Unbar(t.Context(), third.ID); err == nil {
+			t.Errorf("by %.200q it was declared: %v", says, is.Declared)
 		}
 	}
 	n.refused(third)
@@ -593,27 +594,43 @@ func TestANodeThatStartsEndsWhatIsLeftOfAHome(t *testing.T) {
 	home := n.Homes[0]
 	n.Halt()
 	groups := hosttest.Groups(t)
-	folder, err := groups.Group(home.ID, "cyfrd").Make(homes.HomeLimits)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer folder.Close()
-	left := exec.Command("/bin/sleep", "60")
-	left.SysProcAttr = &syscall.SysProcAttr{Setsid: true, UseCgroupFD: true, CgroupFD: int(folder.Fd())}
-	if err := left.Start(); err != nil {
-		t.Fatal(err)
-	}
-	ended := make(chan time.Time, 1)
-	began := time.Now()
-	go func() {
-		_ = left.Wait()
-		ended <- time.Now()
-	}()
-	n.Again(nil)
-	if took := time.Since(began); took < within {
-		t.Errorf("it began after %s", took)
-	}
-	if after := (<-ended).Sub(began); after < within {
-		t.Errorf("it was killed after %s", after)
+	for what, ends := range map[string]func(){
+		"by the next node": func() { n.Again(nil); n.Halt() },
+		// As before a restore, where hostd.db may not read or be gone.
+		"by what is on the disk alone": func() {
+			h := homes.Host{Groups: groups, DrainWithin: within}
+			if err := h.Quiets(t.Context(), n.Root); err != nil {
+				t.Error(err)
+			}
+		},
+	} {
+		folder, err := groups.Group(home.ID, "cyfrd").Make(homes.HomeLimits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		left := exec.Command("/bin/sleep", "60")
+		left.SysProcAttr = &syscall.SysProcAttr{Setsid: true, UseCgroupFD: true, CgroupFD: int(folder.Fd())}
+		if err := errors.Join(left.Start(), folder.Close()); err != nil {
+			t.Fatal(err)
+		}
+		ended := make(chan time.Time, 1)
+		began := time.Now()
+		go func() {
+			_ = left.Wait()
+			ended <- time.Now()
+		}()
+		ends()
+		if took := time.Since(began); took < within {
+			t.Errorf("%s: it is done after %s", what, took)
+		}
+		select {
+		case at := <-ended:
+			if after := at.Sub(began); after < within {
+				t.Errorf("%s: it was killed after %s", what, after)
+			}
+		case <-time.After(10 * time.Second):
+			_ = left.Process.Kill()
+			t.Errorf("%s: it runs still", what)
+		}
 	}
 }

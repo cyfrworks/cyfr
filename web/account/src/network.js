@@ -22,7 +22,7 @@
 import {isDirectoryUrl, isHome, isObject, jcs, refuse} from "./encoding.js"
 import {LIFETIME_MS} from "./attempts.js"
 import {walk} from "./identity.js"
-import {ROUTES, handleAnswer, nameAnswer, refusal} from "./registry.js"
+import {ROUTES, handleAnswer, nameAnswer, refusal, tokensAnswer} from "./registry.js"
 
 const MAX_PAGES = 64
 /** How long an answer may take, whole: a page says nothing before its first one. */
@@ -196,6 +196,14 @@ export function registry(origin, fetchFn) {
       const {status, text, json, wait} = await call(fetchFn, `${origin}${ROUTES[operation]}`, {method: "POST", body: bytes})
       if (status >= 200 && status < 300) return json
       return refused(refusal(text), wait)
+    },
+
+    /** Send the bytes of a signed `operation` about tokens: resolves to its answer, throws its refusal, or `Unreachable` for one that does not read, which may have been carried out. */
+    async tokens(operation, bytes) {
+      const {text, wait} = await call(fetchFn, `${origin}${ROUTES[operation]}`, {method: "POST", body: bytes})
+      const found = tokensAnswer(text, operation)
+      if (found.error === "malformed_answer") throw new Unreachable()
+      return found.answer ?? refused(found.error, wait)
     }
   }
 }

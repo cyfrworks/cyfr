@@ -8,7 +8,7 @@
 //
 // - with `request=`, a CYFR's request the sign page sent along, which the
 //   page names: a passkey is made in this browser, and that one alone, for
-//   that account, answers the request, a sign-in at once, and any other
+//   that account, answers the request, a sign-in at once, and a change
 //   once the person presses for it, under what it signs. A request that
 //   runs out meanwhile leaves the passkey added;
 // - by itself, the account's own page: add a passkey, remove a key, add
@@ -203,8 +203,6 @@ export async function run(doc, env) {
   )
 
   const welcome = async () => {
-    const signer = request.registry_request?.identifier
-    if (signer && signer !== recovery.identifier) refuse("other_code")
     $(doc, "make-name").textContent = await recovery.name()
     for (const id of ["make-what", "added-what"]) showAsked(doc, id, request, change)
     only(doc, "make")

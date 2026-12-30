@@ -69,7 +69,10 @@ impl Seated {
     /// What the card Alice is asked on shows her under `label`.
     async fn shown(&self, label: &str) -> String {
         let shown = self.asked_of(&self.alice).await.expect("she is asked");
-        let of_it = shown.facts.into_iter().filter(|it| it.label == label);
+        let of_it = shown
+            .facts
+            .into_iter()
+            .filter(|it| it.label.trim_end_matches(", continued") == label);
         of_it.map(|it| it.value).collect()
     }
 

@@ -214,19 +214,12 @@ fn identity_assertions() {
     }
 }
 
-/// Whether a case is of a signature for a registry, which no home asks for
-/// here.
-fn of_a_registry(name: &str) -> bool {
-    name.starts_with("registry")
-}
-
 fn requests(vectors: &Vectors) -> Vec<(&'static str, Request, &'static Json)> {
     vectors
         .section("requests")
         .as_object()
         .unwrap()
         .iter()
-        .filter(|(name, _)| !of_a_registry(name))
         .map(|(name, case)| {
             let read = Request::read(&value(&case["request"]));
             (name.as_str(), read.unwrap(), case)
@@ -255,17 +248,13 @@ fn sign_in_requests() {
             "fragments",
             "verify",
         ],
-        // The bytes a registry is sent.
-        &["registry_output"],
+        &[],
     );
     assert_eq!(vectors.section("protocol"), sign_in::PROTOCOL);
     assert_eq!(vectors.section("challenge_bytes"), CHALLENGE_BYTES);
     assert_eq!(vectors.section("lifetime_ms"), LIFETIME_MS);
     assert_eq!(vectors.section("max_fragment_bytes"), MAX_FRAGMENT_BYTES);
-    assert_eq!(
-        vectors.texts("purposes"),
-        ["sign_in", "confirm", "registry"]
-    );
+    assert_eq!(vectors.texts("purposes"), ["sign_in", "confirm"]);
 
     let read = requests(&vectors);
     let mut names: Vec<_> = read.iter().map(|(name, ..)| *name).collect();
@@ -279,19 +268,12 @@ fn sign_in_requests() {
         assert_eq!(parse_fragment(carried), Ok(request.to_json()), "{name}");
     }
 
-    let mut registry = 0;
     for case in vectors.cases("request_refusals") {
         let why = Request::read(&value(&case["request"])).unwrap_err();
-        if case["request"]["purpose"] == "registry" {
-            registry += 1;
-            assert_eq!(why, Invalid::field("purpose"), "{}", case["name"]);
-            continue;
-        }
         assert_eq!(why.name(), text(&case["error"]), "{}", case["name"]);
         let named = case.get("field").and_then(Json::as_str);
         assert_eq!(field(&why).as_deref(), named, "{}", case["name"]);
     }
-    assert_eq!(registry, 4);
 }
 
 #[test]
@@ -410,13 +392,7 @@ fn sign_in_verify() {
         text(vectors.section("directory"))
     );
     let requests = requests(&vectors);
-    let (mut held, mut registry) = (0, 0);
     for case in vectors.cases("verify") {
-        if of_a_registry(text(&case["request"])) {
-            registry += 1;
-            continue;
-        }
-        held += 1;
         let (_, request, _) = requests
             .iter()
             .find(|(name, ..)| case["request"] == *name)
@@ -447,5 +423,4 @@ fn sign_in_verify() {
             case["name"]
         );
     }
-    assert_eq!((held, registry), (24, 5));
 }

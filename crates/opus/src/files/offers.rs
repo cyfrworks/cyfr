@@ -43,7 +43,7 @@ use super::{
 };
 use crate::core::files::{FilePath, OfferState};
 use crate::locus::random;
-use crate::ops::{FileDecline, FileOffer, FileOffers, FileWithdraw};
+use crate::ops::{FileDecline, FileOffer, FileOfferArgs, FileOffers, FileWithdraw};
 use crate::rows::{read_scopes, write_scopes};
 use crate::tables::{
     ADD_OFFER, CURSORS, END_OFFER, GIVEN_UP, OFFER, OFFERED_UNDER, OFFERS, OpusTables,
@@ -233,10 +233,11 @@ pub(super) fn is_over(tx: &WriteTx<'_>, id: OfferId) -> Result<(), Refusal> {
 
 /// Of exactly these files, offered by a turn to `to` in `thread`: what it is
 /// cleared for is what it offers.
-fn said(thread: SharedThreadId, to: PersonId, files: &[Offered]) -> Result<Digest, Refusal> {
-    let file = |file: &Offered| {
+fn said(args: &FileOfferArgs, files: &[Offered]) -> Result<Digest, Refusal> {
+    let (thread, to) = (args.thread, args.to);
+    let file = |(path, file): (&String, &Offered)| {
         object([
-            ("name", file.name.as_str().into()),
+            ("path", path.as_str().into()),
             ("digest", file.digest.to_string().as_str().into()),
         ])
     };
@@ -246,7 +247,7 @@ fn said(thread: SharedThreadId, to: PersonId, files: &[Offered]) -> Result<Diges
         ("to", to.to_string().as_str().into()),
         (
             "files",
-            prima::json::Value::List(files.iter().map(file).collect()),
+            prima::json::Value::List(args.files.iter().zip(files).map(file).collect()),
         ),
     ]);
     Ok(Digest::of_json(&offer).map_err(|_| CORRUPT)?)
@@ -263,29 +264,14 @@ fn question(offer: Digest, readers: Revision, read: &ScopeSet) -> Result<Digest,
 }
 
 /// What a card shows of an offer beside where it goes and who reads there:
-/// whom it is to, and every file, as many to a line as one holds.
-fn shown(to: PersonId, files: &[Offered]) -> Vec<Fact> {
-    const MOST: usize = 512;
-    let mut lines: Vec<String> = Vec::new();
-    for Offered { name, .. } in files {
-        match lines.last_mut() {
-            Some(line) if line.chars().count() + 2 + name.chars().count() <= MOST => {
-                line.push_str(", ");
-                line.push_str(name);
-            }
-            _ => lines.push(name.clone()),
-        }
-    }
+/// whom it is to, and every file by itself, whole, as its sender has it.
+fn shown(args: &FileOfferArgs) -> Vec<Fact> {
     let to = Fact {
         label: "To".to_owned(),
-        value: to.to_string(),
+        value: args.to.to_string(),
         untrusted: false,
     };
-    let files = lines.into_iter().map(|value| Fact {
-        label: "Files".to_owned(),
-        value,
-        untrusted: true,
-    });
+    let files = args.files.iter().flat_map(|path| Fact::whole("File", path));
     std::iter::once(to).chain(files).collect()
 }
 
@@ -318,7 +304,7 @@ fn cleared<'x>(
         fence,
         manifest: asking::aqua(own),
         read_scopes: drew_on,
-        digest: said(args.thread, args.to, files)?,
+        digest: said(args, files)?,
     };
     let widening: Widening = match sanctum.flow().clear(rows, &said)? {
         Clearance::Cleared(clear)
@@ -341,7 +327,7 @@ fn cleared<'x>(
         entry: None,
         digest: said.digest,
         kind: LineKind::Aloud { widening },
-        facts: shown(args.to, files),
+        facts: shown(args),
     };
     match cards.check(tx, line)? {
         Checked::Asked(card) => Ok(Some(card)),

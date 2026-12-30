@@ -555,7 +555,7 @@ HOSTING_PROOFS = {
     "tests/release-boot/enterprise.sh": "hosting", "tests/release-boot/enterprise-image.sh": "hosting",
     "tests/multi-home-smoke/run.sh": "homes"}
 RUNS_NONE = {
-    "workspace", "workspace-tests", "parts", "prism-native", "enterprise", "keeper", "home-image", "runner", "runner-release",
+    "workspace", "workspace-tests", "parts", "prism-native", "enterprise", "enterprise-moves", "keeper", "home-image", "runner", "runner-release",
     "test-programs", "directlaunch", "directlaunch-builds", "seed", "tooling", "tooling-host", "codex", "hostd", "harness",
     "rings", "update-plan",
     # These two build an older commit's, which is no release's.

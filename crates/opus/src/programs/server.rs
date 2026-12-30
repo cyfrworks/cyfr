@@ -56,8 +56,8 @@ const KEY: &str = "mcp";
 /// How long a program may take from when it is asked for to its first answer,
 /// over however many calls that wait for it.
 const STARTS_WITHIN: Duration = Duration::from_secs(300);
-/// How often one call has a program started that ended meanwhile by no fault
-/// of its own.
+/// How often one greeting has a program started that ended meanwhile by no
+/// fault of its own.
 const STARTS: usize = 3;
 /// The most requests of a program's own that wait to be turned down. Nothing
 /// more is read of what it says until one of them was.
@@ -327,6 +327,28 @@ enum Unstarted {
     Fault(Fault),
 }
 
+impl Unstarted {
+    /// Why a start came to nothing, where its process `ended` and `why` was found
+    /// of it: by no fault of the program's it is made again.
+    fn by(why: Self, ended: &Over) -> Self {
+        match why {
+            Self::Refused(_) if ended.is_exit() => Self::Refused(STOPPED),
+            Self::Refused(why)
+                if [SESSION_OVER.reason, STOPPED.reason].contains(&why.reason)
+                    && !ended.is_fault() =>
+            {
+                Self::Ended
+            }
+            why => why,
+        }
+    }
+
+    /// The same where nothing is known but that it `ended`.
+    fn of(ended: &Over) -> Self {
+        Self::by(Self::Refused(unanswered(ended)), ended)
+    }
+}
+
 /// Everybody who waits for a start is a guest of what it comes to, from its
 /// very beginning.
 type Started = Result<Arc<Guest>, Unstarted>;
@@ -427,7 +449,7 @@ impl Opus {
         tells: watch::Sender<Option<Started>>,
     ) {
         let started = self.starts_talking(greets).await;
-        let (told, speaks) = match started {
+        let (mut told, speaks) = match started {
             Ok((guest, speaks)) => (Ok(Arc::new(guest)), Some(speaks)),
             Err(why) => (Err(why), None),
         };
@@ -435,6 +457,12 @@ impl Opus {
             let mut place = lock(&slot.0);
             place.starting = None;
             place.talk = speaks.as_ref().map(|speaks| speaks.waits.0.clone());
+            // Whoever waits for it may have come once it was over: nobody comes
+            // from here on.
+            told = told.and_then(|guest: Arc<Guest>| match guest.0.live.over() {
+                Some(ended) => Err(Unstarted::of(ended)),
+                None => Ok(guest),
+            });
         }
         drop(slot);
         tells.send_replace(Some(told));
@@ -449,8 +477,8 @@ impl Opus {
         }
     }
 
-    /// Starts a program, greets it, and answers it once it said hello and was
-    /// told that all is ready, with its first guest.
+    /// Starts a program, greets it, and answers it once it said hello, was told
+    /// that all is ready, and goes on, with its first guest.
     async fn starts_talking(&self, greets: Greets) -> Result<(Guest, Speaks), Unstarted> {
         let until = Instant::now() + STARTS_WITHIN;
         let Greets {
@@ -459,12 +487,14 @@ impl Opus {
             greeting: (id, text),
         } = greets;
         let live = timeout_at(until, self.opens(wants, enter)).await;
-        let live =
-            live.unwrap_or(Err(SILENT))
-                .map_err(|why| match why.reason == SESSION_OVER.reason {
-                    true => Unstarted::Ended,
-                    false => Unstarted::Unopened(why),
-                })?;
+        let live = live.unwrap_or(Err(SILENT.into())).map_err(|not| {
+            if not.why.reason != SESSION_OVER.reason {
+                return Unstarted::Unopened(not.why);
+            }
+            // Where nobody found what it ended by it is made again.
+            let ended = not.ended.as_ref().map(Unstarted::of);
+            ended.unwrap_or(Unstarted::Ended)
+        })?;
         let mut written = Written::of(self, &live);
         let greeted = timeout_at(until, async {
             self.process(&live).await.map_err(Unstarted::Refused)?;
@@ -489,15 +519,18 @@ impl Opus {
                             self.has_told(&live, &own).await;
                         }
                     }
-                    Line::Over(ended) => {
-                        let why = unanswered(&ended);
-                        self.ends(&live, ended.while_asked()).await;
-                        return Err(Unstarted::Refused(why));
-                    }
+                    Line::Over(ended) => return Err(self.cut_short(&live, ended).await),
                 }
             };
-            self.has_told(&live, &message::ready()).await;
-            Ok(greeted)
+            if self.has_told(&live, &message::ready()).await {
+                return Ok(greeted);
+            }
+            // What it ended by may be behind what it said before.
+            loop {
+                if let Line::Over(ended) = written.line().await {
+                    return Err(self.cut_short(&live, ended).await);
+                }
+            }
         });
         let greeted = greeted.await;
         let why = match greeted {
@@ -526,15 +559,18 @@ impl Opus {
         };
         // One that was found to have ended otherwise stays so.
         self.ends(&live, ended).await;
-        Err(match (why, live.over()) {
-            (Unstarted::Refused(_), Some(ended)) if ended.is_exit() => Unstarted::Refused(STOPPED),
-            (Unstarted::Refused(why), Some(ended))
-                if why.reason == SESSION_OVER.reason && !ended.is_fault() =>
-            {
-                Unstarted::Ended
-            }
-            (why, _) => why,
+        Err(match live.over() {
+            Some(ended) => Unstarted::by(why, ended),
+            None => why,
         })
+    }
+
+    /// Ends the session of a process that ended as `ended` says before it was
+    /// started.
+    async fn cut_short(&self, live: &Live, ended: Over) -> Unstarted {
+        let why = unanswered(&ended);
+        self.ends(live, ended.while_asked()).await;
+        Unstarted::Refused(why)
     }
 
     /// Passes on all that a program says, and answers how it ended. What it
@@ -573,21 +609,33 @@ impl Opus {
     }
 
     /// Tells the process of `live` something it waits for, until that was
-    /// heard to arrive or the process is over. It may hear it twice, which
-    /// says no more than once does.
-    async fn has_told(&self, live: &Live, line: &str) {
-        while self.tells(live, line.to_owned()).await.is_err() && live.over().is_none() {
-            sleep(RETRY_EVERY).await;
+    /// heard to arrive or the process is over, and says whether it goes on by
+    /// then. It may hear it twice, which says no more than once does.
+    async fn has_told(&self, live: &Live, line: &str) -> bool {
+        let told = async {
+            loop {
+                match self.tells(live, line.to_owned()).await {
+                    Ok(goes_on) => return goes_on,
+                    Err(_) if live.over().is_some() => return false,
+                    Err(_) => sleep(RETRY_EVERY).await,
+                }
+            }
+        };
+        tokio::select! {
+            biased;
+            () = live.ended.cancelled() => false,
+            goes_on = told => goes_on,
         }
     }
 
-    /// Hands one line to the process of `live`, for its own session.
-    async fn tells(&self, live: &Live, line: String) -> Result<(), Refusal> {
+    /// Hands one line to the process of `live`, for its own session, and says
+    /// whether it goes on.
+    async fn tells(&self, live: &Live, line: String) -> Result<bool, Refusal> {
         let reached = self.gives_to(live).await?;
         match reached.send(vec![line], false).await {
             // It may have ended by what it read, and have answered first:
             // whoever reads on finds which.
-            Ok(_) => Ok(()),
+            Ok(given) => Ok(matches!(given, Given::Running)),
             Err(undone) => Err(self.meets(live, undone).await),
         }
     }

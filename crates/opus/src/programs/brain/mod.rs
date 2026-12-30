@@ -176,7 +176,8 @@ impl Programs<'_> {
                 standing,
                 does: Does::Work,
             };
-            match opus.opens(wants, enter.clone()).await {
+            let opened = opus.opens(wants, enter.clone()).await;
+            match opened.map_err(Refusal::from) {
                 Ok(live) => break live,
                 // One that is at nothing makes room for one at work.
                 Err(why) if why.reason == TOO_MANY.reason => {

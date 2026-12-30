@@ -5,8 +5,9 @@
 // is served by, an account named by a passkey, an entry signed by it, and
 // a new passkey made for an account.
 
-import {Refusal, b64, directoryOrigin, jcs, refuse, unb64} from "../encoding.js"
+import {Refusal, b64, directoryOrigin, jcs, refuse, sha256, unb64} from "../encoding.js"
 import {attach, challenge, next, passkeyAdded, userId} from "../identity.js"
+import {compose, sent, signingBytes} from "../registry.js"
 import {directory, readConfig, registry} from "../network.js"
 import {verifyAssertion} from "../webauthn.js"
 import {shownTime} from "../local_time.js"
@@ -47,6 +48,22 @@ export async function namedByPasskey(env, dir) {
 export async function signedByPasskey(env, session, entry) {
   const made = await env.passkeys.assert({challenge: await challenge(entry), allow: [session.credentialId]})
   return attach(entry, proofOf(made))
+}
+
+/** The bytes of the registry request `operation` of the session's account, signed by its passkey: a second assertion, restricted to it, over the request's. */
+export async function requestByPasskey(env, registry, session, operation, body) {
+  const request = compose({
+    registry: registry.host,
+    operation,
+    identifier: session.identifier,
+    signer: session.passkey.kid,
+    nonce: env.random(16),
+    now: env.now(),
+    body
+  })
+  const made = await env.passkeys.assert({challenge: await sha256(signingBytes(request)), allow: [session.credentialId]})
+  if (env.now() >= request.expires_at) refuse("timed_out")
+  return sent({...request, sig: Object.fromEntries(Object.entries(proofOf(made)).map(([part, bytes]) => [part, b64(bytes)]))})
 }
 
 /** The entry that adds the device key `device` to the session's account, signed by its passkey. */
@@ -94,6 +111,10 @@ export async function appendOnce(dir, identifier, entry, retry, refused = () => 
   return dir.read(identifier)
 }
 
+/** How each of `items` is called, in their order: its `text`, ended with its `code` where another's reads alike. */
+export const toldApart = (items, text, code) =>
+  items.map((item) => (items.filter((other) => text(other) === text(item)).length > 1 ? `${text(item)} (${code(item)})` : text(item)))
+
 /** A key's short code, as a device shows it: the first 16 hex digits of its kid. */
 export const shortCode = (kid) => kid.slice("sha256:".length, "sha256:".length + 16)
 
@@ -118,8 +139,8 @@ export function listing({state, entries}, current = null) {
     const key = {kid, kind, ...added.get(kid), current: kid === current}
     return {...key, label: keyLabel(key)}
   })
-  const alike = ({label}) => keys.filter((key) => key.label === label).length > 1
-  return keys.map((key) => (alike(key) ? {...key, label: `${key.label} (${shortCode(key.kid)})`} : key))
+  const labels = toldApart(keys, ({label}) => label, ({kid}) => shortCode(kid))
+  return keys.map((key, at) => ({...key, label: labels[at]}))
 }
 
 /**
