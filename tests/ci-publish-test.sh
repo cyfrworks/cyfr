@@ -463,19 +463,21 @@ fi
 
 # --- the names are given last ---
 
-# What is published is what $scratch/published has, latest first, by a gh that
-# answers scripts/ci/published-releases.sh alone.
+# What is published is what $scratch/published has, a page as GitHub gives it, by
+# a gh that answers scripts/ci/published-releases.sh alone.
 mkdir -p "$scratch/gh"
 cat > "$scratch/gh/gh" <<'GH'
 #!/usr/bin/env bash
-[ "$1 $2 $3 $4 $5" = "release list --repo cyfrworks/cyfr --exclude-drafts" ] && exec cat "$PUBLISHED"
+[ "$1 $2 $3 $4" = "api --paginate repos/cyfrworks/cyfr/releases?per_page=100 --jq" ] && exec jq -r "$5" "$PUBLISHED"
 echo "gh: stand-in does not answer $*" >&2
 exit 1
 GH
 chmod +x "$scratch/gh/gh"
 export PUBLISHED="$scratch/published"
 export PATH="$scratch/gh:$PATH"
-published() { printf '%s\n' "$@" > "$PUBLISHED"; }
+published() {
+  jq -n '[$ARGS.positional[] | {draft: false, published_at: "2026-12-01T00:00:00Z", tag_name: .}]' --args "$@" > "$PUBLISHED"
+}
 # named VERSION DIGEST: runs the script on A's and B's repository.
 named() { run_script "$name_image" "$reg/publish" "$1" "$2"; }
 
