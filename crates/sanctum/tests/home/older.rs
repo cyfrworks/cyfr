@@ -20,6 +20,8 @@ fn before() -> DomainSpec {
     DomainSpec {
         migrations: &now.migrations[..3],
         tables: [now.tables, &[frames]].concat().leak(),
+        // They read a home as its last migration leaves it.
+        statements: &[],
         ..now
     }
 }

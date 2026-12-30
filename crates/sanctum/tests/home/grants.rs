@@ -327,7 +327,7 @@ async fn an_account_is_authorized_connected_and_attached() {
     let whole = json!({
         "entry": ACCOUNT, "revision": 1, "name": "Mail", "kind": "oauth", "provider": "Example",
         "destination": an_account(ACCOUNT, 1)["destination"], "disclosable": false,
-        "default": false, "state": "live",
+        "default": false, "state": "live", "scopes": ["mail.read"],
     });
     assert_eq!(home.whole(&me, ACCOUNT).await, whole);
 

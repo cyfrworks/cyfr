@@ -249,12 +249,12 @@ fn narrower(
     destination: Option<&Destination>,
     disclosable: Option<bool>,
 ) -> Result<Option<Bounds>, Refusal> {
-    let destination = destination.filter(|to| !row.destination.is_within(to));
     let disclosable = disclosable.unwrap_or(row.disclosable);
     let is_less = destination.is_none_or(|to| to.is_within(&row.destination));
     if !is_less || disclosable && !row.disclosable {
         return Err(refusal(TellerRefusal::BindingWidened, false));
     }
+    let destination = destination.filter(|to| !row.destination.is_within(to));
     let changes = destination.is_some() || disclosable != row.disclosable;
     Ok(changes.then(|| Bounds {
         destination: destination.unwrap_or(&row.destination).clone(),
