@@ -65,11 +65,12 @@ pub mod athanor {
         };
         type Args = AthanorEraseArgs;
         type Answer = AthanorEraseAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Begun);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Begun)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     impl ::prima::op::Keyed for AthanorErase {}

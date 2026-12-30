@@ -129,11 +129,12 @@ pub mod program {
         };
         type Args = ProgramCreateArgs;
         type Answer = ProgramCreateAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     impl ::prima::op::Keyed for ProgramCreate {}
@@ -198,11 +199,12 @@ pub mod program {
         };
         type Args = ProgramDeleteArgs;
         type Answer = ProgramDeleteAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Your programs, and the sessions they have open.
@@ -327,11 +329,12 @@ pub mod program {
         };
         type Args = ProgramSessionArgs;
         type Answer = ProgramSessionAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     impl ::prima::op::Keyed for ProgramSession {}
@@ -466,11 +469,12 @@ pub mod program {
         };
         type Args = ProgramUpdateArgs;
         type Answer = ProgramUpdateAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     impl ::prima::op::Keyed for ProgramUpdate {}

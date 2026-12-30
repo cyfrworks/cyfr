@@ -86,11 +86,17 @@ pub mod build {
         };
         type Args = BuildCompileArgs;
         type Answer = BuildCompileAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Begun);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    BuildCompileAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    BuildCompileAnswer::Build(..) => ::prima::op::CameTo::Begun,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
-        }
-        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
-            Some(::prima::op::CameTo::Begun)
         }
     }
     impl ::prima::op::Keyed for BuildCompile {}

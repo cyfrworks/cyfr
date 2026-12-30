@@ -73,11 +73,12 @@ pub mod webhook {
         };
         type Args = WebhookCreateArgs;
         type Answer = WebhookCreateAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     impl ::prima::op::Keyed for WebhookCreate {}
@@ -146,16 +147,17 @@ pub mod webhook {
         };
         type Args = WebhookDeleteArgs;
         type Answer = WebhookDeleteAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
-                    WebhookDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    WebhookDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     WebhookDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// What other services start for you by sending to an address.

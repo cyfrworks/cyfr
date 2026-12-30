@@ -617,6 +617,11 @@ pub trait Operation: Send + Sync + 'static {
     /// reaches. None where they name none.
     fn thread(args: &Self::Args) -> Option<ThreadRef>;
 
+    /// What a call came to as one of its transactions changed something, where
+    /// the catalog has the same of every answer that says so. A transaction
+    /// that only asked its person first did not.
+    const IF_CHANGED: Option<CameTo> = None;
+
     /// What `answer` says came of the call, as the catalog has it of each
     /// answer. None for an operation whose calls leave no record.
     fn comes_to(answer: &Self::Answer) -> Option<CameTo> {
@@ -630,9 +635,11 @@ pub trait Operation: Send + Sync + 'static {
 pub enum CameTo {
     /// It did what was asked.
     Done,
-    /// It began what somebody has still to finish: a person, or whoever they
-    /// were sent to.
+    /// It began what goes on, or what somebody has still to finish: a person,
+    /// or whoever they were sent to.
     Begun,
+    /// Nothing was done, and its person is asked first.
+    Asked,
     /// Nothing was changed: there was nothing to do, or what it was to change
     /// is another by now.
     Nothing,
@@ -642,12 +649,19 @@ pub enum CameTo {
 }
 
 impl CameTo {
-    pub const ALL: [Self; 4] = [Self::Done, Self::Begun, Self::Nothing, Self::Failed];
+    pub const ALL: [Self; 5] = [
+        Self::Done,
+        Self::Begun,
+        Self::Asked,
+        Self::Nothing,
+        Self::Failed,
+    ];
 
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Done => "done",
             Self::Begun => "begun",
+            Self::Asked => "asked",
             Self::Nothing => "nothing",
             Self::Failed => "failed",
         }

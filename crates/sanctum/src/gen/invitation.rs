@@ -60,11 +60,12 @@ pub mod invitation {
         };
         type Args = InvitationCreateArgs;
         type Answer = InvitationCreateAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Take back an invitation nobody has used.
@@ -126,11 +127,12 @@ pub mod invitation {
         };
         type Args = InvitationRevokeArgs;
         type Answer = InvitationRevokeAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// What answers for `invitation`. `cyfrd` binds each method to its name.

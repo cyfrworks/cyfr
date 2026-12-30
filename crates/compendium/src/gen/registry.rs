@@ -92,11 +92,12 @@ pub mod registry {
         };
         type Args = RegistryDefaultsArgs;
         type Answer = RegistryDefaultsAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Which registries you use, and which namespaces come from each.
@@ -191,11 +192,12 @@ pub mod registry {
         };
         type Args = RegistrySetArgs;
         type Answer = RegistrySetAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

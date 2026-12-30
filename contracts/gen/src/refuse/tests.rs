@@ -104,8 +104,8 @@ fn problems_under(tables: &Value, value: Value) -> String {
 /// Where one is planted and what is put there: nothing takes away what is.
 type Change = (String, Value);
 
-/// The base with `changes` in it. Whatever it answers by then is done, unless a
-/// change says otherwise: that is a rule of its own.
+/// The base with `changes` in it. Whatever it answers by then is done, or asked
+/// by that name, unless a change says otherwise: that is a rule of its own.
 fn planted(changes: Vec<Change>) -> Value {
     let mut value = base();
     let says_itself = changes.iter().any(|(path, _)| path.contains("comes_to"));
@@ -125,7 +125,10 @@ fn planted(changes: Vec<Change>) -> Value {
             let is_recorded = operation["recorded"] != json!(false);
             let answers = operation["answers"].as_object().into_iter().flatten();
             let said: Map<_, _> = answers
-                .map(|(name, _)| (name.clone(), json!("done")))
+                .map(|(name, _)| {
+                    let said = if name == "asked" { "asked" } else { "done" };
+                    (name.clone(), json!(said))
+                })
                 .collect();
             let operation = operation.as_object_mut().unwrap();
             operation.remove("comes_to");
@@ -509,6 +512,11 @@ fn of_operations() -> Vec<Planted> {
                 json!({ "renamed": "done", "kept": "nothing" }),
             )],
             "what is recorded says what came of it: comes_to needs each of its answers and no other",
+        ),
+        (
+            "an answer that asks nobody and says that it did",
+            vec![op("comes_to", json!({ "renamed": "asked" }))],
+            "the answer asked comes to asked, and no other does: its person is asked, and nothing done",
         ),
         (
             "what comes of a read that is not recorded",

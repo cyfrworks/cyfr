@@ -42,7 +42,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
-    comes_to: { build: begun, asked: begun }
+    comes_to: { build: begun, asked: asked }
     words:
       title: Build this
       sentence: The new version is stored and does not run until you choose it.

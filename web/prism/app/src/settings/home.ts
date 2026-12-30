@@ -11,6 +11,7 @@ import { type Ground, type Page, bytes, facts, part, pill, row, when } from "../
 const CAME_TO = {
   done: ["Done"],
   begun: ["Started"],
+  asked: ["Asked you first"],
   nothing: ["Nothing changed"],
   failed: ["Failed", "bad"],
   refused: ["Refused", "bad"],

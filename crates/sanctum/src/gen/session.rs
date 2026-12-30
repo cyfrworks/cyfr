@@ -57,11 +57,12 @@ pub mod session {
         };
         type Args = SessionEndArgs;
         type Answer = SessionEndAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Where you are signed in, and your devices here.
@@ -177,11 +178,12 @@ pub mod session {
         };
         type Args = SessionLockArgs;
         type Answer = SessionLockAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Open a session in the browser beside a device of yours.
@@ -249,9 +251,6 @@ pub mod session {
         };
         type Args = SessionUnlockArgs;
         type Answer = SessionUnlockAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
@@ -259,6 +258,9 @@ pub mod session {
                     SessionUnlockAnswer::Ticketed { .. } => ::prima::op::CameTo::Done,
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     #[derive(

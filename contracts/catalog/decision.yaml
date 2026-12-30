@@ -55,14 +55,15 @@ $defs:
       actor: { type: string, enum: [person, standing, run, turn] }
       admitted: { type: boolean }
       # What came of it, of one that was answered as its operation has it of
-      # that answer (`comes_to`): `done`, `begun`, `nothing`, or `failed` by its
-      # own word. `failed` is also one that its owner refused, and does not say
+      # that answer (`comes_to`): `done`, `begun`, `asked`, where nothing was
+      # done and its person is asked first, `nothing`, or `failed` by its own
+      # word. `failed` is also one that its owner refused, and does not say
       # that nothing came of it. `refused` was not let in, and did nothing.
       # `unsigned` waits for its person's signature, and is made again with it.
       # `unknown` never ended, or may have had its effect.
       came_to:
         type: string
-        enum: [done, begun, nothing, failed, refused, unsigned, unknown]
+        enum: [done, begun, asked, nothing, failed, refused, unsigned, unknown]
       # Of the refusal, for one that was refused or ended in one: its class, and
       # the sentence whoever called was told. No sentence where it stands for
       # several that were not told the same.

@@ -76,9 +76,7 @@ pub mod canvas {
         };
         type Args = CanvasActArgs;
         type Answer = CanvasActAnswer;
-        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
-            Some(args.thread)
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
@@ -86,6 +84,9 @@ pub mod canvas {
                     CanvasActAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
                 },
             )
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(args.thread)
         }
     }
     impl ::prima::op::Keyed for CanvasAct {}
@@ -171,17 +172,18 @@ pub mod canvas {
         };
         type Args = CanvasApplyArgs;
         type Answer = CanvasApplyAnswer;
-        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
-            Some(args.thread)
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
                     CanvasApplyAnswer::Applied { .. } => ::prima::op::CameTo::Done,
-                    CanvasApplyAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    CanvasApplyAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     CanvasApplyAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
                 },
             )
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(args.thread)
         }
     }
     impl ::prima::op::Keyed for CanvasApply {}

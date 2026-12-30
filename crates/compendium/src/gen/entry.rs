@@ -76,16 +76,17 @@ pub mod entry {
         };
         type Args = EntryActivateArgs;
         type Answer = EntryActivateAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
                     EntryActivateAnswer::Activated { .. } => ::prima::op::CameTo::Done,
-                    EntryActivateAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    EntryActivateAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Switch a reagent, a tincture or a scroll off and keep every version of it.
@@ -153,18 +154,19 @@ pub mod entry {
         };
         type Args = EntryDeactivateArgs;
         type Answer = EntryDeactivateAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
-                    EntryDeactivateAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    EntryDeactivateAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     EntryDeactivateAnswer::Deactivated { .. } => {
                         ::prima::op::CameTo::Done
                     }
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Make a reagent, a tincture or a scroll of your own from one you have.
@@ -240,16 +242,17 @@ pub mod entry {
         };
         type Args = EntryForkArgs;
         type Answer = EntryForkAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
-                    EntryForkAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    EntryForkAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     EntryForkAnswer::Forked { .. } => ::prima::op::CameTo::Done,
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// One reagent, tincture or scroll, its versions, its source and its last build.
@@ -553,19 +556,20 @@ pub mod entry {
         };
         type Args = EntryPublishArgs;
         type Answer = EntryPublishAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
-                    EntryPublishAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    EntryPublishAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     EntryPublishAnswer::Published { .. } => ::prima::op::CameTo::Done,
                     EntryPublishAnswer::Unpublished { .. } => {
                         ::prima::op::CameTo::Nothing
                     }
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Get a version of a reagent, a tincture or a scroll from a registry.
@@ -645,16 +649,17 @@ pub mod entry {
         };
         type Args = EntryPullArgs;
         type Answer = EntryPullAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
-                    EntryPullAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    EntryPullAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     EntryPullAnswer::Pulled { .. } => ::prima::op::CameTo::Done,
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// Remove a reagent, a tincture or a scroll and every version of it.
@@ -722,16 +727,17 @@ pub mod entry {
         };
         type Args = EntryRemoveArgs;
         type Answer = EntryRemoveAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
-                    EntryRemoveAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    EntryRemoveAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     EntryRemoveAnswer::Removed { .. } => ::prima::op::CameTo::Done,
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// The reagents, tinctures and scrolls you have.

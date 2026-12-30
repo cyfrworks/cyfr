@@ -33,6 +33,7 @@ fn came_to(row: &DecisionRow, refused: Option<Class>) -> DecisionCameTo {
         None => row.came_to.map_or(DecisionCameTo::Unknown, |it| match it {
             CameTo::Done => DecisionCameTo::Done,
             CameTo::Begun => DecisionCameTo::Begun,
+            CameTo::Asked => DecisionCameTo::Asked,
             CameTo::Nothing => DecisionCameTo::Nothing,
             CameTo::Failed => DecisionCameTo::Failed,
         }),
@@ -127,10 +128,11 @@ mod tests {
             read_scopes: None,
             more: 0,
         };
-        use DecisionCameTo::{Begun, Done, Failed, Nothing, Refused, Unknown, Unsigned};
+        use DecisionCameTo::{Asked, Begun, Done, Failed, Nothing, Refused, Unknown, Unsigned};
         for (admitted, answered, refused, expected) in [
             (true, Some(CameTo::Done), None, Done),
             (true, Some(CameTo::Begun), None, Begun),
+            (true, Some(CameTo::Asked), None, Asked),
             (true, Some(CameTo::Nothing), None, Nothing),
             (true, Some(CameTo::Failed), None, Failed),
             (true, None, None, Unknown),

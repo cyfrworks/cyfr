@@ -93,17 +93,18 @@ pub mod source {
         };
         type Args = SourceWriteArgs;
         type Answer = SourceWriteAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
-                    SourceWriteAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    SourceWriteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     SourceWriteAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
                     SourceWriteAnswer::Written { .. } => ::prima::op::CameTo::Done,
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

@@ -153,6 +153,8 @@ pub mod decision {
         Done,
         #[serde(rename = "begun")]
         Begun,
+        #[serde(rename = "asked")]
+        Asked,
         #[serde(rename = "nothing")]
         Nothing,
         #[serde(rename = "failed")]

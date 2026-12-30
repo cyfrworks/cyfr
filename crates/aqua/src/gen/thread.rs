@@ -69,11 +69,12 @@ pub mod thread {
         };
         type Args = ThreadCreateArgs;
         type Answer = ThreadCreateAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     impl ::prima::op::Keyed for ThreadCreate {}
@@ -221,9 +222,7 @@ pub mod thread {
         };
         type Args = ThreadStopArgs;
         type Answer = ThreadStopAnswer;
-        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
-            Some(::prima::ThreadRef::Own(args.thread))
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
@@ -231,6 +230,9 @@ pub mod thread {
                     ThreadStopAnswer::Stopped { .. } => ::prima::op::CameTo::Done,
                 },
             )
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(::prima::ThreadRef::Own(args.thread))
         }
     }
     /// Rename a thread of yours, or put it away.
@@ -311,11 +313,12 @@ pub mod thread {
         };
         type Args = ThreadUpdateArgs;
         type Answer = ThreadUpdateAnswer;
-        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
-            Some(::prima::ThreadRef::Own(args.thread))
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(::prima::ThreadRef::Own(args.thread))
         }
     }
     /// What is said and done in a thread, in order.

@@ -538,8 +538,8 @@ impl Judge for Live {
             }
             let reach = met.reach.unwrap_or(Reach::Unscoped);
             let whose = (reach, basis.found.athanor);
-            let unsaid = self.unsaid(core, met).ok_or(NOBODY)?;
-            let taking = Taking::new(row, met.once, whose, footing.clone(), unsaid);
+            let said = (self.unsaid(core, met).ok_or(NOBODY)?, met.if_changed);
+            let taking = Taking::new(row, met.once, whose, footing.clone(), said);
             Ok(Recorded::Takes(Arc::new(taking)))
         })
     }

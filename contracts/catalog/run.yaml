@@ -36,7 +36,7 @@ operations:
         required: [run]
         properties:
           run: { $ref: "#/$defs/RunId" }
-    comes_to: { started: done }
+    comes_to: { started: begun }
     words:
       title: Run
       labels: { entry: Reagent, function: Function, input: With }

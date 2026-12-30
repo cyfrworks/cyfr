@@ -201,11 +201,12 @@ pub mod message {
         };
         type Args = MessageSendArgs;
         type Answer = MessageSendAnswer;
-        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
-            args.thread
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            args.thread
         }
     }
     impl ::prima::op::Keyed for MessageSend {}

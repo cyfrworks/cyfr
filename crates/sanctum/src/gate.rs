@@ -492,6 +492,8 @@ pub(crate) struct Met {
     /// Whether its key is one call's: not for a call that may be made again
     /// as often as anyone likes.
     pub(crate) once: bool,
+    /// What it comes to as it changes something (`Operation::IF_CHANGED`).
+    pub(crate) if_changed: Option<CameTo>,
     /// Whether an admitted call of it has a row: not a read its catalog
     /// entry says is not recorded.
     pub(crate) recorded: bool,
@@ -545,6 +547,7 @@ impl Met {
             digest: digest(args),
             idem: None,
             once: false,
+            if_changed: None,
             recorded: true,
             reduces: false,
             light: false,
@@ -1254,6 +1257,7 @@ impl Gate {
         let mut met = Met::call(caller, O::NAME, &raw);
         met.once = met.idem.is_some() && O::DECL.replay != Replay::Safe;
         met.recorded = O::DECL.recorded;
+        met.if_changed = O::IF_CHANGED;
         if met.recorded || met.once {
             met.tried = Tried::call(caller, O::DECL);
         }
@@ -1608,6 +1612,13 @@ impl<O: Operation> Admitted<O> {
     /// What the call was admitted as.
     pub(crate) fn admission(&self) -> &Admission {
         &self.admission
+    }
+
+    /// The transaction it is in asks its person first, and does nothing else.
+    pub(crate) fn asks(&self) {
+        if let Some(taking) = &self.admission.basis.taking {
+            taking.asks();
+        }
     }
 
     /// Who to write down as having acted.

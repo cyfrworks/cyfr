@@ -162,7 +162,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
-    comes_to: { written: done, changed: nothing, asked: begun }
+    comes_to: { written: done, changed: nothing, asked: asked }
     words:
       title: Write this file
       labels: { path: File, content: Content, seen: Changed from, behind: Behind }
@@ -205,7 +205,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
-    comes_to: { moved: done, asked: begun }
+    comes_to: { moved: done, asked: asked }
     words:
       title: Move this
       labels: { path: From, to: To }
@@ -246,7 +246,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
-    comes_to: { deleted: done, asked: begun }
+    comes_to: { deleted: done, asked: asked }
     words:
       title: Delete this
       labels: { path: File, seen: Changed from }
@@ -293,7 +293,7 @@ operations:
         required: [card]
         properties:
           card: { $ref: "#/$defs/CardId" }
-    comes_to: { offered: done, asked: begun }
+    comes_to: { offered: done, asked: asked }
     words:
       title: Offer these files
       sentence: They get a copy once they accept. Until then you can take it back.

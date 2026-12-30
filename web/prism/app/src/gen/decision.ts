@@ -16,7 +16,7 @@ export interface Decision {
   actor: "person" | "standing" | "run" | "turn";
   admitted: boolean;
   at: number;
-  came_to: "done" | "begun" | "nothing" | "failed" | "refused" | "unsigned" | "unknown";
+  came_to: "done" | "begun" | "asked" | "nothing" | "failed" | "refused" | "unsigned" | "unknown";
   class?: string;
   decision: number;
   ended_at?: number;

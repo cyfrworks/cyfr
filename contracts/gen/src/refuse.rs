@@ -135,7 +135,7 @@ const UNSEATED: &str =
 /// Why two threads are refused, wherever the second is held.
 const TWO_THREADS: &str = "a call reaches one thread, and its arguments name more than one";
 
-const OF_OPERATIONS: [Rule<Operation>; 35] = [
+const OF_OPERATIONS: [Rule<Operation>; 36] = [
     // Its person would find out once it is done: they are asked each time,
     // and nothing they said before is taken for a yes.
     (
@@ -183,6 +183,14 @@ const OF_OPERATIONS: [Rule<Operation>; 35] = [
         |_, op| {
             let said: BTreeSet<_> = op.comes_to.iter().map(|(name, _)| name).collect();
             op.recorded && said != op.answers.iter().map(|(name, _)| name).collect()
+        },
+    ),
+    (
+        "the answer asked comes to asked, and no other does: its person is asked, and nothing done",
+        |_, op| {
+            let is_asked = |comes_to: &ComesTo| *comes_to == ComesTo::Word("asked".to_owned());
+            let mut said = op.comes_to.iter();
+            said.any(|(answer, comes_to)| (answer == "asked") != is_asked(comes_to))
         },
     ),
     (

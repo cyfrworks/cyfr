@@ -210,7 +210,10 @@ impl Cards {
                 call.allows(tx, credential);
                 Ok(Leave::Given)
             }
-            Checked::Asked(card) => Ok(Leave::Asked(card)),
+            Checked::Asked(card) => {
+                call.asks();
+                Ok(Leave::Asked(card))
+            }
             Checked::Refused(why) => Err(why),
         }
     }

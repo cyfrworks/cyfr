@@ -65,11 +65,12 @@ pub mod shared_thread {
         };
         type Args = SharedThreadAddArgs;
         type Answer = SharedThreadAddAnswer;
-        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
-            Some(::prima::ThreadRef::Shared(args.thread))
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(::prima::ThreadRef::Shared(args.thread))
         }
     }
     /// Start a shared thread, with you in it.
@@ -128,11 +129,12 @@ pub mod shared_thread {
         };
         type Args = SharedThreadCreateArgs;
         type Answer = SharedThreadCreateAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     impl ::prima::op::Keyed for SharedThreadCreate {}
@@ -262,11 +264,12 @@ pub mod shared_thread {
         };
         type Args = SharedThreadPairArgs;
         type Answer = SharedThreadPairAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     impl ::prima::op::Keyed for SharedThreadPair {}
@@ -409,11 +412,12 @@ pub mod shared_thread {
         };
         type Args = SharedThreadRemoveArgs;
         type Answer = SharedThreadRemoveAnswer;
-        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
-            Some(::prima::ThreadRef::Shared(args.thread))
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(::prima::ThreadRef::Shared(args.thread))
         }
     }
     /// Rename a shared thread, or change how you sit in it.
@@ -501,11 +505,12 @@ pub mod shared_thread {
         };
         type Args = SharedThreadUpdateArgs;
         type Answer = SharedThreadUpdateAnswer;
-        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
-            Some(::prima::ThreadRef::Shared(args.thread))
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(::prima::op::CameTo::Done)
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(::prima::ThreadRef::Shared(args.thread))
         }
     }
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]

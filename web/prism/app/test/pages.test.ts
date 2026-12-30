@@ -236,6 +236,7 @@ test("a decision says what was asked, what came of it and why, in words a person
     of("refused", { class: "invalid_argument", why: "“Name” is empty." }),
     of("nothing", { actor: "turn" }),
     of("begun", { actor: "standing" }),
+    of("asked", { actor: "turn" }),
     of("failed", { class: "conflict", why: "This confirmation was already used." }),
     of("unknown", { actor: "run", title: undefined, operation: "unknown" }),
   ];
@@ -248,6 +249,7 @@ test("a decision says what was asked, what came of it and why, in words a person
     `RefusedYou · ${when(at)} · “Name” is empty.`,
     `Nothing changedYour Aqua · ${when(at)}`,
     `StartedA chat · ${when(at)}`,
+    `Asked you firstYour Aqua · ${when(at)}`,
     `FailedYou · ${when(at)} · This confirmation was already used.`,
     `Not knownA run · ${when(at)}`,
   ]);

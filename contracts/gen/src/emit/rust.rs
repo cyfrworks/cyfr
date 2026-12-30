@@ -455,8 +455,8 @@ impl Writer<'_> {
                  }};\n\
                  type Args = {name}Args;\n\
                  type Answer = {name}Answer;\n\
-                 {thread}\n\
                  {comes_to}\n\
+                 {thread}\n\
              }}",
             name_text = op.name,
             owner = self.family.owner,
@@ -648,16 +648,35 @@ fn planes(planes: &[String]) -> String {
     format!("&[{}]", named.join(", "))
 }
 
-/// The method that says what an answer of `op` says came of its call, for one
-/// that is recorded.
+/// What says what came of a call of `op`, for one that is recorded: of each
+/// answer, and of a transaction that changed something before there is one. The
+/// second is said only where every answer that says so says the same.
 fn comes_to(name: &str, op: &Operation) -> String {
     let word = |word: &str| format!("::prima::op::CameTo::{}", pascal(word));
-    let first = op.comes_to.first().map(|(_, first)| first);
-    let is_first = |(_, comes_to): &(String, ComesTo)| Some(comes_to) == first;
+    let Some((_, first)) = op.comes_to.first() else {
+        return String::new();
+    };
+    let mut changed = op
+        .comes_to
+        .iter()
+        .filter_map(|(_, comes_to)| match comes_to {
+            ComesTo::Word(it) if ["asked", "nothing"].contains(&&**it) => None,
+            ComesTo::Word(it) => Some(Some(it)),
+            ComesTo::DoneUnless(_) => Some(None),
+        });
+    let one = changed.next().flatten();
+    let if_changed = one.filter(|one| changed.all(|other| other == Some(one)));
+    let if_changed = if_changed.map(|it| {
+        format!(
+            "const IF_CHANGED: Option<::prima::op::CameTo> = Some({});\n",
+            word(it)
+        )
+    });
     let (takes, body) = match first {
-        None => return String::new(),
-        Some(ComesTo::Word(one)) if op.comes_to.iter().all(is_first) => ("_answer", word(one)),
-        Some(_) => {
+        ComesTo::Word(one) if op.comes_to.iter().all(|(_, it)| it == first) => {
+            ("_answer", word(one))
+        }
+        ComesTo::Word(_) | ComesTo::DoneUnless(_) => {
             let arms = op.comes_to.iter().map(|(answer, comes_to)| {
                 let kind = op.answers.iter().find(|(name, _)| name == answer);
                 let has_fields = kind.is_some_and(
@@ -670,7 +689,8 @@ fn comes_to(name: &str, op: &Operation) -> String {
                     ComesTo::DoneUnless(failed) => format!(
                         "{at} {{ {failed}, .. }} if *{failed} => {},\n{at} {{ .. }} => {},",
                         word("failed"),
-                        word("done")
+                        word("done"),
+                        failed = ident(failed),
                     ),
                 }
             });
@@ -678,7 +698,10 @@ fn comes_to(name: &str, op: &Operation) -> String {
             ("answer", format!("match answer {{ {} }}", arms.join("\n")))
         }
     };
-    format!("fn comes_to({takes}: &Self::Answer) -> Option<::prima::op::CameTo> {{ Some({body}) }}")
+    format!(
+        "{}fn comes_to({takes}: &Self::Answer) -> Option<::prima::op::CameTo> {{ Some({body}) }}",
+        if_changed.unwrap_or_default()
+    )
 }
 
 #[cfg(test)]

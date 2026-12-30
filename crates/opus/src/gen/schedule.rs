@@ -69,16 +69,17 @@ pub mod schedule {
         };
         type Args = ScheduleDeleteArgs;
         type Answer = ScheduleDeleteAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
-                    ScheduleDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    ScheduleDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     ScheduleDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     /// What starts at a time for you.
@@ -253,16 +254,17 @@ pub mod schedule {
         };
         type Args = ScheduleSetArgs;
         type Answer = ScheduleSetAnswer;
-        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
-            None
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
-                    ScheduleSetAnswer::Asked { .. } => ::prima::op::CameTo::Begun,
+                    ScheduleSetAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
                     ScheduleSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
                 },
             )
+        }
+        fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
+            None
         }
     }
     impl ::prima::op::Keyed for ScheduleSet {}

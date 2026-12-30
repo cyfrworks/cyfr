@@ -87,9 +87,7 @@ pub mod card {
         };
         type Args = CardActArgs;
         type Answer = CardActAnswer;
-        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
-            Some(args.thread)
-        }
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
         fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
             Some(
                 match answer {
@@ -97,6 +95,9 @@ pub mod card {
                     CardActAnswer::Refused { .. } => ::prima::op::CameTo::Nothing,
                 },
             )
+        }
+        fn thread(args: &Self::Args) -> Option<::prima::ThreadRef> {
+            Some(args.thread)
         }
     }
     /// The cards of a thread, in the order they were put there.
