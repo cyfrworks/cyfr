@@ -60,8 +60,9 @@ export function workspace(transport: Transport): void {
       appearance.reach(live, restarted);
       if (live) void (people.me ? people.refresh() : begin());
       threadShown?.reach(live, restarted);
-      // While it was out of reach whoever answers may have become another.
-      if (live && !wasLive) void threads.look();
+      // While it was out of reach anything may have become another: whoever answers, and how a thread stands.
+      if (!live && wasLive) threads.lost();
+      if (live && !wasLive && people.me) threads.back();
     },
     sysState(isOpen, waiting) {
       asking.hidden = !isOpen;
