@@ -112,7 +112,7 @@ Real-stack proofs assert observable behavior against the shipped `cyfrd`, `cyfr-
 
 | Proof | Proves |
 |---|---|
-| `teller-proof` | With `cyfr-teller` under its own OS user ID, zero plaintext secrets appear in `cyfrd`'s memory or logs across intake, attach, and disclosure (reagent probes provisioned via real `entry.pull` + `entry.activate`) |
+| `teller-proof` | With `cyfr-teller` under its own OS user ID, zero plaintext secrets appear in `cyfrd`'s memory or logs across intake, attach, and disclosure, up to where a run answers with what it was shown: that answer passes `cyfrd` on its way to the mask, and its memory is looked through before it (reagent probes provisioned via real `entry.pull` + `entry.activate`) |
 | `shared-thread-proof` | Administrators cannot read athanors; only seated members access shared threads; revoking a seat immediately ends streams, Aqua publication, and shared-derived memory recall; `aloud` cards re-prompt on join and not on leave |
 | `chat-proof` | Pairing, channel ceilings, and revocation verified against Telegram, Discord, WhatsApp, and real TLS Slack Socket Mode stand-ins |
 | `card-proof` | Backend system-card verification across `/api/v2/call/system.settle`, `/sync`, and chat bridges: live `Line` (ordinary, secret, once-only), `Ask`, `FreshConfirmation`, and `RestoreChecklist` (which never reaches suspended chat channels after declared restore) |
