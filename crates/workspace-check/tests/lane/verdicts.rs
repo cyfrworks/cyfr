@@ -267,8 +267,6 @@ fn the_fortress_selects_only_suites_it_can_run() {
 
     let reusable: Value =
         serde_yaml_ng::from_str(include_str!("../../../../.github/workflows/suites.yml")).unwrap();
-    // A job runs by its suite's word, and one that several suites take something
-    // from by each of theirs.
     // The fast lane has the native client, and in jobs of its own each of the
     // parts a change asks for, which run whole after the merge.
     let calls = |workflow: &str| {
@@ -287,6 +285,8 @@ fn the_fortress_selects_only_suites_it_can_run() {
             calls(include_str!("../../../../.github/workflows/full.yml")),
         ),
     ];
+    // A job runs by its suite's word, and one that several suites take something
+    // from by each of theirs.
     let words = reusable["jobs"]
         .as_mapping()
         .unwrap()
