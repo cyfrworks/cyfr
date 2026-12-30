@@ -322,7 +322,7 @@ test("a refusal is said in the form, and a pairing's code is shown by the kernel
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Pair a chat");
   assert.equal(home.sent.length, calls + 1);
   // Nor is an account's sign-in.
-  forms.done({ op: "vault.authorize", args: {}, idem: "k" }, lost);
+  forms.done({ op: "vault.authorize", args: { revision: 1 }, idem: "k" }, lost);
   dialog.querySelectorAll("button")[1]?.click();
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Add a credential");
 });

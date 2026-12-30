@@ -867,6 +867,7 @@ pub(crate) fn fresh(
     channels::may_be_paired(&core.chats, &rows, found.athanor, decl, asked)?;
     crate::handlers::may_be_entered(&rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
+    let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
     let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
@@ -888,7 +889,8 @@ pub(crate) fn fresh(
     };
     let athanor = rows.athanor(found.athanor).map_err(read)?;
     let athanor = athanor.ok_or(NO_SESSION)?;
-    let mut also = crate::handlers::shown_too(core, &rows, found, decl, asked)?;
+    let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
+    also.extend(replacing);
     also.extend(broadening);
     also.extend(naming);
     also.extend(through);

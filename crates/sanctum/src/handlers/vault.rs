@@ -400,12 +400,11 @@ const fn read_by(bound: &Binding) -> &'static str {
 }
 
 /// What a confirmation of `decl` shows beside the arguments it labels: for a
-/// credential, who can read it and whom it serves, what stands there now that
-/// it takes the place of, and the digest of what its secret is bound to, so
-/// that what its person signs, what they saw and what is kept are one.
+/// credential, who can read it and whom it serves, and the digest of what its
+/// secret is bound to, so that what its person signs, what they saw and what
+/// is kept are one.
 pub(crate) fn shown_too(
     core: &Core,
-    rows: &Rows<'_, '_>,
     found: &Found,
     decl: &OpDecl,
     asked: Arguments<'_>,
@@ -424,10 +423,28 @@ pub(crate) fn shown_too(
         let everyone = "Everyone in this CYFR connects their accounts at this provider with it.";
         shown.push(Also::says("serves", "Whom it serves", everyone));
     }
-    let (held, now) = stored(rows, &args, &bound)?;
-    shown.extend(instead(rows, held.as_ref(), &now, GONE)?);
     shown.push(Also::says(BINDING, "Bound as", digest.to_string()));
     Ok(shown)
+}
+
+/// What a confirmation of `decl` shows of the credential whose place is taken
+/// by the one that is stored, if it takes any. Any other operation shows
+/// nothing of this.
+pub(crate) fn replacing(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    found: &Found,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Vec<Also>, Refusal> {
+    if decl.name != VaultPut::NAME {
+        return Ok(Vec::new());
+    }
+    let args: VaultPutArgs = read(asked)?;
+    let bound = binding(core.store.home(), found.athanor, &args);
+    let bound = bound.map_err(|why| why.at(Stage::Fresh))?;
+    let (held, now) = stored(rows, &args, &bound)?;
+    instead(rows, held.as_ref(), &now, GONE)
 }
 
 /// What stands under the entry of `args` now, if anything does, and what will
