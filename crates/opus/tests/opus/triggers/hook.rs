@@ -6,7 +6,7 @@
 
 use super::super::support::Home;
 
-const WIT: &str = "package local:hook;
+pub const WIT: &str = "package local:hook;
 
 interface api {
     use cyfr:host/types@1.0.0.{webhook-request};

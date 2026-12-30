@@ -422,15 +422,15 @@ pub mod entry {
         },
         #[serde(rename = "webhook")]
         Webhook {
-            fills: String,
-            is: EntryInspectWebhookIs,
-            others: Vec<String>,
             #[serde(
                 default,
                 deserialize_with = "::prima::op::present",
                 skip_serializing_if = "Option::is_none"
             )]
-            version: Option<String>,
+            digest: Option<String>,
+            fills: String,
+            is: EntryInspectWebhookIs,
+            others: Vec<String>,
         },
     }
     ::prima::object_only!(EntryInspectAnswer);

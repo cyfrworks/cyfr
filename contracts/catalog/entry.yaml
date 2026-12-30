@@ -139,8 +139,10 @@ operations:
           # `unused` where no version of the entry is, and `unknown` where it
           # has no function of that name to call.
           is: { type: string, enum: [unused, unknown, takes_none, takes] }
-          # The version that was looked at, where one is in use.
-          version: { $ref: "#/$defs/Version" }
+          # Of all that was looked at, where a version is in use: that version,
+          # what it says of itself and what it runs. A version that was removed
+          # and made again under its name is another.
+          digest: { $ref: "#/$defs/Digest" }
           # The argument it is given the delivery in, which the webhook's own
           # input leaves out.
           fills: { type: string, maxLength: 200 }
