@@ -60,9 +60,12 @@ pub const CARD_SETTLED: RecordKind = RecordKind::new("sanctum.card.settled");
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CardSettled {
     pub card: CardId,
-    /// Whether its person said yes. One that was denied, was cancelled,
-    /// expired or was withdrawn allows nothing.
-    pub allowed: bool,
+    /// Whether whoever asked asks again, and is decided then: its person said
+    /// yes, or the credential it asked about is no more, and the home says so.
+    /// One that was denied, was cancelled, expired or was withdrawn otherwise
+    /// is answered no.
+    #[serde(rename = "allowed")]
+    pub asks_again: bool,
 }
 
 /// How long a confirmation waits for its signature.
@@ -466,15 +469,21 @@ pub(crate) fn keep(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
 /// Keeps a change that ends `row`'s waiting, and owes whoever asked a
 /// reaction to it.
 pub(crate) fn close(rows: &RowsMut<'_, '_>, row: &mut CardRow) -> Kept<()> {
-    keep(rows, row)?;
     let answered = matches!(row.state, CardState::Settled | CardState::Spent);
+    let is_yes = matches!(
+        row.verdict,
+        Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
+    );
+    ends(rows, row, answered && is_yes)
+}
+
+/// The same, where whoever asked `asks_again` or is answered no
+/// (`CardSettled`).
+fn ends(rows: &RowsMut<'_, '_>, row: &mut CardRow, asks_again: bool) -> Kept<()> {
+    keep(rows, row)?;
     let settled = CardSettled {
         card: row.id,
-        allowed: answered
-            && matches!(
-                row.verdict,
-                Some(Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Sign)
-            ),
+        asks_again,
     };
     let record = OutboxRecord {
         kind: CARD_SETTLED,
@@ -2825,12 +2834,12 @@ pub(crate) fn withdraw(
     Ok(())
 }
 
-/// Ends the cards that wait for leave to use `entry`, whoever they ask: it is
-/// no more, and whoever asked is told.
+/// Ends the cards that wait for leave to use `entry`, whoever they ask. It is
+/// no more, and nobody said no: whoever asked asks again, and is told that.
 pub(crate) fn withdraw_of(rows: &RowsMut<'_, '_>, entry: EntryId) -> Result<(), Refusal> {
     for mut row in rows.cards_waiting_for(entry)? {
         row.state = CardState::Withdrawn;
-        close(rows, &mut row)?;
+        ends(rows, &mut row, true)?;
     }
     Ok(())
 }

@@ -975,7 +975,10 @@ pub fn lines(script: impl IntoIterator<Item = LineAnswer>) -> AllowGate {
 pub async fn settle(sanctum: &Sanctum, person: PersonId, card: CardId, allowed: bool) {
     let core = sanctum.core.clone();
     let settled = sanctum.core.store.write(Lane::Normal, move |tx| {
-        let said = crate::CardSettled { card, allowed };
+        let said = crate::CardSettled {
+            card,
+            asks_again: allowed,
+        };
         let record = arca::OutboxRecord {
             kind: crate::CARD_SETTLED,
             source_id: card.to_string(),
