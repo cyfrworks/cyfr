@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright 2026 CYFR Works Inc.
+
+name: One check
+
+# One command of a writer's, on the commit it is started on:
+# scripts/github-check.sh starts it, waits for it and reads what it said. No
+# pull request waits for it, and it decides nothing.
+#
+# The command comes to its shell through the environment, and is written into
+# no script. Whoever may start this may push here, and all it is given is to
+# read what is public: it has no secret, the checkout keeps no credentials,
+# and GitHub lets it read the caches main left and save none.
+#
+# It runs on a branch try/<name> alone, whose commit is the script's own. On
+# another it is passed over, so that no commit a release or a pull request is
+# judged by has its result.
+
+on:
+  workflow_dispatch:
+    inputs:
+      command:
+        description: The command, as Bash reads it
+        type: string
+        required: true
+
+permissions:
+  contents: read
+
+cache-mode: read
+
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_TERM_COLOR: never
+
+jobs:
+  command:
+    name: The command
+    if: startsWith(github.ref, 'refs/heads/try/')
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - name: Check what the command needs
+        id: needs
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: |
+          set -euo pipefail
+          scripts/ci/command-needs.sh | tee -a "$GITHUB_OUTPUT"
+          echo "image=$ImageOS" >>"$GITHUB_OUTPUT"
+
+      - name: Set up the Rust release rust-toolchain.toml names
+        if: steps.needs.outputs.rust == 'true'
+        uses: ./.github/actions/rust
+
+      - name: Set out Cargo's cache
+        if: steps.needs.outputs.rust == 'true'
+        uses: ./.github/actions/cargo-cache
+
+      # As suites.yml's job `runner` leaves it.
+      - name: Set out the runner's cache
+        if: steps.needs.outputs.runner == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            _build/runner
+          key: ${{ runner.os }}-amd64-runner-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+
+      # setup-go's own cache is saved where there is none of its key, so main's
+      # is read apart from it.
+      - name: Set up Go
+        id: go
+        if: steps.needs.outputs.go != ''
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ steps.needs.outputs.go }}/go.mod
+          cache: false
+
+      - name: Set out Go's cache
+        if: steps.needs.outputs.go != ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ${{ steps.go.outputs.GOMODCACHE }}
+            ${{ steps.go.outputs.GOCACHE }}
+          key: setup-go-${{ runner.os }}-x64-${{ steps.needs.outputs.image }}-go-${{ steps.go.outputs.go-version }}-${{ hashFiles(format('{0}/go.sum', steps.needs.outputs.go)) }}
+
+      - name: Set up Node
+        if: steps.needs.outputs.node == 'true'
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+
+      # What it says stands between two lines of a word nobody else has, by
+      # which scripts/github-check.sh finds it in the log. Nothing in it is
+      # read as an order to the runner until the other word, which the log
+      # does not show.
+      - name: Test by the command
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: |
+          word=$(cat /proc/sys/kernel/random/uuid)
+          orders=$(cat /proc/sys/kernel/random/uuid)
+          echo "::stop-commands::$orders"
+          echo "_COMMAND=$word"
+          status=0
+          bash -c "$COMMAND" </dev/null 2>&1 || status=$?
+          printf '\n%s\n' "_COMMAND_EXIT=$word $status"
+          echo "::$orders::"
+          exit "$status"

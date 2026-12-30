@@ -224,6 +224,19 @@ export class Missing extends Refused {
   }
 }
 
+/** Has the kernel ask for something in a form of its own, and reads the page again once it is done. */
+export const asks = ({ kernel }: Ground, page: Page, label: string, act: "secret_form" | "pair_form" | "share_form", then: Listing) =>
+  button(
+    label,
+    async () => {
+      const filled = await page.does(() => kernel.form(act));
+      if (filled?.state === "signing") page.say("Your CYFR asks you to sign for this. It is done once you do.");
+      if (filled?.state === "done") await then.again();
+    },
+    { class: "primary" },
+  );
+
+
 /** One thing in a list: what it is, how it stands, and what can be done with it. */
 export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
   return el("div", { class: "row" },
@@ -235,6 +248,18 @@ export function row(what: Child, stands: Child, ...acts: Child[]): HTMLElement {
 /** A compact label for metadata or a state, in sentence case. */
 export const pill = (label: string, tone?: "good" | "warn" | "bad"): HTMLElement =>
   el("span", { class: "pill", "data-tone": tone }, label.charAt(0).toUpperCase() + label.slice(1));
+
+/** How a run, or what starts one, stands. */
+export const statePill = (state: string) => pill(
+  state,
+  state === "failed" ? "bad" : ["parked", "lapsed", "uncertain"].includes(state) ? "warn" : state === "running" ? "good" : undefined,
+);
+
+/** Short facts of a row, side by side. */
+export const metadata = (...parts: Child[]) => el("span", { class: "metadata numeric" }, ...parts.map((one) => typeof one === "string" ? el("span", {}, one) : one));
+
+/** What a part says where it holds nothing. */
+export const empty = (sentence: string) => el("p", { class: "empty" }, sentence);
 
 /** A part of a page under its own heading. */
 export const part = (title: string, ...parts: Child[]): HTMLElement => el("section", { class: "part" }, el("h2", {}, title), ...parts);
