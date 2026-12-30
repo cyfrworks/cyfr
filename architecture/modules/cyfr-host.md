@@ -227,7 +227,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
     let quota   = base.quota();
     let custody = Custody::new(&d.teller);
     let locus   = Arc::new(LocusClient::new(d.locus));          // its `LocusDial` is `locus::Dial` (§4.10)
-    let outward = Arc::new(Outward::new(d.egress.clone())?);    // implements `opus::OutwardHttp`
+    let outward = Arc::new(Outward::new(d.egress.clone())?);    // implements `sanctum::OutwardHttp`
     let (sending, receiving) = mailbox();                       // the two halves of `Handlers`
 
     let sanctum = Arc::new(base.open(Ports {
@@ -239,7 +239,7 @@ fn home(base: Foundation, d: &Description, tasks: Arc<dyn Tasks>) -> Result<Home
         directory: Arc::new(PinnedDirectory::new(d.directory.clone(), &d.directory_roots)?),
         custody, tasks: tasks.clone(),
     }));
-    let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), quota.clone()));
+    let compendium = Arc::new(Compendium::new(sanctum.clone(), Arc::new(BuildClient::new(locus.clone())), outward.clone(), quota.clone()));
     let opus       = Arc::new(Opus::new(sanctum.clone(), compendium.clone(), locus, d.egress.clone(), outward, quota.clone()));
     let canvas     = Arc::new(Canvas::new(sanctum.clone(), files_port, Arc::new(aqua::ports::Threads)));   // canvas::Files, canvas::OwnThreads
     let aqua        = Arc::new(Aqua::new(sanctum.clone(), compendium.clone(), opus.clone(), canvas.clone(), quota));

@@ -1074,7 +1074,7 @@ mod tests {
     use compendium::{Compendium, Shipped};
     use prima::{Catalog, StandingId, TurnId};
     use sanctum::testing::{
-        AllowGate, Fences, NoQuota, Parts, Rights, athanor_of, channel, people, person,
+        AllowGate, Fences, NoQuota, Outside, Parts, Rights, athanor_of, channel, people, person,
     };
     use sanctum::{Caller, Execution, Place, RawCall, TurnClaim};
 
@@ -1120,7 +1120,13 @@ mod tests {
         let rights = gate.rights.clone();
         let sanctum = Arc::new(gate.sanctum(parts));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let compendium = Arc::new(compendium);
         let shipped = Shipped::all(&compendium::testkit::seed_folder()).unwrap();
         let filled = compendium::testkit::fill(&compendium, athanor_of(me), &shipped);
@@ -1368,7 +1374,13 @@ mod tests {
         let parts = parts.with_domains(&[compendium::DOMAIN, crate::DOMAIN]);
         let sanctum = Arc::new(AllowGate::default().sanctum(parts));
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let endpoint = LocusEndpoint {
             dial: Arc::new(runtime.clone()),
             service: SERVICE.to_owned(),

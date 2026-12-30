@@ -4,11 +4,13 @@
 //! Asking a registry, over the OCI distribution protocol.
 //!
 //! Compendium opens no connection. Each request is one the caller's own call
-//! allows (`Cards::registry`), sent by the teller with the credential they
-//! keep for that registry. A turn's call allows none until its person said
-//! that it may go out, and that is asked before the registry's name is even
-//! looked up. What a tag names is what it hashes to from then on, and nothing
-//! that comes is stored before all of it was checked.
+//! allows. With a credential they keep for that registry it is sent by the
+//! teller (`Cards::registry`), and without one, as what is public is pulled,
+//! by the home itself (`Cards::registry_bare`). A turn's call allows none
+//! until its person said that it may go out, and that is asked before the
+//! registry's name is even looked up. What a tag names is what it hashes to
+//! from then on, and nothing that comes is stored before all of it was
+//! checked.
 
 use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
@@ -21,7 +23,7 @@ use prima::task::BoxFuture;
 use prima::teller::{Placement, RequestHead, SendLimits, Template};
 use prima::{Class, EntryId, EntryRef, Operation, Reason, Refusal};
 use sanctum::cards::{Fact, Registry};
-use sanctum::{Admitted, Attach};
+use sanctum::{Admitted, Attach, Attached, Unattached, Unheard};
 
 use super::oci::{self, EMPTY_BYTES, IMAGE, INDEX, Image, MAX_IMAGE_BYTES, Part};
 use super::signature::MAX_BUNDLE_BYTES;
@@ -51,12 +53,27 @@ const NOT_YOURS: Refusal = Refusal::new(
 const NO_ADDRESS: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("registry_unreachable"),
-    "The registry could not be found.",
+    "The registry could not be found. Check its address in Settings.",
+);
+const ADDRESS_REFUSED: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("registry_address_refused"),
+    "This CYFR does not reach the registry's address. Check it, or ask whoever runs this CYFR which are allowed.",
+);
+const NO_CREDENTIAL: Refusal = Refusal::new(
+    Class::SetupRequired,
+    Reason::new("registry_credential_missing"),
+    "The registry needs a credential for this. Choose one for it in Settings.",
 );
 const REFUSED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("registry_refused"),
-    "The registry refused this with the credential you chose for it.",
+    "The registry refused the credential you chose for it. Choose another in Settings.",
+);
+const TAKEN_DOWN: Refusal = Refusal::new(
+    Class::NotFound,
+    Reason::new("registry_took_down"),
+    "The registry took this version down. Get another version of it.",
 );
 const NOT_THERE: Refusal = Refusal::new(
     Class::NotFound,
@@ -66,7 +83,7 @@ const NOT_THERE: Refusal = Refusal::new(
 const BUSY: Refusal = Refusal::new(
     Class::Unavailable,
     Reason::new("registry_unavailable"),
-    "The registry cannot answer just now.",
+    "The registry gave no answer just now. Try again later.",
 );
 const ANSWER_UNKNOWN: Refusal = Refusal::new(
     Class::Corrupt,
@@ -100,16 +117,34 @@ const NOT_AS_SHOWN: Refusal = Refusal::new(
     "This is not what you were shown. Look at it again before you publish it.",
 );
 
+/// What of these the person of a pull can do something about.
+#[cfg(test)]
+pub(super) const MET: &[Refusal] = &[
+    NEVER_LOCAL,
+    NO_ADDRESS,
+    ADDRESS_REFUSED,
+    NO_CREDENTIAL,
+    REFUSED,
+    TAKEN_DOWN,
+    NOT_THERE,
+    BUSY,
+    ANSWER_UNKNOWN,
+    NOT_WHAT_IT_SAYS,
+    UNSIGNED,
+];
+
 /// How long the registry may take over a request, and over one that carries
 /// a layer.
 const SOON_MS: u64 = 30_000;
 const LONG_MS: u64 = 5 * 60_000;
 const MAX_LIST_BYTES: usize = 1024 * 1024;
+/// More than one piece of an answer spans as it comes.
+const MAX_PIECE_BYTES: usize = 64 * 1024;
 /// The signatures of one image that are looked at.
 const MAX_SIGNATURES: usize = 8;
 
 /// Where a host's name is looked up before a request is pinned to one of
-/// its addresses. The teller decides whether it goes there.
+/// its addresses. Whoever sends it decides whether it goes there.
 pub(crate) trait Names: Send + Sync {
     fn lookup<'a>(&'a self, host: &'a str) -> BoxFuture<'a, Vec<IpAddr>>;
 }
@@ -147,15 +182,16 @@ impl Answer {
             status if good.contains(&status) => Ok(self),
             401 | 403 => Err(REFUSED),
             404 => Err(NOT_THERE),
+            410 => Err(TAKEN_DOWN),
             408 | 429 | 500..=599 => Err(BUSY),
-            // A redirect among them: the credential is for this registry,
-            // and is sent nowhere it points.
+            // A redirect among them: what is asked is asked of this registry,
+            // and nothing is sent where it points.
             _ => Err(ANSWER_UNKNOWN),
         }
     }
 }
 
-/// One request, before it has a credential.
+/// One request, before it has a credential or is found to need none.
 struct Request<'a> {
     method: Method,
     /// Below the registry's address.
@@ -163,7 +199,8 @@ struct Request<'a> {
     accept: Option<&'a str>,
     /// What is sent, and what it is.
     body: Option<(&'a str, Vec<u8>)>,
-    /// The most of the answer's body that is read.
+    /// The most its body may span. Of an answer that has it none more is
+    /// read, and of one that says why it has not nothing is.
     most: usize,
     within_ms: u64,
 }
@@ -194,7 +231,7 @@ struct Client<O: Operation> {
     call: Arc<Admitted<O>>,
     address: Address,
     pinned: SocketAddr,
-    credential: EntryId,
+    credential: Option<EntryId>,
     repository: String,
 }
 
@@ -226,48 +263,46 @@ impl<O: Operation<Args: Sync>> Client<O> {
     }
 
     async fn send(&self, request: Request<'_>) -> Result<Answer, Refusal> {
-        let sanctum = self.core.sanctum.clone();
-        let (call, credential) = (self.call.clone(), self.credential);
-        // Each is allowed by itself, and by the right as it stands now.
-        let allowed = self
-            .core
-            .store()
-            .read(move |tx| sanctum.cards().registry(tx, &call, credential));
-        let allowed = allowed.await?;
         let (kind, body) = request.body.unzip();
         let named = |name: &str, value: Option<&str>| {
             value.map(|value| (name.to_owned(), value.to_owned()))
         };
         let headers = [named("accept", request.accept), named("content-type", kind)];
         let body = body.unwrap_or_default();
-        let bearer = Template::parse("Bearer {}").map_err(|_| CORRUPT)?;
-        let attach = Attach {
-            line: allowed.line(),
+        let sends = Unattached {
             head: RequestHead {
                 method: request.method,
                 url: format!("{}{}", self.address, request.path),
                 headers: headers.into_iter().flatten().collect(),
             },
             address: self.pinned,
-            placement: Placement::Header {
-                name: "authorization".to_owned(),
-                template: bearer,
-            },
-            field: None,
             limits: SendLimits {
                 request_bytes: body.len() as u64,
-                response_bytes: request.most.max(MAX_LIST_BYTES) as u64,
+                // Past what is read, so that whoever carries it leaves it to
+                // this end to say that it is too long.
+                response_bytes: (request.most + MAX_PIECE_BYTES) as u64,
                 timeout_ms: request.within_ms,
             },
             body,
         };
-        let mut answer = self.core.sanctum.custody().send(allowed, attach).await?;
+        let answer = match self.credential {
+            Some(credential) => self.attached(credential, sends).await,
+            None => self.bare(sends).await,
+        };
+        // What is only read may be asked for again, whatever became of it.
+        let is_read = matches!(request.method, Method::Get | Method::Head);
+        let heard = |why: Refusal| match Unheard::of(&why) {
+            Some(Unheard::Elsewhere) => ADDRESS_REFUSED,
+            Some(Unheard::TooLong) if is_read => ANSWER_UNKNOWN,
+            Some(Unheard::NoAnswer) if is_read => BUSY,
+            _ => why,
+        };
+        let mut answer = answer.map_err(heard)?;
         let mut body = Vec::new();
-        while request.method != Method::Head
-            && let Some(chunk) = answer.body.next().await
-        {
-            body.extend(chunk?);
-            if body.len() > request.most.max(MAX_LIST_BYTES) {
+        let reads = request.most > 0 && (200..300).contains(&answer.status);
+        while reads && let Some(chunk) = answer.body.next().await {
+            body.extend(chunk.map_err(heard)?);
+            if body.len() > request.most {
                 return Err(ANSWER_UNKNOWN);
             }
         }
@@ -276,6 +311,51 @@ impl<O: Operation<Args: Sync>> Client<O> {
             headers: answer.headers,
             body,
         })
+    }
+
+    /// Sends `request` with `credential`. Each is allowed by itself, by the
+    /// right and by what is chosen for the registry as they stand now.
+    async fn attached(
+        &self,
+        credential: EntryId,
+        request: Unattached,
+    ) -> Result<Attached, Refusal> {
+        let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
+        let address = self.address.to_string();
+        let allowed = self.core.store().read(move |tx| {
+            super::still_chosen(tx, &call, &address, Some(credential))?;
+            sanctum.cards().registry(tx, &call, credential)
+        });
+        let allowed = allowed.await?;
+        let attach = Attach {
+            line: allowed.line(),
+            head: request.head,
+            address: request.address,
+            placement: Placement::Header {
+                name: "authorization".to_owned(),
+                template: Template::parse("Bearer {}").map_err(|_| CORRUPT)?,
+            },
+            field: None,
+            limits: request.limits,
+            body: request.body,
+        };
+        self.core.sanctum.custody().send(allowed, attach).await
+    }
+
+    /// Sends `request` as it is, allowed the same way.
+    async fn bare(&self, request: Unattached) -> Result<Attached, Refusal> {
+        let (sanctum, call) = (self.core.sanctum.clone(), self.call.clone());
+        let address = self.address.to_string();
+        let allowed = self.core.store().read(move |tx| {
+            super::still_chosen(tx, &call, &address, None)?;
+            sanctum.cards().registry_bare(tx, &call)
+        });
+        allowed.await?;
+        let answer = self.core.outward.send(request).await?;
+        match answer.status {
+            401 | 403 => Err(NO_CREDENTIAL),
+            _ => Ok(answer),
+        }
     }
 
     /// What the tag `version` names now, or none where it names nothing.
@@ -432,7 +512,7 @@ async fn place<O: Operation<Args: Sync>>(
     let (call, namespace) = (call.clone(), entry.namespace().to_owned());
     let placed = core.store().read(move |tx| {
         let (own, _) = super::own(&tx.athanor(&call.enter(tx)?))?;
-        let home = super::defaults(&tx.home())?;
+        let (home, _) = super::defaults(&tx.home())?;
         super::place(&own, &home, &namespace, asked.as_deref())
     });
     placed.await
@@ -465,6 +545,7 @@ pub(crate) async fn pull(
     core: &Arc<Core>,
     op: Admitted<EntryPull>,
 ) -> Result<Acted<Pulled>, Refusal> {
+    let _open = core.pulls.open(op.person())?;
     let op = Arc::new(op);
     let asked = op.args().entry.clone();
     let place = place(core, &op, &asked, op.args().registry.clone()).await?;
@@ -623,6 +704,7 @@ pub(crate) async fn publish(
     core: &Arc<Core>,
     op: Admitted<EntryPublish>,
 ) -> Result<Acted<Published>, Refusal> {
+    let _open = core.pulls.open(op.person())?;
     let op = Arc::new(op);
     let entry = op.args().entry.clone();
     let version = entry.version().ok_or(NO_VERSION)?.to_owned();
@@ -643,6 +725,10 @@ pub(crate) async fn publish(
         return Err(NOT_YOURS);
     }
     let place = place(core, &op, &entry, op.args().registry.clone()).await?;
+    // Nobody publishes without saying who they are.
+    if place.credential.is_none() {
+        return Err(NO_CREDENTIAL);
+    }
     let Release { parts, image } = release(&held, core.bytes(&blob).await?)?;
     let digest = Digest::of(&image);
     let registry = place.address.to_string();

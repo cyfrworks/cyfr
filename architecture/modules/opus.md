@@ -93,7 +93,7 @@ Opus integrates with Compendium, Sanctum, Arca, and `cyfrd` through explicit por
 | `sanctum::ToolProxy` | Opus implements | Resolves tools from an external tool server during admission |
 | `sanctum::Definitions` | Opus implements | Says what a change to a tool server adds and how it stood, for its confirmation |
 | `arca::ConsumerSpec` | Opus implements | Declares Opus's outbox consumers and their cursors |
-| `opus::OutwardHttp` | Opus declares, `cyfrd` implements | Sends unattached outbound HTTP requests for external tool servers without credentials |
+| `sanctum::OutwardHttp` | Opus calls, `cyfrd` implements | Sends unattached outbound HTTP requests for external tool servers without credentials |
 
 Each port is held as `Arc<dyn …>`, so async methods return boxed futures to stay object-safe.
 
@@ -246,7 +246,7 @@ Each trigger stores its own `standing_id` owned by its person (and no permission
 
 ### 4.9 Outside tool servers
 
-A single MCP client serves every external tool server, whether connected over a URL or via a program speaking MCP. Tools are exposed only after `ToolProxy` resolves them at admission. Authentication tokens live in the vault and are attached by Teller; URL tool servers without a credential are dialed by `cyfrd` through `opus::OutwardHttp` under Prima's address policy. An answer that goes past a bound on its bytes, values, or depth ends the wait for it at once, whether the reader or what carried the answer counted it: a use says that the server answered more than CYFR reads, and stays uncertain, since the tool may have acted. A program that answered so goes on for its other callers, and one whose line outgrows what a line may be is ended ([locus.md](locus.md)).
+A single MCP client serves every external tool server, whether connected over a URL or via a program speaking MCP. Tools are exposed only after `ToolProxy` resolves them at admission. Authentication tokens live in the vault and are attached by Teller; URL tool servers without a credential are dialed by `cyfrd` through `sanctum::OutwardHttp` under Prima's address policy. An answer that goes past a bound on its bytes, values, or depth ends the wait for it at once, whether the reader or what carried the answer counted it: a use says that the server answered more than CYFR reads, and stays uncertain, since the tool may have acted. A program that answered so goes on for its other callers, and one whose line outgrows what a line may be is ended ([locus.md](locus.md)).
 
 `toolserver.update` replaces the whole of a server. What a person changes begins from `toolserver.inspect`, which answers its address or program, the credential attached to it by its entry with its header and template, the tools it may offer, and its revision.
 

@@ -13,11 +13,11 @@ use std::sync::Arc;
 use arca::AthanorRead;
 use compendium::ops::{
     BuildCompile, BuildToolchains, BuildValidate, EntryActivate, EntryDeactivate, EntryFork,
-    EntryInspect, EntryPublish, EntryPull, EntryRemove, EntrySearch, RegistryDefaults, RegistrySet,
-    SourceWrite,
+    EntryInspect, EntryPublish, EntryPull, EntryRemove, EntrySearch, RegistryAdd, RegistryDefaults,
+    RegistryInspect, RegistryOffer, RegistrySet, SourceWrite,
 };
 use compendium::ports::Facts;
-use prima::op::{CallerClass, Effect, Reduces, ScopeClass, TurnApproval};
+use prima::op::{CallerClass, Effect, Fresh, Reduces, ScopeClass, TurnApproval};
 use prima::testkit::contracts_json;
 use prima::{
     Catalog, Class, GateRejection, Generation, Ingress, OpDecl, Operation, PersonId, Plane,
@@ -93,12 +93,14 @@ fn held(name: &str, case: &Value, read: Result<(), GateRejection>) {
 }
 
 /// What each kind of caller is told of an operation that reads.
-fn expected(kind: CallerKind, planes: &[Plane], class: CallerClass) -> Option<(Class, Stage)> {
+fn expected(kind: CallerKind, decl: &OpDecl) -> Option<(Class, Stage)> {
+    let (planes, class) = (decl.planes, decl.caller);
     let plane = tables().plane(kind).unwrap();
     if !planes.contains(&plane) {
         Some((Class::NotFound, Stage::Known))
     } else if tables().admits(kind, class) {
-        None
+        let signed = decl.fresh.is_some();
+        signed.then_some((Class::ConfirmationRequired, Stage::Fresh))
     } else if kind == CallerKind::Anonymous {
         Some((Class::Unauthenticated, Stage::Who))
     } else {
@@ -194,11 +196,7 @@ impl Homes {
             let call = RawCall::new(raw(&calls[0]["args"]));
             let admitted = self.live.gate().admit::<O>(caller, call).await;
             let refused = admitted.err().map(|why| (why.class(), why.stage()));
-            assert_eq!(
-                refused,
-                expected(*kind, decl.planes, decl.caller),
-                "{name}: {kind:?}"
-            );
+            assert_eq!(refused, expected(*kind, decl), "{name}: {kind:?}");
         }
         self.made.insert(name, calls.len());
     }
@@ -219,7 +217,10 @@ async fn every_example_of_the_four_families_is_met_as_it_says_by_every_caller() 
     homes.operation::<BuildToolchains>().await;
     homes.operation::<BuildValidate>().await;
     homes.operation::<SourceWrite>().await;
+    homes.operation::<RegistryAdd>().await;
     homes.operation::<RegistryDefaults>().await;
+    homes.operation::<RegistryInspect>().await;
+    homes.operation::<RegistryOffer>().await;
     homes.operation::<RegistrySet>().await;
 
     // And there is no other.
@@ -248,7 +249,7 @@ async fn every_example_of_the_four_families_is_met_as_it_says_by_every_caller() 
 fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked() {
     let catalog = compendium::ops::declare(Catalog::default());
     let operations: Vec<_> = catalog.operations().collect();
-    assert_eq!(operations.len(), 14);
+    assert_eq!(operations.len(), 17);
     let named = |picked: &dyn Fn(&OpDecl) -> bool| -> BTreeSet<String> {
         let picked = operations.iter().filter(|decl| picked(decl));
         picked.map(|decl| decl.name.to_string()).collect()
@@ -266,10 +267,18 @@ fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked()
         let at_home = administered
             .iter()
             .any(|held| held == &name || held == family);
-        assert_eq!(at_home, name == "registry.defaults", "{name}");
+        let homes = ["registry.defaults", "registry.offer"].contains(&&*name);
+        assert_eq!(at_home, homes, "{name}");
         assert_eq!(decl.scope == ScopeClass::Home, at_home, "{name}");
         assert!(!decl.kernel_only, "{name}");
-        assert!(decl.fresh.is_none(), "{name}");
+        // An address the home did not ask before is signed for, and nothing
+        // else here is.
+        let signed = ["registry.add", "registry.offer"].contains(&&*name);
+        assert_eq!(
+            decl.fresh,
+            signed.then_some(Fresh::RegistryChoice),
+            "{name}"
+        );
         // Each is a person's own call or their turn's: no chat calls one,
         // and no run is offered any.
         assert_eq!(decl.caller, CallerClass::Person, "{name}");

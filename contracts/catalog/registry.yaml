@@ -6,10 +6,62 @@ owner: compendium
 
 # Where entries are pulled from and published to. A token is a credential of
 # the vault, and only its id is ever here.
+#
+# A home asks no registry that nobody chose: what is asked of one goes out of
+# it, to wherever the address says. So an address that was not there before is
+# signed for (`registry.add`, `registry.offer`), and nothing else names one.
 operations:
-  # What is left out stays as it is, so a call of nothing answers what stands.
+  registry.inspect:
+    summary: Which registries you use, and what holds where you chose none.
+    effect: read
+    planes: [external]
+    caller: person
+    scope: athanor
+    kernel_only: false
+    replay: safe
+    reduces_authority: false
+    recorded: false
+    args: { type: object, additionalProperties: false, properties: {} }
+    answers:
+      registries: { $ref: "#/$defs/Standing" }
+    words:
+      title: Your registries
+
+  # One that is there already is given the credential that is said, or none.
+  # Another is last of those there are.
+  registry.add:
+    summary: Use another registry.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: athanor
+    fresh: registry_choice
+    kernel_only: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    resource: { arg: address, kind: registry }
+    refuses: [registries_full, registry_address_invalid, registry_credential_unfit]
+    args:
+      type: object
+      additionalProperties: false
+      required: [address]
+      properties:
+        address: { $ref: "#/$defs/Address" }
+        credential: { $ref: "#/$defs/EntryId" }
+    answers:
+      registries: { $ref: "#/$defs/Standing" }
+    words:
+      title: Use a registry
+      sentence: What you get and publish goes to this address. Your first registry is where every namespace comes from that neither you nor this CYFR placed, before the default ones. For a registry you already use, this replaces its credential, and choosing none takes away the one it has.
+      labels: { address: Address, credential: Credential }
+
+  # The whole of it, as it is to stand, if it is as its person saw it. It
+  # orders what is there, takes it away, and changes its credential: an address
+  # that is not there is refused, and so is taking away one that a namespace
+  # still comes from.
   registry.set:
-    summary: Which registries you use, and which namespaces come from each.
+    summary: Which of your registries you use, and which namespaces come from each.
     effect: write
     planes: [external]
     caller: person
@@ -18,26 +70,52 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
+    refuses: [namespace_invalid, registry_address_invalid, registry_credential_unfit, registry_in_use, registry_named_twice, registry_not_chosen, signer_invalid]
     args:
       type: object
       additionalProperties: false
+      required: [seen, registries, namespaces]
       properties:
+        # The revision it was changed from.
+        seen: { $ref: "#/$defs/Revision" }
         registries: { $ref: "#/$defs/Registries" }
         namespaces: { $ref: "#/$defs/Namespaces" }
     answers:
-      registries:
-        type: object
-        additionalProperties: false
-        required: [registries, namespaces, defaults]
-        properties:
-          registries: { $ref: "#/$defs/Registries" }
-          namespaces: { $ref: "#/$defs/Namespaces" }
-          # What holds where you chose nothing.
-          defaults: { $ref: "#/$defs/Defaults" }
+      registries: { $ref: "#/$defs/Standing" }
+      # It was changed since it was read, and nothing was done.
+      changed: { $ref: "#/$defs/Changed" }
     words:
       title: Registries
       labels: { registries: Registries, namespaces: Namespaces }
 
+  registry.offer:
+    summary: Have everyone here who chooses no other use this registry.
+    effect: write
+    planes: [external]
+    caller: person
+    scope: home
+    fresh: registry_choice
+    kernel_only: false
+    replay: keyed
+    reduces_authority: false
+    recorded: true
+    resource: { arg: address, kind: registry }
+    refuses: [registries_full, registry_address_invalid]
+    args:
+      type: object
+      additionalProperties: false
+      required: [address]
+      properties:
+        address: { $ref: "#/$defs/Address" }
+    answers:
+      defaults: { $ref: "#/$defs/Defaults" }
+    words:
+      title: Offer a registry to everyone
+      sentence: What people here ask it for goes to this address, unless they choose another.
+      labels: { address: Address }
+
+  # Until an administrator says otherwise it is CYFR's own registry. An
+  # address that is not there is refused.
   registry.defaults:
     summary: The registries everyone here uses unless they choose others.
     effect: write
@@ -48,10 +126,14 @@ operations:
     replay: safe
     reduces_authority: false
     recorded: true
+    refuses: [namespace_invalid, registry_address_invalid, registry_in_use, registry_named_twice, registry_not_chosen, signer_invalid]
     args:
       type: object
       additionalProperties: false
+      required: [seen, registries, namespaces]
       properties:
+        # The revision it was changed from.
+        seen: { $ref: "#/$defs/Revision" }
         # The first is where a namespace nobody placed comes from.
         registries:
           type: array
@@ -60,26 +142,48 @@ operations:
         namespaces: { $ref: "#/$defs/Namespaces" }
     answers:
       defaults: { $ref: "#/$defs/Defaults" }
+      changed: { $ref: "#/$defs/Changed" }
     words:
       title: Registries for everyone
       labels: { registries: Registries, namespaces: Namespaces }
 
 $defs:
+  # 0 before anybody chose anything.
+  Revision: { type: integer, minimum: 0, maximum: 9007199254740991 }
+  Changed:
+    type: object
+    additionalProperties: false
+    required: [revision]
+    properties:
+      revision: { $ref: "#/$defs/Revision" }
   # `https://registry.example`, with a port where it has one of its own.
   Address: { type: string, minLength: 8, maxLength: 280 }
+  EntryId:
+    type: string
+    minLength: 40
+    maxLength: 40
+    x-rust: prima::EntryId
+    examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
+  # What you chose, and what holds where you chose nothing.
+  Standing:
+    type: object
+    additionalProperties: false
+    required: [revision, registries, namespaces, defaults]
+    properties:
+      revision: { $ref: "#/$defs/Revision" }
+      registries: { $ref: "#/$defs/Registries" }
+      namespaces: { $ref: "#/$defs/Namespaces" }
+      defaults: { $ref: "#/$defs/Defaults" }
   Registry:
     type: object
     additionalProperties: false
     required: [address]
     properties:
       address: { $ref: "#/$defs/Address" }
-      # The vault's entry for it.
-      credential:
-        type: string
-        minLength: 40
-        maxLength: 40
-        x-rust: prima::EntryId
-        examples: [ent_01a09fee-045b-770b-b745-a62792bb8798]
+      # The vault's entry for it: one kept for registries, which may be sent
+      # there. A registry without one is asked as anybody would ask it, which
+      # is enough to pull what is public.
+      credential: { $ref: "#/$defs/EntryId" }
   Namespace:
     type: object
     additionalProperties: false
@@ -95,8 +199,9 @@ $defs:
   Defaults:
     type: object
     additionalProperties: false
-    required: [registries, namespaces]
+    required: [revision, registries, namespaces]
     properties:
+      revision: { $ref: "#/$defs/Revision" }
       registries:
         type: array
         maxItems: 16

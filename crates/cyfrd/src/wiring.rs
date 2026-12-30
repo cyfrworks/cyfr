@@ -229,6 +229,7 @@ pub(crate) fn home(
     let compendium = Arc::new(Compendium::new(
         sanctum.clone(),
         builds,
+        prepared.outward.clone(),
         quota.clone(),
         shipped,
     ));

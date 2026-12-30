@@ -19,6 +19,7 @@ import { type Ground, when } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { type Place, SECTIONS } from "../src/places.ts";
 import { plain } from "../src/programs.ts";
+import { REFUSED } from "../src/refusals.ts";
 import { run } from "../src/runs.ts";
 import { settings } from "../src/settings.ts";
 import { LENSES, THEMES } from "../src/themes.ts";
@@ -1231,6 +1232,137 @@ test("the Settings sections toggle controls its panel and returns focus after Es
   sections.button("Devices").focus();
   navigation.dispatch("keydown", { key: "Escape" });
   assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
+});
+
+const REGISTRY = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+/** What a home answers of registries, whatever each change of them asks for. */
+const chosen = (registries: Json[], namespaces: Json[], defaults: string[], theirs: Json[] = []) => {
+  const everyones = { revision: 3, registries: defaults, namespaces: theirs };
+  const standing = { registries: { revision: 7, registries, namespaces, defaults: everyones } };
+  return {
+    ...Object.fromEntries(["inspect", "set", "add"].map((name) => [`registry.${name}`, standing])),
+    ...Object.fromEntries(["defaults", "offer"].map((name) => [`registry.${name}`, { defaults: everyones }])),
+    "vault.list": ({ after }: Json) => ({
+      entries: after
+        ? { entries: [{ entry: REGISTRY, name: "Work registry", kind: "registry", state: "live", hosts: [] }], more: false }
+        : { entries: [{ entry: "ent_1", name: "OpenAI", kind: "api_key", state: "live", hosts: [] }, { entry: "ent_2", name: "Old", kind: "registry", state: "suspended", hosts: [] }], more: true },
+    }),
+  };
+};
+
+test("whoever chose no registry is told which are used, and never that there are and are not any", async () => {
+  for (const [defaults, own, everyones] of [
+    [["https://registry.cyfr.run"], "You have chosen none, so the default ones below are used.", "https://registry.cyfr.run"],
+    [[], "You have chosen none.", "There are none. Whoever gets an entry chooses a registry first."],
+  ] as const) {
+    const { ground: on } = await ground(chosen([], [], [...defaults]));
+    const made = await shown(settings(on, "registries"));
+    const [yours, theirs] = made.classed("part") as [Page, Page];
+    assert.ok(yours.textContent.includes(own), own);
+    assert.ok(theirs.textContent.includes(everyones), everyones);
+  }
+});
+
+test("a registry is used with a credential chosen by its name, and nobody types an id", async () => {
+  const AT = "https://registry.example";
+  const OLD = { address: "https://old.example", credential: "ent_2" };
+  const USED = { address: AT, credential: REGISTRY };
+  const PLACED = { namespace: "alice", registry: AT, signer: "a key" };
+  const HOMES = "https://registry.cyfr.run";
+  const { ground: on, kernel } = await ground(chosen([USED, OLD], [PLACED], [HOMES]));
+  const made = await shown(settings(on, "registries"));
+  assert.ok(made.textContent.includes("Uses Work registry") && made.textContent.includes("Its credential can no longer be used"));
+  assert.equal(made.textContent.includes("ent_"), false);
+  const choice = form(made, "Use a registry").tagged("select")[0] as Page;
+  assert.deepEqual(choice.tagged("option").map(({ textContent }) => textContent), ["None: what is public needs none", "Work registry"]);
+
+  // Another address is added by itself, which its person signs for.
+  await fill(made, "Use a registry", { Address: "https://more.example", Credential: REGISTRY });
+  assert.deepEqual(kernel.asked("registry.add"), [{ address: "https://more.example", credential: REGISTRY }]);
+  // Anything else is what was read with one thing changed, at the revision it was read at.
+  const whole = { seen: 7, registries: [USED, OLD], namespaces: [PLACED] };
+  const last = () => kernel.asked("registry.set").at(-1);
+  await fill(made, "Choose its credential", { Credential: "" });
+  assert.deepEqual(last(), { ...whole, registries: [{ address: AT }, OLD] });
+  await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: HOMES });
+  assert.deepEqual(last(), { ...whole, namespaces: [PLACED, { namespace: "bob", registry: HOMES }] });
+  // Which is asked first is changed without a signature, and each keeps its credential.
+  made.button("Make first").click();
+  await settle();
+  assert.deepEqual(last(), { ...whole, registries: [OLD, USED] });
+  assert.equal(kernel.asked("registry.add").length, 1);
+});
+
+test("a registry goes with what comes from it said first, and each of that is placed or let go in the same step", async () => {
+  const [AT, OTHER] = ["https://registry.example", "https://other.example"];
+  const signed = { namespace: "alice", registry: AT, signer: "a key" };
+  const elsewhere = { namespace: "bob", registry: OTHER };
+  for (const own of [true, false]) {
+    const [mine, theirs] = own ? [[AT, OTHER], []] : [[], [AT, OTHER]];
+    const placed = [signed, elsewhere];
+    const { ground: on, kernel } = await ground(chosen(mine.map((address) => ({ address })), own ? placed : [], theirs, own ? [] : placed));
+    const made = await shown(settings(on, "registries"));
+    const asked = () => {
+      const { registries, namespaces } = kernel.asked(own ? "registry.set" : "registry.defaults").at(-1) as Json;
+      return { registries: registries.map((one: Json | string) => (typeof one === "string" ? one : one.address)), namespaces };
+    };
+    const gone = form(made, "Remove");
+    assert.ok(gone.textContent.includes("alice comes from here. Say where from once it is gone."));
+    await fill(made, "Remove", { "From then on": OTHER });
+    assert.deepEqual(asked(), { registries: [OTHER], namespaces: [{ ...signed, registry: OTHER }, elsewhere] });
+    await fill(made, "Remove", { "From then on": "" });
+    assert.deepEqual(asked(), { registries: [OTHER], namespaces: [elsewhere] });
+  }
+});
+
+test("one's own registry goes with what comes from it said first, also where this CYFR has it for everyone", async () => {
+  const [AT, OTHER] = ["https://registry.example", "https://other.example"];
+  const alice = { namespace: "alice", registry: AT, signer: "a key" };
+  const mine = [{ address: AT, credential: REGISTRY }, { address: OTHER }];
+  const { ground: on, kernel } = await ground(chosen(mine, [alice], ["https://home.example", AT]));
+  const made = await shown(settings(on, "registries"));
+  const gone = form(made, "Remove");
+  assert.ok(gone.textContent.includes("alice comes from here."));
+  assert.deepEqual((gone.tagged("select")[0] as Page).tagged("option").map(({ textContent }) => textContent), [
+    OTHER, "https://home.example", `${AT}, as everyone here uses it`, "No registry of its own, and no key",
+  ]);
+  for (const [to, namespaces] of [[OTHER, [{ ...alice, registry: OTHER }]], [AT, [alice]], ["", []]] as const) {
+    await fill(made, "Remove", { "From then on": to });
+    assert.deepEqual(kernel.asked("registry.set").at(-1), { seen: 7, registries: [{ address: OTHER }], namespaces });
+  }
+});
+
+test("what was changed elsewhere meanwhile is said, and what was filled in is still there", async () => {
+  const AT = "https://registry.example";
+  const { ground: on, kernel } = await ground({ ...chosen([{ address: AT }], [], []), "registry.set": { changed: { revision: 8 } } });
+  const made = await shown(settings(on, "registries"));
+  await fill(made, "Choose where a namespace comes from", { Namespace: "bob", Registry: AT });
+  const filled = form(made, "Choose where a namespace comes from");
+  assert.ok(filled.textContent.includes("This was changed elsewhere since this page read it, and nothing was done."));
+  assert.equal((filled.tagged("input")[0] as Page).value, "bob");
+  made.button("Remove").click();
+  await settle();
+  assert.ok(made.classed("trouble")[0]?.textContent.includes("This was changed elsewhere"));
+  // It is not read again under what its person still has open.
+  assert.equal(kernel.asked("registry.inspect").length, 1);
+});
+
+test("every reason a registry is refused for is told with what to do, and in the home's words where no catalog file has it", async () => {
+  for (const [reason, says] of Object.entries(REFUSED)) {
+    // What happened, and then what to do.
+    assert.ok(/[.] .+[.]$/.test(says), reason);
+    const { ground: on } = await ground({ "entry.pull": refusal(reason, "The home's own words.") });
+    const made = await shown(entries(on));
+    await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
+    assert.ok(form(made, "Get an entry from a registry").textContent.includes(says), reason);
+    assert.equal(made.textContent.includes("The home's own words."), false, reason);
+  }
+  // Some addresses are never reached, whoever allows what: no one is said to.
+  assert.equal(/can allow|private/.test(REFUSED.registry_address_refused), false);
+  const { ground: on } = await ground({ "entry.pull": refusal("disk_full", "The disk is full.") });
+  const made = await shown(entries(on));
+  await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });
+  assert.ok(made.textContent.includes("The disk is full."));
 });
 
 test("publishing an entry and offering files are acknowledged in the quiet status area", async () => {
