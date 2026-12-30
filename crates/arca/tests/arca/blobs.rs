@@ -7,7 +7,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::sync::Arc;
 
 use arca::{
-    BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, PurgeTx, Purged, Quota, SharedTx, StagedBlob,
+    BlobRef, Blobs, Charge, HolderId, PIECE_BYTES, PurgeTx, Purged, Quota, RowBytes, RowQuota,
+    SharedTx, StagedBlob,
 };
 use prima::digest::Digest;
 use prima::limits::CapacityCeiling;
@@ -56,6 +57,206 @@ async fn stage(
 
 const MISSING: (Class, Reason) = (Class::NotFound, Reason::new("blob_not_found"));
 const FULL: (Class, Reason) = (Class::Forbidden, Reason::new("storage_quota_reached"));
+
+enum PaidRows {}
+
+impl Domain for PaidRows {
+    const PREFIX: &'static str = "paid_";
+    const AFTER: &'static [&'static str] = &["sanctum_"];
+    const MIGRATIONS: &'static [Migration] = &[Migration {
+        name: "0001_paid",
+        sql: "
+            CREATE TABLE paid_books (
+                athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
+                book INTEGER NOT NULL,
+                PRIMARY KEY (athanor_id, book)
+            ) STRICT;
+            CREATE TABLE paid_notes (
+                athanor_id TEXT NOT NULL REFERENCES sanctum_athanors (athanor_id),
+                note INTEGER NOT NULL,
+                book INTEGER NOT NULL,
+                stored_bytes INTEGER NOT NULL CHECK (stored_bytes >= 0),
+                PRIMARY KEY (athanor_id, note),
+                FOREIGN KEY (athanor_id, book) REFERENCES paid_books (athanor_id, book)
+                    ON DELETE CASCADE
+            ) STRICT;",
+    }];
+    const TABLES: &'static [Table] = &[
+        Table {
+            name: "paid_books",
+            scope: TableScope::Athanor,
+        },
+        Table {
+            name: "paid_notes",
+            scope: TableScope::Athanor,
+        },
+    ];
+    const ROW_BYTES: &'static [RowBytes] = &[RowBytes {
+        table: "paid_notes",
+        column: "stored_bytes",
+    }];
+    const SEARCH: &'static [arca::SearchIndex] = &[];
+}
+
+arca::statements! { PaidRows;
+    PAID_BOOK = insert paid_books (book);
+    PAID_NOTE = insert paid_notes (note, book, stored_bytes);
+    RESIZE_NOTE = update paid_notes set "stored_bytes = :stored_bytes" where "note = :note";
+    DROP_NOTE = delete paid_notes where "note = :note";
+    DROP_BOOK = delete paid_books where "book = :book";
+}
+
+async fn home_with_row_bytes() -> Opening {
+    const DOMAINS: &[DomainSpec] = &[PEOPLE, NOTES, DomainSpec::of::<PaidRows>()];
+    let opening = admitted(testkit::opening_with_domains(&testkit::clock(), DOMAINS)).await;
+    mine(&opening.store, |rows| {
+        for book in [1, 2] {
+            rows.run(PAID_BOOK, [("book", Value::Integer(book))])?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    opening
+}
+
+fn paid_note(note: i64, book: i64, bytes: i64) -> [(&'static str, Value<'static>); 3] {
+    [
+        ("note", Value::Integer(note)),
+        ("book", Value::Integer(book)),
+        ("stored_bytes", Value::Integer(bytes)),
+    ]
+}
+
+async fn stored(store: &Store, cap: &Arc<SecurityCap>, payer: AthanorId) -> u64 {
+    let cap = cap.clone();
+    store
+        .read(move |tx| tx.security(&cap).stored(payer))
+        .await
+        .unwrap()
+}
+
+#[tokio::test]
+async fn row_bytes_share_the_blob_limit_and_roll_back_on_refusal() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let blobs = blobs(&store, CapacityCeiling::At(10));
+    keep(&blobs, &store, 1, b"blob").await.unwrap();
+    let promised = blobs.charge(payer, 3).await.unwrap();
+    let allowance = blobs.allowance(payer).await.unwrap();
+    let refused = mine(&store, move |rows| {
+        let _ = rows.run_charged(PAID_NOTE, paid_note(1, 1, 4), RowQuota::Within(&allowance));
+        Ok(())
+    })
+    .await;
+    assert_eq!(reason(refused.map_err(Refusal::from)), FULL);
+    assert_eq!(stored(&store, &cap, payer).await, 4);
+    drop(promised);
+
+    let allowance = blobs.allowance(payer).await.unwrap();
+    mine(&store, move |rows| {
+        rows.run_charged(PAID_NOTE, paid_note(1, 1, 4), RowQuota::Within(&allowance))?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 8);
+    assert_eq!(stored(&store, &cap, other()).await, 0);
+    assert_eq!(reason(blobs.charge(payer, 3).await), FULL);
+
+    let allowance = blobs.allowance(payer).await.unwrap();
+    mine(&store, move |rows| {
+        let params = [
+            ("note", Value::Integer(1)),
+            ("stored_bytes", Value::Integer(1)),
+        ];
+        rows.run_charged(RESIZE_NOTE, params, RowQuota::Within(&allowance))?;
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 5);
+    assert!(blobs.charge(payer, 5).await.is_ok());
+}
+
+#[tokio::test]
+async fn row_bytes_leave_storage_on_delete_cascade_and_purge() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let allowance = unlimited(&store).allowance(payer).await.unwrap();
+    mine(&store, move |rows| {
+        for (note, book) in [(1, 1), (2, 1), (3, 2)] {
+            rows.run_charged(
+                PAID_NOTE,
+                paid_note(note, book, 3),
+                RowQuota::Within(&allowance),
+            )?;
+        }
+        Ok(())
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 9);
+
+    mine(&store, |rows| {
+        rows.run(DROP_NOTE, [("note", Value::Integer(1))])
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 6);
+    mine(&store, |rows| {
+        rows.run(DROP_BOOK, [("book", Value::Integer(1))])
+    })
+    .await
+    .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 3);
+
+    let for_purge = cap.clone();
+    store
+        .write(Lane::Control, move |tx| {
+            let gone = PurgeCap::mint(&for_purge, tx, athanor_scope());
+            tx.purge(&gone).rows::<PaidRows>(20)
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 0);
+}
+
+#[tokio::test]
+async fn row_bytes_are_counted_even_when_the_home_ends_work_over_quota() {
+    let Opening { store, cap, .. } = home_with_row_bytes().await;
+    let cap = Arc::new(cap);
+    let payer = ids().0;
+    let blobs = blobs(&store, CapacityCeiling::At(1));
+    let no_quota = mine(&store, |rows| rows.run(PAID_NOTE, paid_note(1, 1, 3))).await;
+    assert_eq!(no_quota, Err(StoreError::Internal));
+    let wrong = blobs.allowance(other()).await.unwrap();
+    let not_theirs = mine(&store, move |rows| {
+        rows.run_charged(PAID_NOTE, paid_note(1, 1, 3), RowQuota::Within(&wrong))
+    })
+    .await;
+    assert_eq!(not_theirs, Err(StoreError::Internal));
+    let not_ending = mine(&store, |rows| {
+        rows.run_charged(PAID_NOTE, paid_note(1, 1, 3), RowQuota::Ending)
+    })
+    .await;
+    assert_eq!(not_ending, Err(StoreError::Internal));
+
+    store
+        .write(Lane::Control, move |tx| {
+            tx.athanor(&testkit::athanor(tx, payer)).run_charged(
+                PAID_NOTE,
+                paid_note(1, 1, 3),
+                RowQuota::Ending,
+            )
+        })
+        .await
+        .unwrap();
+    assert_eq!(stored(&store, &cap, payer).await, 3);
+    assert_eq!(reason(blobs.charge(payer, 1).await), FULL);
+}
 
 /// Two people who sit in one thread, each with an athanor to pay from.
 fn members() -> [(PersonId, AthanorId); 2] {

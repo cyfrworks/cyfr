@@ -18,6 +18,7 @@ arca::domain! {
         compendium_seeded: Athanor,
         compendium_shipped: Home,
         compendium_sources: Athanor,
+        compendium_source_revisions: Athanor,
         compendium_builds: Athanor,
         compendium_orders: Home,
         compendium_registries: Athanor,
@@ -31,6 +32,7 @@ arca::domain! {
         compendium_builds.sources_digest held_by sources_holder,
         compendium_builds.log_digest held_by log_holder,
     }
+    row_bytes { compendium_changes.stored_bytes }
 }
 
 arca::statements! { CompendiumTables;
@@ -86,9 +88,10 @@ arca::statements! { CompendiumTables;
         set "activation_revision = :activation_revision, revision = revision + 1"
         where "entry = :entry";
     DROP_ACTIVATION = delete compendium_activations where "entry = :entry";
-    ADD_CHANGES = insert compendium_changes (entry, changes, source_scopes);
+    ADD_CHANGES = insert compendium_changes (entry, changes, source_scopes, stored_bytes);
     SET_CHANGES = update compendium_changes
-        set "changes = :changes, source_scopes = :source_scopes" where "entry = :entry";
+        set "changes = :changes, source_scopes = :source_scopes, stored_bytes = :stored_bytes"
+        where "entry = :entry";
     DROP_CHANGES = delete compendium_changes where "entry = :entry";
 
     SEEDED = query "SELECT count(*) AS n FROM own_compendium_seeded s WHERE s.entry = :entry";
@@ -106,6 +109,9 @@ arca::statements! { CompendiumTables;
     SET_SOURCE = update compendium_sources
         set "revision = :revision, files_digest = :files_digest, files_holder = :files_holder, files_bytes = :files_bytes"
         where "entry = :entry";
+    LAST_REVISION = query "SELECT r.revision AS n FROM own_compendium_source_revisions r";
+    FIRST_REVISION = insert compendium_source_revisions (revision);
+    REVISED = update compendium_source_revisions set "revision = :revision" where "revision < :revision";
     DROP_SOURCE = delete compendium_sources where "entry = :entry";
 
     BUILD = query "SELECT b.build, b.entry, b.version, b.source_revision, b.sources_digest, b.sources_bytes,

@@ -18,8 +18,10 @@ use crate::asking::{Acted, about};
 use crate::bundle::{self, Bounds, Files, is_path};
 use crate::ops::source::Content;
 use crate::ops::{SourceWrite, SourceWriteArgs};
-use crate::rows::{CORRUPT, Columns, NOT_FOUND, number, text_or_null};
-use crate::tables::{ADD_SOURCE, DROP_SOURCE, SET_SOURCE, SOURCE};
+use crate::rows::{CORRUPT, Columns, Count, NOT_FOUND, number, text_or_null};
+use crate::tables::{
+    ADD_SOURCE, DROP_SOURCE, FIRST_REVISION, LAST_REVISION, REVISED, SET_SOURCE, SOURCE,
+};
 use crate::{Core, Put};
 
 /// The most a source comes to: what the builds service takes of one order.
@@ -104,21 +106,36 @@ fn holder(entry: &EntryRef, revision: Revision) -> HolderId {
     HolderId(format!("source:{entry}:{}", revision.0))
 }
 
-/// The first revision of `entry`'s source.
+/// The next revision of the athanor's sources. No two of them ever had one, so
+/// that whoever saw a source at one saw these files, whatever was removed and
+/// made again since.
+fn revised(rows: &impl ScopedTx) -> Result<Revision, Refusal> {
+    let last: Option<Count> = rows.one(LAST_REVISION, ())?;
+    let next = last.as_ref().map_or(1, |last| last.0 + 1);
+    let statement = if last.is_some() {
+        REVISED
+    } else {
+        FIRST_REVISION
+    };
+    rows.run(statement, [("revision", Value::Integer(number(next)?))])?;
+    Ok(Revision(next))
+}
+
+/// Gives `entry` a source, where it has none.
 pub(crate) fn add(
     rows: &impl ScopedTx,
     entry: &EntryRef,
     (staged, charge): Put,
     from: Option<&EntryRef>,
 ) -> Result<Revision, Refusal> {
-    let (revision, name) = (Revision(1), entry.to_string());
+    let (revision, name) = (revised(rows)?, entry.to_string());
     let (holder, blob) = (holder(entry, revision), staged.blob());
     let (digest, from) = (blob.digest.to_string(), from.map(EntryRef::to_string));
     rows.run(
         ADD_SOURCE,
         [
             ("entry", Value::Text(&name)),
-            ("revision", Value::Integer(1)),
+            ("revision", Value::Integer(number(revision.0)?)),
             ("files_digest", Value::Text(&digest)),
             ("files_holder", Value::Text(&holder.0)),
             ("files_bytes", Value::Integer(number(blob.size)?)),
@@ -136,7 +153,7 @@ fn set(
     before: Revision,
     (staged, charge): Put,
 ) -> Result<Revision, Refusal> {
-    let (revision, name) = (Revision(before.0 + 1), entry.to_string());
+    let (revision, name) = (revised(rows)?, entry.to_string());
     let (next, blob) = (holder(entry, revision), staged.blob());
     let digest = blob.digest.to_string();
     rows.release_blob(holder(entry, before))?;
@@ -222,45 +239,25 @@ impl Sources {
     /// read. Room for it is found before anyone is asked, and nothing is put
     /// there until they said yes.
     pub async fn write(&self, op: Admitted<SourceWrite>) -> Result<Acted<SourceWritten>, Refusal> {
-        let op = Arc::new(op);
-        let entry = op.args().entry.clone();
-        if entry.version().is_some() {
+        if op.args().entry.version().is_some() {
             return Err(VERSIONED);
         }
+        let op = Arc::new(op);
+        let entry = op.args().entry.clone();
         let content = content(op.args())?;
-        let read = self.core.store().read({
-            let (op, entry) = (op.clone(), entry.clone());
-            move |tx| {
-                let rows = tx.athanor(&op.enter(tx)?);
-                Ok::<_, Refusal>((rows.scope(), find(&rows, &entry)?))
-            }
-        });
-        let (scope, tree) = read.await?;
-        let at = Revision(op.args().at);
-        let stands = revision(tree.as_ref());
-        let before = match &tree {
-            Some(tree) => Self::files(&self.core, &tree.files).await?,
-            None => Files::new(),
-        };
-        let path = &op.args().path;
+        let (scope, tree, before) = self.reads(&op).await?;
+        let (at, path) = (Revision(op.args().at), &op.args().path);
         let asks = writing(&entry, path, content.as_deref(), tree.as_ref())?;
         let removes_nothing = content.is_none() && !before.contains_key(path);
-        let files = edited(before.clone(), path, content)?;
-        let same = files == before;
-        if stands != at {
-            // The write that was made last, asked again: it changes nothing.
-            return Ok(Acted::Done(if stands.0 == at.0 + 1 && same {
-                SourceWritten::Written(stands)
-            } else {
-                SourceWritten::Changed(stands)
-            }));
-        }
-        if removes_nothing {
+        let files = edited(before.clone(), path, content.clone())?;
+        let stands = revision(tree.as_ref());
+        if removes_nothing && stands == at {
             return Err(NO_FILE);
         }
-        // Nor does one of what the file holds already, and it is not written.
-        if same {
-            return Ok(Acted::Done(SourceWritten::Written(stands)));
+        // What the source has already is not written again, whoever wrote it:
+        // the answer to the write before this one may have been lost.
+        if stands != at || files == before {
+            return Ok(Acted::Done(told(tree.as_ref(), files == before)));
         }
         let core = self.core.clone();
         let fits = core.fits(payer(scope)?, bundle::write(&files)).await?;
@@ -277,24 +274,61 @@ impl Sources {
             return Ok(Acted::Asked(card));
         }
         let staged = core.put(scope, fits).await?;
+        let of = op.clone();
         let written = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
-            let stands = find(&rows, &entry)?;
-            if stands != tree {
-                let stands = revision(stands.as_ref());
-                return Ok(Acted::Done(SourceWritten::Changed(stands)));
+            if find(&rows, &entry)? != tree {
+                return Ok(None);
             }
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
-                return Ok(Acted::Asked(card));
+                return Ok(Some(Acted::Asked(card)));
             }
             let revision = if tree.is_none() {
                 add(&rows, &entry, staged, None)?
             } else {
                 set(&rows, &entry, at, staged)?
             };
-            Ok::<_, Refusal>(Acted::Done(SourceWritten::Written(revision)))
+            Ok::<_, Refusal>(Some(Acted::Done(SourceWritten::Written(revision))))
         });
-        written.await
+        if let Some(written) = written.await? {
+            return Ok(written);
+        }
+        // Another came first, and this one writes no more: what the source
+        // holds by now says only what it is answered.
+        let (_, tree, before) = self.reads(&of).await?;
+        let files = edited(before.clone(), &of.args().path, content);
+        let same = files.is_ok_and(|files| files == before);
+        Ok(Acted::Done(told(tree.as_ref(), same)))
+    }
+
+    /// The source that `op` is of as it stands, whose it is, and its files.
+    async fn reads(
+        &self,
+        op: &Arc<Admitted<SourceWrite>>,
+    ) -> Result<(ScopeId, Option<Tree>, Files), Refusal> {
+        let op = op.clone();
+        let read = self.core.store().read(move |tx| {
+            let rows = tx.athanor(&op.enter(tx)?);
+            Ok::<_, Refusal>((rows.scope(), find(&rows, &op.args().entry)?))
+        });
+        let (scope, tree) = read.await?;
+        let files = match &tree {
+            Some(tree) => Self::files(&self.core, &tree.files).await?,
+            None => Files::new(),
+        };
+        Ok((scope, tree, files))
+    }
+}
+
+/// What a write that is not done is answered where `tree` stands: that it is
+/// written, if that is the `same` with it done, and else that it is another.
+/// Where no source is, nothing is written.
+fn told(tree: Option<&Tree>, same: bool) -> SourceWritten {
+    let stands = revision(tree);
+    if same && tree.is_some() {
+        SourceWritten::Written(stands)
+    } else {
+        SourceWritten::Changed(stands)
     }
 }
 
@@ -335,6 +369,26 @@ mod tests {
 
     fn with(files: &Files, path: &str, text: &str) -> Result<Files, Refusal> {
         edited(files.clone(), path, Some(text.as_bytes().to_vec()))
+    }
+
+    /// One that lost to another writes no more, also where the other is gone by
+    /// the time it looks and nothing stands in its way.
+    #[test]
+    fn a_write_that_is_not_done_is_told_by_what_stands() {
+        let tree = Tree {
+            revision: Revision(7),
+            files: BlobRef {
+                scope: ScopeId::Athanor(AthanorId::mint(1, [1; 10])),
+                digest: Digest::of(b""),
+                size: 0,
+            },
+        };
+        let (written, changed) = (SourceWritten::Written, SourceWritten::Changed);
+        assert_eq!(told(Some(&tree), true), written(Revision(7)));
+        assert_eq!(told(Some(&tree), false), changed(Revision(7)));
+        for same in [true, false] {
+            assert_eq!(told(None, same), changed(Revision(0)));
+        }
     }
 
     #[test]

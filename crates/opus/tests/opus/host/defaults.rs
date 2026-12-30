@@ -240,32 +240,70 @@ async fn a_run_has_read_what_its_defaults_were_written_from() {
     assert!(!has_read(after).await);
 }
 
-/// What was changed is of whichever version runs. One that cannot be so is not
-/// run as it shipped, which its person changed it from.
+/// What was changed is of every version. One that does not have it runs as it
+/// ships, unless it is an address: it would send where its person moved from.
 #[tokio::test]
-async fn a_version_that_cannot_be_what_was_changed_is_not_run() {
+async fn a_version_is_not_run_that_would_send_where_its_person_moved_from() {
     let (home, _worker) = home(vec![], FakeCustody::default()).await;
     let mut plain = addressed();
     plain["caps"]["egress"]["domains"] = json!(["api.openai.com"]);
     plain["needs"]["key"]["hosts"] = json!(["api.openai.com"]);
     home.holds_version("asks", "1.0.0", plain).await;
-    home.holds_version("asks", "2.0.0", addressed()).await;
-    home.changes(
-        "r:local.asks:1.0.0",
-        json!({ "at": "http://localhost:11434" }),
-    )
-    .await;
-    home.start("r:local.asks:1.0.0", "api#go", json!({})).await;
-    let refused = home.start_keyed(None, "r:local.asks:2.0.0", "api#go", json!({}));
-    let refused = refused.await.unwrap_err();
-    assert_eq!(refused.refusal().reason.as_str(), "changes_do_not_fit");
+    let mut more = addressed();
+    more["defaults"]["days"] = json!(3);
+    home.holds_version("asks", "2.0.0", more).await;
+    let (old, new) = ("r:local.asks:1.0.0", "r:local.asks:2.0.0");
+    let starts = async |entry: &str| {
+        let started = home.start_keyed(None, entry, "api#go", json!({})).await;
+        started.map_err(|why| why.refusal().clone())
+    };
+    let says = |version: &str| {
+        format!(
+            "You changed at of r:local.asks, and version {version} cannot be run so. Change it \
+             again on its page under Entries, or save {{}} there to go back to what it ships with."
+        )
+    };
+
+    // The old one runs with a default it never had, and says so.
+    home.changes(new, json!({ "days": 4, "tone": "dry" })).await;
+    let run = starts(old).await.unwrap();
+    assert_eq!(changed(&home, run).await, Some(json!({ "tone": "dry" })));
+
+    // It has the address among its defaults, and sends to a host of its own.
+    home.changes(new, json!({ "at": "https://example.com/v1" }))
+        .await;
+    let refused = starts(old).await.unwrap_err();
+    assert_eq!(refused.reason.as_str(), "changes_do_not_fit");
+    assert_eq!(refused.message, says("1.0.0"));
+    starts(new).await.unwrap();
+    // Chosen itself, it is what its person has, and what it says of an
+    // address does nothing.
+    home.changes(old, json!({ "at": "http://localhost:11434" }))
+        .await;
+    starts(old).await.unwrap();
+    assert_eq!(starts(new).await.unwrap_err().message, says("2.0.0"));
+    home.changes(old, json!({})).await;
+    starts(new).await.unwrap();
+}
+
+/// What is named at an earlier version goes on for whoever changed what only a
+/// later one has.
+#[tokio::test]
+async fn what_depends_on_an_earlier_version_goes_on() {
+    let (home, mut worker) = family(vec![]).await;
+    home.holds_version("child", "2.0.0", json!({ "defaults": { "n": 1, "m": 1 } }))
+        .await;
+    home.changes("r:local.child:2.0.0", json!({ "n": 2, "m": 2 }))
+        .await;
+    let (_, _, mut runner) = attached(&home, &mut worker, PARENT, "api#go").await;
+    let answer = runner
+        .call(Callback::AdmitChild, &asks_for("ck_1", CHILD))
+        .await
+        .ok();
     assert_eq!(
-        refused.refusal().message,
-        "You changed at of r:local.asks, and version 2.0.0 cannot be run so. Change it again on \
-         its page under Entries, or save {} there to go back to what it ships with."
+        answer.get("input").unwrap().as_text(),
+        Some(r#"{"args":{"n":1},"defaults":{"n":2},"function":"api#go"}"#)
     );
-    home.changes("r:local.asks:1.0.0", json!({})).await;
-    home.start("r:local.asks:2.0.0", "api#go", json!({})).await;
 }
 
 /// A child whose answer was lost is handed over again as it was admitted.

@@ -93,6 +93,7 @@ impl Wanted {
             kind: LineKind::Secret {
                 need: provider(need).to_owned(),
                 field: self.field().to_owned(),
+                addresses: runnable.addresses.clone(),
                 to: of.reader(),
             },
             facts: vec![fact("Need", &need.name, false)],

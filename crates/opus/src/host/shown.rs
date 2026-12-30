@@ -103,7 +103,15 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
             action: _,
             declared,
         } => vec![path.clone(), declared.clone()],
-        LineKind::Secret { need, field, to: _ } => vec![need.clone(), field.clone()],
+        LineKind::Secret {
+            need,
+            field,
+            addresses,
+            to: _,
+        } => {
+            let said = [need, field].into_iter().chain(addresses);
+            said.cloned().collect()
+        }
         LineKind::Ask {
             action,
             summary,
@@ -120,11 +128,10 @@ pub(super) fn text(kind: &LineKind, facts: &[Fact], written: &[String]) -> Strin
             on,
             entry: _,
             registry,
-            sends_to,
+            elsewhere: _,
         } => {
             let registry = registry.iter().map(|it| it.address.clone());
-            let said = std::iter::once(on.clone()).chain(registry);
-            said.chain(sends_to.iter().cloned()).collect()
+            std::iter::once(on.clone()).chain(registry).collect()
         }
         // Who reads it is not its words, which are its facts.
         LineKind::Aloud { widening: _ } => Vec::new(),

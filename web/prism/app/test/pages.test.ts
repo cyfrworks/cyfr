@@ -200,6 +200,17 @@ test("a run says what its person had changed of the reagent's defaults as it beg
   assert.equal(await said("exec_plain"), undefined);
 });
 
+test("an entry says which of the changed defaults its version does not use", async () => {
+  const of = (changes: Json) => ({ entry: { entry: "r:local.asks", active: "1.0.0", changes, described: { version: "1.0.0", digest: "sha256:0", manifest: { defaults: { at: "https://a.example", days: 3 } } }, versions: [] } });
+  const said = async (changes: Json) => {
+    const { ground: on } = await ground({ "entry.inspect": of(changes) });
+    const parts = (await shown(entry(on, "r:local.asks"))).classed("part");
+    return parts.find((held) => held.tagged("h2")[0]?.textContent === "Changed defaults")?.textContent ?? "";
+  };
+  assert.match(await said({ at: "https://gw.example", weeks: 1, days: "3" }), /Not used by version 1\.0\.0: weeks, days\./);
+  assert.doesNotMatch(await said({ at: "https://gw.example" }), /Not used/);
+});
+
 test("a schedule, a webhook, a feed and a program are asked for as they were filled in", async () => {
   const { ground: on, kernel } = await ground({ "schedule.set": { set: { schedule: "std" } }, "webhook.create": { created: { path: "/h", webhook: "std" } }, "feed.set": { set: { feed: "std", name: "w" } }, "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);

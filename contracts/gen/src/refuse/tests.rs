@@ -1339,7 +1339,7 @@ fn tables_that_contradict_themselves_are_refused() {
         |tables| tables["lines"][0]["once_only"] = json!("always"),
         |tables| tables["lines"][0]["once_only"] = json!("turn_approval"),
         |tables| {
-            let of = json!([{ "operation": "entry.activate", "kind": "x" }]);
+            let of = json!([{ "operation": "entry.activate", "elsewhere": "sometimes" }]);
             tables["lines"][0]["once_only"] = json!({ "declared": "turn_approval", "entries": of });
         },
         |tables| {

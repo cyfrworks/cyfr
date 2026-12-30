@@ -5,8 +5,8 @@
 //! rows say.
 
 use arca::{
-    BlobRef, Charge, HolderId, HomeTx, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError,
-    Value,
+    AthanorTx, BlobRef, Charge, HolderId, HomeTx, Record, Row, RowQuota, ScopedRead, ScopedTx,
+    StagedBlob, StoreError, Value,
 };
 use prima::digest::Digest;
 use prima::{Class, EntryRef, Reason, Refusal, Revision, ScopeSet};
@@ -533,12 +533,13 @@ pub(crate) fn deactivate(
 }
 
 /// Has what was changed of the defaults of `entry` be `next`, where it is
-/// `stood` until now, whichever version runs.
+/// `stood` until now, whichever version runs. Its person is charged for it.
 pub(crate) fn change(
-    rows: &impl ScopedTx,
+    rows: &AthanorTx<'_, '_>,
     entry: &EntryRef,
     stood: Option<&Changes>,
     next: Option<&Changes>,
+    quota: RowQuota<'_>,
 ) -> Result<(), Refusal> {
     let name = entry.unversioned().to_string();
     let at = ("entry", Value::Text(&name));
@@ -552,13 +553,17 @@ pub(crate) fn change(
             at,
             ("changes", Value::Text(&next.text)),
             ("source_scopes", Value::Text(&sources)),
+            (
+                "stored_bytes",
+                Value::Integer(number(next.text.len() as u64)?),
+            ),
         ];
         let change = if stood.is_some() {
             SET_CHANGES
         } else {
             ADD_CHANGES
         };
-        rows.run(change, row)?;
+        rows.run_charged(change, row, quota)?;
     }
     Ok(())
 }

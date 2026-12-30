@@ -10,7 +10,7 @@ use prima::digest::Digest;
 use rusqlite::params;
 
 use crate::db::{Db, Site};
-use crate::domain::{BlobColumn, DomainSpec, Migration, SearchIndex, Table};
+use crate::domain::{BlobColumn, DomainSpec, Migration, SearchIndex, Table, TableScope};
 use crate::guard::{Mode, OWN, SCOPE, SHADOWS, owner};
 use crate::sql;
 
@@ -270,6 +270,7 @@ pub(crate) fn number(value: u64) -> rusqlite::Result<i64> {
 pub(crate) struct Column {
     pub(crate) name: String,
     pub(crate) kind: String,
+    pub(crate) not_null: bool,
     /// Its place in the primary key, from 1, or 0.
     pub(crate) key: i64,
     /// Computed by SQLite from the others.
@@ -282,7 +283,7 @@ pub(crate) struct Column {
 
 pub(crate) fn columns(db: &Db, table: &str) -> rusqlite::Result<Vec<Column>> {
     db.rows(
-        "SELECT name, type, pk, hidden FROM pragma_table_xinfo(?) ORDER BY cid",
+        "SELECT name, type, pk, hidden, \"notnull\" FROM pragma_table_xinfo(?) ORDER BY cid",
         [table],
         |row| {
             Ok(Column {
@@ -290,6 +291,7 @@ pub(crate) fn columns(db: &Db, table: &str) -> rusqlite::Result<Vec<Column>> {
                 kind: row.get(1)?,
                 key: row.get(2)?,
                 computed: row.get::<_, i64>(3)? != 0,
+                not_null: row.get(4)?,
             })
         },
     )
@@ -389,6 +391,22 @@ pub(crate) fn check(db: &Db, domains: &[DomainSpec]) -> Result<(), Problem> {
                     let why = format!("has no text {column} of a tenant's that keeps a blob");
                     return Err(Problem::new(blob.table, why));
                 }
+            }
+        }
+        let mut charged = BTreeSet::new();
+        for charge in domain.row_bytes {
+            let table = charge.table;
+            let valid = declared(domain, table).is_some_and(|it| it.scope == TableScope::Athanor)
+                && columns(db, table).is_ok_and(|columns| {
+                    columns.iter().any(|column| {
+                        column.name == charge.column && column.kind == "INTEGER" && column.not_null
+                    })
+                });
+            if !valid || !charged.insert(table) {
+                return Err(Problem::new(
+                    table,
+                    "row bytes need one NOT NULL INTEGER column of an athanor table",
+                ));
             }
         }
         for export in domain.exports {

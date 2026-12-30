@@ -445,7 +445,7 @@ pub(crate) fn about(
             on,
             entry,
             registry: None,
-            sends_to: Vec::new(),
+            elsewhere: false,
         },
         facts,
     })

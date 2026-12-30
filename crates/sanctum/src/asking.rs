@@ -91,9 +91,9 @@ pub enum Doing {
         /// The entry that is, or that it has run.
         entry: Option<EntryRef>,
         registry: Option<Registry>,
-        /// Where it would have that send which does not now. An answer for
-        /// good is then for these places alone.
-        sends_to: Vec<String>,
+        /// Whether it would have that send where it does not now. It is asked
+        /// about each time then, whatever was allowed for good.
+        elsewhere: bool,
     },
 }
 
@@ -250,12 +250,11 @@ fn question(operation: &OpName, what: &Doing, exactly: Digest) -> Digest {
             on,
             entry: _,
             registry,
-            sends_to,
+            elsewhere: _,
         } => {
             let registry = registry.iter();
             let of = registry.flat_map(|it| [it.address.clone(), it.credential.to_string()]);
-            let to = sends_to.iter().map(|it| format!("to {it}"));
-            std::iter::once(on.clone()).chain(of).chain(to).collect()
+            std::iter::once(on.clone()).chain(of).collect()
         }
     };
     // Written as a list of texts, no two of these are written alike.
@@ -293,7 +292,7 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
             on,
             entry,
             registry,
-            sends_to,
+            elsewhere,
         } => {
             let credential = registry.as_ref().map(|it| it.credential);
             let kind = LineKind::Operation {
@@ -301,7 +300,7 @@ fn asked(operation: OpName, what: Doing) -> (LineKind, Option<prima::EntryId>) {
                 on,
                 entry,
                 registry,
-                sends_to,
+                elsewhere,
             };
             (kind, credential)
         }

@@ -17,7 +17,6 @@ use prima::json::{self, Members, Value};
 use prima::locus::authority::Egress;
 use prima::net::domain_allowed;
 use prima::{Class, Reason, Refusal, jcs};
-use sanctum::asking::Doing;
 use sanctum::cards::Fact;
 
 use crate::manifest::{MAX_MANIFEST_BYTES, Manifest, NO_DEFAULT, Need, TOO_LARGE};
@@ -102,6 +101,9 @@ pub(crate) struct Sends {
     requests: Places,
     /// Where each kind of credential goes that is attached to a request.
     keys: BTreeMap<String, Places>,
+    /// Whether its code is shown a secret, which it may send wherever it
+    /// sends.
+    reads: bool,
 }
 
 impl Sends {
@@ -120,6 +122,7 @@ impl Sends {
             requests,
             keys,
             left: before.requests.beyond(&self.requests),
+            reads: self.reads,
         }
     }
 }
@@ -130,6 +133,8 @@ pub(crate) struct Elsewhere {
     keys: BTreeSet<String>,
     /// Where it would send no more.
     left: BTreeSet<String>,
+    /// Whether its code is shown a secret.
+    reads: bool,
 }
 
 impl Elsewhere {
@@ -151,6 +156,10 @@ impl Elsewhere {
         };
         let mut facts = said("Sends requests to", &self.requests);
         facts.extend(said(left, &self.left));
+        if self.reads && !self.requests.is_empty() {
+            let secret = "May be sent there too: nothing holds it to a host";
+            facts.push(Fact::said("A secret it reads", secret));
+        }
         if self.keys.is_empty() {
             return facts;
         }
@@ -162,23 +171,9 @@ impl Elsewhere {
         facts
     }
 
-    /// `what` as it is asked about: a yes for good is to what it showed, and
-    /// says nothing of another place.
-    pub(crate) fn of(self, what: Doing) -> Doing {
-        match what {
-            Doing::Operation {
-                on,
-                entry,
-                registry,
-                ..
-            } => Doing::Operation {
-                on,
-                entry,
-                registry,
-                sends_to: self.requests.union(&self.keys).cloned().collect(),
-            },
-            other => other,
-        }
+    /// Whether there is any place among them.
+    pub(crate) fn is_any(&self) -> bool {
+        !self.requests.is_empty() || !self.keys.is_empty()
     }
 }
 
@@ -186,6 +181,12 @@ impl Elsewhere {
 pub(crate) struct Given {
     /// Every default, as its person has it.
     pub(crate) defaults: Members,
+    /// What of the changes is this version's, as RFC 8785 writes it.
+    pub(crate) changes: Option<String>,
+    /// The defaults that were changed and this version has none of.
+    pub(crate) unused: Vec<String>,
+    /// The addresses the manifest leaves to its person, as they have them.
+    pub(crate) addresses: Vec<String>,
     pub(crate) egress: Egress,
     pub(crate) needs: Vec<Need>,
     pub(crate) moved: Vec<Moved>,
@@ -260,9 +261,20 @@ impl Manifest {
     }
 
     /// What a person changes of the version's defaults, held to them: each
-    /// is one the version has, and a value it can be.
-    pub(crate) fn customized(&self, changes: &Value) -> Result<String, Refusal> {
+    /// is one the version has, and a value it can be, or stands so already for
+    /// another version.
+    pub(crate) fn customized(
+        &self,
+        changes: &Value,
+        stands: Option<&str>,
+    ) -> Result<String, Refusal> {
+        let stands = stands.map(|it| json::read(it.as_bytes())).transpose();
+        let stands = stands.map_err(|_| CORRUPT)?;
+        let stands = |name: &str| stands.as_ref().and_then(|it| it.get(name));
         for (name, value) in changes.as_object().ok_or(NO_DEFAULT)?.iter() {
+            if stands(name) == Some(value) {
+                continue;
+            }
             if let Some(why) = self.unfit(name, value) {
                 return Err(why);
             }
@@ -273,19 +285,46 @@ impl Manifest {
             .ok_or(TOO_LARGE)
     }
 
+    /// Refuses to run this version where `active`, which its person has run,
+    /// sends to an address they gave it and this one knows of no such: it
+    /// would go on sending where they moved it from.
+    pub(crate) fn follows(&self, active: &Self, changes: &str) -> Result<(), Refusal> {
+        let changes = json::read(changes.as_bytes()).map_err(|_| CORRUPT)?;
+        let own = self.addresses();
+        let moved = active.addresses().into_iter();
+        let lost: Vec<_> = moved
+            .filter(|name| changes.get(name).is_some() && !own.contains(name))
+            .collect();
+        if lost.is_empty() {
+            return Ok(());
+        }
+        Err(self.cannot_be(&lost))
+    }
+
     /// What it is run with where its person changed `changes`, of this
-    /// version or of another: refused where it cannot be that.
+    /// version or of another. What it has no such default for is left out.
+    /// An address that it cannot send to is not: it is refused, since it would
+    /// send somewhere they did not choose.
     pub(crate) fn given(&self, changes: Option<&str>) -> Result<Given, Refusal> {
         let changes = match changes {
             Some(changes) => json::read(changes.as_bytes()).map_err(|_| CORRUPT)?,
             None => Value::Object(Members::new()),
         };
-        let changes = changes.as_object().ok_or(CORRUPT)?;
-        let unfit = |(name, value): &(&str, &Value)| self.unfit(name, value).is_some();
-        let unfit: Vec<_> = changes.iter().filter(unfit).map(|(name, _)| name).collect();
+        let addresses = self.addresses();
+        let (mut own, mut unused, mut unfit) = (Members::new(), Vec::new(), Vec::new());
+        for (name, value) in changes.as_object().ok_or(CORRUPT)?.iter() {
+            if self.unfit(name, value).is_none() {
+                own.insert(name.to_owned(), value.clone());
+            } else if addresses.contains(name) {
+                unfit.push(name);
+            } else {
+                unused.push(name.to_owned());
+            }
+        }
         if !unfit.is_empty() {
             return Err(self.cannot_be(&unfit));
         }
+        let changes = &own;
         let mut defaults = self.defaults.clone();
         for (name, value) in changes.iter() {
             defaults.insert(name.to_owned(), value.clone());
@@ -328,11 +367,18 @@ impl Manifest {
             })
         });
         let needs = needs.collect::<Result<_, _>>()?;
+        let written = (!own.is_empty()).then(|| jcs::canonical(&Value::Object(own.clone())));
+        let has = |name: &&str| defaults.get(name).and_then(Value::as_text);
+        let addresses = addresses.iter().filter_map(has).map(str::to_owned);
+        let addresses = addresses.collect();
         let egress = Egress {
             domains: hosts(&self.egress.domains)?,
             ..self.egress.clone()
         };
         Ok(Given {
+            changes: written.transpose().map_err(|_| CORRUPT)?,
+            unused,
+            addresses,
             defaults,
             egress,
             needs,
@@ -360,7 +406,7 @@ impl Manifest {
         for host in &self.egress.domains {
             add(&mut sends.requests, host);
         }
-        // One that code reads for itself goes wherever the code sends it.
+        sends.reads = self.needs.iter().any(|need| need.attach.is_none());
         for need in self.needs.iter().filter(|need| need.attach.is_some()) {
             let keys = sends.keys.entry(need.kind.clone()).or_default();
             need.hosts.iter().for_each(|host| add(keys, host));
@@ -514,20 +560,46 @@ mod tests {
     #[test]
     fn what_a_version_cannot_be_is_said_by_name() {
         let manifest = addressed();
-        let changed = |text: &str| manifest.customized(&json::read(text.as_bytes()).unwrap());
+        let changed = |text: &str| manifest.customized(&json::read(text.as_bytes()).unwrap(), None);
         assert_eq!(changed(r#"{ "days": 4 }"#), Ok(r#"{"days":4}"#.to_owned()));
         assert_eq!(changed(r#"{"days":"4"}"#), Err(NO_DEFAULT));
         assert_eq!(changed(r#"{"weeks":4}"#), Err(NO_DEFAULT));
         assert_eq!(changed(r#"{"at":"http://localhost"}"#), Err(NOT_AN_ADDRESS));
 
-        let kept = r#"{"at":"http://localhost","days":4,"weeks":1}"#;
-        let Err(why) = manifest.given(Some(kept)) else {
+        // What stands already for another version may be said again with the
+        // rest, and is none of this one's.
+        let said = json::read(br#"{"days":4,"weeks":1}"#).unwrap();
+        assert_eq!(manifest.customized(&said, None), Err(NO_DEFAULT));
+        let whole = r#"{"days":4,"weeks":1}"#.to_owned();
+        assert_eq!(
+            manifest.customized(&said, Some(r#"{"weeks":1}"#)),
+            Ok(whole.clone())
+        );
+        let given = manifest.given(Some(&whole)).unwrap();
+        assert_eq!(given.changes.as_deref(), Some(r#"{"days":4}"#));
+        assert_eq!(given.unused, ["weeks"]);
+        assert_eq!(given.defaults.get("weeks"), None);
+
+        let Err(why) = manifest.given(Some(r#"{"at":"http://localhost","weeks":1}"#)) else {
             panic!("it cannot be run so")
         };
         assert_eq!(
             why.message,
-            "You changed at, weeks of r:local.a, and version 1.0.0 cannot be run so. Change it \
-             again on its page under Entries, or save {} there to go back to what it ships with."
+            "You changed at of r:local.a, and version 1.0.0 cannot be run so. Change it again on \
+             its page under Entries, or save {} there to go back to what it ships with."
         );
+    }
+
+    #[test]
+    fn a_version_that_knows_of_no_such_address_is_not_run_beside_one_that_moved() {
+        let (moved, days) = (r#"{"at":"https://gw.example"}"#, r#"{"days":4}"#);
+        let addressed = addressed();
+        // It has the default, and sends to a host of its own all the same.
+        let at = r#"{"at":"https://a.example","days":3}"#;
+        let own = KEY.replace("{at}", "a.example");
+        let named = read(r#"["a.example"]"#, &own, at).unwrap();
+        assert!(named.follows(&addressed, moved).is_err());
+        assert_eq!(named.follows(&addressed, days), Ok(()));
+        assert_eq!(addressed.follows(&named, moved), Ok(()));
     }
 }

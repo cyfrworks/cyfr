@@ -10,7 +10,8 @@ use std::sync::Arc;
 use prima::ScopeId;
 use rusqlite::hooks::{AuthAction, AuthContext};
 
-use crate::domain::{DomainSpec, Export, SearchIndex, Table, TableScope};
+use crate::domain::{DomainSpec, Export, RowBytes, SearchIndex, Shape, Table, TableScope};
+use crate::storage;
 
 /// The view of a tenant's table that shows one scope's rows.
 pub(crate) const OWN: &str = "own_";
@@ -142,13 +143,15 @@ pub(crate) const fn owner(scope: TableScope) -> Option<&'static str> {
 
 /// Everything a home's domains declared, by name. A name that is not here
 /// is Arca's own, SQLite's, or of nothing.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(crate) struct Names {
     tables: HashMap<&'static str, (&'static str, Table)>,
     indexes: Vec<(&'static str, &'static SearchIndex)>,
     /// Each domain, and those below it whose exported keys it may read.
     prefixes: Vec<(&'static str, &'static [&'static str])>,
     exports: Vec<&'static Export>,
+    row_bytes: Vec<&'static RowBytes>,
+    pub(crate) stored_bytes: String,
 }
 
 /// What SQLite calls a table, as its schema does.
@@ -165,11 +168,23 @@ impl Names {
         let indexes = domains
             .iter()
             .flat_map(|domain| domain.search.iter().map(|index| (domain.prefix, index)));
+        let row_bytes: Vec<_> = domains.iter().flat_map(|domain| domain.row_bytes).collect();
         Self {
             tables: tables.collect(),
             indexes: indexes.collect(),
             prefixes: domains.iter().map(|it| (it.prefix, it.after)).collect(),
             exports: domains.iter().flat_map(|domain| domain.exports).collect(),
+            stored_bytes: storage::sum(&row_bytes),
+            row_bytes,
+        }
+    }
+
+    pub(crate) fn charges(&self, shape: Shape) -> bool {
+        match shape {
+            Shape::Insert { table, .. } | Shape::Update { table, .. } => {
+                self.row_bytes.iter().any(|charge| charge.table == table)
+            }
+            _ => false,
         }
     }
 

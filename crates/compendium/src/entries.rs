@@ -6,14 +6,14 @@
 
 use std::sync::Arc;
 
-use arca::{BlobRef, HolderId, Lane, ScopedRead, ScopedTx, Value, WriteTx};
+use arca::{BlobRef, HolderId, Lane, RowQuota, ScopedRead, ScopedTx, Value, WriteTx};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::json::{self, Document, Members};
 use prima::locus::authority::{Egress, Limits};
 use prima::{Class, EntryRef, Operation, Reason, Refusal, Revision, ScopeSet};
 use sanctum::Admitted;
-use sanctum::asking::{About, Leave};
+use sanctum::asking::{About, Doing, Leave};
 use sanctum::cards::Fact;
 
 use crate::Core;
@@ -111,6 +111,8 @@ pub struct Runnable {
     pub sources: ScopeSet,
     /// The addresses among those that go to another host than it ships with.
     pub moved: Vec<Moved>,
+    /// The addresses its manifest leaves to its person, as they have them.
+    pub addresses: Vec<String>,
 }
 
 /// What a run began with, by which the very same is known again.
@@ -180,6 +182,11 @@ impl Entries {
     pub fn runnable(&self, rows: &impl ScopedRead, entry: &EntryRef) -> Result<Runnable, Refusal> {
         let held = self.reagent(rows, entry)?;
         let changes = self.core.changes(rows, entry)?;
+        if let Some(changes) = &changes
+            && let Some(active) = self.core.active(rows, entry)?
+        {
+            held.manifest.follows(&active, &changes.text)?;
+        }
         let (changes, sources) = changes.map(|it| (it.text, it.sources)).unzip();
         Self::given(rows, held, changes, sources.unwrap_or_default())
     }
@@ -227,9 +234,10 @@ impl Entries {
             asks: manifest.asks,
             invokes: manifest.invokes,
             defaults: given.defaults,
-            changes,
+            changes: given.changes,
             sources,
             moved: given.moved,
+            addresses: given.addresses,
         })
     }
 
@@ -250,6 +258,11 @@ impl Entries {
         let (op, core) = (Arc::new(op), self.core.clone());
         let version = VersionId::of(&op.args().entry).ok_or(NO_VERSION)?;
         let read = self.read_scroll(&op).await?;
+        let payer = self.core.store().read({
+            let op = op.clone();
+            move |tx| Ok::<_, Refusal>(op.enter(tx)?.athanor())
+        });
+        let allowance = self.core.blobs.allowance(payer.await?).await?;
         let activated = self.core.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let entry = &op.args().entry;
@@ -257,7 +270,7 @@ impl Entries {
             let before = rows::activated(&rows, entry)?;
             let last = rows::last(&rows, entry, before.as_ref())?;
             let changes = match &op.args().changes {
-                Some(changes) => match changed(&held.manifest, changes)? {
+                Some(changes) => match changed(&held.manifest, changes, last.changes.as_ref())? {
                     Some(text) => Some(Changes {
                         text,
                         sources: op.read_scopes(tx)?,
@@ -267,8 +280,9 @@ impl Entries {
                 None => last.changes.clone(),
             };
             let text = |changes: &Option<Changes>| changes.as_ref().map(|it| it.text.clone());
-            // It is refused where it cannot be so.
+            // It is refused where it cannot send where they say.
             let sends = held.manifest.sends(text(&changes).as_deref())?;
+            let unused = held.manifest.given(text(&changes).as_deref())?.unused;
             let active = Active::chosen(version.version(), changes.is_some(), last.revision);
             let chosen = |revision| {
                 Acted::Done(Activation {
@@ -302,7 +316,11 @@ impl Entries {
                 None => Sends::default(),
             };
             let elsewhere = sends.beyond(&was);
-            let mut asks = activating(&held, before.as_ref(), &next, said, elsewhere)?;
+            let mut asks = activating(&held, before.as_ref(), &next, said, &elsewhere)?;
+            if !unused.is_empty() {
+                let label = "Changed, and unused by this version";
+                asks.facts.extend(Fact::names(label, &unused));
+            }
             if let Some((digest, runs)) = &read {
                 if *digest != held.artifact {
                     return Err(CHANGED_MEANWHILE);
@@ -312,7 +330,8 @@ impl Entries {
             if let Leave::Asked(card) = core.sanctum.cards().turn(tx, &op, asks)? {
                 return Ok(Acted::Asked(card));
             }
-            rows::change(&rows, entry, last.changes.as_ref(), next.changes.as_ref())?;
+            let (stood, now) = (last.changes.as_ref(), next.changes.as_ref());
+            rows::change(&rows, entry, stood, now, RowQuota::Within(&allowance))?;
             rows::activate(&rows, &held.manifest, before.as_ref(), &next)?;
             Ok(chosen(next.active.revision))
         });
@@ -534,8 +553,12 @@ pub struct Forked {
 
 /// What a person changed, held to the version's defaults. Nothing changed is
 /// none.
-fn changed(manifest: &Manifest, changes: &Document) -> Result<Option<String>, Refusal> {
-    let text = manifest.customized(changes.value())?;
+fn changed(
+    manifest: &Manifest,
+    changes: &Document,
+    stands: Option<&Changes>,
+) -> Result<Option<String>, Refusal> {
+    let text = manifest.customized(changes.value(), stands.map(|it| &*it.text))?;
     Ok((text != "{}").then_some(text))
 }
 
@@ -556,7 +579,7 @@ fn activating(
     before: Option<&Activated>,
     next: &Activated,
     changes_said: bool,
-    elsewhere: Elsewhere,
+    elsewhere: &Elsewhere,
 ) -> Result<About, Refusal> {
     let changed = |it: &Activated| it.changes.as_ref().map(|it| it.text.clone());
     let stands = |it: &Activated| {
@@ -578,11 +601,11 @@ fn activating(
         }
     }
     facts.extend(elsewhere.facts());
-    let asks = about(&held.manifest.entry, None, said, facts)?;
-    Ok(About {
-        what: elsewhere.of(asks.what),
-        ..asks
-    })
+    let mut asks = about(&held.manifest.entry, None, said, facts)?;
+    if let Doing::Operation { elsewhere: is, .. } = &mut asks.what {
+        *is = elsewhere.is_any();
+    }
+    Ok(asks)
 }
 
 /// What is shown of a scroll beside its version: of exactly which files the

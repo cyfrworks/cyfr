@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use arca::{AthanorRead, Lane};
+use arca::{AthanorRead, Lane, RowQuota};
 use prima::digest::Digest;
 use prima::entry::{EntryKind, compare_versions};
 use prima::task::BoxFuture;
@@ -306,6 +306,7 @@ pub async fn changed(
     sources: ScopeSet,
 ) -> Result<(), Refusal> {
     let (entry, text) = (entry.unversioned(), changes.to_owned());
+    let allowance = compendium.core.blobs.allowance(athanor).await?;
     let changed = compendium.core.store().write(Lane::Normal, move |tx| {
         let grant = arca::testkit::athanor(tx, athanor);
         let rows = tx.athanor(&grant);
@@ -313,7 +314,13 @@ pub async fn changed(
             .ok_or(rows::NOT_FOUND)?
             .changes;
         let changes = Changes { text, sources };
-        rows::change(&rows, &entry, before.as_ref(), Some(&changes))
+        rows::change(
+            &rows,
+            &entry,
+            before.as_ref(),
+            Some(&changes),
+            RowQuota::Within(&allowance),
+        )
     });
     changed.await
 }

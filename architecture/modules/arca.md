@@ -389,7 +389,12 @@ Cross-domain notifications use one of two mechanisms based on a single rule: **w
 - **Up-front space reservation.** `stage` reserves bytes in `storage_reserve.held_bytes` first so two concurrent large uploads cannot both pass space checks for space that fits only one.
 - **Object storage.** Blobs are read from local disk alone. For a home that is kept in object storage as well, `stage` also stores the bytes there before it answers (§4.10).
 - **Scope vs. payer.** The scope governs who can read the bytes; the payer (`charged_to`) is the owning athanor for personal scopes, or the contributing member's athanor for shared threads. An offered file snapshot lives in the shared thread's scope and charges the sender; the accepted copy lives in the recipient's athanor and charges the recipient.
-- **Quota accounting.** `Quota` (implemented by Sanctum) evaluates the payer's usage before the first byte is accepted by summing that payer's `blobs` rows. Callers that temporarily hold two copies reserve both upfront and receive a single `Charge` token so the second write cannot fail mid-operation. Absent quotas mean unlimited only where the limit type explicitly allows it; zero means no allowance.
+- **Quota accounting.** `Quota` (implemented by Sanctum) supplies the payer's ceiling. Arca sums their blob charges and declared row bytes together, and the writer also counts outstanding blob reservations when admitting growth. Callers that temporarily hold two copies reserve both upfront and receive a single `Charge` token so the second write can spend what it reserved. An absent quota means unlimited where the limit type allows it. Zero leaves no byte allowance.
+
+**Bytes in rows.** A domain declares `row_bytes { table.stored_bytes }` for an athanor table. The column is a nonnegative `INTEGER NOT NULL` and holds the number of bytes charged for that row. The statement that stores the data also supplies its byte count. The charge belongs to the row's athanor. Deletes, cascades, and purges release the charge in the transaction that removes the row.
+
+- For an insert or update, obtain `blobs.allowance(payer).await` before the write transaction, then call `rows.run_charged(change, params, RowQuota::Within(&allowance))`. The writer checks any increase against the same storage allowance as blobs. A write over the quota rolls back the transaction with `storage_quota_reached`.
+- For a write that ends work or takes authority away, call `rows.run_charged(change, params, RowQuota::Ending)` on the Control lane. The bytes count even when the payer exceeds the allowance.
 
 ### 4.6 The storage reserve
 
