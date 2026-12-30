@@ -22,7 +22,8 @@ pub(crate) enum Doing {
     /// committed.
     Committing(PersonId, ThreadId),
     /// The program that thinks for the turn was written to by another session
-    /// of its own, and what the turn has read by that is not written yet.
+    /// of its own, or may have been, since whoever listened to it left. What
+    /// the turn has read by that is not written yet.
     WrittenTo(TurnId),
 }
 

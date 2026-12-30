@@ -244,12 +244,13 @@ export class Session {
     return this.first("system.cards", {}, (item) => (item.card === card ? item : undefined));
   }
 
-  /** Stores a credential: `fields` sealed to the teller's own key, bound to all that is said beside it. */
+  /** Stores a credential: `fields` sealed to the teller's own key, bound to all that is said beside it. A bundle and a secret that signs are given no `destination`: neither is sent anywhere. */
   async stores({ name, kind = "api_key", fields, destination, disclosable = false, provider }) {
     const { intake } = await this.call("vault.intake", {});
     const entry = `ent_${uuidv7()}`;
-    const bound = { entry, revision: 1, kind, destination, disclosable };
-    const binding = { home: intake.home, athanor: intake.athanor, ...bound };
+    const bound = { entry, revision: 1, kind, ...(destination ? { destination } : {}), disclosable };
+    const nowhere = { hosts: [], scheme: "https", port: 443, methods: [], paths: [] };
+    const binding = { home: intake.home, athanor: intake.athanor, destination: nowhere, ...bound };
     const secret = await sealed(intake, canonical(binding), canonical(fields));
     const { stored } = await this.confirmed("vault.put", { ...bound, name, ...(provider ? { provider } : {}), sealed: secret });
     return stored;

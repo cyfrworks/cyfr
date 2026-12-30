@@ -20,7 +20,7 @@ pub mod share {
     }
     impl ::prima::op::Bounded for ShareAudienceArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.audience)?;
+            ::prima::op::check_within("audience", &self.audience)?;
             ::prima::op::check_written("share", &self.share, 40, 40)?;
             Ok(())
         }
@@ -94,9 +94,9 @@ pub mod share {
     }
     impl ::prima::op::Bounded for ShareCreateArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.audience)?;
+            ::prima::op::check_within("audience", &self.audience)?;
             if let Some(value) = &self.caps {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("caps", value)?;
             }
             ::prima::op::check_text("subject", &self.subject, 5, 200)?;
             Ok(())
@@ -358,7 +358,7 @@ pub mod share {
                     ::prima::op::check_written("thread", held, 40, 40)?;
                 }
                 Self::Everyone(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("everyone", held)?;
                 }
             }
             Ok(())
@@ -458,8 +458,8 @@ pub mod share {
     }
     impl ::prima::op::Bounded for Share {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
-            ::prima::op::Bounded::check(&self.audience)?;
-            ::prima::op::Bounded::check(&self.caps)?;
+            ::prima::op::check_within("audience", &self.audience)?;
+            ::prima::op::check_within("caps", &self.caps)?;
             ::prima::op::check_written("share", &self.share, 40, 40)?;
             ::prima::op::check_text("subject", &self.subject, 5, 200)?;
             ::prima::op::check_integer(

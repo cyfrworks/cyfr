@@ -14,6 +14,7 @@ use std::time::{Duration, SystemTime};
 use hpke::kem::DhP256HkdfSha256;
 use hpke::{Deserializable as _, Kem, Serializable as _};
 use prima::b64;
+use prima::identity::sign_in::LIFETIME_MS;
 use prima::teller::IntakeKey;
 use prima::{Secret, mac};
 use serde::{Deserialize, Serialize};
@@ -31,8 +32,12 @@ const FIRST_LABEL: &str = "k1";
 /// How long an intake key is given out before another takes its place.
 const INTAKE_LASTS: Duration = Duration::from_secs(30 * 24 * 60 * 60);
 
-/// How long a form that was open then may still be sent.
+/// How long what was sealed to it before then still opens.
 const PREVIOUS_LASTS: Duration = Duration::from_secs(24 * 60 * 60);
+
+// A secret is sealed to the key of that moment and opened once its person has
+// signed for it, which they have far less time for.
+const _: () = assert!(PREVIOUS_LASTS.as_millis() > 12 * LIFETIME_MS as u128);
 
 /// The bytes of a public key's digest its name is made of.
 const KID_BYTES: usize = 9;
