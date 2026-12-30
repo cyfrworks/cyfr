@@ -233,6 +233,87 @@ func TestAQuestionThatNobodyAnswersCanBeEnded(t *testing.T) {
 	}
 }
 
+// This node takes a home from one that does not answer, and it does not open here. That one is there
+// again, and has all that it had. The home is this node's to open by then, and nothing of it is
+// deleted here for what the other has. It opens as soon as it can.
+func TestAHomeThatWasTakenAndDidNotOpenIsThisNodesStill(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	back := a.backup()
+	arrives(t, bucket, a, b, home, begins(t, a, b, home, false), was)
+	b.stops()
+	back()
+	next := a.asked(home)
+	free := holds(bucket, func(method, key string, _ []byte) bool {
+		return method == "GET" && strings.HasPrefix(key, "homes/"+home+"/") && !strings.HasSuffix(key, "/claim")
+	})
+	if told, err := a.Abandon(t.Context(), next.ID); err == nil || !strings.Contains(err.Error(), "It is barred here") {
+		t.Fatalf("it is told %q, %v", told, err)
+	}
+	if claim := claimOf(t, bucket, home); a.state(home) != store.Barred || claim.OfferedTo != a.key.ID() {
+		t.Fatalf("it is %s, by %+v", a.state(home), claim)
+	}
+	free()
+	b.starts()
+	b.refuses("it is offered to the other")
+	if err := a.Ask(home); err != nil {
+		t.Fatal(err)
+	}
+	next = a.asked(home)
+	a.says(next.ID, "this node's to open by its claim", "transfer abandon "+next.ID)
+	if a.keyring(home) != was.Teller.Keyring {
+		t.Fatal("what opens it is deleted")
+	}
+	if told, err := a.Abandon(t.Context(), next.ID); err != nil {
+		t.Errorf("it is told %q, %v", told, err)
+	}
+	if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+		t.Errorf("it answers %+v", is)
+	}
+	b.refuses("it is the other's")
+}
+
+// Another node took a home from this one, which did not answer, and is gone for good before the home
+// was open there. It is offered to that one by its claim, and this node has all that opens it: its
+// operator has it be asked for, and has it stay.
+func TestAHomeThatWasTakenByANodeThatIsGoneStays(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	a.stops()
+	claim := claimOf(t, bucket, home)
+	claim.OfferedTo, claim.Write = b.key.ID(), newID()
+	restores(t, bucket, claim)
+	b.stops()
+	a.starts()
+	a.refuses("it is offered to the other")
+	if is, err := a.Unbar(t.Context(), home); err != nil || len(is.Elsewhere) != 1 {
+		t.Fatalf("%+v, %v", is, err)
+	}
+	if err := a.Ask(home); err != nil {
+		t.Fatal(err)
+	}
+	all, err := a.rows.Transfers()
+	if err != nil || len(all) != 1 || all[0].To != b.key.ID() {
+		t.Fatalf("%+v, %v", all, err)
+	}
+	a.says(all[0].ID, "transfer abandon "+all[0].ID)
+	if told, err := a.Abandon(t.Context(), all[0].ID); err != nil || told != Stays {
+		t.Errorf("it is told %q, %v", told, err)
+	}
+	if a.state(home) == store.Barred {
+		a.unbars()
+	}
+	// Nobody has it open by itself that was refused before.
+	if err := a.Open(t.Context(), home); err != nil {
+		t.Error(err)
+	}
+	if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+		t.Errorf("it answers %+v", is)
+	}
+}
+
 // Nothing here opens the home of which another node says that it lacks it: nothing is taken, or
 // the home would open nowhere any more, also where a third has all that opens it.
 func TestAHomeIsNotTakenByWhoCannotOpenIt(t *testing.T) {

@@ -445,11 +445,11 @@ func (n *Node) Unbar(ctx context.Context, ids ...string) (is Unbarred, err error
 			if err != nil {
 				return err
 			}
-			if closed && whose.What != restored.Elsewhere {
+			if closed && whose.What == restored.Ours {
 				return errors.New("the home is closed")
 			}
 			is.Unasked = is.Unasked || unasked
-			if whose.What == restored.Elsewhere {
+			if whose.What == restored.Elsewhere || closed {
 				if err := home.letsGo(); err != nil {
 					return err
 				}
