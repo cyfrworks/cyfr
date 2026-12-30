@@ -484,7 +484,12 @@ impl Schedules<'_> {
             }
             // A turn may have read on since it was admitted.
             let mut drew_on = op.read_scopes(tx)?;
-            drew_on.absorb(&before.as_ref().map(|(it, _)| it.stays(args)).unwrap_or_default());
+            drew_on.absorb(
+                &before
+                    .as_ref()
+                    .map(|(it, _)| it.stays(args))
+                    .unwrap_or_default(),
+            );
             let sources = write_scopes(&drew_on)?;
             let sources = ("source_scopes", Value::Text(&sources));
             let id = match before {

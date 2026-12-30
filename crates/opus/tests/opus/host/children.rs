@@ -9,7 +9,7 @@ use prima::json::Value;
 use prima::locus::authority::Authority;
 use prima::locus::worker::Assignment;
 use prima::{Generation, RunId, ScopeId, ScopeSet, SharedThreadId, TurnId};
-use sanctum::{Caller, Execution, TurnClaim};
+use sanctum::{Caller, TurnClaim};
 
 use super::*;
 
@@ -444,8 +444,7 @@ async fn a_run_that_a_turn_starts_has_read_all_its_turn_had() {
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let scopes = async |run| home.run(run).await.unwrap().read_scopes;
     let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
-    let step = Execution::Turn { turn, fence };
-    home.turns.open(home.me, step);
+    let step = home.begins(turn);
     home.turns
         .reads(home.me, step, &ScopeSet::from_iter([studio]));
     let caller = Caller::Turn(TurnClaim::new(turn, fence, home.me, None));

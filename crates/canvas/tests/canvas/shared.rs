@@ -427,6 +427,60 @@ async fn a_refusal_for_a_file_or_an_asset_is_told_with_what_that_was_made_from()
     assert_eq!(came.1, from(&[home.pair, home.shared]));
 }
 
+/// A file that is brought in is looked at once more as the batch is written.
+/// What it was written from by then counts too: for a refusal, where it is
+/// another file, and for the asset, where the same bytes were written again
+/// from more.
+#[tokio::test]
+async fn a_file_that_is_written_again_meanwhile_counts_with_what_it_is_from_by_then() {
+    let home = Home::new().await;
+    let (turn, own) = (
+        home.turn(&home.alice, 1, home.own, None),
+        home.athanor(&home.alice),
+    );
+    let (one, both) = (
+        scopes(&home, &[home.pair], false),
+        scopes(&home, &[home.pair, home.shared], true),
+    );
+    let more = scopes(&home, &[home.shared], false);
+    let store = home.sanctum.store();
+    let writes = async |path: &str, edge: u32, from: &ScopeSet| {
+        let bytes = png(edge, edge);
+        home.files
+            .write(store, own, path, bytes, from.clone())
+            .await
+    };
+    let (seen, _, _) = (
+        writes("data/a.png", 8, &one).await,
+        writes("data/other.png", 9, &more).await,
+        writes("data/same.png", 8, &more).await,
+    );
+    let brings = |name: &str| {
+        let bring = json!({ "bring": { "asset": name, "file": "data/a.png", "seen": seen } });
+        batch(home.own, 0, json!([bring]))
+    };
+    home.files
+        .is_written_anew(own, "data/a.png", "data/other.png");
+    let came = home.apply(&turn, brings("a")).await;
+    assert_eq!(came.refused(), "file_changed");
+    assert_eq!(came.1, both);
+
+    writes("data/b.png", 8, &one).await;
+    home.files
+        .is_written_anew(own, "data/b.png", "data/same.png");
+    let mut same = brings("b");
+    same["ops"][0]["bring"]["file"] = json!("data/b.png");
+    let came = home.apply(&turn, same).await;
+    came.is("applied");
+    assert_eq!(came.1, both);
+    // The asset has all of it for whoever asks of it later.
+    let later = home.turn(&home.alice, 2, home.own, None);
+    home.drew_on(&later, &[]);
+    let blob = Digest::of(&png(8, 8)).to_string();
+    let of = json!({ "thread": home.own, "of": { "parts": blob } });
+    assert_eq!(home.read(&later, of).await.1, both);
+}
+
 /// What lets a batch in was given for that batch: it lets no other in, of the
 /// same turn and in the same transaction either.
 #[tokio::test]

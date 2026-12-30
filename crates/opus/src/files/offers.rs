@@ -414,6 +414,8 @@ fn beside<'x>(
     call: &Admitted<FileOffer>,
 ) -> Result<SeatCheck<'x>, Refusal> {
     let (seat, to) = (call.seat(tx, call.args().thread)?, call.args().to);
+    // Who sits there is told by a refusal too.
+    call.drew_on(ScopeId::Shared(seat.thread()));
     if to == seat.person() {
         return Err(TO_YOURSELF);
     }
@@ -671,6 +673,8 @@ impl Files<'_> {
             if whose(&offer) != rows.person() {
                 return Err(NO_OFFER);
             }
+            // How it ended before is told by a refusal too.
+            call.drew_on(rows.scope());
             call.drew_on(tx.athanor(&call.enter(tx)?).scope());
             let stands = offer.stands(tx.now().0, &sitting(&sanctum, tx, &seat)?);
             if stands.goes(state).ok_or_else(|| over(stands))? {

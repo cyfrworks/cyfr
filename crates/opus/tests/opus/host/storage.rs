@@ -362,7 +362,7 @@ async fn the_home_s_own_files_are_reached_by_no_run_that_ended() {
 /// there, what it is called and how large it is, as much as what it says.
 #[tokio::test]
 async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 21], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 23], &ALL).await;
     let own = ScopeId::Athanor(home.athanor);
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let (run, started, mut writer) = attached(&home, &mut worker, KEEPER, "api#go").await;
@@ -414,6 +414,23 @@ async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() 
     assert_eq!(guest(refused), "storage_conflict");
     let read = home.run(run).await.unwrap().read_scopes;
     assert_eq!(read, ScopeSet::from_iter([own, studio]));
+
+    // And how large what it adds to is, by there being no room behind it.
+    // What it writes over is charged for by itself.
+    let room = Room::of(&home).await;
+    let home = home.held_to(room.clone());
+    room.is(20);
+    for (act, bytes, read) in [
+        ("write", &[7; 21][..], &[own][..]),
+        ("append", b"x", &[own, studio]),
+    ] {
+        let (run, _, mut next) = attached(&home, &mut worker, KEEPER, "api#go").await;
+        let adds = brings(1, act, "data/one.txt", bytes);
+        let full = next.call(Callback::Storage, &adds).await;
+        assert_eq!(guest(full), "storage_quota_exceeded", "{act}");
+        let has = home.run(run).await.unwrap().read_scopes;
+        assert_eq!(has, read.iter().copied().collect(), "{act}");
+    }
 }
 
 /// A home in `folder` that decides by its own rows, and whose person holds

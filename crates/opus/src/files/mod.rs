@@ -236,6 +236,18 @@ pub(crate) fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
     }
 }
 
+/// The same of what is at `path`, or in the way of a file there. Each look a
+/// write takes at its place says it: whether anything is written, and whether
+/// somebody is asked first, tells what was found there.
+fn has_met<O: Operation>(
+    call: &Admitted<O>,
+    rows: &impl ScopedRead,
+    path: &FilePath,
+) -> Result<(), Refusal> {
+    has_read(call, &tree::taken_by(rows, path)?.unwrap_or_default());
+    Ok(())
+}
+
 /// What a write comes to, before anything is stored for it.
 enum Comes {
     /// The file is to have all this, in the place of the revision that was
@@ -391,14 +403,12 @@ impl Files<'_> {
             let (at, named) = (call.clone(), path.clone());
             let found = self.opus.sanctum.store().read(move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &named)?;
                 let there = tree::find(&rows, &named)?;
-                let (may, met) = match &there {
-                    // Whoever writes over whatever is there is told nothing
-                    // of it.
-                    Some(file) => (Ok(()), at.args().seen.map(|_| file.drew_on.clone())),
-                    None => (tree::may_add(&rows, &named), tree::taken_by(&rows, &named)?),
+                let may = match there {
+                    Some(_) => Ok(()),
+                    None => tree::may_add(&rows, &named),
                 };
-                has_read(&at, &met.unwrap_or_default());
                 Ok::<_, Refusal>((athanor(&rows)?, there, may))
             });
             let (own, there, may) = found.await?;
@@ -413,14 +423,14 @@ impl Files<'_> {
                 },
             };
             may?;
-            // How much it has already may be more than there is room for.
-            has_read(call, &stays);
             let charge = tree::charge(&self.opus.blobs, own, whole.len() as u64).await?;
             let to = Digest::of(&whole);
             let (at, says) = (call.clone(), asks.clone());
             let cards = self.opus.sanctum.cards();
             let asking = cards.asks(call, move |tx| {
-                says.about(&tx.athanor(&at.enter(tx)?), seen, to)
+                let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &says.path)?;
+                says.about(&rows, seen, to)
             });
             if let Some(card) = asking.await? {
                 return Ok(Came::Asked(card));
@@ -430,6 +440,7 @@ impl Files<'_> {
             let sanctum = self.opus.sanctum.clone();
             let wrote = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &says.path)?;
                 let about = || says.about(&rows, seen, to);
                 if let Some(card) = asked((&sanctum, tx), &at, about)? {
                     return Ok(Came::Asked(card));

@@ -456,11 +456,7 @@ impl Home {
         bytes: &[u8],
         drew_on: ScopeSet,
     ) {
-        let (path, staged) = (file(path), self.stages(who, bytes).await);
-        let wrote = self.rows(who, move |rows| {
-            tree::write(rows, &path, None, staged, &drew_on)
-        });
-        assert!(matches!(wrote.await, Ok(tree::Wrote::Written(_))));
+        crate::testkit::writes_from(&self.opus, who, path, bytes, drew_on).await;
     }
 
     pub(super) async fn deletes(&self, who: PersonId, path: &str) {
