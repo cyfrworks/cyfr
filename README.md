@@ -346,7 +346,7 @@ The commands, on the same machine as root:
 
 **Keeping a CYFR in a bucket.** What it commits is there about a second later. Whoever can read the bucket can read that CYFR, all but the secrets in its vault, so give it a bucket and a key of its own. A CYFR that cannot reach the bucket for 15 seconds closes, and opens again once it can. The bucket is no backup: what is deleted in the CYFR is deleted there within about eight days.
 
-**Backing the machine up.** Stop it first. Then copy every path that `cyfr-hostd node parts` prints, with the folders they are in and with owners and modes as they are:
+**Backing the machine up.** Stop it first, also for a snapshot of its volume: one that was made while it ran may not be recognised as a restore later. Then copy every path that `cyfr-hostd node parts` prints, with the folders they are in and with owners and modes as they are:
 
 ```bash
 cyfr-hostd node stop
