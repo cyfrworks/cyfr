@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { browser, click, proof, says, within } from "./browser.mjs";
 import { FRAME_POLICY } from "./frame-policy.mjs";
-import { ACCOUNT, APP, CARD, FORM, GUARD_MS, fill, person, say } from "./person.mjs";
+import { ACCOUNT, APP, CARD, FORM, GUARD_MS, fill, person, say, send } from "./person.mjs";
 
 const at = (path) => fileURLToPath(new URL(path, import.meta.url));
 const SECRET = "sk-test-not-a-real-key-4729";
@@ -114,7 +114,7 @@ async function slice() {
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   const asked = home.heard.length;
-  await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
+  await page.call(KERNEL, send, GUARD_MS);
   await page.waitFor(KERNEL, "what is missing", () => document.querySelector("dialog.form .status").textContent === "Add your bot's token as a credential first.");
   assert.equal(home.heard.length, asked);
   await page.call(KERNEL, click, "dialog.form button", "Cancel");
@@ -126,7 +126,7 @@ async function slice() {
   await page.call(APP, click, "button", "Pair a chat");
   await page.waitFor(KERNEL, "the pairing form", says, FORM, "Pair a chat");
   assert.deepEqual(await page.call(KERNEL, () => [...document.querySelectorAll("dialog.form option")].map((option) => option.textContent)), ["Telegram", "Slack", "Discord", "WhatsApp", "A script or app of your own", "Telegram bot"]);
-  await page.call(KERNEL, () => document.querySelector("dialog.form form").requestSubmit());
+  await page.call(KERNEL, send, GUARD_MS);
   await answer("Pair a chat", "Sign");
   await sign();
   await page.waitFor(KERNEL, "the pairing code", says, FORM, "Send this code to your bot");
@@ -142,6 +142,7 @@ async function slice() {
   await page.call(APP, click, "button", "Add a credential");
   await page.waitFor(KERNEL, "the secret form", says, FORM, "Add a credential");
   await page.call(KERNEL, fill, "api_key", "Unused", SECRET, "api.example.com");
+  await page.call(KERNEL, send, GUARD_MS);
   await answer("Store this credential", "Sign");
   await page.waitFor(ACCOUNT, "the account's sign page", () => document.getElementById("sign") !== null);
   await page.call(ACCOUNT, () => history.back());

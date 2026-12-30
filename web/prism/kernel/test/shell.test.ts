@@ -9,7 +9,7 @@ import { toBase64Url } from "../src/bytes.ts";
 import { elsewhere } from "../src/confirm.ts";
 import { GUARD_MS, Guard } from "../src/cards.ts";
 import { boot } from "../src/shell.ts";
-import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until } from "./fakes.ts";
+import { BUILT, FakeClock, type FakeElement, FakeHome, FakeStore, type Json, OTHER, SESSION, fakeDocument, settle, until, send } from "./fakes.ts";
 import { curve } from "./teller.ts";
 import "./gathered.ts";
 
@@ -700,7 +700,8 @@ test("the application may open the credential form and learns only how it ends",
     else {
       const key = await crypto.subtle.generateKey(curve, true, ["deriveBits"]);
       const public_key = toBase64Url(new Uint8Array(await crypto.subtle.exportKey("raw", key.publicKey)));
-      kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
+      kernel.clock.advance(GUARD_MS);
+      send(kernel.form);
       const intake = await called(kernel, "vault.intake");
       kernel.home.say({ t: "ret", id: intake.id, ok: { intake: { home: "h", athanor: "a", kid: "k1", public_key } } });
       const put = await called(kernel, "vault.put");
@@ -798,7 +799,8 @@ test("a call whose card nobody waits for here is not made again when the card is
   await until(() => kernel.form.open);
   const [what, who] = kernel.form.querySelectorAll("input") as [FakeElement, FakeElement];
   [what.value, who.value] = ["t:local.a:1.0.0", "sam"];
-  kernel.form.querySelectorAll("form")[0]?.dispatch("submit");
+  kernel.clock.advance(GUARD_MS);
+  send(kernel.form);
   const calls = () => kernel.home.sent.filter(({ op }) => op === "share.create");
   await until(() => calls().length === 1);
   kernel.home.say({ t: "ret", id: calls()[0]?.id, refusal: signs });

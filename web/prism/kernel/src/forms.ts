@@ -326,11 +326,12 @@ export class Forms {
     const send = el("button", { type: "submit", class: "approve" }, "Continue");
     const more = next ? [this.guard.button(...next, { class: "approve" }, true)] : submit && fields.length > 0 ? [send] : [];
     const form = el("form", { method: "dialog" }, ...fields, this.status, el("div", { class: "answers" }, close, ...more));
-    // A form is sent by a press of its key, or of Enter in one of its fields: a click that is neither sends nothing.
-    this.guard.on(send, () => {}, false, form);
-    form.addEventListener("submit", (event) => {
+    // A browser sends no form here: not for Enter that takes a word in a field, and not for anything else.
+    form.addEventListener("submit", (event) => event.preventDefault());
+    // A form is sent by a press of its key, or of Enter in one of its fields, where all it asks for is filled in, and by nothing else.
+    this.guard.on(send, (event) => {
       event.preventDefault();
-      if (!submit || send.disabled) return;
+      if (!submit || send.disabled || !form.reportValidity()) return;
       // What is sent is what was there as it was sent: nothing is changed until it is answered, and only Cancel is pressed.
       const at = document.activeElement as Partial<HTMLElement> | null;
       const held = [...form.querySelectorAll<Control>("input, select, button")].filter((it) => it !== close && !it.disabled);
@@ -346,7 +347,7 @@ export class Forms {
         if (outcome.refusal.reason === NOT_KEPT) for (const it of form.querySelectorAll("input")) if (it.getAttribute("type") === "password") it.value = "";
         this.status.textContent = outcome.refusal.message;
       });
-    });
+    }, false, form);
     this.dialog.replaceChildren(el("h2", { id: "form-title" }, title), el("p", {}, sentence), form);
     if (!this.dialog.open) this.dialog.showModal();
     // Where there is nothing to fill in, a key that was on its way presses nothing but this.
