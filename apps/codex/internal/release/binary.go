@@ -54,20 +54,9 @@ var (
 // asset, refuse with an error wrapping ErrUnverified; a download that
 // fails is a transport error.
 func VerifiedChecksum(ctx context.Context, client *http.Client, checksumsURL, version, asset string) (string, error) {
-	checksums, err := FetchBounded(ctx, client, checksumsURL, maxChecksumsSize)
-	if err != nil {
-		return "", fmt.Errorf("checksums.txt: %w", err)
-	}
-	bundle, err := FetchBounded(ctx, client, checksumsURL+BundleSuffix, maxChecksumsSize)
-	if err != nil {
-		return "", fmt.Errorf("checksums.txt's signature: %w", err)
-	}
-	trusted, err := TrustMaterial(ctx)
+	checksums, err := verifiedChecksums(ctx, client, checksumsURL, version)
 	if err != nil {
 		return "", err
-	}
-	if err := VerifyBlob(checksums, bundle, version, trusted); err != nil {
-		return "", fmt.Errorf("checksums.txt for %s: %w", version, err)
 	}
 	scanner := bufio.NewScanner(bytes.NewReader(checksums))
 	for scanner.Scan() {
@@ -80,6 +69,27 @@ func VerifiedChecksum(ctx context.Context, client *http.Client, checksumsURL, ve
 		return "", fmt.Errorf("read checksums.txt: %w", err)
 	}
 	return "", fmt.Errorf("%w: the signed checksums.txt for %s has no %s entry", ErrUnverified, version, asset)
+}
+
+// verifiedChecksums answers the bytes of the checksums.txt at checksumsURL,
+// once its bundle verifies as VerifiedChecksum has it.
+func verifiedChecksums(ctx context.Context, client *http.Client, checksumsURL, version string) ([]byte, error) {
+	checksums, err := FetchBounded(ctx, client, checksumsURL, maxChecksumsSize)
+	if err != nil {
+		return nil, fmt.Errorf("checksums.txt: %w", err)
+	}
+	bundle, err := FetchBounded(ctx, client, checksumsURL+BundleSuffix, maxChecksumsSize)
+	if err != nil {
+		return nil, fmt.Errorf("checksums.txt's signature: %w", err)
+	}
+	trusted, err := TrustMaterial(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if err := VerifyBlob(checksums, bundle, version, trusted); err != nil {
+		return nil, fmt.Errorf("checksums.txt for %s: %w", version, err)
+	}
+	return checksums, nil
 }
 
 // ArchiveName is the CLI archive the release ships for a platform, as
@@ -141,9 +151,16 @@ func fetchVerified(ctx context.Context, version, asset string, limit int64) ([]b
 }
 
 // WriteAsset writes release version's asset to file, verified as FetchBinary's
-// archive is (fetchVerified). Where it is not, file is left as it was.
+// archive is (fetchVerified), or its checksums.txt itself, verified by the
+// signature alone. Where it is not, file is left as it was.
 func WriteAsset(ctx context.Context, version, asset, file string) error {
-	data, err := fetchVerified(ctx, version, asset, maxAssetSize)
+	var data []byte
+	var err error
+	if asset == "checksums.txt" && IsVersion(version) {
+		data, err = verifiedChecksums(ctx, &http.Client{}, fmt.Sprintf(checksumsURLTemplate, version), version)
+	} else {
+		data, err = fetchVerified(ctx, version, asset, maxAssetSize)
+	}
 	if err != nil {
 		return err
 	}

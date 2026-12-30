@@ -5,10 +5,10 @@
 //
 //	go run ./internal/release/fetch VERSION ASSET FILE
 //
-// ASSET is one that the release's checksums.txt names, signed by the release
-// workflow for the tag VERSION, as `cyfr` itself takes a release's. It is for
-// the repository's own scripts (scripts/ci/last-schema.sh), and no part of
-// `cyfr`. Exit 0 written, 1 not, 64 usage.
+// ASSET is the release's checksums.txt, signed by the release workflow for the
+// tag VERSION, or a file which that names, as `cyfr` itself takes a release's. It
+// is for the repository's own scripts (scripts/ci/last-schema.sh and
+// published-checksums.sh), and no part of `cyfr`. Exit 0 written, 1 not, 64 usage.
 package main
 
 import (

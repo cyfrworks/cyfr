@@ -28,7 +28,10 @@
 # digest this run pushed. The merge takes its image's two digests by exact
 # name and attests what it printed; the CLI release packs the scaffold and
 # writes release.json from the merged digests, validates it, signs it and
-# then runs GoReleaser; and the tags name the merged digests.
+# then runs GoReleaser, which publishes, as its last step: what comes after
+# begins from the published checksums in a job of its own, so that a release
+# is made once however often the rest is tried (check_retries); and the tags
+# name the merged digests.
 #
 # Beside it: that each job of suites.yml that runs an image of this tree's
 # runs the one release.yml pushed when it is a release's, by the artifact the
@@ -358,11 +361,11 @@ SIGN_RUN = (
     '--bundle "$RUNNER_TEMP/release/release.json.sigstore.json" '
     '"$RUNNER_TEMP/release/release.json"'
 )
-HASH_RUN = """set -euo pipefail
-checksum_file=$(echo "$ARTIFACTS" | jq -r '.[] | select(.type=="Checksum") | .path')
-echo "hashes=$(cat "apps/codex/$checksum_file" | base64 -w0)" >> "$GITHUB_OUTPUT"
-"""
-GORELEASER_STEP = {"id": "goreleaser", "uses": "goreleaser/goreleaser-action", "with": {
+# What comes after the publication begins from what was published, once it
+# verifies (scripts/ci/published-checksums.sh).
+PUBLISHED_RUN = 'scripts/ci/published-checksums.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt"'
+HASH_RUN = 'hashes=$(base64 -w0 < "$RUNNER_TEMP/checksums.txt")\necho "hashes=$hashes" >> "$GITHUB_OUTPUT"\n'
+GORELEASER_STEP = {"uses": "goreleaser/goreleaser-action", "with": {
     "version": "v2.20.4", "args": "release --clean --release-notes ${{ runner.temp }}/release/notes.md", "workdir": "apps/codex"},
     "env": {"GITHUB_TOKEN": "${{ secrets.GITHUB_TOKEN }}", "RELEASE_MANIFEST_DIR": "${{ runner.temp }}/release"}}
 # Tag-pinned on purpose: the SLSA verifier resolves the reusable builder by
@@ -418,7 +421,7 @@ JOBS = {
         artifact_up("merged-${{ matrix.image }}", "merged/digest"),
     ], when=FOR_A_TAG, strategy={"matrix": {"image": ["cyfr", ENTERPRISE, "cyfr-locus"]}}),
     "release": on_a_runner([TAG_JOB, "merge", *CHECKS], {
-        "actions": "read", "contents": "write", "id-token": "write", "attestations": "write"}, [
+        "actions": "read", "contents": "write", "id-token": "write"}, [
         {**CHECKOUT, "with": {"fetch-depth": 0}},
         {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
@@ -426,13 +429,17 @@ JOBS = {
         artifact_down("proved-against", "${{ runner.temp }}/proved"),
         {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, {"run": SCHEMA_RUN}, MAY_RELEASE, STILL_LAST, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
         {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
-        {"uses": "actions/attest-build-provenance", "with": {"subject-path": "apps/codex/dist/checksums.txt"}},
-        {"id": "hash", "env": {"ARTIFACTS": "${{ steps.goreleaser.outputs.artifacts }}"}, "run": HASH_RUN},
+    ], when=FOR_A_TAG),
+    "attest": on_a_runner(["release", *CHECKS], {"contents": "read", "id-token": "write", "attestations": "write"}, [
+        CHECKOUT, {"uses": "actions/setup-go", "with": {"go-version-file": "apps/codex/go.mod", "cache": False}},
+        {"run": PUBLISHED_RUN},
+        {"uses": "actions/attest-build-provenance", "with": {"subject-path": "${{ runner.temp }}/checksums.txt"}},
+        {"id": "hash", "run": HASH_RUN},
     ], when=FOR_A_TAG, outputs={"hashes": "${{ steps.hash.outputs.hashes }}"}),
     "provenance": {
-        "if": FOR_A_TAG, "needs": ["release", *CHECKS],
+        "if": FOR_A_TAG, "needs": ["attest", *CHECKS],
         "permissions": {"actions": "read", "id-token": "write", "contents": "write"}, "uses": PROVENANCE,
-        "with": {"base64-subjects": "${{ needs.release.outputs.hashes }}", "upload-assets": True}},
+        "with": {"base64-subjects": "${{ needs.attest.outputs.hashes }}", "upload-assets": True}},
     # The last there is: no public name leads to an image before the release
     # that names it by its digest is published.
     "tags": on_a_runner(["merge", "release", "provenance", *CHECKS], {"contents": "read", "packages": "write"}, [
@@ -715,8 +722,43 @@ def check_secrets(wf):
     return None
 
 
+# --- a release that is tried again ---
+
+# What makes a release: its manifest signed, and GoReleaser, which publishes.
+MAKES_IT = ("cosign sign-blob", "goreleaser/goreleaser-action")
+
+
+def run_again(wf, failed):
+    """The jobs that `gh run rerun --failed` runs when this one failed: it, and
+    each that waits for it, which was passed over."""
+    again = {failed}
+    while more := {j for j, job in wf["jobs"].items() if j not in again and again & set(needs_of(job))}:
+        again |= more
+    return again
+
+
+def check_retries(wf):
+    """A release is signed and published once. Its publication is the last step of
+    one job, so that what fails after it is of a later job, and that one is run
+    again with none that makes the release, and with nothing of its own to begin
+    from but what is kept: what was published, or a job's artifact or output."""
+    makes = {j for j, job in wf["jobs"].items() for step in job.get("steps", [])
+             if any(it in str(step.get("run")) + str(step.get("uses")) for it in MAKES_IT)}
+    if len(makes) != 1:
+        return f"the release is made in {sorted(makes)}, not in one job"
+    maker = makes.pop()
+    if "goreleaser-action" not in str(wf["jobs"][maker]["steps"][-1].get("uses")):
+        return f"{maker} goes on once the release is published, and what fails then can only be tried again by publishing twice"
+    if wf["jobs"][maker].get("outputs"):
+        return f"{maker} hands on {sorted(wf['jobs'][maker]['outputs'])}, which is not of what was published"
+    for job in run_again(wf, maker) - {maker}:
+        if maker in run_again(wf, job):
+            return f"{job}, tried again, makes the release again"
+    return None
+
+
 def refusal(wf, full):
-    return check_graph(wf) or check_failures_pass_nothing(wf) or check_secrets(wf) or check_workflow(wf, full)
+    return check_graph(wf) or check_retries(wf) or check_failures_pass_nothing(wf) or check_secrets(wf) or check_workflow(wf, full)
 
 
 def steps_using(job, action):
@@ -2727,7 +2769,7 @@ MUTANTS = [
     ("the manifest signed once", replace_in_step("release", "sign-blob", "scripts/ci/retry.sh ", "")),
     ("the manifest's bundle under another name", replace_in_step("release", "sign-blob", "release.json.sigstore.json", "release.json.bundle")),
     ("the release note not written", remove_step("release", "release-note.sh")),
-    ("the release note written after GoReleaser", move_step("release", "release-note.sh", "attest-build-provenance")),
+    ("the release note written after GoReleaser", move_step("release", "release-note.sh", None)),
     ("GoReleaser before the manifest's signature", move_step("release", "goreleaser-action", "sign-blob")),
     ("GoReleaser without the release note", give("release", "goreleaser-action", args="release --clean")),
     ("GoReleaser's notes from another file", give("release", "goreleaser-action", args="release --clean --release-notes ${{ runner.temp }}/release/other.md")),
@@ -2735,8 +2777,19 @@ MUTANTS = [
     ("no RELEASE_MANIFEST_DIR on GoReleaser", change_step("release", "goreleaser-action", lambda s: s["env"].pop("RELEASE_MANIFEST_DIR"))),
     ("a RELEASE_MANIFEST_DIR that is not the manifest's",
      change_step("release", "goreleaser-action", lambda s: s["env"].update(RELEASE_MANIFEST_DIR="${{ runner.temp }}"))),
-    ("no attestation of the checksums", remove_step("release", "attest-build-provenance")),
-    ("the provenance of other files", replace_in_step("release", "checksum_file", '"Checksum"', '"Archive"')),
+    # What comes after the publication.
+    ("the checksums attested by the job that publishes", lambda wf: wf["jobs"]["release"]["steps"].append(wf["jobs"]["attest"]["steps"].pop(3))),
+    ("the digests told by the job that publishes", on_job("release", lambda j: j.update(outputs={"hashes": "x"}))),
+    ("the release published once more to attest it", add_step("attest", {"uses": "goreleaser/goreleaser-action@" + "0" * 40})),
+    ("the attestation before the release", lambda wf: (needs_dropped("attest", "release")(wf), wf["jobs"]["release"]["needs"].append("attest"))),
+    ("no attestation of the checksums", remove_step("attest", "attest-build-provenance")),
+    ("checksums attested that nobody verified", replace_in_step(
+        "attest", "published-checksums.sh", PUBLISHED_RUN, 'gh release download "$GITHUB_REF_NAME" --pattern checksums.txt --output "$RUNNER_TEMP/checksums.txt"')),
+    ("the checksums of another release", replace_in_step("attest", "published-checksums.sh", '"$GITHUB_REF_NAME"', '"$(scripts/ci/published-releases.sh | head -n 1)"')),
+    ("the attestation of what this run has and did not publish", give("attest", "attest-build-provenance", subject_path="apps/codex/dist/checksums.txt")),
+    ("the provenance of other files", replace_in_step("attest", "hashes=", "checksums.txt", "other.txt")),
+    ("contents: write on the attestation", on_job("attest", lambda j: j["permissions"].update(contents="write"))),
+    ("a check dropped from the attestation's needs", needs_dropped("attest", "security")),
     # The provenance.
     ("the provenance of another job's output", on_job("provenance", lambda j: j["with"].update({"base64-subjects": "x"}))),
     ("another provenance generator", on_job("provenance", lambda j: j.update(uses=PROVENANCE.replace("v2.1.0", "main")))),

@@ -8,7 +8,8 @@
 # A release is made in this order, and each part of it needs the one before:
 #
 #   version    the commit is on main, the run of full.yml that its push there
-#              started is green, and the tag is the version it declares
+#              started is green, no release is of it yet, and the tag is the
+#              version it declares
 #   images     the home's and the Locus image (cyfr, cyfr-locus), and then the
 #   hosting    hosting machine's on the home's (cyfr-enterprise), each built
 #              once for each architecture on that architecture's own runner,
@@ -21,14 +22,18 @@
 #   release    release.json, which names each image by its digest, checked and
 #              signed, the archive of its schema, and the CLI; right before it
 #              signs, it asks again what `version` asked of the commit, and
-#              whether the last release is still the one the suites opened
+#              whether the last release is still the one the suites opened. It
+#              publishes last of all, and is made once
+#   attest     its checksums, as they are published
 #   provenance  of the CLI
 #   tags       each image's version, and :latest: the last there is, so that
 #              no name leads to an image of a release that was not made
 #
 # Each job that publishes needs every check itself, so a red or cancelled
 # check publishes nothing. Until `tags`, what was pushed is reached by its
-# digest alone.
+# digest alone. A job that failed is run again with those after it (`gh run
+# rerun --failed`), once the release is out as well; begun again from the start,
+# a run of a release that is out is refused.
 #
 # Started by hand it makes a candidate of main's: all of the above up to the
 # checks, and none of what publishes. The run's summary names its images.
@@ -443,7 +448,7 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
-  # The CLI's release and its provenance, and the release's signed manifest:
+  # The CLI's release, and the release's signed manifest:
   # release.json names the three merged images, the Caddy and Tailscale images
   # the stack pins (third-party images this workflow does not build) and
   # the scaffold, each by digest, and is signed keyless under this
@@ -461,10 +466,7 @@ jobs:
       actions: read
       contents: write
       id-token: write
-      attestations: write
     runs-on: ubuntu-latest
-    outputs:
-      hashes: ${{ steps.hash.outputs.hashes }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -556,8 +558,8 @@ jobs:
       # The version job's answer may be old. GitHub keeps it when only the
       # failed jobs of a run are run again, up to 30 days later, and the run of
       # full.yml may have gone again and be red by then, or another release be
-      # published. After this job nothing asks: what `provenance` and `tags`
-      # add is of a release that is out.
+      # published. After this job nothing asks: what `attest`, `provenance` and
+      # `tags` add is of a release that is out.
       - name: The commit may still be released
         env:
           GH_TOKEN: ${{ github.token }}
@@ -586,8 +588,9 @@ jobs:
       - name: Set out the browser kernel from the release image
         run: python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" "$RUNNER_TEMP/release/prism-kernel.js"
 
+      # The last step, and the publication is the last it does: it uploads into a
+      # draft. What comes after is of the jobs after this one.
       - name: Run GoReleaser
-        id: goreleaser
         uses: goreleaser/goreleaser-action@a4f02ab5355a589de60d917a659ce617ed19b3de # v7.3.0
         with:
           version: 'v2.20.4'
@@ -599,23 +602,47 @@ jobs:
           # what else is written outside the checkout.
           RELEASE_MANIFEST_DIR: ${{ runner.temp }}/release
 
+  # What the release's checksums are attested by, and the digests that
+  # `provenance` is of. It begins from checksums.txt as it is published, once
+  # that verifies as signed for this tag, and from nothing of the job before it:
+  # whatever fails from here on is run again alone, and no release is signed or
+  # published a second time.
+  attest:
+    needs: [release, suites, codex-ci, keeper-ci, license-lint, security]
+    if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    runs-on: ubuntu-latest
+    outputs:
+      hashes: ${{ steps.hash.outputs.hashes }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/codex/go.mod
+          cache: false
+
+      - name: Take the published checksums
+        run: scripts/ci/published-checksums.sh "$GITHUB_REF_NAME" "$RUNNER_TEMP/checksums.txt"
+
       - name: Attest build provenance
         uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
-          subject-path: apps/codex/dist/checksums.txt
+          subject-path: ${{ runner.temp }}/checksums.txt
 
       - name: Generate hashes for SLSA
         id: hash
-        env:
-          ARTIFACTS: "${{ steps.goreleaser.outputs.artifacts }}"
         run: |
-          set -euo pipefail
-          checksum_file=$(echo "$ARTIFACTS" | jq -r '.[] | select(.type=="Checksum") | .path')
-          echo "hashes=$(cat "apps/codex/$checksum_file" | base64 -w0)" >> "$GITHUB_OUTPUT"
+          hashes=$(base64 -w0 < "$RUNNER_TEMP/checksums.txt")
+          echo "hashes=$hashes" >> "$GITHUB_OUTPUT"
 
   provenance:
     if: github.repository == 'cyfrworks/cyfr' && github.event_name == 'push'
-    needs: [release, suites, codex-ci, keeper-ci, license-lint, security]
+    needs: [attest, suites, codex-ci, keeper-ci, license-lint, security]
     permissions:
       actions: read
       id-token: write
@@ -625,7 +652,7 @@ jobs:
     # verification for consumers.
     uses: slsa-framework/slsa-github-generator/.github/workflows/generator_generic_slsa3.yml@v2.1.0
     with:
-      base64-subjects: "${{ needs.release.outputs.hashes }}"
+      base64-subjects: "${{ needs.attest.outputs.hashes }}"
       upload-assets: true
 
   # Each image's version, and :latest where the release is not a pre-release:

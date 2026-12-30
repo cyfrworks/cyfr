@@ -486,6 +486,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             // Which release is the last one, and its schema.
             "scripts/ci/last-schema.sh",
             "scripts/ci/proved-against.sh",
+            "scripts/ci/published-checksums.sh",
             "scripts/ci/published-releases.sh",
             "scripts/image.sh",
             "scripts/lib/run-names.sh",
@@ -1176,6 +1177,7 @@ mod tests {
             ("scripts/ci/retry.sh", "compose link stack tooling"),
             ("scripts/ci/last-schema.sh", "tooling update"),
             ("scripts/ci/proved-against.sh", "tooling update"),
+            ("scripts/ci/published-checksums.sh", "tooling update"),
             ("scripts/ci/published-releases.sh", "tooling update"),
             (
                 "apps/locus/keeper/seccomp/keeper.json",
