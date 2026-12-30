@@ -56,34 +56,6 @@ func devicesAre(t *testing.T, kvm, tun string) {
 	}
 }
 
-// initDocker stands a docker in for the first run's one question, through the
-// engine's runner: the volumes of the project's name it lists, and its
-// exit status. It answers the log of its calls.
-func initDocker(t *testing.T, volumes string, exit int) func() []string {
-	t.Helper()
-	fake := t.TempDir()
-	for name, data := range map[string]string{"docker": fakeDocker, "volume.out": volumes, "volume.exit": strings.Repeat("1", min(exit, 1))} {
-		if name == "volume.exit" && exit == 0 {
-			continue
-		}
-		if err := os.WriteFile(filepath.Join(fake, name), []byte(data), 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	t.Setenv("PATH", fake+string(os.PathListSeparator)+os.Getenv("PATH"))
-	t.Setenv("FAKE_DOCKER_DIR", fake)
-	return func() []string {
-		data, _ := os.ReadFile(filepath.Join(fake, "log"))
-		return strings.Split(strings.TrimSpace(string(data)), "\n")
-	}
-}
-
-// volumesAsked is the one docker call the first run makes before it gives a new
-// project the devices: the volumes Docker holds of the project's name.
-func volumesAsked(dir string) string {
-	return "volume ls -q --filter label=com.docker.compose.project=" + access.ProjectName(dir)
-}
-
 // runInitHere runs the first run in the working directory and answers its
 // output.
 func runInitHere(t *testing.T) string {
@@ -111,16 +83,17 @@ func TestInitGivesTheDevicesOnlyToAProjectItMakes(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			devicesHere(t, m.has)
-			dir := newInitProject(t)
-			useFakeEngine(t)
-			asked := initDocker(t, "", 0)
+			newInitProject(t)
+			forgetSetup(t)
+			docker := &markedDocker{marks: map[string]string{}}
+			useRealEngine(t, docker)
 			out := runInitHere(t)
 			devicesAre(t, m.kvm, m.tun)
 			if strings.Contains(out, devicesUpdateGives) {
 				t.Errorf("init of a new project says cyfr update gives the devices:\n%s", out)
 			}
-			if want := []string{volumesAsked(dir)}; m.has && !slices.Equal(asked(), want) {
-				t.Errorf("init asked docker %q, want %q", asked(), want)
+			if len(docker.calls) != 0 {
+				t.Errorf("init of a project it makes asked Docker for what it holds: %q", docker.calls)
 			}
 
 			for env, says := range map[string]bool{
@@ -158,29 +131,34 @@ func TestInitGivesTheDevicesOnlyToAProjectItMakes(t *testing.T) {
 
 // A project whose folder holds no .env but whose volumes Docker still
 // holds, which a person's data outlives the folder's files in (cyfr
-// uninstall keeps them), is no new project: the first run gives it no device, so
-// no start removes their kept folders unasked, and says cyfr update turns
-// them on; so too where Docker answers the question with a failure. A
-// Docker not installed holds none.
+// uninstall keeps them), is no new project: the first run gives it its name
+// again and no device, so no start removes their kept folders unasked, and says
+// cyfr update turns them on. A Docker not installed holds none.
 func TestInitGivesNoDeviceToAProjectDockerHoldsVolumesOf(t *testing.T) {
 	for name, c := range map[string]struct {
-		volumes string
-		exit    int
-		noPath  bool
-		given   bool
+		marked, volumes string
+		absent          bool
+		given           bool
 	}{
-		"volumes of its name": {"cyfr_homes\ncyfr_data\n", 0, false, false},
-		"none":                {"", 0, false, true},
-		"Docker refuses":      {"", 1, false, false},
-		"Docker not here":     {"", 0, true, true},
+		"volumes of its name": {marked: "cyfr-old", volumes: "cyfr-old_homes\ncyfr-old_data\n"},
+		"none":                {given: true},
+		"Docker not here":     {absent: true, given: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			devicesHere(t, true)
 			dir := newInitProject(t)
-			useFakeEngine(t)
-			asked := initDocker(t, c.volumes, c.exit)
-			if c.noPath {
+			forgetSetup(t)
+			docker := &markedDocker{marks: map[string]string{}, under: observedDocker(func(context.Context, access.Call) (access.Result, error) {
+				return access.Result{Stdout: []byte(c.volumes)}, nil
+			})}
+			if c.marked != "" {
+				docker.marks[c.marked] = dir
+				recorded(t, dir, c.marked)
+			}
+			useRealEngine(t, docker)
+			if c.absent {
 				t.Setenv("PATH", t.TempDir())
+				openRealEngine(nil)
 			}
 			out := runInitHere(t)
 			if c.given {
@@ -191,10 +169,34 @@ func TestInitGivesNoDeviceToAProjectDockerHoldsVolumesOf(t *testing.T) {
 			if got := strings.Contains(out, devicesUpdateGives+"\n"); got == c.given {
 				t.Errorf("init says cyfr update gives the devices: %t, want %t:\n%s", got, !c.given, out)
 			}
-			if want := []string{volumesAsked(dir)}; !c.noPath && !slices.Equal(asked(), want) {
-				t.Errorf("init asked docker %q, want %q", asked(), want)
+			if got := projectName(dir); c.marked != "" && got != c.marked {
+				t.Errorf("init named the project %s, want the one Docker holds of this folder, %s", got, c.marked)
+			}
+			if want := "volume ls -q --filter label=" + projectLabel + "=" + c.marked; c.marked != "" && !slices.Contains(docker.calls, want) {
+				t.Errorf("init asked docker %q, want %q among it", docker.calls, want)
 			}
 		})
+	}
+}
+
+// A Docker that does not say whether it holds the folder's project stops the
+// first run, which would else name a second one beside it.
+func TestInitStopsWhereDockerDoesNotSayWhoseTheStackIs(t *testing.T) {
+	newInitProject(t)
+	forgetSetup(t)
+	useRealEngine(t, nil)
+	openEngine = func(dir string) (stackEngine, error) {
+		return access.Open(dir, observedDocker(func(context.Context, access.Call) (access.Result, error) {
+			return access.Result{ExitCode: 1, Stderr: []byte("permission denied")}, errors.New("docker exited with status 1")
+		}))
+	}
+	var out bytes.Buffer
+	err := firstRunHere(context.Background(), initOptions{noPull: true}, &out, &out)
+	if err == nil || !strings.Contains(err.Error(), "Docker could not say whose the stack is (permission denied)") {
+		t.Errorf("the first run answered %v\n%s", err, out.String())
+	}
+	if exists(".env") {
+		t.Error("the first run wrote .env")
 	}
 }
 
@@ -760,8 +762,8 @@ func TestUpWarnsWhenKeeperRunsProgramsInNamespaces(t *testing.T) {
 	t.Run("first run without compose file does not claim anything is running", func(t *testing.T) {
 		devicesHere(t, false)
 		newInitProject(t)
-		useFakeEngine(t)
-		initDocker(t, "", 0)
+		forgetSetup(t)
+		useRealEngine(t, &markedDocker{marks: map[string]string{}})
 		out := runInitHere(t)
 		if strings.Contains(out, wantExploit) || strings.Contains(out, "Warning:") {
 			t.Errorf("initProject without start unexpectedly warned:\n%s", out)

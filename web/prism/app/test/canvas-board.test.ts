@@ -9,14 +9,17 @@
 
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import { fixtureDigest } from "../../test/fixture-names.ts";
 
 import { Appearance } from "../src/appearance.ts";
 import { type CanvasOptions, type CanvasView, canvasView } from "../src/canvas/board.ts";
-import { HIDDEN_MS, LOSSES, RESTORE_MS, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
+import { HIDDEN_MS, LOSSES, RESTORE_MS, type Frame, type Region, type Seen, type Staging, dollied, panned, turned } from "../src/canvas/viewport3d.ts";
 import type { Acted, Asset, CanvasPort, Form, NodeView, Pointing } from "../src/canvas/types.ts";
 import { Cards } from "../src/cards.ts";
 import { BLOB, FakeHome, GlbFile, SQUARE, THREAD, batch, clock, ktx2, later, model, page as paged, png, settle, view } from "./canvas.ts";
+import { Card, EDGE } from "./card.ts";
 import { fixtureId } from "../../test/fixture-names.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { Page, page } from "./page.ts";
@@ -29,6 +32,7 @@ class FakeStage implements Staging {
   readonly did: [string, ...unknown[]][] = [];
   /** What a block of a compressed texture takes on this device. */
   block: Staging["block"] = 16;
+  readonly edge = EDGE;
   seen: Seen = { bookmarks: [], around: { target: { x: 0, y: 0, z: 0 }, distance: 3, azimuth: 0, polar: 1, field: 45 }, moves: false, labels: [], played: [] };
   resize(width: number, height: number, ratio: number): void {
     this.did.push(["resize", width, height, ratio]);
@@ -49,12 +53,12 @@ class FakeStage implements Staging {
   readonly plays = new Set<string>();
   /** Whether no picture of the next model can be read. */
   unread = false;
-  async model(file: { geometry_bytes: number; texture_upload_bytes: number }, signal: AbortSignal): Promise<never> {
+  async model(file: { texture_upload_bytes: number }, signal: AbortSignal): Promise<never> {
     this.did.push(["model"]);
     this.signals.push(signal);
     await this.waits;
     if (this.fails) throw new Error("no room on the graphics card");
-    return { instance: () => ({}), missing: this.missing, geometry_bytes: file.geometry_bytes, texture_bytes: this.unread ? 0 : file.texture_upload_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
+    return { instance: () => ({}), missing: this.missing, texture_bytes: this.unread ? 0 : file.texture_upload_bytes, dispose: () => void this.did.push(["model let go"]) } as never;
   }
   /** What calls off each model and picture that was asked for. */
   readonly signals: AbortSignal[] = [];
@@ -86,9 +90,22 @@ class FakeStage implements Staging {
     this.did.push(["drop", scene]);
     this.live.delete(scene);
   }
-  frame(shown: readonly Region[]): Map<string, never[]> {
+  /** Scenes something in which cannot be drawn. */
+  readonly spoiled = new Set<string>();
+  /** Whether one of them stopped it: it is not to draw again until it is loaded anew. */
+  isSpent = false;
+  frame(shown: readonly Region[]): Frame {
+    assert.ok(!this.isSpent, "what a scene could not be drawn with draws again");
     this.did.push(["frame", shown.map(({ scene, rect }) => [scene, rect.w, rect.h])]);
-    return new Map();
+    const placed: Frame["placed"] = new Map();
+    for (const { scene } of shown) {
+      if (this.spoiled.has(scene)) {
+        this.isSpent = true;
+        return { placed, failed: scene };
+      }
+      placed.set(scene, []);
+    }
+    return { placed };
   }
   cast(): never {
     return this.casts as never;
@@ -123,7 +140,7 @@ interface Opened {
   node(id: string): Page;
 }
 
-async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; asset?: CanvasPort["asset"]; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; block?: Staging["block"]; loading?: Promise<unknown> } = {}): Promise<Opened> {
+async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "desk" | "hand"; answers?: Record<string, unknown>; assets?: Asset[]; files?: Record<string, ArrayBuffer>; asset?: CanvasPort["asset"]; bitmap?: CanvasOptions["bitmap"]; extensions?: CanvasOptions["extensions"]; block?: Staging["block"]; loading?: Promise<unknown>; card?: Card } = {}): Promise<Opened> {
   page();
   // A canvas here takes every call a painter makes of it, and keeps what was drawn onto it from another.
   const copied: Opened["copied"] = [];
@@ -157,10 +174,11 @@ async function canvas(nodes: NodeView[], more: { shared?: boolean; posture?: "de
     askAqua: (pointing) => void asked.push(pointing),
     pointed: (pointing) => void pointed.push(pointing),
     clock: time.as,
-    load: async () => {
+    load: async (...to) => {
       await more.loading;
       loads++;
-      return drawing;
+      drawing.isSpent = false;
+      return more.card ? more.card.load(...to) : drawing;
     },
     nextFrame: (run) => void frames.push(run),
   });
@@ -2294,6 +2312,108 @@ test("a scene that cannot be put together is a labeled refusal, and holds nothin
   opened.home.says("canvas.changes", batch(5, yard().map((node) => ({ ...node, changed: 5 })), [], [model()]));
   await settle(8);
   assert.deepEqual([words(opened.node("yard"), "cv-scene-note"), opened.made.viewports.ledger.total, opened.drawing.count("model let go")], [["This scene is not drawn: it could not be put together."], 0, 1]);
+});
+
+/** Says how large the scenes of a canvas stand on the screen, one beside the other, and draws what waits to be: answers which were asked for, or nothing where no frame was. */
+const drawnBeside = ({ node, frame, drawing }: Opened, ...scenes: string[]) => {
+  for (const [nth, scene] of scenes.entries()) (node(scene).classed("cv-content")[0] as Page).rect = { x: 40 + nth * 300, y: 40, width: 280, height: 400 };
+  const was = drawing.count("frame");
+  frame();
+  return drawing.count("frame") === was ? [] : (drawing.did.findLast(([what]) => what === "frame")?.[1] as [string][]).map(([scene]) => scene);
+};
+const FAILED = "This scene is not drawn: something in it could not be drawn.";
+
+test("a scene that fails as it is drawn says so and holds nothing, the others are drawn on by what takes the place of what drew it, and it is drawn again once it is another", async () => {
+  const hall = view("hall", { scene: { ground: "grid" } }, at(700, 40, 280, 400));
+  const opened = await canvas([...yard(), hall], { assets: [model()], files: { [BLOB]: plate() } });
+  const { home, made, node, drawing, root } = opened;
+  await settle(8);
+  const says = () => [words(node("yard"), "cv-scene-note")[0], words(node("hall"), "cv-scene-note")[0]];
+  const drawn = () => drawnBeside(opened, "yard", "hall");
+  const poster = (scene: string) => node(scene).classed("cv-poster")[0] as Page;
+  const surface = () => root.classed("cv-gl");
+  drawing.plays.add("hall");
+  drawing.seen = { ...drawing.seen, labels: [{ node: "span", says: "2 m" }] };
+  home.says("canvas.changes", batch(5, [...yard(), hall].map((node) => ({ ...node, changed: 5 }))));
+  await settle(8);
+  assert.deepEqual([drawn().sort(), says(), words(node("yard"), "cv-word"), node("yard").classed("cv-views")[0]?.children.length], [["hall", "yard"], ["", ""], ["2 m"], 1]);
+  const [first] = surface();
+  drawing.spoiled.add("yard");
+  assert.deepEqual([drawn().sort(), says(), made.viewports.ledger.of("yard")], [["hall", "yard"], [FAILED, ""], 0]);
+  // Nothing is left to look at in it. The other shows its last picture until it is drawn anew.
+  assert.deepEqual([words(node("yard"), "cv-word"), node("yard").classed("cv-views")[0]?.children.length, poster("hall").hidden, (poster("hall") as unknown as HTMLCanvasElement).width > 0], [[], 0, false, true]);
+  await settle(8);
+  // What drew it is given up with its context and its surface, and another draws in its place.
+  assert.deepEqual([opened.loads(), drawing.count("dispose"), drawing.count("release"), surface().length, surface()[0] === first], [2, 1, 1, 1, false]);
+  // What plays in the other plays on, and the one that failed is not tried again as it is.
+  assert.deepEqual([drawn(), drawn(), says(), poster("hall").hidden], [["hall"], ["hall"], [FAILED, ""], true]);
+  drawing.spoiled.clear();
+  home.says("canvas.changes", batch(6, yard().map((node) => ({ ...node, changed: 6 }))));
+  await settle(8);
+  assert.deepEqual([drawn().sort(), says()], [["hall", "yard"], ["", ""]]);
+  // It fails while what it is to be next is being made: that is made all the same.
+  const file = later<void>();
+  drawing.waits = file.promise;
+  const other = fixtureDigest(5);
+  home.files.set(other, { media: "glb", size: plate().byteLength, bytes: plate() });
+  home.says("canvas.changes", batch(7, [view("bracket", { model: { asset: "bracket_r5" } }, { inside: "yard", name: "Bracket", changed: 7 })], [], [model({ asset: "bracket_r5", blob: other })]));
+  await settle(8);
+  drawing.spoiled.add("yard");
+  assert.deepEqual([drawn().sort(), says()], [["hall", "yard"], [FAILED, ""]]);
+  drawing.spoiled.clear();
+  file.resolve();
+  await settle(12);
+  assert.deepEqual([drawn().sort(), says()], [["hall", "yard"], ["", ""]]);
+});
+
+test("scenes that fail one after the other are each let go of once, and what is whole is drawn", async () => {
+  const scenes = ["a", "b", "c"];
+  const opened = await canvas(scenes.map((name, nth) => view(name, { scene: {} }, at(40 + nth * 300, 40, 280, 400))));
+  await settle(8);
+  const { drawing, node } = opened;
+  for (const name of ["a", "b"]) drawing.spoiled.add(name);
+  const says = () => scenes.map((name) => words(node(name), "cv-scene-note")[0]);
+  const rounds: unknown[] = [];
+  for (let nth = 0; nth < 4; nth++) {
+    rounds.push([drawnBeside(opened, ...scenes), says()]);
+    await settle(8);
+  }
+  assert.deepEqual(rounds, [[scenes, [FAILED, NO_PICTURE, NO_PICTURE]], [["b", "c"], [FAILED, FAILED, NO_PICTURE]], [["c"], [FAILED, FAILED, ""]], [[], [FAILED, FAILED, ""]]]);
+  assert.deepEqual([opened.loads(), drawing.count("release")], [3, 2]);
+});
+
+test("what a scene that failed was made of is free once it is let go of, however many fail, and the ledger holds what is drawn alone", async () => {
+  setFlagsFromString("--expose-gc");
+  const collect = runInNewContext("gc") as () => void;
+  const card = new Card();
+  const box = view("box", { solid: { form: "cuboid", size: { x: 1_000_000, y: 1_000_000, z: 1_000_000 } } }, { inside: "hall" });
+  const opened = await canvas([...yard(), view("hall", { scene: { ground: "none" } }, at(700, 40, 280, 400)), box], { assets: [model()], files: { [BLOB]: plate() }, card });
+  const { home, made, node } = opened;
+  await settle(12);
+  const { ledger } = made.viewports;
+  const [whole, hall] = [ledger.total, ledger.of("hall")];
+  assert.ok(ledger.of("yard") > 0 && hall > 0);
+  // The model of the first scene cannot be drawn: it alone has six places in its order.
+  card.spoils = SQUARE.indices.length;
+  const says = () => [words(node("yard"), "cv-scene-note")[0], words(node("hall"), "cv-scene-note")[0]];
+  for (let nth = 1; nth <= 3; nth++) {
+    drawnBeside(opened, "yard", "hall");
+    assert.deepEqual([says()[0], ledger.of("yard")], [FAILED, 0]);
+    await settle(12);
+    const was = card.drawn;
+    drawnBeside(opened, "yard", "hall");
+    assert.deepEqual([says(), ledger.of("hall"), card.drawn > was, card.stages, card.lost], [[FAILED, ""], hall, true, nth + 1, nth]);
+    await new Promise((done) => setTimeout(done));
+    collect();
+    assert.deepEqual([card.shapes.length, card.shapes.filter((shape) => shape.deref()).length], [nth, 0], `after ${nth}`);
+    home.says("canvas.changes", batch(4 + nth, yard().map((node) => ({ ...node, changed: 4 + nth }))));
+    await settle(12);
+  }
+  // Once it can be drawn it is, and is charged what it was.
+  card.spoils = undefined;
+  drawnBeside(opened, "yard", "hall");
+  const poster = (scene: string) => ledger.of(node(scene).classed("cv-poster")[0] as object);
+  assert.deepEqual([says(), ledger.total - poster("yard") - poster("hall")], [["", ""], whole]);
 });
 
 test("what a scene draws without stays said for as long as it does, and an avatar is said to stand at rest only where nothing plays it", async () => {

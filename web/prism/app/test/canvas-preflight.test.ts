@@ -16,13 +16,14 @@ import { checked } from "../src/canvas/checked.ts";
 import { surfaceAt, surfacesOf } from "../src/canvas/sculta.ts";
 import type { Asset, NodeView } from "../src/canvas/types.ts";
 import { BLOB, GlbFile, SQUARE, glb, ktx2, model, png, view } from "./canvas.ts";
+import { EDGE } from "./card.ts";
 
 const refusedBy = (bytes: Uint8Array, budget = DESK): string => {
-  const read = inspectGlb(bytes, budget, 16);
+  const read = inspectGlb(bytes, budget, 16, EDGE);
   return "refused" in read ? read.refused : "";
 };
 const inspected = (bytes: Uint8Array, budget = DESK): Inspected => {
-  const read = inspectGlb(bytes, budget, 16);
+  const read = inspectGlb(bytes, budget, 16, EDGE);
   if ("refused" in read) throw new Error(read.refused);
   return read.ok;
 };
@@ -353,7 +354,7 @@ test("what an asset's facts say it takes is never more than its file comes to, a
           const [alone, model_] = [preflightAsset(facts(width, height, counted, "ktx2"), budget, block), preflightAsset(model({ texture_bytes: counted }, { max_texture_edge: Math.max(width, height) }), budget, block)];
           const what = `${width} by ${height}, ${levels} levels, ${budget.posture}, ${block}`;
           assert.equal("ok" in alone && alone.ok.texture_bytes, read.ok.charge, what);
-          const whole = inspectGlb(inside, budget, block);
+          const whole = inspectGlb(inside, budget, block, EDGE);
           assert.ok("ok" in model_ && "ok" in whole && model_.ok.texture_bytes <= whole.ok.texture_upload_bytes, what);
         }
       }

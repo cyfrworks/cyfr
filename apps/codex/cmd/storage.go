@@ -452,7 +452,7 @@ const linkRegionScript = `set -eC; umask 077; f="$1"; d="${f%/*}"; t="$d/.region
 func (r *restorer) writeLinkRegion() error {
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
-	project := access.ProjectName(".")
+	project := r.engine.Project()
 	volume := project + "_" + linkStateVolume
 	if _, err := r.dockerOutput(ctx, "volume", "create",
 		"--label", "com.docker.compose.project="+project,

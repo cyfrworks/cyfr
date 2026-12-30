@@ -7,6 +7,7 @@
 use sanctum::ops::{SharedThreadEveryone, SharedThreadHandlers};
 use sanctum::testing::{by_device, comes, neighbour, reads_names};
 
+use super::door::{invites, signed};
 use super::*;
 
 const DAY_MS: u64 = 24 * 60 * MINUTE_MS;
@@ -524,4 +525,50 @@ async fn an_answer_that_is_none_leaves_whoever_came_in_to_be_asked_of_again() {
     }
     reads_names(&home.sanctum).await;
     assert_eq!(home.directory.named().len(), 3);
+}
+
+/// How the card that `me` signs for `op` on `account` says whom it is on.
+async fn whom(home: &Home, me: &Caller, op: &str, account: &str) -> String {
+    let args = raw(json!({ "account": account }));
+    let card = asked(home.asks(me, op, args).await);
+    let facts = home.card(me, card).await.facts;
+    let mut whom = facts.into_iter().filter(|fact| fact.label == "Account");
+    whom.next().unwrap().value
+}
+
+/// What an administrator signs for about somebody says whom by the name they
+/// see on the page, whether or not the home lets them in. The account says it
+/// where there is no name, and beside one that two of them had.
+#[tokio::test(start_paused = true)]
+async fn a_card_about_somebody_names_them() {
+    const PROMOTE: &str = "door.promote";
+    const ERASE: &str = "athanor.erase";
+    let known = Directory::holding(&[&alice(), &bob(), &testing::carol()]);
+    let home = home_with(None, known, &[]);
+    let me = home.alice().await;
+    for account in [bob(), testing::carol()] {
+        let (_, code) = invites(&home, &me).await;
+        let people = home.sanctum.people();
+        let code = Secret::new(code);
+        let joined = people.join(signed(&home, &account).await, &code).await;
+        joined.unwrap();
+    }
+    let [his, hers] = [bob(), testing::carol()].map(|it| it.identifier);
+    home.directory.names(&his, "bob");
+    reads_names(&home.sanctum).await;
+    assert_eq!(whom(&home, &me, PROMOTE, &his).await, "@bob");
+    assert_eq!(whom(&home, &me, PROMOTE, &hers).await, hers);
+    let out = raw(json!({ "account": his }));
+    answer(home.asks(&me, "door.deny", out).await);
+    assert_eq!(whom(&home, &me, ERASE, &his).await, "@bob");
+
+    // She has the name he let go of by now.
+    home.directory.names(&hers, "bob");
+    home.clock.advance_ms(DAY_MS);
+    let me = home.alice().await;
+    reads_names(&home.sanctum).await;
+    for (op, account) in [(PROMOTE, &hers), (ERASE, &his)] {
+        let says = whom(&home, &me, op, account).await;
+        assert_eq!(says, format!("@bob ({account})"));
+    }
 }

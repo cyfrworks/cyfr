@@ -4,17 +4,21 @@
 //! Who may come into the home, and who is in it.
 
 use arca::Lane;
-use prima::Refusal;
+use prima::json;
 use prima::task::BoxFuture;
+use prima::{OpDecl, Refusal};
 
-use crate::door::{administers, administrator, administrator_again, allow, deny, erasable_at};
+use crate::cards::{Arguments, Says};
+use crate::door::{
+    account, administers, administrator, administrator_again, allow, deny, erasable_at,
+};
 use crate::names::Name;
 use crate::ops::door::{DoorListArgsShow, Invitation, Member, MemberState, Rule, RuleRule};
 use crate::ops::{
     DoorAllow, DoorAllowAnswer, DoorDemote, DoorDemoteAnswer, DoorDeny, DoorDenyAnswer,
     DoorHandlers, DoorList, DoorListAnswer, DoorPromote, DoorPromoteAnswer,
 };
-use crate::rows::{AthanorState, Door};
+use crate::rows::{AthanorState, Door, Kept};
 use crate::tables::Rows;
 use crate::{Admitted, Repeat, Sanctum};
 
@@ -61,6 +65,39 @@ fn people(rows: &Rows<'_, '_>, after: &str) -> Result<DoorListAnswer, Refusal> {
         });
     }
     Ok(DoorListAnswer::People { more, people })
+}
+
+/// Whom a call of `decl` is on, where that is an account: called by the name
+/// the home last read of them, whether or not it lets them in. An account
+/// without one, or that the home has not met, is called nothing, and its
+/// identifier says who it is. It says so too beside a name that somebody else
+/// the home knows had as well.
+pub(crate) fn called(
+    rows: &Rows<'_, '_>,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Kept<Option<(&'static str, Says)>> {
+    let Some(on) = decl.resource.filter(|of| of.kind == "account") else {
+        return Ok(None);
+    };
+    let text = asked.get(on.arg).and_then(json::Value::as_text);
+    let Some(Ok(account)) = text.map(account) else {
+        return Ok(None);
+    };
+    let person = rows.person_of(&account)?;
+    let Some(name) = person.map(|it| rows.name(it.id)).transpose()?.flatten() else {
+        return Ok(None);
+    };
+    let is_one = rows.called(&name)? == 1;
+    let name = format!("@{name}");
+    Ok(Some((
+        on.arg,
+        if is_one {
+            Says::Name(name)
+        } else {
+            Says::NameAndId(name)
+        },
+    )))
 }
 
 impl DoorHandlers for Sanctum {

@@ -24,6 +24,7 @@ import { KINDS, kindOf } from "../src/canvas/types.ts";
 import { Cards } from "../src/cards.ts";
 import { Refused } from "../src/kernel.ts";
 import { FakeHome, THREAD, clock, later, page as paged, settle } from "./canvas.ts";
+import { EDGE } from "./card.ts";
 import { Page, page } from "./page.ts";
 
 /** A shared vector, from the repository's root. */
@@ -307,7 +308,7 @@ for (const { name, steps } of ops.cases) {
 
 for (const { file, parts, surfaces } of picks.files) {
   test(`the parts a pick can name are those the home finds in ${file.split("/").at(-1)}`, () => {
-    const read = inspectGlb(new Uint8Array(readFileSync(new URL(`../../../../${file}`, import.meta.url))), DESK, 16);
+    const read = inspectGlb(new Uint8Array(readFileSync(new URL(`../../../../${file}`, import.meta.url))), DESK, 16, EDGE);
     assert.ok("ok" in read, "refused" in read ? read.refused : "");
     const found = (read.ok.json.nodes ?? []).flatMap(({ mesh, name }, node_index) => (mesh === undefined ? [] : [{ node_index, ...(name === undefined || name === "" || [...name].length > 128 ? {} : { part_name: name }) }]));
     assert.deepEqual([found, read.ok.tags !== undefined], [parts, surfaces]);

@@ -18,6 +18,7 @@ import { DESK } from "../src/canvas/preflight.ts";
 import { buildScene } from "../src/canvas/scene3d.ts";
 import type { NodeView } from "../src/canvas/types.ts";
 import { BLOB, GlbFile, SQUARE, ktx2, png, view } from "./canvas.ts";
+import { EDGE } from "./card.ts";
 
 const plain = { format: RGBAFormat, width: 4, height: 4, levels: [{ data: new Uint8Array(64), width: 4, height: 4 }] };
 /** Every slot a material has for a texture, and whether it is a colour's. */
@@ -46,7 +47,7 @@ function square(images: Uint8Array[], more: object, materials: object[]): Uint8A
   return file.done();
 }
 async function made(bytes: Uint8Array, reads: (media: string) => boolean = () => true) {
-  const read = inspectGlb(bytes, DESK, 16);
+  const read = inspectGlb(bytes, DESK, 16, EDGE);
   if ("refused" in read) throw new Error(read.refused);
   return { file: read.ok, model: await buildModel(read.ok, async ({ media }) => (reads(media) ? { ...plain } : undefined as never)) };
 }
@@ -98,8 +99,8 @@ test("pictures past what a model may take are refused by what they take in all, 
   const twice = { samplers: [{ minFilter: 9729 }, {}], textures: [{ source: 0, sampler: 0 }, { source: 0, sampler: 1 }, { source: 1 }] };
   const bytes = square([ktx2({ width: 16, height: 16 }), png(16, 16)], twice, [colour(0), colour(1), colour(2)]);
   const [block, pixels] = [16 * 16, Math.ceil((16 * 16 * 4 * 4) / 3)];
-  assert.ok("refused" in inspectGlb(bytes, { ...DESK, asset_texture_bytes: 2 * block + pixels - 1 }, 16));
-  assert.ok("ok" in inspectGlb(bytes, { ...DESK, asset_texture_bytes: 2 * block + pixels }, 16));
+  assert.ok("refused" in inspectGlb(bytes, { ...DESK, asset_texture_bytes: 2 * block + pixels - 1 }, 16, EDGE));
+  assert.ok("ok" in inspectGlb(bytes, { ...DESK, asset_texture_bytes: 2 * block + pixels }, 16, EDGE));
   assert.equal((await made(bytes)).model.texture_bytes, 2 * block + pixels);
   const { model } = await made(bytes, (media) => media !== "ktx2");
   assert.deepEqual([model.texture_bytes, model.missing], [pixels, ["A compressed texture of it could not be read."]]);
