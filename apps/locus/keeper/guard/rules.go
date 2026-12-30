@@ -813,9 +813,14 @@ func routeChain(r *route, st static) string {
 		line("-A %s -j %s", rc, chainRefuse)
 		if r.reach == ReachHosts {
 			// The guard alone answers its names (known.go): a private host
-			// that answers DNS too would pass any other on.
-			line("-A %s -p udp --dport %d -j REJECT --reject-with %s", rc, resolverPort, reject4)
-			line("-A %s -p tcp --dport %d -j REJECT --reject-with tcp-reset", rc, resolverPort)
+			// that answers DNS too would pass any other on. What a machine's
+			// route passed there under another reach ends as below.
+			if r.machine {
+				line("-A %s -p tcp --dport %d -m conntrack --ctstate ESTABLISHED -j REJECT --reject-with tcp-reset", rc, resolverPort)
+			}
+			for _, proto := range []string{"udp", "tcp"} {
+				line("-A %s -p %s --dport %d -j REJECT --reject-with %s", rc, proto, resolverPort, reject4)
+			}
 		}
 		for _, t := range st.targets {
 			if family(t) == 4 {

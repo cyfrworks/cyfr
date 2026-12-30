@@ -327,7 +327,7 @@ func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
 	other := "-A CYFR_GUARD_R3 -o sp+ -j REJECT --reject-with icmp-admin-prohibited\n"
 	refuse := "-A CYFR_GUARD_R3 -j CYFR_GUARD_REFUSE\n"
 	noDNS := "-A CYFR_GUARD_R3 -p udp --dport 53 -j REJECT --reject-with icmp-admin-prohibited\n" +
-		"-A CYFR_GUARD_R3 -p tcp --dport 53 -j REJECT --reject-with tcp-reset\n"
+		"-A CYFR_GUARD_R3 -p tcp --dport 53 -j REJECT --reject-with icmp-admin-prohibited\n"
 	private := "-A CYFR_GUARD_R3 -d 10.9.8.0/24 -j CYFR_GUARD_P3\n" +
 		"-A CYFR_GUARD_R3 -d 172.18.0.9 -j CYFR_GUARD_P3\n-A CYFR_GUARD_R3 -j CYFR_GUARD_PRIVATE\n"
 	jumps := "-A CYFR_GUARD_ROUTES -i sp3 -j CYFR_GUARD_R3\n" +
@@ -394,11 +394,12 @@ func TestEachReachsRouteIsItsChainsAndJumps(t *testing.T) {
 	machineHosts.machine, machineHosts.uid = true, 30201
 	// What a machine's route passed unread, under a reach of island, is reset.
 	unread := "-A CYFR_GUARD_R3 -p tcp -m conntrack --ctstate ESTABLISHED -j REJECT --reject-with tcp-reset\n"
+	unreadDNS := "-A CYFR_GUARD_R3 -p tcp --dport 53 -m conntrack --ctstate ESTABLISHED -j REJECT --reject-with tcp-reset\n"
 	last := "-A CYFR_GUARD_R3 -j REJECT --reject-with icmp-admin-prohibited\n"
-	if got, want := routeRules(&machineHosts, st), head+other+refuse+noDNS+private+unread+last+jumps+taken+"COMMIT\n"+sources+sent(sending); got != want {
+	if got, want := routeRules(&machineHosts, st), head+other+refuse+unreadDNS+noDNS+private+unread+last+jumps+taken+"COMMIT\n"+sources+sent(sending); got != want {
 		t.Errorf("a machine's hosts route is not a space's, its unread connections' reset and its sources' line:\n%s\nwant:\n%s", got, want)
 	}
-	if got, want := changeRules(&machineHosts, st), "*nat\n"+sending+"COMMIT\n*filter\n:CYFR_GUARD_R3 - [0:0]\n-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"+other+refuse+noDNS+private+unread+last+"COMMIT\n"; got != want {
+	if got, want := changeRules(&machineHosts, st), "*nat\n"+sending+"COMMIT\n*filter\n:CYFR_GUARD_R3 - [0:0]\n-A CYFR_GUARD_R3 ! -s 10.213.0.14/32 -j DROP\n"+other+refuse+unreadDNS+noDNS+private+unread+last+"COMMIT\n"; got != want {
 		t.Errorf("a change to hosts:\n%s\nwant:\n%s", got, want)
 	}
 }
