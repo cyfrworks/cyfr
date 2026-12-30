@@ -838,7 +838,7 @@ def routes_and_names(image):
         npm_addrs = npm["stdout"].split()
         expect(npm["status"] == 0 and npm_addrs and "1.1.1.1" not in npm_addrs,
                f"{NPM} resolves in the VM to addresses of its own", npm)
-        six = sh(c, person, f"getent ahostsv4 {SIX_ONLY}; echo $?; getent ahostsv6 {SIX_ONLY} | grep -c :", "k", NPM_ROW, "npm")
+        six = sh(c, person, f"getent ahostsv4 {SIX_ONLY}; echo $?; getent -A ahostsv6 {SIX_ONLY} | grep -c :", "k", NPM_ROW, "npm")
         expect(six["stdout"].split()[0] == "2" and int(six["stdout"].split()[1]) > 0,
                f"and {SIX_ONLY}, which has an IPv6 address alone, keeps the session from nothing", six)
         # The VM's route is the host's one that names either host's address, whichever slot it took.
