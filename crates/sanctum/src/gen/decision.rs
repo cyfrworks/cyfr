@@ -138,12 +138,42 @@ pub mod decision {
         Turn,
     }
     ::prima::name_only!(DecisionActor);
+    #[derive(
+        Clone,
+        Copy,
+        Debug,
+        Eq,
+        PartialEq,
+        ::serde::Deserialize,
+        ::serde::Serialize
+    )]
+    #[serde(remote = "Self")]
+    pub enum DecisionCameTo {
+        #[serde(rename = "done")]
+        Done,
+        #[serde(rename = "begun")]
+        Begun,
+        #[serde(rename = "asked")]
+        Asked,
+        #[serde(rename = "nothing")]
+        Nothing,
+        #[serde(rename = "failed")]
+        Failed,
+        #[serde(rename = "refused")]
+        Refused,
+        #[serde(rename = "unsigned")]
+        Unsigned,
+        #[serde(rename = "unknown")]
+        Unknown,
+    }
+    ::prima::name_only!(DecisionCameTo);
     #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
     #[serde(remote = "Self", deny_unknown_fields)]
     pub struct Decision {
         pub actor: DecisionActor,
         pub admitted: bool,
         pub at: u64,
+        pub came_to: DecisionCameTo,
         #[serde(
             default,
             deserialize_with = "::prima::op::present",
@@ -157,7 +187,25 @@ pub mod decision {
             skip_serializing_if = "Option::is_none"
         )]
         pub ended_at: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub more: Option<u64>,
         pub operation: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub title: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub why: Option<String>,
     }
     ::prima::object_only!(Decision);
     impl ::std::fmt::Debug for Decision {
@@ -185,7 +233,21 @@ pub mod decision {
                     9007199254740991,
                 )?;
             }
+            if let Some(value) = &self.more {
+                ::prima::op::check_integer(
+                    "more",
+                    i128::from(*value),
+                    1,
+                    9007199254740991,
+                )?;
+            }
             ::prima::op::check_text("operation", &self.operation, 3, 64)?;
+            if let Some(value) = &self.title {
+                ::prima::op::check_text("title", value, 1, 120)?;
+            }
+            if let Some(value) = &self.why {
+                ::prima::op::check_text("why", value, 1, 300)?;
+            }
             Ok(())
         }
     }

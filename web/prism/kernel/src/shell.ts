@@ -18,6 +18,11 @@ import { showOwn } from "./own.ts";
 import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
 import { type Fault, type FromHost, isObject } from "./wire/port.ts";
 
+/** What a door answered, with its status and its headers. */
+type Answered = Posted & { status: number; headers: { get(name: string): string | null } };
+/** The same once it was read. Of one that takes no more from here now, `after` is in how many seconds it does: none where it was too busy to read what was posted. */
+type Said = { ok: boolean; said: unknown; after?: number };
+
 /** What the kernel document has of its browser. */
 export interface Browser {
   dial: Dial;
@@ -29,7 +34,7 @@ export interface Browser {
   /** What was put in this page's fragment, by the account's pages or a link to it, read once and cleared. */
   fragment(): string;
   /** Posts the JSON `body` to one of the home's own doors, until `signal` calls it off. Nothing when it was not reached. */
-  post(path: string, body: string, with_?: { headers?: Record<string, string>; signal?: AbortSignal }): Promise<Posted | undefined>;
+  post(path: string, body: string, with_?: { headers?: Record<string, string>; signal?: AbortSignal }): Promise<Answered | undefined>;
   /** The most bytes of pictures and models this page keeps. */
   room: number;
   /** Writes plain text to the clipboard, within the click that allowed it. */
@@ -49,6 +54,17 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
+/** What a home refuses for want of a place, before it reads what is posted. */
+const UNREAD = "too_many_at_once";
+/** Said while the home takes no more from where this page is, which it is asked again. */
+const BUSY = "Your CYFR is busy. Trying again…";
+const STILL_BUSY = "Your CYFR is busy. Try again in a moment.";
+/** How long this page waits before it asks a busy home again, each time, and how often. */
+const BUSY_WAIT_MS = 3_000;
+const BUSY_TRIES = 10;
+/** How long an application that has loaded may say nothing before it is taken for none, and the most that becomes. */
+const SILENT_MS = 3_000;
+const MOST_SILENT_MS = 60_000;
 const UNREACHED = "Your CYFR could not be reached.";
 const isLink = (left: Handoff | undefined): left is Link => left?.kind === "setup" || left?.kind === "invite";
 /** This page's own release, which the build gives it. */
@@ -87,8 +103,12 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let wanted: string | undefined;
   let cards: number | undefined;
   let activation = "";
+  /** The id of the session this page is of. */
+  let own = "";
   /** Whether the home is there. */
   let live = false;
+  /** How long the application that is loaded next may say nothing. */
+  let silent = SILENT_MS;
   /** What its person has not sent yet, as the application last said it: it is given to the application that is loaded next in this session. */
   let draft = "";
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
@@ -193,7 +213,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     waiting = undefined;
     browser.arrived();
     // Another activation is another run of the home, whose streams have ended by now.
-    activation = told.activation;
+    [activation, own] = [told.activation, told.session_id];
     shown?.tell(home());
     watch();
     if (/^[A-Za-z0-9_-]{1,64}$/.test(told.app)) wanted = told.app;
@@ -239,7 +259,22 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
     const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said) });
-    shown = { hash: wanted, bridge, assets, ...mount(stage, wanted, (data) => bridge.heard(data)) };
+    let spoke = false;
+    const heard = (data: unknown) => {
+      if (!spoke && status.textContent === BUSY) status.textContent = "";
+      [spoke, silent] = [true, SILENT_MS];
+      bridge.heard(data);
+    };
+    // A home that is busy refuses a file of the application's, and the frame is left with nothing that could say so.
+    const came = () =>
+      browser.clock.after(silent, () => {
+        if (spoke || shown?.bridge !== bridge) return;
+        silent = Math.min(silent * 2, MOST_SILENT_MS);
+        status.textContent = BUSY;
+        unload("epoch_over");
+        load();
+      });
+    shown = { hash: wanted, bridge, assets, ...mount(stage, wanted, heard, came) };
     bridge.raise(session);
     bridge.enable();
     assets.connected(true);
@@ -257,12 +292,40 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     shown = undefined;
   }
 
-  const post = (path: string, body: object) => browser.post(path, JSON.stringify(body));
+  /** Posts to a door of the home's, and again while it is too busy to read what is posted: nothing was done, and nothing is spent. Whatever else it refuses it may have read, and what is good once is spent by it. */
+  async function post(path: string, body: object): Promise<Said | undefined> {
+    const stood = status.textContent;
+    for (let tries = 1; ; tries++) {
+      const answer = await browser.post(path, JSON.stringify(body));
+      const said = await answer?.json().catch(() => undefined);
+      const unread = answer?.status === 429 && isObject(said) && said.reason === UNREAD;
+      if (!unread || tries === BUSY_TRIES) {
+        if (status.textContent === BUSY) status.textContent = stood;
+        if (!answer) return undefined;
+        const after = unread ? 0 : Number(answer.headers.get("retry-after")) || 60;
+        return { ok: answer.ok, said, ...(answer.status === 429 ? { after } : {}) };
+      }
+      status.textContent = BUSY;
+      await new Promise<void>((done) => browser.clock.after(BUSY_WAIT_MS, done));
+    }
+  }
+  /** What is said where the home takes no more from here for `after` seconds. The button waits as long. */
+  function later(after: number): string {
+    if (after === 0) return STILL_BUSY;
+    const said = `That was too often. Try again in ${after} second${after === 1 ? "" : "s"}.`;
+    signIn.disabled = true;
+    browser.clock.after(after * 1_000, () => {
+      signIn.disabled = false;
+      if (status.textContent === said) status.textContent = "";
+    });
+    return said;
+  }
   // Each door is asked for what to sign, and later handed what was signed.
   signIn.addEventListener("click", async () => {
     const answer = await post(DOORS[door.kind], {});
-    const challenge = answer?.ok ? await answer.json().catch(() => undefined) : undefined;
+    const challenge = answer?.ok ? answer.said : undefined;
     if (isObject(challenge) && typeof challenge.request === "string") confirmations.leave(door, challenge.request);
+    else if (answer?.after !== undefined) status.textContent = later(answer.after);
     else status.textContent = answer && door.kind !== "sign_in" ? REFUSED : UNREACHED;
   });
 
@@ -271,8 +334,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     void showOwn(confirmations, forms, () => began === session && !layer.open && !forms.dialog.open);
   });
   // Asked at a door, and not over the socket: the answer takes the session's cookie away, and the socket is told the session is over.
+  // It names the session this page is of, and is asked once for each press: the browser may have another's cookie by then.
   signOut.addEventListener("click", async () => {
-    if (!(await post("/api/v2/call/session.end", {}))?.ok) status.textContent = "You are still signed in: your CYFR could not be reached.";
+    if (!(await browser.post("/api/v2/call/session.end", JSON.stringify({ session: own })))?.ok) status.textContent = "You are still signed in: your CYFR could not be reached.";
   });
 
   // What waited for a form to close is loaded once it has.
@@ -294,10 +358,17 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else if (isLink(left) && `/${left.kind}` === page) wait(left);
     else unsigned = "This link opens nothing.";
   } else if (page === "/auth/oauth/callback") {
-    // Back from another service, which its person let this CYFR into. What it answers is the home's alone to read.
+    // Back from another service, which its person let this CYFR into. How `state` begins says who asked, and this page reads nothing else of it.
     const query = browser.query();
-    const [state, code] = [query.get("state"), query.get("code")];
-    if (!state || !code || !(await post(page, { state, code }))?.ok) notice = "That account was not connected.";
+    const [state, code] = [query.get("state") ?? "", query.get("code")];
+    const asked = isKey(state.slice(2)) && code ? state.slice(0, 2) : "";
+    if (asked === "n." && code) {
+      // The app asked, and only it can finish: a browser opens it once this is pressed, and nobody need be signed in here.
+      status.textContent = "Go back to the CYFR app to finish.";
+      stage.append(el("a", { href: `run.cyfr.app:/oauth?state=${state}&code=${encodeURIComponent(code)}` }, "Return to the CYFR app"));
+      return layer;
+    }
+    if (asked !== "b." || !(await post(page, { state, code }))?.ok) notice = "That account was not connected.";
   } else if (page === "/login" && left) {
     // Back from the account's pages, which lead here and nowhere else: what they signed is in the fragment, and
     // only this page reads it, and only when it left for them.
@@ -309,10 +380,12 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     else {
       const { kind, ...word } = left;
       const answer = await post(DOORS[kind], { signed, ...word });
-      if (!answer && isLink(left)) {
+      // A home that was not reached, or takes no more from here now, has not taken the link: it is as good as it was, for a new signature.
+      if ((!answer || answer.after !== undefined) && isLink(left)) {
         invited(left);
-        return stand(UNREACHED);
+        return stand(answer?.after === undefined ? UNREACHED : later(answer.after));
       }
+      if (answer?.after !== undefined) notice = later(answer.after);
       // A link that is refused opens no older session.
       if (!answer?.ok && kind !== "sign_in") return stand(REFUSED);
     }

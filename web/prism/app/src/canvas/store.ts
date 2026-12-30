@@ -9,7 +9,7 @@
 
 import { Refused } from "../kernel.ts";
 import { stopped } from "../stopped.ts";
-import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
+import type { Asset, AssetId, Batch, Blob, By, CanvasPort, Did, Filled, FormField, Material, Newer, NodeId, NodeView, Op, Operations, Placed, Revision, Value } from "./types.ts";
 import { readChange } from "./reads.ts";
 import { propsOf } from "./types.ts";
 
@@ -75,6 +75,9 @@ export const whyNot = (what: string): string => WHAT[what] ?? `its ${what.replac
 
 const why = (error: unknown, otherwise: string): string => (error instanceof Refused ? error.message : otherwise);
 const AWAY = "Your CYFR cannot be reached. Nothing was changed.";
+const UNFOLLOWED = "This canvas is not being followed. Nothing was changed.";
+const CHANGED = "This canvas changed meanwhile, and your change was not made. Make it again.";
+const UNANSWERED = "Your CYFR did not say whether your change was made. Look whether it is there.";
 
 /** A day as a form writes one: a year, a month and a day there is. */
 function isDay(words: string): boolean {
@@ -108,12 +111,21 @@ function carried(picked: readonly number[], from: readonly string[], to: readonl
   const [still, lost]: [number[], string[]] = [[], []];
   for (const at of picked) {
     const words = from[at];
-    const now = words === undefined ? -1 : to.indexOf(words);
+    // Choices that say the same are told apart by their place among those that do: the second of them is the second of them still.
+    const nth = from.slice(0, at).filter((other) => other === words).length;
+    const now = to.flatMap((other, place) => (other === words ? [place] : []))[nth] ?? -1;
     if (now >= 0 && !still.includes(now)) still.push(now);
     else lost.push(words ?? `Choice ${at + 1}`);
   }
   return { still, lost };
 }
+/** The files a node names, as its home counts them: its own, and the picture of each material it has. */
+function named(view: NodeView): AssetId[] {
+  const [props] = Object.values(view.is) as { asset?: AssetId; material?: Material; blocks?: { material?: Material }[]; parts?: { material?: Material }[] }[];
+  const materials = [props?.material, ...(props?.blocks ?? []).map(({ material }) => material), ...(props?.parts ?? []).map(({ material }) => material)];
+  return [props?.asset, ...materials.map((material) => material?.texture)].filter((asset) => asset !== undefined);
+}
+
 const draft = (view: NodeView): Draft => ({ made: view.made, face: view.face, values: new Map(), labels: new Map(), choices: new Map(), earlier: false, unsent: [], sending: false, edits: 0 });
 const quiet = (): Told => ({ nodes: new Set(), moved: new Set(), remade: new Set(), all: false });
 
@@ -134,7 +146,12 @@ interface Folded {
   plain: boolean;
   /** Each node they change: which node of that name it was, and which holding showed the edit. */
   nodes: Map<NodeId, { made: Revision | undefined; nth: number }>;
+  /** Each writing that waits to hear how it ended, and the nodes it changes. */
+  waiting: { nodes: readonly NodeId[]; ends: (unkept?: string) => void }[];
 }
+
+/** Tells every writing of a batch how it ended: with nothing where it was written, or why it was not. */
+const conclude = (batch: Folded | undefined, unkept?: string): void => batch?.waiting.splice(0).forEach(({ ends }) => ends(unkept));
 
 /** Whether a `set` changes nothing of what its node's kind holds. */
 const plain = (op: Extract<Op, { set: unknown }>): boolean => op.set.to === undefined && op.set.without === undefined;
@@ -153,7 +170,10 @@ export class CanvasStore {
   readonly #watchers = new Set<(told: Told) => void>();
   readonly #noticed: (notice: Notice) => void;
   readonly #nodes = new Map<NodeId, NodeView>();
-  readonly #assets = new Map<AssetId, Asset>();
+  /** The facts of the files each node names, as they came with the view of it that was taken: they go when it goes. */
+  readonly #facts = new Map<NodeId, readonly Asset[]>();
+  /** The assets the nodes name, in the order of their names: worked out once for each change. */
+  #assets: Map<AssetId, Asset> | undefined;
   /** The highest revision each ID was told anything at, a removal's included. */
   readonly #told = new Map<NodeId, Revision>();
   readonly #drafts = new Map<NodeId, Draft>();
@@ -167,8 +187,8 @@ export class CanvasStore {
   #ended = false;
   #nth = 0;
   #next: Folded | undefined;
-  /** The reading whose batch is on its way, if one is. */
-  #flying: number | undefined;
+  /** The batch that is on its way, if one is. */
+  #flying: Folded | undefined;
 
   constructor(port: CanvasPort, thread: string, noticed: (notice: Notice) => void = () => {}) {
     this.#port = port;
@@ -196,7 +216,8 @@ export class CanvasStore {
     if (this.#ended) return;
     const reading = this.#halt();
     this.#nodes.clear();
-    this.#assets.clear();
+    this.#facts.clear();
+    this.#assets = undefined;
     this.#told.clear();
     this.#drafts.clear();
     this.#inside = undefined;
@@ -227,6 +248,7 @@ export class CanvasStore {
     this.#stop?.();
     this.#stop = undefined;
     this.#held.clear();
+    for (const batch of [this.#flying, this.#next]) conclude(batch, UNANSWERED);
     this.#next = undefined;
     this.#flying = undefined;
     this.#reads = 0;
@@ -286,12 +308,20 @@ export class CanvasStore {
   }
 
   asset(asset: AssetId | undefined): Asset | undefined {
-    return asset === undefined ? undefined : this.#assets.get(asset);
+    return asset === undefined ? undefined : this.#named().get(asset);
   }
 
-  /** Every asset of the canvas, in the order of their names. */
+  /** Every asset the canvas names now, in the order of their names: what its home counts, and no file that a node named once. */
   assets(): Asset[] {
-    return [...this.#assets.values()].sort((one, other) => (one.asset < other.asset ? -1 : 1));
+    return [...this.#named().values()];
+  }
+
+  /** What each asset ID stands for. An ID that was let go of may name another file later: the node that changed last says which it is now. */
+  #named(): ReadonlyMap<AssetId, Asset> {
+    if (this.#assets) return this.#assets;
+    const changed = (node: NodeId) => this.#nodes.get(node)?.changed ?? 0;
+    const newest = new Map([...this.#facts].sort(([one], [other]) => changed(one) - changed(other)).flatMap(([, assets]) => assets.map((asset) => [asset.asset, asset] as const)));
+    return (this.#assets = new Map([...newest].sort(([one], [other]) => (one < other ? -1 : 1))));
   }
 
   // ── reading and following ────────────────────────────────────
@@ -368,17 +398,20 @@ export class CanvasStore {
     );
   }
 
-  /** The one rule: a view or a removal is taken only at a higher revision than its ID was last told at. */
+  /** The one rule: a view or a removal is taken only at a higher revision than its ID was last told at. A view that is not taken brings no facts of its files. */
   #merge(revision: Revision, nodes: readonly NodeView[], gone: Batch["gone"], assets: readonly Asset[]): void {
     const changed = new Set<NodeId>();
     const remade = new Set<NodeId>();
-    for (const asset of assets) this.#assets.set(asset.asset, asset);
+    const facts = new Map(assets.map((asset) => [asset.asset, asset]));
     for (const view of nodes) {
       if (view.changed <= (this.#told.get(view.node) ?? -1)) continue;
       const was = this.#nodes.get(view.node);
       if (was && was.made !== view.made) remade.add(view.node);
       this.#told.set(view.node, view.changed);
       this.#nodes.set(view.node, view);
+      const files = named(view).flatMap((asset) => facts.get(asset) ?? []);
+      if (files.length > 0) this.#facts.set(view.node, files);
+      else this.#facts.delete(view.node);
       changed.add(view.node);
       this.#lay(view);
     }
@@ -386,6 +419,7 @@ export class CanvasStore {
       if (at <= (this.#told.get(node) ?? -1)) continue;
       this.#told.set(node, at);
       if (!this.#nodes.delete(node)) continue;
+      this.#facts.delete(node);
       changed.add(node);
       remade.add(node);
       this.#drafts.delete(node);
@@ -403,6 +437,7 @@ export class CanvasStore {
       moved.add(node);
     }
     this.#forget();
+    if (changed.size > 0) this.#assets = undefined;
     if (changed.size > 0 || moved.size > 0) this.#inside = undefined;
     this.#say({ nodes: changed, moved, remade, all: false });
   }
@@ -456,15 +491,19 @@ export class CanvasStore {
    * of its name each one was when the hand began; without it, the one there
    * is now. An edit of a node that is another by now, or gone, is not
    * written. One batch is on its way at a time, and what is written
-   * meanwhile goes in the next.
+   * meanwhile goes in the next. Resolves to nothing once the home has
+   * written all of `ops`, or to why as soon as any of them was not.
    */
-  write(ops: Op[], seen: ReadonlyMap<NodeId, Revision> = new Map()): void {
+  write(ops: Op[], seen: ReadonlyMap<NodeId, Revision> = new Map()): Promise<string | undefined> {
     const nodes = ops.flatMap((op) => target(op) ?? []);
     if (this.away || this.standing !== "live") {
       for (const node of nodes) this.#held.delete(node);
       this.#moved(...nodes);
-      return this.#noticed({ says: this.away ? AWAY : "This canvas is not being followed. Nothing was changed." });
+      const says = this.away ? AWAY : UNFOLLOWED;
+      this.#noticed({ says });
+      return Promise.resolve(says);
     }
+    let unkept: string | undefined;
     for (const op of ops) {
       const node = target(op);
       // A node that this batch adds itself is the batch's own to go on with: the home says what comes of it.
@@ -473,10 +512,11 @@ export class CanvasStore {
       if (node !== undefined && !added && (made === undefined || made !== (seen.get(node) ?? made))) {
         this.#held.delete(node);
         this.#moved(node);
-        this.#noticed({ node, says: `Your change was not kept: ${whyNot(made === undefined ? "gone" : "kind")}.` });
+        unkept = `Your change was not kept: ${whyNot(made === undefined ? "gone" : "kind")}.`;
+        this.#noticed({ node, says: unkept });
         continue;
       }
-      this.#next ??= { ops: [], base: this.revision, plain: true, nodes: new Map() };
+      this.#next ??= { ops: [], base: this.revision, plain: true, nodes: new Map(), waiting: [] };
       if ("remove" in op || "undo" in op || "bring" in op) this.#next.plain = false;
       // Where a node stands, what it is called and whether it is locked or hidden are each said whole: the newest replaces what waits. What a kind holds is laid on by its home, a write after another.
       const last = "set" in op && plain(op) ? this.#next.ops.findLast((queued) => target(queued) === node) : undefined;
@@ -485,15 +525,20 @@ export class CanvasStore {
       else this.#next.ops.push(op);
       if (node !== undefined) this.#next.nodes.set(node, { made, nth: this.#held.get(node)?.nth ?? 0 });
     }
+    const waiting = this.#next?.waiting;
+    const ended = unkept !== undefined || !waiting ? Promise.resolve(unkept) : new Promise<string | undefined>((ends) => waiting.push({ nodes, ends }));
     if (this.#flying === undefined) void this.#fly();
+    return ended;
   }
 
   /** Takes what is queued for a node out of the batch that waits. */
   #unqueue(node: NodeId): void {
     if (!this.#next?.nodes.delete(node)) return;
+    const says = `Your change was not kept: ${whyNot(this.#nodes.has(node) ? "kind" : "gone")}.`;
+    for (const { nodes, ends } of this.#next.waiting) if (nodes.includes(node)) ends(says);
     this.#next.ops = this.#next.ops.filter((op) => target(op) !== node);
     if (this.#next.ops.length === 0) this.#next = undefined;
-    this.#noticed({ node, says: `Your change was not kept: ${whyNot(this.#nodes.has(node) ? "kind" : "gone")}.` });
+    this.#noticed({ node, says });
   }
 
   async #fly(): Promise<void> {
@@ -501,17 +546,18 @@ export class CanvasStore {
     if (!batch) return;
     this.#next = undefined;
     const reading = this.#reading;
-    /** Takes back what this batch showed, where nothing newer is held there. */
-    const withdraw = () => {
+    /** Takes back what this batch showed, where nothing newer is held there, and says why to whoever wrote it. */
+    const withdraw = (unkept: string) => {
       for (const [node, { nth }] of batch.nodes) if (this.#held.get(node)?.nth === nth) this.#held.delete(node);
       this.#moved(...batch.nodes.keys());
+      conclude(batch, unkept);
     };
     // The home may have gone out of reach since the edit was made.
     if (this.away || this.standing !== "live") {
-      withdraw();
+      withdraw(AWAY);
       return this.#noticed({ says: AWAY });
     }
-    this.#flying = reading;
+    this.#flying = batch;
     try {
       const answer = await this.#port.call("canvas.apply", { thread: this.thread, base: batch.base, ops: batch.ops });
       if (reading !== this.#reading) return;
@@ -527,22 +573,25 @@ export class CanvasStore {
         const waits = this.#next as Folded | undefined;
         if (waits && batch.plain && waits.base === batch.base && answer.applied.revision === batch.base + 1) waits.base = answer.applied.revision;
         this.#merge(this.revision, [], [], []);
+        conclude(batch);
       } else if ("changed" in answer) {
-        withdraw();
+        withdraw(CHANGED);
         const { revision, newer, more } = answer.changed;
         for (const { node, what, by } of newer) this.#noticed({ node, by, says: `Your change was not kept: ${whyNot(what)}.` });
         if (more > 0) this.#noticed({ says: `${more} more of your changes were not kept.` });
         if (more > 0 || this.revision < revision) await this.#again(reading, [...new Set([...batch.nodes.keys(), ...newer.map(({ node }: Newer) => node)])]);
       } else {
-        withdraw();
-        this.#noticed({ says: "Your change was not made." });
+        const says = "Your change was not made.";
+        withdraw(says);
+        this.#noticed({ says });
       }
     } catch (error) {
       if (reading !== this.#reading) return;
-      withdraw();
-      this.#noticed({ says: why(error, "Your change could not be made.") });
+      const says = why(error, "Your change could not be made.");
+      withdraw(says);
+      this.#noticed({ says });
     } finally {
-      if (this.#flying === reading && reading === this.#reading) {
+      if (this.#flying === batch) {
         this.#flying = undefined;
         if (this.#next) void this.#fly();
       }

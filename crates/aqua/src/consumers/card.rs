@@ -27,7 +27,11 @@ impl Consumer for Settled {
         let CardSettled { card, allowed } = record.read()?;
         if let Entered::Athanor(grant) = engine.sanctum.reactions().enter(tx, record)? {
             let rows = tx.athanor(&grant);
-            let next = engine.turns(tx, &rows).card_settled(card, allowed)?;
+            // The place of the record says when they said so, however late this
+            // hears of it.
+            let next = engine
+                .turns(tx, &rows)
+                .card_settled(card, allowed, record.seq())?;
             engine.starts_after(tx, next.into_iter().collect());
         }
         Ok(Reaction::Done)

@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use prima::json::{self, Document, Members, Value};
+use prima::json::{self, Document, Members, Unreadable, Value};
 use prima::task::BoxFuture;
 use prima::testkit::{text, vectors};
 use prima::{Class, Reason, Refusal};
@@ -173,6 +173,7 @@ fn what_is_no_one_answer_is_none() {
         r#"{"jsonrpc":"2.0","id":1}"#,
         r#"{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1}}"#,
         r#"{"jsonrpc":"2.0","id":1,"method":7,"result":{}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":null,"result":{}}"#,
         r#"[{"jsonrpc":"2.0","id":1,"result":{}}]"#,
         r#"{"jsonrpc":"2.0","id":1,"id":2,"result":{}}"#,
         "",
@@ -193,6 +194,46 @@ fn what_is_no_one_answer_is_none() {
             "{bytes}"
         );
     }
+    // What is not read still tells whose answer it is, wherever that stands.
+    let many = format!("[{}]", vec!["0"; message::MAX_VALUES].join(","));
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    for (what, why, says) in [
+        (&*many, Unreadable::TooMany, message::TOO_LONG),
+        (&*deep, Unreadable::TooDeep, message::TOO_LONG),
+        ("1e999", Unreadable::Number, message::NO_ANSWER),
+        (
+            r#"{"a":1,"a":2}"#,
+            Unreadable::Duplicate,
+            message::NO_ANSWER,
+        ),
+    ] {
+        let read = |text: String| message::read(text.as_bytes());
+        for answer in [
+            format!(r#"{{"jsonrpc":"2.0","id":7,"result":{what}}}"#),
+            format!(r#"{{"result":{what},"id":7,"jsonrpc":"2.0"}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":7,"error":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.\u0030","id":7,"re\u0073ult":null,"x":{what}}}"#),
+        ] {
+            assert_eq!(read(answer), Some(Message::Unread(7, why)));
+        }
+        assert_eq!(message::unread(why), says);
+        for other in [
+            format!(r#"{{"jsonrpc":"2.0","id":7,"method":"m","params":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":"7","result":{what}}}"#),
+            format!(r#"{{"id":7,"result":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":7,"x":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":7,"result":{what},"error":null}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":7,"method":null,"result":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.\u0031","id":7,"result":{what}}}"#),
+            format!(r#"{{"jsonrpc":2.0,"id":7,"result":{what}}}"#),
+        ] {
+            assert_eq!(read(other), None, "{why}");
+        }
+    }
+    // The same few that are read are answers however they are written.
+    let escaped = br#"{"jsonrpc":"2.\u0030","id":7,"re\u0073ult":null}"#;
+    let read = message::read(escaped);
+    assert_eq!(read, Some(Message::Answer(7, Ok(Value::Null))));
     let oddly = r#"{"jsonrpc":"2.0","id":1,"error":{"code":"x"}}"#;
     let Some(Message::Answer(1, Err(fault))) = message::read(oddly.as_bytes()) else {
         panic!("an error is one however it is written");
@@ -434,11 +475,16 @@ type Refuses = fn(&Asked) -> Result<Response, Refusal>;
 
 /// What an older server does, by what it says to a request it cannot read.
 fn older(first: Refuses) -> (Http<Site>, Record) {
+    older_in("session-0001", first)
+}
+
+/// The same, in a session of this name.
+fn older_in(session: &'static str, first: Refuses) -> (Http<Site>, Record) {
     site(move |asked| match asked.body["method"].as_str().unwrap() {
         "server/discover" => first(asked),
         "initialize" => {
             let result = serde_json::json!({ "capabilities": { "tools": {} } });
-            Ok(answers(asked, result)?.header("Mcp-Session-Id", "session-0001"))
+            Ok(answers(asked, result)?.header("Mcp-Session-Id", session))
         }
         "notifications/initialized" => Ok(response(202, "", "")),
         "tools/list" => answers(asked, serde_json::json!({ "tools": [{ "name": "t" }] })),
@@ -478,7 +524,7 @@ async fn a_server_that_speaks_only_the_older_revision_is_greeted_by_a_handshake(
         };
         let (greeted, tools) = client.greets(soon()).await.unwrap();
         assert_eq!((greeted.revision, tools), (Revision::Older, true));
-        assert_eq!(client.tools(&greeted, soon()).await.unwrap().len(), 1);
+        assert_eq!(listed(&client, &greeted).await.unwrap().len(), 1);
         let asked = taken(&asked);
         let of = |at: usize, name: &str| {
             let mut headers = asked[at].headers.iter();
@@ -709,6 +755,11 @@ fn stream(asked: &Asked) -> Vec<String> {
         format!(
             "data: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"sampling/createMessage\"}}\n\n"
         ),
+        // One of so many values that it is not read, and is no answer.
+        format!(
+            "data: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"x\":[{}]}}\n\n",
+            vec!["0"; message::MAX_VALUES].join(",")
+        ),
         answer(9_999.into(), 1),
         answer(id.clone(), 2),
         answer(id.clone(), 3),
@@ -719,7 +770,10 @@ fn stream(asked: &Asked) -> Vec<String> {
 async fn an_answer_is_read_out_of_a_stream_that_never_ends() {
     let (used, _) = uses(|asked| {
         let whole = stream(asked).concat().into_bytes();
-        let pieces = whole.chunks(7).map(|piece| Ok(piece.to_vec())).collect();
+        let pieces = whole
+            .chunks(7_001)
+            .map(|piece| Ok(piece.to_vec()))
+            .collect();
         Ok(Response {
             pieces,
             ends: false,
@@ -765,7 +819,7 @@ async fn what_became_of_a_tool_whose_answer_is_lost_is_not_known() {
         ),
         (
             Box::new(|asked| {
-                let others = stream(asked)[..4].concat();
+                let others = stream(asked)[..5].concat();
                 Ok(response(200, "text/event-stream", &others))
             }),
             "tool_server_answer_unknown",
@@ -788,6 +842,26 @@ async fn what_became_of_a_tool_whose_answer_is_lost_is_not_known() {
                     pieces: std::iter::repeat_with(mib).take(9).collect(),
                     ..response(200, JSON, "")
                 })
+            }),
+            "tool_server_answer_too_long",
+        ),
+        // One its own transport ends for that, before the last of it is here.
+        (
+            Box::new(|_| {
+                Ok(Response {
+                    pieces: [Ok(b"{".to_vec()), Err(sanctum::ANSWER_TOO_LARGE)].into(),
+                    ..response(200, JSON, "")
+                })
+            }),
+            "tool_server_answer_too_long",
+        ),
+        // And one of more values than are read, in few bytes.
+        (
+            Box::new(|asked| {
+                let id = asked.body["id"].clone();
+                let much = vec!["0"; message::MAX_VALUES].join(",");
+                let answer = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{much}]}}"#);
+                Ok(response(200, JSON, &answer))
             }),
             "tool_server_answer_too_long",
         ),
@@ -851,6 +925,42 @@ async fn a_session_that_is_over_was_asked_nothing_and_its_name_is_masked() {
     assert_eq!(used.unwrap_err(), Unanswered::Forgotten);
 }
 
+/// A name's own text may run into another form of it: `abcdefg6` and then
+/// its hexadecimal, `6162636465666736`, sharing the `6`. All that either
+/// covers is one mask: no piece of the name or of its hexadecimal stands
+/// beside it.
+#[tokio::test(start_paused = true)]
+async fn a_session_name_that_runs_into_its_own_encoding_is_one_mask_with_it() {
+    let (http, _) = older_in("abcdefg6", |_| Ok(response(400, "", "")));
+    let (greeted, _) = greets(&http).await.unwrap();
+    let schema = Value::Object(Members::new());
+    let what = Use {
+        tool: "t",
+        schema: &schema,
+        arguments: &schema,
+    };
+    let numbers = AtomicU64::new(0);
+    let says = serde_json::json!({ "you are": "abcdefg6162636465666736" });
+    let (http, _) = site(move |asked| answers(asked, says.clone()));
+    let client = Client {
+        transport: &http,
+        numbers: &numbers,
+    };
+    let used = client.uses(&greeted, &what, soon()).await.unwrap();
+    assert_eq!(used.content, r#"{"you are":"[REDACTED]"}"#);
+}
+
+/// The tools the server of `client` lists.
+async fn listed(client: &Client<'_>, greeted: &Greeted) -> Result<Vec<Value>, Unanswered> {
+    let mut tools = Vec::new();
+    let mut takes = |tool: &Value| {
+        tools.push(tool.clone());
+        Ok(())
+    };
+    client.tools(greeted, soon(), &mut takes).await?;
+    Ok(tools)
+}
+
 /// Lists over what `responds`.
 async fn lists(
     responds: impl FnMut(&Asked) -> Result<Response, Refusal> + Send + 'static,
@@ -862,7 +972,7 @@ async fn lists(
         transport: &http,
         numbers: &numbers,
     };
-    (client.tools(&greeted, soon()).await, asked)
+    (listed(&client, &greeted).await, asked)
 }
 
 #[tokio::test(start_paused = true)]
@@ -903,6 +1013,32 @@ async fn a_list_is_read_page_by_page_and_no_further_than_twenty() {
     let (listed, asked) = lists(wide).await;
     assert_eq!(reason(listed.unwrap_err()), "tool_server_answer_too_long");
     assert_eq!(asked.lock().unwrap().len(), 2);
+}
+
+/// Nothing of a page is there any more once its tools were taken: whoever
+/// takes them has them for that long alone, and may stop there.
+#[tokio::test(start_paused = true)]
+async fn each_page_of_a_list_is_taken_before_the_next_is_asked_for() {
+    let (greeted, _) = greets(&current().0).await.unwrap();
+    let (http, asked) = site(|asked| {
+        let result = serde_json::json!({ "tools": [{ "name": "a" }, { "name": "b" }],
+            "nextCursor": "more" });
+        answers(asked, result)
+    });
+    let numbers = AtomicU64::new(0);
+    let client = Client {
+        transport: &http,
+        numbers: &numbers,
+    };
+    let enough = Refusal::new(Class::Conflict, Reason::new("enough"), "Enough.");
+    let mut taken = Vec::new();
+    let mut takes = |_: &Value| {
+        taken.push(asked.lock().unwrap().len());
+        (taken.len() < 5).then_some(()).ok_or(enough.clone())
+    };
+    let listed = client.tools(&greeted, soon(), &mut takes).await;
+    assert_eq!(listed, Err(Unanswered::Refused(enough.clone())));
+    assert_eq!(taken, [1, 1, 2, 2, 3]);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1038,7 +1174,7 @@ async fn the_same_client_speaks_to_a_program_over_its_session() {
     };
     let (greeted, tools) = client.greets(soon()).await.unwrap();
     assert_eq!((greeted.revision, tools), (Revision::Older, true));
-    assert_eq!(client.tools(&greeted, soon()).await.unwrap().len(), 1);
+    assert_eq!(listed(&client, &greeted).await.unwrap().len(), 1);
     let arguments = Document::parse(r#"{"a":[1,2.5,"x"]}"#).unwrap();
     // A mark is for whoever routes by headers, and there is none here.
     let marked = value(&serde_json::json!({ "x-mcp-header": "Root" }));

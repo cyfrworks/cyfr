@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -417,6 +418,7 @@ func newKeeperOfPool(t *testing.T, poolName, reach string) *keeper {
 		ledger:    admission.New(testWork, true),
 		runner:    admission.Processors[admission.Runner],
 	}
+	s.roots = searched(s.roots, []string{homes}, s.cfg, s.accounts)
 	c := testClient(os.NewFile(uintptr(fds[0]), "channel"), spec, Account{UID: 65534, GID: 65534, Name: "nobody"})
 	c.role.homeRoot = homes
 	k := &keeper{s: s, c: c, channel: protocol.NewLineReader(theirs), ln: ln, attach: attach, homes: homes, helper: helper}
@@ -803,6 +805,207 @@ sleep 60`
 	k.release(t, spawnID)
 	if again := k.reply(t); again["type"] != protocol.TypeError || again["code"] != protocol.CodeUnknownSpawn || again["spawn_id"] != spawnID {
 		t.Fatalf("second release: %v", again)
+	}
+}
+
+// A stage that does not read its spec holds up its own spawn alone: the
+// keeper answers its roles meanwhile, and the spawn is refused at its bound.
+func TestAStageThatReadsNoSpecHoldsUpItsSpawnAlone(t *testing.T) {
+	k := boundedKeeper(t)
+	bound := stageTimeout
+	stageTimeout = 4 * time.Second
+	t.Cleanup(func() { stageTimeout = bound })
+	deaf := filepath.Join(filepath.Dir(k.helper), "deaf")
+	script := "#!/bin/sh\n[ \"$1\" = stage ] && exec sleep 60\nexec " + k.s.self + " \"$@\"\n"
+	if err := os.WriteFile(deaf, []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	k.s.self = deaf
+	// More than a pipe holds.
+	env := map[string]string{}
+	for i := range 4 {
+		env["LONG_"+strconv.Itoa(i)] = strings.Repeat("a", 30_000)
+	}
+	refused := make(chan struct{})
+	go func() {
+		defer close(refused)
+		k.handleSpawn(t, spawnRequest(t, k.attach, "1", "true", env, false, 64<<20))
+	}()
+	eventually(t, "the stage", func() bool {
+		k.s.mu.Lock()
+		defer k.s.mu.Unlock()
+		return len(k.s.waiters) > 0
+	})
+	time.Sleep(200 * time.Millisecond) // sleep-ok: the spec's write begins just after the stage's start, and nothing says so
+	answered := make(chan struct{})
+	go func() {
+		defer close(answered)
+		k.s.handlePool(k.c, &protocol.Request{ID: "p", Pool: "runner"})
+	}()
+	select {
+	case <-answered:
+	case <-time.After(2 * time.Second):
+		t.Error("the keeper answers nobody while a stage does not read its spec")
+	}
+	if state := k.reply(t); state["id"] != "p" {
+		t.Errorf("the first answer is %v, want the pool's state", state)
+	}
+	refusal := k.reply(t)
+	if refusal["type"] != protocol.TypeError || refusal["code"] != protocol.CodeExecFailed {
+		t.Errorf("the spawn is answered %v", refusal)
+	}
+	<-refused
+}
+
+// More files than a look for what a uid left goes through keep no spawn from
+// starting: a spawn's in a home it lets everyone read, or a home's people's
+// packs, whether their folder is on the kept root's mount or is one of its own.
+func TestWhatOthersKeepKeepsNoSpawnFromStarting(t *testing.T) {
+	const theirHome = "abcdefghijklmnop"
+	for name, at := range map[string]func(k *keeper, kept home.Kept) (dir string, owner int, mounts []string){
+		"another spawn's home": func(k *keeper, kept home.Kept) (string, int, []string) {
+			return filepath.Join(k.homes, "many"), testPoolLast, nil
+		},
+		"a home's packs": func(k *keeper, kept home.Kept) (string, int, []string) {
+			return filepath.Join(kept.Of(theirHome).Root, home.PacksDir), 0, nil
+		},
+		"a home's packs, a mount of their own": func(k *keeper, kept home.Kept) (string, int, []string) {
+			packs := filepath.Join(kept.Of(theirHome).Root, home.PacksDir)
+			return packs, 0, []string{packs}
+		},
+		"a person's disk, a mount of its own": func(k *keeper, kept home.Kept) (string, int, []string) {
+			disk := kept.DiskPath("ath_a")
+			return disk, kept.First, []string{disk}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bound := residue.MaxVisited
+			residue.MaxVisited = 1000
+			t.Cleanup(func() { residue.MaxVisited = bound })
+			k := boundedKeeper(t)
+			kept := home.Kept{Root: filepath.Join(filepath.Dir(k.homes), "kept"), First: testKeptFirst, Last: testKeptFirst}
+			if err := os.MkdirAll(kept.Of(theirHome).Root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			dir, owner, mounts := at(k, kept)
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i <= residue.MaxVisited; i++ {
+				if err := unix.Mknod(filepath.Join(dir, strconv.Itoa(i)), unix.S_IFREG|0o644, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chown(dir, owner, owner); err != nil {
+				t.Fatal(err)
+			}
+			k.s.roots = searched(residue.Roots{Dirs: append(k.s.roots.Dirs, mounts...)}, []string{k.homes}, Config{Kept: &kept}, k.s.accounts)
+			spawnID, uid, _ := k.spawn(t, "1", "sleep 60", map[string]string{}, true)
+			if uid != testPoolFirst {
+				t.Errorf("uid %d was drawn: the look before it set others aside", uid)
+			}
+			k.release(t, spawnID)
+			k.reply(t)
+			if released := k.reply(t); released["type"] != protocol.TypeReleased {
+				t.Fatalf("after its release: %v", released)
+			}
+			if st := k.s.pools["runner"].Stats(); st.Quarantined != 0 {
+				t.Fatalf("%d uids are set aside: %+v", st.Quarantined, st)
+			}
+		})
+	}
+}
+
+// Whatever layout the keeper starts on, what a uid left in a role's homes is
+// found, once, and the uid is not lent: whoever owns the folder the homes are
+// in, and whether that is a mount, a folder of one, or holds the homes' own.
+func TestNoLayoutHidesWhatAUIDLeftInARolesHomes(t *testing.T) {
+	if os.Getuid() != 0 {
+		t.Skip("needs root to create folders owned by other uids")
+	}
+	const left, next, free, person = 1400001, 1400002, 1400003, 1400004
+	accounts := map[int]Account{left: {UID: left, GID: left}, next: {UID: next, GID: next}, free: {UID: free, GID: free}}
+	cfg := Config{Kept: &home.Kept{Root: "/nowhere/kept", First: person, Last: person}}
+	for whose, owner := range map[string]int{"root's": 0, "a person's": person, "another pooled uid's": next} {
+		for layout, mounted := range map[string]func(base, homes, runtime string) []string{
+			"a mount":                   func(_, homes, _ string) []string { return []string{homes} },
+			"a folder of a mount":       func(base, _, _ string) []string { return []string{base} },
+			"with the homes' own in it": func(base, _, runtime string) []string { return []string{base, runtime} },
+		} {
+			t.Run(whose+", "+layout, func(t *testing.T) {
+				base, err := filepath.EvalSymlinks(t.TempDir())
+				if err != nil {
+					t.Fatal(err)
+				}
+				homes := filepath.Join(base, "homes")
+				runtime := filepath.Join(homes, "runtime")
+				old := filepath.Join(runtime, "old")
+				if err := os.MkdirAll(old, 0o755); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Chmod(runtime, home.RootMode.Perm()|os.ModeSticky); err != nil {
+					t.Fatal(err)
+				}
+				for path, uid := range map[string]int{homes: owner, old: left} {
+					if err := os.Chown(path, uid, uid); err != nil {
+						t.Fatal(err)
+					}
+				}
+				mounts := []residue.Mount{{Point: "/", FSType: "overlay"}, {Point: "/dev/mqueue", FSType: "mqueue"}}
+				for _, at := range mounted(base, homes, runtime) {
+					mounts = append(mounts, residue.Mount{Point: at, FSType: "tmpfs", Writable: true})
+				}
+				if err := home.CheckRoot(runtime); err != nil {
+					t.Fatal(err)
+				}
+				err = residue.CheckMounts(mounts, []string{runtime}, "", PoolAccounts(accounts))
+				if refused := owner == next && layout == "a mount"; refused != (err != nil) {
+					t.Fatalf("the keeper's start on it: %v", err)
+				} else if refused {
+					return
+				}
+				roots := residue.RootsOf(mounts)
+				roots.Queues = ""
+				s := &server{log: logx.NewWriter(os.Stderr, "cyfr-locus", false), roots: searched(roots, []string{runtime}, cfg, accounts)}
+				if found, err := residue.Find(s.roots, left); err != nil || !slices.Equal(found.Paths, []string{old}) {
+					t.Errorf("found %+v, %v, want the old home, once", found, err)
+				}
+				p := pool.New(pool.Spec{Name: "runner", First: left, Last: free, Reach: pool.ReachRelay})
+				if uid, ok := s.drawPooled(p); !ok || uid == left || !slices.Contains(p.Quarantined(), left) {
+					t.Errorf("uid %d is lent (%t), %v set aside", uid, ok, p.Quarantined())
+				}
+			})
+		}
+	}
+}
+
+// The keeper answers its roles while it looks for what a uid left, however
+// long that takes.
+func TestTheKeeperAnswersWhileItLooksAtAUID(t *testing.T) {
+	k := boundedKeeper(t)
+	looked := false
+	k.s.onStep = func(step string) {
+		if step != "looking" {
+			return
+		}
+		looked = true
+		answered := make(chan struct{})
+		go func() {
+			defer close(answered)
+			k.s.handlePool(k.c, &protocol.Request{ID: "p", Pool: "runner"})
+		}()
+		select {
+		case <-answered:
+		case <-time.After(5 * time.Second):
+			t.Error("the pool's state is not answered while a uid is looked at")
+		}
+	}
+	k.handleSpawn(t, spawnRequest(t, k.attach, "1", "sleep 60", map[string]string{}, true, 64<<20))
+	if state := k.reply(t); !looked || state["id"] != "p" {
+		t.Fatalf("looked %t, and the first answer is %v", looked, state)
+	}
+	if spawned := k.reply(t); spawned["type"] != protocol.TypeSpawned {
+		t.Fatalf("the spawn is answered %v", spawned)
 	}
 }
 

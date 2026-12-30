@@ -29,25 +29,31 @@
 //!   How much it lets out of a piece says whether the text ends in the
 //!   beginning of a form. So it is for a text whose writer has the forms: a
 //!   writer that has none reads one out of it, a byte at a time.
-//! - `Forms::lagging` has the text piece by piece too, and masks what a
-//!   stream masks. It lets out each byte only once a set number came behind
-//!   it, whatever they are, and the rest at the end. That number is set by
-//!   how long the longest form is: the credential's own length, times up to
-//!   six by which of its characters an encoding spells longer. Where no
-//!   form holds a line feed, none runs over a line's end, and a line is let
-//!   out as it ends. So how much comes out of a piece tells whoever chose
-//!   the text which power of two the longest form is within and whether a
-//!   form holds a line feed, and nothing of what a form begins with. It is
-//!   for what an upstream answers to a request a credential was attached
-//!   to, and what a platform says on a socket a token was sent on.
+//! - `Forms::lagging` has the text piece by piece too. It masks every byte
+//!   that a form covers, and forms that overlap or touch are one mask: no
+//!   piece of a form stands beside a mask. It lets out each byte only once
+//!   a set number came behind it, whatever they are, and the rest at the
+//!   end. That number is set by how long the longest form is: the
+//!   credential's own length, times up to six by which of its characters
+//!   an encoding spells longer. Where no form holds a line feed, none runs
+//!   over a line's end, and a line is let out as it ends. So how much comes
+//!   out of a piece tells whoever chose the text which power of two the
+//!   longest form is within and whether a form holds a line feed, and
+//!   nothing of what a form begins with. It is for what somebody says who
+//!   was not given the forms: what an upstream answers to a request a
+//!   credential was attached to, what a platform says on a socket a token
+//!   was sent on, and what a tool server answers in a session it named.
 //!
 //! By each a form that is in the text is not in what comes out, and a form
-//! that holds another is masked whole. `whole` parts from the other two only
-//! where two forms overlap without one holding the other. Of `cdefgh1234`
-//! and `abcdefgh12`, given in that order, `abcdefgh1234` holds both: `whole`
-//! masks the one given first and leaves `ab[REDACTED]`, and a text that is
-//! gone through once masks the one that begins first and leaves
-//! `[REDACTED]34`.
+//! that holds another is masked whole. They part only where two forms
+//! overlap without one holding the other. Of `cdefgh1234` and `abcdefgh12`,
+//! given in that order, `abcdefgh1234` holds both: `whole` masks the one
+//! given first and leaves `ab[REDACTED]`, a stream masks the one that
+//! begins first and leaves `[REDACTED]34`, and `lagging` leaves
+//! `[REDACTED]`. The first two are the carried maskers' rules, to the byte.
+//! What they leave beside the mask is a piece of a form, and of a
+//! credential's own forms, as its text and its hexadecimal are, such a
+//! piece spells most of it.
 //!
 //! Masking keeps an accident from being shown. It is no boundary: code that
 //! means to pass a secret on encodes it some other way.
@@ -181,7 +187,7 @@ const JSON: [Json; 6] = [
 ];
 
 /// The most bytes one byte of a credential takes in any form: `\u0000`.
-const LONGEST_ENCODING: usize = 6;
+pub(crate) const LONGEST_ENCODING: usize = 6;
 
 /// A form written byte by byte into one buffer that never moves: a form is
 /// as secret as what it spells.
@@ -446,6 +452,8 @@ impl Forms {
             settled: 0,
             kept: Zeroizing::new(vec![0; (lag + 1).next_power_of_two()]),
             whole: BTreeMap::new(),
+            covered: 0,
+            ends_in_mask: false,
             found: false,
         }
     }
@@ -633,10 +641,10 @@ impl<'a> Stream<'a> {
     }
 }
 
-/// One text, masked piece by piece as a `Stream` masks it: at each byte the
-/// longest form that begins there. Each byte is let out once `lag` more came
-/// behind it, by when every form that begins at it has come whole, and what
-/// is left is let out at the end.
+/// One text, masked piece by piece: every byte that a form covers, with one
+/// mask for all that forms cover which overlap or touch. Each byte is let
+/// out once `lag` more came behind it, by when every form that begins at it
+/// has come whole, and what is left is let out at the end.
 ///
 /// A line feed lets out all that came up to it at once, where no form holds
 /// one: a form that begins before it does not go on behind it. So whoever
@@ -665,6 +673,10 @@ pub struct Lagging<'a> {
     kept: Zeroizing<Vec<u8>>,
     /// Where among them a form came whole, and the longest that did there.
     whole: BTreeMap<usize, usize>,
+    /// Up to where the forms cover the text that began at a byte which is
+    /// settled, and whether the last thing let out was their mask.
+    covered: usize,
+    ends_in_mask: bool,
     found: bool,
 }
 
@@ -689,6 +701,7 @@ impl Lagging<'_> {
         self.settle(self.came, &mut out);
         self.begun.iter_mut().for_each(|begun| begun.bytes = 0);
         self.is_begun = false;
+        self.ends_in_mask = false;
         out
     }
 
@@ -715,9 +728,7 @@ impl Lagging<'_> {
         }
         self.is_begun = false;
         for (form, begun) in self.forms.forms().iter().zip(&mut self.begun) {
-            let is_whole = begun.take(form, byte);
-            // What was masked begins nothing.
-            if is_whole && self.came - form.len() >= self.settled {
+            if begun.take(form, byte) {
                 let longest = self.whole.entry(self.came - form.len()).or_default();
                 *longest = form.len().max(*longest);
             }
@@ -726,18 +737,22 @@ impl Lagging<'_> {
     }
 
     /// Lets out or masks every byte before `clear`: no form that begins at
-    /// one of those is still to come whole.
+    /// one of those is still to come whole. A form that begins within what
+    /// is masked, or where that ends, is of the same mask.
     fn settle(&mut self, clear: usize, out: &mut Vec<u8>) {
         while self.settled < clear {
             if let Some(form) = self.whole.remove(&self.settled) {
-                out.extend(MASK.as_bytes());
-                self.found = true;
-                self.settled += form;
-                self.whole = self.whole.split_off(&self.settled);
-            } else {
-                out.push(self.kept[self.room_of(self.settled)]);
-                self.settled += 1;
+                self.covered = self.covered.max(self.settled + form);
+                if !self.ends_in_mask {
+                    out.extend(MASK.as_bytes());
+                }
+                (self.ends_in_mask, self.found) = (true, true);
             }
+            if self.settled >= self.covered {
+                out.push(self.kept[self.room_of(self.settled)]);
+                self.ends_in_mask = false;
+            }
+            self.settled += 1;
         }
     }
 }
@@ -1019,22 +1034,36 @@ mod tests {
         out
     }
 
+    /// What the rule says of the first `clear` bytes of `text`: every byte is
+    /// masked that a form covers which begins among them, and forms that
+    /// overlap or touch are one mask.
+    fn covered(forms: &[Vec<u8>], text: &[u8], clear: usize) -> Vec<u8> {
+        let (mut out, mut until, mut ends_in_mask) = (Vec::new(), 0, false);
+        for at in 0..clear {
+            let begins = forms.iter().filter(|form| text[at..].starts_with(form));
+            if let Some(form) = begins.map(Vec::len).max() {
+                until = until.max(at + form);
+                if !ends_in_mask {
+                    out.extend(MASK.as_bytes());
+                }
+                ends_in_mask = true;
+            }
+            if at >= until {
+                out.push(text[at]);
+                ends_in_mask = false;
+            }
+        }
+        out
+    }
+
     /// What the rule says is let out of `text` while it is kept back by
-    /// `lag`: at each byte that more than `lag` came behind, or a line feed
-    /// that no form holds, the longest form that begins there is masked.
+    /// `lag`: all of it that more than `lag` bytes came behind, or a line
+    /// feed that no form holds.
     fn by_the_rule_behind(forms: &[Vec<u8>], text: &[u8], lag: usize) -> Vec<u8> {
         let is_in_lines = !forms.iter().any(|form| form.contains(&b'\n'));
         let ended = text.iter().rposition(|byte| *byte == b'\n');
         let in_a_line = ended.filter(|_| is_in_lines).map_or(0, |at| at + 1);
-        let kept_back = lag.min(text.len() - in_a_line);
-        let (mut out, mut rest) = (Vec::new(), text);
-        while rest.len() > kept_back {
-            let begins = forms.iter().filter(|form| rest.starts_with(form));
-            let masked = begins.map(Vec::len).max();
-            out.extend(masked.map_or(&rest[..1], |_| MASK.as_bytes()));
-            rest = &rest[masked.unwrap_or(1)..];
-        }
-        out
+        covered(forms, text, in_a_line.max(text.len().saturating_sub(lag)))
     }
 
     /// Whoever has an upstream answer what they choose guesses at a
@@ -1122,10 +1151,11 @@ mod tests {
     }
 
     /// A form that is whole is masked once the longest one that could begin
-    /// where it does would be whole too, wherever the text is cut, and one
-    /// that begins within what was masked is none.
+    /// where it does would be whole too, wherever the text is cut. Two that
+    /// stand side by side, or of which one runs into the other, are one
+    /// mask.
     #[test]
-    fn a_text_that_is_kept_back_is_masked_as_a_stream_masks_it() {
+    fn a_text_that_is_kept_back_is_masked_alike_wherever_it_is_cut() {
         for credential in [KEY, "aab", "aaaa", "abababac", "ab\nab"] {
             let forms = Forms::of_credentials(&[credential]);
             let encoded = b64::encode(credential.as_bytes());
@@ -1136,12 +1166,36 @@ mod tests {
                 &credential[..2]
             );
             let body = body.as_bytes();
-            let in_one = streamed(&forms, [body].into_iter());
+            let in_one = covered(forms.forms(), body, body.len());
             assert!(!String::from_utf8_lossy(&in_one).contains(credential));
+            assert!(in_one.starts_with(b"x[REDACTED]y"), "{credential}");
             for size in [1, 2, 7, MIN_LAG_BYTES - 1, MIN_LAG_BYTES, body.len()] {
                 let out = lagged(&forms, body.chunks(size)).concat();
                 assert_eq!(out, in_one, "{credential} in pieces of {size}");
             }
+        }
+    }
+
+    /// A credential's own text may run into another form of it: `abcdefg6`
+    /// and then its hexadecimal, `6162636465666736`, sharing the `6`. Masked
+    /// one form at a time, what is left of the other beside the mask spells
+    /// seven of its eight characters. All that either covers is one mask.
+    #[test]
+    fn forms_that_run_into_each_other_are_one_mask() {
+        let forms = Forms::of_credentials(&["abcdefg6"]);
+        let said = "it is abcdefg6162636465666736, they say";
+        assert_eq!(masked(&forms, said), "it is abcdefg[REDACTED], they say");
+        let in_one = streamed(&forms, [said.as_bytes()].into_iter());
+        assert_eq!(in_one, b"it is [REDACTED]162636465666736, they say");
+        for size in [1, 3, said.len()] {
+            let out = lagged(&forms, said.as_bytes().chunks(size)).concat();
+            assert_eq!(out, b"it is [REDACTED], they say", "in pieces of {size}");
+        }
+        // And two that only touch, or of which one begins within the other.
+        let forms = Forms::of_credentials(&["abab", "bcbc"]);
+        for (said, left) in [("ababbcbc.", "[REDACTED]."), ("abababcbc", "[REDACTED]")] {
+            let out = lagged(&forms, [said.as_bytes()].into_iter()).concat();
+            assert_eq!(out, left.as_bytes(), "{said}");
         }
     }
 
@@ -1150,8 +1204,7 @@ mod tests {
 
         /// Of forms that begin, hold and overlap one another and
         /// themselves, whatever the pieces: each lets out what the rule says
-        /// of the text so far, and the end what a stream lets out of all of
-        /// it.
+        /// of the text so far, and the end what it says of all of it.
         #[test]
         fn each_piece_lets_out_what_the_rule_says_of_the_text_kept_back(
             credentials in vec("[ab]{1,3}|[ab]{4,12}|[ab]\n[ab]{2}", 0..4),
@@ -1167,7 +1220,7 @@ mod tests {
                 prop_assert_eq!(&out, &rule, "after {} bytes", text.len());
             }
             out.extend(lagging.finish());
-            prop_assert_eq!(out, by_the_rule(forms.forms(), text.as_bytes(), true));
+            prop_assert_eq!(out, covered(forms.forms(), text.as_bytes(), text.len()));
         }
 
         /// Of an answer that holds no form of it, what a credential lets
@@ -1232,15 +1285,20 @@ mod tests {
     /// the one given first. A stream masks the one that begins first, as
     /// the carried stream does (`locusbackends.Masker`). The carried
     /// vector gives the two values in the one order both rules agree on.
+    /// Kept back, all that either covers is one mask.
     #[test]
     fn of_two_values_that_overlap_the_whole_text_masks_the_one_given_first() {
         let text = "abcdefgh1234";
         let in_pieces = |forms: &Forms, text: &str| {
             String::from_utf8(streamed(forms, text.as_bytes().chunks(5))).unwrap()
         };
+        let kept_back = |forms: &Forms, text: &str| {
+            String::from_utf8(lagged(forms, text.as_bytes().chunks(5)).concat()).unwrap()
+        };
         let as_the_vector_has_them = Forms::of_session_values(&["abcdefgh12", "cdefgh1234"]);
         assert_eq!(masked(&as_the_vector_has_them, text), "[REDACTED]34");
         assert_eq!(in_pieces(&as_the_vector_has_them, text), "[REDACTED]34");
+        assert_eq!(kept_back(&as_the_vector_has_them, text), "[REDACTED]");
 
         let the_other_way = Forms::of_session_values(&["cdefgh1234", "abcdefgh12"]);
         assert_eq!(masked(&the_other_way, text), "ab[REDACTED]");

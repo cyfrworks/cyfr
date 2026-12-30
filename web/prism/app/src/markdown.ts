@@ -333,10 +333,13 @@ export interface Asks {
   copy(text: string): void;
 }
 
-/** `markdown`, drawn. */
-export const drawn = (markdown: string, asks: Asks): HTMLElement[] => read(markdown).map((block) => drawBlock(block, asks));
+/**
+ * `markdown`, drawn. Without `asks` it asks the kernel for nothing: a link
+ * is its words with its address beside them, and code has no way to copy it.
+ */
+export const drawn = (markdown: string, asks?: Asks): HTMLElement[] => read(markdown).map((block) => drawBlock(block, asks));
 
-function drawBlock(block: Block, asks: Asks): HTMLElement {
+function drawBlock(block: Block, asks: Asks | undefined): HTMLElement {
   const words = (parts: Inline[]) => parts.map((part) => drawInline(part, asks));
   switch (block.t) {
     case "p":
@@ -345,7 +348,7 @@ function drawBlock(block: Block, asks: Asks): HTMLElement {
       // A page has its own headings above whatever is said in it.
       return el(`h${Math.min(6, block.level + 2)}` as "h3", {}, ...words(block.in));
     case "code":
-      return el("div", { class: "code" }, el("pre", {}, el("code", {}, block.text)), copyButton("Copy this code", () => asks.copy(block.text)));
+      return el("div", { class: "code" }, el("pre", {}, el("code", {}, block.text)), asks && copyButton("Copy this code", () => asks.copy(block.text)));
     case "quote":
       return el("blockquote", {}, ...block.in.map((part) => drawBlock(part, asks)));
     case "list": {
@@ -367,7 +370,7 @@ function drawBlock(block: Block, asks: Asks): HTMLElement {
   }
 }
 
-function drawInline(part: Inline, asks: Asks): Child {
+function drawInline(part: Inline, asks: Asks | undefined): Child {
   if (typeof part === "string") return part;
   switch (part.t) {
     case "break":
@@ -375,6 +378,7 @@ function drawInline(part: Inline, asks: Asks): Child {
     case "code":
       return el("code", {}, part.text);
     case "link":
+      if (!asks) return el("span", { class: "link-said" }, ...part.in.map((within) => drawInline(within, asks)), ` (${part.url})`);
       return button("", () => asks.open(part.url), { class: "link", title: part.url }).appendChild(el("span", {}, ...part.in.map((within) => drawInline(within, asks)))).parentElement as HTMLElement;
     default:
       return el(part.t, {}, ...part.in.map((within) => drawInline(within, asks)));

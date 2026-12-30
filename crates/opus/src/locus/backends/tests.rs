@@ -548,7 +548,7 @@ fn an_answer_says_the_hosts_its_process_was_refused() {
 }
 
 #[test]
-fn an_answer_that_a_process_ended_may_say_that_memory_ended_it() {
+fn a_terminal_answer_may_say_what_ended_the_process() {
     let vectors = vectors("locus_backends");
     let section = vectors.section("ended_by");
     fn by(kind: &str, body: &str) -> Result<Option<EndedBy>, Unread> {

@@ -982,7 +982,8 @@ fn a_reagent_importing_cyfr_host_interfaces_its_grant_lacks_runs_and_cyfr_refuse
 // A document nested past the depth it is read to
 // ============================================================================
 
-use cyfr_runner::wire::MAX_DEPTH;
+use prima::json::MAX_DEPTH;
+use prima::locus::envelope::MAX_ARGUMENT_VALUES;
 
 #[test]
 fn a_reagents_text_output_is_recorded_as_its_string_whatever_json_it_spells() {
@@ -1064,6 +1065,19 @@ fn a_guests_output_past_the_room_its_close_carries_fails_its_attempt_in_its_sent
                "abandoned": false, "status": "failed", "uncertain": [],
                "error": "Reagent returned output too large to record: its close is past the \
                          1048576 bytes a host call carries, about 768 KiB of JSON"})
+    );
+}
+
+#[test]
+fn an_output_of_more_values_than_cyfr_reads_fails_its_attempt_in_its_sentence() {
+    let most = MAX_ARGUMENT_VALUES;
+    let output = |values: usize| format!("[{}]", vec!["0"; values - 1].join(","));
+    let fits = cyfr_runner::attempt::recorded(&output(most)).expect("an output");
+    let fits = serde_json::to_value(fits).expect("JSON");
+    assert_eq!(fits.as_array().map(Vec::len), Some(most - 1));
+    assert_eq!(
+        cyfr_runner::attempt::recorded(&output(most + 1)).unwrap_err(),
+        format!("Reagent returned more to record than {most} values")
     );
 }
 
@@ -2226,15 +2240,19 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
     // and an allocator writes its free list's pointers over the first 16
     // of a block that small once it is freed, so a key freed unwiped keeps
     // its last 16 alone.
-    let needles: [&[u8]; 8] = [
+    // Signing a host call pads its key on the stack, for each of two hashes.
+    let [inner, outer] = support::padded(&job.call_key);
+    let needles: [&[u8]; 10] = [
         support::RUNNER.as_bytes(),
         &token.as_bytes()[..64],
         call_hex.as_bytes(),
         seal_hex.as_bytes(),
         &job.call_key[16..],
         &job.seal_key[16..],
-        input.as_bytes(),
+        &inner[16..],
+        &outer[16..],
         &unread.as_bytes()[16..],
+        input.as_bytes(),
     ];
     // Each AES-GCM call expands the seal key into its schedule on the
     // stack: two consecutive round keys give the key back, so each is
@@ -2248,11 +2266,11 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
     // The scan finds what is there: the runner's own id.
     assert!(found[0] > 0, "the scan read the runner's memory: {found:?}");
     assert_eq!(
-        (&found[1..6], found[7]),
-        (&[0, 0, 0, 0, 0][..], 0),
-        "token, keys' hex, keys' bytes, unread secret"
+        &found[1..9],
+        &[0; 8],
+        "token, keys' hex, keys' bytes, the call key padded, unread secret"
     );
-    assert_eq!(&found[8..], &[0; 28][..], "the seal key's round keys");
+    assert_eq!(&found[10..], &[0; 28][..], "the seal key's round keys");
     // The input's string argument: the call document and the runner's own
     // values built from it are wiped; what may be left is Wasmtime's own
     // copy, which it makes of the values at the call and frees unwiped, the
@@ -2263,7 +2281,7 @@ fn nothing_of_the_token_the_keys_the_input_or_an_unread_secret_is_left_in_the_ru
         "the scan found the input's string while the run held it"
     );
     assert!(
-        found[6] <= 1,
+        found[9] <= 1,
         "the input's string, Wasmtime's copy alone: {found:?}"
     );
 }

@@ -326,10 +326,10 @@ func (u *updater) keepToolLines(failed error, what string, lines []byte) error {
 	}
 	name := u.toolLog
 	if name == "" {
-		if err := os.Mkdir("backups", 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+		if err := access.MkdirPrivate(snapshotsFolder); err != nil && !errors.Is(err, fs.ErrExist) {
 			return fmt.Errorf("%w; its programs' own lines could not be kept (%v)", failed, err)
 		}
-		abs, _ := filepath.Abs(filepath.Join("backups", "cyfr-"+u.command+"-"+updateNow().UTC().Format("20060102T150405Z")+".log"))
+		abs, _ := filepath.Abs(filepath.Join(snapshotsFolder, "cyfr-"+u.command+"-"+updateNow().UTC().Format("20060102T150405Z")+".log"))
 		u.toolLog = abs
 		name = abs
 	}
@@ -575,17 +575,18 @@ func (w *stackWriter) storageEntry(h *tar.Header, body io.Reader, rel, p string)
 	if !w.made[path.Dir(rel)] {
 		return fmt.Errorf("the stack's read of its storage holds %s in no directory it holds before it", p)
 	}
+	osRel := filepath.FromSlash(rel)
 	switch h.Typeflag {
 	case tar.TypeDir:
-		if err := w.storage.Mkdir(rel, 0700); err != nil {
+		if err := w.storage.Mkdir(osRel, 0700); err != nil {
 			return err
 		}
 		w.made[rel] = true
 		return nil
 	case tar.TypeSymlink:
-		return w.storage.Symlink(h.Linkname, rel)
+		return w.storage.Symlink(h.Linkname, osRel)
 	case tar.TypeReg:
-		f, err := w.storage.OpenFile(rel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+		f, err := w.storage.OpenFile(osRel, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 		if err != nil {
 			return err
 		}

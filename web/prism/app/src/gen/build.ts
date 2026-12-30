@@ -23,7 +23,7 @@ export type BuildValidateAnswer = { invalid: { message: string; reason: string }
 export interface Build {
   build: BuildId;
   entry: Entry;
-  reason?: string;
+  reason?: Why;
   state: "queued" | "running" | "built" | "refused";
 }
 
@@ -39,6 +39,8 @@ export interface Offered {
 }
 
 export type Toolchain = string;
+
+export type Why = "failed" | "reagent_invalid" | "reagent_feature_refused" | "reagent_import_refused" | "wit_invalid" | "wit_mismatch" | "tincture_invalid" | "scroll_empty" | "scroll_path_invalid" | "scroll_name_reserved" | "entry_too_large" | "version_immutable" | "library_invalid" | "storage_depleted" | "storage_quota_reached" | "capacity" | "timeout" | "memory" | "no_memory" | "unavailable" | "unauthorized" | "malformed" | "protocol_mismatch" | "output_invalid" | "abandoned" | "other";
 
 export interface Operations {
   "build.compile": { args: BuildCompileArgs; answer: BuildCompileAnswer };

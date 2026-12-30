@@ -31,9 +31,9 @@ pub mod webhook {
             if let Some(value) = &self.digest {
                 ::prima::op::check_text("digest", value, 71, 71)?;
             }
-            ::prima::op::Bounded::check(&self.sent)?;
+            ::prima::op::check_within("sent", &self.sent)?;
             ::prima::op::check_written("signed_with", &self.signed_with, 40, 40)?;
-            ::prima::op::Bounded::check(&self.starts)?;
+            ::prima::op::check_within("starts", &self.starts)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
             Ok(())
         }
@@ -83,6 +83,10 @@ pub mod webhook {
         };
         type Args = WebhookCreateArgs;
         type Answer = WebhookCreateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -153,6 +157,15 @@ pub mod webhook {
         };
         type Args = WebhookDeleteArgs;
         type Answer = WebhookDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    WebhookDeleteAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    WebhookDeleteAnswer::Deleted { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -373,10 +386,10 @@ pub mod webhook {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Reagent(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("reagent", held)?;
                 }
                 Self::Thread(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("thread", held)?;
                 }
             }
             Ok(())
@@ -423,10 +436,10 @@ pub mod webhook {
     impl ::prima::op::Bounded for Webhook {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.last {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("last", value)?;
             }
             ::prima::op::check_text("path", &self.path, 1, 200)?;
-            ::prima::op::Bounded::check(&self.starts)?;
+            ::prima::op::check_within("starts", &self.starts)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
             ::prima::op::check_written("webhook", &self.webhook, 40, 40)?;
             Ok(())

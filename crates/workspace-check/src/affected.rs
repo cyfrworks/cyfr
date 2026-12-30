@@ -419,6 +419,7 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "scripts/ci/image-boots.sh",
             "scripts/lib/run-names.sh",
             "scripts/release/enterprise.Dockerfile",
+            "scripts/release/hosting-image.sh",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
             "tests/multi-home-smoke/hosted.sh",
@@ -442,6 +443,9 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "crates/emissary/",
             "enterprise/",
             "scripts/lib/run-names.sh",
+            // The image the daemon runs from, which is made there too.
+            "scripts/release/enterprise.Dockerfile",
+            "scripts/release/hosting-image.sh",
             "tests/browser/",
             "tests/lib/accounts.mjs",
             "tests/lib/home.mjs",
@@ -482,6 +486,11 @@ const SUITES: [(&str, bool, &[&str]); 27] = [
             "docker-compose.yml",
             "scripts/ci/apparmor-profile.sh",
             "scripts/ci/containerd-image-store.sh",
+            // Which release is the last one, and its schema.
+            "scripts/ci/last-schema.sh",
+            "scripts/ci/proved-against.sh",
+            "scripts/ci/published-checksums.sh",
+            "scripts/ci/published-releases.sh",
             "scripts/image.sh",
             "scripts/lib/run-names.sh",
             "scripts/release/",
@@ -1071,7 +1080,11 @@ mod tests {
             ("enterprise/internal/route/route.go", "homes hosting"),
             (
                 "scripts/release/enterprise.Dockerfile",
-                "compose hosting tooling update",
+                "compose homes hosting tooling update",
+            ),
+            (
+                "scripts/release/hosting-image.sh",
+                "compose homes hosting tooling update",
             ),
             (
                 "scripts/release/scaffold.sh",
@@ -1165,6 +1178,10 @@ mod tests {
                 "compose tooling update",
             ),
             ("scripts/ci/retry.sh", "compose link stack tooling"),
+            ("scripts/ci/last-schema.sh", "tooling update"),
+            ("scripts/ci/proved-against.sh", "tooling update"),
+            ("scripts/ci/published-checksums.sh", "tooling update"),
+            ("scripts/ci/published-releases.sh", "tooling update"),
             (
                 "apps/locus/keeper/seccomp/keeper.json",
                 "backends builder compose hosting keeper link locus runner update",

@@ -6,10 +6,13 @@
 // programs they added.
 
 import { type View, button, el } from "./dom.ts";
-import { type Ground, type Listing, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
+import type { Reagent, Starts } from "./gen/schedule.ts";
+import { Choices, type Field, type Ground, type Listing, Missing, Page, metadata, part, row, statePill, when } from "./parts.ts";
 import { programs } from "./programs.ts";
 import { reading } from "./reading.ts";
 import { runs } from "./runs.ts";
+import { credentialChoices } from "./settings/credentials.ts";
+import { ownChoices } from "./threads.ts";
 
 const json = { kind: "json", value: "{}" } as const;
 /** A cron line says a clock's time, and this is how far this screen's clock is from UTC. */
@@ -22,8 +25,7 @@ function time(typed = ""): number {
 }
 
 /** What says of `entry` that it is as it was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
-async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Record<string, any>): Promise<{ digest?: string }> {
-  if (!called) throw new Missing("Which function it starts is missing.");
+async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Reagent): Promise<{ digest?: string }> {
   const answer = await kernel.call("entry.inspect", { entry, webhook: called });
   if (!("webhook" in answer)) return {};
   const { is, digest, fills, others } = answer.webhook;
@@ -31,7 +33,7 @@ async function hears(kernel: Ground["kernel"], { entry, function: called, input 
   if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
   if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
   if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
-  if (Object.hasOwn(input ?? {}, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
+  if (Object.hasOwn(input, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
   return digest === undefined ? {} : { digest };
 }
 
@@ -45,17 +47,29 @@ export function automation(ground: Ground): View {
   const ran = runs(ground, page, () => void schedules?.again());
 
   const starts = (of: { reagent: string } | { thread: string }) => ("reagent" in of ? of.reagent : "a note to your Aqua");
+  const threads = new Choices("You have no thread of your own but the days'. Begin one first.");
+  const secrets = new Choices("You stored no signing secret. Add one under Settings, Credentials.");
+  void threads.offer(ownChoices(ground));
+  void secrets.offer(credentialChoices(ground, "signing"));
   /** What a schedule or a webhook starts, as a person fills it in: a reagent's function, or a note in a thread. */
-  const starting = [
+  const starting: Field[] = [
     { name: "entry", label: "Reagent", optional: true, like: "r:local.http" },
     { name: "function", label: "Function", optional: true, like: "api#fetch" },
     { name: "input", label: "With", optional: true, ...json },
-    { name: "thread", label: "Or a note in this thread of yours", optional: true, like: "thr_…" },
+    { name: "thread", label: "Or a note in this thread of yours", optional: true, kind: "pick", choices: threads },
     { name: "note", label: "Which says", optional: true },
   ];
   /** The same of a webhook, whose function is given what was sent. */
-  const receiving = starting.map((field) => (field.name === "entry" ? { ...field, like: "r:local.mine" } : field.name === "function" ? { ...field, label: "Function that takes the delivery", like: "api#push" } : field));
-  const started = ({ entry, function: called = "", input = {}, thread = "", note = "" }: Record<string, any>) => (entry ? { reagent: { entry, function: called, input } } : { thread: { thread, note } });
+  const receiving = starting.map((field): Field => (field.name === "entry" ? { ...field, like: "r:local.mine" } : field.name === "function" ? { ...field, label: "Function that takes the delivery", like: "api#push" } : field));
+  /** What it is to start, which is one of the two and all of it. */
+  const started = ({ entry, function: called, input = {}, thread, note }: Record<string, any>): Starts => {
+    if ((entry || called) && (thread || note)) throw new Missing("It starts a reagent's function, or a note in a thread: clear the other.");
+    if (entry && called) return { reagent: { entry, function: called, input } };
+    if (thread && note) return { thread: { thread, note } };
+    if (entry || called) throw new Missing(entry ? "Which function of the reagent it starts is missing." : "Which reagent the function is of is missing.");
+    if (thread || note) throw new Missing(thread ? "What the note says is missing." : "Which thread the note goes to is missing.");
+    throw new Missing("What it starts is missing: a reagent and its function, or a thread and what the note says.");
+  };
 
   schedules = page.list(
     async (after) => {
@@ -129,10 +143,11 @@ export function automation(ground: Ground): View {
   );
   const webhook = page.form(
     "webhook.create",
-    [{ name: "title" }, { name: "signed_with", like: "ent_…" }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...receiving],
+    [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...receiving],
     async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
-      const looked = rest.entry ? await hears(kernel, rest) : {};
-      return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) };
+      const starts = started(rest);
+      const looked = "reagent" in starts ? await hears(kernel, starts.reagent) : {};
+      return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts };
     },
     () => webhooks.again(),
     "New webhook",
