@@ -58,10 +58,10 @@ export class FakeHome {
     if (why) return { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" };
   }
 
-  checkPost(path: string, body: string): Posted | undefined {
+  checkPost(path: string, body: string) {
     const call = path.match(/^\/api\/v2\/call\/([^/]+)$/);
     const refusal = call ? this.check(call[1]!, JSON.parse(body)) : undefined;
-    return refusal && { ok: false, json: async () => refusal };
+    return refusal && { ok: false, status: 400, headers: new Headers(), json: async () => refusal };
   }
 
   readonly dial: Dial = (heard) => {
