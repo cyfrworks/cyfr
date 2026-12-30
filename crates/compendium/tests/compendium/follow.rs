@@ -811,10 +811,11 @@ async fn a_disk_with_no_room_for_a_release_shuts_no_home() {
 #[tokio::test]
 async fn what_nobody_holds_any_more_makes_room_for_what_a_release_brings() {
     let place = Place::made(&ships(&["r:local.a:1.0.0", "r:local.b:1.0.0"])).await;
-    // Its artifacts, and what the rows of its versions keep.
-    let stored = "SELECT (SELECT sum(size) FROM blobs WHERE state = 'live')
-        + (SELECT sum(stored_bytes) FROM compendium_versions)";
-    let room = place.count(stored);
+    let artifacts = "SELECT sum(size) FROM blobs WHERE state = 'live'";
+    let beside = "SELECT sum(stored_bytes) FROM compendium_versions";
+    let stored = || (place.count(artifacts), place.count(beside));
+    let had = stored();
+    let room = had.0 + had.1;
     let next = ships(&["r:local.a:1.0.0", "r:local.c:1.0.0"]);
     let opens = async || {
         let open = place.opens(&next);
@@ -833,13 +834,14 @@ async fn what_nobody_holds_any_more_makes_room_for_what_a_release_brings() {
         let gone = format!("DELETE FROM compendium_{table} WHERE entry = 'r:local.b'");
         by_hand(&place.0, &gone);
     }
-    assert_eq!(place.count(stored), room);
+    // What its row said is gone with it, and its artifact is there still.
+    assert_eq!(stored(), (had.0, had.1 / 2));
     let (open, hers) = opens().await;
     assert_eq!(open.follows().await.map(waiting), Ok((0, 0)));
     assert_eq!(open.runs(hers, "r:local.c").await, version("1.0.0"));
     assert_eq!(open.runs(hers, "r:local.a").await, version("1.0.0"));
     open.closes().await;
-    assert_eq!(place.count(stored), room);
+    assert_eq!(stored(), had);
     assert_eq!(place.count("SELECT count(*) FROM blobs"), 2);
 }
 
