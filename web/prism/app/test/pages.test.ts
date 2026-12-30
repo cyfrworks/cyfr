@@ -303,7 +303,7 @@ test("a schedule is changed from how it is, and what was read of it goes back to
   }
   // Another clock than this screen's stays, until its person says otherwise.
   const { change } = await automated({ schedule: { schedule: "std", revision: 7, ...cases[0] } });
-  const mine = -new Date().getTimezoneOffset();
+  const mine = 0 - new Date().getTimezoneOffset();
   assert.deepEqual((await change("Change Fetch", { "By the clock of": String(mine), "At (minute hour day month weekday)": "0 9 * * *" }, "schedule.set") as Json).when, { cron: { expression: "0 9 * * *", zone: mine } });
   // It starts one thing at one time: neither of two is picked.
   assert.match(await change("Change Fetch", { "Or once, at": "2099-01-01 08:00" }, "schedule.set") as string, /clear the other/);
