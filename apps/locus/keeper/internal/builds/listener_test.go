@@ -16,6 +16,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -138,11 +139,10 @@ func vectorOf(t *testing.T, file string, v any) {
 // say.
 func vectorService(t *testing.T, v buildsVectors, clock *atomic.Int64) *serviceRig {
 	t.Helper()
-	r := startService(t, func(o *ServiceOptions) {
+	return startService(t, func(o *ServiceOptions) {
 		o.Now = func() time.Time { return time.UnixMilli(clock.Load()) }
+		t.Setenv("PATH", t.TempDir())
 	}, nil)
-	t.Setenv("PATH", t.TempDir())
-	return r
 }
 
 // signed is body's header, of home under key, at ts, with nonce.
@@ -437,6 +437,38 @@ func TestHealthIsAnsweredWithoutAKeyAndEveryInvalidHealthBodyRefused(t *testing.
 				t.Errorf("%s: %+v, want %+v, unavailable", language, got, want)
 			}
 		}
+	}
+}
+
+func TestHealthReportsToolchainsFromServiceStartup(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "probes")
+	libdir := t.TempDir()
+	r := startService(t, func(_ *ServiceOptions) {
+		t.Setenv("PROBE_MARKER", marker)
+		stubs(t, "echo probed >> \"$PROBE_MARKER\"\n"+rustcAnswering(libdir), "cargo", "rustc", "node", "npm")
+	}, nil)
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "probed\n" {
+		t.Fatalf("startup probe wrote %q, err %v", got, err)
+	}
+	if err := os.Remove(libdir); err != nil {
+		t.Fatal(err)
+	}
+
+	body := fmt.Appendf(nil, `{"version":%d}`, builderprotocol.Version)
+	for range 2 {
+		status, answer := post(t, r.addr, builderprotocol.HealthRoute, body)
+		var health struct {
+			Toolchains map[string]struct {
+				Available bool `json:"available"`
+			} `json:"toolchains"`
+		}
+		if err := json.Unmarshal([]byte(answer), &health); err != nil || status != http.StatusOK ||
+			!health.Toolchains["rust"].Available || !health.Toolchains["javascript"].Available {
+			t.Fatalf("health answered %d %s, want both startup toolchains available", status, answer)
+		}
+	}
+	if got, err := os.ReadFile(marker); err != nil || string(got) != "probed\n" {
+		t.Fatalf("health requests reran the startup probe: %q, err %v", got, err)
 	}
 }
 
