@@ -104,8 +104,10 @@ function der(raw) {
 // The directory and registry at ORIGIN, in memory: every write is checked
 // as cyfr.run checks it (a genesis walked, an entry extended onto the
 // head), and `lose(path)` drops the answer to the next write on a path
-// after applying it, as a network that fails on the way back does.
-function world({policy = {version: "v1", url: `${ORIGIN}/terms`}, required = null} = {}) {
+// after applying it, as a network that fails on the way back does. The
+// current terms are `policy`'s, which a test changes as an operator does: an
+// acceptance of another version is refused, and one that was taken stands.
+function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
   const logs = new Map()
   const accepted = new Map()
   const handles = new Map()
@@ -146,17 +148,16 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}, required = nul
     if (!(await crypto.subtle.verify("Ed25519", key, unb64(sig, 64), utf8(jcs(unsigned))))) return envelope(401, "BAD_SIGNATURE")
     sent.push(request)
     if (path === "/v1/legal/accept") {
+      if (request.body.policy_version !== policy.version) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
       accepted.set(request.identifier, request.body.policy_version)
       return json(200, {accepted: request.body.policy_version})
     }
-    if (required.version && accepted.get(request.identifier) !== required.version) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
+    if (policy && !accepted.has(request.identifier)) return envelope(412, "POLICY_ACCEPTANCE_REQUIRED")
     const holder = handles.get(request.body.handle)
     if (holder && holder !== request.identifier) return envelope(409, "SLUG_TAKEN")
     handles.set(request.body.handle, request.identifier)
     return json(200, {handle: request.body.handle})
   }
-
-  required = {version: required}
 
   async function fetch(url, init = {}) {
     const {pathname, search} = new URL(url)
@@ -186,7 +187,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}, required = nul
     return json(200, {identifier, from: after + 1, next: null, head: state.head, length: entries.length, entries: entries.slice(after + 1)})
   }
 
-  return {fetch, logs, handles, sent, required, lose: (path) => losing.add(path)}
+  return {fetch, logs, handles, sent, lose: (path) => losing.add(path)}
 }
 
 function memoryStorage() {
@@ -1266,7 +1267,6 @@ describe("review regressions", () => {
     await assert.rejects(first.submit(), Unreachable)
 
     policy.version = "v2"
-    net.required.version = "v2"
     const env = environment(passkey, net, {storage})
     env.clock.now += 10 * 60 * 1000
     const resumed = await Creation.open(env)
@@ -1525,9 +1525,12 @@ describe("/account/new terms", () => {
   test("draws the terms again when the registry asks for them after they changed", async () => {
     const doc = documentFor("new")
     const passkey = await authenticator(identity.keys.passkey_1, null)
-    const env = servingTerms({...environment(passkey, world({required: "v2"})), location: {hash: ""}}, termsAnswer)
+    const policy = {version: "v1", url: `${ORIGIN}/terms`}
+    const net = world({policy})
+    const env = servingTerms({...environment(passkey, net), location: {hash: ""}}, termsAnswer)
     await createdRun(doc, env)
     await settled()
+    policy.version = "v2"
     doc.getElementById("name").value = "alice"
     doc.getElementById("accept").checked = true
     doc.getElementById("accept").handlers.change()
@@ -1540,7 +1543,13 @@ describe("/account/new terms", () => {
     assert.equal(box.hidden, false)
     assert.deepEqual(box.children.flatMap(tags), ["h2", "p"])
     assert.equal(doc.getElementById("policy-again-link").textContent, "Terms of Service")
-    assert.equal(doc.getElementById("policy-again-version").textContent, ", version v1")
+    assert.equal(doc.getElementById("policy-again-version").textContent, ", version v2")
+    assert.equal(net.handles.size, 0)
+    doc.getElementById("accept-again").checked = true
+    doc.getElementById("accept-again").handlers.change()
+    await doc.getElementById("policy-again-submit").click()
+    await settled()
+    assert.deepEqual([...net.handles.keys()], ["alice"], "the terms shown are the ones accepted, and the account is finished")
   })
 })
 

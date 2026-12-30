@@ -41,7 +41,7 @@ import {compose, signWith as signRequest} from "../registry.js"
 import {here, readName} from "./common.js"
 import {goBack, isLate, showAsked, sign} from "./sign.js"
 import {markdown} from "../markdown.js"
-import {readTerms} from "../network.js"
+import {readConfig, readTerms} from "../network.js"
 import {parseFragment, readRequest} from "../sign_in.js"
 import {$, attempt, copyCode, drawCode, focusOn, only, say, showWayBack, tell, words} from "../view.js"
 
@@ -197,15 +197,20 @@ export class Creation {
     }
     if (found.error !== "handle_not_found") refuse(found.error)
     const {accepted, accept} = this.attempt
-    if (accepted !== null && !accept?.done) {
-      await this.send("accept", "policy.accept", {policy_version: accepted})
-      this.keep({accept: {...this.attempt.accept, done: true}})
-    }
     try {
+      if (accepted !== null && !accept?.done) {
+        await this.send("accept", "policy.accept", {policy_version: accepted})
+        this.keep({accept: {...this.attempt.accept, done: true}})
+      }
       await this.send("claim", "handle.claim", {handle: name})
     } catch (error) {
       if (error instanceof Refusal && error.reason === "handle_taken") refuse("name_taken")
-      if (error instanceof Refusal && error.reason === "policy_required") refuse("policy_changed")
+      if (error instanceof Refusal && error.reason === "policy_required") {
+        // The terms this page showed are no longer the current ones: the ones
+        // to show next are read anew.
+        this.config = {...this.config, policy: (await readConfig(this.env.origin, this.env.fetch)).policy}
+        refuse("policy_changed")
+      }
       throw error
     }
   }
