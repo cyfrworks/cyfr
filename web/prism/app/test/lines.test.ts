@@ -56,3 +56,19 @@ test("two edits far from each other in a long text of many lines that read the s
   const now = lines.with(3, "first").with(39_998, "last");
   assert.ok(endedAs(text, now.map((line) => `${line}\n`).join("")) === now.map((line, nth) => line + ends[nth]).join(""));
 });
+
+test("a new line above, below or within a long block of lines that read the same changes the end of none of them", () => {
+  const block = Array.from({ length: 4000 }, (_, nth) => `item${ENDS[nth % 2]}`);
+  const typed = (lines: string[]) => fielded(lines.join(""));
+  for (const [name, text, now] of [
+    ["above", block, ["new\r\n", ...block]],
+    ["below", block, [...block, "new\n"]],
+    ["within", block, block.toSpliced(2000, 0, "new\r")],
+    // Each of two blocks has its own, with a line between that both texts have once.
+    ["above two", [...block, "between\n", ...block], ["new\r\n", ...block, "between\n", "new\n", ...block]],
+  ] as [string, string[], string[]][]) {
+    const lines = linesOf(endedAs(text.join(""), typed(now)));
+    assert.equal(lines.length, now.length, name);
+    assert.deepEqual(lines.filter((line) => !line.startsWith("new")), now.filter((line) => !line.startsWith("new")), name);
+  }
+});

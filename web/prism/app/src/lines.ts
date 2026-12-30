@@ -57,14 +57,25 @@ function run(before: string[], after: string[], { before: [from, to], after: [fi
   return longest.reverse();
 }
 
-/** Which line of `before` each line of `after` is, or nothing where it is none of them, in the order of both: first by those that each has once, and between two of them by all. */
+/**
+ * Which line of `before` each line of `after` is, or nothing where it is none of them, in the order of both. The lines
+ * that both begin with and end with are each other's. What is between is told by the lines that each has there once,
+ * and between two of those in the same way again, by all that are left.
+ */
 function same(before: string[], after: string[]): (number | undefined)[] {
   const found: (number | undefined)[] = after.map(() => undefined);
-  let [from, first] = [0, 0];
-  const whole: Stretch = { before: [0, before.length], after: [0, after.length] };
-  for (const anchor of [...run(before, after, whole, true), { before: before.length, after: after.length }]) {
-    for (const pair of run(before, after, { before: [from, anchor.before], after: [first, anchor.after] }, false)) found[pair.after] = pair.before;
-    if (anchor.after < after.length) found[anchor.after] = anchor.before;
+  /** Takes the lines that both begin with and end with in a stretch as each other's, and answers what is left between. */
+  const between = ({ before: [from, to], after: [first, end] }: Stretch): Stretch => {
+    while (from < to && first < end && before[from] === after[first]) found[first++] = from++;
+    while (from < to && first < end && before[to - 1] === after[end - 1]) found[--end] = --to;
+    return { before: [from, to], after: [first, end] };
+  };
+  const left = between({ before: [0, before.length], after: [0, after.length] });
+  let [from, first] = [left.before[0], left.after[0]];
+  for (const anchor of [...run(before, after, left, true), { before: left.before[1], after: left.after[1] }]) {
+    const gap = between({ before: [from, anchor.before], after: [first, anchor.after] });
+    for (const pair of run(before, after, gap, false)) found[pair.after] = pair.before;
+    if (anchor.after < left.after[1]) found[anchor.after] = anchor.before;
     [from, first] = [anchor.before + 1, anchor.after + 1];
   }
   return found;
