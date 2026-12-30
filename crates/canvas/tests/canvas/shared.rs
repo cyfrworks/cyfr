@@ -403,17 +403,19 @@ async fn a_turn_that_takes_an_asset_away_has_read_what_that_was_made_from() {
     let theirs = theirs.await;
     let mine = files.write(store, own, "data/mine.glb", named("lid"), ScopeSet::new());
     let mine = mine.await;
-    let model = |node: &str| {
+    let model = |node: &str, scene: &str| {
         let parts = json!([{ "node_index": 0, "hidden": true }]);
-        json!({ "add": { "node": node, "at": { "inside": "yard" },
+        json!({ "add": { "node": node, "at": { "inside": scene },
             "is": { "model": { "asset": "theirs", "parts": parts } } } })
     };
-    // Its person put it there. So no node says where it comes from.
+    // Its person put it there. So no node says where it comes from, and each
+    // stands alone: what is beside one is told with it.
     let ops = json!([
         { "add": { "node": "yard", "is": { "scene": {} } } },
+        { "add": { "node": "shed", "is": { "scene": {} } } },
         { "bring": { "asset": "theirs", "file": "data/theirs.glb", "seen": theirs } },
-        model("swapped"),
-        model("removed"),
+        model("swapped", "yard"),
+        model("removed", "shed"),
     ]);
     home.draws(&home.alice, home.own, ops).await;
 
