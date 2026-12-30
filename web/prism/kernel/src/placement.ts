@@ -58,7 +58,7 @@ export function misplaced(placement: string, kind: Kind): string | undefined {
   const [, header] = HEADER.exec(placement) ?? [];
   if (!isOne || !(header || MEMBER.test(placement) || PATH.test(placement))) return "Say one place in a request, with {} for the secret, such as authorization: Bearer {}.";
   if (header && (ITS_OWN.has(header) || header.startsWith("x-forwarded-"))) return `Your CYFR sets the header ${header} itself. Say another place.`;
-  if (kind !== "chat" && /^(?:\/|socket )/.test(placement)) return "Only a chat bot’s token goes there. Say a header or a member of the query.";
+  if (kind !== "chat" && /^(?:\/|socket )/.test(placement)) return "Only a chat bot’s token goes there. Say a header, or ?name={} for the address.";
   return undefined;
 }
 
