@@ -19,8 +19,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use arca::{
-    BlobRef, Charge, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob, StoreError, Tx,
-    Value, WriteTx,
+    BlobRef, Charge, Head, HolderId, Lane, Record, Row, ScopedRead, ScopedTx, StagedBlob,
+    StoreError, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::entry::EntryKind;
@@ -31,7 +31,7 @@ use prima::{
 };
 use sanctum::asking::{About, Leave};
 use sanctum::cards::Fact;
-use sanctum::{Admitted, Execution, Repeat};
+use sanctum::{Admitted, Execution, Repeat, STANDING_CHANGED};
 use tokio::time::sleep;
 
 use crate::asking::{Acted, about};
@@ -321,6 +321,7 @@ pub struct BuildView {
     pub state: BuildState,
 }
 
+#[derive(Clone)]
 pub(crate) struct BuildRow {
     pub(crate) view: BuildView,
     pub(crate) log: Option<BlobRef>,
@@ -595,7 +596,7 @@ impl Order {
     /// the rows of its own person: they may be here still though the chat they
     /// ordered it from is not. Nothing it made is kept. Where they are not
     /// either, the order stays, lapsed, for the first who finds them let in
-    /// again: the next opening, or `end_lapsed`.
+    /// again: `Builds::start`, or `end_lapsed`.
     fn lapse(&self, core: &Core, tx: &WriteTx<'_>) -> Result<(), Refusal> {
         let theirs = Self {
             standing: None,
@@ -609,7 +610,7 @@ impl Order {
                 }
                 Ok(self.drop(tx)?)
             }
-            Err(why) if why.class == Class::Unavailable => Err(why),
+            Err(why) if passes(&why) => Err(why),
             Err(_) => {
                 let build = self.build.to_string();
                 let home = tx.home::<CompendiumTables>();
@@ -642,6 +643,14 @@ enum Came {
     Version(Box<Version>, Option<Digest>, String),
     /// Why there is none, by its name, and what the build said.
     Nothing(String, String),
+}
+
+impl Came {
+    /// The last of what the build said, as much as is kept of it.
+    fn log(&self) -> String {
+        let (Self::Version(_, _, log) | Self::Nothing(_, log)) = self;
+        tail(log).to_owned()
+    }
 }
 
 pub struct Builds {
@@ -738,7 +747,8 @@ impl Builds {
     }
 
     /// Goes on with every order that nobody is at work on: those the last
-    /// opening did not end, and after a while those this one could not. A home
+    /// opening did not end, after a while those this one could not, and those
+    /// that lapsed as soon as somebody's place in the home is another. A home
     /// that cannot be read is a fault, and is looked at anew as this is begun
     /// again.
     pub(crate) fn start(&self) {
@@ -746,7 +756,9 @@ impl Builds {
         let work = move |token: Token| -> BoxFuture<'static, Exit> {
             let core = core.clone();
             Box::pin(async move {
+                let mut places = core.store().signal(Head::of(STANDING_CHANGED));
                 loop {
+                    places.borrow_and_update();
                     let looked = goes_on(&core).await;
                     let waits = async {
                         if looked.is_ok() {
@@ -757,6 +769,7 @@ impl Builds {
                     tokio::select! {
                         () = token.cancelled() => return Exit::Done,
                         () = waits => {}
+                        Ok(()) = places.changed(), if looked.is_ok() => {}
                     }
                     if let Err(why) = looked {
                         return Exit::Fault(why.reason);
@@ -767,6 +780,12 @@ impl Builds {
         let tasks = self.core.sanctum.tasks();
         tasks.run("compendium.builds", Box::new(work));
     }
+}
+
+/// Whether what stopped a build passes by itself: a home that could not be read
+/// or written just then, or not in time.
+const fn passes(why: &Refusal) -> bool {
+    matches!(why.class, Class::Unavailable | Class::Timeout)
 }
 
 /// Carries every order that is open.
@@ -905,9 +924,7 @@ fn carry(core: &Arc<Core>, build: RunId) {
             // open. Where that may pass it is gone on with in a while, and
             // else by the next opening.
             let left = carried(&core, build).await;
-            // So may what its person may store, as it is stored.
-            let quota = Refusal::from(StoreError::StorageQuota).reason;
-            if left.is_err_and(|why| why.class == Class::Unavailable || why.reason == quota) {
+            if left.is_err_and(|why| passes(&why)) {
                 core.left.notify_one();
             }
         }
@@ -924,10 +941,22 @@ async fn carried(core: &Arc<Core>, build: RunId) -> Result<(), Refusal> {
         Ok(came) => came,
         // What the build answered is refused as a stranger's bytes are, and
         // a home that could not read its own is no answer at all.
-        Err(why) if matches!(why.class, Class::Unavailable | Class::NotOwner) => return Err(why),
+        Err(why) if passes(&why) || why.class == Class::NotOwner => return Err(why),
         Err(why) => Came::Nothing(why.reason.as_str().to_owned(), why.message.to_string()),
     };
-    end(core, begun, came).await
+    let no_room =
+        [StoreError::Depleted, StoreError::StorageQuota].map(|it| Refusal::from(it).reason);
+    let said = came.log();
+    match end(core, &begun, came).await {
+        // The disk, or what its person may store, filled up once there was
+        // room for it, and nothing of it is stored. It is not built again for
+        // that.
+        Err(why) if no_room.contains(&why.reason) => {
+            let nothing = Came::Nothing(why.reason.as_str().to_owned(), said);
+            end(core, &begun, nothing).await
+        }
+        ended => ended,
+    }
 }
 
 /// A build this opening is at work on. It is no longer once this goes.
@@ -974,7 +1003,7 @@ async fn begin(core: &Arc<Core>, build: RunId) -> Result<Option<Begun>, Refusal>
         }
         let grant = match order.enter(&of, tx) {
             Ok(grant) => grant,
-            Err(why) if why.class == Class::Unavailable => return Err(why),
+            Err(why) if passes(&why) => return Err(why),
             Err(_) => {
                 order.lapse(&of, tx)?;
                 return Ok(None);
@@ -1128,13 +1157,8 @@ fn tail(log: &str) -> &str {
 
 /// Writes what the order came to, with its version where it made one, and
 /// owes word of it.
-async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> {
-    let Begun {
-        order,
-        athanor,
-        row,
-        ..
-    } = begun;
+async fn end(core: &Arc<Core>, begun: &Begun, came: Came) -> Result<(), Refusal> {
+    let (order, athanor, row) = (begun.order, begun.athanor, begun.row.clone());
     let scope = ScopeId::Athanor(athanor);
     let (version, log, why) = match came {
         Came::Version(version, toolchain, log) => (Some((version, toolchain)), log, None),
@@ -1170,7 +1194,7 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
     let ended = core.store().write(lane, move |tx| {
         let grant = match order.enter(&of, tx) {
             Ok(grant) => grant,
-            Err(why) if why.class == Class::Unavailable => return Err(why),
+            Err(why) if passes(&why) => return Err(why),
             // Whoever ordered it may not be here any more, and neither may
             // what it made: an entry that went stays gone.
             Err(_) => return order.lapse(&of, tx),
@@ -1190,9 +1214,7 @@ async fn end(core: &Arc<Core>, begun: Begun, came: Came) -> Result<(), Refusal> 
             (Ok(artifact), _) => (BUILT.to_owned(), Some(artifact)),
             (Err(_), Some(why)) => (why, None),
             // A disk with no room for what it made is why there is none.
-            (Err(why), None) if why.class == Class::Unavailable && why.reason != full => {
-                return Err(why);
-            }
+            (Err(why), None) if passes(&why) && why.reason != full => return Err(why),
             (Err(why), None) => (why.reason.as_str().to_owned(), None),
         };
         order.drop(tx)?;
