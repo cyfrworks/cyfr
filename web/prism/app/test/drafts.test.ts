@@ -55,7 +55,8 @@ test("the host is given the words, and whom they are for, of all that is not sai
 
   const next = host().drafts;
   next.restore('[["one","see this",false],["one","and this",true]]');
-  assert.deepEqual([next.at("one").draft, next.at("one").unsent.map(({ draft }) => draft)], [words("see this"), [words("and this", { aside: true })]]);
+  // What was written last is written on.
+  assert.deepEqual([next.at("one").draft, next.at("one").unsent.map(({ draft }) => draft)], [words("and this", { aside: true }), [words("see this")]]);
 });
 
 test("where the host holds less than all of them, those written longest ago are not held", () => {
@@ -66,6 +67,60 @@ test("where the host holds less than all of them, those written longest ago are 
   // One that is more than it holds leaves nothing that was written before in its place.
   drafts.at("four").write(words("x".repeat(60)));
   assert.equal(held(), "");
+});
+
+test("what did not go is as old as when it was written: coming back late, it takes the place of nothing newer", async () => {
+  const { drafts, held } = host(60);
+  const desk = drafts.at("one");
+  let answer!: (outcome: Outcome) => void;
+  desk.write(words("a".repeat(30)));
+  const sending = desk.send(() => new Promise((resolve) => (answer = resolve)));
+  desk.write(words("b".repeat(30)));
+  const newer = JSON.stringify([["one", "b".repeat(30), false]]);
+  assert.equal(held(), newer);
+  answer({ why: "Wait a moment." });
+  await sending;
+  assert.deepEqual([held(), desk.draft.text[0], desk.unsent.length], [newer, "b", 1]);
+});
+
+test("files are of the draft they were asked for from then on: it goes with them or is let go without them, and no other has them", async () => {
+  const desk = host().drafts.at("one");
+  const waits: ((chosen: { files: typeof files; why?: string }) => void)[] = [];
+  const called: AbortSignal[] = [];
+  const pick = () => desk.picks((signal) => (called.push(signal), new Promise((resolve) => waits.push(resolve))));
+  const sent: Draft[] = [];
+  const say = async (draft: Draft): Promise<Outcome> => (sent.push(draft), { message: "m1" });
+  const secret = words("for you alone", { aside: true });
+  desk.write(secret);
+  const picking = pick();
+  // It is not sent before they are there, and may be written on meanwhile.
+  assert.deepEqual([await desk.send(say), sent, desk.draft], [undefined, [], secret]);
+  desk.write({ ...secret, text: "for you alone, and look" });
+  waits[0]?.({ files });
+  await picking;
+  await desk.send(say);
+  assert.deepEqual([sent, desk.draft], [[{ ...secret, text: "for you alone, and look", files }], words("")]);
+
+  // Let go of, it goes without them, and what comes of them later is no draft's.
+  desk.write(secret);
+  const late = pick();
+  desk.without();
+  await desk.send(say);
+  desk.write(words("to everyone"));
+  waits[1]?.({ files });
+  await late;
+  assert.deepEqual([called[1]?.aborted, sent.at(-1), desk.draft], [true, secret, words("to everyone")]);
+
+  // One that did not go lies apart where the one being written, though empty yet, has files coming.
+  let answer!: (outcome: Outcome) => void;
+  desk.write(secret);
+  const sending = desk.send(() => new Promise((resolve) => (answer = resolve)));
+  const last = pick();
+  answer({ why: "Wait a moment." });
+  await sending;
+  waits[2]?.({ files, why: "b.txt is empty." });
+  await last;
+  assert.deepEqual([desk.draft, desk.unsent.map(({ draft }) => draft), desk.last], [words("", { files }), [secret], { why: "b.txt is empty." }]);
 });
 
 test("what was written before it was known which thread it is in is that thread's once it is known, beside what lay there", () => {
@@ -79,7 +134,7 @@ test("what was written before it was known which thread it is in is that thread'
   // The one that is on the screen stays there, with its words.
   assert.equal(drafts.at("one"), desk);
   assert.deepEqual([desk.draft, desk.unsent.map(({ draft }) => draft), drafts.days()], [words("typed now"), [words("from before", { aside: true })], []]);
-  assert.equal(held(), '[["one","typed now",false],["one","from before",true]]');
+  assert.equal(held(), '[["one","from before",true],["one","typed now",false]]');
 });
 
 test("nothing is kept of a thread its person sits in no more, nor given back to it by an answer that comes later", async () => {

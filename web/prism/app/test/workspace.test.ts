@@ -53,8 +53,8 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     "shared_thread.list": { threads: { threads: [], more: false } },
     "canvas.read": { canvas: { revision: 0, nodes: [], assets: [] } },
   };
-  async function answer(under: number, { t, id, op, args, draft, thread, blob }: Json): Promise<void> {
-    if (t === "host") return says({ t: "ret", id, ok: { state: "closed" } });
+  async function answer(under: number, { t, id, op, args, draft, thread, blob, act }: Json): Promise<void> {
+    if (t === "host") return says({ t: "ret", id, ok: act === "pick" && "pick" in answers ? await answers.pick : { state: "closed" } });
     if (t === "draft") keptDraft = draft;
     if (t === "asset") {
       const why = checkedCall("canvas.asset", { thread, blob });
@@ -684,6 +684,41 @@ test("a message to one's own Aqua alone that did not go never lends its words to
   assert.deepEqual([at.asked("message.send"), stands(), unsent()], [Array(2).fill({ thread: SHARED, body: "what do you make of Bob?", aside: true }), ["and of Eve?", true], []]);
 });
 
+test("a file that is still being read as its person presses Send waits with its own message, and never comes to the next one for everyone", async () => {
+  for (const goes of ["with it", "without it"]) {
+    const read = later<unknown>();
+    const picked = { picked: [{ name: "private.txt", media: "text/plain", size: 2, bytes: new Uint8Array([104, 105]).buffer }] };
+    const at = await opened(1200, { ...inGarden(), pick: read.promise, "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } } });
+    const { words, type, aside, stands, open } = composer(at);
+    const chosen = () => (at.body.classed("composer")[0] as Page).classed("chosen")[0]?.textContent;
+    await open("Garden");
+    aside(true);
+    type("what do you make of this?");
+    await at.press("Attach files");
+    await at.press("Send");
+    words().dispatch("keydown", { key: "Enter" });
+    await at.turns();
+    assert.deepEqual([at.asked("message.send"), stands(), chosen()], [[], ["what do you make of this?", true], "It waits for the files you choose.Without them"]);
+    if (goes === "with it") {
+      // Also where its person was elsewhere meanwhile.
+      await open("Move the blog");
+      read.resolve(picked);
+      await at.turns();
+      assert.equal(chosen(), "");
+      await open("Garden");
+      assert.equal(chosen(), "private.txt ×");
+    } else await at.press("Without them");
+    await at.press("Send");
+    type("Good morning, everyone.");
+    if (goes === "without it") read.resolve(picked);
+    await at.turns();
+    assert.deepEqual([stands(), chosen()], [["Good morning, everyone.", false], ""], goes);
+    await at.press("Send");
+    const file = { name: "private.txt", media_type: "text/plain", base64: "aGk=" };
+    assert.deepEqual(at.asked("message.send"), [{ thread: SHARED, body: "what do you make of this?", aside: true, ...(goes === "with it" ? { attachments: [file] } : {}) }, { thread: SHARED, body: "Good morning, everyone." }]);
+  }
+});
+
 test("a thread that is opened again before a message was answered shows that it is on its way, and what became of it", async () => {
   for (const goes of [false, true]) {
     const answered = later<unknown>();
@@ -743,6 +778,8 @@ test("whoever sits in a thread no more, wherever they left it, has nothing they 
   type("while seated");
   assert.notEqual(at.draft(), "");
   answers["shared_thread.list"] = { threads: { threads: [], more: false } };
+  // Their own threads cannot be read just then: who sits where is another matter.
+  answers["thread.list"] = undefined;
   at.says({ t: "end", id: at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === SHARED)?.id, reason: "revoked" });
   await at.turns();
   assert.deepEqual([stands(), words().disabled, at.draft()], [["", false], true, ""]);

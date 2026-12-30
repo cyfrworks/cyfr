@@ -17,7 +17,7 @@ import { aquaFace, brew, symbol } from "./icons.ts";
 import { type Desk, type Draft, Drafts, type Unsent } from "./drafts.ts";
 import type { Attachment, Pointing } from "./gen/message.ts";
 import type { Attached, PlacedCard, Unanswered } from "./gen/thread.ts";
-import { Refused } from "./kernel.ts";
+import { type PickedFile, Refused } from "./kernel.ts";
 import { drawn } from "./markdown.ts";
 import { Choices, type Ground, bytes, facts, picker, row, when } from "./parts.ts";
 import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMessage, isShared, why } from "./thread.ts";
@@ -214,13 +214,14 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** Shows what lies on the thread's desk: what is being written, and what did not go. */
   function composes(): void {
-    const { draft: { text, aside: alone, files: carried, pointing: to }, sending, last, isOver } = desk;
+    const { draft: { text, aside: alone, files: carried, pointing: to }, sending, last, picking, isOver } = desk;
     if (body.value !== text) body.value = text;
-    body.disabled = files.disabled = aside.disabled = isOver;
+    body.disabled = aside.disabled = isOver;
+    files.disabled = isOver || picking !== undefined;
     aside.checked = alone;
     if (isShared(named)) body.setAttribute("placeholder", alone ? "Ask your Aqua privately" : "Say something to everyone here");
-    chosen.hidden = carried.length === 0;
-    chosen.replaceChildren(...carried.map((file) => button(`${file.name} ×`, () => write({ files: desk.draft.files.filter((held) => held !== file) }), { "aria-label": `Take ${file.name} off` })));
+    chosen.hidden = carried.length === 0 && !picking;
+    chosen.replaceChildren(...carried.map((file) => button(`${file.name} ×`, () => write({ files: desk.draft.files.filter((held) => held !== file) }), { "aria-label": `Take ${file.name} off` })), ...(picking ? [el("span", { class: "quiet", role: "status" }, "It waits for the files you choose."), button("Without them", () => desk.without())] : []));
     // What goes with the words is said above them, with the way to leave it out.
     const many = to?.nodes.length ?? 0;
     points.hidden = many === 0;
@@ -234,7 +235,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     unsent.hidden = !waits && desk.unsent.length === 0;
     unsent.replaceChildren(...(waits ? [el("p", { class: "quiet", role: "status" }, `On its way: ${brief(before)}`)] : []), ...desk.unsent.map(drawUnsent));
     trouble.textContent = thread.state.trouble ?? (last && "why" in last ? last.why : "");
-    send.disabled = sending !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
+    send.disabled = sending !== undefined || picking !== undefined || isOver || !isKnown() || !hasMessage(text, carried);
   }
 
   /** One that did not go, with whom it is for, as it was written: it is sent again as that, or dropped. */
@@ -456,19 +457,23 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     }
   });
 
-  async function chooseFiles(): Promise<void> {
-    files.disabled = true;
-    const picked = await asked(() => kernel.pick({ accept: [], many: true }), "Files could not be picked.");
-    files.disabled = false;
-    if (over || !picked?.length) return;
-    const empty = picked.find(({ size, bytes }) => size === 0 || bytes.byteLength === 0);
-    const withBytes = empty ? picked.filter(({ size, bytes }) => size > 0 && bytes.byteLength > 0) : picked;
-    const tooBig = withBytes.find(({ size }) => size > FILE_BYTES);
-    if (tooBig) return void (trouble.textContent = `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.`);
-    if (desk.draft.files.length + withBytes.length > FILES) return void (trouble.textContent = `A message carries ${FILES} files at most.`);
-    const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
-    write({ files: [...desk.draft.files, ...read] });
-    if (empty) trouble.textContent = `${empty.name} is empty. Choose a file with content.`;
+  /** Has files chosen for what is being written. */
+  function chooseFiles(): void {
+    void desk.picks(async (called) => {
+      let picked: PickedFile[];
+      try {
+        picked = await kernel.pick({ accept: [], many: true }, called);
+      } catch (error) {
+        return { files: [], why: why(error, "Files could not be picked.") };
+      }
+      const empty = picked.find(({ size, bytes }) => size === 0 || bytes.byteLength === 0);
+      const withBytes = empty ? picked.filter(({ size, bytes }) => size > 0 && bytes.byteLength > 0) : picked;
+      const tooBig = withBytes.find(({ size }) => size > FILE_BYTES);
+      if (tooBig) return { files: [], why: `${tooBig.name} is over ${bytes(FILE_BYTES)}, the most a message carries. Put it among your files instead.` };
+      if (desk.draft.files.length + withBytes.length > FILES) return { files: [], why: `A message carries ${FILES} files at most.` };
+      const read = withBytes.map(({ name, media, bytes }) => ({ name, media_type: media || "application/octet-stream", base64: toBase64(new Uint8Array(bytes)) }));
+      return { files: read, ...(empty && { why: `${empty.name} is empty. Choose a file with content.` }) };
+    });
   }
 
   const shared = isShared(named);
