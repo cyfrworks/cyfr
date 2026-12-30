@@ -17,7 +17,7 @@ use arca::{WallTime, WriteTx};
 use prima::{AthanorId, Refusal};
 
 use crate::Core;
-use crate::gate::{Footing, Reach, RecordId, STILL_AT_WORK};
+use crate::gate::{Footing, Reach, RecordId, STILL_AT_WORK, Unsaid};
 use crate::live::{Holder, holder};
 use crate::rows::DecisionRow;
 use crate::tables::RowsMut;
@@ -27,6 +27,7 @@ use crate::tables::RowsMut;
 const LAST: &str = "sanctum.taken";
 
 /// An admitted call that only takes away, until something is taken by it.
+/// Whoever answers it has this, and so has each transaction of it that waits.
 pub(crate) struct Taking {
     /// As the call was let in.
     row: DecisionRow,
@@ -35,6 +36,7 @@ pub(crate) struct Taking {
     reach: Reach,
     athanor: AthanorId,
     footing: Arc<Footing>,
+    pub(crate) unsaid: Unsaid,
     /// Its decision, once a transaction that took something has committed.
     written: OnceLock<RecordId>,
 }
@@ -45,6 +47,7 @@ impl Taking {
         once: bool,
         (reach, athanor): (Reach, AthanorId),
         footing: Arc<Footing>,
+        unsaid: Unsaid,
     ) -> Self {
         Self {
             row,
@@ -52,6 +55,7 @@ impl Taking {
             reach,
             athanor,
             footing,
+            unsaid,
             written: OnceLock::new(),
         }
     }
@@ -117,6 +121,7 @@ pub(crate) fn enters(
         let record = RecordId(row.id);
         tx.after_commit(move || {
             let _ = taking.written.set(record);
+            taking.unsaid.said();
         });
         Ok(())
     });
