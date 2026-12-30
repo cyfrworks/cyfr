@@ -361,6 +361,9 @@ test("each chat app is paired with what it needs beside its bot, and with nothin
     const sends = () => (send(dialog), home.sent.at(-1) as Json);
     return { choose, labels, sends };
   };
+  // Two whose names are seen the same are two choices.
+  await pair(["Bot", "B\u200bot"].map((name, nth) => ({ entry: fixtureId("ent", nth + 1), name, kind: "chat", state: "live" })));
+  assert.deepEqual(dialog.querySelectorAll("select")[1]?.querySelectorAll("option").map((option) => option.textContent), ["Bot (1 of 2)", "Bot (2 of 2)"]);
   const cases = [
     ["telegram", [], {}],
     ["slack", [["Connects with", [fixtureId("ent", 1), fixtureId("ent", 2)]]], { opened_with: fixtureId("ent", 2) }],

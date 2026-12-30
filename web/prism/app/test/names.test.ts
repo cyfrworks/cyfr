@@ -41,7 +41,7 @@ test("a title has nothing in it that nobody sees, which is what a home takes out
 });
 
 test("what reads alike is told apart as on a card of the home's", () => {
-  for (const { why, all, shown } of vectors.choices) assert.deepEqual(apart(all, []), shown, why);
+  for (const { why, all, shown } of vectors.choices) assert.deepEqual(apart(all), shown, why);
   for (const { why, all, shown } of vectors.credentials) assert.deepEqual(lendable(all), shown, why);
 });
 

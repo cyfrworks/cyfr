@@ -37,15 +37,15 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown): Listing
       const { runs } = await kernel.call("run.list", { ...(before ? { before } : {}), ...(entry.value.trim() ? { named: entry.value.trim() } : {}), ...(going.checked ? { open: true } : {}) });
       return { items: runs.runs, next: runs.next };
     },
-    (item) => {
-      const { run, entry, function: called, state, input, started_at } = item;
+    (item, _, started) => {
+      const { run, entry, function: called, state, input } = item;
       const reason = runReason(item);
       return row(
         el("span", { class: "mono" }, `${entry} ${called}`),
         metadata(
           erred(item) ? pill(ERRED, "bad") : statePill(state),
           cameOf(item),
-          when(started_at),
+          started,
           input !== undefined && el("code", { class: "metadata-detail" }, input),
           reason && el("span", { class: "metadata-detail" }, reason),
         ),
@@ -53,7 +53,8 @@ export function runs(ground: Ground, page: Page, afresh: () => unknown): Listing
       );
     },
     "No runs match this view.",
-    ({ run }) => run,
+    // A run has no name. When it started tells it from any other.
+    ({ run, started_at }) => [run, when(started_at)],
   );
   entry.addEventListener("change", () => void list.again());
   going.addEventListener("change", () => void list.again());

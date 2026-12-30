@@ -91,7 +91,7 @@ const field = (label: string, control: HTMLElement) => el("label", {}, el("span"
 const line = (attributes: Record<string, string> = {}) => el("input", { autocomplete: "off", ...attributes });
 /** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
 const hidden = () => line({ type: "password", required: "", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
-const choice = (options: readonly Choice[]) => el("select", {}, ...apart(options, []).map(([value, label]) => el("option", { value }, label)));
+const choice = (options: readonly Choice[]) => el("select", {}, ...apart(options).map(([value, label]) => el("option", { value }, label)));
 /** Has `select` offer `options` by what each is called: none is chosen for its person, and what they chose stays while it is there. */
 function offers(select: HTMLSelectElement, options: readonly Choice[]): void {
   const chosen = select.value;
