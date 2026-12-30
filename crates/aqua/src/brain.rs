@@ -276,19 +276,6 @@ pub(crate) fn showing(idem: &str) -> String {
     format!("{idem}:picture")
 }
 
-/// The tool the call `id` is of among `said`, as a program knows it.
-fn tool(said: &[Message], id: &CallId) -> String {
-    let mut calls = said.iter().rev().flat_map(|message| match message {
-        Message::Aqua { calls, .. } => calls.as_slice(),
-        Message::Person { .. }
-        | Message::Note { .. }
-        | Message::Context { .. }
-        | Message::Tool { .. } => &[],
-    });
-    let made = calls.find(|it| it.id == *id);
-    made.map_or_else(String::new, |it| aqua_core::to_model(&it.operation))
-}
-
 /// What of `request` a program is to be told. `unheard` says which of what
 /// the turn began with is the first its session was not told, counted from
 /// the oldest: none once this turn has told it all of that.
@@ -296,7 +283,7 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
     let said = &request.transcript.0;
     let newest = request.transcript.newest_picture();
     let newest = newest.map(|(at, call, picture)| {
-        let tool = tool(&said[..at], call);
+        let tool = request.transcript.tool_at(at);
         (
             at,
             Look {
@@ -329,7 +316,7 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
     let results = results.filter_map(|(at, message)| match message {
         Message::Tool { call, outcome } => Some(Came {
             call: &call.0,
-            tool: tool(&said[..at], call),
+            tool: request.transcript.tool_at(at),
             outcome,
             is_newest: newest.as_ref().is_some_and(|(newest, _)| *newest == at),
         }),
@@ -1001,6 +988,38 @@ mod tests {
             panic!("what the call came to")
         };
         assert!(came.contains("shown the picture itself"), "{came}");
+    }
+
+    /// A program may give a call the id of one in an earlier answer: what it
+    /// came to is said of its own tool, and so is the picture it looked at.
+    #[test]
+    fn a_program_is_told_of_its_own_tool_where_an_id_is_used_again() {
+        let mut asked = request(&["Hi".to_owned()], ToolList::default());
+        let id = || CallId("c1".to_owned());
+        asked.transcript.0.push(Message::Aqua {
+            body: String::new(),
+            calls: vec![ToolCall {
+                id: id(),
+                operation: "note.list".to_owned(),
+                args: "{}".to_owned(),
+                provider: None,
+            }],
+        });
+        asked.transcript.0.push(Message::Tool {
+            call: id(),
+            outcome: ToolOutcome::of(Value::from("nothing")),
+        });
+        let asked = looks(asked);
+        let told = telling(&asked, None);
+        let Next::Results(results) = &told.next else {
+            panic!("results")
+        };
+        assert!(in_words(results, Sight::Beside).contains("file-look (c1) came to:"));
+        let [BrainBlock::Text(words), _] = told.looks(Past::Heard).unwrap().blocks(Vec::new())
+        else {
+            panic!("words, and the picture")
+        };
+        assert!(words.contains("your call c1 (file-look)"), "{words}");
     }
 
     /// What goes before what a program is told next, as it reads that.
