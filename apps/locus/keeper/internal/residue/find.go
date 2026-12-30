@@ -59,6 +59,9 @@ func FindExcept(roots Roots, uid int, except string) (Found, error) {
 	var found Found
 	w := &walker{roots: roots, uid: uid, found: &found, except: except}
 	for _, dir := range roots.Dirs {
+		if w.leftOut(dir) {
+			continue
+		}
 		if err := w.root(dir); err != nil {
 			return Found{}, err
 		}
@@ -179,7 +182,26 @@ func (w *walker) dir(fd int, path string, dev uint64, depth int) error {
 // elsewhere is whether the folder at path, which owner owns, is one that no
 // space of the uid's has any part of.
 func (w *walker) elsewhere(path string, owner int) bool {
-	return w.roots.Lent != nil && w.roots.Lent(owner) || w.roots.Keepers != nil && w.roots.Keepers(path)
+	return owner != w.uid && w.roots.Lent != nil && w.roots.Lent(owner) || w.roots.Keepers != nil && w.roots.Keepers(path)
+}
+
+// leftOut is whether the mount at dir is, or is under, a folder that a walk
+// from above leaves out: it has a walk of its own, which would go through it.
+func (w *walker) leftOut(dir string) bool {
+	for path := dir; ; path = filepath.Dir(path) {
+		if path == w.except {
+			return true
+		}
+		// A folder that is not to be seen says nothing: the mount's own walk
+		// finds whether it can be opened.
+		var st unix.Stat_t
+		if unix.Lstat(path, &st) == nil && w.elsewhere(path, int(st.Uid)) {
+			return true
+		}
+		if path == filepath.Dir(path) {
+			return false
+		}
+	}
 }
 
 // readNames lists the directory open as fd, once.

@@ -95,9 +95,15 @@ func TestFindIsNotHeldUpByWhatOthersKeep(t *testing.T) {
 	if err := os.Mkdir(many, 0o755); err != nil {
 		t.Fatal(err)
 	}
+	deep := filepath.Join(many, "deep")
+	if err := os.Mkdir(deep, 0o755); err != nil {
+		t.Fatal(err)
+	}
 	for i := 0; i <= MaxVisited; i++ {
-		if err := syscall.Mknod(filepath.Join(many, strconv.Itoa(i)), syscall.S_IFREG|0o644, 0); err != nil {
-			t.Fatal(err)
+		for _, dir := range []string{many, deep} {
+			if err := syscall.Mknod(filepath.Join(dir, strconv.Itoa(i)), syscall.S_IFREG|0o644, 0); err != nil {
+				t.Fatal(err)
+			}
 		}
 	}
 	me := os.Getuid()
@@ -107,20 +113,32 @@ func TestFindIsNotHeldUpByWhatOthersKeep(t *testing.T) {
 	}{
 		"a folder of another uid the keeper lends": {Roots{Lent: func(uid int) bool { return uid == me }}, true},
 		"a folder the keeper alone writes":         {Roots{Keepers: func(path string) bool { return path == many }}, true},
-		"any other folder is searched":             {Roots{Lent: func(uid int) bool { return uid != me }, Keepers: func(path string) bool { return path == root }}, false},
+		"any other folder is searched":             {Roots{Lent: func(uid int) bool { return uid > me }, Keepers: func(path string) bool { return path == filepath.Join(root, "another") }}, false},
 	} {
-		c.roots.Dirs = []string{root}
-		found, err := Find(c.roots, me+1)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if found.Empty() != c.whole || found.Truncated == c.whole {
-			t.Errorf("%s: found %+v", name, found)
+		// The folder on its mount, a mount of its own there, and one under it.
+		for _, mounts := range [][]string{{root}, {root, many}, {root, filepath.Join(many, "deep")}} {
+			c.roots.Dirs = mounts
+			found, err := Find(c.roots, me+1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if found.Empty() != c.whole || found.Truncated == c.whole {
+				t.Errorf("%s, mounts %v: found %+v", name, mounts, found)
+			}
 		}
 	}
 	found, err := Find(Roots{Dirs: []string{root}, Lent: func(uid int) bool { return uid == me }}, me)
 	if err != nil || !reflect.DeepEqual(found.Paths, []string{many}) {
 		t.Errorf("the uid's own folder: %+v %v", found, err)
+	}
+	// What a uid left at a mount of its own folder's is found there too, and
+	// nothing of its disk is.
+	at := Roots{Dirs: []string{deep}, Lent: func(uid int) bool { return uid == me }}
+	if found, err := Find(at, me); err != nil || len(found.Paths) != MaxVisited {
+		t.Errorf("the uid's own on a mount: %d entries, %v", len(found.Paths), err)
+	}
+	if found, err := FindExcept(at, me, many); err != nil || !found.Empty() {
+		t.Errorf("a mount under the uid's disk: %+v, %v", found, err)
 	}
 }
 

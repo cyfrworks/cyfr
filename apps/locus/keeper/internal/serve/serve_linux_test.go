@@ -807,36 +807,58 @@ sleep 60`
 	}
 }
 
-// A spawn that lets everyone read its home, and keeps more files there than
-// a look for what a uid left goes through, keeps no other from starting.
-func TestOneSpawnsManyFilesKeepNoOtherFromStarting(t *testing.T) {
-	bound := residue.MaxVisited
-	residue.MaxVisited = 1000
-	t.Cleanup(func() { residue.MaxVisited = bound })
-	k := boundedKeeper(t)
-	theirs := filepath.Join(k.homes, "many")
-	if err := os.Mkdir(theirs, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i <= residue.MaxVisited; i++ {
-		if err := unix.Mknod(filepath.Join(theirs, strconv.Itoa(i)), unix.S_IFREG|0o644, 0); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if err := os.Chown(theirs, testPoolLast, testPoolLast); err != nil {
-		t.Fatal(err)
-	}
-	spawnID, uid, _ := k.spawn(t, "1", "sleep 60", map[string]string{}, true)
-	if uid != testPoolFirst {
-		t.Errorf("uid %d was drawn: the look before it set others aside", uid)
-	}
-	k.release(t, spawnID)
-	k.reply(t)
-	if released := k.reply(t); released["type"] != protocol.TypeReleased {
-		t.Fatalf("after its release: %v", released)
-	}
-	if st := k.s.pools["runner"].Stats(); st.Quarantined != 0 {
-		t.Fatalf("%d uids are set aside: %+v", st.Quarantined, st)
+// More files than a look for what a uid left goes through keep no spawn from
+// starting: a spawn's in a home it lets everyone read, or a home's people's
+// packs, whether their folder is on the kept root's mount or is one of its own.
+func TestWhatOthersKeepKeepsNoSpawnFromStarting(t *testing.T) {
+	const theirHome = "abcdefghijklmnop"
+	for name, at := range map[string]func(k *keeper, kept home.Kept) (dir string, owner int, mounts []string){
+		"another spawn's home": func(k *keeper, kept home.Kept) (string, int, []string) {
+			return filepath.Join(k.homes, "many"), testPoolLast, nil
+		},
+		"a home's packs": func(k *keeper, kept home.Kept) (string, int, []string) {
+			return filepath.Join(kept.Of(theirHome).Root, home.PacksDir), 0, nil
+		},
+		"a home's packs, a mount of their own": func(k *keeper, kept home.Kept) (string, int, []string) {
+			packs := filepath.Join(kept.Of(theirHome).Root, home.PacksDir)
+			return packs, 0, []string{packs}
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			bound := residue.MaxVisited
+			residue.MaxVisited = 1000
+			t.Cleanup(func() { residue.MaxVisited = bound })
+			k := boundedKeeper(t)
+			kept := home.Kept{Root: filepath.Join(filepath.Dir(k.homes), "kept"), First: testKeptFirst, Last: testKeptFirst}
+			if err := os.MkdirAll(kept.Of(theirHome).Root, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			dir, owner, mounts := at(k, kept)
+			if err := os.Mkdir(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			for i := 0; i <= residue.MaxVisited; i++ {
+				if err := unix.Mknod(filepath.Join(dir, strconv.Itoa(i)), unix.S_IFREG|0o644, 0); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := os.Chown(dir, owner, owner); err != nil {
+				t.Fatal(err)
+			}
+			k.s.roots = searched(residue.Roots{Dirs: append(k.s.roots.Dirs, mounts...)}, Config{Kept: &kept}, k.s.accounts)
+			spawnID, uid, _ := k.spawn(t, "1", "sleep 60", map[string]string{}, true)
+			if uid != testPoolFirst {
+				t.Errorf("uid %d was drawn: the look before it set others aside", uid)
+			}
+			k.release(t, spawnID)
+			k.reply(t)
+			if released := k.reply(t); released["type"] != protocol.TypeReleased {
+				t.Fatalf("after its release: %v", released)
+			}
+			if st := k.s.pools["runner"].Stats(); st.Quarantined != 0 {
+				t.Fatalf("%d uids are set aside: %+v", st.Quarantined, st)
+			}
+		})
 	}
 }
 

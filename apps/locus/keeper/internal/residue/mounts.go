@@ -140,7 +140,8 @@ type Roots struct {
 	// whomever they let read it.
 	Lent func(uid int) bool
 	// Keepers, where it is set, says a folder is one that the keeper alone
-	// writes: no walk opens it.
+	// writes: no walk opens it. Either is left out with all under it, whether a
+	// mount of its own or not.
 	Keepers func(path string) bool
 }
 
