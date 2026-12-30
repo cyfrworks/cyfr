@@ -542,7 +542,7 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 		p.forgets(o, node, one)
 		q.Secret = secret
 		if err = p.lists(ctx, o.home, node); err == nil {
-			is, q, err = p.tells(ctx, o.home, node, asksProvision, q, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Draw(o.home, node, p.self, heard) })
+			is, q, err = p.tells(ctx, o.home, node, asksProvision, q, true, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Draw(o.home, node, p.self, heard) })
 			term, epoch = q.Term, q.Epoch
 		}
 	}
@@ -624,18 +624,20 @@ func (p *Pool) lists(ctx context.Context, home, node string) error {
 // one before its hostd.db was put back, it is said once more by what is next there. Where it
 // knows the home by another's word it is shown, once, what those have signed that had the home
 // before.
-func (p *Pool) tells(ctx context.Context, home, node, kind string, q ask, draws func(heard *store.Behind) (term, epoch int64, err error)) (is reply, says ask, err error) {
-	// A home that has left this node is none of its own to say anything of but that it is known
-	// by this one's word no more: it has no opening of it, and shows nothing that would have its
-	// word count.
-	row, err := p.row(home)
-	left := errors.Is(err, store.ErrRemoved)
-	if err != nil && !left {
-		return is, q, err
+//
+// has is whether the home is this node's own. Of any other there is nothing to say but that it
+// is known by this one's word no more: how far this node knows it to have come is another's
+// opening, and nothing is shown that would have this one's word count.
+func (p *Pool) tells(ctx context.Context, home, node, kind string, q ask, has bool, draws func(heard *store.Behind) (term, epoch int64, err error)) (is reply, says ask, err error) {
+	if has {
+		row, err := p.row(home)
+		if err != nil {
+			return is, q, err
+		}
+		q.Opening = row.Generation
 	}
-	q.Opening = row.Generation
 	var heard *store.Behind
-	for behinds, shows := 0, p.Book != nil && !left; ; {
+	for behinds, shows := 0, has && p.Book != nil; ; {
 		if q.Term, q.Epoch, err = draws(heard); err != nil {
 			return is, q, err
 		}
@@ -836,7 +838,15 @@ func (p *Pool) takesBack(ctx context.Context, of seat) error {
 	if is {
 		return nil
 	}
-	came, _, err := p.tells(ctx, of.home, of.node, asksRevoke, ask{}, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Withdraw(of.home, of.node, heard) })
+	// It has been this node's own once it was open here. One that this node stands by for, or
+	// that is on its way here, has not been yet, whatever comes of that: nor has one that it
+	// tries to take over, or that was offered to it and does not come.
+	row, err := p.row(of.home)
+	if err != nil && !errors.Is(err, store.ErrRemoved) {
+		return err
+	}
+	has := row.Activation != ""
+	came, _, err := p.tells(ctx, of.home, of.node, asksRevoke, ask{}, has, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Withdraw(of.home, of.node, heard) })
 	if err != nil {
 		return err
 	}
@@ -844,6 +854,9 @@ func (p *Pool) takesBack(ctx context.Context, of seat) error {
 	// known there by this one's.
 	if came.Is != done && came.Is != own && came.Is != others {
 		return errors.New("it answers " + came.Is)
+	}
+	if !has && row.State == store.Moving {
+		return nil // Whose the home is by then is still to be said once it is open here.
 	}
 	return p.Rows.Ended(of.home, of.node)
 }

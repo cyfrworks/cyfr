@@ -118,7 +118,7 @@ func (p *Pool) erases(ctx context.Context, of seat) error {
 	if is {
 		return errors.New("the home is open")
 	}
-	came, _, err := p.tells(ctx, of.home, of.node, asksForget, ask{}, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Withdraw(of.home, of.node, heard) })
+	came, _, err := p.tells(ctx, of.home, of.node, asksForget, ask{}, true, func(heard *store.Behind) (int64, int64, error) { return p.Rows.Withdraw(of.home, of.node, heard) })
 	switch {
 	case err != nil:
 		return err
