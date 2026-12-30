@@ -165,11 +165,12 @@ impl Seeding {
         let account = identifier.to_owned();
         let args = DoorAllowArgs {
             account,
-            state: None,
+            // Nobody has come in by it.
+            seen: 0,
         };
         let sanctum = &self.open.sanctum;
         let allowed = call!(self.open, sanctum, by, DoorAllow, args, DoorHandlers::allow);
-        allowed.await.map(drop)
+        at::<String>(&allowed.await?, "/allowed/account").map(drop)
     }
 
     async fn shares(&mut self, asked: &Shared) -> Result<SharedThreadId, Failed> {

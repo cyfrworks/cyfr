@@ -63,6 +63,7 @@ fn people(rows: &Rows<'_, '_>, after: &str, now: u64) -> Result<DoorListAnswer, 
             erasable_at: from.filter(|from| now < *from),
             name: rows.name(person.id)?.map(Name::into_text),
             person: person.id,
+            revision: person.rev,
             state,
         });
     }
@@ -151,8 +152,7 @@ impl DoorHandlers for Sanctum {
         Box::pin(self.core.store.write(Lane::Normal, move |tx| {
             let by = administrator(&core, tx, &call)?;
             let args = call.args();
-            let (account, person) = allow(&core, tx, by.id, (&args.account, args.state))?;
-            Ok(DoorAllowAnswer::Allowed { account, person })
+            allow(&core, tx, by.id, (&args.account, args.seen))
         }))
     }
 

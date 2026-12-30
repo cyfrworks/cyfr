@@ -60,7 +60,7 @@ try {
   runners.push(ana);
   const theirs = await cell.accountOf("bea");
   await assert.rejects(cell.signsIn("bea"), /not_admitted/);
-  await admin.call("door.allow", { account: theirs.identifier });
+  await admin.call("door.allow", { account: theirs.identifier, seen: 0 });
   const bea = await Runner.of(await cell.signsIn("bea"));
   runners.push(bea);
   const [adminId, anaId, beaId] = await Promise.all([admin, ana.session, bea.session].map(personOf));

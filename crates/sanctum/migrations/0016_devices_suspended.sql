@@ -8,5 +8,5 @@ ALTER TABLE sanctum_devices ADD COLUMN suspended INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE sanctum_devices ADD COLUMN unread INTEGER NOT NULL DEFAULT 0;
 UPDATE sanctum_devices SET unread = put_out;
 UPDATE sanctum_devices SET suspended = 1
-    WHERE device_kid IN (SELECT device_kid FROM sanctum_link_peers WHERE state = 'suspended');
+    WHERE put_out = 1 AND device_kid IN (SELECT device_kid FROM sanctum_link_peers WHERE state = 'suspended');
 ALTER TABLE sanctum_link_peers DROP COLUMN unread;
