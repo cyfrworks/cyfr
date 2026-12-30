@@ -887,6 +887,17 @@ test("a decision that stands for many says how many more there were, and until w
   assert.ok(said[1]?.endsWith(when(at)), said[1]);
 });
 
+test("that something was read is no decision, and the list goes on to what is one", async () => {
+  const of = (decision: number, operation: string) => ({ decision, operation, title: operation === "thread.seen" ? "Mark as seen" : "Add this credential", actor: "person", admitted: true, came_to: "done", at: 1 });
+  // The newest page is of nothing else.
+  const all = [...Array.from({ length: 51 }, (_, nth) => of(60 - nth, "thread.seen")), of(9, "vault.put"), of(8, "thread.seen")];
+  const { ground: on, kernel } = await ground({ "decision.list": ({ before = 99 }: Json) => ({ decisions: { decisions: all.filter(({ decision }) => decision < before).slice(0, 50) } }) });
+  const made = await shown(settings(on, "home"));
+  await settle();
+  assert.deepEqual([made.classed("setting-meta").length, made.textContent.includes("Add this credential"), made.textContent.includes("Mark as seen")], [1, true, false]);
+  assert.deepEqual(kernel.asked("decision.list"), [{ limit: 50 }, { limit: 50, before: 11 }]);
+});
+
 test("a decision says what was asked, what came of it and why, in words a person reads", async () => {
   const at = Date.UTC(2026, 11, 30, 9, 0);
   const of = (came_to: string, more: Json = {}) => ({ decision: 1, operation: "vault.put", title: "Add this credential", actor: "person", admitted: true, came_to, at, ...more });
