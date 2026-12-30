@@ -80,7 +80,9 @@ fn how_much_of_an_answer_came_through_says_nothing_of_the_key() {
 }
 
 /// An event of a stream that its upstream keeps open is heard as it ends,
-/// whatever it says of the key: none of the key holds a line's end.
+/// whatever it says of the key: none of the key holds a line's end. This
+/// holds the line rule: were every byte kept back a set length, the event's
+/// end would wait for bytes that never come.
 #[test]
 fn an_event_of_a_stream_that_stays_open_is_heard_as_it_ends() {
     run(async {

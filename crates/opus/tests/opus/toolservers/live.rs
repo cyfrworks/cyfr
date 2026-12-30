@@ -102,7 +102,9 @@ fn streamed(id: &Value, result: &Value) -> String {
 
 /// A server may answer in a stream and keep it open for whatever it says
 /// next. Its answer is heard as it ends, though it holds the beginning of the
-/// key it was asked with.
+/// key it was asked with. This holds the teller to letting a line out as it
+/// ends: were all of an answer kept back a set length, the end of this one
+/// would wait for bytes that never come.
 #[tokio::test]
 async fn a_server_that_keeps_its_stream_open_is_heard_as_it_answers() {
     let authority = Authority::new();

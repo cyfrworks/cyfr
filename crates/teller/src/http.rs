@@ -584,11 +584,13 @@ fn is_encoded(headers: &HeaderMap) -> bool {
 
 /// A header's value with the credential masked as the body's bytes are: in
 /// one pass, the form that begins first. Of two forms that overlap, a text
-/// searched form by form would leave the beginning of the first one.
+/// searched form by form would leave the beginning of the first one. A value
+/// is whole, and none of it is told before all of it is: nothing is kept
+/// back for anybody to see.
 fn masked(mask: &Forms, value: &[u8]) -> Vec<u8> {
-    let mut lagging = mask.lagging();
-    let mut masked = lagging.push(value);
-    masked.extend(lagging.finish());
+    let mut stream = mask.stream();
+    let mut masked = stream.push(value);
+    masked.extend(stream.finish());
     masked
 }
 
