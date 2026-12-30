@@ -355,9 +355,8 @@ mod tests {
         Secret::new(text(&document[name]).to_owned())
     }
 
-    /// A case of the vectors as its person would have entered it, or none
-    /// for the kind no person enters.
-    fn entered(case: &Json) -> Option<Entered> {
+    /// A case of the vectors as its person would have entered it.
+    fn entered(case: &Json) -> Entered {
         let document: Json = serde_json::from_str(text(&case["document"])).unwrap();
         let binding: Binding = serde_json::from_value(case["binding"].clone()).unwrap();
         let typed = match binding.kind {
@@ -381,9 +380,9 @@ mod tests {
                     client_secret: secret(&document, "client_secret"),
                 }
             }
-            CredentialKind::Oauth => return None,
+            CredentialKind::Oauth => panic!("no person enters an account's tokens"),
         };
-        Some(Entered {
+        Entered {
             entry: binding.entry,
             revision: binding.revision,
             name: "A name".to_owned(),
@@ -392,7 +391,7 @@ mod tests {
             placement: binding.placement,
             disclosable: binding.disclosable,
             typed,
-        })
+        }
     }
 
     /// Every kind a person enters, sealed to the very bytes another
@@ -403,10 +402,7 @@ mod tests {
         let key = vectors.section("intake");
         let mut kinds = Vec::new();
         for case in vectors.cases("cases") {
-            let Some(entered) = entered(case) else {
-                assert_eq!(case["binding"]["kind"], "oauth");
-                continue;
-            };
+            let entered = entered(case);
             kinds.push(text(&case["binding"]["kind"]));
             let binding = &case["binding"];
             assert_eq!(binding["home"], "abcdefghijklmnop");
@@ -448,9 +444,7 @@ mod tests {
             DhP256HkdfSha256::derive_keypair(b"a key of this test's own 32bytes");
         let intake = intake_of(text(&key["kid"]), &b64::encode_url(&public.to_bytes()));
         for case in vectors.cases("cases") {
-            let Some(entered) = entered(case) else {
-                continue;
-            };
+            let entered = entered(case);
             let put = entered.seal(&intake, &FakeDraw::default()).unwrap();
             let mut args: Json = serde_json::from_str(put.args.as_str()).unwrap();
             let sealed: Sealed = serde_json::from_value(args["sealed"].take()).unwrap();
@@ -533,13 +527,13 @@ mod tests {
         }
         // A point that is none on the curve seals nothing.
         let off = intake_of("k", &b64::encode_url(&[4; 65]));
-        let entered = entered(&vectors.cases("cases")[0]).unwrap();
+        let entered = entered(&vectors.cases("cases")[0]);
         assert_eq!(entered.seal(&off, &FakeDraw::default()), Err(Unsealable));
     }
 
     #[test]
     fn nothing_typed_is_printed() {
-        let entered = entered(&own_vectors("teller_intake").cases("cases")[0]).unwrap();
+        let entered = entered(&own_vectors("teller_intake").cases("cases")[0]);
         assert!(!format!("{entered:?}").contains("sk-example"));
     }
 }

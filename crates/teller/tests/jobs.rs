@@ -335,9 +335,13 @@ impl Rig {
         }
     }
 
-    /// Opens the home and puts a secret in its keeping.
+    /// Opens the home and puts a secret in its keeping: an account, as its
+    /// provider granted it, and anything else as its person typed it.
     async fn keep(&self, binding: &Binding, document: &str) -> Envelope {
         let intake = self.open(1).await;
+        if binding.kind == CredentialKind::Oauth {
+            return self.teller.granted(binding, document);
+        }
         let sealed = seal_as_a_browser(&intake, binding, document.as_bytes());
         match self.seal(binding, sealed).await {
             Answer::Sealed { envelope } => envelope,
@@ -796,6 +800,25 @@ fn only_a_secret_sealed_for_this_binding_is_kept() {
         let sealed = seal_as_a_browser(&intake, &bundle, b"{\"code_verifier\":\"sample\"}");
         let answer = rig.seal(&bundle, sealed).await;
         assert!(matches!(answer, Answer::Sealed { .. }), "{answer:?}");
+        // An account is what the teller redeemed, whoever says which.
+        for (kind, document) in [
+            (CredentialKind::Oauth, "{\"access_token\":\"a\"}"),
+            (
+                CredentialKind::Oauth,
+                "{\"access_token\":\"a\",\"refresh_token\":\"b\"}",
+            ),
+        ] {
+            let mut account = binding_of(kind, "www.example.com", false);
+            for oauth in [account.oauth.clone(), None] {
+                account.oauth = oauth;
+                let sealed = seal_as_a_browser(&intake, &account, document.as_bytes());
+                assert_eq!(
+                    rig.seal(&account, sealed).await,
+                    refused(TellerRefusal::KindRefused),
+                    "{document}"
+                );
+            }
+        }
         // A verifier is the teller's own to draw.
         let client = binding_of(CredentialKind::OauthClient, "oauth2.example.com", false);
         for (document, is_kept) in [
