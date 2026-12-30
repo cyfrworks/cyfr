@@ -33,10 +33,6 @@ type vectors struct {
 		Callback string          `json:"callback" wire:"optional"`
 		Args     json.RawMessage `json:"args" wire:"optional"`
 		Error    *string         `json:"error"`
-		// Go is the Go reader's own answer where the two ends differ.
-		Go *struct {
-			Error string `json:"error"`
-		} `json:"go"`
 	} `json:"request_bodies"`
 	Answers []struct {
 		Why     string          `json:"why"`
@@ -109,16 +105,19 @@ func TestEveryRequestBodyReadsAsPrimaReadsIt(t *testing.T) {
 	if len(v.RequestBodies) < 20 {
 		t.Fatalf("%d bodies", len(v.RequestBodies))
 	}
-	differences := 0
 	for _, c := range v.RequestBodies {
-		if c.Go != nil {
-			differences++
-			if _, err := wirejson.Read([]byte(c.Body)); err == nil || err.Error() != c.Go.Error {
-				t.Errorf("%s: read with %v; Go refuses it %s", c.Why, err, c.Go.Error)
+		decoded, err := wirejson.Read([]byte(c.Body))
+		if errors.Is(err, wirejson.ErrTooDeep) {
+			// A body that is not read at all is malformed.
+			if c.Error == nil || *c.Error != ErrMalformed.Error() {
+				t.Errorf("%s: %v", c.Why, err)
 			}
 			continue
 		}
-		callback, args, err := ReadRequestBody(workerapi.Callbacks(), read(t, []byte(c.Body)))
+		if err != nil {
+			t.Fatalf("%s: %v", c.Why, err)
+		}
+		callback, args, err := ReadRequestBody(workerapi.Callbacks(), decoded)
 		switch {
 		case c.Error != nil:
 			if err == nil || err.Error() != *c.Error {
@@ -127,9 +126,6 @@ func TestEveryRequestBodyReadsAsPrimaReadsIt(t *testing.T) {
 		case err != nil || callback != c.Callback || written(t, args) != written(t, read(t, c.Args)):
 			t.Errorf("%s: %s %v, %v", c.Why, callback, args, err)
 		}
-	}
-	if differences == 0 {
-		t.Error("no body states the depth the two ends differ at")
 	}
 	if len(v.Requests) < 3 {
 		t.Fatalf("%d requests", len(v.Requests))

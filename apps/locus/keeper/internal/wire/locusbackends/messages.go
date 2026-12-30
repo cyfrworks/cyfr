@@ -516,7 +516,7 @@ func ReadHealth(body []byte) *ReadError {
 }
 
 // readObject is Prima's object/1. A document nested deeper than
-// wirejson.MaxDepth, which Jason would read on, is not_json here.
+// wirejson.MaxDepth is not_json.
 func readObject(body []byte) (map[string]any, *ReadError) {
 	wire, err := wirejson.Object(body)
 	if err != nil {

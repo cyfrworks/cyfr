@@ -17,6 +17,7 @@
 mod asks;
 mod mind;
 mod rests;
+mod size;
 mod words;
 
 use std::sync::atomic::Ordering;
