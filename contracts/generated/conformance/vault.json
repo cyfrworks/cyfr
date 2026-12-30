@@ -2073,6 +2073,21 @@
           "most": {
             "entry": {
               "entry": {
+                "client": {
+                  "exchange_url": {
+                    "$repeat": [
+                      "a",
+                      512
+                    ]
+                  },
+                  "id": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "sign_in_url": {
+                    "$repeat": [
+                      "a",
+                      512
+                    ]
+                  }
+                },
                 "default": true,
                 "destination": {
                   "hosts": {
@@ -2108,6 +2123,14 @@
                 "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "provider": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "revision": 9007199254740991,
+                "scopes": {
+                  "$repeat": [
+                    [
+                      "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                    ],
+                    64
+                  ]
+                },
                 "state": "revoked"
               }
             }
@@ -5197,6 +5220,7 @@
               "port": 65535,
               "scheme": "http"
             },
+            "disclosable": true,
             "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
@@ -5242,6 +5266,7 @@
               "port": 65535,
               "scheme": "http"
             },
+            true,
             "ent_01a09fee-045b-770b-b745-a62792bb8798",
             "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           ],
@@ -6026,6 +6051,29 @@
           },
           "expect": "refused",
           "why": "destination a text"
+        },
+        {
+          "args": {
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "accepted",
+          "why": "disclosable left out"
+        },
+        {
+          "args": {
+            "disclosable": null,
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "disclosable null"
+        },
+        {
+          "args": {
+            "disclosable": "true",
+            "entry": "ent_01a09fee-045b-770b-b745-a62792bb8798"
+          },
+          "expect": "refused",
+          "why": "disclosable a text"
         },
         {
           "args": {},

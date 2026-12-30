@@ -7,7 +7,7 @@ use prima::teller::OauthBinding;
 
 use super::*;
 use crate::grants::NO_GRANT;
-use crate::rows::{AskedGrant, EntryRow, EntryState, Subject};
+use crate::rows::{AskedGrant, EntryRow, EntryState};
 use crate::shares::Sharing;
 use crate::tables::RowsMut;
 use crate::vault::{Keeping, NO_ENTRY};
@@ -54,7 +54,7 @@ impl Keeping for Allow {
     ) -> Result<(), Refusal> {
         self.entry(rows, athanor, entry)?.ok_or(NO_ENTRY)?;
         lock(&self.rights.0).vault.remove(&entry);
-        self.end_of(rows, athanor, &Subject::Entry(entry))
+        self.end_of(rows, athanor, entry)
     }
 
     /// Nobody is at a provider's page.

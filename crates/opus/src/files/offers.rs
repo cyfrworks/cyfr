@@ -19,9 +19,8 @@
 use std::sync::Arc;
 
 use arca::{
-    BlobRef, Blobs, Charge, Consumer, ConsumerSpec, Delivered, HolderId, Lane, Params, Reaction,
-    Record, Row, ScopedRead, ScopedTx, SeatCheck, SharedTx, StandingRev, StoreError, Tx, Value,
-    WriteTx,
+    BlobRef, Blobs, Charge, Consumer, ConsumerSpec, Delivered, HolderId, Lane, Reaction, Record,
+    Row, ScopedRead, ScopedTx, SeatCheck, SharedTx, StandingRev, StoreError, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::flow::Widening;
@@ -33,7 +32,7 @@ use prima::{
 use sanctum::asking;
 use sanctum::cards::{Checked, Fact, Line, LineKind};
 use sanctum::{
-    Admitted, Clearance, Execution, Left, Repeat, SEAT_CHANGED, Said, Sanctum, SeatChanged, Seated,
+    Admitted, Clearance, Execution, Repeat, SEAT_CHANGED, Said, Sanctum, SeatChanged, Seated,
 };
 
 use super::sweep::{self, Kind};
@@ -211,48 +210,20 @@ pub(super) fn find(rows: &impl ScopedRead, id: OfferId) -> Result<Offer, Refusal
     whole(rows).pop().ok_or(NO_OFFER)
 }
 
-/// One of the two of an offer, as whom it is ended: by their seat, or once
-/// they left or its time came as what they had begun.
-pub(super) trait Ends {
-    fn ends(&self, params: impl Params) -> Result<(), StoreError>;
-    fn lets_go(&self, holder: HolderId) -> Result<(), StoreError>;
-}
-
-impl Ends for SharedTx<'_, '_> {
-    fn ends(&self, params: impl Params) -> Result<(), StoreError> {
-        self.run(END_OFFER, params).map(drop)
-    }
-
-    fn lets_go(&self, holder: HolderId) -> Result<(), StoreError> {
-        self.release_blob(holder)
-    }
-}
-
-impl Ends for Left<'_, '_> {
-    fn ends(&self, params: impl Params) -> Result<(), StoreError> {
-        self.run(END_OFFER, params).map(drop)
-    }
-
-    fn lets_go(&self, holder: HolderId) -> Result<(), StoreError> {
-        self.release_blob(holder)
-    }
-}
-
-/// Ends the open offer `id` as `state`, which lets its copies go and gives
-/// its sender back what they were charged. It is asked by one of its two.
+/// Ends the open offer `id` as `state`, by the seat of one of its two, which
+/// lets its copies go and gives its sender back what they were charged.
 pub(super) fn ends(
     tx: &WriteTx<'_>,
-    by: &impl Ends,
+    rows: &SharedTx<'_, '_>,
     id: OfferId,
     state: OfferState,
 ) -> Result<(), Refusal> {
-    let offer = id.to_string();
-    let ended = [
-        ("state", Value::Text(state.name())),
-        ("offer_id", Value::Text(&offer)),
-    ];
-    by.ends(ended)?;
-    by.lets_go(holder(id))?;
+    rows.end(END_OFFER, &id.to_string(), state.name())?;
+    is_over(tx, id)
+}
+
+/// Nobody waits for the end of the offer `id` any more.
+pub(super) fn is_over(tx: &WriteTx<'_>, id: OfferId) -> Result<(), Refusal> {
     let home = tx.home::<OpusTables>();
     sweep::settled(&home, Kind::Offer, id)?;
     home.signal(OFFER_CHANGED);
@@ -709,7 +680,10 @@ impl Consumer for LostSeats {
         let home = tx.home::<OpusTables>();
         let over = sweep::offers_before(&home, of, left.person(), ENDED_AT_ONCE)?;
         for id in &over {
-            ends(tx, &left, *id, OfferState::Ended)?;
+            if let Some(theirs) = left.ending(tx, END_OFFER, &id.to_string())? {
+                tx.end(theirs)?;
+            }
+            is_over(tx, *id)?;
         }
         Ok(if over.len() == ENDED_AT_ONCE {
             Reaction::More

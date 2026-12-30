@@ -59,7 +59,7 @@ func TestControlAndRelayAreTheLastStreams(t *testing.T) {
 	if stream, _, err := Read(&buf, make([]byte, MaxPayload)); err != nil || stream != StreamRelay {
 		t.Fatalf("relay frame = %d %v", stream, err)
 	}
-	if err := Write(io.Discard, StreamRelay+1, nil); !errors.Is(err, ErrUnknownStream) {
+	if err := Write(io.Discard, StreamTaken+1, nil); !errors.Is(err, ErrUnknownStream) {
 		t.Fatalf("the stream after the relay was accepted: %v", err)
 	}
 }
