@@ -16,7 +16,7 @@ use arca::{
 use prima::digest::Digest;
 use prima::json::{self, Members};
 use prima::op::{
-    Bound, Bounded, CameTo, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Replay,
+    Bound, Bounded, CameTo, Fresh, IdempotencyKey, Measure, Misread, OutOfBounds, Reduces, Replay,
     ScopeClass,
 };
 use prima::task::{BoxFuture, Canceller, Token};
@@ -163,6 +163,11 @@ impl Session {
     /// this.
     pub fn revoked(&self) -> &Token {
         &self.going.revoked
+    }
+
+    /// When it is over, by the time of the home whose rows `clock` has.
+    pub fn ends(&self, clock: &Store) -> Ends {
+        Ends::of(&self.going, clock)
     }
 }
 
@@ -1524,6 +1529,29 @@ impl Gate {
         Ok((subject, basis, revoked.ok_or(NOBODY)?, reach))
     }
 
+    /// Whether `call` of `name` by `caller` only takes authority away, as the
+    /// home stands now: by what its operation declares, and by what it says
+    /// where that decides. Whoever takes in no more of a caller's calls asks
+    /// this of one, and takes it all the same. It lets nobody in, and nothing
+    /// of it is written down. False for one that cannot be looked at.
+    pub async fn only_takes_away(&self, caller: &Caller, name: &OpName, call: &RawCall) -> bool {
+        let (Some(decl), Some(person)) = (self.catalog.operation(name), caller.person()) else {
+            return false;
+        };
+        match decl.reduces_authority {
+            Reduces::Yes => return true,
+            Reduces::No => return false,
+            Reduces::ByCard | Reduces::ByArguments => {}
+        }
+        let (core, via, said) = (self.core.clone(), caller.standing(), call.args.clone());
+        let read = self.core.store.read(move |tx| {
+            let rows = core.rows(tx);
+            let found = core.judge.whose(&rows, person, via)?;
+            room::only_takes_away(&core, &rows, decl, &found, &said)
+        });
+        read.await.unwrap_or(false)
+    }
+
     /// Makes one call by name, from any plane. A name the catalog does not
     /// have is refused here, and whoever owns any other admits the call and
     /// answers it.
@@ -1907,8 +1935,38 @@ pub struct Ends {
 }
 
 impl Ends {
+    pub(crate) fn of(going: &Arc<Going>, clock: &Store) -> Self {
+        Self {
+            revoked: going.revoked.clone(),
+            at: Some(going.expires_at()),
+            going: Some((going.clone(), clock.clone())),
+        }
+    }
+
+    /// The same, or once `revoked` is cancelled.
+    #[must_use]
+    pub fn or(mut self, revoked: &Token) -> Self {
+        self.revoked = self.revoked.or(revoked);
+        self
+    }
+
+    /// Of a right that no time ends.
+    pub fn by(revoked: Token) -> Self {
+        Self {
+            revoked,
+            ..Self::default()
+        }
+    }
+
+    /// When it ends by itself, as it stands now: a session that a device
+    /// unlocked goes on for as long as the device does.
+    pub fn expires_at(&self) -> Option<WallTime> {
+        let going = self.going.as_ref();
+        going.map(|(it, _)| it.expires_at()).or(self.at)
+    }
+
     /// Whether either has come.
-    pub(crate) fn have_come(&self) -> bool {
+    pub fn have_come(&self) -> bool {
         let going = self.going.as_ref();
         self.revoked.is_cancelled() || going.is_some_and(|(it, clock)| it.is_over(clock.now()))
     }
