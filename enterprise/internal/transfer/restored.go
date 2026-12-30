@@ -82,6 +82,8 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 		next.From, next.To, next.State, next.Predecessor, next.Claimed, next.KID = e.self, is.Node, store.TransferHandedOff, is.Opening, 0, ""
 		if sent != nil {
 			next.ID, next.KID = id, sent.KID
+		} else if here == "" {
+			next.State = store.TransferRouted // Nothing of it is here that could be missed there.
 		} else if next.To, err = e.whom(ctx, row.Home, is.Node); err != nil {
 			return "", err
 		} else {
@@ -109,6 +111,9 @@ func (e *Transfers) settles(ctx context.Context, t *under, row store.Transfer, w
 		return e.comes(ctx, t, row, is, here, word)
 	case restored.Elsewhere:
 		if row.To != e.self {
+			if here == "" {
+				return NotOurs, e.gives(ctx, t, "nothing of the home is here, and it is another node's by its claim", false)
+			}
 			if e.rests {
 				break // Nobody is heard yet.
 			}
