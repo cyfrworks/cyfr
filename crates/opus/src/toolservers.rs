@@ -30,14 +30,16 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use arca::{AthanorGrant, Lane, ScopedRead, WriteTx};
+use arca::{AthanorGrant, Lane, ScopedRead, StoreError, WriteTx};
 use prima::dest::{Method, Scheme, Target};
 use prima::json;
 use prima::net;
+use prima::op::Bounded;
 use prima::teller::Template;
-use prima::{Class, Generation, Operation, Reason, Refusal, RunId};
-use sanctum::cards::{self, Confirmed, Defined};
+use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
+use sanctum::cards::{self, Also, Confirmed, Defined};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
+use serde::de::DeserializeOwned;
 use tokio::time::Instant;
 
 use crate::core::Url;
@@ -47,8 +49,9 @@ use crate::mcp::client::{Client, Greeted, Use, Used};
 use crate::mcp::{Unanswered, marks};
 use crate::ops::toolserver::{Address, At, Attached, Kept, ServerState};
 use crate::ops::{
-    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverDelete, ToolserverList,
-    ToolserverListAnswer, ToolserverUpdate, toolserver,
+    ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateArgs, ToolserverDelete,
+    ToolserverInspect, ToolserverInspectAnswer, ToolserverList, ToolserverListAnswer,
+    ToolserverUpdate, ToolserverUpdateArgs, toolserver,
 };
 use crate::tables::OpusTables;
 use crate::{Opus, Programs};
@@ -244,6 +247,71 @@ pub(crate) fn declared(
     }))
 }
 
+/// What a confirmation of a server shows beside what its person said of it:
+/// that every tool is meant where they named none, and how the server was
+/// wherever the change allows more. It is the server they looked at, and
+/// `update` changes no other.
+pub(crate) fn beside(
+    rows: &impl ScopedRead,
+    operation: &OpName,
+    args: &str,
+) -> Result<Vec<Also>, Refusal> {
+    let also = |name, label, value| Also { name, label, value };
+    let every = |tools: &Option<Vec<String>>| {
+        let every = || also("tools", "Tools", "Every tool it offers".to_owned());
+        tools.is_none().then(every)
+    };
+    if *operation == ToolserverCreate::NAME {
+        let args: ToolserverCreateArgs = said(args)?;
+        return Ok(every(&args.tools).into_iter().collect());
+    }
+    if *operation != ToolserverUpdate::NAME {
+        return Ok(Vec::new());
+    }
+    let args: ToolserverUpdateArgs = said(args)?;
+    let was = rows::server(rows, &args.server)?.ok_or(NO_SERVER)?;
+    if was.revision != args.seen {
+        return Err(CHANGED_SINCE);
+    }
+    let mut shown: Vec<Also> = every(&args.tools).into_iter().collect();
+    if let Some(patterns) = &was.patterns
+        && !tools::are_offered(Some(patterns), args.tools.as_deref())
+    {
+        let named = patterns.join(", ");
+        let named = match named.chars().count() {
+            ..=MAX_LINE_CHARS => named,
+            _ => format!("{} by their names", patterns.len()),
+        };
+        shown.push(also("tools_until_now", "Tools until now", named));
+    }
+    let (place, credential) = reached(&args.at);
+    let (place_was, credential_was) = reached(&was.at);
+    // At another place all that is said of it is new.
+    if place != place_was {
+        shown.push(also("at_until_now", "At until now", place_was));
+    } else if credential.is_some() && credential != credential_was {
+        let was = credential_was.map_or("None".to_owned(), |entry| entry.to_string());
+        shown.push(also("entry_until_now", "Credential until now", was));
+    }
+    Ok(shown)
+}
+
+/// The arguments the Gate read already, as it wrote them down.
+fn said<A: DeserializeOwned + Bounded>(args: &str) -> Result<A, StoreError> {
+    prima::op::read(args).map_err(|_| StoreError::Internal)
+}
+
+/// Where a server is, for its person to read, and the credential it is given.
+fn reached(at: &At) -> (String, Option<EntryId>) {
+    match at {
+        At::Program(program) => (format!("The program {program}"), None),
+        At::Url(Address { url, attached }) => (
+            url.clone(),
+            attached.as_ref().map(|attached| attached.entry),
+        ),
+    }
+}
+
 pub struct ToolServers<'o> {
     pub(crate) opus: &'o Opus,
 }
@@ -360,6 +428,20 @@ impl ToolServers<'_> {
         Ok(Kept {
             server: changed.name,
             revision: changed.revision,
+        })
+    }
+
+    /// One server of `rows` as `update` takes it.
+    pub(crate) fn inspected(
+        rows: &impl ScopedRead,
+        op: &Admitted<ToolserverInspect>,
+    ) -> Result<ToolserverInspectAnswer, Refusal> {
+        let server = rows::server(rows, &op.args().server)?.ok_or(NO_SERVER)?;
+        Ok(ToolserverInspectAnswer::Server {
+            server: server.name,
+            revision: server.revision,
+            at: server.at,
+            tools: server.patterns,
         })
     }
 

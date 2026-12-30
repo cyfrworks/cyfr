@@ -26,6 +26,12 @@ export interface ToolserverDeleteArgs {
 }
 export type ToolserverDeleteAnswer = { deleted: { server: Name } };
 
+/** How a tool server of yours is reached, and what it may offer. */
+export interface ToolserverInspectArgs {
+  server: Name;
+}
+export type ToolserverInspectAnswer = { server: { at: At; revision: Revision; server: Name; tools?: Patterns } };
+
 /** The tool servers you connected, what one of them offers, or one of its tools. */
 export interface ToolserverListArgs {
   after?: ToolName;
@@ -93,6 +99,7 @@ export interface Operations {
   "toolserver.call": { args: ToolserverCallArgs; answer: ToolserverCallAnswer };
   "toolserver.create": { args: ToolserverCreateArgs; answer: ToolserverCreateAnswer };
   "toolserver.delete": { args: ToolserverDeleteArgs; answer: ToolserverDeleteAnswer };
+  "toolserver.inspect": { args: ToolserverInspectArgs; answer: ToolserverInspectAnswer };
   "toolserver.list": { args: ToolserverListArgs; answer: ToolserverListAnswer };
   "toolserver.update": { args: ToolserverUpdateArgs; answer: ToolserverUpdateAnswer };
 }
@@ -132,6 +139,15 @@ export const operations = {
         "server": "Server"
       },
       "title": "Disconnect this server"
+    }
+  },
+  "toolserver.inspect": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "server": "Server"
+      },
+      "title": "How this server is set up"
     }
   },
   "toolserver.list": {

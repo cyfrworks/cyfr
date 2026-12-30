@@ -5,7 +5,7 @@
 // there are, what each offers, and one of its tools tried by hand.
 
 import { button, el } from "./dom.ts";
-import type { At } from "./gen/toolserver.ts";
+import type { At, Patterns } from "./gen/toolserver.ts";
 import { type Ground, Missing, Page, facts, part, pill, row, several } from "./parts.ts";
 
 const FIELDS = [
@@ -19,12 +19,33 @@ const FIELDS = [
 
 /** How a server is reached, as its person filled it in. */
 export function atOf({ url, program, entry, header, template }: Record<string, any>): At {
+  if (program && (url || entry)) throw new Missing("It is a program of yours, or at an address with its credential: clear the other.");
   if (program) return { program };
   if (!url) throw new Missing("Its address is missing, or the program it is.");
-  return { url: { url, ...(entry ? { attached: { entry, header: header ?? "authorization", ...(template ? { template } : {}) } } : {}) } };
+  if (entry && !header) throw new Missing("The header its credential goes in is missing.");
+  return { url: { url, ...(entry ? { attached: { entry, header, ...(template ? { template } : {}) } } : {}) } };
 }
 
-const toolsOf = ({ tools }: Record<string, any>) => (tools ? { tools: several(tools) } : {});
+const written = (tools: Patterns | undefined) => tools?.join(", ") ?? "";
+
+/** The tools a server may offer, as its person filled them in. Left as they were written, they are those there `were`. */
+function toolsOf({ tools }: Record<string, any>, were?: Patterns): { tools?: Patterns } {
+  if (!tools) return {};
+  return { tools: were && tools === written(were) ? were : several(tools) };
+}
+
+/** The form a server is changed by, filled in as it is. */
+function filledAs({ at, tools }: { at: At; tools?: Patterns }) {
+  const attached = "url" in at ? at.url.attached : undefined;
+  const is: Record<string, string> = {
+    url: "url" in at ? at.url.url : "",
+    program: "program" in at ? at.program : "",
+    // The credential alone where no template is said, which is not how a new one stands there.
+    ...(attached && { entry: attached.entry, header: attached.header, template: attached.template ?? "" }),
+    tools: written(tools),
+  };
+  return FIELDS.map((field) => ({ ...field, value: is[field.name] ?? field.value ?? "" }));
+}
 
 export function servers(ground: Ground, page: Page): void {
   const { kernel } = ground;
@@ -34,12 +55,13 @@ export function servers(ground: Ground, page: Page): void {
       const answer = await kernel.call("toolserver.list", {});
       return { items: "servers" in answer ? answer.servers.servers : [] };
     },
-    ({ server, reached, state, reason, tools, revision }, again) => {
+    ({ server, reached, state, reason, tools }, again) => {
       const reachedAt = "url" in reached ? reached.url : `Program: ${reached.program}`;
-      const change = () => {
-        // Which credential it takes is not said back: a server changed here is told anew.
-        const [url, program, ...rest] = FIELDS as [(typeof FIELDS)[number], (typeof FIELDS)[number]];
-        const form = page.form("toolserver.update", ["url" in reached ? { ...url, value: reached.url } : url, "program" in reached ? { ...program, value: reached.program } : program, ...rest], (filled) => ({ server, seen: revision, at: atOf(filled), ...toolsOf(filled) }), () => (shown.replaceChildren(), again()), `Change ${server}`);
+      const change = async () => {
+        const inspected = await page.does(() => kernel.call("toolserver.inspect", { server }));
+        if (!inspected) return;
+        const is = inspected.server;
+        const form = page.form("toolserver.update", filledAs(is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled, is.tools) }), () => (shown.replaceChildren(), again()), `Change ${server}`);
         form.setAttribute("open", "");
         shown.replaceChildren(form);
       };

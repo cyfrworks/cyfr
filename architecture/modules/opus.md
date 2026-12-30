@@ -85,12 +85,13 @@ Opus owns eight operation families, one file each in `contracts/catalog/` ([cont
 
 ### 3.2 Ports
 
-Opus integrates with Compendium, Sanctum, and Arca through three ports:
+Opus integrates with Compendium, Sanctum, and Arca through four ports:
 
 | Port | Direction | Purpose |
 |---|---|---|
 | `compendium::BuildRunner` | Opus implements | Executes a build order on Locus's builds role |
 | `sanctum::ToolProxy` | Opus implements | Resolves tools from an external tool server during admission |
+| `sanctum::Definitions` | Opus implements | Says what a change to a tool server widens, for its confirmation |
 | `arca::ConsumerSpec` | Opus implements | Declares Opus's outbox consumers and their cursors |
 
 Each port is held as `Arc<dyn …>`, so async methods return boxed futures to stay object-safe.
@@ -240,6 +241,8 @@ Each trigger stores its own `standing_id` owned by its person (and no permission
 ### 4.9 Outside tool servers
 
 A single MCP client serves every external tool server, whether connected over a URL or via a program speaking MCP. Tools are exposed only after `ToolProxy` resolves them at admission. Authentication tokens live in the vault and are attached by Teller.
+
+`toolserver.update` replaces the whole of a server. What a person changes begins from `toolserver.inspect`, which answers its address or program, the credential attached to it by its entry, the tools it may offer, and its revision. The card of a change shows where the server was, which credential it had, and which tools it was kept to, wherever the change allows more (`sanctum::Definitions`).
 
 ### 4.10 Programs
 

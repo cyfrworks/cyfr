@@ -18,6 +18,7 @@ use prima::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::cards::Also;
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 use crate::people::Freshness;
@@ -29,6 +30,7 @@ pub struct Ports {
     pub fences: Arc<dyn ExecutionFences>,
     pub entries: Arc<dyn EntryFacts>,
     pub tools: Arc<dyn ToolProxy>,
+    pub definitions: Arc<dyn Definitions>,
     pub handlers: Arc<dyn Handlers>,
     pub directory: Arc<dyn DirectoryTransport>,
     /// How often that is asked, and how long the home goes without it.
@@ -173,6 +175,22 @@ pub struct ToolFacts {
     pub digest: Digest,
     /// The JSON Schema of its arguments, as its server wrote it.
     pub input_schema: String,
+}
+
+/// What the owner of what a person defines knows of a change to it that they
+/// are asked to sign for.
+pub trait Definitions: Send + Sync {
+    /// What a confirmation of `operation` shows beside its arguments `args`:
+    /// what they allow by leaving it out, and how the thing stands in `rows`
+    /// wherever they allow more than that. Nothing for an operation that is
+    /// another's. A change that cannot be made of the thing as it stands is
+    /// refused, and nobody is asked to sign for it.
+    fn beside(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        operation: &OpName,
+        args: &str,
+    ) -> Result<Vec<Also>, Refusal>;
 }
 
 /// A call on its way to whoever owns its name.

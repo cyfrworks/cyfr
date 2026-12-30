@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
 
-use arca::{Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
+use arca::{AthanorGrant, Head, OutboxRecord, RecordKind, ReserveState, StoreError, Tx, WriteTx};
 use prima::chat::{Credential, Platform};
 use prima::confirm::{Detail, Preview, Record, Reference};
 use prima::dest::{Destination, Method, Target};
@@ -851,6 +851,7 @@ pub(crate) fn fresh(
     channels::may_be_paired(&core.chats, &rows, found.athanor, decl, asked)?;
     let broadening = broadening(&rows, now, found, decl, asked)?;
     let naming = crate::devices::confirming(&rows, found.person, decl, asked)?;
+    let beside = beside(core, tx, found, decl, asked).map_err(|why| why.at(Stage::Fresh))?;
     let waiting = rows.cards_waiting(found.athanor).map_err(read)?;
     for row in waiting.into_iter().filter(of_this_call) {
         let row = current(&rows, row, now).map_err(read)?;
@@ -873,6 +874,7 @@ pub(crate) fn fresh(
     let mut also = crate::handlers::shown_too(core, found, decl, asked)?;
     also.extend(broadening);
     also.extend(naming);
+    also.extend(beside);
     let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     let preview = preview(home.clone(), athanor.name, decl, asked, &called, also)
         .map_err(|why| unshowable(&why))?;
@@ -910,6 +912,34 @@ pub(crate) fn fresh(
     };
     raise(&rows, &mut row).map_err(read)?;
     Err(GateRejection::confirm(card))
+}
+
+/// What a confirmation of `decl` shows beside its arguments of the thing it
+/// defines, as that thing's owner has it. Nobody is asked to sign for a change
+/// its owner would not make.
+pub(crate) fn beside<'x>(
+    core: &Core,
+    tx: &impl Tx<'x>,
+    found: &Found,
+    decl: &OpDecl,
+    asked: Arguments<'_>,
+) -> Result<Vec<Also>, Refusal> {
+    let args = json::write(&Value::Object(asked.0.clone()));
+    let own = entered(core, tx, found)?;
+    core.definitions
+        .beside(&tx.read_athanor(&own), &decl.name, &args)
+}
+
+/// The athanor of whoever was `found`, for what an owner above reads of it.
+fn entered<'x>(core: &Core, tx: &impl Tx<'x>, found: &Found) -> Result<AthanorGrant<'x>, Refusal> {
+    let basis = Basis {
+        found: *found,
+        session: None,
+        device: None,
+        execution: None,
+        reduces: false,
+    };
+    core.enter(tx, &basis)
 }
 
 /// Uses up the signature `admission` was repeated with: the card its
@@ -1317,14 +1347,7 @@ fn named(
             }
             // The tool as its server declares it: one declared anew is
             // another tool.
-            let basis = Basis {
-                found: *found,
-                session: None,
-                device: None,
-                execution: None,
-                reduces: false,
-            };
-            let grant = core.enter(tx, &basis)?;
+            let grant = entered(core, tx, found)?;
             let declared = core.tools.tool(&tx.read_athanor(&grant), server, tool);
             let declared = declared.map_err(Stop::Failed)?.ok_or(NO_TOOL)?;
             let said = (server, tool, declared.digest);

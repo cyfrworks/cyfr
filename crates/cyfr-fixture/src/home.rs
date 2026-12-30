@@ -11,11 +11,12 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use arca::{AthanorRead, DomainSpec, LeaseKeeper, Store};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
-use prima::{Catalog, Class, Mark, Operation, Reason, Refusal};
+use prima::{Catalog, Class, Mark, OpName, Operation, Reason, Refusal};
+use sanctum::cards::Also;
 use sanctum::{
-    Admitted, Caller, Chats, Custody, DirectoryTransport, Dispatch, Foundation, Freshness,
-    Handlers, Logged, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription, ToolFacts,
-    ToolProxy, Witness, unrepeatable,
+    Admitted, Caller, Chats, Custody, Definitions, DirectoryTransport, Dispatch, Foundation,
+    Freshness, Handlers, Logged, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription,
+    ToolFacts, ToolProxy, Witness, unrepeatable,
 };
 use serde_json::Value;
 
@@ -63,6 +64,17 @@ impl ToolProxy for Nobody {
         _tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
         Ok(None)
+    }
+}
+
+impl Definitions for Nobody {
+    fn beside(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _operation: &OpName,
+        _args: &str,
+    ) -> Result<Vec<Also>, Refusal> {
+        Ok(Vec::new())
     }
 }
 
@@ -146,6 +158,7 @@ impl Open {
             fences: Arc::new(compendium::ports::Fences),
             entries: Arc::new(compendium::ports::Facts),
             tools: Arc::new(Nobody),
+            definitions: Arc::new(Nobody),
             handlers: Arc::new(Nobody),
             directory: Arc::new(Logs(accounts)),
             freshness: Freshness::default(),

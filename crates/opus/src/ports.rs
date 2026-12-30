@@ -10,8 +10,9 @@ use arca::AthanorRead;
 use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
-use prima::{Generation, Refusal, RunId, ScopeSet};
-use sanctum::{Attached, BegunBy, ToolFacts, ToolProxy};
+use prima::{Generation, OpName, Refusal, RunId, ScopeSet};
+use sanctum::cards::Also;
+use sanctum::{Attached, BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
@@ -211,5 +212,19 @@ impl ToolProxy for ToolTable {
         tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
         crate::toolservers::declared(rows, server, tool)
+    }
+}
+
+/// What a person defined here, as their rows have it.
+pub struct DefinitionTable;
+
+impl Definitions for DefinitionTable {
+    fn beside(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        operation: &OpName,
+        args: &str,
+    ) -> Result<Vec<Also>, Refusal> {
+        crate::toolservers::beside(rows, operation, args)
     }
 }

@@ -192,6 +192,49 @@ test("a schedule, a webhook, a feed and a program are asked for as they were fil
   assert.equal(kernel.reading.size, 0);
 });
 
+test("a tool server is changed from how it is, and saved unchanged it stays so", async () => {
+  const entry = "ent_01a09fee-045b-770b-b745-a62792bb8798";
+  const url = "https://mcp.example/mcp";
+  const at = (attached?: Json) => ({ url: { url, ...(attached && { attached }) } });
+  const named = Array.from({ length: 3 }, (_, n) => `issues ${n}, all`);
+  const cases: Json[] = [
+    { at: at({ entry, header: "authorization", template: "Bearer {}" }), tools: ["search", "read_*"] },
+    // The credential alone in its header, which no new server is given unasked.
+    { at: at({ entry, header: "x-api-key" }) },
+    { at: at() },
+    { at: { program: "browser" }, tools: named },
+  ];
+  let is: Json = {};
+  const { ground: on, kernel } = await ground({ "toolserver.inspect": () => ({ server: { server: "search", revision: 7, ...is } }), "toolserver.update": { updated: { server: "search", revision: 8 } } });
+  const made = await shown(settings(on, "servers"));
+  const change = async (values: Record<string, string>) => {
+    made.button("Change").click();
+    await settle();
+    await fill(made, "Change search", values);
+    return kernel.asked("toolserver.update").at(-1);
+  };
+  for (is of cases) assert.deepEqual(await change({}), { server: "search", seen: 7, ...is });
+  assert.deepEqual(kernel.asked("toolserver.inspect"), cases.map(() => ({ server: "search" })));
+
+  is = cases[0] as Json;
+  assert.deepEqual(await change({ "Only these tools": "search" }), { server: "search", seen: 7, at: is.at, tools: ["search"] });
+  assert.deepEqual(await change({ "Only these tools": "" }), { server: "search", seen: 7, at: is.at });
+  // An address and a program are two servers, and neither is picked.
+  const sent = kernel.asked("toolserver.update").length;
+  await change({ "Or a program of yours": "browser" });
+  assert.equal(kernel.asked("toolserver.update").length, sent);
+  assert.match(form(made, "Change search").classed("trouble")[0]?.textContent ?? "", /clear the other/);
+});
+
+test("a tool server that cannot be read is not changed", async () => {
+  const { ground: on } = await ground({ "toolserver.inspect": refusal("server_not_found", "You have no server of this name.", "not_found") });
+  const made = await shown(settings(on, "servers"));
+  made.button("Change").click();
+  await settle();
+  assert.equal(form(made, "Change search"), undefined);
+  assert.equal(made.classed("trouble")[0]?.textContent, "You have no server of this name.");
+});
+
 test("a program is given a provider's key by the provider's own address, or another's", async () => {
   const { ground: on, kernel } = await ground({ "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);

@@ -159,6 +159,7 @@ impl Foundation {
 pub struct Ports {
     pub catalog: Catalog,
     pub entries: Arc<dyn EntryFacts>,       pub tools: Arc<dyn ToolProxy>,
+    pub definitions: Arc<dyn Definitions>,
     pub fences: Arc<dyn ExecutionFences>,   pub handlers: Arc<dyn Handlers>,
     pub directory: Arc<dyn DirectoryTransport>,
     pub custody: Custody,                   pub tasks: Arc<dyn Tasks>,
@@ -172,6 +173,7 @@ Each port in `Ports` is supplied by a higher layer or by `cyfrd` during startup 
 | `catalog` | Generated catalog table (`cyfrd`) | Closed set of generated operations and streams the Gate will admit |
 | `EntryFacts` | `compendium::ports::Facts` | Whether a release exists here, and its manifest digest. Reads only through the `AthanorRead` it receives and holds no state |
 | `ToolProxy` | `opus::ports::ToolTable` | The declaration of a tool offered by an external server, looked up by name. Reads only through the supplied transaction and holds no state |
+| `Definitions` | `opus::ports::DefinitionTable` | What a confirmation shows beside the arguments of a change to something a person defined, or why that change cannot be made (§4.10). Reads only through the supplied transaction and holds no state |
 | `ExecutionFences` | `cyfrd` over stateless `opus::ports::Fences` and `aqua::ports::Fences` | `holds(&AthanorRead, Execution) -> Result<bool, Refusal>`: verifies that a claimed run attempt or turn step fence is still live inside the caller's transaction. From the same row, `read_scopes(rows, execution)` answers what the execution has drawn on so far, and `place(rows, execution)` answers a turn's own thread and its `beside` (§4.12) |
 | `Handlers` | `cyfrd`'s roster | Routes an admitted call or stream subscription by name to its owning domain handler/stream source and returns the outcome |
 | `DirectoryTransport` | `cyfrd` | Fetches raw account directory log bytes over the pinned transport |
@@ -405,6 +407,7 @@ Every card follows one lifecycle state machine:
 
 - **Commit before stream:** Raising a card commits its row inside the requester's transaction and emits the `sanctum.card.raised` signal. The `system.cards` stream on the system lane reads those rows and delivers them to every surface that person has open; surfaces connecting later catch up from the open rows.
 - **Card payload and untrusted text:** A card holds its kind, owning person, requester, digest of what is asked, a preview of at most 32 labeled facts of at most 512 characters each, revision, and deadline. Prompt wording comes strictly from the catalog or manifest; external text lives in a dedicated untrusted field and is rendered inert.
+- **What a change widens:** A confirmation of a changed definition shows how the thing stood wherever the change allows more, and says so where leaving an argument out allows everything. The thing's owner answers both, for the revision the change was made from, through `Definitions`. A change that owner would refuse for its revision is refused before anyone signs.
 - **Single settlement operation:** Any card settles via `system.settle {card, revision, verdict}`, with `signed` beside a *sign*. The first settlement wins; a later attempt returns `conflict` with the recorded verdict.
 - **Strict ownership:** Only the person who owns the run, turn, or change may settle the card (for a shared resource, that is its owner). Nobody else—including an administrator—can view or settle it.
 - **One action, one card:** A person is never asked twice for the same action.

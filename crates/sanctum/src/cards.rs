@@ -568,10 +568,10 @@ pub(crate) type Called = BTreeMap<&'static str, String>;
 
 /// Something a card shows of a change that no argument of the call spells:
 /// what its owner makes of them.
-pub(crate) struct Also {
-    pub(crate) name: &'static str,
-    pub(crate) label: &'static str,
-    pub(crate) value: String,
+pub struct Also {
+    pub name: &'static str,
+    pub label: &'static str,
+    pub value: String,
 }
 
 /// What its person is shown of a call of `decl` before they sign for it: the
