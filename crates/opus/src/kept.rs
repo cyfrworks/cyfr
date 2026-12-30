@@ -291,13 +291,14 @@ fn drops_events(rows: &AthanorTx<'_, '_>, tree: &[String]) -> Result<bool, Store
         // Before the first there is.
         let mut upto = 0;
         loop {
-            let next = [run, ("after", stored(upto)), ("most", stored(SIZED))];
+            let most = SIZED.min(ROWS - many);
+            let next = [run, ("after", stored(upto)), ("most", stored(most))];
             let next: Vec<EventSize> = ScopedRead::many(rows, EVENT_BYTES, next)?;
             for EventSize(seq, has) in &next {
                 (upto, many, bytes) = (*seq, many + 1, bytes + has);
             }
-            let is_enough = many >= ROWS || bytes >= BYTES;
-            if !is_enough && next.len() as u64 == SIZED {
+            let is_enough = many == ROWS || bytes >= BYTES;
+            if !is_enough && next.len() as u64 == most {
                 continue;
             }
             if upto > 0 {
