@@ -90,32 +90,34 @@ func TestAFirstUpThatMakesNoSetupLinkStartsNothing(t *testing.T) {
 	}
 }
 
-// The first `cyfr up` says how the first person is set up: on this machine's
-// screen when the cyfr-screen service runs, after a reboot when it is enabled
-// and not running, otherwise through the setup link, from a phone or laptop
-// with Tailscale on for a tailnet address. A link at no browser address is said
-// as it opens on this computer, and over SSH with what brings that address to
-// the person's own. Any later start says the start and Prism's addresses alone.
+// The first `cyfr up` says how the first person is set up: through the setup
+// link at its browser address, from a phone or laptop with Tailscale on for a
+// tailnet's, or as it opens on this computer where it has none. Over SSH it is
+// always the one here, with what brings that address to the person's own
+// computer, and the browser's beside it: a proxy that is set may serve nothing
+// yet. Any later start says the start and Prism's addresses alone.
 func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4123\n" + testLinkLine + scenarioKeys
 	const tailnet = "CYFR_BROWSER=tailnet\nCYFR_HOST=cyfr.tail1234.ts.net\nCYFR_PUBLIC_URL=https://cyfr.tail1234.ts.net\nCYFR_TAILNET_NODE_ID=nTESTNODE1CNTRL\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
+	const proxy = "CYFR_BROWSER=proxy\nCYFR_HOST=cyfr.example.com\nCYFR_PUBLIC_URL=https://cyfr.example.com\nCYFR_PROXY_PUBLISH=127.0.0.1:4001\nCYFR_TRUSTED_PROXY_HOPS=1\nCYFR_PORT=4123\n" + testLinkLine + scenarioKeys
+	overSSH(t)
 	for _, c := range []struct {
-		name, env                string
-		enabled, active, display bool
-		later, remote            bool
-		after                    string
+		name, env     string
+		display       bool
+		later, remote bool
+		after         string
 		// opens is whether the setup link is said as it opens on this computer.
 		opens bool
 	}{
-		{name: "public", env: scenarioEnv, display: true, after: "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink},
-		{name: "public over SSH", env: scenarioEnv, remote: true, after: "Open https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink},
-		{name: "tailnet", env: tailnet, after: "Open https://cyfr.tail1234.ts.net/setup#" + madeToken + " on your phone or laptop, with Tailscale on, to set up its first person.\n" + lostLink},
+		{name: "public", env: scenarioEnv, display: true, after: "\nOpen https://cyfr.example.com/setup#" + madeToken + " to set up its first person.\n" + lostLink},
+		{name: "public over SSH", env: scenarioEnv, remote: true, after: besides("http://localhost:4000", "https://cyfr.example.com", madeToken, "")},
+		{name: "a proxy that serves nothing yet, over SSH", env: proxy, remote: true, after: besides("http://localhost:4123", "https://cyfr.example.com", madeToken, "")},
+		{name: "tailnet over SSH", env: tailnet, remote: true, after: besides("http://localhost:4000", "https://cyfr.tail1234.ts.net", madeToken, " on your phone or laptop, with Tailscale on,")},
+		{name: "tailnet", env: tailnet, after: "\nOpen https://cyfr.tail1234.ts.net/setup#" + madeToken + " on your phone or laptop, with Tailscale on, to set up its first person.\n" + lostLink},
 		{name: "local with a display", env: local, display: true, opens: true},
 		{name: "local with no display", env: local, opens: true},
 		{name: "local over SSH", env: local, remote: true, opens: true},
-		{name: "a screen to reboot into", env: local, enabled: true, after: "Now run sudo reboot. This screen opens setup at power-on.\n", opens: true},
-		{name: "a screen that runs", env: local, enabled: true, active: true, after: "Setup is on this screen (Ctrl+Alt+F1).\n", opens: true},
-		{name: "a later start", env: scenarioEnv, later: true, enabled: true},
+		{name: "a later start", env: scenarioEnv, later: true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newUpdateScenario(t, shippedCompose(t), nil)
@@ -125,11 +127,9 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 			}
 			s.answer("setup-link.out", "http://localhost/setup#"+madeToken+"\n")
 			stubLauncher(t, c.display, nil)
-			savedScreen, savedRemote := machine.screenService, machine.remote
-			t.Cleanup(func() { machine.screenService, machine.remote = savedScreen, savedRemote })
-			machine.screenService = func() (bool, bool, error) { return c.enabled, c.active, nil }
+			savedRemote := machine.remote
+			t.Cleanup(func() { machine.remote = savedRemote })
 			machine.remote = func() bool { return c.remote }
-			overSSH(t)
 			head, err := (&fakeEngine{s: s.engine, dir: s.project}).Head()
 			if err != nil {
 				t.Fatal(err)
@@ -146,9 +146,10 @@ func TestTheFirstUpSaysHowTheFirstPersonIsSetUp(t *testing.T) {
 				where += "  Prism in a browser:     " + head.PublicURL + "/\n"
 			}
 			want := "CYFR is running.\n"
-			if where += c.after; where != "" {
+			if where != "" {
 				want += "\n" + where
 			}
+			want += c.after
 			if at := "http://localhost:" + strconv.Itoa(head.Port); c.opens && c.remote {
 				want += tunnelledTo(at, madeToken)
 			} else if c.opens {
@@ -345,7 +346,7 @@ func TestASetupLinkOfACYFROnThisMachineAloneOpensHere(t *testing.T) {
 				if remote {
 					want = "\n" + sshLine + "\nThen open http://localhost:4000/setup#" + madeToken + " in a browser there to "
 				}
-				if !strings.Contains(out.String(), want) {
+				if !strings.Contains(out.String(), want) || command == "cyfr up" && !strings.HasSuffix(out.String(), "\n"+hereAlone) {
 					t.Errorf("%s printed\n%s\nwant %q", command, out.String(), want)
 				}
 			})
@@ -407,7 +408,7 @@ func TestTheFirstSetupLinkIsOneLineOfTheOutput(t *testing.T) {
 // what brings it to the person's own; one at a browser address opens anywhere.
 func TestASetupLinkOverSSH(t *testing.T) {
 	const local = "CYFR_BROWSER=none\nCYFR_HOST=localhost\nCYFR_PORT=4000\n" + testLinkLine + scenarioKeys
-	const tunnel = "This CYFR's address answers on this machine alone. On your own computer, run this and leave it open, with the name you reached this machine by:\n" + sshLine + "\n"
+	const tunnel = "http://localhost:4000 answers on this machine alone. On your own computer, run this and leave it open, with the name you reached this machine by:\n" + sshLine + "\n"
 	saved := machine.remote
 	t.Cleanup(func() { machine.remote = saved })
 	machine.remote = func() bool { return true }

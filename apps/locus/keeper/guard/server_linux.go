@@ -294,8 +294,9 @@ type route struct {
 	// route may hold.
 	sockets [2]uint64
 	// conn is the connection that made it; answered the names its names
-	// answered, read as they stopped, and passed and refused the
-	// connections its listener passed and refused, read once it has;
+	// answered and unnamed those of them it refused, read as they stopped,
+	// and passed and refused the connections its listener passed and refused,
+	// read once it has;
 	// failedAt when its withdrawal first failed, zero while none has; gone
 	// once its withdrawal is complete, after which no step acts on it again. A route is its own: its mark
 	// is its identity, never given twice, and a step names the route,
@@ -303,6 +304,7 @@ type route struct {
 	// one is gone.
 	conn     uint64
 	answered uint64
+	unnamed  uint64
 	passed   uint64
 	refused  uint64
 	failedAt time.Time
@@ -445,7 +447,8 @@ type server struct {
 	netns string
 	rng   netip.Prefix
 	maker routeMaker
-	// upstream is the island's resolver the routes' names are asked of.
+	// upstream is the island's resolver, which the names of a route that is
+	// not held to its hosts are asked of.
 	upstream string
 	// machines is why the guard routes no machine, "" where it routes them
 	// (probeMachines): its hello says it, and each machine's admit is
@@ -597,7 +600,7 @@ func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		r := s.routes[id][req.SpawnID]
-		if r == nil || r.gone {
+		if r == nil || r.gone || s.pending[r] {
 			return refuse("this connection holds no route for the spawn")
 		}
 		if !r.machine {
@@ -624,6 +627,7 @@ func (s *server) answer(id uint64, packet []byte, files []*os.File) Message {
 				Reason: "the guard could not change the route's reach, " + how + ": " + err.Error()}
 		}
 		r.reach, r.hosts = next.reach, next.hosts
+		r.names.know(knownOf(r))
 		return Message{Type: TypeChanged, SpawnID: req.SpawnID}
 	default:
 		// The lookup and every step of the withdrawal are taken under the
@@ -700,7 +704,7 @@ func (s *server) admit(id uint64, req Message, files []*os.File) (*route, error)
 	if err := s.maker.rules(r); err != nil {
 		return fail(fmt.Errorf("its rules: %w", err))
 	}
-	n, err := serveNames(r.udp, r.tcp, s.upstream)
+	n, err := serveNames(r.udp, r.tcp, knownOf(r), s.upstream)
 	if err != nil {
 		return fail(fmt.Errorf("its names: %w", err))
 	}
@@ -742,7 +746,7 @@ func (s *server) withdrawLocked(r *route) error {
 		return nil
 	}
 	if r.names != nil {
-		r.answered = r.names.answered.Load()
+		r.answered, r.unnamed = r.names.answered.Load(), r.names.refused.Load()
 	}
 	if err := s.undo(r); err != nil {
 		if r.failedAt.IsZero() {
@@ -762,7 +766,7 @@ func (s *server) withdrawLocked(r *route) error {
 		delete(s.ports, r.port)
 	}
 	s.taken[r.slot] = false
-	what := fmt.Sprintf("it answered %d names", r.answered)
+	what := fmt.Sprintf("it answered %d names, refusing %d of them", r.answered, r.unnamed)
 	if r.listens() {
 		what += fmt.Sprintf(", passed %d connections by name and refused %d", r.passed, r.refused)
 	}

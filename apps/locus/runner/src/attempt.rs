@@ -24,8 +24,8 @@
 //!    JSON form, whatever its type says, or `fail` with a sentence
 //!    (`crate::words`), marked `abandoned` when the runner stopped the
 //!    reagent's call, at its budget or a lost lease, or with the
-//!    status `refused` when the call document is not one the function
-//!    takes and nothing of the reagent ran (`End`). A result whose
+//!    status `refused` and a reason when the JSON boundary rejects the call
+//!    before the reagent runs (`End`). A result whose
 //!    complete is past the host's bound on a call's body
 //!    (`prima::locus::envelope::MAX_BODY_BYTES`) is closed with `fail` instead. Either
 //!    names what the attempt cannot know the effect of (`uncertain`): each
@@ -58,7 +58,7 @@ use prima::b64;
 use prima::digest::Digest;
 use prima::locus::authority::Authority;
 use prima::locus::envelope::Retry;
-use prima::locus::host_api::Callback;
+use prima::locus::host_api::{BoundaryRefusal, Callback};
 use prima::locus::worker::{Assignment, Token};
 use serde_json::{Map, Value};
 use zeroize::Zeroizing;
@@ -553,7 +553,7 @@ enum Run_ {
     Output(Json),
     Failed(String),
     /// Its call document was refused before anything of it ran.
-    CallRefused(String),
+    CallRefused(BoundaryRefusal),
     Stopped(String),
 }
 
@@ -796,7 +796,7 @@ async fn execute(
         // it, whichever of the two the attempt reads first.
         Err(Failure::Stopped) => Run_::Stopped(words::CANCELLED.to_owned()),
         Err(Failure::Refused(sentence)) => Run_::Failed(sentence),
-        Err(Failure::Call(sentence)) => Run_::CallRefused(sentence),
+        Err(Failure::Call(reason)) => Run_::CallRefused(reason),
     }
 }
 
@@ -833,7 +833,7 @@ async fn close(host: &Host, outcome: Run_) -> (Ended, Answer) {
     let end = match outcome {
         Run_::Output(mut output) => End::Completed(output.take_value()),
         Run_::Failed(sentence) => End::Failed(sentence),
-        Run_::CallRefused(sentence) => End::Refused(sentence),
+        Run_::CallRefused(reason) => End::Refused(reason),
         Run_::Stopped(sentence) => End::Abandoned(sentence),
     };
     let stopped = matches!(end, End::Abandoned(_));
@@ -909,9 +909,8 @@ pub enum End {
     Completed(Value),
     /// The run ended in this sentence.
     Failed(String),
-    /// The call itself was refused, its function or an argument, in this
-    /// sentence, before anything of the reagent ran.
-    Refused(String),
+    /// The boundary refused the call before anything of the reagent ran.
+    Refused(BoundaryRefusal),
     /// The runner stopped the reagent's call, in this sentence.
     Abandoned(String),
 }
@@ -937,7 +936,9 @@ impl End {
         uncertain: &Value,
     ) -> Map<String, Value> {
         let end = match self {
-            End::Refused(sentence) if *uncertain != Value::Array(vec![]) => End::Failed(sentence),
+            End::Refused(reason) if *uncertain != Value::Array(vec![]) => {
+                End::Failed(reason.message().to_owned())
+            }
             end => end,
         };
         let text = |text: &str| Value::String(text.to_owned());
@@ -954,10 +955,9 @@ impl End {
                 ("error", Value::String(sentence)),
                 ("abandoned", Value::Bool(false)),
             ],
-            End::Refused(sentence) => vec![
-                ("status", text("refused")),
-                ("error", Value::String(sentence)),
-            ],
+            End::Refused(reason) => {
+                vec![("status", text("refused")), ("reason", text(reason.name()))]
+            }
             End::Abandoned(sentence) => vec![
                 ("status", text("failed")),
                 ("error", Value::String(sentence)),

@@ -39,7 +39,9 @@ env:
 jobs:
   classify:
     name: The lane
-    runs-on: ubuntu-latest
+    # On arm64, as every job here that no processor matters to: a machine of
+    # that kind is mostly free at once, and one of the others is waited for.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     outputs:
       lane: ${{ steps.change.outputs.lane }}
@@ -54,7 +56,7 @@ jobs:
         || contains(format(' {0} ', steps.change.outputs.suites), ' prism-native ') }}
       run_account: ${{ contains(format(' {0} ', steps.change.outputs.suites), ' account ') }}
     env: &linker
-      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
+      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
       CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
     steps:
       - &checkout
@@ -71,8 +73,9 @@ jobs:
           [ -n "$channel" ] || { echo "::error::rust-toolchain.toml names no channel" >&2; exit 1; }
           rustup toolchain install "$channel" --profile minimal --component rustfmt,clippy
 
-      # The two programs as main built them from these sources: Cargo's cache is
-      # read, which takes over a minute, only where they have to be built.
+      # The two programs as main built them from these sources, for this
+      # processor. They are built from nothing where it has none, in less time
+      # than Cargo's cache is read in.
       - &tools
         name: Set out contracts-gen and workspace-check
         id: tools
@@ -81,25 +84,7 @@ jobs:
           path: |
             target/debug/contracts-gen
             target/debug/workspace-check
-          key: v2-lane-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'contracts/gen/**', 'crates/workspace-check/**') }}
-
-      # What the workspace depends on, as main built it of this lockfile with
-      # this release of Rust, or else of another: a change of either builds again
-      # what it changes alone. main takes no other's, since what it leaves would
-      # then hold both.
-      - &tools-cargo
-        name: Set out Cargo's cache
-        if: steps.tools.outputs.cache-hit != 'true'
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: &cargo-cached
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            target
-          key: v3-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
-          restore-keys: |
-            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock')) || '' }}
-            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-', runner.os) || '' }}
+          key: v2-lane-${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.toml', 'Cargo.lock', 'contracts/gen/**', 'crates/workspace-check/**') }}
 
       - &tools-built
         name: Compile contracts-gen and workspace-check
@@ -155,7 +140,7 @@ jobs:
   # What reads the tree and needs none of its crates built.
   rules:
     name: The tree's rules and its scripts
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     env: *linker
     steps:
@@ -176,7 +161,6 @@ jobs:
       # What the stage chooses its rows by, which it builds where they are not
       # marked as newer than their sources.
       - *tools
-      - *tools-cargo
       - *tools-built
 
       - name: Set the two programs as built of this checkout
@@ -199,7 +183,9 @@ jobs:
       fail-fast: false
       matrix:
         shard: [first, second]
-    env: *linker
+    env:
+      CARGO_TARGET_X86_64_UNKNOWN_LINUX_GNU_LINKER: ${{ github.workspace }}/scripts/measure/linker.sh
+      CYFR_LINK_LOG: ${{ github.workspace }}/target/links.log
     steps:
       - *checkout
 
@@ -207,11 +193,23 @@ jobs:
         if: needs.classify.outputs.packages != ''
         run: *rust-release
 
+      # What the workspace depends on, as main built it of this lockfile with
+      # this release of Rust, or else of another: a change of either builds again
+      # what it changes alone. main takes no other's, since what it leaves would
+      # then hold both.
       - name: Set out Cargo's cache
         id: cache
         if: needs.classify.outputs.packages != ''
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with: *cargo-cached
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            target
+          key: v3-cargo-${{ runner.os }}-${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}-${{ hashFiles('Cargo.toml', 'crates/**/Cargo.toml', 'contracts/gen/Cargo.toml') }}
+          restore-keys: |
+            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-{1}-', runner.os, hashFiles('rust-toolchain.toml', 'Cargo.lock')) || '' }}
+            ${{ github.ref != 'refs/heads/main' && format('v3-cargo-{0}-', runner.os) || '' }}
 
       # main's run builds every crate but the runner, which its suite builds by
       # itself (scripts/runner.sh), and so the cache it leaves is of all they
@@ -265,7 +263,7 @@ jobs:
     name: Prism
     needs: classify
     if: needs.classify.outputs.run_prism == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - *checkout
@@ -283,7 +281,7 @@ jobs:
     name: The account pages
     needs: classify
     if: needs.classify.outputs.run_account == 'true'
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 10
     steps:
       - *checkout
@@ -299,71 +297,40 @@ jobs:
 
   dependency-policy:
     name: Workspace dependency policy
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 15
     steps:
       - *checkout
       - *rust
 
-      - &cargo-deny-cache
-        name: Set out cargo-deny
+      - name: Set out cargo-deny
         id: cargo-deny
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cargo/bin/cargo-deny
-          key: ${{ runner.os }}-cargo-deny-0.22.3
+          key: ${{ runner.os }}${{ runner.arch == 'ARM64' && '-arm64' || '' }}-cargo-deny-0.22.3
 
-      - &cargo-deny
-        name: Set up cargo-deny
+      - name: Set up cargo-deny
         if: steps.cargo-deny.outputs.cache-hit != 'true'
         run: cargo install cargo-deny --version 0.22.3 --locked
 
       - name: Check dependency bans, licences and sources
         run: cargo deny --locked check bans licenses sources
 
-  # The native client's own workspace, both crates of it: a command that names
-  # none is of the host alone (apps/prism/Cargo.toml). The shell is compiled
-  # nowhere else, since scripts/stages.tsv runs where no WebView library is
-  # installed.
+  # The native client's own workspace, by the one job there is of it.
   prism-native:
     name: Prism's native client
     needs: classify
     if: needs.classify.outputs.run_prism_native == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - *checkout
-      - *rust
-
-      - name: Check formatting
-        run: cargo fmt --manifest-path apps/prism/Cargo.toml --all -- --check
-
-      # GTK and the rest of what the shell links are what it depends on.
-      - name: Set up the WebView library the shell is built with
-        run: |
-          scripts/ci/retry.sh sudo apt-get update
-          scripts/ci/retry.sh sudo apt-get install -y --no-install-recommends libwebkit2gtk-4.1-dev
-
-      - name: Lint the host and the shell
-        run: cargo clippy --manifest-path apps/prism/Cargo.toml --locked --workspace --all-targets -- -D warnings
-
-      - name: Compile their tests
-        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace --no-run
-
-      - name: Test them
-        run: cargo test --manifest-path apps/prism/Cargo.toml --locked --workspace
-
-      - *cargo-deny-cache
-      - *cargo-deny
-
-      - name: Check its dependency bans, licences and sources
-        run: cargo deny --manifest-path apps/prism/Cargo.toml --locked check bans licenses sources
+    uses: ./.github/workflows/suites.yml
+    with:
+      suites: prism-native
 
   verdict:
     name: Fast product verdict
     needs: [classify, rules, crates, prism, prism-native, account, dependency-policy]
     if: ${{ always() && !cancelled() }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - name: Check that the selected jobs passed

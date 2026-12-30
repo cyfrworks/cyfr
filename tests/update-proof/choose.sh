@@ -34,8 +34,6 @@
 #       the first after it on HEAD's first-parent line from which every commit
 #       to HEAD has HEAD's schema. It chooses nothing where the pin does not
 #       hold for HEAD and main, which is UPDATE_PROOF_MAIN or origin/main.
-#   published_releases
-#       Their tags, newest first, as GitHub lists them (gh).
 #   locus_name TREE
 #       The name scripts/image.sh of the checkout TREE has for its Locus image,
 #       which is one name for two trees whose Locus is made of the same.
@@ -45,11 +43,6 @@
 
 BASE_PIN="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/base"
 OPENING=crates/cyfrd/src/opening.rs
-
-published_releases() {
-  gh release list --repo cyfrworks/cyfr --exclude-drafts --limit 50 --json tagName,publishedAt \
-    -q 'sort_by(.publishedAt) | reverse | .[].tagName'
-}
 
 locus_name() { (cd "$1" && scripts/image.sh --undated --tag-only locus); }
 

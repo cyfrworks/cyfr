@@ -19,10 +19,7 @@ use super::question::{FieldType, Format, Offered, OutcomeKind, QuestionKind, Too
 use super::reason::reason;
 use super::value::{Id, MAX_VERSION_BYTES, program_version};
 use super::*;
-use crate::locus::members::Typed;
-
-/// The most entries of one list.
-const MAX_LIST: usize = <Id as Typed>::LISTED;
+use crate::locus::members::{LISTED, Typed};
 
 fn wire() -> Vectors {
     vectors("brain_wire")
@@ -108,7 +105,7 @@ fn the_bounds_are_the_vectors() {
     assert_eq!(bound("version"), VERSION);
     assert_eq!(bytes("max_line_bytes"), MAX_LINE_BYTES);
     assert_eq!(bytes("max_id_bytes"), MAX_ID_BYTES);
-    assert_eq!(bytes("max_list"), MAX_LIST);
+    assert_eq!(bytes("max_list"), LISTED);
     assert_eq!(bytes("max_detail_bytes"), MAX_DETAIL_BYTES);
     assert_eq!(bytes("max_question_bytes"), MAX_QUESTION_BYTES);
     assert_eq!(bytes("max_options"), MAX_OPTIONS);
@@ -225,8 +222,8 @@ fn of_type(wire: &Vectors, of: &str) -> (Vec<Value>, Vec<Value>) {
             ],
         ),
         "ids" => (
-            list(id(1), MAX_LIST),
-            vec![json!(vec!["a"; MAX_LIST + 1]), json!([""]), json!("a")],
+            list(id(1), LISTED),
+            vec![json!(vec!["a"; LISTED + 1]), json!([""]), json!("a")],
         ),
         "detail" => (
             vec![id(0), id(MAX_DETAIL_BYTES)],
@@ -276,19 +273,15 @@ fn of_type(wire: &Vectors, of: &str) -> (Vec<Value>, Vec<Value>) {
         "content" => {
             let block = json!({"type": "text", "text": "a"});
             let more = json!({"type": "text", "text": "a", "id": "b"});
-            let bad = vec![
-                json!([more]),
-                json!(["a"]),
-                json!(vec![&block; MAX_LIST + 1]),
-            ];
-            (list(block, MAX_LIST), bad)
+            let bad = vec![json!([more]), json!(["a"]), json!(vec![&block; LISTED + 1])];
+            (list(block, LISTED), bad)
         }
         "tools" => {
             let tool =
                 |name: usize| json!({"name": long(name), "description": "", "parameters": {}});
             let more = json!({"name": "a", "description": "", "parameters": {}, "strict": true});
             let bad = [json!([tool(0)]), json!([tool(129)]), json!([more])];
-            (list(tool(128), MAX_LIST), bad.to_vec())
+            (list(tool(128), LISTED), bad.to_vec())
         }
         "models" => {
             let model = json!({"id": "m", "name": "", "efforts": [""]});
@@ -297,14 +290,14 @@ fn of_type(wire: &Vectors, of: &str) -> (Vec<Value>, Vec<Value>) {
                 json!([{"id": "", "name": "", "efforts": []}]),
                 json!([{"id": "m", "name": "", "efforts": [1]}]),
             ];
-            (list(model, MAX_LIST), bad)
+            (list(model, LISTED), bad)
         }
         "choices" => {
             let bad = vec![
                 json!([{"id": "m"}]),
                 json!([{"id": "m", "name": "", "is": 1}]),
             ];
-            (list(json!({"id": "m", "name": ""}), MAX_LIST), bad)
+            (list(json!({"id": "m", "name": ""}), LISTED), bad)
         }
         "model_counts" => {
             let counts: Map<_, _> = counted(wire)
