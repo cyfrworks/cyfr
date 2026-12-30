@@ -21,6 +21,9 @@ pub(crate) enum Doing {
     /// What a step of the turn in this thread came to is decided and being
     /// committed.
     Committing(PersonId, ThreadId),
+    /// The program that thinks for the turn was written to by another session
+    /// of its own, and what the turn has read by that is not written yet.
+    WrittenTo(TurnId),
 }
 
 /// Each thing in hand, and how many do it.

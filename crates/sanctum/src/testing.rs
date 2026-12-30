@@ -519,8 +519,8 @@ struct Row {
     admitted: bool,
     /// When it came: it holds its key for as long as any call does.
     at: WallTime,
-    /// Once it was answered, with what the answer was read from.
-    ended: Option<Result<ScopeSet, Refusal>>,
+    /// Once it was answered, with what the answer was read from, or refused.
+    ended: Option<Result<ScopeSet, GateRejection>>,
 }
 
 impl Decisions {
@@ -536,7 +536,7 @@ impl Decisions {
                 ended: row
                     .ended
                     .clone()
-                    .map(|ended| ended.map(drop).map_err(|why| why.class)),
+                    .map(|ended| ended.map(drop).map_err(|why| why.class())),
             })
             .collect()
     }
@@ -559,7 +559,7 @@ impl Decisions {
             ended: None,
         };
         let written = match decided {
-            Decided::Refused(why) => Err(why.refusal().clone()),
+            Decided::Refused(why) => Err((*why).clone()),
             Decided::Admitted => {
                 let of_its_key = |(at, it): (usize, &Row)| {
                     let is_over = now.0.saturating_sub(it.at.0) >= IDEMPOTENCY_RETENTION_MS;
@@ -571,12 +571,12 @@ impl Decisions {
                 match earlier.and_then(|at| Some((RecordId(at as u64), rows.get(at)?))) {
                     None => Ok(()),
                     Some((_, it)) if it.named != row.named || it.digest != row.digest => {
-                        Err(KEY_TAKEN)
+                        Err(KEY_TAKEN.into())
                     }
                     Some((record, Row { ended: None, .. })) if core.at_work.has(record) => {
-                        Err(STILL_AT_WORK)
+                        Err(STILL_AT_WORK.into())
                     }
-                    Some((_, Row { ended: None, .. })) => Err(NOT_KNOWN),
+                    Some((_, Row { ended: None, .. })) => Err(NOT_KNOWN.into()),
                     Some((
                         _,
                         Row {
@@ -603,7 +603,7 @@ impl Decisions {
             (Decided::Refused(_), _) => Ok(Recorded::First(None)),
             // At work before anyone else can read the row.
             (Decided::Admitted, Ok(())) => Ok(Recorded::First(Some(core.at_work.begin(record)))),
-            (Decided::Admitted, Err(why)) => Err(why.into()),
+            (Decided::Admitted, Err(why)) => Err(why),
         }
     }
 
@@ -613,7 +613,11 @@ impl Decisions {
             // Refused in the transaction it entered, it holds its key no
             // more.
             row.admitted = !ended.frees_key();
-            row.ended = Some(ended.refused.map_or(Ok(ended.read), Err));
+            let refused = |why| GateRejection::from(why).told_from(ended.read.clone());
+            row.ended = Some(match ended.refused {
+                Some(why) => Err(refused(why)),
+                None => Ok(ended.read),
+            });
         }
     }
 }

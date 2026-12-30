@@ -111,6 +111,13 @@ const LANDED: Refusal = Refusal::new(
     Reason::new("step_landed"),
     "This was done already.",
 );
+/// While the program was started on the session its turn had, it called
+/// another one the same.
+pub(crate) const SESSION_LOST: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("program_session_lost"),
+    "The program lost its place in this thread. Ask again, and it begins anew.",
+);
 const NOT_CLEARED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("not_cleared_to_say"),
@@ -444,13 +451,19 @@ impl Turns<'_, '_, '_> {
             Thinks::Model(_) => None,
         };
         let is_its = |turn: &TurnRow| program.is_some() && turn.brain_program == program;
-        let (session, posts, heard) = last
-            .filter(|turn| is_its(turn) && turn.member == who.name)
-            .map_or((None, Vec::new(), Seq(0)), |turn| {
-                (turn.brain_session, turn.posts, turn.heard)
-            });
+        let last = last.filter(|turn| is_its(turn) && turn.member == who.name);
+        let began = match &last {
+            Some(turn) => self.session_of(turn)?,
+            None => None,
+        };
+        let (session, posts, heard) = last.map_or((None, Vec::new(), Seq(0)), |turn| {
+            (turn.brain_session, turn.posts, turn.heard)
+        });
         before.append(&mut asks);
-        let unheard = self.unheard(&before, session.as_deref(), heard)?;
+        let unheard = match (&session, began) {
+            (Some(_), Some(began)) => self.unheard(&before, &began, heard)?,
+            _ => 0,
+        };
         let before = before.into_iter().map(|message| {
             read_scopes.absorb(&message.source_scopes);
             told(message, question.beside)
@@ -517,26 +530,19 @@ impl Turns<'_, '_, '_> {
         Ok(Some(Begun { carrying, held }))
     }
 
-    /// Which of `said`, the oldest first, is the first that the program of
-    /// `session` was not told: it was told what was said up to `heard`, and
-    /// what its own turns said since it said itself. Whatever else was said
-    /// since, it did not hear, whoever spoke after.
-    fn unheard(
-        &self,
-        said: &[MessageRow],
-        session: Option<&str>,
-        heard: Seq,
-    ) -> Result<u64, Refusal> {
-        let Some(session) = session else {
-            return Ok(0);
-        };
+    /// Which of `said`, the oldest first, is the first that the session
+    /// `began` was not told: it was told what was said up to `heard`, and
+    /// what the turns in it said since it said itself. Whatever else was said
+    /// since, it did not hear, whoever spoke after: another program's session
+    /// may be called the same.
+    fn unheard(&self, said: &[MessageRow], began: &str, heard: Seq) -> Result<u64, Refusal> {
         for (place, message) in (0..).zip(said) {
             if message.seq <= heard {
                 continue;
             }
             let its_own = match (message.author, message.turn) {
                 (Author::Aqua, Some(turn)) => {
-                    self.turn(turn)?.brain_session.as_deref() == Some(session)
+                    self.turn(turn)?.brain_began.as_deref() == Some(began)
                 }
                 _ => false,
             };
@@ -920,6 +926,7 @@ impl Turns<'_, '_, '_> {
         let Some(held) = self.hand.take_alone(Doing::Carrying(turn.id)) else {
             return Ok(None);
         };
+        self.catches_up(&mut turn, false)?;
         match self.may_go_on(&turn)? {
             GoOn::Now => {}
             GoOn::Later => return Ok(None),
@@ -1020,10 +1027,14 @@ impl Turns<'_, '_, '_> {
     /// If the turn was to go on with another, that one is gone, and is for
     /// every turn that would go on with it later. So is any other that the
     /// program called by this one's name: it can be asked for none of them by
-    /// that from here on. One that is not fresh knows what it was
-    /// told in each turn that was in it, also where no message says so. Before
-    /// the turn hears a word of it, the turn has read all that those had, and
-    /// what the program was `given` was written from.
+    /// that from here on.
+    ///
+    /// One that is not fresh knows what it was told in each turn that was in
+    /// it, also where no message says so. Before the turn hears a word of it,
+    /// the turn has read all that those had, and what the program was `given`
+    /// was written from. If the program gave its name to another since the turn
+    /// asked for it, the program may be in that one, and the turn does not go
+    /// on with it.
     pub(crate) fn note_session(
         &self,
         of: &Open,
@@ -1048,8 +1059,10 @@ impl Turns<'_, '_, '_> {
             }
             (turn.heard, turn.unheard) = (Seq(0), 0);
             of.idem.clone()
-        } else {
+        } else if turn.brain_session.as_deref() == Some(session) {
             had.ok_or(NOT_DECIDED)?
+        } else {
+            return Err(SESSION_LOST);
         };
         for ReadRow(read) in self
             .rows
@@ -1084,11 +1097,37 @@ impl Turns<'_, '_, '_> {
     /// own, so the turn has read what every turn had that a program thought
     /// for.
     pub(crate) fn note_written_to(&self, of: &Open) -> Result<(), Refusal> {
+        self.note_read(of, &self.read_by_programs()?)
+    }
+
+    /// Adds to what `turn` has read what another session of its program's may
+    /// have written to it, where that is not written down: whoever carries the
+    /// turn has just heard of it, or whoever did is gone in the middle of
+    /// listening, and what they heard last is not known. It is written with
+    /// whatever is done to the turn next, since that may be its end.
+    fn catches_up(&self, turn: &mut TurnRow, is_carried: bool) -> Result<(), Refusal> {
+        let was_listened_to = !is_carried && turn.live && turn.brain_began.is_some();
+        let is_left = was_listened_to && {
+            let id = turn.id.to_string();
+            let pending: Vec<StepRow> = self
+                .rows
+                .many(PENDING_STEPS, [("turn", Value::Text(&id))])?;
+            // The step of a brain is of no call.
+            pending.iter().any(|step| step.call.is_none())
+        };
+        if is_left || self.hand.has(Doing::WrittenTo(turn.id)) {
+            turn.state.read_scopes.absorb(&self.read_by_programs()?);
+        }
+        Ok(())
+    }
+
+    /// What every turn has read that a program thought for.
+    fn read_by_programs(&self) -> Result<ScopeSet, Refusal> {
         let mut read = ScopeSet::new();
         for ReadRow(one) in self.rows.many(READ_BY_PROGRAMS, ())? {
             read.absorb(&one);
         }
-        self.note_read(of, &read)
+        Ok(read)
     }
 
     /// Writes down that the turn of `of` has read `read`, before anything is
@@ -1156,6 +1195,8 @@ impl Turns<'_, '_, '_> {
         events: Vec<TurnEvent>,
     ) -> Result<TurnRow, Refusal> {
         let was_live = turn.live;
+        let is_carried = self.hand.has(Doing::Carrying(turn.id));
+        self.catches_up(&mut turn, is_carried)?;
         if let Some(of) = landed {
             if of.run.is_none() && of.work.calls() {
                 // It may have started one all the same, and been refused the

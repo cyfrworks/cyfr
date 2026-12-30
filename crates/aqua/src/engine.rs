@@ -54,7 +54,7 @@ use crate::crew::{Crew, Crewed};
 use crate::hand::{Doing, Hand, Held};
 use crate::ops::crew::{Brain as Thinks, Model, Program};
 use crate::tables::{EVENTS, TurnRow};
-use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, Turns, Work};
+use crate::turns::{self, BEING_STOPPED, Begun, Carrying, Landed, Open, SESSION_LOST, Turns, Work};
 
 /// Rises when a run ends.
 const RUN_ENDED: Head = Head::new("opus.run.ended");
@@ -618,7 +618,7 @@ impl Engine {
         if !takes.contains(&picture.media_type) {
             return Ok(Some(Err(Sight::NotTaken)));
         }
-        self.shown(turn, picture).await
+        self.shown(turn, open, picture).await
     }
 
     /// The kinds of file `model` takes, as its reagent says when it is asked:
@@ -686,19 +686,20 @@ impl Engine {
     }
 
     /// The bytes of `picture`, or that they are gone, where its file is no
-    /// more the one that was looked at. None when the turn is over.
+    /// more the one that was looked at. None when the turn is over. Either
+    /// tells of the file that is there now, so the turn has read what that
+    /// drew on before anybody is told.
     async fn shown(
         &self,
         turn: &Arc<Carrying>,
+        open: &Arc<Open>,
         picture: &Picture,
     ) -> Result<Option<Result<Vec<u8>, Sight>>, Refusal> {
-        let looked = picture.clone();
+        let looked = picture.path.clone();
         let found = self.read(turn, move |engine, rows| {
-            let files = engine.opus.files();
-            // It ends no turn that the file is another or is gone.
-            match files.at(rows, &looked.path) {
-                Ok(file) if file.revision != looked.revision => Ok(None),
-                Ok(file) => Ok(Some(file.blob).filter(|blob| blob.digest == looked.hash)),
+            match engine.opus.files().at(rows, &looked) {
+                Ok(file) => Ok(Some(file)),
+                // It ends no turn that the file is gone.
                 Err(why) if why.class == Class::NotFound => Ok(None),
                 Err(why) => Err(why),
             }
@@ -706,9 +707,18 @@ impl Engine {
         let Some(found) = found.await? else {
             return Ok(None);
         };
-        let Some(blob) = found else {
+        let Some(file) = found else {
             return Ok(Some(Err(Sight::Gone)));
         };
+        let (of, drew_on) = (open.clone(), file.drew_on);
+        let noted = self.write(turn, move |_, _, turns| turns.note_read(&of, &drew_on));
+        if noted.await?.is_none() {
+            return Ok(None);
+        }
+        let blob = file.blob;
+        if file.revision != picture.revision || blob.digest != picture.hash {
+            return Ok(Some(Err(Sight::Gone)));
+        }
         match self.blobs.read(&blob).await {
             Ok(bytes) => Ok(Some(Ok(bytes))),
             Err(why) if matches!(why.class, Class::NotFound | Class::Corrupt) => {
@@ -801,7 +811,11 @@ impl Engine {
             let noted = self.write(turn, move |_, _, turns| {
                 turns.note_session(&of, &session, named, fresh, &given)
             });
-            if noted.await?.is_none() {
+            let noted = match noted.await {
+                Err(why) if why == SESSION_LOST => return failed(why).await,
+                noted => noted?,
+            };
+            if noted.is_none() {
                 return Ok(None);
             }
             (mind.noted, mind.posts) = (true, posts);
@@ -857,7 +871,7 @@ impl Engine {
                     let look = telling.looks(past);
                     let seen = match look {
                         None => Err(Sight::Older),
-                        Some(look) => match self.shown(turn, look.picture).await? {
+                        Some(look) => match self.shown(turn, open, look.picture).await? {
                             None => return Ok(None),
                             Some(seen) => seen,
                         },
@@ -928,11 +942,14 @@ impl Engine {
                 return Ok(Some(came.clone()));
             }
             let said = match &at.kept {
-                Some(kept) => Some(kept.clone()),
+                Some((kept, _)) => Some(kept.clone()),
                 None => mind.brain.next().await,
             };
             if let Some(told @ BrainSaid::Rests { from: Some(_), .. }) = &said {
-                at.kept = Some(told.clone());
+                // Whatever ends the turn from here on writes it down too.
+                at.kept.get_or_insert_with(|| {
+                    (told.clone(), self.hand.take(Doing::WrittenTo(turn.turn)))
+                });
                 let of = open.clone();
                 let noted = self.write(turn, move |_, _, turns| turns.note_written_to(&of));
                 if noted.await?.is_none() {
@@ -1029,7 +1046,7 @@ impl Engine {
         if mind.shown.as_ref().is_some_and(|shown| shown.waits) {
             return Ok(Some(Ok(Sight::Behind)));
         }
-        let bytes = match self.shown(turn, look.picture).await? {
+        let bytes = match self.shown(turn, open, look.picture).await? {
             None => return Ok(None),
             Some(Err(sight)) => return Ok(Some(Ok(sight))),
             Some(Ok(bytes)) => bytes,
@@ -1360,7 +1377,7 @@ struct Thinking {
     has_it: bool,
     /// What the program said last, until what follows from it for the turn is
     /// written down: nothing it says after is heard before that.
-    kept: Option<BrainSaid>,
+    kept: Option<(BrainSaid, Held)>,
     /// A turned-down prompt that still needs to be written to the thread.
     notice: Option<&'static str>,
     /// What it came to, until that has landed.

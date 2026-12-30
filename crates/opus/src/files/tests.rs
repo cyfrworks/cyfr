@@ -12,6 +12,7 @@ use sanctum::testing::{athanor_of, by_device};
 use sanctum::{Admitted, Caller, Clearance, Outcome, RawCall, Said};
 
 use super::*;
+use crate::core::files::MAX_FILE_BYTES;
 use crate::files::home::{Home, home, live_home};
 use crate::ops::file::Content;
 use crate::ops::{
@@ -361,6 +362,8 @@ async fn whoever_is_refused_something_for_a_file_has_read_what_it_drew_on() {
         let taken = told("file_path_taken", read);
         assert_eq!(moves(from, to).await, taken, "{from} to {to}");
     }
+    let nothing = told("file_not_found", &[]);
+    assert_eq!(moves("data/none.txt", it).await, nothing);
 
     let writes = async |named: &str, text: &str, behind: Option<u64>| {
         let args = FileWriteArgs {
@@ -382,13 +385,21 @@ async fn whoever_is_refused_something_for_a_file_has_read_what_it_drew_on() {
     let args = FileDeleteArgs {
         path: path(it),
         seen: Some(9),
+        whole: None,
     };
     let came = home
         .answers::<FileDelete>(&turn, &args, handler!(delete))
         .await;
     assert_eq!(refused(it, came), told("file_changed", &[studio]));
 
-    // How large it is, is told by there being no room for as much again.
+    // How large it is, is told by there being no more that goes behind it,
+    // and by there being no room for as much again.
+    let most = MAX_FILE_BYTES;
+    let full = vec![b'x'; usize::try_from(most).unwrap()];
+    home.puts_from(me, "data/full.txt", &full, all(&[pair]))
+        .await;
+    let over = writes("data/full.txt", "!", Some(most)).await;
+    assert_eq!(over, told("file_too_large", &[pair]));
     home.rooms.at(me, 1);
     let (_, read) = writes(it, "!", Some(10)).await;
     assert_eq!(read, all(&[studio]));
@@ -400,11 +411,79 @@ async fn whoever_is_refused_something_for_a_file_has_read_what_it_drew_on() {
     let came = home
         .answers::<FileOffer>(&turn, &args, handler!(offer))
         .await;
-    assert_eq!(refused(it, came).1, all(&[studio]));
+    let thread = ScopeId::Shared(home.thread);
+    assert_eq!(refused(it, came).1, all(&[studio, thread]));
 }
 
-/// A turn that is told its person is asked whether something may go is told
-/// that it is there. One that asks to write is told nothing of what is.
+/// A file may come to be in the way of a write once that has found its place
+/// free. It is refused for that file all the same, as it is asked about and as
+/// it is made.
+#[tokio::test]
+async fn whoever_is_refused_for_what_came_in_the_way_has_read_what_that_drew_on() {
+    for home in [home(), live_home().await] {
+        let (me, studio) = (home.sender, elsewhere(7));
+        let turn = home.turn(me);
+        let args = FileWriteArgs {
+            path: path("data/in"),
+            content: Content::Text("a folder's".to_owned()),
+            seen: None,
+            behind: None,
+        };
+        let slow = home.rooms.holds_next();
+        let comes = async {
+            slow.came.await.unwrap();
+            home.puts_from(me, "data/in/a.txt", TEN, all(&[studio]))
+                .await;
+            slow.go.send(()).unwrap();
+        };
+        let writes = home.answers::<FileWrite>(&turn, &args, handler!(write));
+        let why = tokio::join!(writes, comes).0.map(drop).unwrap_err();
+        assert_eq!(why.refusal().reason.as_str(), "file_path_taken");
+        assert_eq!(*why.read(), all(&[studio]));
+    }
+}
+
+/// Who sits in a thread, and how an offer there ended, is told by a refusal
+/// as well: it is told from the thread.
+#[tokio::test]
+async fn whoever_is_refused_something_of_an_offer_has_read_its_thread() {
+    let home = home();
+    let [thread, own] = [
+        ScopeId::Shared(home.thread),
+        ScopeId::Athanor(athanor_of(home.sender)),
+    ];
+    let turn = home.turn(home.sender);
+    home.puts(home.sender, "data/a.txt", TEN).await;
+    let args = FileOfferArgs {
+        thread: home.thread,
+        to: PersonId::mint(1, [99; 10]),
+        files: vec![path("data/a.txt")],
+    };
+    let offered = home.answers::<FileOffer>(&turn, &args, handler!(offer));
+    let why = offered.await.map(drop).unwrap_err();
+    assert_eq!(why.refusal().reason.as_str(), "recipient_not_seated");
+    assert_eq!(*why.read(), all(&[thread]));
+
+    let (thread_id, offer) = (home.thread, home.offers(&[("a.txt", TEN)]).await);
+    let args = FileDeclineArgs {
+        thread: thread_id,
+        offer,
+    };
+    let theirs = by_device(home.recipient);
+    home.has_read::<FileDecline>(&theirs, &args, handler!(decline))
+        .await;
+    let args = FileWithdrawArgs {
+        thread: thread_id,
+        offer,
+    };
+    let late = home.answers::<FileWithdraw>(&turn, &args, handler!(withdraw));
+    let why = late.await.map(drop).unwrap_err();
+    assert_eq!(why.refusal().reason.as_str(), "offer_declined");
+    assert_eq!(*why.read(), all(&[thread, own]));
+}
+
+/// A turn that is told its person is asked whether something may go, or may be
+/// written over, is told that it is there.
 #[tokio::test]
 async fn whoever_has_their_person_asked_of_a_file_has_read_that_it_is_there() {
     let home = live_home().await;
@@ -455,12 +534,12 @@ async fn whoever_has_their_person_asked_of_a_file_has_read_that_it_is_there() {
         .await
         .unwrap();
     assert!(asked.get().contains("asked"));
-    assert_eq!(asked.read, all(&[own]));
+    assert_eq!(asked.read, all(&[own, studio]));
 }
 
-/// A write that finds its bytes there says what the file has, and one that
-/// finds another file how that stands. One that is made says nothing of what
-/// was there before it.
+/// A write is compared with what is there, and what comes of it tells how
+/// that went: its bytes were there already, or another file was, which it
+/// takes the place of or not.
 #[tokio::test]
 async fn whoever_writes_a_file_has_read_what_is_said_of_it() {
     let (home, [own, studio, _]) = written_from_elsewhere().await;
@@ -481,9 +560,9 @@ async fn whoever_writes_a_file_has_read_what_is_said_of_it() {
     assert_eq!(writes("bytes.", None, Some(4)).await, its, "it ends in it");
     assert_eq!(writes("another", None, Some(4)).await, its, "it does not");
     assert_eq!(writes(" More.", None, Some(10)).await, its, "it goes on");
-    let whole = writes("another", None, None).await;
-    assert_eq!(whole, all(&[own]), "nothing is left of it");
-    assert_eq!(writes("another", None, None).await, all(&[own]));
+    assert_eq!(writes("another", None, None).await, its, "it was there");
+    let own = all(&[own]);
+    assert_eq!(writes("another", None, None).await, own, "nothing is left");
 }
 
 /// What a turn writes was written from all it had read by then, and whoever
