@@ -8,10 +8,15 @@ use compendium::ops::{
     EntryDeactivateAnswer, EntryHandlers, EntryInspectAnswer, EntryRemoveAnswer,
 };
 use opus::WEBHOOK_RECEIVED;
-use prima::EntryId;
-use prima::teller::Job;
+use prima::dest::{Destination, Scheme};
+use prima::digest::Digest;
+use prima::teller::{CredentialKind, Job};
+use prima::{CardId, EntryId};
+use sanctum::VaultEntry;
+use sanctum::testing::store;
 
 use super::*;
+use crate::support::signs;
 
 const SIGNED: &str = "sha256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
@@ -409,6 +414,111 @@ async fn a_body_too_large_for_a_run_is_not_taken() {
     home.tasks.settle().await;
     let given = worker.started.recv().await.unwrap().input;
     assert_eq!(given.len(), least.len() - 1 + most);
+}
+
+/// Whoever is to sign for a webhook is told first of all that keeps it from
+/// being made: how it is said, what it starts, what its sender signs with, and
+/// that there is no room for one more.
+#[tokio::test]
+async fn nobody_signs_for_a_webhook_that_would_not_be_made() {
+    let runtime = Runtime::nowhere();
+    let (home, browser) = Home::open_live(&runtime, Hosts::default(), listed(&[])).await;
+    hook::held(&home, hook::LEAST).await;
+    let entry = |number: u8, live: bool| VaultEntry {
+        entry: EntryId::mint(1, [number; 10]),
+        revision: 1,
+        name: format!("Secret {number}"),
+        destination: Destination {
+            hosts: Vec::new(),
+            scheme: Scheme::Https,
+            port: 443,
+            methods: Vec::new(),
+            paths: Vec::new(),
+        },
+        placement: None,
+        disclosable: false,
+        live,
+        entered: 1,
+        expires_at: None,
+    };
+    for (kind, kept) in [
+        (CredentialKind::Signing, entry(6, true)),
+        (CredentialKind::Signing, entry(7, false)),
+        (CredentialKind::Bundle, entry(8, true)),
+    ] {
+        store(&home.sanctum, home.me, kind, kept).await;
+    }
+    let makes = async |args: &Value, card: Option<CardId>| {
+        let call = RawCall {
+            confirmation: card,
+            ..RawCall::new(to_raw_value(args).unwrap().into())
+        };
+        let (first, again) = (home.opus.clone(), home.opus.clone());
+        let answered = home.sanctum.gate().answer::<WebhookCreate>(
+            &browser,
+            call,
+            |call| Box::pin(async move { WebhookHandlers::create(&*first, call).await }),
+            |call| Box::pin(async move { WebhookHandlers::create_repeat(&*again, call).await }),
+        );
+        answered.await.map(drop)
+    };
+    let push = "local:hook/api#push";
+    let with = |name: &str, value: Value| {
+        let mut args = pushing(push, json!({}));
+        args[name] = value;
+        args
+    };
+    let signed_with = |number: u8| with("signed_with", json!(EntryId::mint(1, [number; 10])));
+    let mut gone = pushing(push, json!({}));
+    gone["starts"]["reagent"]["entry"] = json!("r:local.none");
+    let another = Digest::of(b"another").to_string();
+    for (args, reason) in [
+        (
+            with(
+                "sent",
+                json!({ "header": "x signature", "delivery": "x-id" }),
+            ),
+            "delivery_headers_invalid",
+        ),
+        (gone, "entry_not_found"),
+        (with("digest", json!(another)), "entry_changed"),
+        (
+            pushing(push, json!({ "webhook": "mine" })),
+            "input_names_webhook",
+        ),
+        (
+            pushing("local:hook/api#pull", json!({})),
+            "function_unknown",
+        ),
+        (
+            pushing("local:hook/api#pushes", json!({})),
+            "function_takes_no_delivery",
+        ),
+        // One that waits since a restore, one that signs nothing and none.
+        (signed_with(7), "signing_credential_not_found"),
+        (signed_with(8), "signing_credential_not_found"),
+        (signed_with(9), "signing_credential_not_found"),
+    ] {
+        let refused = makes(&args, None).await.unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), reason, "{args}");
+    }
+
+    // One that would be made is signed for, and is.
+    let args = pushing(push, json!({}));
+    let card = makes(&args, None).await.unwrap_err().card().unwrap();
+    signs(&home.sanctum, &browser, card).await;
+    makes(&args, Some(card)).await.unwrap();
+    // Until there are as many as there may be.
+    let daily = note(cron("0 7 * * *", 0));
+    for number in 1..128 {
+        // Nobody calls more often than they may in a minute.
+        if number % 64 == 0 {
+            home.clock.advance_ms(60_000);
+        }
+        sets_by(&home, &browser, None, daily.clone()).await.unwrap();
+    }
+    let full = makes(&args, None).await.unwrap_err();
+    assert_eq!(full.refusal().reason.as_str(), "trigger_limit");
 }
 
 #[tokio::test]

@@ -365,7 +365,7 @@ pub(crate) fn wake<'x>(
     let rows = &tx.athanor(owner);
     let now = rows.now().0;
     let starts = |starts: &Starts| match starts {
-        Starts::Reagent(reagent) => opus.compendium.entries().is_used(rows, &reagent.entry),
+        Starts::Reagent(reagent) => compendium::is_used(rows, &reagent.entry),
         Starts::Thread(_) => Ok(true),
     };
     if let Some(schedule) = schedules::find(rows, id)? {
@@ -378,7 +378,7 @@ pub(crate) fn wake<'x>(
             return Ok(reached_at(rows, id, &webhook.slug)?);
         }
     } else if let Some(feed) = feeds::find(rows, id)? {
-        if opus.compendium.entries().is_used(rows, &feed.version)? {
+        if compendium::is_used(rows, &feed.version)? {
             return Ok(due_at(rows, id, Kind::Feed, Some(now))?);
         }
     } else {
@@ -516,12 +516,11 @@ pub(crate) fn page<T>(mut found: Vec<T>) -> (Vec<T>, bool) {
 /// describes it, and that version: the one named, or the active one. Nothing
 /// is set to start one of which no version is active.
 pub(crate) fn function(
-    opus: &Opus,
     rows: &impl ScopedRead,
     entry: &EntryRef,
     name: &str,
 ) -> Result<(EntryRef, json::Value), Refusal> {
-    match opus.compendium.entries().start(rows, entry, name)? {
+    match compendium::start(rows, entry, name)? {
         Start::Unused => Err(UNUSED),
         Start::Unknown(_) => Err(NO_FUNCTION),
         Start::Function(version, function) => Ok((version, function)),
@@ -531,14 +530,13 @@ pub(crate) fn function(
 /// The reagent `starts` names, and its function, which there is. None for a
 /// note.
 pub(crate) fn reagent<'s>(
-    opus: &Opus,
     rows: &impl ScopedRead,
     starts: &'s Starts,
 ) -> Result<Option<(&'s Reagent, json::Value)>, Refusal> {
     let Starts::Reagent(reagent) = starts else {
         return Ok(None);
     };
-    let (_, function) = function(opus, rows, &reagent.entry, &reagent.function)?;
+    let (_, function) = function(rows, &reagent.entry, &reagent.function)?;
     Ok(Some((reagent, function)))
 }
 
@@ -599,7 +597,7 @@ impl<'t, 'x> Acts<'t, 'x> {
     ) -> Result<Result<Begun, Refusal>, Refusal> {
         // Read in the transaction that begins it: whoever pauses what starts
         // an entry hears of it later.
-        let is_used = self.opus.compendium.entries().is_used(&self.rows, entry);
+        let is_used = compendium::is_used(&self.rows, entry);
         let begun = is_used.and_then(|is_used| {
             if !is_used {
                 return Err(UNUSED);

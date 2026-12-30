@@ -354,6 +354,7 @@ impl Definitions for Open {
         _operation: &OpName,
         _args: &str,
         _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+        _fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
         Ok(Defining::default())
     }

@@ -72,7 +72,7 @@ pub(super) fn json<T: serde::Serialize>(value: &T) -> Result<String, StoreError>
 
 /// The server `name` as its person signed for it, by which the vault gives it
 /// the credential they attached, or none where none is attached.
-fn as_signed(
+pub(super) fn as_signed(
     name: &str,
     at: &At,
     patterns: Option<&Vec<String>>,

@@ -399,7 +399,7 @@ impl Schedules<'_> {
         let set = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
-            triggers::reagent(&opus, &rows, &args.starts)?;
+            triggers::reagent(&rows, &args.starts)?;
             let entry = match &args.starts {
                 Starts::Reagent(reagent) => Some(reagent.entry.unversioned().to_string()),
                 Starts::Thread(_) => None,

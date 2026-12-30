@@ -17,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 
 pub use crate::builds::BuildClient;
 use crate::locus::LocusEndpoint;
-use crate::{EgressPolicy, Programs};
+use crate::{EgressPolicy, Programs, toolservers, webhooks};
 
 /// Where a host's name is looked up before a request is pinned to one of
 /// its addresses.
@@ -251,7 +251,7 @@ impl ToolProxy for ToolTable {
         server: &str,
         tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
-        crate::toolservers::declared(rows, server, tool)
+        toolservers::declared(rows, server, tool)
     }
 }
 
@@ -267,9 +267,12 @@ impl Definitions for DefinitionTable {
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+        fits: &dyn Fn(&Definition) -> Result<(), Refusal>,
     ) -> Result<Defining, Refusal> {
-        let shown = match crate::toolservers::shows(&self.egress, rows, operation, args, lost)? {
-            None => Programs::shows(rows, operation, args, lost)?,
+        webhooks::may_be_made(rows, operation, args)?;
+        let shown = toolservers::shows(&self.egress, rows, operation, args, lost, fits)?;
+        let shown = match shown {
+            None => Programs::shows(rows, operation, args, lost, fits)?,
             of_a_server => of_a_server,
         };
         Ok(shown.unwrap_or_default())
