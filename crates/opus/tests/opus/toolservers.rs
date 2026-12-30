@@ -868,7 +868,10 @@ async fn a_card_says_what_a_change_of_a_server_widens() {
         let owned = |(label, said): &(&str, String)| ((*label).to_owned(), said.clone());
         facts.iter().map(owned).collect()
     };
-    assert_eq!(home.shows_beside(&made).await, shown(&[every.clone()]));
+    assert_eq!(
+        home.shows_beside(&made).await,
+        shown(std::slice::from_ref(&every))
+    );
     let mut named = made.clone();
     named["tools"] = json!(["get"]);
     assert_eq!(home.shows_beside(&named).await, shown(&[]));
