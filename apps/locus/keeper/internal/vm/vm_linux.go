@@ -267,9 +267,10 @@ func giveBack(uid int, allotted bool) {
 // alone and runs nothing else on the host (Config.UID), guest-check's one
 // allotted from MachineUIDs; and so is its group, cgroup.Name of that uid.
 // Start takes cfg.Device: it is closed at the machine's end, or on an
-// error, as its group is removed and its uid given back.
-func Start(cfg Config) (*Machine, error) {
-	m, err := start(cfg)
+// error, as its group is removed and its uid given back. Its start and the
+// requests that configure or load its guest are subject to ctx.
+func Start(ctx context.Context, cfg Config) (*Machine, error) {
+	m, err := start(ctx, cfg)
 	if err != nil {
 		if m == nil {
 			if cfg.Device != nil {
@@ -287,7 +288,10 @@ func Start(cfg Config) (*Machine, error) {
 }
 
 // start is Start; a machine it answers with an error is Start's to clear.
-func start(cfg Config) (*Machine, error) {
+func start(ctx context.Context, cfg Config) (*Machine, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var st syscall.Stat_t
 	if err := syscall.Stat(KVM, &st); err != nil {
 		return nil, ErrNoKVM
@@ -339,10 +343,10 @@ func start(cfg Config) (*Machine, error) {
 	if err := spec.Validate(); err != nil {
 		return m, fmt.Errorf("vm: the VMM's space: %w", err)
 	}
-	if err := m.startStage(self, spec, cfg); err != nil {
+	if err := m.startStage(ctx, self, spec, cfg); err != nil {
 		return m, err
 	}
-	if err := m.configure(cfg); err != nil {
+	if err := m.configure(ctx, cfg); err != nil {
 		return m, err
 	}
 	return m, nil
@@ -366,7 +370,7 @@ func machinesRoot() error {
 // person's VM's stage then hands its space's namespace and name sockets up,
 // and only once cfg.Route has made the route is it told to go on. It waits
 // for the VMM's exec. A stage it started is Start's to kill on an error.
-func (m *Machine) startStage(self string, spec stage.Spec, cfg Config) error {
+func (m *Machine) startStage(ctx context.Context, self string, spec stage.Spec, cfg Config) error {
 	console := cfg.Console
 	data, err := json.Marshal(spec)
 	if err != nil {
@@ -427,6 +431,9 @@ func (m *Machine) startStage(self string, spec stage.Spec, cfg Config) error {
 	}
 	// The stage's descriptors: its stdio, its spec and status pipes, no
 	// control channel, and its relay (package stage).
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	p, err := cfg.Start(self, []string{"cyfr-locus", "stage"}, []string{},
 		[]uintptr{null.Fd(), out.Fd(), out.Fd(), specR.Fd(), statusW.Fd(), ^uintptr(0), relay.Fd()}, "/", stage.SpaceAttr())
 	if err != nil {
@@ -756,10 +763,13 @@ func (m *Machine) puts(cfg Config) []put {
 		{"/drives/programs", map[string]any{"drive_id": "programs", "path_on_host": cfg.Device.Path, "is_root_device": true, "is_read_only": true}},
 	}
 	if plugged := cfg.MemoryMiB - cfg.BootMiB; plugged > 0 {
-		ps = append(ps, put{hotplug, map[string]any{"total_size_mib": plugged, "slot_size_mib": PlugMiB}})
+		ps = append(ps, put{hotplug, map[string]any{"total_size_mib": plugged, "slot_size_mib": PlugMiB, "block_size_mib": plugBlockMiB}})
 	}
 	if cfg.Disk != "" {
-		ps = append(ps, put{"/drives/disk", map[string]any{"drive_id": "disk", "path_on_host": cfg.Disk, "is_root_device": false, "is_read_only": false}})
+		ps = append(ps, put{"/drives/disk", map[string]any{
+			"drive_id": "disk", "path_on_host": cfg.Disk, "is_root_device": false, "is_read_only": false,
+			"cache_type": "Writeback", // honor guest flushes on the writable drive
+		}})
 	}
 	if m.network.Inner.IsValid() {
 		ps = append(ps, put{"/network-interfaces/eth0", map[string]any{"iface_id": "eth0", "host_dev_name": guard.MachineTap, "guest_mac": guard.GuestMAC.String()}})
@@ -793,6 +803,9 @@ func (m *Machine) call(ctx context.Context, method, path string, body any) ([]by
 func (m *Machine) callWithin(ctx context.Context, bound time.Duration, method, path string, body any) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(ctx, bound)
 	defer cancel()
+	if err := ctx.Err(); err != nil {
+		return nil, fmt.Errorf("vm: %s: %w", path, err)
+	}
 	deadline, _ := ctx.Deadline()
 	left := time.Until(deadline)
 	if left <= 0 {
@@ -837,9 +850,12 @@ func (m *Machine) callWithin(ctx context.Context, bound time.Duration, method, p
 
 // configure gives the VMM its guest over its API and boots it, or loads the one
 // it is resumed with.
-func (m *Machine) configure(cfg Config) error {
+func (m *Machine) configure(ctx context.Context, cfg Config) error {
 	deadline := time.Now().Add(apiWait)
 	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		conn, err := m.dialAs(m.api(), apiWait)
 		if err == nil {
 			_ = conn.Close()
@@ -856,13 +872,13 @@ func (m *Machine) configure(cfg Config) error {
 		time.Sleep(dialAgain)
 	}
 	if cfg.Resume != "" {
-		return m.load(cfg.Resume)
+		return m.load(ctx, cfg.Resume)
 	}
 	for _, put := range m.puts(cfg) {
 		if put.path == "/actions" {
 			m.started = time.Now()
 		}
-		if _, err := m.call(context.Background(), http.MethodPut, put.path, put.body); err != nil {
+		if _, err := m.call(ctx, http.MethodPut, put.path, put.body); err != nil {
 			return err
 		}
 	}
