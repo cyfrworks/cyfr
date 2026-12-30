@@ -620,6 +620,30 @@ async fn however_many_openings_write_at_once_none_writes_after_the_next() {
     assert_eq!((turns[0], *turns.last().unwrap()), (1, OPENINGS));
 }
 
+/// The lease is renewed as soon as the writer is done with what it is at,
+/// whatever waited before that was asked for and whatever comes first of it: no
+/// flood of changes ends the home.
+#[tokio::test]
+async fn the_lease_is_renewed_before_all_that_waits() {
+    let folder = Folder::new();
+    let opening = testkit::opening_in(&folder, None, DOMAINS, &testkit::clock()).unwrap();
+    let Opening {
+        store, mut lease, ..
+    } = opening;
+    let mut first = Holds::the_writer(&store, Lane::Normal);
+    soon(&mut first.begun).await.unwrap();
+    let next = Holds::the_writer(&store, Lane::Control);
+    waits_in(&store, &["control"], 1).await;
+    let renewed = tokio::spawn(async move { lease.renew().await.map(|()| lease) });
+    waits_in(&store, &["lease", "control"], 2).await;
+    first.ends().await;
+    // The next has the writer by then, or comes to it, and lets go of it once
+    // the lease is renewed.
+    let lease = soon(renewed).await.unwrap().unwrap();
+    next.ends().await;
+    lease.release().await.unwrap();
+}
+
 /// Decisions that wait to be written down are only so many. One more is
 /// refused, and those that wait are not lost.
 #[tokio::test]
@@ -672,4 +696,39 @@ async fn a_decision_that_cannot_be_written_down_is_refused() {
     let order = order.lock().unwrap();
     assert_eq!(order[..3], ["control", "normal", "audit"]);
     assert_eq!(order.len(), 1_026);
+}
+
+/// What is asked to be done last commits with the rest or not at all, once
+/// under a name, and sees whether anything was changed by then.
+#[tokio::test]
+async fn what_is_done_last_of_a_transaction_commits_with_it_or_not_at_all() {
+    let store = home(&testkit::clock()).await.store;
+    let athanor = ids().0;
+    let last = |changes: bool, fails: bool| {
+        store.write(Lane::Normal, move |tx| {
+            for _ in 0..2 {
+                tx.before_commit("test.last", move |tx| {
+                    let mine = tx.athanor(&testkit::athanor(tx, athanor));
+                    if tx.has_changed() {
+                        add(&mine, 2, "last")?;
+                    }
+                    if fails {
+                        return Err(StoreError::Unavailable);
+                    }
+                    Ok(())
+                });
+            }
+            assert!(!tx.has_changed());
+            if changes {
+                add(&tx.athanor(&testkit::athanor(tx, athanor)), 1, "first")?;
+            }
+            Ok::<_, StoreError>(())
+        })
+    };
+    assert_eq!(last(true, true).await, Err(StoreError::Unavailable));
+    assert_eq!(seen(&store).await, Ok(vec![]));
+    assert_eq!(last(false, false).await, Ok(()));
+    assert_eq!(seen(&store).await, Ok(vec![]));
+    assert_eq!(last(true, false).await, Ok(()));
+    assert_eq!(seen(&store).await, Ok(vec![1, 2]));
 }

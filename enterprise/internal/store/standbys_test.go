@@ -158,16 +158,16 @@ func TestAStandbyBeginsWithItsHomeOrNotAtAll(t *testing.T) {
 			t.Errorf("%s: %v, and it holds %+v and %+v", what, err, rows(t, s), stands(t, s))
 		}
 	}
-	nothing("nobody is trusted", s.StandBy(coming, by, public("one")), ErrUntrusted)
+	nothing("nobody is trusted", s.StandBy(coming, false, nil, by, public("one")), ErrUntrusted)
 	trusts(t, s, "one")
-	nothing("by another key", s.StandBy(coming, by, public("two")), ErrUntrusted)
-	must(t, s.StandBy(coming, by, public("one")))
+	nothing("by another key", s.StandBy(coming, false, nil, by, public("two")), ErrUntrusted)
+	must(t, s.StandBy(coming, false, nil, by, public("one")))
 	if got := rows(t, s); len(got) != 1 || !reflect.DeepEqual(got[0], coming) {
 		t.Errorf("it holds %+v", got)
 	}
 	taken := home(2)
 	taken.Host, taken.State = coming.Host, Standby
-	if err := s.StandBy(taken, stand("s2", taken.ID), public("one")); !errors.Is(err, ErrTaken) || len(stands(t, s)) != 1 {
+	if err := s.StandBy(taken, false, nil, stand("s2", taken.ID), public("one")); !errors.Is(err, ErrTaken) || len(stands(t, s)) != 1 {
 		t.Errorf("one of a name that is another's: %v", err)
 	}
 

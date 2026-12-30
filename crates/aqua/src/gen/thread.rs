@@ -204,7 +204,7 @@ pub mod thread {
             door: ::prima::op::Door::Sync,
             fresh: None,
             replay: ::prima::op::Replay::Safe,
-            reduces_authority: ::prima::op::Reduces::No,
+            reduces_authority: ::prima::op::Reduces::Yes,
             recorded: true,
             resource: Some(::prima::op::Resource {
                 arg: "thread",
@@ -413,7 +413,7 @@ pub mod thread {
     impl ::prima::op::Bounded for PlacedCard {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
-            ::prima::op::Bounded::check(&self.author)?;
+            ::prima::op::check_within("author", &self.author)?;
             ::prima::op::check_text("card_kind", &self.card_kind, 1, 32)?;
             ::prima::op::check_written("id", &self.id, 40, 40)?;
             ::prima::op::check_text("title", &self.title, 1, 120)?;
@@ -451,15 +451,20 @@ pub mod thread {
             ::prima::op::check_integer("at", i128::from(self.at), 0, 9007199254740991)?;
             if let Some(value) = &self.attachments {
                 ::prima::op::check_len("attachments", value.len(), 0, 2)?;
-                for item in value {
-                    ::prima::op::Bounded::check(item)?;
-                }
+                ::prima::op::check_each(
+                    "attachments",
+                    value,
+                    |item| {
+                        ::prima::op::check_within("attachments", item)?;
+                        Ok(())
+                    },
+                )?;
             }
-            ::prima::op::Bounded::check(&self.author)?;
+            ::prima::op::check_within("author", &self.author)?;
             ::prima::op::check_text("body", &self.body, 0, 32768)?;
             ::prima::op::check_written("id", &self.id, 40, 40)?;
             if let Some(value) = &self.pointing {
-                ::prima::op::Bounded::check(value)?;
+                ::prima::op::check_within("pointing", value)?;
             }
             Ok(())
         }
@@ -544,13 +549,13 @@ pub mod thread {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             match self {
                 Self::Message(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("message", held)?;
                 }
                 Self::Turn(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("turn", held)?;
                 }
                 Self::Card(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("card", held)?;
                 }
             }
             Ok(())

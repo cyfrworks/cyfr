@@ -25,7 +25,7 @@ use prima::{Class, Reason, Refusal};
 use rustls::pki_types::pem::PemObject as _;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
-use sanctum::{Addresses, Attached, Items, Source};
+use sanctum::{ANSWER_TOO_LARGE, Addresses, Attached, Items, Source};
 use tokio::net::{TcpStream, ToSocketAddrs, lookup_host};
 use tokio::time::{Instant, timeout, timeout_at};
 use tokio_rustls::TlsConnector;
@@ -53,11 +53,6 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("outward_uncertain"),
     "The request may or may not have been sent.",
-);
-const TOO_LONG: Refusal = Refusal::new(
-    Class::Unavailable,
-    Reason::new("outward_answer_too_long"),
-    "The server answered more than CYFR reads.",
 );
 const CUT: Refusal = Refusal::new(
     Class::Unavailable,
@@ -212,7 +207,7 @@ impl Items<Result<Vec<u8>, Refusal>> for Bounded {
             let next = match next.unwrap_or(Some(Err(Unanswered::Lost)))? {
                 Err(_) => Err(CUT),
                 Ok(bytes) => match self.left.checked_sub(bytes.len() as u64) {
-                    None => Err(TOO_LONG),
+                    None => Err(ANSWER_TOO_LARGE),
                     Some(left) => {
                         self.left = left;
                         Ok(bytes.to_vec())

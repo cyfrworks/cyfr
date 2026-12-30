@@ -63,7 +63,8 @@ pub trait OutwardHttp: Send + Sync {
     /// Sends `request` once, to its address and nowhere else, and answers
     /// what came back as it came: a redirect is an answer like any other. A
     /// refusal of class `uncertain` says that it may have left, and any other
-    /// that it did not.
+    /// that it did not. A body that goes past the request's limits ends with
+    /// [`sanctum::ANSWER_TOO_LARGE`].
     fn send(&self, request: Unattached) -> BoxFuture<'_, Result<Attached, Refusal>>;
 }
 

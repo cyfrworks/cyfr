@@ -132,6 +132,28 @@ func (s *Store) Trusted(id string) (ed25519.PublicKey, error) {
 	return public, err
 }
 
+// emptied are the credentials at a node which said last that it drains and has nothing.
+const emptied = `node_id = ?1 AND EXISTS (SELECT 1 FROM nodes WHERE id = ?1
+	AND state = 'draining' AND kept_disks = 0 AND active_vms = 0 AND hibernated_vms = 0 AND reserved_bytes = 0)`
+
+// Emptied are the homes that are kept in object storage and of which nothing is written down
+// as kept at the node any more once it is trusted no more (Untrust).
+func (s *Store) Emptied(id string) (homes []string, err error) {
+	rows, err := s.db.Query("SELECT home_id FROM credentials WHERE "+emptied+" AND EXISTS (SELECT 1 FROM homes WHERE id = home_id AND replicated = 1) ORDER BY home_id", id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var home string
+		if err := rows.Scan(&home); err != nil {
+			return nil, err
+		}
+		homes = append(homes, home)
+	}
+	return homes, rows.Err()
+}
+
 // Untrust takes the row of a node away that is of the group no more. It is
 // ErrMoves while a home is on its way to the node or from it, and ErrStands while
 // one of the two stands by for a home of the other's: each has yet to hear from the
@@ -152,8 +174,7 @@ func (s *Store) Untrust(id string) error {
 		if _, err := tx.Exec("UPDATE credentials SET live = 0 WHERE ? IN (node_id, by_node)", id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(`DELETE FROM credentials WHERE node_id = ?1 AND EXISTS (SELECT 1 FROM nodes WHERE id = ?1
-			AND state = 'draining' AND kept_disks = 0 AND active_vms = 0 AND hibernated_vms = 0 AND reserved_bytes = 0)`, id); err != nil {
+		if _, err := tx.Exec("DELETE FROM credentials WHERE "+emptied, id); err != nil {
 			return err
 		}
 		return one(tx, "node "+id, "DELETE FROM nodes WHERE id = ?", id)

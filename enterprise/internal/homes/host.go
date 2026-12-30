@@ -225,10 +225,11 @@ func (h *Host) Recall(ctx context.Context, row store.Home) error {
 	return h.Elsewhere.Forget(ctx, row.ID)
 }
 
-// Unmake takes the home's groups and folders away with what is in them, what its
-// programs keep in the node's Locus, and what object storage has of it: that first, since what is left of a home
-// is found by its row, and nobody opens one of which something is gone.
-func (h *Host) Unmake(ctx context.Context, row store.Home) error {
+// Unmake takes the home's groups and folders away with what is in them, what object
+// storage has of it, and where disks says so what its programs keep in the node's Locus.
+// Object storage is first: what is left of a home is found by its row, nobody opens one of
+// which something is gone, and one that is not known to be removed there keeps its disks.
+func (h *Host) Unmake(ctx context.Context, row store.Home, disks bool) error {
 	if err := h.clearGroups(ctx, row.ID, true); err != nil {
 		return err
 	}
@@ -240,7 +241,11 @@ func (h *Host) Unmake(ctx context.Context, row store.Home) error {
 			return err
 		}
 	}
-	if h.Locus != nil {
+	switch {
+	case h.Locus == nil:
+	case !disks:
+		h.Locus.Dismiss(row)
+	default:
 		if err := h.Locus.Forget(ctx, row); err != nil {
 			return err
 		}

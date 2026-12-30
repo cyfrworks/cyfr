@@ -46,9 +46,15 @@ const HEARD: &[(&str, &[&str])] = &[
     ),
     (
         "sanctum.standing.changed",
-        &["aqua.standing", "opus.standing", "opus.trigger"],
+        &[
+            "aqua.next",
+            "aqua.standing",
+            "opus.standing",
+            "opus.trigger",
+        ],
     ),
     ("sanctum.seat.changed", &["aqua.seat", "opus.offer"]),
+    ("sanctum.person.resumed", &["aqua.next"]),
     ("sanctum.authority.reduced", &["sanctum.witness"]),
     ("sanctum.card.settled", &["aqua.card", "opus.card"]),
     ("compendium.entry.activated", &["sanctum.entry"]),
@@ -78,7 +84,12 @@ const HEARD: &[(&str, &[&str])] = &[
     ),
     (
         "aqua.turn.ended",
-        &["aqua.memory", "aqua.memory.publish", "sanctum.run"],
+        &[
+            "aqua.memory",
+            "aqua.memory.publish",
+            "aqua.next",
+            "sanctum.run",
+        ],
     ),
 ];
 
@@ -316,6 +327,7 @@ fn stop(end: &str) -> Option<Stop> {
         "listener_taken" => Stop::Unavailable(because()),
         "claim_lost" => OpenError::Elsewhere.into(),
         "claim_unknown" => OpenError::Unreached.into(),
+        "claim_too_large" => OpenError::ClaimTooLarge.into(),
         "unshipped" => arca::LeaseLost::Unshipped.into(),
         "unclaimed" => OpenError::Unclaimed.into(),
         "behind" => OpenError::Behind.into(),
