@@ -167,6 +167,16 @@ func Main(args []string) int {
 		log.Error("refusing to start: PR_SET_CHILD_SUBREAPER: %v", err)
 		return ExitConfig
 	}
+	// Before any file is opened: what confines the container says why one
+	// would not open.
+	enforced, err := stage.Confinement()
+	if err != nil {
+		log.Error("refusing to start: %v", err)
+		return ExitConfig
+	}
+	if !enforced {
+		log.Info("this host enforces no AppArmor, so nothing stands in the place of Docker's masks, which the container's system paths unmask: the keeper alone, never a space, may write /proc/sys")
+	}
 	var homeRoots []string
 	for _, r := range cfg.Roles {
 		root := filepath.Join(cfg.HomeRoot, r.Name)
@@ -232,14 +242,6 @@ func Main(args []string) int {
 	if err := syscall.Setgroups([]int{}); err != nil {
 		log.Error("refusing to start: clearing the supplementary groups: %v", err)
 		return ExitConfig
-	}
-	enforced, err := stage.Confinement()
-	if err != nil {
-		log.Error("refusing to start: %v", err)
-		return ExitConfig
-	}
-	if !enforced {
-		log.Info("this host enforces no AppArmor, so nothing stands in the place of Docker's masks, which the container's system paths unmask: the keeper alone, never a space, may write /proc/sys")
 	}
 	if err := probeSpaces(self, cfg, accounts); err != nil {
 		log.Error("refusing to start: %v", err)

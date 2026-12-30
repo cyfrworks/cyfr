@@ -40,6 +40,16 @@ const LoadProfile = "cyfr apparmor-profile | sudo sh -c 'cat > /etc/apparmor.d/%
 // so a host with SELinux gives an SELinux label.
 const labelFile = "/proc/self/attr/apparmor/current"
 
+// modulesFile is where whichever module answers there says this process's
+// label. dockerSELinuxType is in it where Docker's daemon runs with
+// selinux-enabled: the type it gives a container, whose policy lets no space
+// mount its files and opens no folder of the host's that has not been given
+// to containers.
+const (
+	modulesFile       = "/proc/self/attr/current"
+	dockerSELinuxType = ":container_t:"
+)
+
 // appArmorLabel is this process's AppArmor label, or "" where the host
 // enforces no AppArmor: its kernel has none and so no such file, or has it
 // off and answers EINVAL. A label that cannot be read is an error, never "".
@@ -67,7 +77,8 @@ func profileName(read func(string) ([]byte, error), path string) string {
 // Confinement proves, in the keeper's own container, that the host
 // enforces this release's profile: the container's label is the image's
 // profile name, in enforce mode. It answers false, and no error, where the
-// host enforces no AppArmor: nothing then stands in the masks' place.
+// host enforces no AppArmor: nothing then stands in the masks' place. A
+// container that Docker confines by SELinux is refused.
 func Confinement() (enforced bool, err error) { return confinement(os.ReadFile) }
 
 func confinement(read func(string) ([]byte, error)) (enforced bool, err error) {
@@ -76,6 +87,10 @@ func confinement(read func(string) ([]byte, error)) (enforced bool, err error) {
 		return true, err
 	}
 	if label == "" {
+		if raw, err := read(modulesFile); err == nil && strings.Contains(string(raw), dockerSELinuxType) {
+			return false, fmt.Errorf("Docker runs with selinux-enabled, and SELinux lets no program in this container have files of its own (label %q). Turn selinux-enabled off in the Docker daemon's configuration, restart Docker, and start the stack again",
+				strings.TrimRight(string(raw), "\x00\n"))
+		}
 		return false, nil
 	}
 	name := profileName(read, ProfileNameFile)
