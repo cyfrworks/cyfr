@@ -483,13 +483,13 @@ func (s *Service) read(v *visit, ss *session, past, maxWait uint64, terminal boo
 
 func readAnswer(rd reading, terminal bool) answer {
 	if terminal {
-		a := lb.OutputAnswer{Chunks: []lb.Chunk{}, Dropped: rd.dropped, Running: rd.running, ExitCode: rd.exitCode, EndedBy: rd.endedBy}
+		a := lb.OutputAnswer{Chunks: []lb.Chunk{}, Dropped: rd.dropped, RefusedHosts: rd.refused, Running: rd.running, ExitCode: rd.exitCode, EndedBy: rd.endedBy}
 		for _, e := range rd.entries {
 			a.Chunks = append(a.Chunks, lb.Chunk{Seq: e.Seq, Bytes: e.Data})
 		}
 		return written(lb.WriteOutput(a))
 	}
-	a := lb.RecvAnswer{Lines: []lb.Line{}, Dropped: rd.dropped, Running: rd.running, ExitCode: rd.exitCode, EndedBy: rd.endedBy}
+	a := lb.RecvAnswer{Lines: []lb.Line{}, Dropped: rd.dropped, RefusedHosts: rd.refused, Running: rd.running, ExitCode: rd.exitCode, EndedBy: rd.endedBy}
 	for _, e := range rd.entries {
 		a.Lines = append(a.Lines, lb.Line{Seq: e.Seq, Text: string(e.Data)})
 	}

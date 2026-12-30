@@ -13,11 +13,12 @@ use prima::chat::{Need, Platform};
 use prima::digest::Digest;
 use prima::task::{BoxFuture, Tasks};
 use prima::{
-    Catalog, Class, EntryRef, OpName, Reason, Refusal, ScopeSet, Seq, SharedThreadId, StandingId,
-    StreamName, ThreadId, ThreadRef,
+    Catalog, Class, EntryId, EntryRef, OpName, Reason, Refusal, ScopeSet, Seq, SharedThreadId,
+    StandingId, StreamName, ThreadId, ThreadRef,
 };
 use serde::{Deserialize, Serialize};
 
+use crate::cards::{Defining, Definition};
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 use crate::people::Freshness;
@@ -29,6 +30,7 @@ pub struct Ports {
     pub fences: Arc<dyn ExecutionFences>,
     pub entries: Arc<dyn EntryFacts>,
     pub tools: Arc<dyn ToolProxy>,
+    pub definitions: Arc<dyn Definitions>,
     pub handlers: Arc<dyn Handlers>,
     pub directory: Arc<dyn DirectoryTransport>,
     /// How often that is asked, and how long the home goes without it.
@@ -173,6 +175,26 @@ pub struct ToolFacts {
     pub digest: Digest,
     /// The JSON Schema of its arguments, as its server wrote it.
     pub input_schema: String,
+}
+
+/// What the owner of what a person defines knows of a change to it that they
+/// are asked to sign for.
+pub trait Definitions: Send + Sync {
+    /// What a confirmation of `operation` with `args` shows before its other
+    /// arguments: what the change adds, then what is said by leaving an
+    /// argument out, and how each part it changes stands in `rows`. Beside it
+    /// is every credential the change gives. `lost` says
+    /// which credentials a thing was signed for with and is not given any more.
+    /// Nothing for an operation that is another's. A change that cannot
+    /// be made of the thing as it stands is refused, and nobody is asked to
+    /// sign for it.
+    fn shows(
+        &self,
+        rows: &AthanorRead<'_, '_>,
+        operation: &OpName,
+        args: &str,
+        lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+    ) -> Result<Defining, Refusal>;
 }
 
 /// A call on its way to whoever owns its name.

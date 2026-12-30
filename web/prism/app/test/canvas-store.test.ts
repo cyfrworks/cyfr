@@ -97,7 +97,7 @@ test("a reading starts over with nothing kept on reread, on a gap and on another
   }
   // Any other end is the end: it says so, and reads nothing by itself.
   home.ends("canvas.changes", "revoked");
-  assert.deepEqual([store.standing, store.trouble], ["over", "You are in this thread no more."]);
+  assert.deepEqual([store.standing, store.trouble], ["over", "You may read this canvas no more. Ask someone who can to let you in again."]);
 });
 
 test("a page that brings no node and no end is a fault that is shown, and is not asked for again in a loop", async () => {
@@ -312,7 +312,7 @@ test("a reading that is over stays over, whatever of it comes late, until it is 
   home.ends("canvas.changes", "revoked");
   second.resolve(page(3, [note("b", "b", 3)]));
   await settle();
-  assert.deepEqual([store.standing, store.trouble, store.view("b")], ["over", "You are in this thread no more.", undefined]);
+  assert.deepEqual([store.standing, store.trouble, store.view("b")], ["over", "You may read this canvas no more. Ask someone who can to let you in again.", undefined]);
   store.open();
   await settle();
   assert.deepEqual([store.standing, store.size, textOf(store, "z")], ["live", 1, "z"]);
@@ -428,7 +428,7 @@ test("a reading that ends while its last page is on its way back is over, and st
   // The seat is lost in the very moment the last page is merged.
   store.watch((told) => told.nodes.has("b") && home.ends("canvas.changes", "revoked"));
   await settle();
-  assert.deepEqual([store.standing, store.trouble], ["over", "You are in this thread no more."]);
+  assert.deepEqual([store.standing, store.trouble], ["over", "You may read this canvas no more. Ask someone who can to let you in again."]);
 });
 
 test("an answer to something said in a reading that is over says nothing of the reading there is", async () => {
@@ -527,8 +527,8 @@ test("two edits of a node's rectangle that wait together are laid one on the oth
 
 test("a change is taken only with assets that are assets: one that is empty, or says a hash or a size that is none, ends the reading with nothing of it taken", async () => {
   const good = { asset: "plate", blob: `sha256:${"ab".repeat(32)}`, media: "png", size: 64, texture_bytes: 256, width: 8, height: 8 };
-  const facts = { triangles: 2, vertices: 4, geometry_bytes: 108, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 0 } };
-  const wrong: unknown[] = [{}, { ...good, blob: "sha256:AB" }, { ...good, size: -1 }, { ...good, media: "gif" }, { ...good, asset: "Not A Name" }, { ...good, texture_bytes: 1.5 }, { ...good, more: 1 }, { ...good, width: 0 }, { ...good, height: 0 }, { ...good, width: 4097 }, { ...good, media: "glb", model: { ...facts, max_texture_edge: 4097 } }, { ...good, media: "glb", model: { ...facts, triangles: 1_000_001 } }, { ...good, media: "glb", model: {} }, { ...good, media: "glb", model: { ...facts, low: { x: 0, y: 0 } } }, { asset: "plate" }];
+  const facts = { drawn: 4, vertices: 4, geometry_bytes: 108, max_texture_edge: 0, nodes: 1, parts: 1, plays: 0, joints: 0, morphs: 0, surfaces: false, low: { x: 0, y: 0, z: 0 }, high: { x: 1, y: 1, z: 0 } };
+  const wrong: unknown[] = [{}, { ...good, blob: "sha256:AB" }, { ...good, size: -1 }, { ...good, media: "gif" }, { ...good, asset: "Not A Name" }, { ...good, texture_bytes: 1.5 }, { ...good, more: 1 }, { ...good, width: 0 }, { ...good, height: 0 }, { ...good, width: 4097 }, { ...good, media: "glb", model: { ...facts, max_texture_edge: 4097 } }, { ...good, media: "glb", model: { ...facts, drawn: 1_000_001 } }, { ...good, media: "glb", model: {} }, { ...good, media: "glb", model: { ...facts, low: { x: 0, y: 0 } } }, { asset: "plate" }];
   for (const asset of [good, { ...good, media: "glb", model: facts }, ...wrong]) {
     const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4)]) });
     await settle();
