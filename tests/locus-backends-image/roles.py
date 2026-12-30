@@ -40,6 +40,8 @@ makes to it:
 - A role killed starts again alone: the other two keep their processes and
   a program's session keeps running; the container started again serves
   all three.
+- A slow startup Rust probe ends the builds role. Its next start reports
+  Rust without a health request starting another probe.
 - The builds and the backends role each serve their own report on the pool
   wire under the pool key the home has at that role and refuse the other's,
   and the runtime answers its home over the stream: the three reports name one keeper boot, each holds its role's kinds alone and
@@ -80,8 +82,8 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 
 from harness import (  # noqa: E402
-    GUARD, KEPT_ROOT, RELEASE, ROOT, SERVICE, Stack, eventually, expect, owner_of, probe, require_docker, run,
-    wait_healthy,
+    GUARD, KEPT_ROOT, RELEASE, ROOT, SERVICE, Stack, eventually, expect, owner_of, post, probe, require_docker, run,
+    wait_healthy, wire_json,
 )
 import imagesuite  # noqa: E402
 from kept_home import sh  # noqa: E402
@@ -362,6 +364,56 @@ def test_restart_alone(stack, c, victim):
     return after
 
 
+def test_builds_probe_recovers(image):
+    stack = Stack("builds-probe-recovery", image)
+    override = os.path.join(stack.project_dir, "compose.probe.yml")
+    script = os.path.join(stack.project_dir, "rustc")
+    attempts = ROLES["builds"]["run_dir"] + "/probe-attempts"
+    stack.overlays = (RolesStack.overlays[0], override)
+    try:
+        with open(override, "w", encoding="utf-8") as handle:
+            handle.write("""services:
+  locus:
+    healthcheck:
+      disable: true
+    volumes:
+      - ./rustc:/probe-tools/rustc:ro
+    environment:
+      PATH: /probe-tools:/usr/local/cargo/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+""")
+        with open(script, "w", encoding="utf-8") as handle:
+            handle.write(f"""#!/bin/sh
+set -eu
+if [ ! -e {attempts} ]; then
+    echo first >{attempts}
+    exec /bin/sleep 90
+fi
+answer=$(/usr/local/cargo/bin/rustc "$@")
+echo ready >>{attempts}
+printf '%s\\n' "$answer"
+""")
+        os.chmod(script, 0o755)
+        stack.up()
+
+        def probes():
+            return stack.observe(f"cat {attempts}").stdout.splitlines()
+
+        eventually(lambda: probes() == ["first", "ready"],
+                   "the keeper to restart builds and finish its second Rust probe", timeout_s=65)
+        expect("the Rust toolchain probe did not complete: context deadline exceeded" in stack.logs(),
+               "the first builds role failed startup at its probe deadline")
+        at = stack.compose("port", GUARD, str(ROLES["builds"]["port"])).stdout.strip().splitlines()[0]
+        url = "http://" + at + builder.ROUTES["health"]
+        for _ in range(2):
+            status, answer, _ = post(url, {"Content-Type": "application/json"},
+                                     wire_json({"version": builder.VERSION}), timeout=5)
+            expect(status == 200 and answer["toolchains"]["rust"]["available"],
+                   "the restarted builds role reports Rust available", answer)
+        expect(probes() == ["first", "ready"], "health requests do not probe again")
+    finally:
+        stack.down()
+
+
 def test_home_gone(stack, c, plane):
     """A program's session, whose lease has long to run, is over within 5 seconds of its home's file being gone, and
     none is opened from then on. With the file back the home has its programs again, and those are over as soon where
@@ -503,6 +555,7 @@ def main():
     if len(sys.argv) != 2:
         sys.exit("usage: roles.py IMAGE")
     require_docker()
+    test_builds_probe_recovers(sys.argv[1])
     plane = plane_module.ControlPlane(secrets.token_bytes(32), SERVICE_ID).serve()
     stack = RolesStack("locus-roles", sys.argv[1], plane)
     try:

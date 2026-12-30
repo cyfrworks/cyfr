@@ -33,7 +33,7 @@ const STANDING: Record<Home["state"], string> = {
   live: "Live",
   lost: "Out of reach",
   locked: "Locked",
-  mismatch: "Another version",
+  mismatch: "Not compatible",
   signed_out: "Signed out",
 };
 

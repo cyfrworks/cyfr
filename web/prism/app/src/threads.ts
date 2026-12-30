@@ -35,27 +35,53 @@ async function shared({ kernel, people }: Ground, archived = false): Promise<Map
 /** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
 const begun = (id: string) => new Date(parseInt(id.slice(id.indexOf("_") + 1).replaceAll("-", "").slice(0, 12), 16)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
 
-/** The shared threads to choose among. Those that read alike each say who else sits there, and where that is alike too, when they were begun. */
-export async function sharedChoices(ground: Ground): Promise<Choice[]> {
-  const { kernel, people } = ground;
-  const threads = [...(await shared(ground))].map(([thread, { title, seat }]) => ({ thread, words: seat && seat !== title ? `${title}, with ${seat}` : title }));
-  /** Adds what `more` says to each that reads as another does. */
-  const apart = async (more: (thread: string) => Promise<string>) => {
-    const alike = threads.filter(({ words }) => threads.filter((other) => other.words === words).length > 1);
-    await Promise.all(alike.map(async (one) => void (one.words += await more(one.thread))));
-  };
-  await apart(async (thread) => {
-    try {
-      const { people: page } = await kernel.call("shared_thread.people", { thread });
-      const others = page.people.filter(({ person }) => person !== people.me?.person).map(({ person }) => people.name(person)).sort();
-      const [some, rest] = [others.slice(0, 3), others.length - 3];
-      return others.length === 0 ? ", with nobody else" : `, with ${some.join(", ")}${rest > 0 || page.more ? ` and ${page.more ? "many" : rest} more` : ""}`;
-    } catch {
-      // When it was begun tells it apart.
-      return "";
+/** A short piece of an account, for whoever is not known by a name, or shares one. */
+const briefly = (account: string) => {
+  const last = account.slice(account.lastIndexOf("/") + 1);
+  return last.length > 12 ? `…${last.slice(-6)}` : last;
+};
+
+/** Adds what `more` says to each of `these` that reads as another does. */
+async function told<One extends { words: string }>(these: One[], more: (one: One) => string | Promise<string>): Promise<void> {
+  const alike = these.filter(({ words }) => these.filter((other) => other.words === words).length > 1);
+  await Promise.all((await Promise.all(alike.map(more))).map((said, at) => void ((alike[at] as One).words += said)));
+}
+
+/** Who else sits in `thread`, by name, and by their account where two are called the same. */
+export async function seated({ kernel, people }: Ground, thread: string): Promise<{ person: string; account: string; words: string }[]> {
+  const found: { person: string; account: string; words: string }[] = [];
+  for (let after: string | undefined, more = true; more; ) {
+    const { people: page } = await kernel.call("shared_thread.people", { thread, ...(after ? { after } : {}) });
+    for (const one of page.people) {
+      people.learn(one);
+      if (one.person !== people.me?.person) found.push({ ...one, words: people.name(one.person) });
     }
+    after = page.people.at(-1)?.person;
+    more = page.more && after !== undefined;
+  }
+  await told(found, ({ account }) => ` (${briefly(account)})`);
+  return found;
+}
+
+/** The shared threads to choose among. Those that read alike each say who else sits there, where that is alike too when they were begun, and then the accounts of who does. */
+export async function sharedChoices(ground: Ground): Promise<Choice[]> {
+  const threads = [...(await shared(ground))].map(([thread, { title, seat }]) => ({ thread, words: seat && seat !== title ? `${title}, with ${seat}` : title }));
+  const rosters = new Map<string, ReturnType<typeof seated>>();
+  /** Some of who sits there, or nobody where that cannot be read: the rest tells it apart. */
+  const some = async (thread: string, by: (one: Awaited<ReturnType<typeof seated>>[number]) => string) => {
+    if (!rosters.has(thread)) rosters.set(thread, seated(ground, thread).catch(() => []));
+    const others = ((await rosters.get(thread)) ?? []).map(by).sort();
+    return others.length > 3 ? `${others.slice(0, 3).join(", ")} and ${others.length - 3} more` : others.join(", ");
+  };
+  await told(threads, async ({ thread }) => {
+    const others = await some(thread, ({ words }) => words);
+    return others && `, with ${others}`;
   });
-  await apart(async (thread) => `, begun ${begun(thread)}`);
+  await told(threads, ({ thread }) => `, begun ${begun(thread)}`);
+  await told(threads, async ({ thread }) => {
+    const accounts = await some(thread, ({ account }) => briefly(account));
+    return accounts && ` (${accounts})`;
+  });
   return threads.map(({ thread, words }) => [thread, words]);
 }
 

@@ -5,6 +5,8 @@ package builds
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"strings"
@@ -61,7 +63,9 @@ const probePipeWait = time.Second
 // ended (its exact pid, as exec.CommandContext ends one) and its pipes
 // waited for probePipeWait at most, and the answer is ctx's error. Nothing
 // but a probe that runs asks ctx: a toolchain that is not on the PATH is
-// unavailable whatever ctx is.
+// unavailable whatever ctx is. An ordinary nonzero compiler exit also means
+// the toolchain is unavailable. A probe that cannot run to an exit answers
+// its error.
 func available(ctx context.Context, language string) (bool, error) {
 	switch language {
 	case "rust":
@@ -81,10 +85,17 @@ func available(ctx context.Context, language string) (bool, error) {
 			if ctx.Err() != nil {
 				return false, ctx.Err()
 			}
-			return false, nil
+			var exited *exec.ExitError
+			if errors.As(err, &exited) && exited.Exited() {
+				return false, nil
+			}
+			return false, err
 		}
 		info, err := os.Stat(trimElixir(string(out)))
-		return err == nil && info.IsDir(), nil
+		if errors.Is(err, os.ErrNotExist) {
+			return false, nil
+		}
+		return err == nil && info.IsDir(), err
 	case "javascript":
 		_, node := exec.LookPath("node")
 		_, npm := exec.LookPath("npm")
@@ -120,14 +131,21 @@ func composerAvailable() bool {
 	return err == nil
 }
 
-// Toolchains is what each toolchain of the wire's languages reports on a
-// health answer, its probe run under ctx, the health request's: a probe ctx
-// ended reports its toolchain not available, to a client that is gone.
-func Toolchains(ctx context.Context) map[string]builderprotocol.Toolchain {
-	rust, _ := available(ctx, "rust")
+// startupProbeTimeout bounds the startup probe before the wait for its pipes.
+const startupProbeTimeout = 30 * time.Second
+
+// probeToolchains reads the image's toolchains at startup. A probe that
+// cannot determine Rust availability fails the start.
+func probeToolchains(ctx context.Context) (map[string]builderprotocol.Toolchain, error) {
+	ctx, cancel := context.WithTimeout(ctx, startupProbeTimeout)
+	defer cancel()
+	rust, err := available(ctx, "rust")
+	if err != nil {
+		return nil, fmt.Errorf("the Rust toolchain probe did not complete: %w", err)
+	}
 	javascript, _ := available(ctx, "javascript")
 	return map[string]builderprotocol.Toolchain{
 		"rust":       {Available: rust, Command: "cargo", Description: "Rust -> WASM Component Model (cargo)"},
 		"javascript": {Available: javascript, Command: "npm", Description: "JavaScript/React -> static bundle (npm + Vite)"},
-	}
+	}, nil
 }

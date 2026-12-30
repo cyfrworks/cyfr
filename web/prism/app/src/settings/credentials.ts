@@ -6,7 +6,10 @@
 // only what it is called and where it may go.
 
 import { button, el } from "../dom.ts";
-import { type Ground, type Page, asks, part, row, several } from "../parts.ts";
+import { type Ground, Missing, type Page, asks, part, row, several } from "../parts.ts";
+
+const HOSTS = "The servers this secret may go to, by name. *.example.com is every name under example.com, so api.example.com stays allowed for as long as that is here.";
+const PATHS = "Where on those servers it may go. /v1 is /v1 itself and all under it, such as /v1/chat, and not /v10. With none named it may go anywhere on them, so the last one cannot be taken away here.";
 
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;
@@ -33,14 +36,17 @@ export function credentials(ground: Ground, page: Page): void {
     const { name, destination, default: first } = answer.entry.entry;
     const form = page.form(
       "vault.update",
-      [{ name: "name", value: name }, { name: "default", kind: "check", value: first }, { name: "hosts", label: "Hosts it may be sent to, of those it may now", about: "The servers this secret may go to, by name. Take one out and it is sent there no more.", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", about: "Where on those servers it may go: every address that begins so, such as /v1. With none named, it may go anywhere on them.", optional: true, value: destination.paths.join(", ") }],
+      [{ name: "name", value: name }, { name: "default", kind: "check", value: first }, { name: "hosts", label: "Hosts it may be sent to, of those it may now", about: HOSTS, value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", about: PATHS, optional: true, value: destination.paths.join(", ") }],
       (filled) => {
         const narrowed = { ...destination, hosts: several(filled.hosts), paths: several(filled.paths ?? "") };
+        if (narrowed.paths.length === 0 && destination.paths.length > 0) throw new Missing("One path has to stay: with none named it could go anywhere on those servers.");
         const isSame = JSON.stringify(narrowed) === JSON.stringify(destination);
         return { entry, ...(filled.name === name ? {} : { name: filled.name }), ...(filled.default === first ? {} : { default: filled.default }), ...(isSame ? {} : { destination: narrowed }) };
       },
       () => (details.replaceChildren(), again()),
       `Change ${name}`,
+      undefined,
+      { of: entry },
     );
     form.setAttribute("open", "");
     details.replaceChildren(form);

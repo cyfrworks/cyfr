@@ -127,6 +127,10 @@ test("the declarative canvas goes read-only when the host says the home is lost 
   assert.deepEqual([status.textContent, readonly(), banner()], ["Live", false, ""]);
   assert.equal(status.getAttribute("title"), "Live · Home");
   home("lost");
+  // It may be of the very same version: what does not fit is said, and no version.
+  home("mismatch");
+  assert.equal(status.textContent, "Not compatible");
+  home("lost");
   assert.deepEqual([status.textContent, readonly(), banner()], ["Out of reach", true, "Out of reach. What you see is as it was."]);
   home("live");
   assert.deepEqual([readonly(), banner(), asked("canvas.read").length], [false, "", 1]);

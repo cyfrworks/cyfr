@@ -293,8 +293,11 @@ function holding(held: Record<string, { revision: number; text: string; isBinary
   const write = ({ path, seen, behind, content }: Json) => {
     const there = held[path];
     const at = { revision: there?.revision ?? 0, size: there?.text.length ?? 0 };
-    if (seen !== undefined && seen !== at.revision) return { changed: at };
     const text = content.text ?? Buffer.from(content.base64, "base64").toString();
+    // What it has already it is not written again, whatever was seen: that is said of it.
+    const isThere = behind ? at.size === behind + text.length && there?.text.endsWith(text) : there?.text === text;
+    if (isThere) return { written: { ...at, already: true } };
+    if ((seen !== undefined && seen !== at.revision) || (behind && behind !== at.size)) return { changed: at };
     held[path] = { revision: at.revision + 1, text: behind ? there?.text + text : text };
     return { written: { revision: at.revision + 1, size: held[path].text.length } };
   };
@@ -395,6 +398,77 @@ test("a file put here never takes the place of one that is there unless its pers
   assert.equal(kernel.picking?.aborted, false);
   view.end?.();
   assert.equal(kernel.picking?.aborted, true);
+});
+
+test("a piece of an upload goes behind that very upload alone, however alike another file there is", async () => {
+  const [first, rest] = ["a".repeat(180_000), "b".repeat(1_000)];
+  const held: Json = { "data/big.txt": { revision: 4, text: first }, "data/same.txt": { revision: 2, text: "same" } };
+  const home = holding(held as never);
+  let meanwhile = () => {};
+  const { ground: on, kernel } = await ground({ ...home, "file.write": (args: Json) => (args.behind && meanwhile(), home["file.write"](args)) });
+  const view = files(on);
+  const made = await shown(view);
+  const waits = () => made.classed("row").filter((row) => /Leave it out/.test(row.textContent)).map((row) => row.tagged("strong")[0]?.textContent);
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 40; turn++) await settle();
+  };
+  // Its first piece is all of the file that is there: that is another's, and nothing is hung on it. A file that is the same whole is there.
+  kernel.picked = [picked("big.txt", first + rest), picked("same.txt", "same")];
+  await press("Put files here");
+  assert.deepEqual([held["data/big.txt"].revision, held["data/big.txt"].text.length, waits()], [4, 180_000, ["big.txt"]]);
+
+  // Somebody puts another there between two pieces, as long as all of this one and with the same end.
+  const theirs = "c".repeat(180_000) + rest;
+  meanwhile = () => {
+    held["data/big.txt"] = { revision: 9, text: theirs };
+    meanwhile = () => {};
+  };
+  await press("Replace it");
+  assert.equal(held["data/big.txt"].text === theirs, true);
+  assert.deepEqual([waits(), made.tagged("pre").some((shown) => shown.textContent === theirs)], [["big.txt"], true]);
+  await press("Replace it");
+  assert.deepEqual([held["data/big.txt"].text === first + rest, waits()], [true, []]);
+});
+
+test("what is downloaded before a file is replaced is the one that was described, or the one there is now is described", async () => {
+  const held: Json = { "data/a.bin": { revision: 5, text: "\u00ff\u00fe", isBinary: true } };
+  const file = held["data/a.bin"];
+  const { ground: on, kernel } = await ground({ ...holding(held as never), "file.list": () => ({ files: { files: [{ file: { name: "a.bin", revision: file.revision, size: file.text.length, written_at: 1 } }] } }) });
+  const changes = () => void ((file.revision += 1), (file.text += "\u00ff"));
+  const view = files(on);
+  const made = await shown(view);
+  kernel.picked = [picked("a.bin", "mine")];
+  made.button("Put files here").click();
+  await shown(view);
+  await fill(made, "New text file", { Called: "a.bin", Content: "typed" });
+  await shown(view);
+  const open = form(made, "New text file");
+  const upload = () => made.classed("row").find((row) => /Leave it out/.test(row.textContent))?.parentElement as Page;
+  const download = kernel.download.bind(kernel);
+  let size = 2;
+  for (const prompt of [() => open, upload]) {
+    for (const isDuring of [false, true]) {
+      assert.ok(prompt().textContent.includes(`It is ${size} bytes`), `${size}`);
+      const saved = kernel.hosted.length;
+      if (!isDuring) changes();
+      kernel.download = (of) => (isDuring && changes(), download(of));
+      prompt().button("Download the one that is here").click();
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+      size++;
+      // One that is another already is not saved at all.
+      assert.deepEqual([kernel.hosted.length - saved, prompt().textContent.includes(`It is ${size} bytes`)], [isDuring ? 1 : 0, true]);
+      assert.match(made.classed("trouble")[0]?.textContent ?? "", /a\.bin was changed meanwhile/);
+    }
+    // The other prompt is still of the one it was made of: it is not replaced by that.
+    if (prompt !== upload) {
+      upload().button("Download the one that is here").click();
+      for (let turn = 0; turn < 3; turn++) await shown(view);
+    }
+  }
+  upload().button("Replace it unseen").click();
+  await shown(view);
+  assert.deepEqual([kernel.asked("file.write").at(-1)?.seen, held["data/a.bin"].text], [9, "mine"]);
 });
 
 test("a thread is said in, its cards named, its text copied by the kernel, and what was not said is not lost", async () => {
@@ -679,7 +753,62 @@ test("shared threads that read alike are told apart by who sits there, and then 
   });
   const words = (await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent) ?? [];
   const at = (hour: number) => new Date(Date.UTC(2027, 0, 31, hour)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
-  assert.deepEqual(words, ["Choose one", "Garden", `Plans, with bob, begun ${at(9)}`, `Plans, with bob, begun ${at(10)}`, "Plans, with nobody else"]);
+  assert.deepEqual(words, ["Choose one", "Garden", `Plans, with bob, begun ${at(9)}`, `Plans, with bob, begun ${at(10)}`, "Plans"]);
+});
+
+test("no two choices read alike, whatever people and threads are called and whenever they were begun", async () => {
+  // Three threads of one title, begun in the same second: two with somebody called alike, and one with the same person as the first.
+  const id = (end: string) => `sth_01a09fee-045b-770b-b745-a62792bb87${end}`;
+  const [EVE, OTHER_EVE] = ["usr_01a09fee-045b-770b-b745-a62792bb87e1", "usr_01a09fee-045b-770b-b745-a62792bb87e2"];
+  const accounts: Record<string, string> = { [EVE]: "https://directory.example/acct_1111aaaa1111", [OTHER_EVE]: "https://directory.example/acct_2222bbbb2222" };
+  const sits: Record<string, string[]> = { [id("01")]: [EVE], [id("02")]: [OTHER_EVE], [id("03")]: [EVE], [id("04")]: [EVE, OTHER_EVE] };
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [...Object.keys(sits)].reverse().map((thread) => ({ thread, title: "Plans", archived: false })) } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: (sits[thread] ?? []).map((person) => ({ person, account: accounts[person] })) } }),
+    "file.offers": { offers: { offers: [] } },
+  });
+  on.people.name = (person: string) => (person === ME ? "You" : "@eve");
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const words = (of: Page) => of.tagged("option").map((option) => option.textContent);
+  const begun = new Date(0x01a09fee045b).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  assert.deepEqual(words(thread), [
+    "Choose one",
+    "Plans, with @eve (…aa1111), @eve (…bb2222)",
+    `Plans, with @eve, begun ${begun} (…aa1111) (2 of 2)`,
+    `Plans, with @eve, begun ${begun} (…bb2222)`,
+    `Plans, with @eve, begun ${begun} (…aa1111) (1 of 2)`,
+  ]);
+  thread.value = id("04");
+  thread.dispatch("change");
+  await shown(view);
+  assert.deepEqual(words(form(made, "Offer files to someone").tagged("select")[0] as Page), ["Choose one", "@eve (…aa1111)", "@eve (…bb2222)"]);
+  assert.equal(kernel.asked("file.offers").length, 1);
+});
+
+test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {
+  let come: (answer: unknown) => void = () => {};
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, title: "Garden", archived: false }] } },
+    "file.offers": { offers: { offers: [{ offer: "ofr_2", files: [{ name: "a.txt", size: 1 }], from: OTHER_PERSON, to: ME, state: "offered", expires_at: 1 }] } },
+    "file.accept": () => new Promise((resolve) => (come = resolve)),
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const chooses = async (id: string) => {
+    thread.value = id;
+    thread.dispatch("change");
+    await shown(view);
+  };
+  await chooses(SHARED);
+  made.button(words("file.accept").title).click();
+  await chooses("");
+  come({ accepted: { offer: "ofr_2", files: [] } });
+  await shown(view);
+  assert.equal(kernel.asked("file.offers").length, 1);
+  assert.ok(made.classed("trouble").every((trouble) => trouble.textContent === ""));
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {
@@ -718,7 +847,7 @@ test("a list refusal stays with that list, and Retry reads it again", async () =
 test("what a page calls a thing by is a person's word for it, or says what the word means", async () => {
   const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
   const destination = { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
-  const { ground: on } = await ground({
+  const { ground: on, kernel } = await ground({
     "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
     "decision.list": { decisions: { decisions: [{ decision: 1, operation: "message.send", actor: "person", admitted: true, at: 1 }, { decision: 2, operation: "system.settle", actor: "person", admitted: true, at: 1 }] } },
   });
@@ -726,7 +855,14 @@ test("what a page calls a thing by is a person's word for it, or says what the w
   credentials.button("Change").click();
   await settle();
   const paths = form(credentials, "Change OpenAI").tagged("label").find((label) => label.tagged("span")[0]?.textContent.startsWith("Paths"));
-  assert.match(paths?.tagged("small")[0]?.textContent ?? "", /every address that begins so/);
+  // It says what the rule does: whole parts of a path, and a wildcard that covers what is taken out beside it.
+  assert.match(paths?.tagged("small")[0]?.textContent ?? "", /\/v1\/chat, and not \/v10/);
+  assert.match(form(credentials, "Change OpenAI").textContent, /api\.example\.com stays allowed for as long as that is here/);
+  // The last path is not taken away: with none it could go anywhere, and here it is only ever let go to fewer places.
+  for (const none of ["", " , "]) {
+    await fill(credentials, "Change OpenAI", { "Paths, of those it may now": none });
+    assert.deepEqual([kernel.asked("vault.update"), form(credentials, "Change OpenAI").classed("trouble")[0]?.textContent], [[], "One path has to stay: with none named it could go anywhere on those servers."]);
+  }
 
   const home = await shown(settings(on, "home"));
   const decided = home.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Decisions")?.classed("row").map((row) => row.tagged("strong")[0]?.textContent);

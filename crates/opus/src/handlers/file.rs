@@ -139,7 +139,16 @@ impl From<Offering> for FileOfferAnswer {
 impl From<Wrote> for FileWriteAnswer {
     fn from(wrote: Wrote) -> Self {
         match wrote {
-            Wrote::Written(Stands { revision, size, .. }) => Self::Written { revision, size },
+            Wrote::Written(Stands { revision, size, .. }) => Self::Written {
+                revision,
+                size,
+                already: None,
+            },
+            Wrote::Had(Stands { revision, size, .. }) => Self::Written {
+                revision,
+                size,
+                already: Some(true),
+            },
             Wrote::Changed(Stands { revision, size, .. }) => Self::Changed { revision, size },
         }
     }

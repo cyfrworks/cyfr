@@ -180,7 +180,7 @@ impl Tree for Kept {
                 let mut all = had;
                 all.absorb(drew_on);
                 match tree::write(rows, &path, seen, staged, &all)? {
-                    Wrote::Written(_) => Ok(()),
+                    Wrote::Written(_) | Wrote::Had(_) => Ok(()),
                     Wrote::Changed(_) => Err(KEEPS_CHANGING),
                 }
             };
