@@ -72,40 +72,38 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       : [el("p", {}, "It wrote no errors, or none that are still known. They are known until this CYFR stops.")];
     terminal.replaceChildren(el("h3", {}, program), ...says, el("div", { class: "acts" }, button("Close", () => terminal.replaceChildren())));
   }
-  /** The folder that was shown last, which is shown still where its panel is in its place. */
-  let folderOf: { program: string; panel: HTMLElement } | undefined;
+  /** The panel of each program's folder, and the turns at reading it: of several readings the last one is what is said of it, whoever asked for it. */
+  const folders = new Map<string, { panel: HTMLElement; reads: () => () => boolean }>();
+  /** Whose folder was asked for last, to be shown in the place of what is. */
+  let asked: { program: string; isMine: () => boolean } | undefined;
   /** The folder a program keeps, in the place of what is shown. */
-  async function keeps(program: string): Promise<void> {
-    const isMine = turn();
-    const panel = el("div", {});
-    if (!(await fills(panel, program, isMine))) return;
-    close();
-    folderOf = { program, panel };
-    terminal.replaceChildren(el("h3", {}, `The folder of ${program}`), panel);
+  function keeps(program: string): void {
+    asked = { program, isMine: turn() };
+    void holds(program);
   }
-  /** Has `panel` say how full the folder of `program` is, as far as that is known, with the way to empty it, which is of this one alone. Resolves to whether it does: what comes once it is not `wanted` any more is dropped. */
-  async function fills(panel: HTMLElement, program: string, wanted: () => boolean, emptied = false): Promise<boolean> {
-    const answer = await page.does(() => kernel.call("program.folder", { program }), undefined, (sentence) => void (wanted() && page.say(sentence)));
-    if (!answer || !wanted()) return false;
-    const { megabytes, folder, bytes: holds } = answer.folder;
+  /** Reads the folder of `program`, and has its panel say how full it is, as far as that is known, with the way to empty it, which is of this one alone. Nobody reads it who neither sees it nor waits for it. */
+  async function holds(program: string, says = ""): Promise<void> {
+    const { panel, reads } = folders.get(program) ?? { panel: el("div", {}), reads: turns() };
+    folders.set(program, { panel, reads });
+    const isLast = reads();
+    const isWanted = () => isLast() && (panel.parentElement === terminal || (asked?.program === program && asked.isMine()));
+    if (!isWanted()) return;
+    const answer = await page.does(() => kernel.call("program.folder", { program }), undefined, (sentence) => void (isWanted() && page.say(sentence)));
+    if (!answer || !isWanted()) return;
+    const { megabytes, folder, bytes: count } = answer.folder;
     // In the megabytes the limit is said in.
-    const held = holds === undefined ? "How much is in it is measured while the program runs, and is not known now." : `It holds ${(holds / 2 ** 20).toLocaleString(undefined, { maximumFractionDigits: 1 })} of them.`;
+    const held = count === undefined ? "How much is in it is measured while the program runs, and is not known now." : `It holds ${(count / 2 ** 20).toLocaleString(undefined, { maximumFractionDigits: 1 })} of them.`;
     const closes = button("Close", () => (turn(), terminal.replaceChildren()));
-    /** What is said of it anywhere is of before: where it is shown it is said anew, whatever else was asked for since and not done. */
-    const after = () => {
+    /** What was read of it until now is of before, and is said no more. */
+    const emptied = () => {
       void list.again();
-      if (folderOf?.program !== program) return;
-      const { panel: now } = folderOf;
-      const isShown = () => now.parentElement === terminal;
-      if (!isShown()) return;
-      now.replaceChildren(el("p", { role: "status" }, GONE), el("div", { class: "acts" }, closes));
-      void fills(now, program, isShown, true);
+      panel.replaceChildren(el("p", { role: "status" }, GONE), el("div", { class: "acts" }, closes));
+      void holds(program, `${GONE} `);
     };
-    panel.replaceChildren(
-      el("p", { role: "status" }, `${emptied ? `${GONE} ` : ""}It keeps up to ${megabytes.toLocaleString()} megabytes. ${held}`),
-      el("div", { class: "acts" }, page.act("program.empty", { program, seen: folder }, after), closes),
-    );
-    return true;
+    panel.replaceChildren(el("p", { role: "status" }, `${says}It keeps up to ${megabytes.toLocaleString()} megabytes. ${held}`), el("div", { class: "acts" }, page.act("program.empty", { program, seen: folder }, emptied), closes));
+    if (panel.parentElement === terminal) return;
+    close();
+    terminal.replaceChildren(el("h3", {}, `The folder of ${program}`), panel);
   }
   /** Has a program installed, which takes as long as its maker's installer does. What the program said of it stands apart, as its own. */
   const installs = (program: string, seen: number, again: () => unknown) => {
