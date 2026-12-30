@@ -479,7 +479,7 @@ async fn an_offer_is_decided_again_as_it_is_made() {
         home.settles(card, Verdict::AllowOnce).await;
 
         let call = Arc::new(offering().await);
-        let paths = Arc::new(vec![FilePath::parse("data/a.txt").unwrap()]);
+        let paths = Arc::new(Ok(vec![FilePath::parse("data/a.txt").unwrap()]));
         let (own, looked) = files.looked_at(&call, &paths).await.unwrap();
         let looked = Arc::new(looked);
         assert_eq!(files.asks(&call, &looked).await, Ok(None));
