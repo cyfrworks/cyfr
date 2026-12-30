@@ -165,17 +165,17 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 3, data: next });
   kernel.clock.advance(GUARD_MS);
   assert.deepEqual([asks().length, whose()[0]?.[1]], [4, WHOSE]);
-  // An account that holds no name, or whose name the home has not read, is said by the end of its id alone: two are never said alike.
+  // An account that holds no name, or whose name the home has not read, is said by the end of its id alone.
   answers({ name: undefined, person: SAM.person.replace(/..$/, "a9") });
   await settle();
-  assert.equal(whose()[0]?.[1], "https://home.example (…87a9)");
+  assert.equal(whose()[0]?.[1], "https://home.example (…92bb87a9)");
   press("Allow once");
   assert.deepEqual(settled(), ["allow_once"]);
   // Of somebody who has only just come in the home has not read the name yet. That is said, and not that they have none; it is asked again in a while, sooner at first; and the end of the account is enough for a yes.
   kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 31, data: { ...next, revision: 5 } });
   answers({ name: undefined, name_read: false });
   await settle();
-  assert.deepEqual([whose()[0]?.[1], asks().length], ["https://home.example (…87f3), name not known yet", 5]);
+  assert.deepEqual([whose()[0]?.[1], asks().length], ["https://home.example (…92bb87f3), name not known yet", 5]);
   kernel.clock.advance(1_999);
   assert.equal(asks().length, 5);
   kernel.clock.advance(1);
@@ -195,8 +195,11 @@ test("every card and form says above it which CYFR asks and who is signed in, an
   kernel.clock.advance(GUARD_MS);
   press("Allow once");
   assert.deepEqual(settled(), ["allow_once"]);
+  // Asked again by the keys, the focus that was on its button stays in the dialog as the button goes.
+  const page = globalThis.document as unknown as FakeDocument;
+  page.activeElement = unsaid.querySelectorAll("button")[0];
   unsaid.querySelectorAll("button")[0]?.click();
-  assert.equal(asks().length, 8);
+  assert.deepEqual([asks().length, page.activeElement === kernel.system], [8, true]);
   answers({ name: "sam" });
   await settle();
   assert.equal(whose()[0]?.[1], WHOSE);
@@ -481,9 +484,9 @@ test("a call answered with another card once its person signed waits for that on
     if (!isShownFirst) first.shows();
     // The card speaks, and no form says that nothing came of it.
     assert.deepEqual([first.page.form.open, first.page.system.open], [false, true]);
-    assert.match(first.page.system.textContent, /Something changed since you signed, so nothing was done\. This shows how it stands now\./);
-    // What the card says it is called is kept with the call once the card is heard of while the call is kept.
-    assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? ""), { [NEXT]: { ...kept, again: true, ...(isShownFirst ? {} : { title: shown.title }) } });
+    assert.match(first.page.system.textContent, /Nothing was done: something changed since you signed, or too long passed\. This shows how it stands now\./);
+    // What the card says it is called is kept with the call, whichever of the two is heard first.
+    assert.deepEqual(JSON.parse(store.getItem("cyfr.waiting") ?? ""), { [NEXT]: { ...kept, again: true, title: shown.title } });
 
     const second = await back(NEXT, 1);
     await second.says({ ok });
@@ -1210,6 +1213,98 @@ test("what is typed while the kernel asks is typed to the kernel: an application
   kernel.end();
 });
 
+test("that the application took the keyboard is said for the dialog it took it under, and no longer: not in another session, nor after an application that never spoke was given up", async () => {
+  const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
+  /** A card comes over an application that has the focus and keeps it, which is taken down for it. Says what both dialogs say of that. */
+  const taken = async (speaks: boolean) => {
+    const kernel = await document_();
+    kernel.home.greet("app1");
+    if (speaks) application(kernel);
+    else kernel.stage.elements[0]?.dispatch("load");
+    const page = globalThis.document as unknown as FakeDocument;
+    kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq: 1, data: line });
+    const deny = kernel.system.querySelectorAll("button").find((made) => made.textContent === "Deny") as FakeElement;
+    kernel.system.dispatch("focusin", { target: deny });
+    page.activeElement = kernel.stage.elements[0];
+    kernel.clock.advance(50);
+    const said = () => [kernel.system.all, ...(kernel.form.open ? [kernel.form.all] : [])].flat().filter((made) => made.getAttribute("class") === "notice").map((made) => [made.textContent, made.hidden]);
+    assert.deepEqual([kernel.frames(), said()], [[], [[TAKEN, false]]]);
+    return { kernel, deny, said };
+  };
+
+  // The session ends while it is said. The next one's card says nothing of an application of the last.
+  const ended = await taken(true);
+  ended.kernel.home.last.heard.close();
+  ended.kernel.clock.advance(250);
+  ended.kernel.home.greet("app1", "act_1", OTHER);
+  application(ended.kernel);
+  ended.kernel.home.say({ t: "ev", id: ended.kernel.reading("system.cards"), seq: 1, data: line });
+  assert.deepEqual([ended.kernel.system.open, ended.kernel.frames().length, ended.said()], [true, 1, [["", true]]]);
+  ended.kernel.end();
+
+  // An application that loaded and never spoke is given up while the card stands. It is said until the card is answered, and not under the next.
+  const silent = await taken(false);
+  silent.kernel.clock.advance(3_000);
+  assert.deepEqual(silent.said(), [[TAKEN, false]]);
+  silent.kernel.clock.advance(GUARD_MS);
+  silent.deny.click();
+  await settle();
+  silent.kernel.home.say({ t: "ret", id: silent.kernel.home.sent.at(-1)?.id, ok: {} });
+  silent.kernel.home.say({ t: "ev", id: silent.kernel.reading("system.cards"), seq: 2, data: { ...line, state: "settled", verdict: "deny" } });
+  await settle();
+  silent.kernel.home.say({ t: "ev", id: silent.kernel.reading("system.cards"), seq: 3, data: { ...line, card: line.card.replace(/.$/, "7") } });
+  assert.deepEqual([silent.kernel.system.open, silent.said()], [true, [["", true]]]);
+  silent.kernel.end();
+});
+
+test("what the bar asks says that it waits while the kernel does not know who is signed in, and no longer once it does", async () => {
+  const kernel = await document_();
+  kernel.home.who = undefined;
+  const asks = () => kernel.home.sent.filter(({ op }) => op === "athanor.get");
+  kernel.home.greet("app1");
+  const app = application(kernel);
+  app.send({ t: "host", id: 5, act: "copy", arg: "Example clipboard text" });
+  const bar = kernel.header.querySelectorAll("aside")[0] as FakeElement;
+  await until(() => !bar.hidden);
+  const question = () => bar.querySelectorAll("p")[0]?.textContent ?? "";
+  const copy = () => bar.querySelectorAll("button").at(-1)?.click();
+  kernel.home.say({ t: "ret", id: asks().at(-1)?.id, refusal: { class: "unavailable", reason: "busy", message: "Not now.", stage: "handler" } });
+  await settle();
+  kernel.clock.now += GUARD_MS;
+  copy();
+  await settle();
+  assert.deepEqual([kernel.copied, question().endsWith(" This waits until your CYFR says who is signed in.")], [[], true]);
+  // It is asked again in a while. Once the home says who it is, the bar says so no more and its yes is taken.
+  kernel.clock.advance(2_000);
+  kernel.home.say({ t: "ret", id: asks().at(-1)?.id, ok: { athanor: SAM } });
+  await settle();
+  assert.equal(question().includes("This waits"), false);
+  kernel.clock.now += GUARD_MS;
+  copy();
+  await until(() => app.replies().some(({ id }) => id === 5));
+  assert.deepEqual(kernel.copied, ["Example clipboard text"]);
+  kernel.end();
+});
+
+test("a card that is signed on another screen while another build of the application waits has its call made all the same", async () => {
+  const { kernel, first, card } = await asked();
+  kernel.home.say({ t: "ret", id: first.id, refusal: signs });
+  card(openCard);
+  await settle();
+  // The home names another build over a new connection of the same run. It waits while the card stands.
+  kernel.home.last.heard.close();
+  kernel.clock.advance(250);
+  kernel.home.greet("app2");
+  await settle();
+  assert.deepEqual([kernel.system.open, kernel.frames()], [true, [["iframe", "/_app/app1/index.html"]]]);
+  // Signed elsewhere, the card goes and the new build is loaded. What was signed for is asked of the home once more, naming the card.
+  card(signedCard);
+  await settle();
+  const sent = kernel.home.sent.filter(({ op }) => op === "message.send");
+  assert.deepEqual([sent.at(-1)?.args, sent.at(-1)?.idem, sent.at(-1)?.confirmation, sent.filter(({ confirmation }) => confirmation).length, kernel.frames()], [first.args, first.idem, CARD, 1, [["iframe", "/_app/app2/index.html"]]]);
+  kernel.end();
+});
+
 test("an application that takes the focus under a card and gives it back at once is taken down as it takes it, and another window taking the focus takes nothing down", async () => {
   const kernel = await document_();
   kernel.home.greet("app1");
@@ -1612,10 +1707,10 @@ test("a card that opens over what the bar asks and closes again leaves the bar w
   assert.deepEqual([kernel.copied, bar.hidden], [["Example clipboard text"], true]);
 });
 
-test("only what the home itself refused is handed back: not what may have been done, what another window did, what another card is asked for, or what the kernel could not keep or read", async (t) => {
+test("only what the home itself refused is handed back, also where it was too busy or closing to read it: not what may have been done, what another window did, what another card is asked for, or what the kernel could not keep or read", async (t) => {
   const other = CARD.replace(/.$/, "9");
   const no = { class: "invalid_argument", reason: "not_a_text", message: "Please choose another value.", stage: "handler" };
-  for (const kind of ["declined", "uncertain", "already used", "replaced", "replaced without space", "unreadable answer"]) {
+  for (const kind of ["declined", "busy", "closing", "another surface word", "uncertain", "already used", "replaced", "replaced without space", "unreadable answer"]) {
     await t.test(kind, async () => {
       const kernel = await comesBack({ from: "app1" });
       const seen = application(kernel);
@@ -1625,6 +1720,10 @@ test("only what the home itself refused is handed back: not what may have been d
       assert.equal(repeated.confirmation, CARD);
       const reply: Json = { t: "ret", id: repeated.id, refusal: no };
       if (kind === "uncertain") reply.refusal = { ...no, class: "uncertain", reason: "lost" };
+      // A home with no place for a call, or one that is closing, says so before it reads it, as the kernel says its own refusals.
+      if (kind === "busy") reply.refusal = { class: "rate_limited", reason: "too_many_at_once", message: "Try again in a moment.", stage: "surface" };
+      if (kind === "closing") reply.refusal = { class: "unavailable", reason: "home_closing", message: "This CYFR takes nothing new just now.", stage: "surface" };
+      if (kind === "another surface word") reply.refusal = { class: "unavailable", reason: "not_kept", message: "Not kept.", stage: "surface" };
       if (kind === "already used") reply.refusal = { ...no, class: "conflict", reason: "confirmation_used" };
       if (kind === "unreadable answer") delete reply.refusal;
       if (kind.startsWith("replaced")) {
@@ -1648,7 +1747,7 @@ test("only what the home itself refused is handed back: not what may have been d
       await settle();
       const returned = seen.messages.flatMap(({ refused }) => refused ? [refused] : []);
       t.diagnostic(JSON.stringify({ kind, count: returned.length, says: kernel.said(), open: kernel.system.open }));
-      assert.deepEqual(returned, kind === "declined" ? [{ op: repeated.op, args: repeated.args }] : [], kind);
+      assert.deepEqual(returned, ["declined", "busy", "closing"].includes(kind) ? [{ op: repeated.op, args: repeated.args }] : [], kind);
       kernel.end();
     });
   }

@@ -647,7 +647,7 @@ await proof(async (keep) => {
     const [box, line] = [dialog.getBoundingClientRect(), whose.getBoundingClientRect()];
     return [dialog.scrollHeight > dialog.clientHeight, line.top >= box.top && line.top >= 0 && line.bottom <= innerHeight, dialog.getAttribute("aria-describedby") === whose.id, whose.textContent];
   };
-  const whose = [true, true, true, `${home.origin} @me (…8701)`];
+  const whose = [true, true, true, `${home.origin} @me (…92bb8701)`];
   assert.deepEqual(await page.call(KERNEL, inSight), whose, "as the page opens");
   await page.call(KERNEL, () => void (document.querySelector("dialog.form").scrollTop = 1e6));
   assert.deepEqual(await page.call(KERNEL, inSight), whose, "scrolled to its end");

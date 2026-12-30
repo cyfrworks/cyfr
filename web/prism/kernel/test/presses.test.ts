@@ -90,6 +90,7 @@ test("on the Security page only what takes something away is done before the lin
     ["Let back in", "pairing.readmit", false],
     ["Let back in", "pairing.readmit", false],
     ["Allow for any reagent", "system.broaden", false],
+    ["Forget", "system.forget", true],
     ["Forget", "system.forget", false],
     ["Stop it allowing once", "channel.update", true],
     ["Let it allow once", "channel.update", false],
