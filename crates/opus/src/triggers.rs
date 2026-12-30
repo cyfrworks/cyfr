@@ -1051,43 +1051,13 @@ impl Record for Noted {
     }
 }
 
-/// What `record` says where it was owed before what is said was kept beside
-/// it: it names the thread itself then, and says what its trigger is set to
-/// say now. None where anything became of its right since it was owed.
-fn note_of_before(
-    tx: &WriteTx<'_>,
-    rows: &AthanorTx<'_, '_>,
-    record: &Delivered<'_>,
-) -> Result<Option<Note>, Refusal> {
-    #[derive(serde::Deserialize)]
-    struct Before {
-        #[serde(alias = "schedule", alias = "webhook")]
-        standing: StandingId,
-        thread: Option<ThreadId>,
-    }
-    let Before { standing, thread } = record.read()?;
-    let Some(thread) = thread else {
-        return Ok(None);
-    };
-    let told = tx.last_told::<Changes>(&standing.to_string())?;
-    if told.is_some_and(|told| told.seq > record.seq()) {
-        return Ok(None);
-    }
-    let starts = match schedules::find(rows, standing)? {
-        Some(schedule) => Some(schedule.starts),
-        None => webhooks::find(rows, standing)?.map(|webhook| webhook.starts),
-    };
-    Ok(match starts {
-        Some(Starts::Thread(note)) => Some(Note { thread, ..note }),
-        Some(Starts::Reagent(_)) | None => None,
-    })
-}
-
 impl Opus {
     /// What a schedule or a webhook said as it fired, and where, as it was
     /// set then: for whoever consumes `record`, a `SCHEDULE_FIRED` or a
     /// `WEBHOOK_RECEIVED`, once and in the transaction that passes it. None
-    /// where its right to say it was gone since, though it was given back.
+    /// where its right to say it was gone since, though it was given back, and
+    /// where what it said is not kept, as of one an older release told: nobody
+    /// knows its words, and the next is said as it is set.
     pub fn take_note(
         &self,
         tx: &WriteTx<'_>,
@@ -1098,7 +1068,7 @@ impl Opus {
         let kept: Option<Noted> = ScopedRead::one(rows, NOTE, of)?;
         ScopedTx::run(rows, DROP_NOTE, of)?;
         let Some(Noted { by: (id, by), note }) = kept else {
-            return note_of_before(tx, rows, record);
+            return Ok(None);
         };
         let acting = self.sanctum.standings().acting(tx, id)?;
         Ok((acting == Some(by)).then_some(note))

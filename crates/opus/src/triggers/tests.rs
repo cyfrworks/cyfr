@@ -2029,7 +2029,7 @@ async fn a_note_is_taken_as_it_was_when_it_fired() {
                 kind: crate::SCHEDULE_FIRED,
                 source_id,
                 source_revision: Revision(1),
-                payload: json!({ "schedule": schedule, "due_at": now }),
+                payload: json!({}),
             };
             let record = delivered(tx, Some(ScopeId::Athanor(athanor)), record);
             let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
