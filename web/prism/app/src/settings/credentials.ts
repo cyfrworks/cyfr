@@ -41,6 +41,8 @@ export function credentials(ground: Ground, page: Page): void {
       },
       () => (details.replaceChildren(), again()),
       `Change ${name}`,
+      undefined,
+      { of: entry },
     );
     form.setAttribute("open", "");
     details.replaceChildren(form);
