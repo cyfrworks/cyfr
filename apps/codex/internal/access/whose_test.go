@@ -556,15 +556,15 @@ func TestTheWordIsForWhatWasAsked(t *testing.T) {
 	}
 }
 
-// waited is a context that says when it is first waited on.
+// waited is a context that calls on as it is first waited on.
 type waited struct {
 	context.Context
 	once sync.Once
-	on   chan struct{}
+	on   func()
 }
 
 func (w *waited) Done() <-chan struct{} {
-	w.once.Do(func() { close(w.on) })
+	w.once.Do(w.on)
 	return w.Context.Done()
 }
 
@@ -621,20 +621,14 @@ func TestAChangeWhileATakeWaitsIsRefused(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					c := &waited{Context: bg, on: make(chan struct{})}
-					done := make(chan error, 1)
-					go func() { done <- e.Take(c) }()
-					select {
-					case <-c.on:
-					case err := <-done:
-						release()
-						t.Fatalf("the take waited for no lock, and answered %v", err)
-					}
-					change(t, a)
-					release()
-					err = <-done
-					if err == nil {
+					held := true
+					c := &waited{Context: bg, on: func() { change(t, a); release(); held = false }}
+					if err := e.Take(c); err == nil {
 						t.Error("changed while the lock was waited for, the project was taken")
+					}
+					if held {
+						release()
+						t.Error("the take waited for no lock")
 					}
 				} else {
 					asked := 0
