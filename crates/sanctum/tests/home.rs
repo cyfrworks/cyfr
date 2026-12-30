@@ -1382,6 +1382,50 @@ async fn a_refusal_told_again_is_told_from_what_it_was_at_first() {
     assert_eq!(asks(&home, &me, None).await, refused);
 }
 
+/// What a refusal was told from is kept with it. Where that does not read by the
+/// time it is asked again, nobody knows what was answered: it is not told as
+/// one that was from nothing. One from before that was kept is told as it was.
+#[tokio::test]
+async fn a_refusal_whose_sources_do_not_read_is_not_told_again() {
+    const SO: Refusal = Refusal::new(Class::Conflict, prima::Reason::new("it_is_so"), "It is so.");
+    let mut home = home_in_a_file();
+    let (mut me, token) = home.signs_in(&alice()).await.unwrap();
+    let lent = ScopeId::Shared(SharedThreadId::mint(1, [4; 10]));
+    let (whole, nothing) = (ScopeSet::from_iter([lent]), ScopeSet::new());
+    for (kept, reason, read) in [
+        (None, "it_is_so", &whole),
+        (Some("'[{'"), "answer_lost", &nothing),
+        (Some("NULL"), "it_is_so", &nothing),
+    ] {
+        if let Some(kept) = kept {
+            let Home { sanctum, file, .. } = home;
+            let (folder, lease) = file.unwrap();
+            drop(sanctum);
+            lease.release().await.unwrap();
+            let sql =
+                format!("UPDATE sanctum_decisions SET read_scopes = {kept} WHERE idem = 'k1'");
+            arca::testkit::by_hand(&folder.0, &sql);
+            home = home_of(Some(folder));
+            let people = home.sanctum.people();
+            let session = people.session(&token, ORIGIN, Ingress::Loopback).await;
+            me = Caller::from(session.unwrap());
+        }
+        let first = |call: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            assert_eq!(kept, None, "it is asked once");
+            call.drew_on(lent);
+            Box::pin(async { Err(SO) })
+        };
+        let repeat = |_: Repeat<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            unreachable!("it was not answered")
+        };
+        let gate = home.sanctum.gate();
+        let refused = gate.answer::<Probe>(&me, keyed("k1", json!({})), first, repeat);
+        let refused = refused.await.unwrap_err();
+        assert_eq!(refused.refusal().reason.as_str(), reason, "{kept:?}");
+        assert_eq!(refused.read(), read, "{kept:?}");
+    }
+}
+
 #[tokio::test]
 async fn each_step_refuses_what_it_must_and_every_decision_of_somebody_is_written() {
     let home = &home();
