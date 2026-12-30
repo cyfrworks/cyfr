@@ -439,7 +439,7 @@ test("a tool that is being called is not called again by whoever comes back to i
     await rest();
     view.tagged("button").filter((button) => button.textContent === "Try it")[nth]?.click();
     await rest();
-    return form(view, "Call this tool");
+    return form(view, "Use this tool");
   };
   const first = await comes(0);
   first.classed("send")[0]?.click();
@@ -448,7 +448,7 @@ test("a tool that is being called is not called again by whoever comes back to i
   await rest();
   view!.button("Try it").click();
   await rest();
-  const again = form(view!, "Call this tool");
+  const again = form(view!, "Use this tool");
   const other = await comes(1);
   const last = await comes(0);
   for (const made of [again, last]) {
