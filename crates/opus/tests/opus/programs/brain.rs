@@ -1028,7 +1028,7 @@ async fn a_program_that_does_not_answer_is_asked_nothing_again() {
     let programs = home.opus.programs();
     let no = programs.models(&op, "thinker").await.unwrap_err();
     assert_eq!(no.class, Class::Timeout);
-    let no = programs.updates(&op, "thinker").await.unwrap_err();
+    let no = programs.updates(&op, "thinker", 1).await.unwrap_err();
     assert_eq!(no.class, Class::Uncertain);
     // It said nothing twice, which holds the next start back.
     home.clock.advance_ms(2_000);
