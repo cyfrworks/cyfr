@@ -214,7 +214,7 @@ impl Tree for Papers {
             let there: Result<Vec<u8>, Refusal> = there.await;
             let mut whole = there?;
             whole.extend(&contents);
-            by.keeps(&whole).await?;
+            by.keeps(&whole, contents.len()).await?;
             let puts = move |rows: &AthanorTx<'_, '_>, drew_on: &ScopeSet| {
                 if let Some(why) = lock(&papers.refuses).pop_front() {
                     return Err(why);

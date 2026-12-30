@@ -203,6 +203,14 @@ async fn a_credential_is_written_to_no_file() {
         ("write", halves, format!("It begins {one}"), true),
         ("append", halves, format!("{other} and ends."), false),
         ("append", halves, " and goes on.".to_owned(), true),
+        // At the end of a file longer than any form of a credential is.
+        (
+            "write",
+            "data/long.txt",
+            format!("{}{one}", "x".repeat(60_000)),
+            true,
+        ),
+        ("append", "data/long.txt", other.to_owned(), false),
     ];
     for (ask_no, (action, path, contents, is_kept)) in (3..).zip(acts) {
         let args = brings(ask_no, action, path, &contents);
@@ -223,7 +231,7 @@ async fn a_credential_is_written_to_no_file() {
     }
     // Its person reads of each write that was not done.
     let told = shown.home.events(shown.run).await;
-    let denied = vec![value(r#"{"denied":"storage_denied"}"#); 3];
+    let denied = vec![value(r#"{"denied":"storage_denied"}"#); 4];
     assert_eq!(told, [events, denied].concat());
 
     shown.home.closes().await;

@@ -14,8 +14,10 @@ use compendium::Runnable;
 use prima::digest::Digest;
 use prima::json::{Members, Value, object};
 use prima::locus::host_api::{Callback, MAX_ANSWER_BYTES};
+use prima::mask::LONGEST_ENCODING;
 use prima::seal::sealed_len;
 use prima::task::BoxFuture;
+use prima::teller::MAX_VALUE_BYTES;
 use prima::{Class, Reason, Refusal, RunId, ScopeSet, b64};
 use sanctum::cards::{LineKind, StorageAction};
 
@@ -43,6 +45,11 @@ const HOLDS_WHAT_WAS_SHOWN: Refusal = Refusal::new(
     Reason::new("file_holds_credential"),
     "This holds a credential the run was shown, which is written to no file.",
 );
+
+/// How far before what is added to a file a form of a credential can begin
+/// and go on into it: the longest form of the longest credential there may
+/// be, less one byte. The home is told of no credential how long it is.
+const BEGINS_WITHIN: usize = LONGEST_ENCODING * MAX_VALUE_BYTES - 1;
 
 /// The teller could not look through what a file was to have, so nobody can
 /// say what is in it. None of it is stored.
@@ -79,14 +86,17 @@ impl By {
         self.of.run
     }
 
-    /// Whether a file may have `whole`. An attempt that was shown a
-    /// credential has the teller look through all the file is to have, what
-    /// it has now with what is added, and is refused where masking would
-    /// change any of it: a file is no text to mask a part of. A tree asks
-    /// this before it stores any of it, so what a run was shown is in no
-    /// file, however many writes it came in. Where the teller cannot look,
-    /// nothing is written.
-    pub(crate) async fn keeps(&self, whole: &[u8]) -> Result<(), Refusal> {
+    /// Whether a file may have `whole`, of which the last `brought` bytes are
+    /// what the attempt brings and the rest is what the file has now. An
+    /// attempt that was shown a credential has the teller look through what
+    /// it brings and the bytes before that in which a form could begin, and
+    /// is refused where masking would change any of them: a file is no text
+    /// to mask a part of. What stood further back was looked through when it
+    /// was written, or is not of this run. A tree asks this before it stores
+    /// any of it, so no form of what a run was shown is whole in a file by
+    /// what the run wrote there, in however many writes. Where the teller
+    /// cannot look, nothing is written.
+    pub(crate) async fn keeps(&self, whole: &[u8], brought: usize) -> Result<(), Refusal> {
         let by = self.clone();
         let store = self.opus.sanctum.store();
         let shown: Result<bool, Refusal> = store
@@ -96,8 +106,10 @@ impl By {
             return Ok(());
         }
         let of = (self.of.run, self.of.fence);
-        match self.opus.masked(of, whole, false).await {
-            Ok(masked) if masked == whole => Ok(()),
+        let stood = whole.len() - brought;
+        let looked = &whole[stood.saturating_sub(BEGINS_WITHIN)..];
+        match self.opus.masked(of, looked, false).await {
+            Ok(masked) if masked == looked => Ok(()),
             Ok(_) => Err(HOLDS_WHAT_WAS_SHOWN),
             Err(_) => Err(UNLOOKED),
         }

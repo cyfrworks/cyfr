@@ -158,7 +158,7 @@ const JSON: [Json; 6] = [
 ];
 
 /// The most bytes one byte of a credential takes in any form: `\u0000`.
-const LONGEST_ENCODING: usize = 6;
+pub const LONGEST_ENCODING: usize = 6;
 
 /// A form written byte by byte into one buffer that never moves: a form is
 /// as secret as what it spells.
