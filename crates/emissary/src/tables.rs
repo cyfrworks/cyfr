@@ -48,9 +48,9 @@ arca::statements! { EmissaryTables;
         where "channel = :channel AND said = :said AND seq = :seq";
     FORGET_OWED = delete emissary_bridge_owed where "channel = :channel";
 
-    SENT = query "SELECT s.message, s.said, s.seq, s.is_whole, s.is_notice, s.wrote
+    SENT = query "SELECT s.said, s.seq, s.is_whole, s.is_notice, s.wrote
         FROM emissary_bridge_sent s WHERE s.channel = :channel AND s.message = :message";
-    SENT_OF = query "SELECT s.message, s.said, s.seq, s.is_whole, s.is_notice, s.wrote
+    SENT_OF = query "SELECT s.said, s.seq, s.is_whole, s.is_notice, s.wrote
         FROM emissary_bridge_sent s
         WHERE s.channel = :channel AND s.said = :said AND s.seq = :seq";
     SENDS = insert emissary_bridge_sent
@@ -219,7 +219,6 @@ pub(crate) struct Sent {
 
 /// One message, as its row has it.
 struct Message {
-    id: String,
     said: What,
     is_whole: bool,
     is_notice: bool,
@@ -230,7 +229,6 @@ impl Record for Message {
     fn read(row: &Row<'_>) -> Result<Self, StoreError> {
         let wrote = u64::try_from(row.integer("wrote")?);
         Ok(Self {
-            id: row.text("message")?.to_owned(),
             said: What::read(row)?,
             is_whole: row.integer("is_whole")? == 1,
             is_notice: row.integer("is_notice")? == 1,

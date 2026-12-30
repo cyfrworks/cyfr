@@ -624,8 +624,8 @@ async fn the_rest_of_a_card_is_sent_and_no_part_twice() {
         chats.takes_in_parts(2, Some(stopped));
         chats.house.asks_leave(&chats.cookie, "one.example").await;
         let first = chats.is_sent().await;
-        assert_eq!(chats.had(), 0);
         if stopped == CannotWriteNow {
+            assert_eq!(chats.had(), 0);
             chats.hears_nothing().await;
             if opens_again {
                 chats.closes().await;

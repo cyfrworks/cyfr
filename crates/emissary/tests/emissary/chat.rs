@@ -441,7 +441,10 @@ impl Chats {
             vec![Box::new(self.platforms.clone())],
             Arc::new(crate::support::Spawned::default()),
             emissary::Site {
-                hosts: vec![(prima::Ingress::Proxy, vec!["proxied.example".to_owned()])],
+                hosts: vec![
+                    (prima::Ingress::Loopback, vec!["localhost".to_owned()]),
+                    (prima::Ingress::Proxy, vec!["proxied.example".to_owned()]),
+                ],
                 ..crate::support::unreached()
             },
             crate::support::BUILT,
