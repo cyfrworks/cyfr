@@ -128,8 +128,8 @@ Each persistence crate declares its own crate-private `arca::Domain` marker and 
 | Table | Scope | Holds |
 |---|---|---|
 | `aqua_threads` | `Athanor` | Own threads only: ID, kind (`daily`, `workspace`, `crew`), title, day, archived flag, and the place up to which its person stopped it (`stopped_at`) |
-| `aqua_messages` | `Either` | Thread, seq, author (person, crew member, server), body, `pointing`, origin surface, `idem`, plus `turn_id` and `source_scopes` when written by Aqua |
-| `aqua_turns` | `Athanor` | Thread, state, crew member & revision, admitted standing, `read_scopes`, the shared thread it was asked beside, fence, the place of the home's last record as it began ([arca.md](arca.md) §4.4), end reason, the chat it was stopped from (`stopped_by`), and program session tracking (`brain_session`, `brain_posts`, `brain_heard`, `brain_unheard`) |
+| `aqua_messages` | `Either` | Thread, seq, author (person, crew member, server), body, `pointing`, origin surface, the standing that said it and by which revision, `idem`, plus `turn_id` and `source_scopes` when written by Aqua |
+| `aqua_turns` | `Athanor` | Thread, state, crew member & revision, admitted standing and its revision, `read_scopes`, the shared thread it was asked beside, fence, the place of the home's last record as it began ([arca.md](arca.md) §4.4), end reason, the chat it was stopped from (`stopped_by`), and program session tracking (`brain_session`, `brain_posts`, `brain_heard`, `brain_unheard`) |
 | `aqua_live` | `Athanor` | Single active turn carrier fence per own thread (CAS-enforced) |
 | `aqua_settled` | `Athanor` | Early card settlements held while an in-flight call may yet record its card; swept once no call is in flight |
 | `aqua_steps` | `Athanor` | Turn, seq, decision taken, idempotency key, outcome (`pending`, `done`, `uncertain`), and the reference of a picture it looked at |
@@ -308,7 +308,7 @@ When a home starts up, each own thread whose turn is non-terminal receives `Reco
 
 ### 4.6 Authority inside a turn
 
-- **Standing lifecycle.** A turn is admitted under its person's standing and records it; a standing change terminates it at its next step, and a scheduled turn does not start once its creator's standing was suspended, also where it was given back since. What waited for its thread to be free is not answered once the standing that said it acts no more.
+- **Standing lifecycle.** A turn is admitted under its person's standing and records it; a standing change terminates it at its next step, and a scheduled turn does not start once its creator's standing was suspended, also where it was given back since. What waits for its thread to be free, or at a card, keeps the revision of the standing that asked for it: once that was suspended it is not answered, given back since or not, and what was said by different revisions is never answered as one (`sanctum::Sanctum::may_go_on`).
 - **Offer vs. admission.** The brain is offered only the tools listed on the crew member's tool list. That list is merely an offer: every `CallTool` passes through `Gate::admit`, and calls inside a turn can see only that turn's runs.
 
 ### 4.7 Acting in a shared thread

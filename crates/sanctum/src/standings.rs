@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, WriteTx};
+use arca::{Access, AthanorGrant, Tx, WriteTx};
 use prima::digest::Digest;
 use prima::op::Fresh;
 use prima::secret::eq_ct;
@@ -217,7 +217,11 @@ impl Standings {
     /// of an earlier one is of a right that was gone in between. It is no
     /// right itself, and is told of a person who waits for their account as of
     /// anyone.
-    pub fn acting(&self, tx: &WriteTx<'_>, id: StandingId) -> Result<Option<Revision>, Refusal> {
+    pub fn acting<'x>(
+        &self,
+        tx: &impl Tx<'x>,
+        id: StandingId,
+    ) -> Result<Option<Revision>, Refusal> {
         let core = &self.core;
         core.judge.acting(&core.rows(tx), id)
     }

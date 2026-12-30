@@ -114,7 +114,7 @@ Emissary owns two `Home`-scoped tables for chat bridge transport state:
 | `emissary_bridge_cursors` | `Home` | Per channel standing: the thread followed, the place of the decision that let in the message which said so, and the stream `seq` last delivered outward; no message content |
 | `emissary_bot_cursors` | `Home` | Per bot credential: the single platform queue offset (such as a Telegram update ID) shared by all standings carried by that bot so multiple chats on one bot never race for updates; no message content |
 
-Emissary deletes a cursor row when it finds the corresponding standing or bot gone. It stores no delivery IDs: webhook deduplication belongs to Opus (§4.7), and chat message deduplication belongs to the message's owner (§4.10). Sessions, keys, standings, and device certificates belong to Sanctum; webhook definitions belong to Opus.
+Emissary deletes a chat's cursor row once its standing has ended for good, and a bot's once no chat goes by it. A paused chat keeps its row, so it goes on where it was once it is given back. It stores no delivery IDs: webhook deduplication belongs to Opus (§4.7), and chat message deduplication belongs to the message's owner (§4.10). Sessions, keys, standings, and device certificates belong to Sanctum; webhook definitions belong to Opus.
 
 ### 3.4 Outbox records and signals
 

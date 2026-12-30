@@ -19,8 +19,9 @@ use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Reason, Refusal, RunId, ScopeId, ScopeSet, Seq, SessionId,
-    SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef, TurnId,
+    OpName, Operation, PersonId, Plane, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, Seq,
+    SessionId, SharedThreadId, Stage, StandingId, Stream, StreamDecl, StreamName, ThreadRef,
+    TurnId,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -1556,6 +1557,17 @@ impl<O: Operation> Admitted<O> {
     /// starts something that goes on by itself keeps it beside the person.
     pub fn standing(&self) -> Option<StandingId> {
         self.admission.basis.found.via
+    }
+
+    /// The same, and the revision by which it acts in `tx`
+    /// (`Standings::acting`): whoever keeps what was asked for until it is done
+    /// keeps both, and does it by no other.
+    pub fn via(&self, tx: &WriteTx<'_>) -> Result<Option<(StandingId, Revision)>, Refusal> {
+        let Some(id) = self.standing() else {
+            return Ok(None);
+        };
+        let by = self.core.judge.acting(&self.core.rows(tx), id)?;
+        Ok(Some((id, by.ok_or(ENDED)?)))
     }
 
     /// The session the call came in, for a person's who has one.

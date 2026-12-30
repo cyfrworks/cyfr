@@ -10,7 +10,7 @@ use arca::{Head, Record, Row, StoreError, Value, WallTime};
 use prima::canvas::Pointing;
 use prima::digest::Digest;
 use prima::{
-    Generation, MessageId, PersonId, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
+    Generation, MessageId, PersonId, Revision, RunId, ScopeSet, Seq, SharedThreadId, StandingId,
     ThreadCardId, ThreadId, ThreadRef, TurnId,
 };
 use serde::Serialize;
@@ -74,8 +74,8 @@ arca::statements! { AquaTables;
         )) ORDER BY t.thread_id";
 
     ADD_MESSAGE = insert aqua_messages (
-        thread_id, seq, message_id, person_id, standing_id, author, member, body, turn_id,
-        source_scopes, surface, beside, pointing, idem, at
+        thread_id, seq, message_id, person_id, standing_id, standing_rev, author, member, body,
+        turn_id, source_scopes, surface, beside, pointing, idem, at
     );
     MESSAGE = query "SELECT m.* FROM own_aqua_messages m WHERE m.message_id = :message";
     SENT = query "SELECT m.* FROM own_aqua_messages m
@@ -113,8 +113,8 @@ arca::statements! { AquaTables;
 
     ADD_TURN = insert aqua_turns (
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
-        standing_id, beside, read_scopes, ended, brain_session, brain_posts, brain_heard,
-        brain_unheard, crew_revisions,
+        standing_id, standing_rev, beside, read_scopes, ended, brain_session, brain_posts,
+        brain_heard, brain_unheard, crew_revisions,
         settled_call, settled_allowed, stopped_by, at, began_after
     );
     SAVE_TURN = update aqua_turns
@@ -396,7 +396,7 @@ pub(crate) struct MessageRow {
     pub(crate) person: PersonId,
     /// What said it for them when they were not there, or, for Aqua's, what
     /// began the turn it was said in so.
-    pub(crate) standing: Option<StandingId>,
+    pub(crate) via: Option<Via>,
     pub(crate) author: Author,
     pub(crate) body: String,
     /// The turn it was said in, for Aqua's.
@@ -422,7 +422,7 @@ impl Record for MessageRow {
             seq: Seq(number(row, "seq")?),
             id: parsed(row, "message_id")?,
             person: parsed(row, "person_id")?,
-            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            via: via(row)?,
             author,
             body: row.text("body")?.to_owned(),
             turn: unless_null(row, "turn_id", || parsed(row, "turn_id"))?,
@@ -433,6 +433,18 @@ impl Record for MessageRow {
             at: WallTime(number(row, "at")?),
         })
     }
+}
+
+/// What acts for a person when they are not there, by the revision of it that
+/// did (`Standings::acting`): what that asked for is of no later one.
+pub(crate) type Via = (StandingId, Revision);
+
+fn via(row: &Row<'_>) -> Result<Option<Via>, StoreError> {
+    let of = || {
+        let by = Revision(number(row, "standing_rev")?);
+        Ok((parsed(row, "standing_id")?, by))
+    };
+    unless_null(row, "standing_id", of)
 }
 
 pub(crate) struct AttachmentRow {
@@ -472,7 +484,8 @@ pub(crate) struct TurnRow {
     pub(crate) state: TurnState,
     /// The one of the crew that answers. None is the person's Aqua itself.
     pub(crate) member: Option<String>,
-    pub(crate) standing: Option<StandingId>,
+    /// What asked for its person when they were not there.
+    pub(crate) via: Option<Via>,
     /// The session of the program that thinks for it, once it has one.
     pub(crate) brain_session: Option<String>,
     /// The posts of that session nobody knows its program to have answered.
@@ -512,7 +525,7 @@ impl Record for TurnRow {
             shown: row.text("shown")?.to_owned(),
             state: read_json(row, "state")?,
             member: text(row, "member")?,
-            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
+            via: via(row)?,
             brain_session: text(row, "brain_session")?,
             posts: read_json(row, "brain_posts")?,
             heard: Seq(number(row, "brain_heard")?),
@@ -523,6 +536,14 @@ impl Record for TurnRow {
             since: number(row, "at")?,
             began_after: Seq(number(row, "began_after")?),
         })
+    }
+}
+
+impl TurnRow {
+    /// What asked for its person when they were not there, whichever revision
+    /// of it did.
+    pub(crate) fn standing(&self) -> Option<StandingId> {
+        self.via.map(|(id, _)| id)
     }
 }
 

@@ -16,7 +16,7 @@ use std::time::Duration;
 
 use arca::{
     AthanorGrant, AthanorTx, Change, Delivered, Head, Lane, OutboxRecord, Query, Record, Row,
-    ScopedRead, ScopedTx, Value, WriteTx,
+    ScopedRead, ScopedTx, Tx, Value, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json;
@@ -280,6 +280,33 @@ fn armed(rows: &impl ScopedRead, id: StandingId) -> Read<Option<Revision>> {
     let id = id.to_string();
     let armed: Option<Armed> = rows.one(ARMED, [("standing_id", Value::Text(&id))])?;
     Ok(armed.map(|Armed(by)| by))
+}
+
+/// How a trigger stands with its person, whatever is found of it where it is
+/// looked for: that is brought in line as the record of each change is heard.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Stands {
+    /// Its standing does not act.
+    Paused,
+    /// It was given back, and it is still to be decided when it is due.
+    GivenBack,
+    /// It acts, and is due as was decided since it does, or at no time.
+    Decided,
+}
+
+/// How `id` stands in `tx`, whose rows of its person's are `rows`.
+pub(crate) fn stands<'x>(
+    opus: &Opus,
+    tx: &impl Tx<'x>,
+    rows: &impl ScopedRead,
+    id: StandingId,
+) -> Result<Stands, Refusal> {
+    let acting = opus.sanctum.standings().acting(tx, id)?;
+    Ok(match acting {
+        None => Stands::Paused,
+        by if armed(rows, id)? == by => Stands::Decided,
+        Some(_) => Stands::GivenBack,
+    })
 }
 
 /// Has `id` be due at `due_at` and at no other time, or at none, as is decided
@@ -790,11 +817,11 @@ impl<'t, 'x> Acts<'t, 'x> {
     }
 }
 
-/// Whether it was decided before its standing `live` was last given back when
-/// `id` is due: that is of a right that was gone since, and is decided anew as
-/// the record that gave it back is heard of (`wake`).
-fn is_of_before(rows: &impl ScopedRead, id: StandingId, live: &StandingLive<'_>) -> Read<bool> {
-    Ok(armed(rows, id)?.is_some_and(|by| by != live.revision()))
+/// Whether it was decided by the revision of its standing that is `live` when
+/// `id` is due. Else that is of a right that was gone since, and is decided anew
+/// as the record that gave it back is heard of (`wake`).
+fn is_by(rows: &impl ScopedRead, id: StandingId, live: &StandingLive<'_>) -> Read<bool> {
+    Ok(armed(rows, id)? == Some(live.revision()))
 }
 
 /// What `waits` starts at its time, claimed in `tx`: once, whoever else looks
@@ -813,7 +840,7 @@ fn claim(opus: &Opus, tx: &WriteTx<'_>, waits: &Waits) -> Result<Option<Begun>, 
         return Ok(None);
     };
     let acts = Acts::new(opus, tx, waits.standing, &live);
-    if is_of_before(&acts.rows, waits.standing, &live)? {
+    if !is_by(&acts.rows, waits.standing, &live)? {
         silence(&home, waits.standing)?;
         return Ok(None);
     }
@@ -849,7 +876,7 @@ fn bring_forward(
             continue;
         };
         let rows = tx.athanor(live.grant());
-        if is_of_before(&rows, id, &live)? {
+        if !is_by(&rows, id, &live)? {
             silence(&home, id)?;
             continue;
         }

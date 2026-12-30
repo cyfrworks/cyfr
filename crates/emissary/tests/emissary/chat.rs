@@ -19,7 +19,7 @@ use prima::task::BoxFuture;
 use prima::teller::{Answer, Envelope, Job, Placement, TellerRefusal, Template};
 use prima::{Refusal, StandingId};
 use sanctum::BegunBy;
-use sanctum::testing::{FakeCustody, stop};
+use sanctum::testing::{FakeCustody, athanor_kept, stop};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot};
 use tokio::task::JoinHandle;
@@ -616,27 +616,45 @@ async fn what_a_person_writes_reaches_their_aqua_once_and_its_answer_comes_back(
     chats.hears_nothing().await;
 }
 
+/// Its person has the paused chat `channel` go on.
+async fn given_back(chats: &Chats, channel: StandingId) {
+    let sanctum = chats.house.sanctum.clone();
+    let athanor = athanor_kept(&sanctum, chats.house.person(&chats.cookie).await).await;
+    let store = chats.house.sanctum.store();
+    let given_back = store.write(arca::Lane::Control, move |tx| {
+        let grant = arca::testkit::athanor(tx, athanor);
+        sanctum.standings().reenable(tx, &grant, channel, None)
+    });
+    given_back.await.unwrap();
+}
+
 /// What was written yesterday and comes again today was answered yesterday: the
-/// chat stays where its person writes now, whatever became of the clock since,
-/// and a stop stops what goes on there.
+/// chat stays where its person writes now, whatever became of the clock since
+/// and though it was paused in between, and a stop stops what goes on there.
 #[tokio::test]
 async fn a_message_that_comes_again_takes_a_chat_back_to_no_earlier_day() {
     const TOMORROW: &str = "thr_01a0a514-a25b-770b-b745-a62792bb8798";
     const DAY: u64 = 24 * 60 * 60 * 1_000;
     let mut chats = Chats::new().await;
-    chats.paired().await;
+    let channel = chats.paired().await;
     assert_eq!(chats.writes("77", "Hi").await, Ok(()));
     let yesterdays = chats.place;
     chats.house.clock.advance_ms(DAY);
     *chats.house.thread.today.lock().unwrap() = TOMORROW;
     assert_eq!(chats.writes("77", "Good morning").await, Ok(()));
-    for (nth, back) in [(1, 0), (2, DAY)] {
+    for (nth, back, paused) in [(1, 0, false), (2, DAY, false), (3, 0, true)] {
         chats.house.clock.set_back_ms(back);
+        if paused {
+            stop(&chats.house.sanctum, channel, false).await;
+            chats.hears_nothing().await;
+            given_back(&chats, channel).await;
+        }
         assert_eq!(chats.delivered("77", yesterdays, "Hi").await, Ok(()));
         chats.house.thread.turn("working");
         assert_eq!(chats.writes("77", "/stop").await, Ok(()));
         let stopped = chats.house.thread.stopped.lock().unwrap().clone();
         assert_eq!(stopped, vec![TOMORROW; nth]);
+        assert_eq!(chats.hears().await.1, "Stopped.");
     }
     assert_eq!(chats.sent(), ["Hi", "Good morning"]);
     // What they write there now is where it goes on.

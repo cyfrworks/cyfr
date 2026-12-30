@@ -29,7 +29,7 @@ use crate::tables::{
     SCHEDULE_CALLED, SCHEDULE_CAME_DUE, SCHEDULE_FAILED, SCHEDULE_MOVED, SCHEDULES, SET_SCHEDULE,
     STANDINGS,
 };
-use crate::triggers::{self, Acts, First, Kind, Last, Named, keyed, text};
+use crate::triggers::{self, Acts, First, Kind, Last, Named, Stands, keyed, text};
 use crate::{Opus, canvas};
 
 /// Owed when a schedule that starts a note is due, in its athanor's scope.
@@ -104,13 +104,26 @@ impl Schedule {
         triggers::ending(of, &self.title, triggers::named(&self.starts), set)
     }
 
-    /// Whether it is as `args` say already.
-    fn is_so(&self, args: &ScheduleSetArgs) -> bool {
-        let is_paused = args.paused.unwrap_or_default();
+    /// Whether it is as `args` say already, as it `stands`.
+    fn is_so(&self, args: &ScheduleSetArgs, stands: Stands) -> bool {
+        let so = match args.paused.unwrap_or_default() {
+            true => Stands::Paused,
+            false => Stands::Decided,
+        };
         self.title == args.title
             && self.when == args.when
             && self.starts == args.starts
-            && self.next.is_none() == is_paused
+            && stands == so
+    }
+
+    /// When it is next due, as it `stands`.
+    fn next(&self, stands: Stands) -> Option<u64> {
+        self.next.filter(|_| stands == Stands::Decided)
+    }
+
+    /// Whether it starts nothing until its person says so, as it `stands`.
+    fn is_still(&self, stands: Stands) -> bool {
+        stands != Stands::GivenBack && self.next(stands).is_none()
     }
 }
 
@@ -129,7 +142,10 @@ fn said(when: &When) -> String {
 /// What a turn's person is asked before a schedule is as `args` say, in the
 /// place of what it was `before`: all that would run while they are away. An
 /// answer for good is for what is started, and of one there is for that one.
-fn setting(args: &ScheduleSetArgs, before: Option<&Schedule>) -> Result<About, arca::StoreError> {
+fn setting(
+    args: &ScheduleSetArgs,
+    before: Option<(&Schedule, Stands)>,
+) -> Result<About, arca::StoreError> {
     let (starts, entry) = match &args.starts {
         Starts::Reagent(reagent) => {
             let entry = reagent.entry.unversioned();
@@ -138,15 +154,15 @@ fn setting(args: &ScheduleSetArgs, before: Option<&Schedule>) -> Result<About, a
         Starts::Thread(note) => (format!("a note in {}", note.thread), None),
     };
     let on = match before {
-        Some(before) => format!("{}, starting {starts}", before.id),
+        Some((before, _)) => format!("{}, starting {starts}", before.id),
         None => starts,
     };
     let mut facts = Vec::new();
-    if let Some(before) = before {
+    if let Some((before, stands)) = before {
         facts.push(Fact::written("Changes", &before.title));
         facts.push(Fact::written("Starts now", triggers::named(&before.starts)));
         facts.push(Fact::written("Runs now", said(&before.when)));
-        if before.next.is_none() {
+        if before.is_still(stands) {
             facts.push(Fact::said("Is now", "Paused, or over"));
         }
     }
@@ -161,7 +177,10 @@ fn setting(args: &ScheduleSetArgs, before: Option<&Schedule>) -> Result<About, a
     if is_paused {
         facts.push(Fact::said("Paused", "It starts nothing until it goes on"));
     }
-    let was = before.map(|it| (it.id, &it.title, &it.when, &it.starts, it.next.is_none()));
+    let was = before.map(|(it, stands)| {
+        let is_still = it.is_still(stands);
+        (it.id, &it.title, &it.when, &it.starts, is_still)
+    });
     let so = (&args.title, &args.when, &args.starts, is_paused);
     triggers::about(on, entry, (was, so), facts)
 }
@@ -414,8 +433,13 @@ impl Schedules<'_> {
             ];
             let before = args.schedule.map(|id| find(&rows, id)?.ok_or(NOT_FOUND));
             let before = before.transpose()?;
-            if let Some(before) = before.as_ref().filter(|it| it.is_so(args)) {
-                let (schedule, next) = (before.id, before.next);
+            let before = before.map(|it| {
+                let stands = triggers::stands(&opus, tx, &rows, it.id)?;
+                Ok::<_, Refusal>((it, stands))
+            });
+            let before = before.transpose()?;
+            if let Some((it, stands)) = before.as_ref().filter(|(it, now)| it.is_so(args, *now)) {
+                let (schedule, next) = (it.id, it.next(*stands));
                 return Ok(ScheduleSetAnswer::Set { schedule, next });
             }
             let now = rows.now().0;
@@ -425,18 +449,18 @@ impl Schedules<'_> {
             };
             // One that is over may be called something else, and one is not
             // set for a time that has passed.
-            if next.is_none() && before.as_ref().is_none_or(|it| it.when != args.when) {
+            if next.is_none() && before.as_ref().is_none_or(|(it, _)| it.when != args.when) {
                 return Err(NEVER);
             }
             if before.is_none() {
                 triggers::has_room(&rows)?;
             }
-            let about = setting(args, before.as_ref())?;
+            let about = setting(args, before.as_ref().map(|(it, stands)| (it, *stands)))?;
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(ScheduleSetAnswer::Asked { card });
             }
             let id = match before {
-                Some(before) => {
+                Some((before, _)) => {
                     let id = before.id.to_string();
                     let [title, due, starts, entry] = said;
                     let now = [title, due, starts, entry, ("standing_id", Value::Text(&id))];
@@ -491,6 +515,7 @@ impl Schedules<'_> {
         op: Repeat<ScheduleSet>,
     ) -> Result<ScheduleSetAnswer, Refusal> {
         const GONE: Refusal = Repeat::<ScheduleSet>::unanswerable();
+        let opus = self.opus.clone();
         let found = self.opus.sanctum.store().read(move |tx| {
             let rows = op.read(tx)?;
             let id = match op.args().schedule {
@@ -503,12 +528,13 @@ impl Schedules<'_> {
                 }
             };
             let found = find(&rows, id)?.ok_or(GONE)?;
-            if op.is_by_a_turn() && !found.is_so(op.args()) {
+            let stands = triggers::stands(&opus, tx, &rows, id)?;
+            if op.is_by_a_turn() && !found.is_so(op.args(), stands) {
                 return Err(GONE);
             }
             Ok(ScheduleSetAnswer::Set {
                 schedule: id,
-                next: found.next,
+                next: found.next(stands),
             })
         });
         found.await

@@ -12,6 +12,7 @@ use opus::RunState;
 use opus::testkit::Scripted;
 use prima::task::Exit;
 use prima::{CardId, ScopeSet, ThreadId, TurnId};
+use sanctum::authority::StandingKind;
 use sanctum::testing::{self, Parts, person};
 use serde_json::json;
 
@@ -289,10 +290,51 @@ async fn what_waits_for_the_thread_waits_for_its_persons_account_too() {
     assert_eq!(read[read.len() - 2..], ["aqua: Watered.", "Answered"]);
 }
 
+/// What she writes in her chat waits for the turn that goes on there. The chat
+/// is paused and given back by then: what it said before is not answered, and
+/// what it says since is, by itself.
+#[tokio::test]
+async fn what_a_chat_said_before_a_pause_is_not_answered_after_it() {
+    let script = Scripted::default()
+        .then(ended(&says("One.")))
+        .then(ended(&says("Two.")));
+    let home = home(script);
+    testing::resident(&home.sanctum, me()).await;
+    let chat = prima::StandingId::mint(1, [1; 10]);
+    let stands = || home.rights.stand(chat, me(), StandingKind::Channel);
+    stands();
+    let thread = home.say("k1", "Hi").await;
+    let carried = home.carried().unwrap();
+    let by_chat = testing::channel(chat, me());
+    for (key, body) in [("k2", "Before"), ("k3", "Since")] {
+        let sent = home.send(&by_chat, key, json!({ "body": body })).await;
+        assert!(sent.is_ok());
+        home.rights.end_standing(chat);
+        stands();
+    }
+    let last = home.send(&by_chat, "k4", json!({ "body": "Now" })).await;
+    assert!(last.is_ok());
+    assert_eq!(carried.await, Exit::Done);
+    home.carry().await;
+    let read = said(&home, thread).await;
+    let answers = read.iter().filter(|it| it.starts_with("aqua: "));
+    assert_eq!(answers.collect::<Vec<_>>(), ["aqua: One.", "aqua: Two."]);
+    assert_eq!(read.iter().filter(|it| *it == "Stopped").count(), 2);
+    assert!(told_last(&home).contains("Now"));
+    assert_eq!(home.runs.started().len(), 2);
+}
+
 /// What a schedule asked for goes on by nobody once the schedule acts no more,
-/// though its person had said yes to it: it ends, and holds up nothing.
+/// though its person had said yes to it, and though it was given back since: it
+/// ends, and holds up nothing.
 #[tokio::test]
 async fn a_yes_to_what_acts_no_more_begins_nothing() {
+    for given_back in [false, true] {
+        a_yes_begins_nothing(given_back).await;
+    }
+}
+
+async fn a_yes_begins_nothing(given_back: bool) {
     let script = Scripted::default()
         .then(keeps_a_note())
         .then(Ok(RunState::Running))
@@ -300,6 +342,9 @@ async fn a_yes_to_what_acts_no_more_begins_nothing() {
     let home = home(script);
     let (schedule, thread, first, carried) = waits_behind(&home).await;
     home.rights.end_standing(schedule);
+    if given_back {
+        home.rights.stand(schedule, me(), StandingKind::Schedule);
+    }
     home.stop(me(), thread).await.unwrap();
     assert_eq!(carried.await, Exit::Done);
     hears(&home, "aqua.next").await;
@@ -850,6 +895,49 @@ mod of_the_homes_own {
         assert!(home.begun().is_none());
         assert_eq!(home.runs.started().len(), 1);
         assert_eq!(last(&home, &me, thread).await, "Stopped");
+    }
+
+    /// It was given back by then, whichever of both is heard of first: what it
+    /// said before is not answered, and what it says since is, by itself.
+    #[tokio::test]
+    async fn what_waited_for_its_thread_is_not_answered_by_a_right_that_was_gone_since() {
+        for heard_first in [true, false] {
+            let script = Scripted::default()
+                .then(ended(&says("One.")))
+                .then(ended(&says("Good morning to you.")));
+            let (home, _teller) = live(script);
+            let (me, _) = signs_in(&home, &alice()).await;
+            let (schedule, thread) = scheduled(&home, &me, "Good morning").await;
+            let hers = json!({ "body": "Hi", "thread": thread });
+            home.send(&me, "k1", hers).await.unwrap();
+            let carried = home.carried().unwrap();
+            fires(&home, schedule, 1).await;
+            testing::stop(&home.sanctum, schedule, false).await;
+            if heard_first {
+                hears(&home, "aqua.standing").await;
+            }
+            let athanor = testing::athanor_kept(&home.sanctum, me.person().unwrap()).await;
+            let sanctum = home.sanctum.clone();
+            let given_back = home.sanctum.store().write(Lane::Control, move |tx| {
+                let grant = arca::testkit::athanor(tx, athanor);
+                sanctum.standings().reenable(tx, &grant, schedule, None)
+            });
+            given_back.await.unwrap();
+            fires(&home, schedule, 2).await;
+            assert!(home.begun().is_none());
+
+            assert_eq!(carried.await, Exit::Done);
+            hears(&home, "aqua.standing").await;
+            home.carry().await;
+            let mut events = home.events(&me, thread, None).await.unwrap();
+            let read = waiting(&mut events).await;
+            let read: Vec<_> = read.iter().map(|(_, said)| said.as_str()).collect();
+            let stopped = read.iter().filter(|it| **it == "Stopped");
+            assert_eq!(stopped.count(), 1, "{heard_first}: {read:?}");
+            let ends = ["aqua: Good morning to you.", "Answered"];
+            assert_eq!(read[read.len() - 2..], ends, "{heard_first}");
+            assert_eq!(home.runs.started().len(), 2);
+        }
     }
 
     /// The same where the home closes as the turn that waited would begin: the

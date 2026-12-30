@@ -136,13 +136,13 @@ impl Gateway {
         lock(&self.bots).retain(|bot, it| it.stays(by_bot.contains_key(bot)));
         lock(&self.chats).retain(|channel, it| it.stays(paired(channel)));
         self.windows.keeps(paired);
-        // What is left of one that is gone is looked for again.
-        let (known, channels) = (
-            by_bot.keys().map(|(_, bot)| *bot).collect(),
-            live.iter().map(|it| it.channel).collect(),
-        );
-        let store = self.home.sanctum.store();
-        let _ = tables::forget_all_but(store, known, channels).await;
+        // What is left of one that is gone is looked for again. A chat that is
+        // paused is not: it goes on where it was once it is given back.
+        let known = by_bot.keys().map(|(_, bot)| *bot).collect();
+        let sanctum = &self.home.sanctum;
+        if let Ok(channels) = sanctum.channels().lasting().await {
+            let _ = tables::forget_all_but(sanctum.store(), known, channels).await;
+        }
 
         let mut bots = lock(&self.bots);
         for (id, channels) in by_bot {
