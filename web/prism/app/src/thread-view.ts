@@ -26,7 +26,7 @@ import { FILE_BYTES, type Item, type Said, type State, Thread, attachment, hasMe
 import { messageSendHasWords } from "./gen/message.ts";
 import { TODAY, first } from "./first.ts";
 import { help } from "./help.ts";
-import { type Change, DAY_MS, type Stands, dateOf, day } from "./threads.ts";
+import { type Change, type Stands, dateOf, day, dayIn } from "./threads.ts";
 import { UNANSWERED } from "./unanswered.ts";
 
 /** The most files a message carries. */
@@ -420,12 +420,11 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   }
 
   /** How it goes with what was asked of the person's Aqua alone. A turn that was begun before it is of something else. */
-  function says({ message }: Asked): string {
+  function says({ message, thread: of }: Asked): string {
     const turn = elsewhere?.thread.state.turn;
-    const at = givenAt(message);
-    const on = Math.floor(at / DAY_MS);
+    const on = dayIn(of);
     const where = on === day() ? "Today" : `your thread of ${dateOf(on)}`;
-    switch (turn && givenAt(turn.id) >= at ? turn.state : "working") {
+    switch (turn && givenAt(turn.id) >= givenAt(message) ? turn.state : "working") {
       case "answered": return `Your Aqua has answered you in ${where}.`;
       case "waiting": return `Your Aqua is waiting for you in ${where}.`;
       case "failed": return `Your Aqua could not answer you. You see why in ${where}.`;
