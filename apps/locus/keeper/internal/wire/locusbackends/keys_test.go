@@ -438,6 +438,29 @@ func TestACredentialSplitAnywhereNeverPasses(t *testing.T) {
 	}
 }
 
+func TestTerminalMaskingKeepsTheFirstUnconsumedPrefix(t *testing.T) {
+	m := NewMasker([]string{"abcdefghij", "cdefghijklmn", "klmnopqr"})
+	if got := string(m.Chunk([]byte("abcdefghijkl"))); got != maskMarker {
+		t.Fatalf("first write released %q, want %q", got, maskMarker)
+	}
+	if got := string(m.Chunk([]byte("mnopqr done"))); got != maskMarker+" done" {
+		t.Fatalf("second write released %q, want %q", got, maskMarker+" done")
+	}
+	if got := m.End(); len(got) != 0 {
+		t.Fatalf("end released %q", got)
+	}
+}
+
+func TestTerminalMaskingWaitsForALongerMatchAtTheSameStart(t *testing.T) {
+	m := NewMasker([]string{"abcdefgh", "abcdefghijk"})
+	if got := m.Chunk([]byte("abcdefghij")); len(got) != 0 {
+		t.Fatalf("first write released %q", got)
+	}
+	if got := string(m.Chunk([]byte("k done"))); got != maskMarker+" done" {
+		t.Fatalf("second write released %q, want %q", got, maskMarker+" done")
+	}
+}
+
 // maskTree is a JSON value with every string in it masked, an object's
 // member names among them, as Prima's mask/2 masks a term: the masking
 // vector's input is a tree, which no service of this package masks.
@@ -484,7 +507,7 @@ func TestMaskingTakesTheLongestValueFirstByItsBytes(t *testing.T) {
 	}
 }
 
-// Lines, Buffer and Masker hold a session's output or an owner's
+// Output and masking types hold a session's output or an owner's
 // credentials, and print none of it under any verb.
 func TestNoHolderOfCredentialsPrintsThem(t *testing.T) {
 	secret := "sk-canary-0123456789"
@@ -493,7 +516,7 @@ func TestNoHolderOfCredentialsPrintsThem(t *testing.T) {
 	buffer := NewBuffer(false)
 	buffer.Append([]byte(secret))
 	buffer.Stderr([]byte(secret))
-	for _, v := range []any{NewMasker([]string{secret}), lines, buffer, *buffer} {
+	for _, v := range []any{NewMasker([]string{secret}), lines, buffer, *buffer, buffer.StderrSnapshot()} {
 		for _, verb := range []string{"%v", "%+v", "%#v", "%s", "%q", "%x", "%T"} {
 			shown := fmt.Sprintf(verb, v)
 			if strings.Contains(shown, secret) || strings.Contains(shown, "sk-canary") || strings.Contains(shown, hex.EncodeToString([]byte("sk-canary"))) || strings.Contains(shown, "0x73, 0x6b, 0x2d") {

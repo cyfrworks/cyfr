@@ -49,21 +49,13 @@ func Mask(text string, values []string) string {
 // follows. One masker serves one session for its life. It holds the
 // owner's credentials: nothing prints it.
 type Masker struct {
-	values  [][]byte
-	longest int
-	firsts  [256]bool
-	held    []byte
+	values []string
+	held   []byte
 }
 
 // NewMasker is a masker of the secrets' masked values, holding nothing.
 func NewMasker(secrets []string) *Masker {
-	m := &Masker{}
-	for _, v := range Masked(secrets) {
-		m.values = append(m.values, []byte(v))
-		m.longest = max(m.longest, len(v))
-		m.firsts[v[0]] = true
-	}
-	return m
+	return &Masker{values: Masked(secrets)}
 }
 
 func (Masker) String() string             { return "Masker(..)" }
@@ -77,20 +69,38 @@ func (m *Masker) Chunk(b []byte) []byte {
 	if len(m.values) == 0 {
 		return b
 	}
+	if len(b) == 0 {
+		return nil
+	}
 	buf := append(m.held, b...)
+	// At each start record the longest complete match, or -1 if the
+	// suffix here could still complete a longer match in the next write.
+	matches := make([]int, len(buf))
+	prefix := make([]int, min(len(buf), len(m.values[0])))
+	for _, value := range m.values {
+		if at := bytes.IndexByte(buf, value[0]); at >= 0 {
+			recordMatches(value, buf[at:], prefix, matches[at:])
+		}
+	}
+
 	var out []byte
-	for {
-		hold := m.holdFrom(buf)
-		at, n := m.match(buf)
-		if at >= 0 && at < hold {
-			out = append(append(out, buf[:at]...), maskMarker...)
-			buf = buf[at+n:]
+	start := 0
+	for at := 0; at < len(buf); {
+		n := matches[at]
+		if n < 0 {
+			m.held = append([]byte(nil), buf[at:]...)
+			return append(out, buf[start:at]...)
+		}
+		if n == 0 {
+			at++
 			continue
 		}
-		out = append(out, buf[:hold]...)
-		m.held = append([]byte(nil), buf[hold:]...)
-		return out
+		out = append(append(out, buf[start:at]...), maskMarker...)
+		at += n
+		start = at
 	}
+	m.held = nil
+	return append(out, buf[start:]...)
 }
 
 // End is what the masker holds when the output ends: nothing, or
@@ -102,33 +112,39 @@ func (m *Masker) End() []byte {
 	return []byte(maskMarker)
 }
 
-// match is the leftmost occurrence of a value in buf, the longest of those
-// there (Erlang's binary:match/2), or -1.
-func (m *Masker) match(buf []byte) (at, n int) {
-	at = -1
-	for _, v := range m.values {
-		i := bytes.Index(buf, v)
-		if i >= 0 && (at < 0 || i < at || (i == at && len(v) > n)) {
-			at, n = i, len(v)
+// recordMatches scans buf once for value using Knuth–Morris–Pratt. Its
+// prefix table gives the next longest prefix after a mismatch or a complete
+// match, so overlaps are recorded too. At the end that same table gives
+// every proper prefix that is a suffix of buf.
+func recordMatches(value string, buf []byte, prefix, matches []int) {
+	limit := min(len(value), len(buf))
+	for i, n := 1, 0; i < limit; i++ {
+		for n > 0 && value[i] != value[n] {
+			n = prefix[n-1]
 		}
+		if value[i] == value[n] {
+			n++
+		}
+		prefix[i] = n
 	}
-	return at, n
-}
 
-// holdFrom is where buf's end begins a value it does not complete: the
-// first such place within the longest value's reach of the end, else
-// len(buf).
-func (m *Masker) holdFrom(buf []byte) int {
-	for at := max(len(buf)-m.longest+1, 0); at < len(buf); at++ {
-		if !m.firsts[buf[at]] {
-			continue
+	n := 0
+	for i, c := range buf {
+		for n > 0 && c != value[n] {
+			n = prefix[n-1]
 		}
-		tail := buf[at:]
-		for _, v := range m.values {
-			if len(v) > len(tail) && bytes.Equal(v[:len(tail)], tail) {
-				return at
+		if c == value[n] {
+			n++
+		}
+		if n == len(value) {
+			start := i + 1 - n
+			if matches[start] >= 0 {
+				matches[start] = max(matches[start], n)
 			}
+			n = prefix[n-1]
 		}
 	}
-	return len(buf)
+	for ; n > 0; n = prefix[n-1] {
+		matches[len(buf)-n] = -1
+	}
 }

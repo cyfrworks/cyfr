@@ -32,8 +32,22 @@ func TestWhatABufferLetsGoOfIsHeldNoMore(t *testing.T) {
 	}
 	b.Append(line())
 	b.Stderr([]byte("why"))
-	if b.KeepStderr(); b.entries != nil || b.Held() != 3 || b.StderrTail(nil) != "why" {
-		t.Errorf("a buffer that keeps its stderr alone holds %d bytes and tells %q", b.Held(), b.StderrTail(nil))
+	if b.KeepStderr(); b.entries != nil || b.Held() != 3 || b.StderrSnapshot().Tail(nil) != "why" {
+		t.Errorf("a buffer that keeps its stderr alone holds %d bytes and tells %q", b.Held(), b.StderrSnapshot().Tail(nil))
 	}
 	runtime.KeepAlive(b)
+}
+
+func TestStderrSnapshotReportsTheTailItTook(t *testing.T) {
+	b := NewBuffer(false)
+	b.Stderr([]byte("before sample-value"))
+	snapshot := b.StderrSnapshot()
+	b.Stderr([]byte(" after"))
+	b.DropTo(0)
+	if got := snapshot.Tail([]string{"sample-value"}); got != "before "+maskMarker {
+		t.Fatalf("snapshot reported %q", got)
+	}
+	if got := b.StderrSnapshot().Tail(nil); got != "" {
+		t.Fatalf("after the drop stderr reported %q", got)
+	}
 }
