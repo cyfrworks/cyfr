@@ -57,6 +57,21 @@ arca::statements! { AquaTables;
     ADD_THREAD = insert aqua_threads (thread_id, kind, day, title, archived, member, idem, at);
     SET_THREAD = update aqua_threads set "title = :title, archived = :archived"
         where "thread_id = :thread";
+    STOP_THREAD = update aqua_threads set "stopped_at = :at" where "thread_id = :thread";
+    // Those in which something is to be done and no turn goes on.
+    WAITING_THREADS = query "SELECT t.* FROM own_aqua_threads t
+        WHERE NOT EXISTS (
+            SELECT 1 FROM own_aqua_turns l WHERE l.thread_id = t.thread_id AND l.live = 1
+        ) AND (EXISTS (
+            SELECT 1 FROM own_aqua_turns s
+            WHERE s.thread_id = t.thread_id AND s.live = 0 AND s.settled_call IS NOT NULL
+        ) OR EXISTS (
+            SELECT 1 FROM own_aqua_messages m
+            WHERE m.thread_id = t.thread_id AND m.author != 'aqua'
+                AND m.seq > coalesce(t.stopped_at, 0) AND m.seq > coalesce((
+                    SELECT max(a.asked) FROM own_aqua_turns a WHERE a.thread_id = t.thread_id
+                ), 0)
+        )) ORDER BY t.thread_id";
 
     ADD_MESSAGE = insert aqua_messages (
         thread_id, seq, message_id, person_id, standing_id, author, member, body, turn_id,
@@ -100,15 +115,14 @@ arca::statements! { AquaTables;
         turn_id, thread_id, person_id, seq, asked, fence, live, shown, state, member,
         standing_id, beside, read_scopes, ended, brain_session, brain_posts, brain_heard,
         brain_unheard, crew_revisions,
-        settled_call, settled_allowed, stopped_at, stopped_by, at
+        settled_call, settled_allowed, stopped_by, at
     );
     SAVE_TURN = update aqua_turns
         set "seq = :seq, fence = :fence, live = :live, shown = :shown, state = :state,
             read_scopes = :read_scopes, ended = :ended, brain_session = :brain_session,
             brain_posts = :brain_posts, brain_heard = :brain_heard,
             brain_unheard = :brain_unheard, settled_call = :settled_call,
-            settled_allowed = :settled_allowed, stopped_at = :stopped_at,
-            stopped_by = :stopped_by, at = :at"
+            settled_allowed = :settled_allowed, stopped_by = :stopped_by, at = :at"
         where "turn_id = :turn";
     TURN = query "SELECT t.* FROM own_aqua_turns t WHERE t.turn_id = :turn";
     LAST_TURN = query "SELECT t.* FROM own_aqua_turns t
@@ -119,9 +133,6 @@ arca::statements! { AquaTables;
     SETTLED_TURN = query "SELECT t.* FROM own_aqua_turns t
         WHERE t.thread_id = :thread AND t.live = 0 AND t.settled_call IS NOT NULL
         ORDER BY t.asked LIMIT 1";
-    STOPPED_TURN = query "SELECT t.* FROM own_aqua_turns t
-        WHERE t.thread_id = :thread AND t.stopped_at IS NOT NULL
-        ORDER BY t.stopped_at DESC LIMIT 1";
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id
         FROM own_aqua_turns t WHERE t.turn_id = :turn AND t.live = 1";
     LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
@@ -135,7 +146,7 @@ arca::statements! { AquaTables;
         ORDER BY t.seq LIMIT :limit";
 
     ADD_LIVE = insert aqua_live (
-        turn_id, athanor_id, person_id, thread_id, standing_id, beside, fence
+        turn_id, athanor_id, person_id, thread_id, beside, fence
     );
     LIVE_BESIDE = query "SELECT l.* FROM aqua_live l
         WHERE l.person_id = :person AND l.beside = :beside ORDER BY l.turn_id";
@@ -332,6 +343,8 @@ pub(crate) struct ThreadRow {
     pub(crate) day: Option<u64>,
     pub(crate) member: Option<String>,
     pub(crate) archived: bool,
+    /// The place up to which its person stopped what goes on there.
+    pub(crate) stopped_at: Option<Seq>,
     pub(crate) at: WallTime,
 }
 
@@ -350,6 +363,7 @@ impl Record for ThreadRow {
             day: unless_null(row, "day", || number(row, "day"))?,
             member: text(row, "member")?,
             archived: flag(row, "archived")?,
+            stopped_at: unless_null(row, "stopped_at", || number(row, "stopped_at"))?.map(Seq),
             at: WallTime(number(row, "at")?),
         })
     }
@@ -472,9 +486,7 @@ pub(crate) struct TurnRow {
     pub(crate) crew: Pinned,
     /// The call a card it ended at was settled for, and how.
     pub(crate) settled: Option<(String, bool)>,
-    /// The place in its thread at which its person stopped it, and the chat
-    /// they did it from, where it was one.
-    pub(crate) stopped_at: Option<Seq>,
+    /// The chat its person stopped it from, where it was one.
     pub(crate) stopped_by: Option<StandingId>,
     /// When it began, or was last taken up.
     pub(crate) since: u64,
@@ -502,7 +514,6 @@ impl Record for TurnRow {
             unheard: number(row, "brain_unheard")?,
             crew: read_json(row, "crew_revisions")?,
             settled: call.zip(allowed),
-            stopped_at: unless_null(row, "stopped_at", || number(row, "stopped_at"))?.map(Seq),
             stopped_by: unless_null(row, "stopped_by", || parsed(row, "stopped_by"))?,
             since: number(row, "at")?,
         })
@@ -556,7 +567,6 @@ impl Record for ChangeRow {
 pub(crate) struct LiveRow {
     pub(crate) turn: TurnId,
     pub(crate) person: PersonId,
-    pub(crate) standing: Option<StandingId>,
     pub(crate) fence: Generation,
 }
 
@@ -565,7 +575,6 @@ impl Record for LiveRow {
         Ok(Self {
             turn: parsed(row, "turn_id")?,
             person: parsed(row, "person_id")?,
-            standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
             fence: generation(row)?,
         })
     }

@@ -22,8 +22,8 @@ use crate::channels::CHANNELS;
 use crate::deck;
 use crate::devices::{self, Connection};
 use crate::gate::{
-    Basis, Caller, Decided, ENDED, Ended, Found, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN, Met,
-    NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
+    Basis, Caller, Decided, ENDED, Ended, Found, GoOn, IDEMPOTENCY_RETENTION_MS, Judge, KEY_TAKEN,
+    Met, NOBODY, NOT_KNOWN, NOWHERE, Named, Reach, RecordId, Recorded, STILL_AT_WORK, Session,
 };
 use crate::people;
 use crate::rates::{Counting, Tried};
@@ -436,6 +436,23 @@ fn record(
     }
 }
 
+/// What `found` comes to for work of `person`'s, started by `via` if it was
+/// by something that acts for them: a right that is gone is gone for it, and
+/// what waits for their account to be read waits.
+pub(crate) fn go_on(
+    found: Result<Found, Refusal>,
+    rows: &Rows<'_, '_>,
+    person: PersonId,
+    via: Option<StandingId>,
+) -> Result<GoOn, Refusal> {
+    match found.and_then(|_| people::unpaused(rows, person, via)) {
+        Ok(()) => Ok(GoOn::Now),
+        Err(why) if people::is_paused(&why) => Ok(GoOn::Later),
+        Err(why) if why.class == Class::Unauthenticated => Ok(GoOn::Never),
+        Err(why) => Err(why),
+    }
+}
+
 impl Judge for Live {
     fn admit(
         &self,
@@ -572,7 +589,20 @@ impl Judge for Live {
         person: PersonId,
         via: Option<StandingId>,
     ) -> Result<Found, Refusal> {
-        whose(rows, person, via).map_err(|_| ENDED)
+        // One that could not be read is no right that ended.
+        whose(rows, person, via).map_err(|why| match why.class {
+            Class::Unauthenticated => ENDED,
+            _ => why,
+        })
+    }
+
+    fn may_go_on(
+        &self,
+        rows: &Rows<'_, '_>,
+        person: PersonId,
+        via: Option<StandingId>,
+    ) -> Result<GoOn, Refusal> {
+        go_on(whose(rows, person, via), rows, person, via)
     }
 
     fn administers(&self, rows: &Rows<'_, '_>, found: &Found) -> Result<bool, Refusal> {

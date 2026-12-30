@@ -40,6 +40,10 @@ pub const SEAT_CHANGED: RecordKind = RecordKind::new("sanctum.seat.changed");
 /// far the home came with it.
 pub const AUTHORITY_REDUCED: RecordKind = RecordKind::new("sanctum.authority.reduced");
 
+/// A person's account is read again, in their athanor's scope: what waited
+/// while the home could not believe what it had of it goes on.
+pub const PERSON_RESUMED: RecordKind = RecordKind::new("sanctum.person.resumed");
+
 /// What became of a right to act.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -84,6 +88,24 @@ pub(crate) fn standing_changed(
         source_id: source.unwrap_or_else(|| changed.person.to_string()),
         source_revision: Revision(rev),
         payload: serde_json::to_value(changed).map_err(|_| StoreError::Internal)?,
+    };
+    rows.emit(athanor, record)
+}
+
+/// Owes the record that what waits of `person`'s goes on, in the commit that
+/// has it do so. `read_at` is when their account was read: each pause that ends
+/// is one record.
+pub(crate) fn person_resumed(
+    rows: &RowsMut<'_, '_>,
+    athanor: AthanorId,
+    person: PersonId,
+    read_at: u64,
+) -> Kept<()> {
+    let record = OutboxRecord {
+        kind: PERSON_RESUMED,
+        source_id: person.to_string(),
+        source_revision: Revision(read_at),
+        payload: serde_json::Value::Object(serde_json::Map::new()),
     };
     rows.emit(athanor, record)
 }
