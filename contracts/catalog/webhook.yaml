@@ -27,6 +27,9 @@ operations:
         signed_with: { $ref: "#/$defs/EntryId" }
         sent: { $ref: "#/$defs/Sent" }
         starts: { $ref: "#/$defs/Starts" }
+        # Of its reagent, the version that was looked at (`entry.inspect`): none
+        # is made where another is in use by then.
+        version: { type: string, minLength: 5, maxLength: 64 }
     answers:
       created:
         type: object
@@ -39,7 +42,7 @@ operations:
     words:
       title: Make a webhook
       sentence: Whoever can sign with this credential can start this under your name, until you end it.
-      labels: { title: Called, signed_with: Signed with, sent: Sent, starts: Starts }
+      labels: { title: Called, signed_with: Signed with, sent: Sent, starts: Starts, version: At version }
 
   webhook.list:
     summary: What other services start for you by sending to an address.

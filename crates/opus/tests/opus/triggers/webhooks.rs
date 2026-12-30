@@ -34,16 +34,26 @@ fn pushing(function: &str, input: Value) -> Value {
 
 /// What `entry.inspect` says of a webhook that is to start `function` of
 /// `entry`: whether it may, and which may.
-async fn told(home: &Home, entry: &str, function: &str) -> (EntryInspectWebhookIs, Vec<String>) {
+async fn told(
+    home: &Home,
+    entry: &str,
+    function: &str,
+) -> (EntryInspectWebhookIs, Option<String>, Vec<String>) {
     let args = to_raw_value(&json!({ "entry": entry, "webhook": function })).unwrap();
     let (me, gate) = (me(home), home.sanctum.gate());
     let call = gate.admit(&me, RawCall::new(args.into()));
     let answer = EntryHandlers::inspect(&*home.compendium, call.await.unwrap()).await;
-    let EntryInspectAnswer::Webhook { fills, is, others } = answer.unwrap() else {
+    let EntryInspectAnswer::Webhook {
+        fills,
+        is,
+        version,
+        others,
+    } = answer.unwrap()
+    else {
         panic!("of a webhook")
     };
     assert_eq!(fills, "webhook");
-    (is, others)
+    (is, version, others)
 }
 
 /// Its person is told before they sign what the home would say after.
@@ -60,8 +70,10 @@ async fn what_a_person_is_told_of_a_webhook_is_what_making_one_comes_to() {
     let agree = async |entry: &str, all: [(&str, EntryInspectWebhookIs, Option<&str>); 5]| {
         for (function, is, refused) in all {
             let function = format!("local:hook/api#{function}");
-            let (told, others) = told(&home, entry, &function).await;
+            let (told, version, others) = told(&home, entry, &function).await;
             assert_eq!(told, is, "{entry} {function}");
+            let looked_at = (is != Unused).then_some("1.0.0");
+            assert_eq!(version.as_deref(), looked_at);
             let others: Vec<_> = others.iter().map(String::as_str).collect();
             let all: &[&str] = if is == Unused {
                 &[]
@@ -95,6 +107,23 @@ async fn what_a_person_is_told_of_a_webhook_is_what_making_one_comes_to() {
         let all = ["push", "pushes", "holds", "pull", ""];
         agree(entry, all.map(|it| (it, Unused, Some("entry_not_active")))).await;
     }
+}
+
+/// The version that was looked at is the one that is asked for: another that is
+/// in use by the time it is made is one nobody looked at, though it would do.
+#[tokio::test]
+async fn a_webhook_is_not_made_of_another_version_than_was_looked_at() {
+    let home = home(&Runtime::nowhere(), FakeCustody::default()).await;
+    hook::held(&home, hook::LEAST).await;
+    let push = "local:hook/api#push";
+    let (_, version, _) = told(&home, "r:local.hook", push).await;
+    let mut args = pushing(push, json!({}));
+    args["version"] = json!("0.9.0");
+    let refused = creates(&home, None, args.clone()).await.unwrap_err();
+    assert_eq!(refused.refusal().reason.as_str(), "entry_changed");
+    assert_eq!(webhooks_of(&home, json!({})).await.0, []);
+    args["version"] = json!(version);
+    creates(&home, None, args).await.unwrap();
 }
 
 /// What GitHub sends beside a body, and what it never should.

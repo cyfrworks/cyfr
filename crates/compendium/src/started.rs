@@ -16,6 +16,9 @@ use crate::entries::Entries;
 /// itself, and the record it is of (`wit/host.wit`).
 pub const DELIVERY_ARGUMENT: &str = "webhook";
 const DELIVERY: &str = "webhook-request";
+/// The longest name of a function that a call or a trigger may name
+/// (`contracts/catalog/webhook.yaml`).
+const NAME_CHARS: usize = 200;
 
 /// What there is to start by the name of a function.
 #[derive(Debug, Clone, PartialEq)]
@@ -23,9 +26,9 @@ pub enum Start {
     /// No version of the entry is active: its person switched it off, or never
     /// chose one.
     Unused,
-    /// It has no function of that name to call. One that takes or answers what
+    /// That version has no function of that name to call. One that takes or answers what
     /// is no JSON is called by nobody here.
-    Unknown,
+    Unknown(EntryRef),
     /// The function as its version's document describes it, and that version:
     /// the one named, or the active one.
     Function(EntryRef, Value),
@@ -85,9 +88,10 @@ impl Entries {
             return Ok(Start::Unused);
         };
         let found = described(&functions, function).filter(|found| is_callable(found));
-        Ok(found.map_or(Start::Unknown, |found| {
-            Start::Function(entry, found.clone())
-        }))
+        Ok(match found {
+            Some(found) => Start::Function(entry, found.clone()),
+            None => Start::Unknown(entry),
+        })
     }
 
     /// The names of the functions of `entry` a webhook may start, `most` of
@@ -103,8 +107,9 @@ impl Entries {
         };
         let functions = functions.as_list().unwrap_or_default().iter();
         let names = functions.filter(|it| takes_delivery(it));
-        let names = names.filter_map(|it| text(it, "name").map(str::to_owned));
-        Ok(names.take(most).collect())
+        let names = names.filter_map(|it| text(it, "name"));
+        let names = names.filter(|name| name.chars().count() <= NAME_CHARS);
+        Ok(names.take(most).map(str::to_owned).collect())
     }
 
     /// The functions document of `entry` and its version, while it is used.

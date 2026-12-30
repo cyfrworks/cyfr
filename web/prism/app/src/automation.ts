@@ -29,17 +29,18 @@ function time(typed = ""): number {
   return at;
 }
 
-/** Fails, and says what to change, where the home would make no webhook that starts `called` of `entry` with `input`: nobody is asked to sign for one. */
-async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Record<string, any>): Promise<void> {
+/** The version of `entry` that was looked at. Fails, and says what to change, where the home would make no webhook that starts `called` of it with `input`: nobody is asked to sign for one. */
+async function hears(kernel: Ground["kernel"], { entry, function: called, input }: Record<string, any>): Promise<{ version?: string }> {
   if (!called) throw new Missing("Which function it starts is missing.");
   const answer = await kernel.call("entry.inspect", { entry, webhook: called });
-  if (!("webhook" in answer)) return;
-  const { is, fills, others } = answer.webhook;
+  if (!("webhook" in answer)) return {};
+  const { is, version, fills, others } = answer.webhook;
   const instead = others.length > 0 ? `Choose one that does: ${others.join(", ")}.` : `No function of ${entry} takes a webhook's delivery: one that does has a parameter called ${fills}, of the type webhook-request. Choose another reagent, or a note to your Aqua.`;
   if (is === "unused") throw new Missing(`No version of ${entry} is in use. Choose one first.`);
   if (is === "unknown") throw new Missing(`${entry} has no function called ${called} to start. ${instead}`);
   if (is === "takes_none") throw new Missing(`${called} takes no webhook's delivery. ${instead}`);
   if (Object.hasOwn(input ?? {}, fills)) throw new Missing(`The function is given the delivery itself as ${fills}. Leave that out of what it is started with.`);
+  return version === undefined ? {} : { version };
 }
 
 export function automation(ground: Ground): View {
@@ -200,8 +201,8 @@ export function automation(ground: Ground): View {
     "webhook.create",
     [{ name: "title" }, { name: "signed_with", like: "ent_…" }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }, ...receiving],
     async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
-      if (rest.entry) await hears(kernel, rest);
-      return { title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) };
+      const looked = rest.entry ? await hears(kernel, rest) : {};
+      return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts: started(rest) };
     },
     () => webhooks.again(),
     "New webhook",

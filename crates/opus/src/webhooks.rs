@@ -88,6 +88,11 @@ const TAKES_NONE: Refusal = Refusal::new(
     Reason::new("function_takes_no_delivery"),
     "This function takes no webhook's delivery.",
 );
+const CHANGED_SINCE: Refusal = Refusal::new(
+    Class::Conflict,
+    Reason::new("entry_changed"),
+    "Another version of this reagent is in use than was looked at. Look at it again.",
+);
 const TAKEN_BY_IT: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("input_names_webhook"),
@@ -460,6 +465,14 @@ impl Webhooks<'_> {
             let (grant, args) = (op.enter(tx)?, op.args());
             let rows = tx.athanor(&grant);
             let starts = starts(&args.starts);
+            if let (Some(seen), Starts::Reagent(reagent)) = (&args.version, &starts) {
+                let entries = opus.compendium.entries();
+                match entries.version(&rows, &reagent.entry) {
+                    Ok(now) if now.version() != seen => return Err(CHANGED_SINCE),
+                    // What is wrong with it is said below.
+                    Ok(_) | Err(_) => {}
+                }
+            }
             let reagent = triggers::reagent(&opus, &rows, &starts)?;
             if let Some((reagent, function)) = &reagent {
                 if reagent.input.value().get(DELIVERY_ARGUMENT).is_some() {

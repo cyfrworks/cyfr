@@ -285,17 +285,17 @@ fn webhook(
     function: &str,
 ) -> Result<EntryInspectAnswer, Refusal> {
     let entries = Entries::new(core.clone());
-    let is = match entries.start(rows, entry, function)? {
-        Start::Unused => entry::EntryInspectWebhookIs::Unused,
-        Start::Unknown => entry::EntryInspectWebhookIs::Unknown,
-        Start::Function(_, function) if takes_delivery(&function) => {
-            entry::EntryInspectWebhookIs::Takes
-        }
-        Start::Function(..) => entry::EntryInspectWebhookIs::TakesNone,
+    use entry::EntryInspectWebhookIs as Is;
+    let (is, version) = match entries.start(rows, entry, function)? {
+        Start::Unused => (Is::Unused, None),
+        Start::Unknown(at) => (Is::Unknown, Some(at)),
+        Start::Function(at, function) if takes_delivery(&function) => (Is::Takes, Some(at)),
+        Start::Function(at, _) => (Is::TakesNone, Some(at)),
     };
     Ok(EntryInspectAnswer::Webhook {
         fills: DELIVERY_ARGUMENT.to_owned(),
         is,
+        version: version.and_then(|at| at.version().map(str::to_owned)),
         others: entries.receiving(rows, entry, OTHERS)?,
     })
 }
