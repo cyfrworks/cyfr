@@ -36,10 +36,10 @@ use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, BeganRow,
     DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS,
-    MESSAGES_AFTER, MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned,
-    READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAVE_TURN, SESSION_NAMED, SESSION_OVER, SET_LIVE,
-    SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, STOPPED_TURN, SettledRow,
-    StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer, json as written, maybe,
+    MESSAGES_AFTER, MessageRow, NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS,
+    Pinned, READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAVE_TURN, SESSION_NAMED, SESSION_OVER,
+    SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, STOPPED_TURN,
+    SettledRow, StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer, json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -69,7 +69,7 @@ pub(crate) struct Carrying {
     /// How many steps this carrying has landed.
     pub(crate) landed: AtomicU64,
     /// The kinds of picture the turn's model takes, once its reagent was
-    /// asked, and what was drawn on to say so.
+    /// asked.
     pub(crate) takes: OnceLock<Vec<String>>,
 }
 
@@ -420,12 +420,17 @@ impl Turns<'_, '_, '_> {
         let mut read_scopes = ScopeSet::from_iter([self.rows.scope()]);
         // What it answers was written from something too.
         read_scopes.absorb(&question.source_scopes);
-        // Only a program keeps a session. A turn a model thinks for has
-        // none, and a program that thinks after it begins one anew, which
-        // is told all that was said.
-        let goes_on = matches!(who.brain, Thinks::Program(_));
+        // Only a program keeps a session, and only it goes on with one. A
+        // turn a model thinks for has none, and a program that thinks after
+        // it, or after another program, begins one anew, which is told all
+        // that was said.
+        let program = match &who.brain {
+            Thinks::Program(program) => Some(program.name.clone()),
+            Thinks::Model(_) => None,
+        };
+        let is_its = |turn: &TurnRow| program.is_some() && turn.brain_program == program;
         let (session, posts, heard) = last
-            .filter(|turn| goes_on && turn.member == who.name)
+            .filter(|turn| is_its(turn) && turn.member == who.name)
             .map_or((None, Vec::new(), Seq(0)), |turn| {
                 (turn.brain_session, turn.posts, turn.heard)
             });
@@ -467,6 +472,7 @@ impl Turns<'_, '_, '_> {
             },
             member: who.name,
             standing: question.standing,
+            brain_program: program,
             brain_session: session,
             brain_began: None,
             posts,
@@ -921,8 +927,9 @@ impl Turns<'_, '_, '_> {
     ///
     /// One that is `fresh` was told nothing of what was said in the thread.
     /// If the turn was to go on with another, that one is gone, and is for
-    /// every turn that would go on with it later: whatever is called by its
-    /// name from here on is another. One that is not fresh knows what it was
+    /// every turn that would go on with it later. So is any other that the
+    /// program called by this one's name: it can be asked for none of them by
+    /// that from here on. One that is not fresh knows what it was
     /// told in each turn that was in it, also where no message says so. Before
     /// the turn hears a word of it, the turn has read all that those had.
     pub(crate) fn note_session(
@@ -938,6 +945,13 @@ impl Turns<'_, '_, '_> {
             if let Some(gone) = had {
                 self.rows
                     .run(SESSION_OVER, [("began", Value::Text(&gone))])?;
+            }
+            if let Some(program) = &turn.brain_program {
+                let named = [
+                    ("program", Value::Text(program)),
+                    ("session", Value::Text(session)),
+                ];
+                self.rows.run(NAME_TAKEN, named)?;
             }
             (turn.heard, turn.unheard) = (Seq(0), 0);
             of.idem.clone()
@@ -964,6 +978,7 @@ impl Turns<'_, '_, '_> {
         let thread = turn.thread.to_string();
         let named = [
             ("thread", Value::Text(&thread)),
+            ("program", maybe(turn.brain_program.as_deref())),
             ("session", Value::Text(session)),
         ];
         let began: Option<BeganRow> = self.rows.one(SESSION_NAMED, named)?;
@@ -1355,6 +1370,7 @@ impl Turns<'_, '_, '_> {
             ("beside", maybe(beside.as_deref())),
             ("read_scopes", Value::Text(&read)),
             ("ended", Value::Null),
+            ("brain_program", maybe(turn.brain_program.as_deref())),
             ("brain_session", maybe(turn.brain_session.as_deref())),
             ("brain_began", maybe(turn.brain_began.as_deref())),
             ("brain_posts", Value::Text(&posts)),

@@ -785,6 +785,7 @@ impl Engine {
                 seq: open.seq,
                 hearing: mind.hearing(turn.turn),
                 has_it,
+                kept: None,
                 came: None,
             });
         }
@@ -809,22 +810,29 @@ impl Engine {
             if self.read(turn, |_, _| Ok(())).await?.is_none() {
                 return Ok(None);
             }
-            let stirred = either(changed.changed(), token.cancelled());
-            let Some(said) = either(mind.brain.next(), stirred).await else {
-                if token.is_cancelled() {
-                    return Ok(None);
-                }
-                continue;
+            let said = if at.kept.is_some() {
+                at.kept.clone()
+            } else {
+                let stirred = either(changed.changed(), token.cancelled());
+                let Some(said) = either(mind.brain.next(), stirred).await else {
+                    if token.is_cancelled() {
+                        return Ok(None);
+                    }
+                    continue;
+                };
+                said
             };
             let events = match said {
                 None => Some(brain::over()),
                 Some(said) => {
                     if let BrainSaid::Rests { from: Some(_), .. } = &said {
+                        at.kept = Some(said.clone());
                         let of = open.clone();
                         let noted = self.write(turn, move |_, _, turns| turns.note_written_to(&of));
                         if noted.await?.is_none() {
                             return Ok(None);
                         }
+                        at.kept = None;
                     }
                     // What a program asks its person is its own to ask in
                     // its own window. A turn answers none of it.
@@ -1191,6 +1199,9 @@ struct Thinking {
     /// Whether the program took what this step posted, and that is still to
     /// be written down.
     has_it: bool,
+    /// What the program said last, until what follows from it for the turn is
+    /// written down: nothing it says after is heard before that.
+    kept: Option<BrainSaid>,
     /// What it came to, until that has landed.
     came: Option<Vec<TurnEvent>>,
 }

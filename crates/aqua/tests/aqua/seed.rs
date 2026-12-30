@@ -427,6 +427,61 @@ async fn what_a_person_did_not_choose_stays_with_the_release_whatever_else_they_
     assert_eq!((member.revision, &member.brain), (6, &chosen.brain));
 }
 
+/// Of a turn from before, its thread and what its program calls the session
+/// say which one it was in, and the crew it began with says which program's.
+/// Two threads whose sessions are called alike had one each.
+#[tokio::test]
+async fn sessions_from_before_are_told_apart_by_their_thread_and_known_by_their_program() {
+    let (place, release) = (Place::new(), Release::of("v1"));
+    let (home, lease) = place.opens_with(older(), &release);
+    testing::resident(&home.sanctum, me()).await;
+    writes(&home, |rows| {
+        for (name, program) in [("ada", "second"), (SOUL, "thinker")] {
+            let brain = json!({ "program": { "name": program } });
+            let args = json!({ "name": name, "text": "You count.", "brain": brain });
+            let args: CrewSetArgs = serde_json::from_value(args).unwrap();
+            Crew::set(rows, &args)?;
+        }
+        Ok(())
+    })
+    .await;
+    drop(home);
+    lease.release().await.unwrap();
+    let athanor = athanor_of(me());
+    for (n, member, session) in [
+        (1, "NULL", "'session-1'"),
+        (2, "NULL", "'session-1'"),
+        (3, "'ada'", "'session-1'"),
+        (4, "NULL", "NULL"),
+    ] {
+        by_hand(
+            &place.0,
+            &format!(
+                "INSERT INTO aqua_threads (athanor_id, thread_id, kind, at)
+                    VALUES ('{athanor}', 'thr_{n}', 'workspace', 1);
+                INSERT INTO aqua_turns (athanor_id, turn_id, thread_id, person_id, seq, asked,
+                    fence, live, shown, state, at, member, brain_session, crew_revisions)
+                    VALUES ('{athanor}', 'turn_{n}', 'thr_{n}', '{}', 2, 1, 1, 0, 'answered',
+                    '{{}}', 1, {member}, {session}, '[1,0,1]')",
+                me()
+            ),
+        );
+    }
+    let (home, lease) = place.opens(&release);
+    drop(home);
+    lease.release().await.unwrap();
+    let known = "SELECT brain_program, coalesce(brain_began, '') FROM aqua_turns ORDER BY turn_id";
+    assert_eq!(
+        place.says(known),
+        [
+            "thinker|thr_1/session-1",
+            "thinker|thr_2/session-1",
+            "second|thr_3/session-1",
+            "thinker|",
+        ]
+    );
+}
+
 /// A home whose crew had files opens with none of them, and with every word
 /// of the soul, the rules and each member as it was, at every revision. What
 /// the files held is nobody's then, and is collected.

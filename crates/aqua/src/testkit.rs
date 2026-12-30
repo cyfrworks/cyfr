@@ -200,7 +200,7 @@ arca::statements! { Older;
 }
 
 /// The columns that later migrations give a table those leave.
-const ADDED_SINCE: [&str; 1] = ["brain_began"];
+const ADDED_SINCE: [&str; 2] = ["brain_program", "brain_began"];
 
 /// Whether `statement` is of the tables as those migrations leave them.
 fn is_of_older(statement: &arca::Statement) -> bool {
