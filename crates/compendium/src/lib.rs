@@ -95,12 +95,34 @@ pub(crate) struct Core {
     names: Arc<dyn registry::Names>,
     /// The builds this opening is at work on.
     building: Mutex<BTreeSet<RunId>>,
+    /// Told of a build that the home's own trouble left unended.
+    left: tokio::sync::Notify,
     /// The entries a test lists, in place of the athanor's own rows.
     #[cfg(feature = "testkit")]
     listed: Option<testkit::Shelf>,
 }
 
 impl Core {
+    fn new(
+        sanctum: Arc<Sanctum>,
+        builds: Arc<dyn BuildRunner>,
+        quota: Arc<dyn Quota>,
+        shipped: Vec<Shipped>,
+    ) -> Self {
+        let blobs = sanctum.store().blobs(quota);
+        Self {
+            sanctum,
+            builds,
+            blobs,
+            shipped,
+            names: Arc::new(registry::SystemNames),
+            building: Mutex::default(),
+            left: tokio::sync::Notify::new(),
+            #[cfg(feature = "testkit")]
+            listed: None,
+        }
+    }
+
     fn store(&self) -> &Store {
         self.sanctum.store()
     }
@@ -172,17 +194,7 @@ impl Compendium {
         quota: Arc<dyn Quota>,
         shipped: Vec<Shipped>,
     ) -> Self {
-        let blobs = sanctum.store().blobs(quota);
-        Self::of(Core {
-            sanctum,
-            builds,
-            blobs,
-            shipped,
-            names: Arc::new(registry::SystemNames),
-            building: Mutex::default(),
-            #[cfg(feature = "testkit")]
-            listed: None,
-        })
+        Self::of(Core::new(sanctum, builds, quota, shipped))
     }
 
     pub(crate) fn of(core: Core) -> Self {
@@ -221,11 +233,11 @@ impl Compendium {
     }
 
     /// Starts what Compendium does by itself: it gives each athanor what the
-    /// release ships, deletes what an erased one left, and goes on with the
-    /// builds the last opening did not end.
+    /// release ships, deletes what an erased one left, and goes on with every
+    /// build that was left unended, by the last opening or in this one.
     pub fn start(&self) {
         seed::Fill::start(&self.core);
         self.core.sanctum.consumes(purge::Purge::new(&self.core));
-        self.builds().recover();
+        self.builds().start();
     }
 }

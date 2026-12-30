@@ -3,10 +3,11 @@
 
 //! Build orders, from a source to a version or to why there is none.
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, OnceLock};
 
 use arca::AthanorRead;
+use arca::testkit::Clock;
 use compendium::ops::build::{Build, BuildState};
 use compendium::ops::source::Content;
 use compendium::ops::{
@@ -20,7 +21,7 @@ use compendium::testkit::FakeBuilds;
 use compendium::{
     BuildOrder, BuildOutput, BuildRefusal, BuildRunner, Compendium, Provenance, Shipped, Toolchain,
 };
-use prima::task::BoxFuture;
+use prima::task::{BoxFuture, Canceller, Exit};
 use prima::{Class, Refusal, RunId};
 use sanctum::testing::{FakeCustody, NoQuota, Parts, athanor_of, people, person};
 use sanctum::{Execution, ExecutionFences, RawCall, Sanctum};
@@ -457,6 +458,26 @@ fn next(sanctum: &Arc<Sanctum>, builds: Arc<dyn BuildRunner>) -> Compendium {
     Compendium::new(sanctum.clone(), builds, Arc::new(NoQuota), Vec::new())
 }
 
+/// The work that goes on with what is left unended, of whoever started last.
+fn goes_on(home: &Home) -> (Canceller, BoxFuture<'static, Exit>) {
+    home.tasks.take("compendium.builds").unwrap()
+}
+
+/// Has it look once for what is open, and end.
+async fn looks(home: &Home) {
+    let (stops, work) = goes_on(home);
+    stops.cancel();
+    assert_eq!(work.await, Exit::Done);
+}
+
+/// The next opening goes on with what the one before it left. Answers what it
+/// ran for that.
+async fn opens(home: &Home, builds: Arc<dyn BuildRunner>) -> Vec<&'static str> {
+    next(&home.sanctum, builds).start();
+    looks(home).await;
+    home.tasks.settle().await
+}
+
 /// Says so of what it builds with, and builds nothing.
 struct Offers(Result<Vec<Toolchain>, BuildRefusal>);
 
@@ -509,15 +530,92 @@ async fn an_order_the_last_opening_left_running_is_run_again() {
     assert!(stands(&home, "r:local.made").await.0.unwrap().0 == BuildState::Running);
     drop(first);
 
-    next(&home.sanctum, builds.clone()).start();
-    let ran = home.tasks.settle().await;
-    assert_eq!(ran, ["compendium.recover", "compendium.build"]);
+    let ran = opens(&home, builds.clone()).await;
+    assert_eq!(ran, ["compendium.build"]);
     let (state, versions) = stands(&home, "r:local.made").await;
     assert!(state.unwrap() == (BuildState::Built, None));
     assert_eq!((versions, home.heard().await.len()), (1, 1));
     // Nothing is left for the opening after it.
-    next(&home.sanctum, builds).start();
-    assert_eq!(home.tasks.settle().await, ["compendium.recover"]);
+    assert!(opens(&home, builds).await.is_empty());
+}
+
+/// Has the disk fill up while a build runs.
+struct Fills(FakeBuilds, Clock, OnceLock<Arc<Sanctum>>);
+
+impl BuildRunner for Fills {
+    fn run(&self, order: BuildOrder) -> BoxFuture<'_, Result<BuildOutput, BuildRefusal>> {
+        self.1.leave_free(0);
+        arca::testkit::look_at_disk(self.2.get().unwrap().store());
+        self.0.run(order)
+    }
+
+    fn toolchains(&self) -> BoxFuture<'_, Result<Vec<Toolchain>, BuildRefusal>> {
+        self.0.toolchains()
+    }
+}
+
+/// A home with no room left ends the builds that run in it, each with why it
+/// made nothing, and whoever waits for one is told.
+#[tokio::test]
+async fn a_build_ends_on_a_disk_that_filled_up_meanwhile() {
+    let failed = || BuildRefusal::Failed {
+        log: "why".to_owned(),
+    };
+    for (made, why) in [
+        (Err(failed()), "failed"),
+        (Ok(output("built")), "storage_depleted"),
+    ] {
+        let of = FakeBuilds::sources(&sources(MANIFEST));
+        let parts = Home::parts();
+        let made = FakeBuilds::default().builds(of, made);
+        let builds = Arc::new(Fills(made, parts.clock.clone(), OnceLock::new()));
+        let home = Home::of(builds.clone(), parts);
+        assert!(builds.2.set(home.sanctum.clone()).is_ok());
+        let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+        home.write("r:local.made", 0, &files).await.unwrap();
+        compile(&home, "r:local.made", &[]).await.unwrap();
+        home.tasks.settle().await;
+        let (state, versions) = stands(&home, "r:local.made").await;
+        assert!(state.unwrap() == (BuildState::Refused, Some(why.to_owned())));
+        assert_eq!(versions, 0, "{why}");
+        // Whoever waits for it is told once the home takes something on again.
+        builds.1.leave_free(1 << 40);
+        arca::testkit::look_at_disk(home.sanctum.store());
+        assert_eq!(home.heard().await.len(), 1, "{why}");
+    }
+}
+
+/// An order the home had no room to take up is taken up once it has, in the
+/// same opening.
+#[tokio::test(start_paused = true)]
+async fn a_build_that_could_not_begin_is_gone_on_with_in_the_same_opening() {
+    let of = FakeBuilds::sources(&sources(MANIFEST));
+    let builds = FakeBuilds::default().builds(of, Ok(output("built")));
+    let parts = Home::parts();
+    let clock = parts.clock.clone();
+    let home = Home::of(Arc::new(builds), parts);
+    let files = [("Cargo.toml", CARGO), ("cyfr-manifest.json", MANIFEST)];
+    home.write("r:local.made", 0, &files).await.unwrap();
+    home.compendium.start();
+    let (_stops, mut work) = goes_on(&home);
+    compile(&home, "r:local.made", &[]).await.unwrap();
+    let leaves = |free| {
+        clock.leave_free(free);
+        arca::testkit::look_at_disk(home.sanctum.store());
+    };
+    leaves(0);
+    home.tasks.settle().await;
+    assert!(stands(&home, "r:local.made").await.0.unwrap().0 == BuildState::Queued);
+    leaves(1 << 40);
+    let mut waited = 0;
+    while stands(&home, "r:local.made").await.0.unwrap().0 != BuildState::Built {
+        assert!(waited < 10, "nobody goes on with it");
+        waited += 1;
+        let within = std::time::Duration::from_secs(31);
+        assert!(tokio::time::timeout(within, &mut work).await.is_err());
+        home.tasks.settle().await;
+    }
+    assert_eq!(home.heard().await.len(), 1);
 }
 
 #[tokio::test]
@@ -647,14 +745,12 @@ async fn a_build_of_somebody_shut_out_ends_with_the_first_opening_that_lets_them
 
         // Still shut out.
         lost.store(1, Ordering::SeqCst);
-        next(&home.sanctum, builds.clone()).start();
-        home.tasks.settle().await;
+        opens(&home, builds.clone()).await;
         assert!(home.heard().await.is_empty());
         assert_eq!(lost.load(Ordering::SeqCst), 0, "they were asked about");
 
-        next(&home.sanctum, builds.clone()).start();
-        let ran = home.tasks.settle().await;
-        assert_eq!(ran, ["compendium.recover", "compendium.build"]);
+        let ran = opens(&home, builds.clone()).await;
+        assert_eq!(ran, ["compendium.build"]);
         let (state, versions) = stands(&home, "r:local.made").await;
         assert!(state.unwrap() == (BuildState::Refused, Some("abandoned".to_owned())));
         assert_eq!(versions, 0);
@@ -665,8 +761,7 @@ async fn a_build_of_somebody_shut_out_ends_with_the_first_opening_that_lets_them
         assert_eq!(kind, "compendium.build.ended");
         assert_eq!(said["built"], false);
         // Nothing is left for the opening after it.
-        next(&home.sanctum, builds).start();
-        assert_eq!(home.tasks.settle().await, ["compendium.recover"]);
+        assert!(opens(&home, builds).await.is_empty());
         assert!(home.heard().await.is_empty());
     }
 }
@@ -705,15 +800,14 @@ async fn a_build_that_lapsed_is_not_run_by_whoever_found_it_before_it_did() {
         home.write("r:local.made", 0, &files).await.unwrap();
         home.compendium.start();
         compile(&home, "r:local.made", &[]).await.unwrap();
+        looks(&home).await;
         lost.store(before, Ordering::SeqCst);
         // Refused twice as it is run, and let in again from then on.
         let ran = home.tasks.settle().await;
-        let twice = ["compendium.recover", "compendium.build", "compendium.build"];
-        assert_eq!(ran, twice);
+        assert_eq!(ran, ["compendium.build", "compendium.build"]);
         assert_eq!(builds.1.load(Ordering::SeqCst), runs);
 
-        next(&home.sanctum, builds.clone()).start();
-        home.tasks.settle().await;
+        opens(&home, builds.clone()).await;
         assert_eq!(builds.1.load(Ordering::SeqCst), runs);
         let (state, versions) = stands(&home, "r:local.made").await;
         assert!(state.unwrap() == (BuildState::Refused, Some("abandoned".to_owned())));
@@ -738,6 +832,7 @@ async fn a_build_is_run_by_one_at_a_time() {
     home.write("r:local.made", 0, &files).await.unwrap();
     home.compendium.start();
     compile(&home, "r:local.made", &[]).await.unwrap();
+    looks(&home).await;
     let [held, goes] = &builds.2;
     let meanwhile = async {
         held.notified().await;
@@ -802,9 +897,8 @@ async fn no_build_brings_back_an_entry_that_was_removed() {
 
         // The first is run again and ends, as the next opening has it, and
         // the entry goes. What the first came to all along is of nothing.
-        next(&home.sanctum, builds.clone()).start();
-        let ran = home.tasks.settle().await;
-        assert_eq!(ran, ["compendium.recover", "compendium.build"]);
+        let ran = opens(&home, builds.clone()).await;
+        assert_eq!(ran, ["compendium.build"]);
         remove(&home, "r:local.made").await.unwrap();
         goes.notify_one();
     };
