@@ -1072,11 +1072,11 @@ mod tests {
             ("enterprise/internal/route/route.go", "homes hosting"),
             (
                 "scripts/release/enterprise.Dockerfile",
-                "compose hosting homes tooling update",
+                "compose homes hosting tooling update",
             ),
             (
                 "scripts/release/hosting-image.sh",
-                "compose hosting homes tooling update",
+                "compose homes hosting tooling update",
             ),
             (
                 "scripts/release/scaffold.sh",
