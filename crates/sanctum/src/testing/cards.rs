@@ -74,9 +74,10 @@ impl Asking for Allow {
         _rows: &Rows<'_, '_>,
         athanor: AthanorId,
         (entry, _): (EntryId, Option<u64>),
+        placement: &Placement,
     ) -> Result<Allowed, Refusal> {
         let kind = CredentialKind::Registry;
-        let credential = attachable(core, athanor, entry, kind, None);
+        let credential = attachable(core, athanor, entry, kind, None, Some(placement.clone()));
         Ok(Allowed {
             line: Digest::of(entry.to_string().as_bytes()),
             credential: Some(Box::new(credential)),
@@ -90,7 +91,7 @@ impl Asking for Allow {
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _entry: EntryId,
-        _api: &str,
+        _reads: (&str, &Placement),
     ) -> Result<(), Refusal> {
         Ok(())
     }
@@ -145,7 +146,8 @@ impl Asking for Allow {
             methods: vec![method],
             paths: Vec::new(),
         });
-        let credential = attachable(core, athanor, server.entry, CredentialKind::ApiKey, at);
+        let (kind, placement) = (CredentialKind::ApiKey, Some(server.placement.clone()));
+        let credential = attachable(core, athanor, server.entry, kind, at, placement);
         Ok(Allowed {
             line,
             credential: Some(Box::new(credential)),
@@ -162,12 +164,14 @@ impl Asking for Allow {
         program: &Program,
     ) -> Result<Vec<VaultEntry>, Refusal> {
         let held = program.environment.iter().map(|EntryField { entry, .. }| {
-            let binding = attachable(core, athanor, *entry, CredentialKind::ApiKey, None).binding;
+            let kind = CredentialKind::ApiKey;
+            let binding = attachable(core, athanor, *entry, kind, None, None).binding;
             VaultEntry {
                 entry: *entry,
                 revision: binding.revision,
                 name: entry.to_string(),
                 destination: binding.destination,
+                placement: binding.placement,
                 disclosable: true,
                 live: true,
                 entered: binding.revision,
@@ -189,7 +193,8 @@ impl Asking for Allow {
             .environment
             .iter()
             .map(|EntryField { entry, field }| {
-                let mut held = attachable(core, athanor, *entry, CredentialKind::ApiKey, None);
+                let kind = CredentialKind::ApiKey;
+                let mut held = attachable(core, athanor, *entry, kind, None, None);
                 held.binding.disclosable = true;
                 let to = Reader::Session(to.clone());
                 Allowed {
@@ -217,6 +222,7 @@ impl Asking for Allow {
             definition: program.definition,
             url: url.to_owned(),
             entry: key.entry,
+            placement: key.placement.clone(),
         };
         self.tool_server(core, rows, athanor, &server, method, line)
     }
@@ -265,6 +271,7 @@ impl Asking for Refuse {
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _entry: (EntryId, Option<u64>),
+        _placement: &Placement,
     ) -> Result<Allowed, Refusal> {
         Err(self.why.clone())
     }
@@ -274,7 +281,7 @@ impl Asking for Refuse {
         _rows: &Rows<'_, '_>,
         _athanor: AthanorId,
         _entry: EntryId,
-        _api: &str,
+        _reads: (&str, &Placement),
     ) -> Result<(), Refusal> {
         Err(self.why.clone())
     }
@@ -430,6 +437,17 @@ pub async fn makes(
         rows.set_entry(&row)
     });
     made.await;
+}
+
+/// Has a stored credential go in `placement` of a request, or in none as one
+/// does that was stored before it said where.
+pub async fn places(sanctum: &Sanctum, entry: EntryId, placement: Option<Placement>) {
+    let placed = kept(sanctum, move |rows, _| {
+        let mut row = rows.entry(entry)?.expect("the credential is stored");
+        row.placement = placement;
+        rows.set_entry(&row)
+    });
+    placed.await;
 }
 
 /// Has a stored credential go to its next revision with nobody asked, as an

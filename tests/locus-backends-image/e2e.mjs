@@ -40,6 +40,7 @@ if (config.action === "setup") {
     revision: 1,
     kind: "api_key",
     destination,
+    placement: "authorization: Bearer {}",
     disclosable: true,
   };
   const probeSecret = await sealed(

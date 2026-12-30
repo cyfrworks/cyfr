@@ -486,7 +486,7 @@ func TestAKeyringInEnvIsRefused(t *testing.T) {
 	s := newUpdateScenario(t, shippedCompose(t), nil)
 	s.edit(".env", scenarioEnv+access.KeyringVar+"={}\n")
 	before := treeOf(t, filepath.Join(s.project, "data"))
-	e, err := access.Open(".", &tailnetDocker{})
+	e, err := access.Open(".", marked(&tailnetDocker{}))
 	if err != nil {
 		t.Fatal(err)
 	}

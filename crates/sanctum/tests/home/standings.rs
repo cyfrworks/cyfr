@@ -771,7 +771,14 @@ async fn a_registry_credential_is_allowed_no_chat() {
             .admit::<SystemSettle>(&chat, raw(settle));
         let (call, cards) = (call.await.unwrap(), home.sanctum.cards());
         let store = home.sanctum.store();
-        let asked = store.read(move |tx| cards.registry(tx, &call, entry));
+        let asked = store.read(move |tx| {
+            cards.registry(
+                tx,
+                &call,
+                entry,
+                &Placement::declared("authorization: Bearer {}"),
+            )
+        });
         let refused = (Class::Forbidden, "registry_not_its_person".to_owned());
         assert_eq!(asked.await.map(drop).map_err(short), Err(refused));
     }

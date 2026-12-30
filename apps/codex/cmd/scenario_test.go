@@ -42,6 +42,8 @@ import (
 // network-ours-<id>.* (this project's) and network-all-<id>.*, and its
 // removal from network-rm-<id>.*; an `up -d --no-deps`, the start of the
 // services beside the head's, answers from up-no-deps.*; the listing of
+// the containers by folder and project answers from projects.*, and by folder
+// alone from working-dir.*; the listing of
 // the link service's volume answers from link-volume.*, every other
 // volume call from volume.*; <key>.signal
 // sends SIGTERM to the updating process first and <key>.block waits for
@@ -130,6 +132,7 @@ case "$1" in
   ps)
     case "$*" in
       *'.Label "com.docker.compose.service"'*) last="${@: -1}"; answer "containers-${last##*=}" ;;
+      *'.Label "com.docker.compose.project"'*) answer projects ;;
       *'.Label "com.docker.compose.project.working_dir"'*) answer working-dir ;;
       *network=*)
         n="$*"
@@ -336,7 +339,7 @@ func newUpdateScenario(t *testing.T, compose []byte, env map[string]string) *upd
 	s.engine = useFakeEngine(t)
 	saved := profiles
 	t.Cleanup(func() { profiles = saved })
-	profiles = strings.Join(composePrefixArgs(access.ProjectName(s.project), scenarioHead), " ") + " "
+	profiles = strings.Join(composePrefixArgs(projectName(s.project), scenarioHead), " ") + " "
 
 	config, _ := json.Marshal(scenarioConfig(s, env))
 	s.answer("config.out", string(config))
@@ -406,7 +409,7 @@ func (s *updateScenario) editCyfr(edit func(cyfr map[string]any)) {
 // it: a folder, which the stand-in's runs through the stack mount where a
 // call names the volume (parseStackRun).
 func (s *updateScenario) linkVolume() string {
-	return filepath.Join(s.fake, "volumes", access.ProjectName(s.project)+"_"+linkStateVolume)
+	return filepath.Join(s.fake, "volumes", projectName(s.project)+"_"+linkStateVolume)
 }
 
 // linkRegion gives the scenario a link-state volume holding the link

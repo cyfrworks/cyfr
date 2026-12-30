@@ -361,7 +361,8 @@
         "prima::ThreadCardId",
         "prima::ThreadId",
         "prima::ThreadRef",
-        "prima::TurnId"
+        "prima::TurnId",
+        "prima::placement::Placement"
       ]
     },
     "RustObject": {

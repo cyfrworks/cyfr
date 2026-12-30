@@ -37,6 +37,7 @@ pub mod mask;
 pub mod model;
 pub mod net;
 pub mod op;
+pub mod placement;
 pub mod refusal;
 pub mod seal;
 pub mod secret;

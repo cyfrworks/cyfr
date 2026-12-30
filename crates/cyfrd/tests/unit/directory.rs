@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What the account directory is asked, and what of its answers is a log.
+//! What the account directory is asked, and what of its answers is a log or
+//! a name.
 
 use std::sync::Arc;
 
@@ -83,6 +84,64 @@ async fn a_page_is_asked_for_by_the_entry_before_it() {
         assert_eq!(refused.class, Class::NotFound);
     }
     assert!(asked.try_recv().is_err());
+}
+
+#[tokio::test]
+async fn a_name_is_asked_of_the_registry_beside_the_directory_by_the_account() {
+    let (port, mut asked) = directory(PAGE, None).await;
+    let directory = at(&format!("http://127.0.0.1:{port}/at"), &[]);
+    // Its answer comes with the host that was asked, which it has to name.
+    let answer = Naming::Answer {
+        registry: "127.0.0.1".to_owned(),
+        answer: b"page".to_vec(),
+    };
+    assert_eq!(directory.name(ACCOUNT).await, Ok(answer));
+    let request = asked.recv().await.unwrap();
+    let line = format!("GET /at/v1/identities/{ACCOUNT}/handle HTTP/1.1\r\n");
+    assert!(request.starts_with(&line), "{request}");
+    // An account that would be another path is asked of nobody.
+    for account in ["", "per_1/../x", "per_1?after=0", "per 1"] {
+        let refused = directory.name(account).await.unwrap_err();
+        assert_eq!(refused.class, Class::NotFound);
+    }
+    assert!(asked.try_recv().is_err());
+}
+
+/// A page that is not found, said so.
+fn not_found(said: &str) -> &'static str {
+    let head = format!("HTTP/1.1 404 No\r\ncontent-length: {}\r\n\r\n", said.len());
+    format!("{head}{said}").leak()
+}
+
+#[tokio::test]
+async fn an_account_holds_no_name_only_where_the_registry_says_so_in_its_own_words() {
+    let its_own = r#"{"errors":[{"code":"HANDLE_NOT_FOUND","message":"handle not found"}]}"#;
+    let (port, _asked) = directory(not_found(its_own), None).await;
+    let nameless = at(&format!("http://127.0.0.1:{port}"), &[]);
+    assert_eq!(nameless.name(ACCOUNT).await, Ok(Naming::Nameless));
+    for answer in [
+        // What is not found by something on the way, or for another reason.
+        not_found(""),
+        not_found("<h1>Not Found</h1>"),
+        not_found(r#"{"error":"not_found"}"#),
+        not_found(r#"{"errors":[]}"#),
+        not_found(r#"{"errors":[{"code":"NOT_FOUND","message":"not found"}]}"#),
+        not_found(r#"{"errors":[{"code":"HANDLE_NOT_FOUND"}]}"#),
+        "HTTP/1.1 404 No\r\ncontent-length: 80\r\n\r\n{\"errors\":[{\"code\":\"HANDLE_NOT_FOUND\"",
+        // A registry in trouble, or one that has heard enough for now.
+        "HTTP/1.1 410 No\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 302 Found\r\nlocation: http://127.0.0.1/\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 429 No\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 503 No\r\ncontent-length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\ncontent-length: 9\r\n\r\ncut",
+        "HTTP/1.1 200 OK\r\ncontent-length: 4097\r\n\r\n",
+        "no HTTP",
+        "",
+    ] {
+        let (port, _asked) = directory(answer, None).await;
+        let directory = at(&format!("http://127.0.0.1:{port}"), &[]);
+        assert_eq!(directory.name(ACCOUNT).await, Err(UNREAD), "{answer}");
+    }
 }
 
 #[tokio::test]

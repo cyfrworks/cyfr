@@ -311,6 +311,11 @@ async fn a_device_of_someone_the_home_knows_waits_on_its_channel_until_they_answ
     let cookie = house.alice().await;
     let mut device = Device::opens(&house, alice()).await;
     device.signs_in(None).await;
+    // It is told where they answer, and then nothing until they do.
+    let FromHome::Waits(said) = device.hears().await else {
+        panic!("it is told that it waits")
+    };
+    assert!(said.contains("under Security"), "{said}");
     device.socket.hears_nothing().await;
     let admit = json!({ "device": alice().device_kid(), "verdict": "admit" });
     let settled = house.calls(&cookie, "pairing.settle", &admit).await;

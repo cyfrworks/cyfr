@@ -39,7 +39,7 @@ function home(cards: Card[], acts: unknown = (args: Json) => ({ acted: { cards: 
   });
   return { kernel, held };
 }
-const drawn = async (cards: Cards, id: string, placed?: { title: string; card_kind: string; by: string }, brief?: true): Promise<Page> => {
+const drawn = async (cards: Cards, id: string, placed?: { title: string; card_kind: string; by(): string }, brief?: true): Promise<Page> => {
   const view = cardView(cards, id, { ...SHOWN, ...(placed ? { placed } : {}), ...(brief ? { brief } : {}) });
   await settle();
   return view.element as unknown as Page;
@@ -58,7 +58,7 @@ const said = (on: Page) => [on.classed("tc-said")[0]?.textContent, on.classed("t
 test("a card is read of the home by whoever draws it, and shows what it says, what it asks and how it stands", async () => {
   const { kernel } = home([where(), card(fixtureId("tcd", 2), { card_kind: "task", title: "Write the pages", key: "C2", mark: "done", stands: "done" })]);
   const cards = new Cards(kernel.as, OWN);
-  const first = cardView(cards, fixtureId("tcd", 1), { ...SHOWN, placed: { title: "Where should it run?", card_kind: "question", by: "Your Aqua" } }).element as unknown as Page;
+  const first = cardView(cards, fixtureId("tcd", 1), { ...SHOWN, placed: { title: "Where should it run?", card_kind: "question", by: () => "Your Aqua" } }).element as unknown as Page;
   // Until the home has answered, it is what the thread said of it, and that it is being read.
   assert.equal(first.classed("tc-head")[0]?.textContent, "Your AquaquestionWhere should it run?Reading this card…");
   await settle();
@@ -148,7 +148,7 @@ test("a card that cannot be read says so with the way to try again, and one that
   const { kernel, held } = home([where()]);
   kernel.answers["card.list"] = refusal("unavailable", "Your CYFR is busy. Try again.", "unavailable");
   const cards = new Cards(kernel.as, OWN);
-  const made = await drawn(cards, fixtureId("tcd", 1), { title: "Where should it run?", card_kind: "question", by: "Your Aqua" });
+  const made = await drawn(cards, fixtureId("tcd", 1), { title: "Where should it run?", card_kind: "question", by: () => "Your Aqua" });
   assert.equal(made.classed("tc-head")[0]?.textContent, "Your AquaquestionWhere should it run?Your CYFR is busy. Try again.Try again");
   assert.deepEqual([made.classed("trouble")[0]?.getAttribute("role"), made.classed("acts")[0]?.hidden], ["alert", true]);
   kernel.answers["card.list"] = () => ({ cards: { cards: [held.get(fixtureId("tcd", 1))] } });
@@ -164,7 +164,7 @@ test("a card that cannot be read says so with the way to try again, and one that
   assert.deepEqual(choices(made), [["Netlify", false], ["Fly", false]]);
 
   kernel.answers["card.list"] = refusal("thread_card_not_found", "There is no such card.", "not_found");
-  const gone = await drawn(cards, fixtureId("tcd", 9), { title: "Old", card_kind: "note", by: "bob’s Aqua" });
+  const gone = await drawn(cards, fixtureId("tcd", 9), { title: "Old", card_kind: "note", by: () => "bob’s Aqua" });
   assert.equal(gone.classed("tc-head")[0]?.textContent, "bob’s AquanoteOldThis card is in this thread no more.");
 });
 

@@ -29,6 +29,15 @@ export async function credentialChoices({ kernel }: Ground, kind: EntryKind): Pr
 /** Whether CYFR picks one of several such credentials by itself, so that one of them can be used first: any other is named by what uses it. */
 const isPicked = ({ kind, provider }: { kind: string; provider?: string | undefined }) => ["api_key", "oauth", "oauth_client"].includes(kind) || (kind === "bundle" && !!provider);
 
+/** The kinds that go in requests, each in the one place it says. */
+const PLACED = ["api_key", "oauth", "registry", "chat"];
+
+/** Where a credential goes, in a few words, or nothing for one of a kind that is sent nowhere. One that has to say a place in a request and says none goes with none, until its person gives it again. */
+function goes({ kind, hosts, placement }: { kind: string; hosts: readonly string[]; placement?: string | undefined }): string | false {
+  if (PLACED.includes(kind) && !placement) return `not sent until you ${kind === "oauth" ? "connect it again" : "replace it"}`;
+  return (PLACED.includes(kind) || kind === "oauth_client") && `sent to ${hosts.join(", ")}`;
+}
+
 export function credentials(ground: Ground, page: Page): void {
   const { kernel } = ground;
   const details = el("div", { class: "setting-detail" });
@@ -39,10 +48,10 @@ export function credentials(ground: Ground, page: Page): void {
       const { entries, more } = answer.entries;
       return { items: entries, next: more ? entries.at(-1)?.entry : undefined };
     },
-    ({ entry, name, kind, hosts, state, default: first, disclosable, provider }, again) =>
+    ({ entry, name, kind, hosts, placement, state, default: first, disclosable, provider }, again) =>
       row(
         name,
-        [kind.replace("_", " "), provider, state !== "live" && state, hosts.length > 0 && `sent to ${hosts.join(", ")}`, first && isPicked({ kind, provider }) && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
+        [kind.replace("_", " "), provider, state !== "live" && state, goes({ kind, hosts, placement }), first && isPicked({ kind, provider }) && `used first ${provider ? `at ${provider}` : "for these hosts"}`, disclosable && (kind === "bundle" ? "for code to see" : "code may see it")].filter(Boolean).join(" · "),
         button("Change", () => change(entry, again)),
         state !== "revoked" && button(kind === "oauth" ? "Connect again" : "Replace", () => fills(page, () => kernel.replace(entry), again)),
         state !== "revoked" && page.act("vault.revoke", { entry }, again),
@@ -52,7 +61,7 @@ export function credentials(ground: Ground, page: Page): void {
   const change = async (entry: string, again: () => unknown) => {
     const answer = await page.does(() => kernel.call("vault.list", { entry }));
     if (!answer || !("entry" in answer)) return;
-    const { name, kind, provider, destination, disclosable, default: first } = answer.entry.entry;
+    const { name, kind, provider, destination, placement, disclosable, default: first } = answer.entry.entry;
     const form = page.form(
       "vault.update",
       [{ name: "name", value: name }, ...(isPicked({ kind, provider }) ? [{ name: "default", kind: "check", label: "Used first. Any other that fits some of the same is used first no more", value: first } as const] : []), ...(destination ? [{ name: "hosts", label: "Hosts it may be sent to, of those it may now", about: HOSTS, value: byWords.shown(destination.hosts) }, { name: "paths", kind: "long", label: "Paths, of those it may now, one on each line", about: PATHS, optional: true, value: byLines.shown(destination.paths) } as const] : []), ...(disclosable && kind === "api_key" ? [{ name: "disclosable", kind: "check", label: "Code may see it", value: true } as const] : [])],
@@ -68,7 +77,7 @@ export function credentials(ground: Ground, page: Page): void {
       { of: () => entry },
     );
     form.setAttribute("open", "");
-    details.replaceChildren(form);
+    details.replaceChildren(...(placement ? [el("p", { class: "quiet" }, `Sent as ${placement}`)] : []), form);
   };
   page.actions(asks(ground, page, "Add a credential", "secret_form", list)).add(
     part("Stored credentials", el("p", { class: "quiet" }, "You enter secrets in your CYFR’s secure form. This page never shows them."), list.element, details),

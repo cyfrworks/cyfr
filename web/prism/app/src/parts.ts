@@ -105,6 +105,8 @@ export class Choices {
   known = false;
   readonly #none: string;
   readonly #shown: ((isAnother: boolean) => void)[] = [];
+  /** What each is called by now, of the list there is. */
+  #words: () => readonly Choice[] = () => [];
   #last: unknown;
 
   /** `none` is said where there is nothing to choose. */
@@ -112,14 +114,25 @@ export class Choices {
     this.#none = none;
   }
 
-  async offer(coming: Promise<readonly Choice[]>): Promise<void> {
+  /** Has the list that is `coming` be what there is to choose from: as it is, or by what says what each is called whenever that is asked. */
+  async offer(coming: Promise<readonly Choice[] | (() => readonly Choice[])>): Promise<void> {
     this.#last = coming;
     this.#tell([], "Loading…", false, true);
-    const [now, says, known] = await coming.then(
-      (now): [readonly Choice[], string, boolean] => [apart(now), now.length === 0 ? this.#none : "", true],
-      (): [readonly Choice[], string, boolean] => [[], "This list could not be read.", false],
-    );
-    if (this.#last === coming) this.#tell(now, says, known);
+    const now = await coming.catch(() => undefined);
+    if (this.#last !== coming) return;
+    if (now === undefined) return this.#tell([], "This list could not be read.", false);
+    this.#words = typeof now === "function" ? now : () => now;
+    this.#says();
+  }
+
+  /** Calls each what it is called by now. It is the same list, and what was chosen of it stays chosen. */
+  anew(): void {
+    if (this.known) this.#says();
+  }
+
+  #says(): void {
+    const now = this.#words();
+    this.#tell(apart(now), now.length === 0 ? this.#none : "", true);
   }
 
   /** `show` is told of each change, and whether it is another list than the one there was. */
@@ -263,7 +276,8 @@ export class Page implements View {
 
   /**
    * A form for `op`, folded away until it is wanted. `args` makes the call of
-   * what was filled in, and `sentence` is said before it is sent.
+   * what was filled in, or says why nothing is sent, and `sentence` is said
+   * before it is sent.
    *
    * It is one attempt at a time. While it waits it is neither filled in nor
    * sent again. However it is closed, the attempt is over: nothing may be
@@ -278,7 +292,7 @@ export class Page implements View {
   form<Name extends Operation>(
     op: Name,
     fields: Field[],
-    args: (filled: Filled, over?: number, is?: any) => Args<Name>,
+    args: (filled: Filled, over?: number, is?: any) => Args<Name> | Promise<Args<Name>>,
     then: (done: Done<Name>) => unknown = () => {},
     title = words(op).title,
     sentence = words(op).sentence,
@@ -381,7 +395,10 @@ export class Page implements View {
           current.replaceChildren(el("p", { class: "feedback", role: "status" }, before));
           current.hidden = false;
         }
-        const call = args(filled, seen?.revision, seen?.is);
+        const asking = args(filled, seen?.revision, seen?.is);
+        // Sent as it is pressed, unless something is looked at first.
+        const call = asking instanceof Promise ? await asking : asking;
+        if (isOver()) return undefined;
         // Asked as it is sent: another form for the same may have sent one while this one looked.
         if (sent.waiting.has(key)) return undefined;
         sent.ended.delete(key);

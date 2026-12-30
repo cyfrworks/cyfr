@@ -17,6 +17,7 @@ import { aqua } from "../src/settings/aqua.ts";
 import { reads } from "../../kernel/test/stub-roster.ts";
 import { fixtureDigest } from "../../test/fixture-names.ts";
 import { FakeKernel, refusal } from "./home.ts";
+import { People } from "../src/people.ts";
 import { type Page, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
@@ -25,7 +26,7 @@ const ENTRY = "t:local.weather-lookup";
 function setup(answers: Record<string, unknown>) {
   page();
   const kernel = new FakeKernel(new Proxy(answers, { get: (held, op: string) => (op in held ? held[op] : (args: Json) => reads(op, args)) }));
-  return { kernel, ground: { kernel: kernel.as, go() {} } as unknown as Ground };
+  return { kernel, ground: { kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground };
 }
 /** An answer that comes when the test says so. */
 function later() {

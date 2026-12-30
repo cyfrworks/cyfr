@@ -471,6 +471,7 @@ body { display: grid; grid-template: "strip notes" auto "strip page" minmax(0, 1
 .thread-group h2 { padding-inline: var(--space-2); color: var(--ink-muted); font-size: 12px; font-weight: var(--weight-medium); }
 .thread-link > span { min-width: 0; overflow-wrap: anywhere; }
 .thread-link small { display: block; color: var(--ink-secondary); font-size: 12px; font-weight: var(--weight-normal); }
+.thread-link:not(.pair) small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-history { font-size: 12px; flex: none; }
 .threads .trouble { margin: var(--space-2) 0 0; }
 .notes { grid-area: notes; min-width: 0; }
@@ -588,6 +589,12 @@ dd { margin: 0; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .thread-head > h1 { flex: 1; min-width: 0; }
 .thread-head > :is(h1, p) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .thread-head > p { flex: none; max-width: 40%; margin-inline-end: var(--space-1); font-size: 13px; }
+/* A shared thread's title and what it is, a pair with whom, stand one under the other in what the controls leave: each on one line, cut at its end with the whole of it in its hint, and neither ever gone. */
+.thread-called { display: flex; flex: 1; flex-direction: column; justify-content: center; min-width: 0; }
+.thread-called > :is(h1, p) { margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.thread-called > h1 { font-size: 1rem; line-height: 1.25; }
+.thread-called > p { font-size: 12px; line-height: 1.25; }
+.thread-head:has(> .thread-called) > :not(.thread-called) { flex: none; }
 .thread-head .icon { border-color: transparent; background: transparent; color: var(--ink-secondary); }
 .thread-head .icon:hover, .thread-head .icon[aria-pressed="true"], .manage[open] > summary { background: var(--surface-subtle); color: var(--ink-primary); }
 .seated { flex: none; background: var(--accent-soft); color: var(--accent-strong); }
@@ -1150,8 +1157,12 @@ summary::-webkit-details-marker { display: none; }
   .threads, .thread-groups { scrollbar-width: none; }
   :is(.rail button, .thread-link, .thread-history, .new-thread > summary) { flex-direction: column; justify-content: center; gap: 2px; width: 100%; min-height: 46px; padding: var(--space-1) 2px; border-radius: var(--radius-md); font-size: 11px; line-height: 1.2; text-align: center; }
   :is(.rail, .threads) .glyph { width: 20px; height: 20px; }
-  .thread-link > span { display: -webkit-box; max-width: 100%; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: normal; text-overflow: ellipsis; }
-  .thread-link small { display: none; }
+  .thread-link > span { max-width: 100%; }
+  .thread-link .thread-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: normal; text-overflow: ellipsis; }
+  /* A title takes one line where a line stands under it. A pair nobody titled is called by who it is with, and that wraps whole as its line does. */
+  .thread-link:has(small) .thread-title { -webkit-line-clamp: 1; }
+  .thread-link.pair:not(:has(small)) .thread-title { display: block; overflow: visible; overflow-wrap: anywhere; -webkit-line-clamp: none; }
+  .thread-link.pair small { overflow-wrap: anywhere; }
   .thread-group h2 { padding-inline: 0; font-size: 11px; line-height: 1.2; text-align: center; }
   .new-thread > summary { border-color: transparent; background: transparent; color: var(--ink-secondary); }
   .new-thread > summary::after { content: none; }
