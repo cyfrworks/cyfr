@@ -32,7 +32,7 @@ export interface ProgramInstallArgs {
   program: Name;
   seen: Revision;
 }
-export type ProgramInstallAnswer = { done: { did: "installed" | "updated" | "unchanged" | "unknown"; program: Name; version?: string } } | { not_done: { program: Name; says: string; why: "failed" | "signed_out" | "unsupported" } };
+export type ProgramInstallAnswer = { done: { did: "installed" | "updated" | "unchanged" | "unknown"; program: Name; version?: string } } | { not_done: { failed: boolean; program: Name; says: string; why: "failed" | "signed_out" | "unsupported" } };
 
 /** Your programs, and the sessions they have open. */
 export type ProgramListArgs = Record<string, never>;
