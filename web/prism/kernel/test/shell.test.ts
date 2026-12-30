@@ -1286,23 +1286,81 @@ test("what the bar asks says that it waits while the kernel does not know who is
   kernel.end();
 });
 
-test("a card that is signed on another screen while another build of the application waits has its call made all the same", async () => {
-  const { kernel, first, card } = await asked();
-  kernel.home.say({ t: "ret", id: first.id, refusal: signs });
-  card(openCard);
-  await settle();
-  // The home names another build over a new connection of the same run. It waits while the card stands.
-  kernel.home.last.heard.close();
-  kernel.clock.advance(250);
-  kernel.home.greet("app2");
-  await settle();
-  assert.deepEqual([kernel.system.open, kernel.frames()], [true, [["iframe", "/_app/app1/index.html"]]]);
-  // Signed elsewhere, the card goes and the new build is loaded. What was signed for is asked of the home once more, naming the card.
-  card(signedCard);
-  await settle();
-  const sent = kernel.home.sent.filter(({ op }) => op === "message.send");
-  assert.deepEqual([sent.at(-1)?.args, sent.at(-1)?.idem, sent.at(-1)?.confirmation, sent.filter(({ confirmation }) => confirmation).length, kernel.frames()], [first.args, first.idem, CARD, 1, [["iframe", "/_app/app2/index.html"]]]);
-  kernel.end();
+test("another build is taken only once a call whose card was signed elsewhere is made and answered, whichever of its first answer and the signature is heard first", async (t) => {
+  const op = "program.create";
+  const args = { program: "notes", way: "terminal", command: "notes", folder: { scratch: {} } };
+  const next = CARD.replace(/.$/, "9");
+  /** An application asks for a change, its card is shown, and the home names `build` over a new connection. The card is then answered `verdict` on another screen; `late` has the call's own first answer come only after that. */
+  const signedElsewhere = async (build: string, late: boolean, verdict: string) => {
+    const kernel = await document_();
+    kernel.home.greet();
+    const app = application(kernel);
+    app.send({ t: "op", id: 1, op, args, idem: "k1" });
+    const first = await called(kernel, op);
+    const answers = () => kernel.home.say({ t: "ret", id: first.id, refusal: signs });
+    const card = (seq: number, id: string, more: Json) => kernel.home.say({ t: "ev", id: kernel.reading("system.cards"), seq, data: { card: id, revision: 1, kind: "fresh_confirmation", title: "Add this program", facts: [], verdicts: [], ...more } });
+    card(1, CARD, openCard);
+    if (!late) answers();
+    await settle();
+    kernel.home.last.heard.close();
+    kernel.clock.advance(250);
+    kernel.home.greet(build);
+    await settle();
+    card(2, CARD, { ...signedCard, verdict });
+    await settle();
+    if (late) answers();
+    await settle();
+    const repeats = () => kernel.home.sent.filter((frame) => frame.op === op && frame.confirmation);
+    return { kernel, app, first, card, repeats, build: () => kernel.frames()[0]?.[1] };
+  };
+  for (const build of ["app1", "app2"]) for (const late of [false, true]) {
+    await t.test(`${build}, ${late ? "the signature first" : "the answer first"}`, async () => {
+      // A card that was cancelled has no call made, and the build that waits is taken at once.
+      const cancelled = await signedElsewhere(build, late, "cancel");
+      cancelled.kernel.clock.advance(0);
+      assert.deepEqual([cancelled.repeats(), cancelled.build()], [[], `/_app/${build}/index.html`]);
+      cancelled.kernel.end();
+      // One that was signed has its call made once, to the letter, while the application that asked still stands. Answered, that application hears it and the other build is taken.
+      const { kernel, app, first, repeats, build: shown } = await signedElsewhere(build, late, "sign");
+      kernel.clock.advance(0);
+      assert.deepEqual([repeats().map((frame) => [frame.confirmation, frame.idem, frame.args]), shown()], [[[CARD, first.idem, first.args]], "/_app/app1/index.html"]);
+      kernel.home.say({ t: "ret", id: repeats()[0]?.id, ok: { created: {} } });
+      await until(() => app.replies().length === 1);
+      kernel.clock.advance(0);
+      assert.deepEqual([app.replies(), shown(), repeats().length], [[ret({ ok: { created: {} } })], `/_app/${build}/index.html`, 1]);
+      // The application that takes its place is told nothing of it.
+      if (build === "app2") assert.deepEqual(application(kernel).messages.filter(({ refused, t }) => refused || t === "ret"), []);
+      kernel.end();
+    });
+  }
+
+  await t.test("the card that is asked in its place is this tab's to sign, under the application that asked", async () => {
+    const { kernel, card, repeats, build } = await signedElsewhere("app2", false, "sign");
+    card(3, next, openCard);
+    kernel.home.say({ t: "ret", id: repeats()[0]?.id, refusal: { ...signs, card: next } });
+    await settle();
+    kernel.clock.advance(GUARD_MS);
+    assert.deepEqual([build(), kernel.system.textContent.includes("Nothing was done"), kernel.system.querySelectorAll("button").map((made) => made.textContent)], ["/_app/app1/index.html", true, ["Cancel", "Sign"]]);
+    kernel.system.querySelectorAll("button").find((made) => made.textContent === "Sign")?.click();
+    const kept = JSON.parse(kernel.store.getItem("cyfr.waiting") ?? "{}");
+    assert.deepEqual([Object.keys(kept), kept[next]?.from, kernel.left.length], [[next], "app1", 1]);
+    kernel.end();
+  });
+
+  await t.test("a call that is not answered is waited for ten seconds, and a session that ends is waited for by nothing", async () => {
+    const waited = await signedElsewhere("app2", false, "sign");
+    // The home is there all the while.
+    const passes = (ms: number) => (waited.kernel.clock.advance(ms), waited.kernel.home.say({ t: "ping" }));
+    for (let second = 0; second < 9; second++) passes(1_000);
+    assert.equal(waited.build(), "/_app/app1/index.html");
+    passes(1_000);
+    assert.equal(waited.build(), "/_app/app2/index.html");
+    waited.kernel.end();
+    const ended = await signedElsewhere("app2", false, "sign");
+    ended.kernel.home.say({ t: "revoke", reason: "ended" });
+    assert.deepEqual(ended.kernel.frames(), []);
+    ended.kernel.end();
+  });
 });
 
 test("an application that takes the focus under a card and gives it back at once is taken down as it takes it, and another window taking the focus takes nothing down", async () => {

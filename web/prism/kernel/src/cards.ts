@@ -162,6 +162,8 @@ export class Guard {
       for (let at = target as Node | null; at; at = at.parentNode) if (this.#pressed.has(at)) return this.#pressed.get(at);
       return undefined;
     };
+    /** Whether what is kept of Enter is kept for a list to choose from. */
+    const listed = () => (this.#writing as Element | null | undefined)?.tagName?.toLowerCase() === "select";
     /** Begins the press of `by` on `presses`, or ends the one there is: a second thing that goes down is none itself. */
     const begins = (by: string, on: EventTarget | null, { control, waits }: Pressed, button?: number) => {
       this.#up = undefined;
@@ -172,7 +174,8 @@ export class Guard {
       // A key that belongs to a way of writing, as Enter that takes a word of it, is that way's own, and no press. Some browsers send the form it is in all the same: that is held back until the key is up.
       if (isComposing || keyCode === 229) return void ((code || key).endsWith("Enter") && (this.#writing = target));
       // Enter on a list to choose from is that list's, to open it or to choose in it. A browser that sends the form with it presses nothing.
-      this.#writing = key === "Enter" && (target as Element | null)?.tagName?.toLowerCase() === "select" ? target : undefined;
+      this.#writing = key === "Enter" ? target : undefined;
+      if (!listed()) this.#writing = undefined;
       const by = code || key;
       const pressed = keyed(key, target);
       // The key is the guard's to press with: its browser clicks nothing for it.
@@ -189,7 +192,8 @@ export class Guard {
     page.addEventListener("keyup", (event) => {
       const { key, code, target } = event as KeyboardEvent;
       const press = this.#press;
-      if ((code || key).endsWith("Enter")) this.#writing = undefined;
+      // Enter that opened a list comes up in that list, and not here: whatever key comes up next says that the list is done with.
+      if ((code || key).endsWith("Enter") || listed()) this.#writing = undefined;
       if (keyed(key, target)) event.preventDefault();
       // What comes up is let go wherever it comes up, and presses only where it went down.
       if (press?.by !== (code || key)) return;
@@ -201,6 +205,7 @@ export class Guard {
     }, true);
     page.addEventListener("pointerdown", (event) => {
       const { pointerId, button, target } = event as PointerEvent;
+      if (listed()) this.#writing = undefined;
       begins(`pointer ${pointerId}`, target, { control: target as HTMLElement, waits: "all" }, button);
     }, true);
     // A mouse tells of its second button by no pointer of its own: it ends the press as any second thing does.

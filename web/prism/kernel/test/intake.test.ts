@@ -553,6 +553,15 @@ test("Enter on a list of a form is that list's own: a browser that sends the for
   keys.release(list, "Enter");
   key.click();
   assert.equal(await sent(), 1);
+  // Enter that opened the list comes up in the list, and the page never hears of it. The list is done with as another key comes up here, as Escape or Tab that closed it, or as a pointer goes down: a screen reader's press sends the form after either.
+  for (const closes of [() => void page.dispatch("keyup", { target: list, key: "Escape", code: "Escape" }), () => void page.dispatch("keyup", { target: key, key: "Tab", code: "Tab" }), () => keys.down(page)]) {
+    asked = 0;
+    keys.enter(list, false, key);
+    assert.equal(await sent(), 0);
+    closes();
+    key.click();
+    assert.equal(await sent(), 1);
+  }
 });
 
 test("a form is sent by a press of its key, or by Enter in a field as it comes up, once it has stood for its guard, and by no key held down", async (t) => {

@@ -100,6 +100,8 @@ const BUSY_WAIT_MS = 3_000;
 const BUSY_TRIES = 10;
 /** How long an application that has loaded may say nothing before it is taken for none, and the most that becomes. */
 const SILENT_MS = 3_000;
+/** How long another build waits for a call whose card was signed to be made and answered. */
+const FINISH_MS = 10_000;
 const MOST_SILENT_MS = 60_000;
 const UNREACHED = "Your CYFR could not be reached.";
 const isLink = (left: Handoff | undefined): left is Link => left?.kind === "setup" || left?.kind === "invite";
@@ -175,6 +177,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let reading = 0;
   /** When it is asked again, and which time that is, while the home has not said it whole. */
   let again: unknown;
+  /** The end of the wait for a call whose card was signed, while another build waits for it, and whether it has come. */
+  let finishes: unknown;
+  let isLate = false;
   let soon = 0;
   let signed = "";
   /** The card its person signed, once, on the account's pages. */
@@ -236,7 +241,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     },
     browser.clock,
   );
-  const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave, (card) => layer.anew(card));
+  const confirmations = new Confirmations(sync, browser.store, browser.pages, browser.leave, (card) => layer.anew(card), Date.now, () => void browser.clock.after(0, load));
   for (const event of ["online", "focus"]) globalThis.addEventListener?.(event, sync.wake);
   // The line is as high as its window is narrow.
   globalThis.addEventListener?.("resize", () => fits());
@@ -469,6 +474,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     }
     hand();
     if (!live || signedIn.hidden || !wanted || wanted === shown?.hash || layer.open || forms.dialog.open) return;
+    // A call whose card was signed is made and answered before another build takes the place of the application that asked for it: that is waited for so long, and no longer.
+    if (shown && !isLate && confirmations.finishing) return void (finishes ??= browser.clock.after(FINISH_MS, () => void ((isLate = true), load())));
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
@@ -502,7 +509,9 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Ends the application there is, and answers what it asked with `why` it is over. */
   function unload(why: Fault): void {
-    taken = false;
+    taken = isLate = false;
+    browser.clock.cancel(finishes);
+    finishes = undefined;
     shown?.bridge.shut(why);
     shown?.bridge.over();
     shown?.assets.connected(false);
