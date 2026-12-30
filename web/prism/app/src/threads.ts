@@ -170,17 +170,13 @@ export class Threads {
     const looking = ++this.#looking;
     const thread = this.#here;
     const before = this.listed(thread);
-    this.#answers = "known";
-    if (!thread?.startsWith("thr_") || (before !== undefined && before.member === undefined)) return;
-    this.#answers = "asked";
+    const reading = this.#reading;
+    const isKnown = thread === undefined || !thread.startsWith("thr_") || (before !== undefined && before.member === undefined);
+    this.#answers = isKnown ? "known" : "asked";
     this.#changed();
+    if (isKnown) return;
     try {
-      let [now, reading] = [undefined as Thread | undefined, -1];
-      // What the list says of it, where that was read again meanwhile, may be the newer.
-      while (looking === this.#looking && reading !== this.#reading) {
-        reading = this.#reading;
-        now = await this.#row(thread, before?.archived);
-      }
+      const now = await this.#row(thread, before?.archived);
       if (looking !== this.#looking) return;
       this.#answers = now ? "known" : { unknown: "This thread is not among yours." };
       if (now) {
@@ -231,6 +227,8 @@ export class Threads {
       this.#own = on ? [...this.#own, ...threads.threads] : threads.threads;
       this.#next = threads.next;
       if (reading <= this.#openedAt) this.#keepOpened();
+      // The list may say it of the open one, or be the newer: one that is waited for, or could not be read, is looked for from here.
+      if (this.#answers !== "known") void this.look();
     } catch (error) {
       if (reading !== this.#reading) return;
       this.#trouble.textContent = why(error, "Your threads could not be read.");

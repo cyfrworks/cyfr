@@ -412,7 +412,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   body.addEventListener("keydown", (event) => {
     if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
       event.preventDefault();
-      void say();
+      // A key that is held says nothing more: it was pressed before what is shown by now.
+      if (!event.repeat) void say();
     }
   });
 
