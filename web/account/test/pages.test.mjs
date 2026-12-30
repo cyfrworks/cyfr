@@ -7,11 +7,11 @@ import {describe, test} from "node:test"
 
 import {passkeys} from "../src/ceremony.js"
 import {Refusal, b64, concat, digestOf, jcs, sha256, unb64, utf8} from "../src/encoding.js"
-import {extend, userId, walk} from "../src/identity.js"
+import {ed25519Key, extend, hash, next, passkeyAdded, signWith, userId, walk} from "../src/identity.js"
 import {ANSWER_MS, Unreachable} from "../src/network.js"
 import {attempts} from "../src/attempts.js"
 import {adding, readDevice, run as addRun} from "../src/pages/add.js"
-import {here, listing, namedByPasskey} from "../src/pages/common.js"
+import {deviceAdded, here, listing, namedByPasskey} from "../src/pages/common.js"
 import {removal, run as devicesRun} from "../src/pages/devices.js"
 import {Creation, run as createdRun} from "../src/pages/new.js"
 import {run as publishingRun} from "../src/pages/publishing.js"
@@ -232,8 +232,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     const entries = logs.get(identifier)
     if (!entries) return json(404, {error: "not_found"})
     const after = Number(new URLSearchParams(search).get("after"))
-    const {state} = await walk(entries)
-    return json(200, {identifier, from: after + 1, next: null, head: state.head, length: entries.length, entries: entries.slice(after + 1)})
+    return json(200, {identifier, from: after + 1, next: null, head: await hash(entries.at(-1)), length: entries.length, entries: entries.slice(after + 1)})
   }
 
   // `answers`, while it is set, is what every write is answered with once it is done.
@@ -655,6 +654,38 @@ describe("/account/add and /account/devices", () => {
         assert.equal(asked, reason === null && page === "add" ? 2 : 1, at)
         assert.equal(net.logs.get(identifier).length, reason === null && page === "add" ? 3 : 2, at)
       }
+    }
+  })
+
+  // A device's key once added a passkey, and that entry stays on the log. A code
+  // signs no change to a log that nobody follows, so no page may promise it.
+  test("an account whose log breaks the rules is told so on each page, and that its recovery code does not mend it", async () => {
+    const [device, other] = [identity.keys.device_1, identity.keys.device_2]
+    const link = ({public: key, kid}) => `#${new URLSearchParams({key, alg: "ed25519", kind: "device", code: kid.slice(7, 23)})}`
+    const pages = {
+      devices: [devicesRun, "open", "ask-error", ""],
+      publishing: [publishingRun, "open", "ask-error", ""],
+      add: [addRun, "add", "ask-error", link(other)],
+      recover: [recoveryRun, "enter-code", "enter-error", ""]
+    }
+    for (const [page, [run, press, error, hash]] of Object.entries(pages)) {
+      const net = world()
+      const {env, code, identifier} = await accountWithPasskey(net)
+      const place = await here(env)
+      const listed = await readDevice(new URLSearchParams(link(device).slice(1)))
+      await place.directory.append(identifier, await deviceAdded(env, await namedByPasskey(env, place.directory), listed))
+      const {state} = await place.directory.read(identifier)
+      const own = await passkeyAdded({pub: unb64(identity.keys.passkey_2.public, 65), credentialId: unb64(identity.keys.passkey_2.credential_id, 1, 1023)})
+      net.logs.get(identifier).push(await signWith(next(state, "add_key", own, {at: env.now(), signer: device.kid}), await ed25519Key(unb64(device.seed, 32))))
+      const doc = documentFor(page)
+      await run(doc, {...env, location: {hash}, leaving: () => {}})
+      if (page === "recover") doc.getElementById("code-input").value = code
+      await doc.getElementById(press).click()
+      assert.equal(
+        doc.getElementById(error).textContent,
+        "This account cannot be used here: its list of keys does not check out. Your recovery code does not mend that.",
+        page
+      )
     }
   })
 

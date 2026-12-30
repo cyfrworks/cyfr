@@ -18,6 +18,7 @@ const WORDS = {
   gone: "This account no longer exists.",
   not_found: "This account is not known here.",
   no_account: "That passkey does not belong to an account here.",
+  unverified: "This account cannot be used here: its list of keys does not check out. Your recovery code does not mend that.",
   unknown_passkey: "That passkey was removed. Use another one, or your recovery code.",
   not_proven: "That passkey could not be checked. Try again.",
   name_taken: "That name is taken. Choose another.",
