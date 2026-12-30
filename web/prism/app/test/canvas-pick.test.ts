@@ -344,3 +344,85 @@ test("a note on a part that is morphed and at rest stands where its file's own w
   const { built } = await scene([bracket(), within("note", { annotation: { text: "here", about: { node: "bracket", node_index: 0 } } })], file);
   assert.deepEqual(built.labels.map(({ at }) => at().toArray()), [[3.5, 0.5, 0]]);
 });
+
+test("parts that share one list of points each have their note where that part is drawn, by the points its own order names", async () => {
+  /** Two squares four metres apart in one list of points: `left` and `right` are parts that each draw one of them, in the way `mode` says. */
+  const shared = async ({ mode = 4, order = SQUARE.indices, plays, change = () => {} }: { mode?: number; order?: number[]; plays?: number; change?: (file: GlbFile) => void } = {}) => {
+    const file = new GlbFile();
+    file.mesh([...SQUARE.positions, ...SQUARE.positions.map((at, nth) => at + (nth % 3 === 0 ? 4 : 0))], order, { name: "left", primitive: { mode } });
+    const { POSITION } = file.json.meshes[0].primitives[0].attributes;
+    file.json.meshes.push({ primitives: [{ attributes: { POSITION }, indices: file.list(new Uint16Array(order.map((nth) => nth + 4)), "SCALAR"), mode }] });
+    file.json.nodes.push({ mesh: 1, name: "right" });
+    file.json.scenes[0].nodes = [0, 1];
+    change(file);
+    const note = (id: string, node_index: number) => within(id, { annotation: { text: id, about: { node: "bracket", node_index } } });
+    const { built, pick } = await scene([within("bracket", { model: { asset: "bracket_r4", ...(plays === undefined ? {} : { plays: "Wave" }) } }), note("left", 0), note("right", 1)], file.done());
+    if (plays !== undefined) built.mixers[0]?.update(plays);
+    built.scene.updateMatrixWorld(true);
+    const stand = built.labels.map(({ at }) => at().toArray());
+    // Lines and dots have no face to meet: what is picked is asked of triangles alone.
+    return { stand, met: mode < 4 ? undefined : stand.map(([x = 0]) => pick([x, 0.25, 5])?.pick.part_name) };
+  };
+  const forBoth = (file: GlbFile, change: (mesh: { weights?: number[]; primitives: { targets?: object[]; attributes: object }[] }) => void) => file.json.meshes.forEach(change);
+  /** Every point goes two metres along X, and is half the way there. */
+  const morphed = (file: GlbFile) => {
+    const POSITION = file.list(new Float32Array(Array.from({ length: 8 }, () => [2, 0, 0]).flat()), "VEC3");
+    forBoth(file, (mesh) => {
+      mesh.weights = [0.5];
+      for (const primitive of mesh.primitives) primitive.targets = [{ POSITION }];
+    });
+  };
+  /** One joint, a metre along X from where the points were made for it, has every point. */
+  const skinned = (file: GlbFile) => {
+    file.json.nodes.push({ name: "joint", translation: [1, 0, 0] });
+    file.json.scenes[0].nodes = [0, 1, 2];
+    file.json.skins = [{ joints: [2] }];
+    for (const node of file.json.nodes.slice(0, 2)) node.skin = 0;
+    const by = { JOINTS_0: file.list(new Uint8Array(32), "VEC4"), WEIGHTS_0: file.list(new Float32Array(Array.from({ length: 8 }, () => [1, 0, 0, 0]).flat()), "VEC4") };
+    forBoth(file, (mesh) => mesh.primitives.forEach(({ attributes }) => Object.assign(attributes, by)));
+  };
+  /** The right part goes four metres along X in a second. */
+  const moving = (file: GlbFile) => {
+    file.json.animations = [{ name: "Wave", channels: [{ sampler: 0, target: { node: 1, path: "translation" } }], samplers: [{ input: file.list(new Float32Array([0, 1]), "SCALAR"), output: file.list(new Float32Array([0, 0, 0, 4, 0, 0]), "VEC3") }] }];
+  };
+  const at = (left: number, right: number) => ({ stand: [[left, 0.5, 0], [right, 0.5, 0]], met: ["left", "right"] });
+  const unmet = (left: number, right: number) => ({ ...at(left, right), met: undefined });
+  assert.deepEqual(
+    {
+      "at rest": await shared(),
+      "as strips": await shared({ mode: 5, order: [0, 1, 3, 2] }),
+      "as fans": await shared({ mode: 6, order: [0, 1, 2, 3] }),
+      "as lines": await shared({ mode: 2, order: [0, 1, 2, 3] }),
+      "as dots": await shared({ mode: 0, order: [0, 1, 2, 3] }),
+      "as dots with no order, which are the whole list": await shared({ mode: 0, change: (file) => forBoth(file, (mesh) => mesh.primitives.forEach((primitive) => Reflect.deleteProperty(primitive, "indices"))) }),
+      "one of them moving": await shared({ plays: 0.25, change: moving }),
+      morphed: await shared({ change: morphed }),
+      "morphed, as strips": await shared({ mode: 5, order: [0, 1, 3, 2], change: morphed }),
+      skinned: await shared({ change: skinned }),
+      "skinned and morphed": await shared({ change: (file) => (skinned(file), morphed(file)) }),
+    },
+    {
+      "at rest": at(0.5, 4.5),
+      "as strips": at(0.5, 4.5),
+      "as fans": at(0.5, 4.5),
+      "as lines": unmet(0.5, 4.5),
+      "as dots": unmet(0.5, 4.5),
+      "as dots with no order, which are the whole list": unmet(2.5, 2.5),
+      "one of them moving": at(0.5, 5.5),
+      morphed: at(1.5, 5.5),
+      "morphed, as strips": at(1.5, 5.5),
+      skinned: at(1.5, 5.5),
+      "skinned and morphed": at(2.5, 6.5),
+    },
+  );
+});
+
+test("a note on a part that draws nothing stands where the part is", async () => {
+  // A strip of two points makes no triangle.
+  const file = plate((file) => {
+    file.mesh(SQUARE.positions, [0, 1], { name: "sliver", primitive: { mode: 5 }, node: { translation: [4, 0, 0] } });
+    file.json.scenes[0].nodes.push(1);
+  });
+  const { built } = await scene([within("bracket", { model: { asset: "bracket_r4" } }), within("note", { annotation: { text: "here", about: { node: "bracket", node_index: 1 } } })], file);
+  assert.deepEqual(built.labels.map(({ at }) => at().toArray()), [[4, 0, 0]]);
+});

@@ -157,24 +157,40 @@ function solidGeometry(form: Kinds["solid"]["form"], size: Vector3): BufferGeome
 }
 
 /**
- * Widens `around` to a shape of a model as it is drawn now. One that is
- * skinned or morphed is taken point by point, each where its morphs and its
- * bones have it: no box of the file's follows them.
+ * What widens a box to a shape of a model as it is drawn now, by the points
+ * it draws: parts of a file may share one list of points, and each draws
+ * those its own order names, or all of them where it has none. A shape that
+ * is skinned or morphed is taken point by point, each where its morphs and
+ * its bones have it. Any other has one box around its points, which goes
+ * where the shape goes.
  */
-function widen(around: Box3, shape: Mesh | Line | Points): void {
-  const skinned = shape instanceof SkinnedMesh ? shape : undefined;
-  for (const bone of skinned?.skeleton.bones ?? []) bone.updateWorldMatrix(true, false);
-  shape.updateMatrixWorld();
-  if (!(shape.userData.part as PartData).shaped) return void around.expandByObject(shape);
+function widening(shape: Mesh | Line | Points): (around: Box3) => void {
+  const { index, morphAttributes } = shape.geometry;
   const points = shape.geometry.getAttribute("position");
-  const morphs = (shape.geometry.morphAttributes.position ?? []).map((by, nth) => ({ by, much: shape.morphTargetInfluences?.[nth] ?? 0 })).filter(({ much }) => much !== 0);
+  const named = new Uint8Array(points.count).fill(index ? 0 : 1);
+  for (const nth of index?.array ?? []) named[nth] = 1;
+  const drawn = Uint32Array.from(named.keys()).filter((nth) => named[nth] === 1);
   const [at, off] = [new Vector3(), new Vector3()];
-  for (let nth = 0; nth < points.count; nth++) {
-    at.fromBufferAttribute(points, nth);
-    for (const { by, much } of morphs) at.addScaledVector(off.fromBufferAttribute(by, nth), much);
-    skinned?.applyBoneTransform(nth, at);
-    around.expandByPoint(at.applyMatrix4(shape.matrixWorld));
+  if (!(shape.userData.part as PartData).shaped) {
+    const box = new Box3();
+    for (const nth of drawn) box.expandByPoint(at.fromBufferAttribute(points, nth));
+    return (around) => {
+      shape.updateMatrixWorld();
+      around.union(box.clone().applyMatrix4(shape.matrixWorld));
+    };
   }
+  const skinned = shape instanceof SkinnedMesh ? shape : undefined;
+  return (around) => {
+    for (const bone of skinned?.skeleton.bones ?? []) bone.updateWorldMatrix(true, false);
+    shape.updateMatrixWorld();
+    const morphs = (morphAttributes.position ?? []).map((by, nth) => ({ by, much: shape.morphTargetInfluences?.[nth] ?? 0 })).filter(({ much }) => much !== 0);
+    for (const nth of drawn) {
+      at.fromBufferAttribute(points, nth);
+      for (const { by, much } of morphs) at.addScaledVector(off.fromBufferAttribute(by, nth), much);
+      skinned?.applyBoneTransform(nth, at);
+      around.expandByPoint(at.applyMatrix4(shape.matrixWorld));
+    }
+  };
 }
 
 /** Makes a scene of the document ready to draw. */
@@ -355,18 +371,18 @@ function assemble(input: SceneInput, made: { dispose(): void }[]): BuiltScene {
   const middles = new Map<Object3D, () => Vector3>();
   /**
    * The middle of a part of a model, which is its own shapes and none of the
-   * parts under it. Where something plays it is worked out anew each time it
-   * is asked for.
+   * parts under it, or its own place where they draw nothing. Where something
+   * plays it is worked out anew each time it is asked for.
    */
   const middleOf = (part: Object3D): (() => Vector3) => {
     let middle = middles.get(part);
     if (!middle) {
-      const shapes = part.children.filter((shape) => shape.userData.part) as (Mesh | Line | Points)[];
+      const shapes = (part.children.filter((shape) => shape.userData.part) as (Mesh | Line | Points)[]).map(widening);
       const now = () => {
         part.updateWorldMatrix(true, false);
         const around = new Box3();
-        for (const shape of shapes) widen(around, shape);
-        return around.getCenter(new Vector3());
+        for (const widen of shapes) widen(around);
+        return around.isEmpty() ? new Vector3().setFromMatrixPosition(part.matrixWorld) : around.getCenter(new Vector3());
       };
       const first = now();
       middles.set(part, (middle = plays ? now : () => first));
