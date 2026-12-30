@@ -723,13 +723,13 @@ test("the share form asks what and with whom, in the kernel alone, and its call 
     void forms.share();
     const [subject, name] = dialog.querySelectorAll("input") as [FakeElement, FakeElement];
     const [chosen] = dialog.querySelectorAll("select") as [FakeElement];
-    subject.value = "t:local.weather-lookup:0.5.0";
+    subject.value = fixtureId("ent", 2);
     name.value = named;
     chosen.value = kind;
     chosen.dispatch("change");
     assert.equal(name.disabled, kind === "everyone");
     submit();
-    assert.deepEqual(shared().at(-1), { subject: "t:local.weather-lookup:0.5.0", audience: sent });
+    assert.deepEqual(shared().at(-1), { subject: fixtureId("ent", 2), audience: sent });
   }
 
   // Signed for and made again, it is said by the kernel.
