@@ -181,6 +181,8 @@ pub(crate) struct Nonces(Mutex<Presented>);
 
 #[derive(Default)]
 struct Presented {
+    /// The latest time that anything here was looked at.
+    latest: u64,
     of: HashMap<Presenter, Its>,
     /// All of them as they came.
     in_turn: VecDeque<One>,
@@ -210,8 +212,8 @@ struct One {
 
 impl Nonces {
     /// Writes down that `who` presents `nonce` for the first time, in a header of
-    /// the time `ts`. `clock` is read while nothing else is written down: what is
-    /// let go of, and whether the header verifies still, are of one time.
+    /// the time `ts`. What is let go of, and whether the header verifies still,
+    /// are of one time (`Presented::now`).
     fn presents(
         &self,
         who: Presenter,
@@ -221,8 +223,7 @@ impl Nonces {
         clock: impl FnOnce() -> u64,
     ) -> Result<(), Unheard> {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = clock();
-        held.lets_go(now);
+        let now = held.now(clock);
         if ts.abs_diff(now) > WINDOW_MS {
             return Err(Unheard::Late);
         }
@@ -257,8 +258,7 @@ impl Nonces {
     /// none to give.
     pub(crate) fn sets_aside(&self, who: Presenter) -> bool {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        let now = now_ms();
-        held.lets_go(now);
+        let now = held.now(now_ms);
         held.sets_aside(who, now + SHARE_MS)
     }
 
@@ -287,6 +287,15 @@ impl Nonces {
 }
 
 impl Presented {
+    /// The time by `clock`, with what is over by then let go of. It never goes
+    /// back, though the clock may be set back: a header that nothing is held of
+    /// any more would verify once again.
+    fn now(&mut self, clock: impl FnOnce() -> u64) -> u64 {
+        self.latest = self.latest.max(clock());
+        self.lets_go(self.latest);
+        self.latest
+    }
+
     /// `who` has a share until `until`, if it has one or there is one left.
     fn sets_aside(&mut self, who: Presenter, until: u64) -> bool {
         let had = self.of.get(&who).and_then(|its| its.share);
@@ -662,6 +671,28 @@ mod tests {
         };
         assert_eq!(copied(&clock), Err(Unheard::Late));
         assert_eq!(held(&nonces), 1);
+        // The home's clock is set back to where it verified.
+        assert_eq!(copied(&|| HELD_MS), Err(Unheard::Late));
+        assert_eq!(held(&nonces), 1);
+        // What is called from then on is heard, and is let go of no later.
+        let is_heard = |n: &str, ts, at: u64| nonces.presents(other, n, ts, Use::Guest, || at);
+        assert_eq!(is_heard("back", HELD_MS, HELD_MS), Ok(()));
+        assert_eq!(is_heard("back", HELD_MS, HELD_MS), Err(Unheard::Again));
+        assert_eq!(is_heard("on", later + HELD_MS, later + HELD_MS + 1), Ok(()));
+        assert_eq!(held(&nonces), 1);
+    }
+
+    /// A child's claim has what is over let go of as well.
+    #[test]
+    fn a_share_that_is_set_aside_makes_no_old_header_good_again() {
+        let nonces = Nonces::default();
+        let at = now_ms() - HELD_MS - 1;
+        let ts = at + WINDOW_MS;
+        let presents = |at| nonces.presents(attempt(1, 1), "n", ts, Use::Guest, || at);
+        assert_eq!(presents(at), Ok(()));
+        assert!(nonces.sets_aside(attempt(2, 1)));
+        assert_eq!(held(&nonces), 0);
+        assert_eq!(presents(at + HELD_MS), Err(Unheard::Late));
     }
 
     /// How many are held, once each way of counting them came to the same.
