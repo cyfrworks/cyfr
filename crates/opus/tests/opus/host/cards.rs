@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What a run that was shown a credential brings to a card: nothing the
-//! teller would mask, whatever it asks for and whatever its person allowed
-//! before.
+//! What a run that was shown a credential brings to a card or to a file:
+//! nothing the teller would mask, whatever it asks for and whatever its
+//! person allowed before.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use prima::{Generation, SharedThreadId};
 use sanctum::cards::Fact;
 use sanctum::testing::sits;
 
+use super::children::guest;
 use super::secrets::Shown;
 use super::*;
 use crate::support::Folder;
@@ -160,6 +161,77 @@ async fn a_standing_answer_lets_no_credential_through() {
     for (path, is_there) in [("data/more.txt", true), ("data/most.txt", false)] {
         assert_eq!(!has(&folder, path).is_empty(), is_there, "{path}");
     }
+}
+
+/// A file's contents, written or added to what the file has.
+fn brings(ask_no: u64, action: &str, path: &str, contents: &str) -> String {
+    let content = prima::b64::encode(contents.as_bytes());
+    json!({ "action": action, "ask_no": ask_no, "content": content, "path": path }).to_string()
+}
+
+/// What a run was shown is in no file it writes: not whole in one write, as
+/// it is or as it is often written, and not in two halves of which one is
+/// added to the other. What holds none of it is written, and added to.
+#[tokio::test]
+async fn a_credential_is_written_to_no_file() {
+    let folder = Folder::new();
+    let mut shown = Shown::within(&folder).await;
+    // Its person lets it write for good.
+    let plain = "plain enough to be found";
+    let first = brings(2, "write", "data/notes.txt", plain);
+    let asked = shown.runner.call(Callback::Storage, &first).await;
+    assert_eq!(asked.refused().0, "asked");
+    let RunState::Parked(card) = shown.home.run(shown.run).await.unwrap().state else {
+        panic!("it waits at a card")
+    };
+    answers(&shown.home, &shown.browser, (card, 0), "allow_always").await;
+    shown.home.settle(card, true).await;
+    shown.runner.call(Callback::Storage, &first).await.ok();
+    let events = shown.home.events(shown.run).await;
+
+    let (one, other) = SECRET.split_at(6);
+    let encoded = prima::b64::encode(SECRET.as_bytes());
+    let halves = "data/halves.txt";
+    let acts = [
+        (
+            "write",
+            "data/key.txt",
+            format!("The key is {SECRET}."),
+            false,
+        ),
+        ("write", "data/key.txt", format!("key={encoded}"), false),
+        ("write", halves, format!("It begins {one}"), true),
+        ("append", halves, format!("{other} and ends."), false),
+        ("append", halves, " and goes on.".to_owned(), true),
+    ];
+    for (ask_no, (action, path, contents, is_kept)) in (3..).zip(acts) {
+        let args = brings(ask_no, action, path, &contents);
+        let answer = shown.runner.call(Callback::Storage, &args).await;
+        if is_kept {
+            let done = if action == "append" {
+                "appended"
+            } else {
+                "written"
+            };
+            let expected = json!({ "path": path, "size": contents.len(), done: true });
+            assert_eq!(answer.ok(), value(&expected.to_string()), "{contents}");
+        } else {
+            assert_eq!(guest(answer), "storage_denied", "{contents}");
+        }
+        let state = shown.home.run(shown.run).await.unwrap().state;
+        assert_eq!(state, RunState::Running, "{contents}");
+    }
+    // Its person reads of each write that was not done.
+    let told = shown.home.events(shown.run).await;
+    let denied = vec![value(r#"{"denied":"storage_denied"}"#); 3];
+    assert_eq!(told, [events, denied].concat());
+
+    shown.home.closes().await;
+    assert_eq!(has(&folder, SECRET), Vec::<String>::new());
+    assert_eq!(has(&folder, &encoded), Vec::<String>::new());
+    // What was written is there to be found, and what was added to it.
+    assert!(!has(&folder, plain).is_empty());
+    assert!(!has(&folder, &format!("It begins {one} and goes on.")).is_empty());
 }
 
 /// Where nobody but its person sits, a run says what it has read and nobody
