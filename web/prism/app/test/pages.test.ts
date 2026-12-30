@@ -564,7 +564,62 @@ test("shared threads that read alike are told apart by who sits there, and then 
   });
   const words = (await shown(files(on))).tagged("select")[0]?.tagged("option").map((option) => option.textContent) ?? [];
   const at = (hour: number) => new Date(Date.UTC(2027, 0, 31, hour)).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
-  assert.deepEqual(words, ["Choose one", "Garden", `Plans, with bob, begun ${at(9)}`, `Plans, with bob, begun ${at(10)}`, "Plans, with nobody else"]);
+  assert.deepEqual(words, ["Choose one", "Garden", `Plans, with bob, begun ${at(9)}`, `Plans, with bob, begun ${at(10)}`, "Plans"]);
+});
+
+test("no two choices read alike, whatever people and threads are called and whenever they were begun", async () => {
+  // Three threads of one title, begun in the same second: two with somebody called alike, and one with the same person as the first.
+  const id = (end: string) => `sth_01a09fee-045b-770b-b745-a62792bb87${end}`;
+  const [EVE, OTHER_EVE] = ["usr_01a09fee-045b-770b-b745-a62792bb87e1", "usr_01a09fee-045b-770b-b745-a62792bb87e2"];
+  const accounts: Record<string, string> = { [EVE]: "https://directory.example/acct_1111aaaa1111", [OTHER_EVE]: "https://directory.example/acct_2222bbbb2222" };
+  const sits: Record<string, string[]> = { [id("01")]: [EVE], [id("02")]: [OTHER_EVE], [id("03")]: [EVE], [id("04")]: [EVE, OTHER_EVE] };
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [...Object.keys(sits)].reverse().map((thread) => ({ thread, title: "Plans", archived: false })) } },
+    "shared_thread.people": ({ thread }: Json) => ({ people: { more: false, people: (sits[thread] ?? []).map((person) => ({ person, account: accounts[person] })) } }),
+    "file.offers": { offers: { offers: [] } },
+  });
+  on.people.name = (person: string) => (person === ME ? "You" : "@eve");
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const words = (of: Page) => of.tagged("option").map((option) => option.textContent);
+  const begun = new Date(0x01a09fee045b).toLocaleString(undefined, { dateStyle: "medium", timeStyle: "medium" });
+  assert.deepEqual(words(thread), [
+    "Choose one",
+    "Plans, with @eve (…aa1111), @eve (…bb2222)",
+    `Plans, with @eve, begun ${begun} (…aa1111) (2 of 2)`,
+    `Plans, with @eve, begun ${begun} (…bb2222)`,
+    `Plans, with @eve, begun ${begun} (…aa1111) (1 of 2)`,
+  ]);
+  thread.value = id("04");
+  thread.dispatch("change");
+  await shown(view);
+  assert.deepEqual(words(form(made, "Offer files to someone").tagged("select")[0] as Page), ["Choose one", "@eve (…aa1111)", "@eve (…bb2222)"]);
+  assert.equal(kernel.asked("file.offers").length, 1);
+});
+
+test("what is done of an offer once its thread is chosen no more reads nothing of no thread", async () => {
+  let come: (answer: unknown) => void = () => {};
+  const { ground: on, kernel } = await ground({
+    "shared_thread.list": { threads: { more: false, threads: [{ thread: SHARED, title: "Garden", archived: false }] } },
+    "file.offers": { offers: { offers: [{ offer: "ofr_2", files: [{ name: "a.txt", size: 1 }], from: OTHER_PERSON, to: ME, state: "offered", expires_at: 1 }] } },
+    "file.accept": () => new Promise((resolve) => (come = resolve)),
+  });
+  const view = files(on);
+  const made = await shown(view);
+  const thread = made.tagged("select")[0] as Page;
+  const chooses = async (id: string) => {
+    thread.value = id;
+    thread.dispatch("change");
+    await shown(view);
+  };
+  await chooses(SHARED);
+  made.button(words("file.accept").title).click();
+  await chooses("");
+  come({ accepted: { offer: "ofr_2", files: [] } });
+  await shown(view);
+  assert.equal(kernel.asked("file.offers").length, 1);
+  assert.ok(made.classed("trouble").every((trouble) => trouble.textContent === ""));
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {

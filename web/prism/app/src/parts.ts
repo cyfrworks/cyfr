@@ -58,6 +58,16 @@ type Filled = Record<string, any>;
 /** One of the things to choose from: the value that is sent for it, and what it is called. */
 export type Choice = [value: string, words: string];
 
+/** `choices`, of which no two read alike: what still does is numbered, in an order that does not change with the list's. */
+function apart(choices: readonly Choice[]): readonly Choice[] {
+  const alike = new Map<string, string[]>();
+  for (const [of, words] of choices) alike.set(words, [...(alike.get(words) ?? []), of].sort());
+  return choices.map(([of, words]) => {
+    const all = alike.get(words) ?? [];
+    return all.length > 1 ? [of, `${words} (${all.indexOf(of) + 1} of ${all.length})`] : [of, words];
+  });
+}
+
 /** What a person of this page can choose from, for every picker that is given it. The page hands it over as it reads it. A choice is of the list it was made from: another list, and none is made yet. */
 export class Choices {
   now: readonly Choice[] = [];
@@ -78,7 +88,7 @@ export class Choices {
     this.#last = coming;
     this.#tell([], "Loading…", false, true);
     const [now, says, known] = await coming.then(
-      (now): [readonly Choice[], string, boolean] => [now, now.length === 0 ? this.#none : "", true],
+      (now): [readonly Choice[], string, boolean] => [apart(now), now.length === 0 ? this.#none : "", true],
       (): [readonly Choice[], string, boolean] => [[], "This list could not be read.", false],
     );
     if (this.#last === coming) this.#tell(now, says, known);
@@ -489,7 +499,7 @@ interface Control {
 }
 
 /** A choice of one among `choices`, by what they are called: no person types what stands for one. */
-export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Control & { read(): string | undefined } {
+export function picker(label: string, choices: Choices, { value: first = "", optional = false, chose = () => {} }: { value?: string; optional?: boolean; chose?: () => unknown } = {}): Omit<Control, "read"> & { read(): string | undefined } {
   let value = first;
   const find = el("input", { type: "search", "aria-label": `Find: ${label}`, placeholder: "Find", autocomplete: "off" });
   const select = el("select", { "aria-label": label });

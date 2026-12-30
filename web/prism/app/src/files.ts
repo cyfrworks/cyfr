@@ -10,7 +10,7 @@ import type { FileOffersAnswer } from "./gen/file.ts";
 import { drawn } from "./markdown.ts";
 import { type Choice, Choices, type Ground, Page, bytes, part, picker, pill, row, several, when } from "./parts.ts";
 import { SHOWN } from "./there.ts";
-import { sharedChoices } from "./threads.ts";
+import { seated, sharedChoices } from "./threads.ts";
 
 /** Where a person's files begin. */
 export const ROOT = "data/";
@@ -146,35 +146,28 @@ type Offers = Extract<FileOffersAnswer, { offers: unknown }>["offers"]["offers"]
 function offers(ground: Ground, page: Page, at: string): HTMLElement {
   const { kernel, people } = ground;
   const threads = new Choices("You share no threads.");
-  const seated = new Choices("Nobody else sits in this thread.");
+  const whom = new Choices("Nobody else sits in this thread.");
   const thread = picker("Shared thread", threads, {
     chose: () => {
       // What is still being read is of the thread that was chosen before.
       reading++;
       offer.hidden = thread.read() === undefined;
       if (offer.hidden) return shown.replaceChildren();
-      void seated.offer(others());
+      void whom.offer(others());
       return read();
     },
   });
   void threads.offer(sharedChoices(ground));
-  const others = async () => {
-    const found: Choice[] = [];
-    const of = { thread: thread.read() as string };
-    for (let after: string | undefined, more = true; more; ) {
-      const { people: page } = await kernel.call("shared_thread.people", { ...of, ...(after ? { after } : {}) });
-      found.push(...page.people.filter(({ person }) => person !== people.me?.person).map(({ person }): Choice => [person, people.name(person)]));
-      after = page.people.at(-1)?.person;
-      more = page.more && after !== undefined;
-    }
-    return found;
-  };
+  const others = async (): Promise<Choice[]> => (await seated(ground, thread.read() as string)).map(({ person, words }) => [person, words]);
   const shown = el("div", { class: "rows" });
   let reading = 0;
   const read = async () => {
     const mine = ++reading;
     const found: Offers = [];
-    const of = { thread: thread.read() as string };
+    const chosen = thread.read();
+    // What was done of a thread that is chosen no more is read of none.
+    if (chosen === undefined) return shown.replaceChildren();
+    const of = { thread: chosen };
     shown.replaceChildren(el("p", { class: "quiet", role: "status" }, "Reading the offers…"));
     for (let before: string | undefined, more = true; more; more = before !== undefined) {
       const answer = await page.does(() => kernel.call("file.offers", { ...of, ...(before ? { before } : {}) }));
@@ -194,7 +187,7 @@ function offers(ground: Ground, page: Page, at: string): HTMLElement {
       ...(found.length === 0 ? [el("p", { class: "quiet", role: "status" }, "No files are offered in this thread.")] : []),
     );
   };
-  const offer = page.form("file.offer", [{ name: "to", kind: "pick", choices: seated }, { name: "files", value: at }], ({ to, files }) => ({ thread: thread.read() as string, to, files: several(files) }), async () => {
+  const offer = page.form("file.offer", [{ name: "to", kind: "pick", choices: whom }, { name: "files", value: at }], ({ to, files }) => ({ thread: thread.read() as string, to, files: several(files) }), async () => {
     await read();
     page.feedback("Offered.");
   }, "Offer files to someone");
