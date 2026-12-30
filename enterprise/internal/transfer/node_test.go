@@ -187,7 +187,7 @@ func (s *side) stops() {
 
 // givesUp has the operator of the node abandon a transfer.
 func (s *side) givesUp(ctx context.Context, id string) error {
-	_, err := s.Abandon(ctx, id)
+	_, err := s.Abandon(ctx, id, true)
 	return err
 }
 

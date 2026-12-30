@@ -5,10 +5,13 @@ package transfer
 
 import (
 	"context"
+	"errors"
+	"net/http"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -81,7 +84,7 @@ func TestWhoeverHasTheBucketAloneHasNothingDeleted(t *testing.T) {
 	if a.keyring(home) != was.Teller.Keyring {
 		t.Fatal("what opens the home is deleted")
 	}
-	if told, err := a.Abandon(t.Context(), next.ID); err != nil || told != Stays {
+	if told, err := a.Abandon(t.Context(), next.ID, false); err != nil || told != Stays {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	a.is(host)
@@ -156,7 +159,7 @@ func TestAHomeIsNotTakenFromANodeThatHasItOpen(t *testing.T) {
 	b.starts()
 	b.unbars()
 	b.is(host)
-	if told, err := a.Abandon(t.Context(), next.ID); err != nil || told != NotOurs {
+	if told, err := a.Abandon(t.Context(), next.ID, true); err != nil || told != NotOurs {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	b.is(host)
@@ -175,7 +178,7 @@ func TestAHomeIsNotTakenFromANodeThatHasItOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	next = a.asked(home)
-	if told, err := a.Abandon(t.Context(), next.ID); err != nil || told != Taken {
+	if told, err := a.Abandon(t.Context(), next.ID, true); err != nil || told != Taken {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	a.is(host)
@@ -214,7 +217,14 @@ func TestAQuestionThatNobodyAnswersCanBeEnded(t *testing.T) {
 					}
 				}()
 			}
-			told, err := a.Abandon(t.Context(), row.ID)
+			if !works {
+				_, err := a.Abandon(t.Context(), row.ID, false)
+				if takes := new(Takes); !errors.As(err, &takes) || strings.Contains(err.Error(), "home remove") || a.state(home) != store.Moving {
+					t.Errorf("it is told %v, and the home is %s", err, a.state(home))
+				}
+			}
+			// Of a home that somebody is at work on nothing is taken, whatever is meant.
+			told, err := a.Abandon(t.Context(), row.ID, !works)
 			if want := map[bool]string{false: Taken, true: NotOurs}[works]; err != nil || told != want {
 				t.Errorf("it is told %q, %v", told, err)
 			}
@@ -248,7 +258,7 @@ func TestAHomeThatWasTakenAndDidNotOpenIsThisNodesStill(t *testing.T) {
 	free := holds(bucket, func(method, key string, _ []byte) bool {
 		return method == "GET" && strings.HasPrefix(key, "homes/"+home+"/") && !strings.HasSuffix(key, "/claim")
 	})
-	if told, err := a.Abandon(t.Context(), next.ID); err == nil || !strings.Contains(err.Error(), "It is barred here") {
+	if told, err := a.Abandon(t.Context(), next.ID, true); err == nil || !strings.Contains(err.Error(), "It is barred here") {
 		t.Fatalf("it is told %q, %v", told, err)
 	}
 	if claim := claimOf(t, bucket, home); a.state(home) != store.Barred || claim.OfferedTo != a.key.ID() {
@@ -265,7 +275,7 @@ func TestAHomeThatWasTakenAndDidNotOpenIsThisNodesStill(t *testing.T) {
 	if a.keyring(home) != was.Teller.Keyring {
 		t.Fatal("what opens it is deleted")
 	}
-	if told, err := a.Abandon(t.Context(), next.ID); err != nil {
+	if told, err := a.Abandon(t.Context(), next.ID, true); err != nil {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
@@ -299,7 +309,7 @@ func TestAHomeThatWasTakenByANodeThatIsGoneStays(t *testing.T) {
 		t.Fatalf("%+v, %v", all, err)
 	}
 	a.says(all[0].ID, "transfer abandon "+all[0].ID)
-	if told, err := a.Abandon(t.Context(), all[0].ID); err != nil || told != Stays {
+	if told, err := a.Abandon(t.Context(), all[0].ID, true); err != nil || told != Stays {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	if a.state(home) == store.Barred {
@@ -334,7 +344,7 @@ func TestAHomeIsNotTakenByWhoCannotOpenIt(t *testing.T) {
 	names(t, bucket, home, c)
 	back()
 	b.says(id, "transfer abandon "+id)
-	if told, err := b.Abandon(t.Context(), id); err != nil || told != NotHere {
+	if told, err := b.Abandon(t.Context(), id, true); err != nil || told != NotHere {
 		t.Errorf("it is told %q, %v", told, err)
 	}
 	if claim := claimOf(t, bucket, home); claim.Owner != c.key.ID() || claim.OfferedTo != "" {
@@ -407,7 +417,7 @@ func TestWhatWasSentStaysUntilTheOtherHasTheHome(t *testing.T) {
 			back()
 			a.says(id, "offered to the node "+b.key.ID(), "Nothing of the home is here", "transfer abandon "+id)
 			if ends {
-				if told, err := a.Abandon(t.Context(), id); err != nil || told != Nowhere {
+				if told, err := a.Abandon(t.Context(), id, true); err != nil || told != Nowhere {
 					t.Errorf("it is told %q, %v", told, err)
 				}
 				if err := a.rows.Untrust(b.key.ID()); err != nil {
@@ -459,6 +469,16 @@ func TestWhatIsHereOfAHomeThatWentGoesByItsOperatorsWord(t *testing.T) {
 			a.says(id, "it waits for the node "+b.key.ID(), "may not trust this one", "node trust", "home remove "+home, "gone for good")
 			if a.keyring(home) != was.Teller.Keyring {
 				t.Fatal("what opens the home is deleted, and nobody said that it is there")
+			}
+			if asleep {
+				// To end the transfer would take the home from the node that has it.
+				_, err := a.Abandon(t.Context(), id, false)
+				if takes := new(Takes); !errors.As(err, &takes) || takes.Node != b.key.ID() || !strings.Contains(err.Error(), "home remove "+home) {
+					t.Errorf("it is told %v", err)
+				}
+				if is := claimOf(t, bucket, home); is.Owner != b.key.ID() || is.OfferedTo != "" || a.state(home) != store.Moving {
+					t.Errorf("its claim is %+v, and it is %s here", is, a.state(home))
+				}
 			}
 			if at, err := a.Removes(t.Context(), home); err != nil || at != b.key.ID() {
 				t.Errorf("it is on %q, %v", at, err)
@@ -521,6 +541,31 @@ func TestAHomeThatHasNotBeenOpenElsewhereIsNotRemovedOnItsWay(t *testing.T) {
 		b.starts()
 		arrives(t, bucket, a, b, home, id, was)
 	})
+	t.Run("the other says that it lacks it", func(t *testing.T) {
+		t.Parallel()
+		bucket, a, b, home := two(t)
+		was := a.is(host)
+		back := b.backup()
+		free := holds(bucket, puts(claimed))
+		id := begins(t, a, b, home, false)
+		a.comes(id, store.TransferHandedOff)
+		b.comes(id, store.TransferClaimed)
+		a.stops()
+		free()
+		b.comes(id, store.TransferDone)
+		back()
+		a.starts()
+		a.says(id, "says that it does not have the home")
+		if at, err := a.Removes(t.Context(), home); err == nil || at != "" || !strings.Contains(err.Error(), "says that it does not have the home") || !strings.Contains(err.Error(), "transfer abandon "+id) {
+			t.Errorf("it is on %q, %v", at, err)
+		}
+		if told, err := a.Abandon(t.Context(), id, false); err != nil || told != Stays {
+			t.Errorf("it is told %q, %v", told, err)
+		}
+		if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
+			t.Errorf("it is another home: %+v", is.Teller)
+		}
+	})
 	t.Run("it was signed over to nobody", func(t *testing.T) {
 		t.Parallel()
 		bucket, a, b, home := two(t)
@@ -553,4 +598,39 @@ func TestAnAnswerThatComesLateIsTakenAway(t *testing.T) {
 		}
 	}
 	quiet(t, bucket, a, b)
+}
+
+// This node asked another whether it has the home, and was ended before it heard anything. Once it is
+// there again it takes that question away, and tries again where the storage does not do it at once.
+func TestAQuestionFromBeforeIsTakenAwayInTheEnd(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	a.is(host)
+	a.again()
+	names(t, bucket, home, b)
+	b.stops()
+	if err := b.voice().Say(t.Context(), a.key.ID(), newID(), missing, said{Home: home}); err != nil {
+		t.Fatal(err)
+	}
+	row := a.asked(home)
+	questions := func() []string {
+		return slices.DeleteFunc(lettersIn(bucket), func(key string) bool { return !strings.HasSuffix(key, "/"+confirm) })
+	}
+	a.says(row.ID, "it waits for the node "+b.key.ID())
+	was := questions()
+	a.stops()
+	var tries atomic.Int32
+	free := holds(bucket, func(method, key string, _ []byte) bool {
+		if method != http.MethodDelete || !strings.HasPrefix(key, replica.Transfers) {
+			return false
+		}
+		tries.Add(1)
+		return true
+	})
+	a.starts()
+	eventually(t, "it tries to take it away", func() bool { return tries.Load() > 0 }, a)
+	free()
+	eventually(t, "what it asked before is taken away", func() bool {
+		return len(was) == 1 && !slices.Contains(questions(), was[0])
+	}, a)
 }

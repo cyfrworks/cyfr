@@ -931,12 +931,14 @@ func (e *Transfers) begins(id string, there []string) error {
 	case slices.Contains(there, missing):
 		return e.isMissed(id)
 	case slices.Contains(there, confirm):
-		from, asked, err := e.reads(e.ctx, id, confirm)
-		if err != nil {
+		// Its own come first: what is read as another's is not looked at again, and one that this
+		// node asked before may have to be taken away more than once.
+		if own, err := e.asked(id); err != nil || own {
 			return err
 		}
-		if asked == nil {
-			return e.asked(id)
+		from, asked, err := e.reads(e.ctx, id, confirm)
+		if err != nil || asked == nil {
+			return err
 		}
 		return e.confirms(id, from, asked, there)
 	case !slices.Contains(there, prepare) || slices.Contains(there, refused):
@@ -1001,24 +1003,22 @@ func (e *Transfers) late(id string, there []string) error {
 	return nil
 }
 
-// asked takes away what this node asked another before it was started last: nothing that is said
-// to that is an answer any more.
-func (e *Transfers) asked(id string) error {
-	to, err := e.box.Said(e.ctx, id, confirm, new(said))
-	if err != nil || to == "" {
-		return err
-	}
+// asked is whether the question is one of this node's own. One that it asked before it was started
+// last is taken away: nothing that is said to that is an answer any more.
+func (e *Transfers) asked(id string) (own bool, err error) {
 	e.mu.Lock()
 	for _, t := range e.under {
-		if t.asked.id == id {
-			to = ""
-		}
+		own = own || t.asked.id == id
 	}
 	e.mu.Unlock()
-	if to == "" {
-		return nil
+	if own {
+		return true, nil
 	}
-	return e.box.Delete(e.ctx, id, kinds...)
+	to, err := e.box.Said(e.ctx, id, confirm, new(said))
+	if err != nil || to == "" {
+		return false, err
+	}
+	return true, e.box.Delete(e.ctx, id, kinds...)
 }
 
 func (e *Transfers) declines(row store.Transfer, why error) error {
@@ -1117,7 +1117,8 @@ const (
 // home. On the node that it was to leave the home is that one's as it was, closed. Once it was
 // handed over it is had back only from a node that is gone, or that has nothing of it (regains).
 // On the node that it was to come to it does not come (stops), until that node has claimed it.
-func (e *Transfers) Abandon(ctx context.Context, id string) (is string, err error) {
+// meant is their word that the home may be taken from a node that says nothing of it (Takes).
+func (e *Transfers) Abandon(ctx context.Context, id string, meant bool) (is string, err error) {
 	e.mu.Lock()
 	t := e.under[id]
 	// What is being done of it is done again if it comes to that.
@@ -1150,7 +1151,7 @@ func (e *Transfers) Abandon(ctx context.Context, id string) (is string, err erro
 		}
 	}
 	e.mu.Unlock()
-	return e.regains(ctx, t)
+	return e.regains(ctx, t, meant)
 }
 
 // abandons is Abandon of a home that was not handed over yet, and is whether it was.

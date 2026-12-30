@@ -68,8 +68,9 @@ type Node interface {
 	// are all there are and were, and Abandon has nothing come of one.
 	Transfer(ctx context.Context, id, to string, without bool) (string, error)
 	Transfers() ([]transfer.Listed, error)
-	// Abandon is what becomes of the home by that.
-	Abandon(ctx context.Context, id string) (is string, err error)
+	// Abandon is what becomes of the home by that. meant is the word that it may be taken
+	// from another node, without which that is transfer.Takes.
+	Abandon(ctx context.Context, id string, meant bool) (is string, err error)
 	// Appoint has another node stand by for a home of this one's, and Clear has none
 	// do any more. Standbys are all there are and were, and TakeOver has a home be
 	// this node's that it stands by for.
@@ -121,8 +122,11 @@ type Directory struct {
 // Answer is what the operator's terminal is told, which a setup link may be
 // in: it is kept and written down by nobody.
 type Answer struct {
-	Out  string `json:"out,omitempty"`
-	Err  string `json:"err,omitempty"`
+	Out string `json:"out,omitempty"`
+	Err string `json:"err,omitempty"`
+	// Asks is what the command would take from another node, where it is done only once the
+	// operator says that this is meant.
+	Asks string `json:"asks,omitempty"`
 	Exit int    `json:"exit"`
 }
 
@@ -336,7 +340,15 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		}
 		for _, one := range all {
 			if one.ID == c.Transfer {
-				is, err := node.Abandon(ctx, one.ID)
+				if c.Confirm != "" && c.Confirm != one.Host {
+					return Refusal(fmt.Errorf("%q is not the hostname of the home %s, and %w", c.Confirm, one.Home, errNotTaken)), []string{one.Home}
+				}
+				is, err := node.Abandon(ctx, one.ID, c.Yes || c.Confirm != "")
+				if takes := new(transfer.Takes); errors.As(err, &takes) {
+					answer := Refusal(fmt.Errorf("%w. Nothing is taken: --yes says that it is meant", err))
+					answer.Asks = err.Error()
+					return answer, []string{one.Home}
+				}
 				answer := said(fmt.Sprintf("abandoned %s: %s %s %s\n", one.ID, one.Home, one.Host, is), err)
 				answer.Err += rests(node)
 				return answer, []string{one.Home}

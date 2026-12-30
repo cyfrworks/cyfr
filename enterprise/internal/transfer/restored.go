@@ -606,7 +606,7 @@ func Abandons(ctx context.Context, config Config, id string) (is string, err err
 		return "", e.over(id)
 	}
 	e.under[id] = &under{Transfer: rows[i], at: make(chan struct{}, 1), stirred: make(chan struct{}, 1)}
-	if is, err = e.Abandon(ctx, id); errors.Is(err, replica.ErrHanded) {
+	if is, err = e.Abandon(ctx, id, false); errors.Is(err, replica.ErrHanded) {
 		err = fmt.Errorf("%w. No restore waits for it any more", err)
 	}
 	return is, err

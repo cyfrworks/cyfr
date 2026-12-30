@@ -51,7 +51,7 @@ type node struct {
 	// there is nobody to ask.
 	elsewhere []homes.Another
 	unasked   bool
-	// at is the node that has a home which is removed here.
+	// at is the node that has the home which is removed here, or taken from it.
 	at string
 }
 
@@ -228,9 +228,12 @@ func (n *node) Transfers() ([]transfer.Listed, error) {
 	}, nil
 }
 
-func (n *node) Abandon(_ context.Context, id string) (string, error) {
+func (n *node) Abandon(_ context.Context, id string, meant bool) (string, error) {
 	if id == handedOver {
 		return "", replica.ErrHanded
+	}
+	if n.at != "" && !meant {
+		return "", &transfer.Takes{Home: one, Node: n.at}
 	}
 	return transfer.Stays, n.do("abandon", id)
 }
@@ -337,7 +340,7 @@ func TestEveryCommandIsAsItIsPinned(t *testing.T) {
 			})
 			if os.Getenv("CYFR_PIN") != "" {
 				file.Cases[i].Exit, file.Cases[i].Stdout, file.Cases[i].Stderr = got.Exit, got.Out, got.Err
-			} else if got != (Answer{one.Stdout, one.Stderr, one.Exit}) {
+			} else if got != (Answer{Out: one.Stdout, Err: one.Stderr, Exit: one.Exit}) {
 				t.Errorf("%s, by %s: %q\nis answered %+v\nand not      %+v", one.Why, by, one.Args, got, one)
 			}
 		}
@@ -841,6 +844,47 @@ func TestAHomeThatIsOnAnotherNodeIsRemovedHereAlone(t *testing.T) {
 	}
 	if answer, _ := Run(t.Context(), new(node), database, c); answer.Exit != Done || answer.Err != "" {
 		t.Errorf("of one that is this node's alone: %+v", answer)
+	}
+}
+
+// A home is taken from a node that says nothing by whoever says that it is meant: by --yes, or at a
+// terminal by its hostname, once the node that is asked has said what that comes to.
+func TestAHomeIsTakenFromANodeByWhoMeansItAlone(t *testing.T) {
+	did := make(chan string, 1)
+	takes := func(c Command) Answer { return itself(t, &node{did: did, at: otherNode}, c) }
+	c, _, err := Read([]string{"transfer", "abandon", underWay})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Confirmed(t.Context(), true, strings.NewReader(""), io.Discard); err != nil {
+		t.Errorf("it is asked for before it comes to that: %v", err)
+	}
+	answer := takes(c)
+	if answer.Exit != NotDone || answer.Out != "" || !strings.Contains(answer.Err, "from the node "+otherNode) || !strings.Contains(answer.Err, "Nothing is taken: --yes says") || !strings.Contains(answer.Err, answer.Asks) || answer.Asks == "" || len(did) != 0 {
+		t.Errorf("%+v", answer)
+	}
+	for typed, want := range map[string]string{"home.example\n": "", "refuses.example\n": "is not the hostname of the home " + one + ", and nothing is taken", "\n": "no hostname was typed, and nothing is taken", "home.example": "to the end of its line, and nothing is taken"} {
+		c, _, _ := Read([]string{"transfer", "abandon", underWay})
+		var asked strings.Builder
+		is := Answer{}
+		if err := c.Meant(t.Context(), answer, strings.NewReader(typed), &asked); err != nil {
+			is = Refusal(err)
+		} else {
+			is = takes(c)
+		}
+		if !strings.Contains(asked.String(), answer.Asks) || !strings.Contains(asked.String(), "Type the home's hostname") {
+			t.Errorf("it asked %q", asked.String())
+		}
+		if (want == "") != (is.Exit == Done && len(did) == 1) || !strings.Contains(is.Err, want) {
+			t.Errorf("%q: %+v", typed, is)
+		}
+		for len(did) > 0 {
+			<-did
+		}
+	}
+	c, _, err = Read([]string{"transfer", "abandon", underWay, "--yes"})
+	if is := takes(c); err != nil || is.Exit != Done || <-did != "abandon "+underWay {
+		t.Errorf("%+v, %v", is, err)
 	}
 }
 

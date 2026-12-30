@@ -152,7 +152,7 @@ func TestWhicheverOfTheTwoIsPutBackTheHomeIsOpenOnOne(t *testing.T) {
 								}
 								for _, one := range all {
 									if !one.State.Finished() {
-										told, err := s.transfers.Abandon(t.Context(), one.ID)
+										told, err := s.transfers.Abandon(t.Context(), one.ID, true)
 										notes("transfer abandon, which was %s and said %q: %q, %v", one.State, one.Why, told, err)
 									}
 								}

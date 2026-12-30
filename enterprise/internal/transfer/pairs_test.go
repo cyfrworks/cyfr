@@ -126,7 +126,11 @@ func (p *trip) types() {
 			if one.Why == "" {
 				p.Errorf("%s says nothing of a transfer that is %s", p.names[i], one.State)
 			}
-			told, err := s.Abandon(p.Context(), one.ID)
+			told, err := s.Abandon(p.Context(), one.ID, false)
+			if takes := new(Takes); errors.As(err, &takes) {
+				p.notes("%s is asked whether it is meant: %v", p.names[i], err)
+				told, err = s.Abandon(p.Context(), one.ID, true)
+			}
 			p.notes("%s, transfer abandon, which was %s and said %q: %q, %v", p.names[i], one.State, one.Why, told, err)
 		}
 		if s.state(p.home) == store.Barred {
