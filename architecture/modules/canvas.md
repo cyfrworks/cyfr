@@ -544,6 +544,7 @@ This binds only what widens. A batch that everyone seated could have been told a
 | A write by a hand in an own thread | Nothing; for a brought file, what the file drew on |
 | Any write on a shared canvas, once it is committed | `{Shared(thread)}` alone: a person said it there, or it was cleared for everyone there |
 | A node | The union of every write it ever took, replaced properties included, for as long as it is there |
+| A model, or what points at a part of one, whose file is replaced | Those of the old file as well, where an override or a hold is carried over by that file's names or falls away |
 | An asset | Those of the batch that brought it |
 | What `undo` puts back | Those the value had, and the node's |
 | An act, and its `Told` | The node's, and the act's own |
