@@ -14,6 +14,9 @@ mod allowed;
 mod answers;
 #[path = "toolservers/bare.rs"]
 mod bare;
+#[cfg(target_os = "linux")]
+#[path = "toolservers/live.rs"]
+mod live;
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::net::IpAddr;

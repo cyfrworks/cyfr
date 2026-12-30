@@ -93,6 +93,33 @@ test("every page shows what the home holds, and none of what an outsider wrote i
   }
 });
 
+test("Runs shows the next step for each refused call", async () => {
+  const cases = [
+    ["call_missing_argument", "Supply all required inputs"],
+    ["call_unknown_function", "Choose one it exports"],
+  ] as const;
+  const refused = cases.map(([call_refusal], index) => ({
+    run: `exec_${index}`, entry: "r:local.http", function: "api#read",
+    state: "failed", origin: "interactive", started_at: 1, call_refusal,
+  }));
+  const { ground: on } = await ground({
+    "run.list": { runs: { runs: refused } },
+    "run.get": ({ run: id }: Json) => ({ run: { run: refused.find((one) => one.run === id), uncertain: [] } }),
+  });
+  const list = automation(on);
+  const listed = await shown(list);
+  for (const [index, [, next]] of cases.entries()) {
+    assert.ok(listed.textContent.includes(next), next);
+    const view = run(on, refused[index]!.run);
+    const details = await shown(view);
+    assert.ok(details.textContent.includes(next), next);
+    const output = details.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Output");
+    assert.equal(output?.hidden, true);
+    view.end?.();
+  }
+  list.end?.();
+});
+
 test("a page whose home answers nothing says so in a sentence, and is there all the same", async () => {
   const { ground: on, kernel } = await ground();
   kernel.answers = {};
@@ -222,6 +249,18 @@ test("a program is given a provider's key by the provider's own address, or anot
     { provider: "openai", entry: credential, url: "https://gateway.example/v1" },
     { provider: "what is this", entry: "", url: "" },
   ]);
+  view.end?.();
+});
+
+test("a program that can no longer be used says so, and is there to be removed", async () => {
+  const unused = { program: "web", revision: 1, command: "run", folder: { scratch: {} }, environment: [], keys: [], hosts: [], sessions: [], ended: [] };
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [unused] } }, "program.delete": { deleted: { program: "web" } } });
+  const view = automation(on);
+  const made = await shown(view);
+  assert.match(made.textContent, /Can no longer be used\. You can remove it\./);
+  for (const act of ["Open a terminal", "Change"]) assert.throws(() => made.button(act), act);
+  await twice(made, "Remove this program");
+  assert.deepEqual(kernel.asked("program.delete"), [{ program: "web" }]);
   view.end?.();
 });
 
@@ -689,6 +728,23 @@ test("a registry goes with what comes from it said first, and each of that is pl
   }
 });
 
+test("one's own registry goes with what comes from it said first, also where this CYFR has it for everyone", async () => {
+  const [AT, OTHER] = ["https://registry.example", "https://other.example"];
+  const alice = { namespace: "alice", registry: AT, signer: "a key" };
+  const mine = [{ address: AT, credential: REGISTRY }, { address: OTHER }];
+  const { ground: on, kernel } = await ground(chosen(mine, [alice], ["https://home.example", AT]));
+  const made = await shown(settings(on, "registries"));
+  const gone = form(made, "Remove");
+  assert.ok(gone.textContent.includes("alice comes from here."));
+  assert.deepEqual((gone.tagged("select")[0] as Page).tagged("option").map(({ textContent }) => textContent), [
+    OTHER, "https://home.example", `${AT}, as everyone here uses it`, "No registry of its own, and no key",
+  ]);
+  for (const [to, namespaces] of [[OTHER, [{ ...alice, registry: OTHER }]], [AT, [alice]], ["", []]] as const) {
+    await fill(made, "Remove", { "From then on": to });
+    assert.deepEqual(kernel.asked("registry.set").at(-1), { seen: 7, registries: [{ address: OTHER }], namespaces });
+  }
+});
+
 test("what was changed elsewhere meanwhile is said, and what was filled in is still there", async () => {
   const AT = "https://registry.example";
   const { ground: on, kernel } = await ground({ ...chosen([{ address: AT }], [], []), "registry.set": { changed: { revision: 8 } } });
@@ -714,6 +770,8 @@ test("every reason a registry is refused for is told with what to do, and in the
     assert.ok(form(made, "Get an entry from a registry").textContent.includes(says), reason);
     assert.equal(made.textContent.includes("The home's own words."), false, reason);
   }
+  // Some addresses are never reached, whoever allows what: no one is said to.
+  assert.equal(/can allow|private/.test(REFUSED.registry_address_refused), false);
   const { ground: on } = await ground({ "entry.pull": refusal("disk_full", "The disk is full.") });
   const made = await shown(entries(on));
   await fill(made, "Get an entry from a registry", { Entry: "r:alice.weather" });

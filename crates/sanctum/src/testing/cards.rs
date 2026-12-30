@@ -69,6 +69,7 @@ impl Asking for Allow {
         Ok(Allowed {
             line: Digest::of(entry.to_string().as_bytes()),
             credential: Some(Box::new(credential)),
+            lent: None,
             disclosure: None,
         })
     }
@@ -116,6 +117,7 @@ impl Asking for Allow {
         Ok(Allowed {
             line,
             credential: Some(Box::new(credential)),
+            lent: None,
             disclosure: None,
         })
     }
@@ -161,6 +163,7 @@ impl Asking for Allow {
                 Allowed {
                     line: Digest::of(entry.to_string().as_bytes()),
                     credential: None,
+                    lent: None,
                     disclosure: Some(Box::new(Disclosure::unrecorded(held, field.clone(), to))),
                 }
             });

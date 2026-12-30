@@ -584,7 +584,9 @@ fn is_encoded(headers: &HeaderMap) -> bool {
 
 /// A header's value with the credential masked as the body's bytes are: in
 /// one pass, the form that begins first. Of two forms that overlap, a text
-/// searched form by form would leave the beginning of the first one.
+/// searched form by form would leave the beginning of the first one. A value
+/// is whole, and none of it is told before all of it is: nothing is kept
+/// back for anybody to see.
 fn masked(mask: &Forms, value: &[u8]) -> Vec<u8> {
     let mut stream = mask.stream();
     let mut masked = stream.push(value);
@@ -622,25 +624,30 @@ async fn next_piece(body: &mut Incoming) -> Result<Option<Bytes>, Failed> {
     Ok(None)
 }
 
+/// Passes `body` on with the credential masked. Whoever asked may have
+/// chosen what it says, and was not given the credential: so it is passed on
+/// a set length behind where it has come to, or as far as a line of it has
+/// ended, and how much of it came through says nothing of what the credential
+/// begins with.
 async fn relay(
     mut body: Incoming,
     mask: &Forms,
     limit: u64,
     tell: &mpsc::Sender<Said>,
 ) -> Result<(), Failed> {
-    let mut stream = mask.stream();
+    let mut lagging = mask.lagging();
     let mut taken = 0;
     while let Some(piece) = next_piece(&mut body).await? {
         taken += piece.len() as u64;
         if taken > limit {
             return Err(TellerRefusal::TooLarge.into());
         }
-        let bytes = stream.push(&piece);
+        let bytes = lagging.push(&piece);
         if !bytes.is_empty() {
             said(tell, Said::Data(bytes)).await?;
         }
     }
-    let bytes = stream.finish();
+    let bytes = lagging.finish();
     if !bytes.is_empty() {
         said(tell, Said::Data(bytes)).await?;
     }

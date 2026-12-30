@@ -16,7 +16,7 @@ use sanctum::cards::{self, Confirmed, Defined};
 use sanctum::{Admitted, Repeat};
 
 use super::rows::{self, Program, Session};
-use super::sessions::{MAX_OVER, PROGRAMS_CHANGED, settle, written_down};
+use super::sessions::{MAX_OVER, NO_USE, PROGRAMS_CHANGED, settle, written_down};
 use super::{NO_PROGRAM, Programs};
 use crate::core::program::{Definition, check_name};
 use crate::core::session::{Faults, Over, State};
@@ -97,7 +97,7 @@ impl Programs<'_> {
         let program = Program {
             name: args.program.clone(),
             server: drawn("prg")?,
-            way: args.way,
+            way: Some(args.way),
             definition,
             revision: 1,
             epoch: 1,
@@ -144,7 +144,7 @@ impl Programs<'_> {
             let rows = tx.athanor(&owner);
             let args = op.args();
             let was = rows::program(&rows, &args.program)?.ok_or(NO_PROGRAM)?;
-            definition.check(was.way)?;
+            definition.check(was.way.ok_or(NO_USE)?)?;
             // A folder that is kept on stays what it is. One that was let go
             // of is not the one a program keeps later.
             let folder = match (definition.is_kept(), &was.folder) {

@@ -25,17 +25,17 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
   const terminal = el("div", { class: "terminal" });
   let close = () => {};
   ends.push(() => close());
-  const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"], ["browser", "The browser your Aqua uses"]];
+  const ways: [string, string][] = [["terminal", "At its terminal"], ["mcp", "A server of tools"], ["brain", "What your Aqua thinks with"]];
   const list: Listing = page.list(
     async () => ({ items: (await kernel.call("program.list", {})).programs.programs }),
     (program, again) => {
       const { program: name, command, way, sessions, ended } = program;
       return row(
         name,
-        metadata(ways.find(([of]) => of === way)?.[1], el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`),
+        metadata(way ? ways.find(([of]) => of === way)?.[1] : "Can no longer be used. You can remove it.", el("code", {}, command), `${sessions.length} open`, ended[0] && `Last ended: ${ended[0].reason}`),
         way === "terminal" && button("Open a terminal", () => open(name)),
         ...sessions.map(({ session }) => button(`Watch ${session}`, () => watch(name, session))),
-        button("Change", () => changing.replaceChildren(change(program))),
+        way && button("Change", () => changing.replaceChildren(change(program))),
         page.act("program.delete", { program: name }, again),
       );
     },
