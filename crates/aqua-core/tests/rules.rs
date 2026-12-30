@@ -702,6 +702,37 @@ fn files_are_offered_in_the_thread_beside_and_nowhere_else() {
     }
 }
 
+/// The cards beside are listed by a brain that was told no id: it says so, and
+/// what it leaves out is its own thread's.
+#[test]
+fn the_cards_beside_are_listed_without_their_thread_s_id() {
+    let mut asked = asked();
+    asked.offered.0.push("card.list".to_owned());
+    let there = beside().to_string();
+    for (wrote, made) in [
+        (
+            r#"{"beside":true,"closed":true}"#,
+            format!(r#"{{"closed":true,"thread":"{there}"}}"#),
+        ),
+        ("{}", "{}".to_owned()),
+        (r#"{"thread":"x"}"#, r#"{"thread":"x"}"#.to_owned()),
+    ] {
+        let calls = asks("c1", "card.list", wrote);
+        let (_, decided) = step(&asked, TurnEvent::BrainToolCall(calls));
+        assert_eq!(
+            decided,
+            [Decision::CallTool(asks("c1", "card.list", &made))]
+        );
+    }
+    let alone = TurnState {
+        beside: None,
+        ..asked
+    };
+    let calls = asks("c1", "card.list", r#"{"beside":true}"#);
+    let (state, decided) = step(&alone, TurnEvent::BrainToolCall(calls));
+    assert_eq!((decided.len(), state.pending.len()), (0, 0));
+}
+
 /// What its person allowed is made again as it was asked for, in the same
 /// thread, and is a call like the first.
 #[test]
