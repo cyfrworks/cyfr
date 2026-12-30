@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"golang.org/x/sys/unix"
@@ -22,6 +23,61 @@ var dockerPathsJSON []byte
 
 // releaseProfileName is the file that names this tree's profile.
 const releaseProfileName = "../../../../codex/internal/apparmor/name"
+
+// The keeper goes on where the host enforces no AppArmor, an SELinux host
+// among them, and where it runs under its image's profile, enforced. Every
+// other answer of an AppArmor host refuses its start: another profile, this
+// one in complain mode, none, a label that cannot be read and an image that
+// names no profile.
+func TestTheKeeperStartsWithoutAppArmorOrUnderItsProfileAlone(t *testing.T) {
+	const profile = "cyfr-locus-0123456789ab"
+	const anyModules = "/proc/self/attr/current"
+	const selinux = "system_u:system_r:container_t:s0:c12,c345\x00"
+	type answers map[string]any
+	for _, c := range []struct {
+		host     string
+		answers  answers
+		enforced bool
+		refusal  string
+	}{
+		{"SELinux, and a kernel without AppArmor", answers{anyModules: selinux}, false, ""},
+		{"SELinux, and AppArmor off", answers{anyModules: selinux, labelFile: unix.EINVAL}, false, ""},
+		{"no such module", answers{anyModules: unix.EINVAL}, false, ""},
+		{"AppArmor, this profile", answers{anyModules: profile + " (enforce)\n", labelFile: profile + " (enforce)\n"}, true, ""},
+		{"AppArmor beside SELinux, this profile", answers{anyModules: selinux, labelFile: profile + " (enforce)\n"}, true, ""},
+		{"AppArmor, Docker's own profile", answers{labelFile: "docker-default (enforce)\n"}, true, `the AppArmor label "docker-default (enforce)", not this release's profile ` + profile},
+		{"AppArmor beside SELinux, Docker's own profile", answers{anyModules: selinux, labelFile: "docker-default (enforce)\n"}, true, `the AppArmor label "docker-default (enforce)"`},
+		{"AppArmor, this profile in complain mode", answers{labelFile: profile + " (complain)\n"}, true, `the AppArmor label "` + profile + ` (complain)"`},
+		{"AppArmor, no profile", answers{labelFile: "unconfined\n"}, true, `the AppArmor label "unconfined"`},
+		{"AppArmor, a label that cannot be read", answers{labelFile: unix.EACCES}, true, "reading the container's AppArmor label"},
+		{"AppArmor, an image that names no profile", answers{labelFile: profile + " (enforce)\n", ProfileNameFile: unix.ENOENT}, true, "names no AppArmor profile"},
+	} {
+		t.Run(c.host, func(t *testing.T) {
+			enforced, err := confinement(func(path string) ([]byte, error) {
+				answer, ok := c.answers[path]
+				if !ok && path == ProfileNameFile {
+					answer = profile + "\n"
+				}
+				switch answer := answer.(type) {
+				case string:
+					return []byte(answer), nil
+				case unix.Errno:
+					return nil, &fs.PathError{Op: "read", Path: path, Err: answer}
+				}
+				return nil, &fs.PathError{Op: "open", Path: path, Err: unix.ENOENT}
+			})
+			if enforced != c.enforced {
+				t.Errorf("AppArmor enforced: %v, want %v", enforced, c.enforced)
+			}
+			if c.refusal == "" && err != nil {
+				t.Errorf("the keeper refuses to start: %v", err)
+			}
+			if c.refusal != "" && (err == nil || !strings.Contains(err.Error(), c.refusal)) {
+				t.Errorf("the refusal is %v, want it to say %q", err, c.refusal)
+			}
+		})
+	}
+}
 
 // Under this release's profile, with the system paths unmasked as every
 // Locus container runs, every path Docker 29.1.3 masks (docker_paths.json)
@@ -35,8 +91,12 @@ func TestTheProfileDeniesWhatDockerMasks(t *testing.T) {
 	if os.Getuid() != 0 {
 		t.Skip("the denials are root's to try: needs root")
 	}
-	name := ProfileName(releaseProfileName)
-	if label := AppArmorLabel(); name == "" || label != name+" (enforce)" {
+	name := profileName(os.ReadFile, releaseProfileName)
+	label, err := appArmorLabel(os.ReadFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if name == "" || label != name+" (enforce)" {
 		t.Skipf("this process runs under %q, not this release's profile %q", label, name)
 	}
 	var lists struct{ Masked, Readonly []string }
