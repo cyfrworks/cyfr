@@ -47,9 +47,10 @@
 # fails here. Beside reading files, they run the tag check's step with
 # scripts/release/version.sh on the tree's Cargo.toml and on planted ones,
 # the steps that pack the scaffold and write release.json on a copy of the
-# tree with a stand-in `docker`, scripts/release/scaffold.sh and
-# scripts/release.sh for each of the vectors' versions, the latter in
-# disposable repositories, and check the manifest's rules and SEMVER against
+# tree with a stand-in `docker`, scripts/release/scaffold.sh,
+# scripts/release/bump.sh and scripts/release.sh for each of the vectors'
+# versions, the two latter in disposable repositories, and check the
+# manifest's rules and SEMVER against
 # the vectors. A Bash script that matches a version runs under a locale whose
 # ranges admit letters outside ASCII where the host has one, so only its own
 # LC_ALL=C keeps its match to ASCII. Needs PyYAML and jq for this mode, and
@@ -1735,11 +1736,14 @@ MANIFEST_MUTANTS = [
 ]
 
 
-# --- scripts/release.sh: the release helper, in disposable repositories ---
+# --- scripts/release/bump.sh and scripts/release.sh, in disposable repositories ---
 
 RELEASE_SH = os.path.join("scripts", "release.sh")
+BUMP_SH = os.path.join("scripts", "release", "bump.sh")
+# What the two run of the tree's own.
+HELPER_SCRIPTS = [RELEASE_SH, BUMP_SH, VERSION_SH, *[os.path.join("scripts", "ci", name) for name in ("release-commit.sh", "published-releases.sh", "seed-guard.sh")]]
 HELPER_BASE = "0.0.0"
-# The written note each run of the helper is given (--notes): a heading
+# The written note each run of release.sh is given (--notes): a heading
 # whose # git's default cleanup would strip, so the tag must keep it as
 # written.
 HELPER_NOTE = "# Start on an empty database\n\nThe schema changed: run cyfr uninstall, then install this release.\n"
@@ -1807,19 +1811,21 @@ def plant(repo, files):
 
 
 # A bin directory of stand-ins: a gh that answers each `gh api PATH ... -q
-# FILTER` from the JSON the case names for the endpoint (GH_CHECK_RUNS,
-# GH_WORKFLOW_RUNS), through jq with the helper's own filter, or fails where
-# the JSON is not given; and a cargo that has two commands. `cargo deny`
-# answers what ADVISORIES says of the workspace it is asked of, 0 where it
-# says nothing, and as it is asked of apps/prism's runs MEANWHILE, what
-# happens beside the release while the advisories are read. `cargo update
+# FILTER` from the JSON the case names for the endpoint (GH_FULL_RUNS,
+# GH_CHECK_RUNS, GH_WORKFLOW_RUNS), through jq with the script's own filter,
+# or fails where the JSON is not given, and has no release published; and a cargo that has two commands.
+# `cargo deny` answers what ADVISORIES says of the workspace it is asked of, 0
+# where it says nothing, and as it is asked of apps/prism's runs MEANWHILE,
+# what happens beside the release while the advisories are read. `cargo update
 # --workspace` writes in the lockfile of the manifest it is given the
-# version of each crate of the root's workspace, or has the real cargo do
-# it (REAL_CARGO).
+# version of each crate of the root's workspace, but in the one LEFT_BEHIND
+# names, or has the real cargo do it (REAL_CARGO).
 HELPER_GH = r"""#!/usr/bin/env bash
+[ "$1 $2 $3" != "api --paginate repos/cyfrworks/cyfr/releases?per_page=100" ] || exit 0
 filter= path=$2
 while [ "$#" -gt 0 ]; do [ "$1" != -q ] || filter=$2; shift; done
 case "$path" in
+  */workflows/full.yml/runs*) json=${GH_FULL_RUNS:-} ;;
   */check-runs*) json=${GH_CHECK_RUNS:-} ;;
   */actions/runs*) json=${GH_WORKFLOW_RUNS:-} ;;
   *) json= ;;
@@ -1844,23 +1850,28 @@ version = re.search(r'(?m)^version = "(.*)"$', open("Cargo.toml").read())[1]
 crate = r'\[\[package\]\]\nname = "([^"]+)"\nversion = "([^"]+)"\n(?!source)'
 ours = {name for name, _ in re.findall(crate, open("Cargo.lock").read())}
 at = os.path.join(os.path.dirname(asked[4]), "Cargo.lock")
+if os.path.normpath(at) == os.environ.get("LEFT_BEHIND"):
+    sys.exit(0)
 lock = open(at).read()
 with open(at, "w") as file:
     file.write(re.sub(crate, lambda it: it[0].replace(f'"{it[2]}"', f'"{version}"') if it[1] in ours else it[0], lock))
 """
+
+
+def full_runs(*states):
+    """What GitHub says of full.yml's runs of a commit, the latest last."""
+    return json.dumps({"workflow_runs": [
+        {"run_number": number, "event": "push", "head_branch": "main", "status": status, "conclusion": conclusion, "html_url": f"https://example.invalid/{number}"}
+        for number, (status, conclusion) in enumerate(states, 1)]})
+
+
 # HEAD green on GitHub, as gh reads it: its check runs completed, and
-# full.yml's latest run on it completed green.
+# full.yml's run of it green.
 HELPER_GREEN_RUNS = json.dumps({"check_runs": [{"status": "completed", "conclusion": "success", "name": "codex"}]})
-HELPER_GREEN_FULL = json.dumps({"workflow_runs": [
-    {"path": ".github/workflows/full.yml", "status": "completed", "conclusion": "success", "created_at": "2026-11-04T00:00:00Z"}
-]})
+HELPER_GREEN = {"GH_CHECK_RUNS": HELPER_GREEN_RUNS, "GH_WORKFLOW_RUNS": '{"workflow_runs": []}', "GH_FULL_RUNS": full_runs(("completed", "success"))}
 # What moves while the advisories are read, the step between the proof and
-# the tag: HEAD, by a commit of another agent's in the checkout; origin's
-# main, by another merge, HEAD left where it was; and HEAD by another
-# agent's bump to the very version asked for.
+# the tag: HEAD, by a commit of another agent's in the checkout.
 MOVES_HEAD = "echo moved > moved.txt; git add moved.txt; git commit -qm 'another agent'"
-MOVES_MAIN = """merged=$(git commit-tree "HEAD^{tree}" -p HEAD -m 'another merge'); git push -q origin "$merged:refs/heads/main\""""
-BUMPS_HEAD = "sed -i 's/version = \"0.0.1\"/version = \"0.1.0\"/' %s; git commit -qam 'another agent'" % " ".join(HELPER_FILES)
 
 _HELPER_BIN = []
 
@@ -1874,16 +1885,13 @@ def helper_bin():
     return _HELPER_BIN[0]
 
 
-def helper_env(repo, bin_dir=None):
+def helper_env(repo):
     """What the helper runs under: no configuration of the host's git, an
     identity of its own, the range locale, and the stand-in gh and cargo
-    (helper_bin) ahead on PATH, gh answering HEAD green on GitHub with its
-    run of full.yml (HELPER_GREEN_RUNS, HELPER_GREEN_FULL) unless the
-    caller's environment says otherwise; bin_dir, when given, ahead of
-    them."""
-    path = helper_bin() + ":" + os.environ.get("PATH", "/usr/bin:/bin")
+    (helper_bin) ahead on PATH, gh answering HEAD green on GitHub
+    (HELPER_GREEN) unless the caller's environment says otherwise."""
     return {
-        "PATH": f"{bin_dir}:{path}" if bin_dir else path,
+        "PATH": helper_bin() + ":" + os.environ.get("PATH", "/usr/bin:/bin"),
         "HOME": repo,
         "TMPDIR": scratch(),
         "GIT_CONFIG_GLOBAL": os.devnull,
@@ -1893,8 +1901,7 @@ def helper_env(repo, bin_dir=None):
         "GIT_COMMITTER_NAME": "graph",
         "GIT_COMMITTER_EMAIL": "graph@example.invalid",
         "LC_ALL": range_locale(),
-        "GH_CHECK_RUNS": HELPER_GREEN_RUNS,
-        "GH_WORKFLOW_RUNS": HELPER_GREEN_FULL,
+        **HELPER_GREEN,
     }
 
 
@@ -1904,12 +1911,14 @@ def helper_git(repo, *args):
     ).stdout.decode(errors="replace").strip()
 
 
-def helper_repo(script, declared, more=None):
-    """A repository of its own holding script as scripts/release.sh, the
-    files that declare declared, and more ({path: text}), committed, with an
-    origin of its own (helper_origin) whose main is that commit."""
+def helper_repo(scripts, declared, more=None):
+    """A repository of its own holding the tree's HELPER_SCRIPTS, with
+    scripts ({path: text}) in the place of theirs, the files that declare
+    declared, and more ({path: text}), committed, with an origin of its own
+    (helper_origin) whose main is that commit."""
     repo = folder("helper")
-    write(os.path.join(repo, RELEASE_SH), script)
+    for path in HELPER_SCRIPTS:
+        write(os.path.join(repo, path), scripts.get(path) or read_text(path), 0o755)
     plant(repo, {**helper_version_files(declared), **(more or {})})
     helper_git(repo, "init", "-q")
     helper_git(repo, "add", ".")
@@ -1925,35 +1934,27 @@ def helper_origin(repo):
     return repo + "-origin.git"
 
 
-def run_helper(repo, version, answer=None, args=(), bin_dir=None, extra_env=None, notes=HELPER_NOTE):
+def run_in(repo, script, args, extra_env=None):
+    """A script of repo's, run in it with nothing on its standard input,
+    under helper_env(repo) and extra_env. Returns (status, output)."""
+    result = subprocess.run(
+        ["bash", "--noprofile", "--norc", os.path.join(repo, script), *args],
+        cwd=repo,
+        env={**helper_env(repo), **(extra_env or {})},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=60,
+    )
+    return result.returncode, result.stdout.decode(errors="replace")
+
+
+def run_helper(repo, version, args=(), extra_env=None, notes=HELPER_NOTE):
     """scripts/release.sh VERSION ARGS... --notes FILE in repo, FILE outside
-    it holding notes (no --notes when notes is None), its standard input a
-    terminal holding answer when one is given (the dirty-tree prompt asks
-    only on a terminal), else nothing, under helper_env(repo, bin_dir)
-    and extra_env. Returns (status, output)."""
+    it holding notes (no --notes when notes is None)."""
     if notes is not None:
         args = [*args, "--notes", write(os.path.join(folder("notes"), "notes.md"), notes)]
-    master = slave = None
-    stdin = subprocess.DEVNULL
-    if answer is not None:
-        master, slave = os.openpty()
-        os.write(master, answer.encode())
-        stdin = slave
-    try:
-        result = subprocess.run(
-            ["bash", "--noprofile", "--norc", os.path.join(repo, "scripts", "release.sh"), version, *args],
-            cwd=repo,
-            env={**helper_env(repo, bin_dir), **(extra_env or {})},
-            stdin=stdin,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.STDOUT,
-            timeout=60,
-        )
-    finally:
-        for fd in (master, slave):
-            if fd is not None:
-                os.close(fd)
-    return result.returncode, result.stdout.decode(errors="replace")
+    return run_in(repo, RELEASE_SH, [version, *args], extra_env)
 
 
 def helper_state(repo):
@@ -1963,13 +1964,6 @@ def helper_state(repo):
         helper_git(repo, "tag", "-l"),
         helper_git(repo, "status", "--porcelain"),
     )
-
-
-def declares_at(repo, ref, version):
-    """Whether the version files at ref are exactly the ones that declare
-    version, the registry's crate and the crates beside the workspace left
-    as they were."""
-    return all(helper_git(repo, "show", f"{ref}:{path}") == text.strip() for path, text in helper_version_files(version).items())
 
 
 def tag_note_failure(repo, version):
@@ -1985,294 +1979,196 @@ def tag_note_failure(repo, version):
 
 
 def helper_failure(script):
-    """release.sh, run in disposable repositories: each accepted version is
-    bumped, committed and tagged; each refused one is refused with nothing
-    changed; a HEAD that declares the version already is tagged without a
-    commit, with another file left uncommitted too; a version edited into
-    the version files and not committed is refused, nothing tagged; a bump
-    made over another change already staged commits the version files alone
-    and leaves that change staged; then the proof on GitHub, the advisories,
-    the tag held to the proved commit and the pushes (helper_proof_failure,
-    helper_advisories_failure, helper_bump_failure, helper_push_failure). The
+    """release.sh, run in disposable repositories whose main declares a
+    version already: it tags that commit with the note, and makes no commit
+    and no other change; what it refuses, it refuses with nothing made. The
     first failure, or None."""
-    lines = script.splitlines()
-    if not any("=~ $RELEASE" in line and "LC_ALL=C" in line for line in lines):
-        return "release.sh does not match the version under LC_ALL=C"
     accepted, refused = version_vectors()
+    at = "0.6.0-alpha.1"
 
-    def bumps(version):
-        repo = helper_repo(script, "0.0.1" if version == HELPER_BASE else HELPER_BASE)
+    def tags(version):
+        repo = helper_repo({RELEASE_SH: script}, version)
+        # A file git does not track is nobody's version.
+        write(os.path.join(repo, "notes.txt"), "not committed\n")
+        head = helper_git(repo, "rev-parse", "HEAD")
         status, output = run_helper(repo, version)
-        if status != 0:
-            return f"release.sh exits {status} on the release version {version!r}: {output.strip()[-300:]}"
-        if helper_git(repo, "tag", "-l") != version or not declares_at(repo, version, version):
-            return f"release.sh on {version!r} tagged {helper_git(repo, 'tag', '-l')!r}, not a commit declaring it"
-        if helper_git(repo, "rev-list", "--count", "HEAD") != "2":
-            return f"release.sh on {version!r} made no bump commit"
+        tagged = helper_git(repo, "rev-parse", f"{version}^{{commit}}")
+        if status != 0 or tagged != head or helper_state(repo) != ("1", version, "?? notes.txt"):
+            return f"release.sh of {version!r} exits {status}, tagging {tagged!r} and leaving {helper_state(repo)}: {output.strip()[-300:]}"
+        if helper_git(helper_origin(repo), "tag", "-l") or f"git push --no-follow-tags origin refs/tags/{version}:refs/tags/{version}" not in output:
+            return f"release.sh of {version!r} without --push pushed the tag, or does not say how to: {output.strip()[-300:]}"
         return tag_note_failure(repo, version)
 
-    reason = next((r for r in together(bumps, accepted) if r), None)
-    if reason:
-        return reason
-    repo = helper_repo(script, HELPER_BASE)
-    before = helper_state(repo)
-    for version, (status, _) in zip(refused, together(lambda version: run_helper(repo, version), refused)):
-        if status == 0:
-            return f"release.sh exits 0 on {version!r}, no release version"
-    if helper_state(repo) != before:
-        return "release.sh changed the repository for what is no release version"
-    # A release without its written note is refused before anything is made.
-    for what, notes, args in (
-        ("no --notes", None, ()),
-        ("an empty notes file", "", ()),
-        ("a notes file of blank lines", " \n\t\n", ()),
-        ("a notes file that is not there", None, ("--notes", os.path.join(scratch(), "no-such-notes.md"))),
-        ("a note one byte over 64 KiB", "x" * 65537, ()),
-    ):
-        status, output = run_helper(repo, "0.1.0", args=args, notes=notes)
-        if status == 0 or helper_state(repo) != before:
-            return f"release.sh with {what} exits {status} or changed the repository: {output.strip()[-300:]}"
-    for answer, dirty in ((None, False), ("y\n", True)):
-        repo = helper_repo(script, "0.6.0-alpha.1")
-        head = helper_git(repo, "rev-parse", "HEAD")
-        if dirty:
-            write(os.path.join(repo, "notes.txt"), "not committed\n")
-        status, output = run_helper(repo, "0.6.0-alpha.1", answer)
-        tagged = helper_git(repo, "rev-list", "-n", "1", "0.6.0-alpha.1")
-        if status != 0 or tagged != head or helper_git(repo, "rev-list", "--count", "HEAD") != "1":
-            return (
-                f"release.sh on a HEAD declaring 0.6.0-alpha.1 (another file uncommitted: {dirty}) exits {status}, "
-                f"tagging {tagged!r} rather than HEAD without a commit: {output.strip()[-300:]}"
-            )
-        reason = tag_note_failure(repo, "0.6.0-alpha.1")
-        if reason:
-            return reason
-    # A bump over a staged unrelated change, let through at the prompt (the
-    # terminal then answers the commit message's prompt too): the tagged
-    # commit is the version lines alone, and the change stays staged.
-    repo = helper_repo(script, HELPER_BASE)
-    write(os.path.join(repo, "unrelated.txt"), "staged, not the release's\n")
-    helper_git(repo, "add", "unrelated.txt")
-    status, output = run_helper(repo, "0.1.0", "y\n0.1.0\n")
-    changed = sorted(helper_git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "HEAD").splitlines())
-    if status != 0 or helper_git(repo, "tag", "-l") != "0.1.0" or changed != sorted(HELPER_FILES):
-        return (
-            f"release.sh bumped 0.1.0 over a staged unrelated file with exit {status}, tags "
-            f"{helper_git(repo, 'tag', '-l')!r} and a commit changing {changed!r}, not the version files alone: "
-            f"{output.strip()[-300:]}"
-        )
-    if helper_git(repo, "status", "--porcelain") != "A  unrelated.txt":
-        return f"release.sh did not leave the unrelated staged file staged: {helper_git(repo, 'status', '--porcelain')!r}"
-    for edited in (HELPER_FILES, HELPER_FILES[-1:]):
-        repo = helper_repo(script, "0.6.0-alpha.1")
-        plant(repo, {path: helper_version_files("0.6.0-alpha.2")[path] for path in edited})
-        status, output = run_helper(repo, "0.6.0-alpha.2", "y\n0.6.0-alpha.2\n")
-        if status == 0 or helper_git(repo, "tag", "-l") or helper_git(repo, "rev-list", "--count", "HEAD") != "1":
-            return (
-                f"release.sh tagged 0.6.0-alpha.2 over version files edited and not committed (exit {status}, "
-                f"tags {helper_git(repo, 'tag', '-l')!r}): {output.strip()[-300:]}"
-            )
-        if "differ from HEAD" not in output:
-            return f"release.sh refuses uncommitted version edits without saying why: {output.strip()[-300:]}"
-    return next((reason for reason in together(lambda check: check(script), [
-        helper_proof_failure, helper_advisories_failure, helper_bump_failure, helper_push_failure]) if reason), None)
+    def refuses(case):
+        what, said, change, given = case
+        repo = helper_repo({RELEASE_SH: script}, at)
+        if change:
+            change(repo)
+        before, ran = helper_state(repo), repo + "-advisories-read"
+        given = {"version": at, **given}
+        status, output = run_helper(repo, given.pop("version"), extra_env={"MEANWHILE": f"touch '{ran}'", **given.pop("env", {})}, **given)
+        if status == 0 or helper_state(repo) != before or said not in output:
+            return f"release.sh with {what} exits {status}, or made something, or does not say {said!r}: {output.strip()[-300:]}"
+        # The advisories are the last that is asked, and take a while.
+        if os.path.exists(ran):
+            return f"release.sh with {what} read the advisories before it refused"
+        return None
 
+    def git(*args):
+        return lambda repo: helper_git(repo, *args)
 
-def helper_proof_failure(script):
-    """The proof on GitHub: green check runs pass only with full.yml's
-    latest run on HEAD completed green; with none, a failed latest run over
-    a green older one, or one still running, nothing is tagged."""
-    def runs(*states):
-        return json.dumps({"workflow_runs": [
-            {"path": ".github/workflows/full.yml", "status": status, "conclusion": conclusion,
-             "created_at": f"2026-11-04T0{i}:00:00Z"} for i, (status, conclusion) in enumerate(states)
-        ] + [{"path": ".github/workflows/fast-product.yml", "status": "completed", "conclusion": "success",
-              "created_at": "2026-11-04T09:00:00Z"}]})
-
-    cases = [
-        ("an older failed run of full.yml and a green latest one", runs(("completed", "failure"), ("completed", "success")), True),
-        ("no run of full.yml", runs(), False),
-        ("a green run of full.yml and a failed latest one", runs(("completed", "success"), ("completed", "failure")), False),
-        ("a run of full.yml in progress", runs(("in_progress", None)), False),
-    ]
-    for name, workflow_runs, accepted in cases:
-        repo = helper_repo(script, "0.6.0-alpha.1")
-        head = helper_git(repo, "rev-parse", "HEAD")
-        status, output = run_helper(repo, "0.6.0-alpha.1", extra_env={"GH_WORKFLOW_RUNS": workflow_runs})
-        tagged = helper_git(repo, "rev-list", "-n", "1", "0.6.0-alpha.1") if helper_git(repo, "tag", "-l") else ""
-        if accepted and (status != 0 or tagged != head):
-            return f"release.sh refused green check runs with {name} (exit {status}): {output.strip()[-300:]}"
-        if not accepted and (status == 0 or tagged):
-            return f"release.sh tagged green check runs with {name} (exit {status}): {output.strip()[-300:]}"
-    return None
-
-
-def helper_advisories_failure(script):
-    """An advisory against a crate of the workspace's, or of the native
-    client's, is refused with nothing made."""
-    for manifest in ("Cargo.toml", "apps/prism/Cargo.toml"):
-        repo = helper_repo(script, HELPER_BASE)
-        before = helper_state(repo)
-        status, output = run_helper(repo, "0.1.0", extra_env={"ADVISORIES": json.dumps({manifest: 1})})
-        if status == 0 or helper_state(repo) != before or "the advisories could not be read, or name a crate" not in output:
-            return f"release.sh went on over an advisory of {manifest}'s (exit {status}): {output.strip()[-300:]}"
-    return None
-
-
-def helper_bump_failure(script):
-    """The tag names the proved commit: a HEAD moved after the proof, while
-    the advisories are read, is refused, nothing tagged and no bump
-    committed, whether the proved commit declares the version already, needs
-    the bump, or the move is another agent's bump to that version; a bump
-    commit that is not the proved commit plus version lines declaring the
-    version (a hook adding another line, another file or another version, or
-    changing a file's mode, or another commit landing under it) is not
-    tagged; a bump of the files still behind, the workspace itself already
-    at the version, is tagged."""
-    for declared, version, meanwhile in (
-        ("0.6.0-alpha.1", "0.6.0-alpha.1", MOVES_HEAD),
-        (HELPER_BASE, "0.1.0", MOVES_HEAD),
-        ("0.0.1", "0.1.0", BUMPS_HEAD),
-    ):
-        repo = helper_repo(script, declared)
-        status, output = run_helper(repo, version, extra_env={"MEANWHILE": meanwhile})
-        tags = helper_git(repo, "tag", "-l")
-        moved = helper_git(repo, "log", "-1", "--format=%s")
-        if status == 0 or tags or moved != "another agent" or "HEAD moved from the proved" not in output:
-            return (
-                f"release.sh asked for {version} on a commit declaring {declared} went on after HEAD moved during the proof "
-                f"(exit {status}, tags {tags!r}, last commit {moved!r}): {output.strip()[-300:]}"
-            )
-    # A hook that changes the bump as it is committed.
-    for name, change in (
-        ("a line other than the version", "echo '# not a version line' >> apps/prism/Cargo.lock; git add apps/prism/Cargo.lock"),
-        ("another version", "sed -i 's/version = \"0.1.0\"/version = \"9.9.9\"/' crates/teller/fuzz/Cargo.lock; git add crates/teller/fuzz/Cargo.lock"),
-        ("a mode change", "chmod +x Cargo.toml; git add Cargo.toml"),
-        ("another file", "echo 'version = \"0.1.0\"' > beside.toml; git add beside.toml"),
-        ("another file's version", "echo 'version = \"0.1.0\"' > other.toml; git add other.toml"),
-    ):
-        repo = helper_repo(script, HELPER_BASE, {"other.toml": f'version = "{HELPER_BASE}"\n'})
-        write(os.path.join(repo, ".git", "hooks", "pre-commit"), f"#!/bin/sh\n{change}\n", 0o755)
-        head = helper_git(repo, "rev-parse", "HEAD")
-        status, output = run_helper(repo, "0.1.0")
-        if status == 0 or helper_git(repo, "tag", "-l") or helper_git(repo, "rev-parse", "HEAD") != head:
-            return f"release.sh tagged a bump commit a hook gave {name} (exit {status}): {output.strip()[-300:]}"
-    # A git that lands another commit on HEAD right before the bump's.
-    real = shutil.which("git")
-    wrap = folder("landing")
-    write(os.path.join(wrap, "git"), f"""#!/usr/bin/env bash
-if [ "$1" = commit ] && [ "$2" = --only ]; then
-  landed=$("{real}" commit-tree "HEAD^{{tree}}" -p HEAD -m landed) && "{real}" update-ref HEAD "$landed" || exit 1
-fi
-exec "{real}" "$@"
-""", 0o755)
-    repo = helper_repo(script, HELPER_BASE)
-    status, output = run_helper(repo, "0.1.0", bin_dir=wrap)
-    if status == 0 or helper_git(repo, "tag", "-l"):
-        return f"release.sh tagged a bump commit whose parent is not the proved commit (exit {status}): {output.strip()[-300:]}"
-    # What a pull request that bumped the workspace and its own lockfile left.
-    repo = helper_repo(script, HELPER_BASE)
-    behind = HELPER_LOCKS[1:]
-    plant(repo, {path: text for path, text in helper_version_files("0.1.0").items() if path not in behind})
-    helper_git(repo, "commit", "-qam", "the workspace first")
-    helper_git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
-    head = helper_git(repo, "rev-parse", "HEAD")
-    status, output = run_helper(repo, "0.1.0")
-    changed = sorted(helper_git(repo, "diff-tree", "--no-commit-id", "--name-only", "-r", "0.1.0").splitlines())
-    if status != 0 or not declares_at(repo, "0.1.0", "0.1.0") or changed != sorted(behind) or helper_git(repo, "rev-parse", "0.1.0^{commit}^") != head:
-        return f"release.sh did not tag a bump of the files still behind the version (exit {status}, changed {changed!r}): {output.strip()[-300:]}"
-    return None
-
-
-def helper_push_failure(script):
-    """--push from a detached HEAD at main's head moves origin's main to
-    the bump and pushes the tag, by full refs; on a HEAD that declares the
-    version already it pushes the tag and leaves main; an origin that
-    refuses the tag takes neither, the push being atomic, and it fails
-    without saying Pushed!. A HEAD that is not main's head on origin
-    (behind it, ahead of it, or with no origin to read) is refused with
-    nothing made, with or without --push, before its proof or the advisories
-    are read; a main that moves after the proof, while the advisories are
-    read, is refused before the commit."""
-    for declared, version in ((HELPER_BASE, "0.1.0"), ("0.6.0-alpha.1", "0.6.0-alpha.1")):
-        repo = helper_repo(script, declared)
-        head = helper_git(repo, "rev-parse", "HEAD")
-        helper_git(repo, "checkout", "-q", "--detach")
-        status, output = run_helper(repo, version, args=["--push"])
-        tagged = helper_git(repo, "rev-parse", f"{version}^{{commit}}")
-        main = helper_git(helper_origin(repo), "rev-parse", "main")
-        remote_tag = helper_git(helper_origin(repo), "rev-parse", f"{version}^{{commit}}")
-        expected_main = head if declared == version else tagged
-        if status != 0 or "Pushed!" not in output or main != expected_main or remote_tag != tagged:
-            return (
-                f"release.sh --push of {version} from a detached HEAD declaring {declared} exits {status}, origin's main "
-                f"{main!r} (expected {expected_main!r}), its tag {remote_tag!r} (expected {tagged!r}): {output.strip()[-300:]}"
-            )
-    repo = helper_repo(script, HELPER_BASE)
-    head = helper_git(repo, "rev-parse", "HEAD")
-    write(os.path.join(helper_origin(repo), "hooks", "update"), '#!/bin/sh\ncase "$1" in refs/tags/*) exit 1 ;; esac\n', 0o755)
-    status, output = run_helper(repo, "0.1.0", args=["--push"])
-    main = helper_git(helper_origin(repo), "rev-parse", "main")
-    if status == 0 or "Pushed!" in output or main != head or helper_git(helper_origin(repo), "tag", "-l"):
-        return (
-            f"release.sh --push to an origin refusing the tag exits {status}, origin's main {main!r} "
-            f"(expected {head!r}, untouched), its tags {helper_git(helper_origin(repo), 'tag', '-l')!r}: {output.strip()[-300:]}"
-        )
-
-    def behind(repo):
-        helper_git(repo, "commit", "-q", "--allow-empty", "-m", "merged after")
-        helper_git(repo, "push", "-q", "origin", "HEAD:refs/heads/main")
-        helper_git(repo, "checkout", "-q", "--detach", "HEAD~1")
-
-    def ahead(repo):
+    def off_main(repo):
         helper_git(repo, "commit", "-q", "--allow-empty", "-m", "not on main")
 
-    def no_origin(repo):
-        helper_git(repo, "remote", "remove", "origin")
-
-    for name, move, args, said in (
-        ("behind main", behind, ["--push"], "is not main's head on origin"),
-        ("ahead of main", ahead, [], "is not main's head on origin"),
-        ("with no origin", no_origin, ["--push"], "origin's main could not be read"),
-    ):
-        repo = helper_repo(script, HELPER_BASE)
-        move(repo)
+    cases = [
+        (f"the version {version!r}, which is none", "declares 0.6.0-alpha.1, not", None, {"version": version})
+        for version in refused if version and not version.startswith("-")
+    ] + [
+        ("another version than HEAD declares", "Write it with scripts/release/bump.sh", None, {"version": "0.6.0-alpha.2"}),
+        ("a file changed and not committed", "is not as HEAD has it",
+         lambda repo: plant(repo, {"Cargo.toml": helper_version_files("0.6.0-alpha.2")["Cargo.toml"]}), {"version": "0.6.0-alpha.2"}),
+        ("a file staged and not committed", "is not as HEAD has it",
+         lambda repo: (plant(repo, {"Cargo.toml": helper_version_files("0.6.0-alpha.2")["Cargo.toml"]}), helper_git(repo, "add", ".")), {}),
+        ("a tag that is there", "already exists", git("tag", at), {}),
+        # A release without its written note.
+        ("no --notes", "usage:", None, {"notes": None}),
+        ("an empty notes file", "holds no note", None, {"notes": ""}),
+        ("a notes file of blank lines", "holds no note", None, {"notes": " \n\t\n"}),
+        ("a notes file that is not there", "cannot be read", None, {"notes": None, "args": ["--notes", os.path.join(scratch(), "no-such-notes.md")]}),
+        ("a note one byte over 64 KiB", "more than a release note's", None, {"notes": "x" * 65537}),
+        # The commit, by scripts/ci/release-commit.sh, and every check of it.
+        ("a commit that is not on main", "is not on main", off_main, {"args": ["--push"]}),
+        ("no origin to read", "main could not be read", git("remote", "remove", "origin"), {}),
+        ("a red run of full.yml", "not completed success", None, {"env": {"GH_FULL_RUNS": full_runs(("completed", "success"), ("completed", "failure"))}}),
+        ("no run of full.yml", "nothing proves it", None, {"env": {"GH_FULL_RUNS": full_runs()}}),
+        ("another workflow's red run", "is not proved green on GitHub", None, {"env": {"GH_CHECK_RUNS": HELPER_GREEN_RUNS.replace("success", "failure")}}),
+    ]
+    reason = next((r for r in together(tags, accepted) + together(refuses, cases) if r), None)
+    if reason:
+        return reason
+    for manifest in ("Cargo.toml", "apps/prism/Cargo.toml"):
+        repo = helper_repo({RELEASE_SH: script}, at)
         before = helper_state(repo)
-        ran = repo + "-advisories-read"
-        status, output = run_helper(repo, "0.1.0", args=args, extra_env={"MEANWHILE": f"touch '{ran}'"})
-        if status == 0 or helper_state(repo) != before or said not in output or os.path.exists(ran):
-            return (
-                f"release.sh on a HEAD {name} ({' '.join(args) or 'no flags'}) exits {status}, changed the repository "
-                f"{helper_state(repo) != before} or read the advisories {os.path.exists(ran)}: {output.strip()[-300:]}"
-            )
-    repo = helper_repo(script, HELPER_BASE)
-    before = helper_state(repo)
-    status, output = run_helper(repo, "0.1.0", extra_env={"MEANWHILE": MOVES_MAIN})
-    if status == 0 or helper_state(repo) != before or "Main moved during the proof" not in output:
-        return f"release.sh went on after main moved after the proof (exit {status}): {output.strip()[-300:]}"
+        status, output = run_helper(repo, at, extra_env={"ADVISORIES": json.dumps({manifest: 1})})
+        if status == 0 or helper_state(repo) != before or "the advisories could not be read, or name a crate" not in output:
+            return f"release.sh went on over an advisory of {manifest}'s (exit {status}): {output.strip()[-300:]}"
+    # Main may be ahead of the commit, and HEAD may move once it is proved:
+    # the tag names what was proved, and --push pushes it alone: not main, and
+    # not the tag of a release before it that nobody pushed, which git takes
+    # along where it is told to follow tags.
+    repo = helper_repo({RELEASE_SH: script}, at)
+    helper_git(repo, "config", "push.followTags", "true")
+    helper_git(repo, "tag", "-a", "0.5.0", "-m", "Release 0.5.0")
+    helper_git(repo, "commit", "-q", "--allow-empty", "-m", "the release")
+    head = helper_git(repo, "rev-parse", "HEAD")
+    helper_git(repo, "commit", "-q", "--allow-empty", "-m", "merged after")
+    helper_git(repo, "push", "-q", "--no-follow-tags", "origin", "HEAD:refs/heads/main")
+    main = helper_git(repo, "rev-parse", "HEAD")
+    helper_git(repo, "checkout", "-q", "--detach", head)
+    status, output = run_helper(repo, at, args=["--push"], extra_env={"MEANWHILE": MOVES_HEAD})
+    origin = helper_origin(repo)
+    pushed = helper_git(origin, "rev-parse", f"{at}^{{commit}}"), helper_git(origin, "rev-parse", "main"), helper_git(origin, "tag", "-l")
+    if status != 0 or "Pushed: " not in output or pushed != (head, main, at):
+        return f"release.sh --push of a commit behind main exits {status}, its tag, main and every tag on origin {pushed}, not {(head, main, at)}: {output.strip()[-300:]}"
+    repo = helper_repo({RELEASE_SH: script}, at)
+    write(os.path.join(helper_origin(repo), "hooks", "update"), "#!/bin/sh\nexit 1\n", 0o755)
+    status, output = run_helper(repo, at, args=["--push"])
+    if status == 0 or "Pushed: " in output or "the push failed" not in output:
+        return f"release.sh --push to an origin that refuses the tag exits {status}: {output.strip()[-300:]}"
     return None
 
 
-def helper_with_cargo(script):
-    """The bump with the real cargo writing the lockfiles, of crates it
-    reads, where this machine has one: the tagged commit changes the version
-    lines alone, and cargo takes every lockfile of it as it is. None where it
-    holds or there is no cargo."""
+RELEASE_SH_MUTANTS = [
+    ("another version tagged", lambda t: t.replace('if [ "$DECLARED" != "$VERSION" ]; then', "if false; then", 1)),
+    ("a changed checkout let through", lambda t: t.replace('if [ -n "$(git status --porcelain --untracked-files=no)" ]; then', "if false; then", 1)),
+    ("what git does not track refused", lambda t: t.replace("--porcelain --untracked-files=no", "--porcelain", 1)),
+    ("the commit unasked", lambda t: t.replace('scripts/ci/release-commit.sh "$HEAD_SHA" || exit 1', ":", 1)),
+    ("the commit's answer unread", lambda t: t.replace('scripts/ci/release-commit.sh "$HEAD_SHA" || exit 1', 'scripts/ci/release-commit.sh "$HEAD_SHA" || :', 1)),
+    ("the other workflows unread", lambda t: t.replace('if [ -n "$NOT_GREEN" ]; then', "if false; then", 1)),
+    ("the workspace's advisories unread", lambda t: t.replace("if ! cargo deny --locked check advisories ||", "if", 1)),
+    ("the native client's advisories unread",
+     lambda t: t.replace("  ! cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories; then", "  false; then", 1)),
+    ("the tag on what HEAD is by then", lambda t: t.replace('"$VERSION" "$HEAD_SHA" -F', '"$VERSION" HEAD -F', 1)),
+    ("main pushed beside the tag",
+     lambda t: t.replace("PUBLISH=(git push --no-follow-tags origin ", 'PUBLISH=(git push --no-follow-tags --force origin "$HEAD_SHA:refs/heads/main" ', 1)),
+    ("another release's tag taken along", lambda t: t.replace("PUBLISH=(git push --no-follow-tags ", "PUBLISH=(git push ", 1)
+     .replace('To publish it: ${PUBLISH[*]}', 'To publish it: git push --no-follow-tags ${PUBLISH[*]:2}', 1)),
+    ("a failed push that passes", lambda t: t.replace("  echo \"  ${PUBLISH[*]}\"\n  exit 1\n", "  echo \"  ${PUBLISH[*]}\"\n", 1)),
+    ("an empty note let through", lambda t: t.replace(""" || ! grep -q '[^[:space:]]' <<<"$NOTE"; then""", "; then", 1)),
+    ("the tag without the note", lambda t: t.replace('-F "$TAG_MESSAGE"', '-m "Release $VERSION"')),
+    ("the note's size unbounded", lambda t: t.replace('if [ "$(wc -c <"$NOTES")" -gt "$NOTE_LIMIT" ]; then', "if false; then", 1)),
+    ("the note's lines cleaned up by git", lambda t: t.replace("git tag -a --cleanup=verbatim", "git tag -a")),
+]
+
+
+def bump_failure(script):
+    """bump.sh, run in disposable repositories: each accepted version is
+    written in the files that declare it and in no other line, and nothing is
+    committed or tagged; what is no release version changes nothing; files
+    still behind are brought along; and a lockfile Cargo left behind is named.
+    The first failure, or None."""
+    accepted, refused = version_vectors()
+
+    def holds(repo, version):
+        return all(read_text(os.path.join(repo, path)) == text for path, text in helper_version_files(version).items())
+
+    def writes(version):
+        repo = helper_repo({BUMP_SH: script}, "0.0.1" if version == HELPER_BASE else HELPER_BASE)
+        status, output = run_in(repo, BUMP_SH, [version])
+        if status != 0 or not holds(repo, version):
+            return f"bump.sh of {version!r} exits {status}, or did not write it: {output.strip()[-300:]}"
+        changed = [line[3:] for line in helper_git(repo, "status", "--porcelain").splitlines()]
+        if [helper_git(repo, "rev-list", "--count", "HEAD"), helper_git(repo, "tag", "-l")] != ["1", ""] or len(changed) != len(HELPER_FILES):
+            return f"bump.sh of {version!r} committed, tagged or changed another file: {changed}"
+        return None
+
+    def refuses(version):
+        repo = helper_repo({BUMP_SH: script}, HELPER_BASE)
+        before = helper_state(repo)
+        status, output = run_in(repo, BUMP_SH, [version])
+        return None if status != 0 and helper_state(repo) == before else f"bump.sh of {version!r} exits {status} or changed a file: {output.strip()[-300:]}"
+
+    reason = next((r for r in together(writes, accepted) + together(refuses, [*refused, '0.1.0" # ']) if r), None)
+    if reason:
+        return reason
+    for args in ([], ["0.1.0", "0.2.0"]):
+        repo = helper_repo({BUMP_SH: script}, HELPER_BASE)
+        if run_in(repo, BUMP_SH, args)[0] != 64 or helper_state(repo)[2]:
+            return f"bump.sh {' '.join(args)} is no usage error, or changed a file"
+    # The workspace and its own lockfile are at the version already.
+    behind = HELPER_LOCKS[1:]
+    repo = helper_repo({BUMP_SH: script}, HELPER_BASE, {path: text for path, text in helper_version_files("0.1.0").items() if path not in behind})
+    status, output = run_in(repo, BUMP_SH, ["0.1.0"])
+    if status != 0 or not holds(repo, "0.1.0"):
+        return f"bump.sh did not bring the files along that are behind (exit {status}): {output.strip()[-300:]}"
+    for lock in HELPER_LOCKS:
+        repo = helper_repo({BUMP_SH: script}, HELPER_BASE)
+        status, output = run_in(repo, BUMP_SH, ["0.1.0"], {"LEFT_BEHIND": lock})
+        if status == 0 or f"{lock} records prima {HELPER_BASE}, not 0.1.0" not in output:
+            return f"bump.sh passes over {lock}, which Cargo left behind (exit {status}): {output.strip()[-300:]}"
+    return None
+
+
+def bump_with_cargo(script):
+    """bump.sh with the real cargo writing the lockfiles, of crates it
+    reads, where this machine has one: it changes the version lines alone,
+    and cargo takes every lockfile of it as it is. None where it holds or
+    there is no cargo."""
     cargo = shutil.which("cargo")
     if cargo is None:
         return None
     crates = {**helper_crates(), "rust-toolchain.toml": read_text("rust-toolchain.toml")}
     # The locks as cargo writes them, which hold no crate of the registry's.
     without = {path: text.replace("\n" + HELPER_ELSEWHERE, "") for path, text in helper_version_files(HELPER_BASE).items()}
-    repo = helper_repo(script, HELPER_BASE, {**crates, **without})
+    repo = helper_repo({BUMP_SH: script}, HELPER_BASE, {**crates, **without})
     home = {"HOME": os.environ.get("HOME", repo), "CARGO_NET_OFFLINE": "true"}
-    status, output = run_helper(repo, "0.1.0-rc.1", extra_env={**home, "REAL_CARGO": cargo})
+    status, output = run_in(repo, BUMP_SH, ["0.1.0-rc.1"], {**home, "REAL_CARGO": cargo})
     if status != 0:
-        return f"release.sh with this machine's cargo exits {status}: {output.strip()[-300:]}"
-    changed = helper_git(repo, "diff", "-U0", "HEAD~1", "0.1.0-rc.1").splitlines()
+        return f"bump.sh with this machine's cargo exits {status}: {output.strip()[-300:]}"
+    changed = helper_git(repo, "diff", "-U0").splitlines()
     lines = {line for line in changed if line[:1] in "+-" and line[:3] not in ("+++", "---")}
     if lines != {f'-version = "{HELPER_BASE}"', '+version = "0.1.0-rc.1"'}:
-        return f"release.sh with this machine's cargo tagged a commit changing {sorted(lines)}"
+        return f"bump.sh with this machine's cargo changes {sorted(lines)}"
     for at in ("", *(f"{one}/" for one in HELPER_BESIDE)):
         held = subprocess.run([cargo, "metadata", "--locked", "--format-version", "1", "--manifest-path", at + "Cargo.toml"],
                               cwd=repo, env={**helper_env(repo), **home}, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=60)
@@ -2281,51 +2177,13 @@ def helper_with_cargo(script):
     return None
 
 
-RELEASE_RULE = "RELEASE=" + BASH_RULE
-RELEASE_SH_MUTANTS = [
-    ("the rule without pre-releases", lambda t: t.replace(RELEASE_RULE, "RELEASE=" + BARE_RULE, 1)),
-    ("the rule unanchored at its end", lambda t: t.replace(RELEASE_RULE, RELEASE_RULE.replace("?$'", "?'"), 1)),
-    ("no LC_ALL=C", lambda t: t.replace('(LC_ALL=C; [[ "$VERSION" =~ $RELEASE ]])', '[[ "$VERSION" =~ $RELEASE ]]', 1)),
-    (
-        "the version unchecked",
-        lambda t: t.replace('(LC_ALL=C; [[ "$VERSION" =~ $RELEASE ]])', '(LC_ALL=C; [[ "$VERSION" =~ $RELEASE ]] || :)', 1),
-    ),
-    (
-        "uncommitted version edits let through",
-        lambda t: t.replace('if [ -n "$(git status --porcelain -- "${VERSION_FILES[@]}")" ]; then', "if false; then", 1),
-    ),
-    ("full.yml's run unread", lambda t: t.replace('if [ "$FULL_RUN" != "completed success" ]; then', "if false; then", 1)),
-    ("the workspace's advisories unread", lambda t: t.replace("if ! cargo deny --locked check advisories ||", "if", 1)),
-    ("the native client's advisories unread",
-     lambda t: t.replace("  ! cargo deny --manifest-path apps/prism/Cargo.toml --locked check advisories; then", "  false; then", 1)),
-    ("a lockfile left behind", lambda t: t.replace(" crates/teller/fuzz/Cargo.lock)", ")", 1)),
-    ("a bump on a moved HEAD", lambda t: t.replace('if [ "$(git rev-parse HEAD)" != "$HEAD_SHA" ]; then', "if false; then", 1)),
-    ("the bump's lines unread", lambda t: t.replace("""  ! grep -vxF "+version = """, """  : || ! grep -vxF "+version = """, 1)),
-    ("the bump's versions unread", lambda t: t.replace(' || ! all_declare "$BUMP"; then', "; then", 1)
-        .replace("""grep -vxF "+version = \\"$VERSION\\"" <<<""", """grep -vE '^[+]version = "[^"]*"$' <<<""", 1)),
-    ("the bump's modes unread", lambda t: t.replace("""  [ -z "$(awk '!(substr($1, 2) == $2 && $5 == "M")' <<< "$raw")" ] || return 1\n""", "", 1)),
-    ("the bump's files unread",
-     lambda t: t.replace("""  [ -z "$(grep -vxF -f <(printf '%s\\n' "${VERSION_FILES[@]}") <<< "$names")" ] || return 1\n""", "", 1)),
-    (
-        "the bump's parent unread",
-        lambda t: t.replace('if [ "$(git rev-parse "$BUMP^")" != "$HEAD_SHA" ] || ! version_only', "if ! version_only", 1),
-    ),
-    (
-        "the bump held to every version file",
-        lambda t: t.replace(
-            '[ -n "$names" ] || return 1',
-            """[ "$(LC_ALL=C sort <<< "$names")" = "$(printf '%s\\n' "${VERSION_FILES[@]}" | LC_ALL=C sort)" ] || return 1""",
-            1,
-        ),
-    ),
-    ("the push not atomic", lambda t: t.replace("git push --atomic origin", "git push origin", 1)),
-    ("the push naming HEAD", lambda t: t.replace('"$TAGGED:refs/heads/main"', "HEAD", 1)),
-    ("main's head unread before the proof", lambda t: t.replace("main_is_head || exit 1", ":", 1)),
-    ("main's head unread after the proof", lambda t: t.replace("if ! main_is_head; then", "if false; then", 1)),
-    ("an empty note let through", lambda t: t.replace(""" || ! grep -q '[^[:space:]]' <<<"$NOTE"; then""", "; then", 1)),
-    ("the tag without the note", lambda t: t.replace('-F "$TAG_MESSAGE"', '-m "Release $VERSION"')),
-    ("the note's size unbounded", lambda t: t.replace('if [ "$(wc -c <"$NOTES")" -gt "$NOTE_LIMIT" ]; then', "if false; then", 1)),
-    ("the note's lines cleaned up by git", lambda t: t.replace("git tag -a --cleanup=verbatim", "git tag -a")),
+BUMP_MUTANTS = [
+    ("the version unchecked", lambda t: t.replace('declared=$(scripts/release/version.sh "$bumped")', 'declared=$version', 1)),
+    ("a version that ends its own line", lambda t: t.replace('[ "$declared" = "$version" ] ||', ": ||", 1)),
+    ("a lockfile left out", lambda t: t.replace(" crates/teller/fuzz/Cargo.lock)", ")", 1)),
+    ("the lockfiles unread", lambda t: t.replace('sys.exit("\\n".join(wrong) or None)', "", 1)),
+    ("the version written in another line", lambda t: t.replace(r"(?m)(^\[workspace\.package\]\n(?:(?!\[).*\n)*?version = ", r"(?m)(^edition = ", 1)),
+    ("a commit of its own", lambda t: t + "git commit -qam bump\n"),
 ]
 
 
@@ -3170,9 +3028,10 @@ def graph_mode():
     failures += held(SCAFFOLD_SH, SCAFFOLD_MUTANTS, lambda script: scaffold_failure(script, version))
     failures += held(SCHEMA_SH, SCHEMA_MUTANTS, lambda script: manifest_steps_failure({SCHEMA_SH: script}, version))
     failures += held(MANIFEST_SH, MANIFEST_MUTANTS, lambda script: manifest_steps_failure({MANIFEST_SH: script}, version))
+    failures += held(BUMP_SH, BUMP_MUTANTS, bump_failure)
     failures += held(RELEASE_SH, RELEASE_SH_MUTANTS, helper_failure)
     failures += held(RELEASE_NOTE_SH, RELEASE_NOTE_MUTANTS, release_note_failure)
-    reason = helper_with_cargo(read_text(RELEASE_SH))
+    reason = bump_with_cargo(read_text(BUMP_SH))
     failures += [reason] if reason else []
     found, modes = manifest_mode_failures(version)
     failures += found
@@ -3184,13 +3043,13 @@ def graph_mode():
     accepted, no_versions = version_vectors()
     print(
         f"tag pipeline ok: release.yml, suites.yml's publication test, .goreleaser.yml and its rehearsal, CI's image builds and "
-        f"the Dockerfiles; the tag check run in {tags} cases, the scaffold and release.sh for {len(accepted)} versions and against "
+        f"the Dockerfiles; the tag check run in {tags} cases, the scaffold, bump.sh and release.sh for {len(accepted)} versions and against "
         f"{len(no_versions)}, release.json made and refused, the release note, and {modes} manifest-mode cases, under {range_locale()}, "
         f"{'with' if shutil.which('cargo') else 'without'} the real cargo; "
         f"{len(refused)} fixtures refused, and mutants: {len(MUTANTS)} of release.yml, {len(SUITES_MUTANTS)} of suites.yml, {len(CANDIDATE_MUTANTS)} of the images it runs on, {len(ADVISORIES_MUTANTS)} of security.yml, "
         f"{len(REHEARSAL_MUTANTS)} of codex-ci.yml, {len(CI_BUILD_MUTANTS)} of CI's image builds, {len(GORELEASER_MUTANTS)} of .goreleaser.yml, "
         f"{len(layers)} of the Dockerfiles, {len(VERSION_SH_MUTANTS)} of version.sh, {len(SCAFFOLD_MUTANTS)} of scaffold.sh, "
-        f"{len(SCHEMA_MUTANTS)} of schema.sh, {len(MANIFEST_MUTANTS)} of manifest.sh, {len(RELEASE_SH_MUTANTS)} of release.sh and "
+        f"{len(SCHEMA_MUTANTS)} of schema.sh, {len(MANIFEST_MUTANTS)} of manifest.sh, {len(BUMP_MUTANTS)} of bump.sh, {len(RELEASE_SH_MUTANTS)} of release.sh and "
         f"{len(RELEASE_NOTE_MUTANTS)} of release-note.sh; {vectors} manifest vectors and {versions} versions held to the rule, which "
         f"{len(RULE_MUTANTS)} other rules and {len(file_mutants)} mutants of the vector file fail"
     )
