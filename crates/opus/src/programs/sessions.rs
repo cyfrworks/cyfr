@@ -481,9 +481,11 @@ impl Opus {
             }
             // From here to where it is asked for nothing else comes between.
             let locus = self.loci.programs_now(live.athanor)?;
-            // The place was had anew since, and nothing is ready there. What may
+            // The place was had anew since. Nothing is ready there, or what is was
+            // let go of as the service was greeted, and nobody renews it. What may
             // run already is asked for by its name wherever it is.
-            if is_first && !asked.owner.is_ready_at(&locus) {
+            let owner = &asked.owner;
+            if is_first && !(owner.is_ready_at(&locus) && self.held.has(owner)) {
                 continue;
             }
             let backends = locus.backends()?;

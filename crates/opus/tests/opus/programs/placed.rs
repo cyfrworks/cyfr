@@ -474,6 +474,53 @@ async fn a_program_is_made_ready_again_for_whoever_opens_it() {
     }
 }
 
+/// The same where the place is another's before the service was told of the
+/// program at all: it is made ready there and opened there, and goes on past its
+/// lease as whatever else runs there does.
+#[tokio::test]
+async fn a_program_is_renewed_where_it_was_made_ready() {
+    let (group, folder) = (Group::new().await, Folder::new());
+    let places: Arc<dyn LocusPlaces> = Arc::new(group.clone());
+    let mut home = Home::at(group.at(ONE), (None, Some(places)), None, |parts| {
+        let opening = opening_in(&folder, None, &parts.domains(), &parts.clock).unwrap();
+        let base = Foundation::new(opening.store, opening.cap);
+        (AllowGate::default().over(base, parts), Some(opening.lease))
+    });
+    for nth in [1, 0] {
+        as_the(&mut home, nth);
+        home.creates(&shell()).await.unwrap();
+    }
+    let _speaks = home.speaks();
+    // Whatever was handed to the writer is done.
+    let is_written = async || {
+        let none = home.sanctum.store();
+        let none = none.write(arca::Lane::Normal, |_| Ok::<_, Refusal>(()));
+        none.await.unwrap();
+    };
+    let mut wrote = home.sanctum.store().signal(opus::PROGRAMS_CHANGED);
+    let mut opens = std::pin::pin!(home.opens("shell"));
+    tokio::select! {
+        biased;
+        wrote = wrote.changed() => wrote.unwrap(),
+        _ = &mut opens => panic!("it was opened before it was written down"),
+    }
+    is_written().await;
+    // From here it reads what the program is given, and tells the service then.
+    assert!(dropped::stops(&mut opens, 0).await.is_none());
+    is_written().await;
+    group.state().nodes[ONE].0.has(usual(), [7; 32]);
+    let other = person(people().seated[1]);
+    let opened = home.acts_as(&other, raw(&opening("shell"))).await;
+    opened.unwrap();
+    let session = opens.await.unwrap();
+    home.types("shell", session, "typed").await.unwrap();
+    tokio::time::pause();
+    tokio::time::sleep(Duration::from_secs(35)).await;
+    tokio::time::resume();
+    home.types("shell", session, "typed").await.unwrap();
+    assert_eq!(group.at(ONE).running().len(), 2);
+}
+
 /// What runs on such a node begins nothing that would ask for the place, and its
 /// lease is refused. It is asked for all the same, so whoever comes next finds it.
 /// Whoever asks about the program first, its person reads that what ran it started

@@ -488,6 +488,12 @@ impl Held {
         }
     }
 
+    /// Whether `owner` is still what its program runs as, and so is renewed.
+    pub(super) fn has(&self, owner: &Arc<Owner>) -> bool {
+        let runs = self.runs(&owner.of.server);
+        runs.is_some_and(|it| Arc::ptr_eq(&it, owner))
+    }
+
     /// The sessions whose process `owner` runs.
     pub(super) fn of_owner(&self, owner: &Arc<Owner>) -> Vec<Arc<Live>> {
         let is_its = |live: &Arc<Live>| {
