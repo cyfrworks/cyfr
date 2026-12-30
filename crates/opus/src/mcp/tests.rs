@@ -857,10 +857,11 @@ async fn a_session_that_is_over_was_asked_nothing_and_its_name_is_masked() {
 }
 
 /// A name's own text may run into another form of it: `abcdefg6` and then
-/// its hexadecimal, `6162636465666736`, sharing the `6`. The form that begins
-/// first is the one masked, and none of the name stands before a mask.
+/// its hexadecimal, `6162636465666736`, sharing the `6`. All that either
+/// covers is one mask: no piece of the name or of its hexadecimal stands
+/// beside it.
 #[tokio::test(start_paused = true)]
-async fn a_session_name_that_runs_into_its_own_encoding_is_masked_from_its_first_byte() {
+async fn a_session_name_that_runs_into_its_own_encoding_is_one_mask_with_it() {
     let (http, _) = older_in("abcdefg6", |_| Ok(response(400, "", "")));
     let (greeted, _) = greets(&http).await.unwrap();
     let schema = Value::Object(Members::new());
@@ -877,7 +878,7 @@ async fn a_session_name_that_runs_into_its_own_encoding_is_masked_from_its_first
         numbers: &numbers,
     };
     let used = client.uses(&greeted, &what, soon()).await.unwrap();
-    assert_eq!(used.content, r#"{"you are":"[REDACTED]162636465666736"}"#);
+    assert_eq!(used.content, r#"{"you are":"[REDACTED]"}"#);
 }
 
 /// Lists over what `responds`.

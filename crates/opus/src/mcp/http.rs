@@ -133,14 +133,14 @@ impl Body {
     }
 }
 
-/// `bytes` without the session's name, gone through once: at each byte the
-/// longest form of the name that begins there is masked. Where two forms of
-/// it overlap, as its own text and its hexadecimal may, that is the one that
-/// begins first, so none of the name stands before a mask.
+/// `bytes` without the session's name: every byte that a form of the name
+/// covers is masked. Where two forms of it overlap, as its own text and its
+/// hexadecimal may, they are one mask, and no piece of either stands beside
+/// it.
 fn masked(masks: &Forms, bytes: &[u8]) -> Vec<u8> {
-    let mut stream = masks.stream();
-    let mut masked = stream.push(bytes);
-    masked.extend(stream.finish());
+    let mut lagging = masks.lagging();
+    let mut masked = lagging.push(bytes);
+    masked.extend(lagging.finish());
     masked
 }
 
