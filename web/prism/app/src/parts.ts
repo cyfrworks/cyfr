@@ -105,6 +105,8 @@ export class Choices {
   known = false;
   readonly #none: string;
   readonly #shown: ((isAnother: boolean) => void)[] = [];
+  /** What each is called by now, of the list there is. */
+  #words: () => readonly Choice[] = () => [];
   #last: unknown;
 
   /** `none` is said where there is nothing to choose. */
@@ -112,14 +114,25 @@ export class Choices {
     this.#none = none;
   }
 
-  async offer(coming: Promise<readonly Choice[]>): Promise<void> {
+  /** Has the list that is `coming` be what there is to choose from: as it is, or by what says what each is called whenever that is asked. */
+  async offer(coming: Promise<readonly Choice[] | (() => readonly Choice[])>): Promise<void> {
     this.#last = coming;
     this.#tell([], "Loading…", false, true);
-    const [now, says, known] = await coming.then(
-      (now): [readonly Choice[], string, boolean] => [apart(now), now.length === 0 ? this.#none : "", true],
-      (): [readonly Choice[], string, boolean] => [[], "This list could not be read.", false],
-    );
-    if (this.#last === coming) this.#tell(now, says, known);
+    const now = await coming.catch(() => undefined);
+    if (this.#last !== coming) return;
+    if (now === undefined) return this.#tell([], "This list could not be read.", false);
+    this.#words = typeof now === "function" ? now : () => now;
+    this.#says();
+  }
+
+  /** Calls each what it is called by now. It is the same list, and what was chosen of it stays chosen. */
+  anew(): void {
+    if (this.known) this.#says();
+  }
+
+  #says(): void {
+    const now = this.#words();
+    this.#tell(apart(now), now.length === 0 ? this.#none : "", true);
   }
 
   /** `show` is told of each change, and whether it is another list than the one there was. */
