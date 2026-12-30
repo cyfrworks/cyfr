@@ -549,9 +549,9 @@ func TestRestoreSharesTheStacksLock(t *testing.T) {
 	}
 }
 
-// A snapshot's compose file that does not give the cyfr service .env
-// refuses before any part lands: nothing would bar a start. The two files
-// go back as they were, which lowers the bar.
+// A snapshot's compose file that gives cyfrd the bar from nowhere is refused
+// before any part lands: nothing would bar a start. The files go back as they
+// were, and the bar with them.
 func TestRestoreRefusesAConfigurationTheBarCannotReach(t *testing.T) {
 	r := newRestoreScenario(t, shippedCompose(t), nil, nil)
 	r.edit(".env", editedEnv)
@@ -559,7 +559,7 @@ func TestRestoreRefusesAConfigurationTheBarCannotReach(t *testing.T) {
 	r.answer("config.nobar", "")
 	before := read(t, filepath.Join(r.project, "docker-compose.yml"))
 	out, err := r.restore(true)
-	if err == nil || !strings.Contains(err.Error(), "does not take CYFR_RESTORE_INCOMPLETE from .env") || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
+	if err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	r.stoppedUndeclared()
@@ -719,7 +719,7 @@ func TestARestoreLeftStoppedSaysTheBuildsAreNotStarted(t *testing.T) {
 	}
 }
 
-// restoreBarred reads the bar as compose gives it to cyfrd: the last assignment, in any form, quoted or not; withBarrier
+// restoreBarred reads .env's bar as compose gives it to cyfrd: the last assignment, in any form, quoted or not; withBarrier
 // takes every earlier assignment out, in any form, so the one it writes is
 // the only one.
 func TestRestoreBarReadsEveryAssignment(t *testing.T) {

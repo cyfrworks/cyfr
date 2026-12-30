@@ -35,6 +35,11 @@ const (
 	resolvedFront = "compose.resolved."
 )
 
+// RestoreRecord is the file of the project directory in which `cyfr restore`
+// says that it is not through: the bar it sets (CYFR_RESTORE_INCOMPLETE), which
+// docker-compose.yml gives cyfrd from there.
+const RestoreRecord = stateDir + "/restore.env"
+
 // Receipts are kept at least this long and at least this many, for the
 // status's last outcome and the recovery of an operation whose receipt
 // was written before its journal was removed.

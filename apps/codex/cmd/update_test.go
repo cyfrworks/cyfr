@@ -1472,15 +1472,22 @@ func TestUpdateRefusesAnUnknownSettingAddedAfterTheOffer(t *testing.T) {
 // A restore that has not been declared refuses the update before anything
 // is pulled or stopped.
 func TestUpdateRefusesAnUndeclaredRestore(t *testing.T) {
-	s := newUpdateScenario(t, shippedCompose(t), map[string]string{restoreBarrier: "/p/backups/20261016T120000Z"})
-	out, err := s.run(context.Background())
-	if err == nil || !strings.Contains(err.Error(), "has not finished") || !strings.Contains(err.Error(), "cyfr restore /p/backups/20261016T120000Z") {
-		t.Fatalf("update answered %v\n%s", err, out)
-	}
-	s.nothingStopped()
-	s.noBackups()
-	if s.hasCall("pull ") || s.hasCall("SCAFFOLD FETCH "+testVersion) {
-		t.Errorf("the update pulled or fetched the scaffold before refusing:\n%s", strings.Join(s.log(), "\n"))
+	const bar = restoreBarrier + "=/p/backups/20261016T120000Z\n"
+	for in, text := range map[string]string{access.RestoreRecord: bar, ".env": scenarioEnv + bar} {
+		s := newUpdateScenario(t, shippedCompose(t), nil)
+		if err := os.MkdirAll(filepath.Dir(in), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		s.edit(in, text)
+		out, err := s.run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "has not finished ("+restoreBarrier+" is set in "+in+")") || !strings.Contains(err.Error(), "cyfr restore /p/backups/20261016T120000Z") {
+			t.Fatalf("with the bar in %s, update answered %v\n%s", in, err, out)
+		}
+		s.nothingStopped()
+		s.noBackups()
+		if s.hasCall("pull ") || s.hasCall("SCAFFOLD FETCH "+testVersion) {
+			t.Errorf("the update pulled or fetched the scaffold before refusing:\n%s", strings.Join(s.log(), "\n"))
+		}
 	}
 }
 

@@ -177,7 +177,7 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 	}
 	got := serviceSetting(config.Services[access.CyfrService].Environment, restoreBarrier)
 	if got != r.dir {
-		t.Fatalf("snapshot compose is live over post-update data, but real Compose gives boot %s=%q; host .env is barred and declaration never ran", restoreBarrier, got)
+		t.Fatalf("snapshot compose is live over post-update data, but real Compose gives boot %s=%q; the record bars it and declaration never ran", restoreBarrier, got)
 	}
 
 	// Run to its end, the restore refuses the snapshot whose compose file
@@ -186,7 +186,7 @@ func TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.answer("config.nobar", "")
-	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "does not take CYFR_RESTORE_INCOMPLETE from .env") {
+	if out, err := r.restore(true); err == nil || !strings.Contains(err.Error(), "takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env") {
 		t.Fatalf("restore answered %v\n%s", err, out)
 	}
 	if got := read(t, filepath.Join(r.project, "docker-compose.yml")); got != before {
@@ -209,8 +209,7 @@ func TestRestoreReadsTheConfigurationComposeThenRuns(t *testing.T) {
 		t.Run(cmp.Or(override, "none"), func(t *testing.T) {
 			t.Chdir(t.TempDir())
 			at := t.TempDir()
-			// Of what was there before, only .env is as the restore reads it.
-			held := map[string]string{composeName: "services: {before: {image: before}}\n", ".env": restoreBarrier + "=/snapshot\n", "beside.yml": "services: {beside: {image: beside, volumes: ['./own:/own']}}\n"}
+			held := map[string]string{composeName: "services: {before: {image: before}}\n", ".env": "", access.RestoreRecord: restoreBarrier + "=/snapshot\n", "beside.yml": "services: {beside: {image: beside, volumes: ['./own:/own']}}\n"}
 			saved := map[string]string{composePart: base, locusEnvFile: "LOCUS_OF_THE_SNAPSHOT=1\n"}
 			parts := map[string]bool{composePart: true, locusEnvFile: true}
 			if override != "" {
@@ -224,6 +223,9 @@ services:
     env_file: !override [{path: .env.locus, required: true}]
     volumes: ["../elsewhere:` + keptRoot + `"]
 `
+			}
+			if err := os.Mkdir(filepath.Dir(access.RestoreRecord), 0700); err != nil {
+				t.Fatal(err)
 			}
 			for dir, files := range map[string]map[string]string{".": held, at: saved} {
 				for name, content := range files {

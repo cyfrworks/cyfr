@@ -399,7 +399,7 @@ func TestARestoreRefusesAStackItCannotWrite(t *testing.T) {
 			r.editService("locus", func(locus map[string]any) { locus["image"] = "" })
 		}, "no locus service with an image"},
 		"a CYFR that takes no bar": {func(r *restoreScenario) { r.answer("config.nobar", "") },
-			"the cyfrd service does not take CYFR_RESTORE_INCOMPLETE from .env"},
+			"the cyfrd service takes CYFR_RESTORE_INCOMPLETE neither from .cyfr/restore.env nor from .env"},
 		"no teller": {func(r *restoreScenario) { r.editService("teller", nil) },
 			"the stack's configuration has no teller service"},
 	} {
