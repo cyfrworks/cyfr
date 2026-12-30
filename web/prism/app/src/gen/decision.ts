@@ -19,6 +19,7 @@ export interface Decision {
   class?: string;
   decision: number;
   ended_at?: number;
+  more?: number;
   operation: string;
 }
 

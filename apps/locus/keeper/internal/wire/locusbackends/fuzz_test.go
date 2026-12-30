@@ -166,11 +166,11 @@ func FuzzTheBodyReaders(f *testing.F) {
 			f.Add(m)
 		}
 	}
-	for _, b := range [][]byte{nil, []byte("null"), []byte("[]"), []byte(`{"version":12}`),
+	for _, b := range [][]byte{nil, []byte("null"), []byte("[]"), []byte(`{"version":13}`),
 		[]byte(strings.Repeat("[", wirejson.MaxDepth+1) + strings.Repeat("]", wirejson.MaxDepth+1)),
-		[]byte(`{"version":12,"version":12}`), []byte(`{"version":9e999999}`), []byte(`{"version":-0}`),
-		[]byte(`{"version":18446744073709551616,"type":"hello"}`), []byte(`{"version":12,"type":"\ud800"}`),
-		append([]byte(`{"version":12,"type":"`), bytes.Repeat([]byte("a"), MaxControlBytes)...)} {
+		[]byte(`{"version":13,"version":13}`), []byte(`{"version":9e999999}`), []byte(`{"version":-0}`),
+		[]byte(`{"version":18446744073709551616,"type":"hello"}`), []byte(`{"version":13,"type":"\ud800"}`),
+		append([]byte(`{"version":13,"type":"`), bytes.Repeat([]byte("a"), MaxControlBytes)...)} {
 		f.Add(b)
 	}
 	refused := func(t *testing.T, reader string, err *ReadError) {

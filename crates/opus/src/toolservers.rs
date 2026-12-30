@@ -47,6 +47,7 @@ use crate::core::Url;
 use crate::core::tools::{self, Declared};
 use crate::locus::random;
 use crate::mcp::client::{Client, Greeted, Use, Used};
+use crate::mcp::message::TOO_LONG;
 use crate::mcp::{Unanswered, marks};
 use crate::ops::toolserver::{Address, At, Attached, Kept, ServerState};
 use crate::ops::{
@@ -146,6 +147,12 @@ const UNCERTAIN: Refusal = Refusal::new(
     Class::Uncertain,
     Reason::new("tool_use_uncertain"),
     "The server may or may not have done this: its answer was lost.",
+);
+/// It answered, with more than says anything here.
+const UNREAD: Refusal = Refusal::new(
+    Class::Uncertain,
+    Reason::new("tool_use_unread"),
+    "The server may or may not have done this: it answered more than CYFR reads.",
 );
 
 /// The most servers of one person: a list of them is one answer.
@@ -657,9 +664,8 @@ impl ToolServers<'_> {
                 let url = tools::address(&address.url, listed)?;
                 // A name is looked up before each request. What is an
                 // address already is refused here.
-                let literal = url.literal();
-                if literal.is_some_and(|it| egress.pick(url.name(), [it]).is_none()) {
-                    return Err(reach::NOT_REACHED);
+                if let Some(literal) = url.literal() {
+                    reach::picked(egress, &url, &[literal])?;
                 }
                 let attached = address.attached.as_ref().map(|attached| {
                     let (header, _) = placed(attached)?;
@@ -835,6 +841,7 @@ impl ToolServers<'_> {
             used = client.uses(&greeted, &what, until).await;
         }
         used.map_err(|why| match why {
+            Unanswered::Lost(why) if why == TOO_LONG => UNREAD,
             Unanswered::Lost(_) => UNCERTAIN,
             why => unanswered(why),
         })

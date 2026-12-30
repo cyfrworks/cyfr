@@ -20,6 +20,12 @@
           },
           "most": {
             "run": {
+              "input": {
+                "$repeat": [
+                  "a",
+                  4096
+                ]
+              },
               "next": 9007199254740991,
               "output": {
                 "$repeat": [
@@ -28,11 +34,13 @@
                 ]
               },
               "run": {
+                "answered": "err",
                 "call_refusal": "call_arguments_too_large",
                 "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "ended_at": 9007199254740991,
                 "entry": "r:local.http",
                 "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                 "origin": "feed",
                 "parent": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "reason": {
@@ -44,7 +52,8 @@
                 "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "standing": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
                 "started_at": 9007199254740991,
-                "state": "uncertain"
+                "state": "uncertain",
+                "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
               },
               "uncertain": {
                 "$repeat": [
@@ -204,11 +213,13 @@
                 "$repeat": [
                   [
                     {
+                      "answered": "err",
                       "call_refusal": "call_arguments_too_large",
                       "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "ended_at": 9007199254740991,
                       "entry": "r:local.http",
                       "function": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                      "input": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
                       "origin": "feed",
                       "parent": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "reason": {
@@ -220,7 +231,8 @@
                       "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "standing": "std_01a09fee-07cc-791f-a598-e7f90608c9e2",
                       "started_at": 9007199254740991,
-                      "state": "uncertain"
+                      "state": "uncertain",
+                      "thread": "thr_01a09fee-045b-770b-b745-a62792bb8798"
                     }
                   ],
                   50
@@ -239,7 +251,7 @@
         {
           "args": {
             "before": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
-            "entry": "r:local.http",
+            "named": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             "open": true
           },
           "expect": "accepted",
@@ -255,7 +267,7 @@
         {
           "args": [
             "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
-            "r:local.http",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
             true
           ],
           "expect": "refused",
@@ -311,49 +323,42 @@
         {
           "args": {},
           "expect": "accepted",
-          "why": "entry left out"
+          "why": "named left out"
         },
         {
           "args": {
-            "entry": null
+            "named": null
           },
           "expect": "refused",
-          "why": "entry null"
+          "why": "named null"
         },
         {
           "args": {
-            "entry": ""
+            "named": ""
           },
           "expect": "refused",
-          "why": "entry empty"
+          "why": "named empty"
         },
         {
           "args": {
-            "entry": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "named": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
           "expect": "refused",
-          "why": "entry one character past its most"
+          "why": "named one character past its most"
         },
         {
           "args": {
-            "entry": "r:local.httpaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+            "named": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
           },
-          "expect": "refused",
-          "why": "entry its example drawn out past its most"
+          "expect": "accepted",
+          "why": "named at its most"
         },
         {
           "args": {
-            "entry": "x"
+            "named": 1
           },
           "expect": "refused",
-          "why": "entry of another kind"
-        },
-        {
-          "args": {
-            "entry": 1
-          },
-          "expect": "refused",
-          "why": "entry a number"
+          "why": "named a number"
         },
         {
           "args": {},
@@ -608,6 +613,7 @@
           },
           "most": {
             "ended": {
+              "answered": "err",
               "run": "exec_01a09fee-07cc-791f-a598-e7f90608c9e2",
               "state": "uncertain"
             }
@@ -714,6 +720,7 @@
         },
         "most": {
           "state": {
+            "answered": "err",
             "card": "card_01a09fee-07cc-791f-a598-e7f90608c9e2",
             "state": "uncertain"
           }

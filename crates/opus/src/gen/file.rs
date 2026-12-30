@@ -148,6 +148,12 @@ pub mod file {
             skip_serializing_if = "Option::is_none"
         )]
         pub seen: Option<u64>,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub whole: Option<String>,
     }
     ::prima::object_only!(FileDeleteArgs);
     impl ::std::fmt::Debug for FileDeleteArgs {
@@ -165,6 +171,9 @@ pub mod file {
                     0,
                     9007199254740991,
                 )?;
+            }
+            if let Some(value) = &self.whole {
+                ::prima::op::check_text("whole", value, 71, 71)?;
             }
             Ok(())
         }
@@ -203,10 +212,14 @@ pub mod file {
                 arg: "path",
                 kind: "file",
             }),
-            labels: &[("path", "File"), ("seen", "Changed from")],
+            labels: &[
+                ("path", "File"),
+                ("seen", "Changed from"),
+                ("whole", "All of it"),
+            ],
             summary: "Delete a file or a folder of yours.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"path\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"path\":{\"description\":\"File\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"seen\":{\"description\":\"Changed from\",\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"},\"whole\":{\"description\":\"All of it\",\"maxLength\":71,\"minLength\":71,\"type\":\"string\"}},\"required\":[\"path\"],\"type\":\"object\"}",
             ),
             title: "Delete this",
             sentence: None,
@@ -229,6 +242,12 @@ pub mod file {
         )]
         pub after: Option<String>,
         pub folder: String,
+        #[serde(
+            default,
+            deserialize_with = "::prima::op::present",
+            skip_serializing_if = "Option::is_none"
+        )]
+        pub whole: Option<bool>,
     }
     ::prima::object_only!(FileListArgs);
     impl ::std::fmt::Debug for FileListArgs {
@@ -257,6 +276,12 @@ pub mod file {
                 skip_serializing_if = "Option::is_none"
             )]
             next: Option<String>,
+            #[serde(
+                default,
+                deserialize_with = "::prima::op::present",
+                skip_serializing_if = "Option::is_none"
+            )]
+            whole: Option<Whole>,
         },
     }
     ::prima::object_only!(FileListAnswer);
@@ -282,10 +307,10 @@ pub mod file {
             reduces_authority: ::prima::op::Reduces::No,
             recorded: false,
             resource: None,
-            labels: &[("after", "After"), ("folder", "Folder")],
+            labels: &[("after", "After"), ("folder", "Folder"), ("whole", "All of it")],
             summary: "What is in a folder of your files.",
             args_schema: Some(
-                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":255,\"minLength\":1,\"type\":\"string\"},\"folder\":{\"description\":\"Folder\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"}},\"required\":[\"folder\"],\"type\":\"object\"}",
+                "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":255,\"minLength\":1,\"type\":\"string\"},\"folder\":{\"description\":\"Folder\",\"maxLength\":1024,\"minLength\":5,\"type\":\"string\"},\"whole\":{\"description\":\"All of it\",\"type\":\"boolean\"}},\"required\":[\"folder\"],\"type\":\"object\"}",
             ),
             title: "Files",
             sentence: None,
@@ -469,9 +494,14 @@ pub mod file {
     impl ::prima::op::Bounded for FileOfferArgs {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("files", self.files.len(), 1, 32)?;
-            for item in &self.files {
-                ::prima::op::check_text("files", item, 5, 1024)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_text("files", item, 5, 1024)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             ::prima::op::check_written("to", &self.to, 40, 40)?;
             Ok(())
@@ -796,7 +826,7 @@ pub mod file {
                     9007199254740991,
                 )?;
             }
-            ::prima::op::Bounded::check(&self.content)?;
+            ::prima::op::check_within("content", &self.content)?;
             ::prima::op::check_text("path", &self.path, 5, 1024)?;
             if let Some(value) = &self.seen {
                 ::prima::op::check_integer(
@@ -993,7 +1023,7 @@ pub mod file {
                     ::prima::op::check_text("folder", held, 1, 255)?;
                 }
                 Self::File(held) => {
-                    ::prima::op::Bounded::check(held)?;
+                    ::prima::op::check_within("file", held)?;
                 }
             }
             Ok(())
@@ -1048,9 +1078,14 @@ pub mod file {
                 9007199254740991,
             )?;
             ::prima::op::check_len("files", self.files.len(), 1, 32)?;
-            for item in &self.files {
-                ::prima::op::Bounded::check(item)?;
-            }
+            ::prima::op::check_each(
+                "files",
+                &self.files,
+                |item| {
+                    ::prima::op::check_within("files", item)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_written("from", &self.from, 40, 40)?;
             ::prima::op::check_written("offer", &self.offer, 40, 40)?;
             ::prima::op::check_integer(
@@ -1111,6 +1146,37 @@ pub mod file {
                     ::prima::op::check_text("base64", held, 0, 43692)?;
                 }
             }
+            Ok(())
+        }
+    }
+    #[derive(Clone, PartialEq, ::serde::Deserialize, ::serde::Serialize)]
+    #[serde(remote = "Self", deny_unknown_fields)]
+    pub struct Whole {
+        pub digest: String,
+        pub files: u64,
+        pub size: u64,
+    }
+    ::prima::object_only!(Whole);
+    impl ::std::fmt::Debug for Whole {
+        fn fmt(&self, f: &mut ::std::fmt::Formatter<'_>) -> ::std::fmt::Result {
+            f.write_str("Whole")
+        }
+    }
+    impl ::prima::op::Bounded for Whole {
+        fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
+            ::prima::op::check_text("digest", &self.digest, 71, 71)?;
+            ::prima::op::check_integer(
+                "files",
+                i128::from(self.files),
+                0,
+                9007199254740991,
+            )?;
+            ::prima::op::check_integer(
+                "size",
+                i128::from(self.size),
+                0,
+                9007199254740991,
+            )?;
             Ok(())
         }
     }
