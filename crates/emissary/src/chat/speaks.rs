@@ -214,38 +214,37 @@ impl Round {
         let (home, thread) = (&self.voice.home, on.thread);
         let voice = self.voice.until(&passed);
         let _one = home.opened();
-        // Whether something may be owed of what cannot be read any more: what
-        // came while its person did not write.
-        let mut is_behind = false;
+        // Whether it was just told that there is something: what it missed
+        // besides is said with that.
+        let mut is_noticed = false;
         if owes {
             match self.tells_owed(&voice).await {
-                Some(was_behind) => is_behind = was_behind,
+                Some(noticed) => is_noticed = noticed,
                 None => return,
             }
         }
         let (mut reading, mut last) = (self.reads_thread(on, &voice), on);
         while let Some(read) = reading.next().await {
-            let waited = match read {
+            let goes_on = match read {
                 Read::Item(Event { seq, data }) => {
-                    last = Told { thread, seq };
+                    (last, is_noticed) = (Told { thread, seq }, false);
                     match told(&data) {
                         Some(body) => self.says(&voice, last, body, Owed::Whole).await,
                         None => {
                             let said = What::Item(last);
                             self.chat.settles(&voice, said, None, None).await;
-                            Some(false)
+                            Some(())
                         }
                     }
                 }
-                Read::Gap if std::mem::take(&mut is_behind) => {
+                Read::Gap if std::mem::take(&mut is_noticed) => Some(()),
+                Read::Gap => {
                     last.seq.0 += 1;
                     self.owes_notice(&voice, last).await
                 }
-                Read::Gap => Some(false),
             };
-            match waited {
-                Some(waited) => is_behind |= waited,
-                None => break,
+            if goes_on.is_none() {
+                break;
             }
         }
         if !voice.over.is_cancelled() {
@@ -266,7 +265,8 @@ impl Round {
     }
 
     /// Tells the chat what it is owed of the items it was told of before, and
-    /// whether there was any that could be read. None once `voice` is over.
+    /// whether the notice was all of one that it could be told. None once
+    /// `voice` is over.
     async fn tells_owed(&self, voice: &Voice) -> Option<bool> {
         let store = self.voice.home.sanctum.store();
         let owed = loop {
@@ -275,26 +275,29 @@ impl Round {
                 Err(_) => voice.waits().await.then_some(())?,
             }
         };
-        let mut is_behind = false;
+        let mut is_noticed = false;
         for (said, owed) in owed {
             let (What::Item(at), Some(owed)) = (said, owed) else {
                 continue;
             };
             if owed != Owed::Whole {
                 self.says(voice, at, String::new(), Owed::Notice).await?;
+                is_noticed = true;
                 continue;
             }
             match self.reads_again(at, voice).await {
                 Again::Said(body) => {
                     self.says(voice, at, body, owed).await?;
-                    is_behind = true;
                 }
                 // It is in CYFR still, or nobody can say what it was.
-                Again::Gone => drop(self.owes_notice(voice, at).await?),
+                Again::Gone => {
+                    self.owes_notice(voice, at).await?;
+                    is_noticed = true;
+                }
                 Again::Unknown => {}
             }
         }
-        (!voice.over.is_cancelled()).then_some(is_behind)
+        (!voice.over.is_cancelled()).then_some(is_noticed)
     }
 
     /// What the chat was told of the item `at`, which has been there: it is
@@ -321,21 +324,21 @@ impl Round {
 
     /// Tells the chat in the place of the item `at` that there is something,
     /// which is all it is owed from here on. It answers as `says` does.
-    async fn owes_notice(&self, voice: &Voice, at: Told) -> Option<bool> {
+    async fn owes_notice(&self, voice: &Voice, at: Told) -> Option<()> {
         let owed = Some(Owed::Notice);
         self.chat.settles(voice, What::Item(at), owed, None).await;
         self.says(voice, at, String::new(), Owed::Notice).await
     }
 
     /// Tells the chat what is `owed` of the item `at`, whose text is `body`,
-    /// however long it is until the platform may take it, and whether that
-    /// had to wait until its person wrote. None once `voice` is over.
-    async fn says(&self, voice: &Voice, at: Told, body: String, mut owed: Owed) -> Option<bool> {
+    /// however long it is until the platform may take it. None once `voice` is
+    /// over.
+    async fn says(&self, voice: &Voice, at: Told, body: String, mut owed: Owed) -> Option<()> {
         let (said, out) = (What::Item(at), text(self.chat.paired.chat.clone(), body));
         let mut waited = false;
         while voice.may_write().await {
             match self.tells(voice, said, &out, owed).await {
-                Next::Done => return Some(waited),
+                Next::Done => return Some(()),
                 Next::Later(then) => {
                     // The next opening has to know as well.
                     if !waited && then == Owed::Whole {
@@ -500,6 +503,8 @@ impl Round {
             return;
         };
         while let Some(item) = reading.next().await {
+            // Every change of a card is sent again, from wherever it is read:
+            // there is no gap in them, and nothing is to be made up for.
             let Read::Item(Event { data, .. }) = item else {
                 continue;
             };

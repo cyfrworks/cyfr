@@ -56,7 +56,8 @@ struct Events {
 }
 
 /// The events of `grant`'s thread from after `after`, or from as far back as
-/// the stream goes.
+/// the stream goes. A chat is told only what was said and done from it: where
+/// all of that is one page, it missed nothing, however much else happened here.
 pub(crate) async fn open(
     store: Store,
     grant: Grant<ThreadEvents>,
@@ -75,8 +76,12 @@ pub(crate) async fn open(
         let first = threads::head(&rows, thread)?.0.saturating_sub(window);
         match after {
             None => Ok(Seq(first)),
-            Some(after) if after.0 < first => Err(GAP),
-            Some(after) => Ok(after),
+            Some(after) if after.0 >= first => Ok(after),
+            Some(after) if held.standing().is_some() => {
+                let its = page(&rows, &held, after)?.len() as u64;
+                if its < PAGE { Ok(after) } else { Err(GAP) }
+            }
+            Some(_) => Err(GAP),
         }
     });
     let after = after.await?;

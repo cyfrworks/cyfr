@@ -498,7 +498,8 @@ fn sends(
 /// Keeps the `word` that the platform says of `message`, which was sent to the
 /// chat of `channel`, and what is owed of what it is a part of from there on.
 /// The first word said of a part stands: a platform may say one twice, and
-/// late.
+/// late. Once its platform can say nothing of it any more it is nobody's,
+/// whether or not anything was sent there since.
 pub(crate) async fn hears(
     store: &Store,
     channel: StandingId,
@@ -507,10 +508,10 @@ pub(crate) async fn hears(
 ) -> Result<Heard, StoreError> {
     let hears = store.write(Lane::Normal, move |tx| {
         let (rows, channel) = (tx.home::<EmissaryTables>(), channel.to_string());
-        let this = [
-            ("channel", Value::Text(&channel)),
-            ("message", Value::Text(&message)),
-        ];
+        let of_channel = ("channel", Value::Text(&channel));
+        let now = i64::try_from(tx.now().0).map_err(|_| StoreError::Internal)?;
+        rows.run(ENDS_PAST, [of_channel, ("now", Value::Integer(now))])?;
+        let this = [of_channel, ("message", Value::Text(&message))];
         let Some(part) = rows.one::<Part>(SENT, this)? else {
             let before: Vec<Part> = rows.many(SENT_BEFORE, this)?;
             let is_its = !before.is_empty();
@@ -869,6 +870,30 @@ mod tests {
             assert_eq!(hears(one, message, Word::Arrived).await, Heard::Nothing);
         }
         assert_eq!(hears(one, "b", Word::Failed).await, Heard::NotIts);
+    }
+
+    /// Nor does it take another message to be sent there for that.
+    #[tokio::test]
+    async fn a_message_is_known_no_longer_than_that_in_a_chat_nothing_goes_to() {
+        let clock = arca::testkit::clock();
+        let domains = [sanctum::DOMAIN, crate::DOMAIN];
+        let store = arca::testkit::opening_with_domains(&clock, &domains).store;
+        let channel = StandingId::mint(1, [1; 10]);
+        let until = store.now().0 + 10;
+        for (n, message, until) in [(1, "a", until), (2, "b", until), (3, "c", until + 1)] {
+            let said = What::Card(CardId::mint(1, [n; 10]));
+            let sent = sent(0, &[message], Some(until));
+            tells(&store, channel, said, None, sent).await.unwrap();
+        }
+        let hears = async |message: &str| {
+            let heard = hears(&store, channel, message.to_owned(), Word::Failed).await;
+            heard.unwrap()
+        };
+        clock.advance_ms(10);
+        assert_eq!(hears("a").await, LOST);
+        clock.advance_ms(1);
+        assert_eq!(hears("b").await, Heard::NotIts);
+        assert_eq!(hears("c").await, LOST);
     }
 
     #[tokio::test]

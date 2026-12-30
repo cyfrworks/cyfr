@@ -1985,6 +1985,37 @@ async fn a_reader_who_missed_more_than_is_sent_again_is_told_so() {
     assert_eq!(from(1).await.map(drop).unwrap_err().class, Class::Stale);
 }
 
+/// A chat reads what was said and done from it alone. However much else its
+/// person says in the same thread, it missed nothing by that; more of its own
+/// than is read at once it did.
+#[tokio::test]
+async fn a_chat_misses_nothing_by_what_is_said_elsewhere() {
+    let home = home(Scripted::default());
+    let chat = channel(prima::StandingId::mint(1, [1; 10]), me());
+    let says = async |who: &Caller, from: usize, many: usize| {
+        for number in from..from + many {
+            let key = format!("k{number}");
+            let sent = home.send(who, &key, json!({ "body": "Hi" })).await;
+            assert!(sent.is_ok());
+        }
+    };
+    let thread = home.say("k", "Hello").await;
+    says(&chat, 0, 1).await;
+    let whole = home.events(&chat, thread, None).await.unwrap();
+    let its = waiting(&mut { whole }).await;
+    assert!(!its.is_empty());
+    says(&person(me()), 1, 510).await;
+    let from = async |who: &Caller| home.events(who, thread, Some(Seq(1))).await;
+    assert_eq!(waiting(&mut from(&chat).await.unwrap()).await, its);
+    let missed = from(&person(me())).await.map(drop);
+    assert_eq!(missed.unwrap_err().class, Class::Stale);
+
+    says(&chat, 511, 100).await;
+    says(&person(me()), 611, 510).await;
+    let missed = from(&chat).await.map(drop);
+    assert_eq!(missed.unwrap_err().class, Class::Stale);
+}
+
 #[tokio::test]
 async fn what_was_said_and_done_is_captured_with_what_it_was_drawn_from() {
     let elsewhere = ScopeId::Shared(people().thread);
