@@ -235,31 +235,6 @@ fn pressed(of: &Value) -> Option<Heard> {
     })
 }
 
-/// `text` with nothing in it that Discord takes for markup: it shows what a
-/// backslash is before as it is. An address is left whole, since Discord reads
-/// one as it stands, backslash and all.
-pub(crate) fn escaped(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    let (mut rest, mut begins_line) = (text, true);
-    while let Some(c) = rest.chars().next() {
-        if rest.starts_with("https://") || rest.starts_with("http://") {
-            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
-            out.push_str(&rest[..end]);
-            (rest, begins_line) = (&rest[end..], false);
-            continue;
-        }
-        let marks = matches!(c, '\\' | '*' | '_' | '~' | '`' | '|' | '[' | '<');
-        let marks_line = begins_line && matches!(c, '#' | '-' | '>');
-        if marks || marks_line {
-            out.push('\\');
-        }
-        out.push(c);
-        begins_line = c == '\n' || begins_line && c == ' ';
-        rest = &rest[c.len_utf8()..];
-    }
-    out
-}
-
 fn button(button: &Button) -> Value {
     let style: u64 = match button.press.verdict {
         ChatVerdict::Deny => 4,

@@ -776,6 +776,68 @@ async fn a_card_no_message_holds_whole_is_not_allowed_from_its_chat() {
     }
 }
 
+/// A card that a chat was shown is the same one to it wherever its person is
+/// signed in since: what may be answered there, and how much of it was told,
+/// is of the card alone. The address of CYFR goes with one that has room for it.
+#[tokio::test]
+async fn where_somebody_is_signed_in_changes_nothing_of_a_card_in_a_chat() {
+    let home = home();
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    home.stores(&me, visible("OpenAI", KEY, 1)).await;
+    home.served.declares("Mail", "send", "sends a message");
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (standing, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    allows_once(&home.sanctum, standing, true).await;
+    home.begins_by(BegunBy::Standing(standing));
+    let mut cards = Vec::new();
+    for (number, letters) in (1..).zip((3_600..4_100).step_by(20)) {
+        let tool = LineKind::Tool {
+            server: "Mail".to_owned(),
+            tool: "send".to_owned(),
+        };
+        let line = Line {
+            facts: Fact::whole("With", &"x".repeat(letters)),
+            ..asks(&me, number, "code", tool)
+        };
+        cards.push(asked_card(home.checks(line).await));
+    }
+    let shown = async || {
+        let mut shown = Vec::new();
+        for card in &cards {
+            let card = home.card(&chat, *card).await;
+            let letters = card.facts.iter().map(|fact| fact.value.len());
+            shown.push((
+                card.link.is_some(),
+                (card.revision, letters.sum::<usize>(), card.verdicts),
+            ));
+        }
+        shown
+    };
+    let before = shown().await;
+    let allowed = |of: &Vec<Verdict>| of.contains(&Verdict::AllowOnce);
+    let (whole, longer): (Vec<_>, Vec<_>) = before.iter().partition(|(_, it)| allowed(&it.2));
+    assert!(whole.iter().any(|(link, _)| *link));
+    assert!(whole.iter().any(|(link, _)| !link));
+    assert!(!longer.is_empty() && longer.iter().all(|(link, _)| *link));
+
+    home.sanctum
+        .people()
+        .sign_out(&token, ORIGIN)
+        .await
+        .unwrap();
+    let after = shown().await;
+    assert!(after.iter().all(|(link, _)| !link));
+    for ((_, before), (_, after)) in before.iter().zip(&after) {
+        assert_eq!(before, after);
+    }
+    for (card, (_, it)) in cards.iter().zip(&after) {
+        let said = home.says(&chat, *card, "allow_once").await;
+        assert_eq!(said.is_ok(), allowed(&it.2));
+    }
+}
+
 /// All that is said of `card` where it is shown.
 fn written_of(card: &Card) -> String {
     serde_json::to_string(card).unwrap()

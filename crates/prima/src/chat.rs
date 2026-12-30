@@ -66,19 +66,56 @@ impl Platform {
         }
     }
 
-    /// Whether one message of it with buttons below it holds all of `text`. A
-    /// card that takes more has its buttons below the last of several, and may
-    /// be there without the others: nobody says yes to it from that chat.
-    pub fn shows_whole(self, text: &str) -> bool {
+    /// The text it is sent for `body` and the address to open after it, as
+    /// its bridge has it. Slack has a button for the address.
+    pub fn text(self, body: &str, link: Option<&str>) -> String {
+        let text = match link.filter(|_| self != Self::Slack) {
+            Some(link) => format!("{body}\n{link}"),
+            None => body.to_owned(),
+        };
+        match self {
+            Self::Discord => unmarked(&text),
+            Self::Telegram | Self::Slack | Self::WhatsApp => text,
+        }
+    }
+
+    /// Whether one message of it with buttons below it holds all of a card
+    /// that says `body`, and `link` with it. One that takes more has its
+    /// buttons below the last of several, and may be there without the others:
+    /// nobody says yes to it from that chat.
+    pub fn shows_whole(self, body: &str, link: Option<&str>) -> bool {
         let units = |c: char| match self {
             Self::Telegram => c.len_utf16(),
-            // Discord is told of what it takes for markup with a character
-            // before it, wherever that may stand.
-            Self::Discord if "\\*_~`|[<#->".contains(c) => 2,
             Self::Discord | Self::Slack | Self::WhatsApp => 1,
         };
+        let text = self.text(body, link);
         text.chars().map(units).sum::<usize>() <= self.card_room()
     }
+}
+
+/// `text` with nothing in it that Discord takes for markup: it shows what a
+/// backslash is before as it is. An address is left whole, since Discord reads
+/// one as it stands, backslash and all.
+fn unmarked(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let (mut rest, mut begins_line) = (text, true);
+    while let Some(c) = rest.chars().next() {
+        if rest.starts_with("https://") || rest.starts_with("http://") {
+            let end = rest.find(char::is_whitespace).unwrap_or(rest.len());
+            out.push_str(&rest[..end]);
+            (rest, begins_line) = (&rest[end..], false);
+            continue;
+        }
+        let marks = matches!(c, '\\' | '*' | '_' | '~' | '`' | '|' | '[' | '<');
+        let marks_line = begins_line && matches!(c, '#' | '-' | '>');
+        if marks || marks_line {
+            out.push('\\');
+        }
+        out.push(c);
+        begins_line = c == '\n' || begins_line && c == ' ';
+        rest = &rest[c.len_utf8()..];
+    }
+    out
 }
 
 /// What stands below a card in a chat: that its person allows it elsewhere, or
@@ -284,16 +321,6 @@ pub struct Outbound {
     /// An address to open, shown after the body: where a card is answered
     /// that is not answered here.
     pub link: Option<String>,
-}
-
-impl Outbound {
-    /// The body, and the link on a line of its own after it.
-    pub fn text(&self) -> String {
-        match &self.link {
-            Some(link) => format!("{}\n{link}", self.body),
-            None => self.body.clone(),
-        }
-    }
 }
 
 /// How long it is and what is with it, and never what it says: whoever has
@@ -689,15 +716,34 @@ mod tests {
     fn a_platform_shows_a_card_whole_where_one_message_holds_it_as_it_counts() {
         for platform in Platform::ALL {
             let room = platform.card_room();
-            assert!(platform.shows_whole(&"x".repeat(room)));
-            assert!(!platform.shows_whole(&"x".repeat(room + 1)));
+            let body = |chars: usize| "x".repeat(chars);
+            assert!(platform.shows_whole(&body(room), None));
+            assert!(!platform.shows_whole(&body(room + 1), None));
+            // An address is one more line of it, where it is no button.
+            let link = "https://home.example/#card";
+            let beside = room - link.len() - 1;
+            assert!(platform.shows_whole(&body(beside), Some(link)));
+            let is_a_button = platform == Platform::Slack;
+            assert_eq!(
+                platform.shows_whole(&body(beside + 1), Some(link)),
+                is_a_button
+            );
         }
         let half = |platform: Platform, c: &str| c.repeat(platform.card_room() / 2);
         for (platform, c) in [(Platform::Telegram, "🌧"), (Platform::Discord, "*")] {
             let text = half(platform, c);
-            assert!(platform.shows_whole(&text));
-            assert!(!platform.shows_whole(&format!("{text}x")));
+            assert!(platform.shows_whole(&text, None));
+            assert!(!platform.shows_whole(&format!("{text}x"), None));
         }
+        // Discord takes these for markup where they begin a line alone, and
+        // nothing for it in an address.
+        for text in [
+            "a-".repeat(1_000),
+            format!("https://x.example/{}", "_".repeat(1_982)),
+        ] {
+            assert!(Platform::Discord.shows_whole(&text, None));
+        }
+        assert!(!Platform::Discord.shows_whole(&"-\n".repeat(700), None));
     }
 
     const CARD: &str = "card_01a09fee-045b-770b-b745-a62792bb8798";
@@ -909,15 +955,15 @@ mod tests {
     }
 
     #[test]
-    fn a_message_without_buttons_has_its_link_on_a_line_of_its_own() {
-        let mut out = Outbound {
-            chat: "1".into(),
-            body: "Look".into(),
-            buttons: Vec::new(),
-            link: None,
-        };
-        assert_eq!(out.text(), "Look");
-        out.link = Some("https://home.example/#card".into());
-        assert_eq!(out.text(), "Look\nhttps://home.example/#card");
+    fn a_link_stands_on_a_line_of_its_own_but_where_it_is_a_button() {
+        let link = Some("https://home.example/#card");
+        for platform in Platform::ALL {
+            assert_eq!(platform.text("Look", None), "Look");
+            let text = match platform {
+                Platform::Slack => "Look",
+                _ => "Look\nhttps://home.example/#card",
+            };
+            assert_eq!(platform.text("Look", link), text);
+        }
     }
 }

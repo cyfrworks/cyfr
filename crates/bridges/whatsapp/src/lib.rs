@@ -97,7 +97,7 @@ impl ChatBridge for WhatsApp {
             } else {
                 wire::MAX_CARD_CHARS
             };
-            let text = out.text();
+            let text = self.platform().text(&out.body, out.link.as_deref());
             let texts = pieces(&text, most, |_| 1);
             for (nth, text) in texts.iter().enumerate() {
                 let is_last = nth + 1 == texts.len();

@@ -252,7 +252,7 @@ impl ChatBridge for Discord {
             let path = format!("channels/{}/messages", out.chat);
             // One with nothing in it is no message.
             let mut delivered = Err(BridgeError::Malformed);
-            let text = wire::escaped(&out.text());
+            let text = self.platform().text(&out.body, out.link.as_deref());
             let texts = pieces(&text, wire::MAX_MESSAGE_CHARS, |_| 1);
             for (nth, text) in texts.iter().enumerate() {
                 let is_last = nth + 1 == texts.len();

@@ -290,43 +290,50 @@ impl Surface {
         })
     }
 
-    /// How many of `facts` it is told, all of them where it is told the whole
-    /// card. A chat that takes more than one message for that may be left with
-    /// the buttons and a part of what they answer, so it is told what is asked
-    /// as far as one holds, with no text that would be cut.
+    /// Whether one message there holds a card that says all of this, and
+    /// `link` with it. The home's own page has room for any.
     fn holds(
         self,
         title: &str,
         sentence: Option<&str>,
         facts: &[ShownFact],
-        address: Option<&str>,
-    ) -> usize {
+        link: Option<&str>,
+    ) -> bool {
         let Some(platform) = self.platform else {
-            return facts.len();
+            return true;
         };
-        let fits = |facts: &[ShownFact]| {
-            let facts = facts.iter().map(|fact| CardFact {
-                label: &fact.label,
-                value: &fact.value,
-                untrusted: fact.untrusted,
-            });
-            let body = card_body(title, sentence, facts, Some(MORE_IN_CYFR));
-            platform.shows_whole(&[&body, address.unwrap_or_default()].join("\n"))
-        };
-        if fits(facts) {
-            return facts.len();
-        }
-        let mut told = 0;
-        while told < facts.len() {
+        let facts = facts.iter().map(|fact| CardFact {
+            label: &fact.label,
+            value: &fact.value,
+            untrusted: fact.untrusted,
+        });
+        let body = card_body(title, sentence, facts, Some(MORE_IN_CYFR));
+        platform.shows_whole(&body, link)
+    }
+
+    /// As many of `facts` as one message there holds beside `link` and the
+    /// word that there is more, with no text among them that is cut.
+    fn told(
+        self,
+        title: &str,
+        sentence: Option<&str>,
+        mut facts: Vec<ShownFact>,
+        link: Option<&str>,
+    ) -> Vec<ShownFact> {
+        let mut told = Vec::new();
+        while let Some(first) = facts.first() {
             // The pieces of one text have one label, and stand together.
-            let label = &facts[told].label;
-            let text = facts[told..].iter().take_while(|it| it.label == *label);
-            let next = told + text.count();
-            if !fits(&[&facts[..next], &[longer()][..]].concat()) {
+            let label = first.label.clone();
+            let rest = facts.iter().position(|it| it.label != label);
+            let rest = facts.split_off(rest.unwrap_or(facts.len()));
+            let next = [&told[..], &facts, &[longer()]].concat();
+            if !self.holds(title, sentence, &next, link) {
                 break;
             }
-            told = next;
+            told.append(&mut facts);
+            facts = rest;
         }
+        told.push(longer());
         told
     }
 }
@@ -341,24 +348,19 @@ fn longer() -> ShownFact {
 }
 
 /// Whether `surface` is told all that `row` asks, which nobody allows from
-/// anywhere else. One that is told nothing of it, or whose person signs, is
-/// not asked about here.
-fn is_told_whole(
-    core: &Core,
-    rows: &Rows<'_, '_>,
-    now: u64,
-    row: &CardRow,
-    surface: Surface,
-) -> Result<bool, Refusal> {
+/// anywhere else: a chat that takes more than one message for it may be left
+/// with the buttons and a part of what they answer. It is of the card alone,
+/// which its revision names: where its person is signed in, and so where the
+/// chat is led to, makes no other of it. One that is told nothing of it, or
+/// whose person signs, is not asked about here.
+fn is_told_whole(core: &Core, row: &CardRow, surface: Surface) -> Result<bool, Refusal> {
     let asks = matches!(row.kind, CardKind::Line | CardKind::Ask);
     if !asks || !surface.is_told(row) {
         return Ok(true);
     }
     let shown = shown_of(row)?;
     let sentence = sentence_of_line(&core.catalog, row);
-    let address = address(rows, now, row)?;
-    let told = surface.holds(&shown.title, sentence, &shown.facts, address.as_deref());
-    Ok(told == shown.facts.len())
+    Ok(surface.holds(&shown.title, sentence, &shown.facts, None))
 }
 
 /// The card of the settlement tables that a guarded call of `line` is asked
@@ -397,14 +399,11 @@ fn reduces(catalog: &Catalog, row: &CardRow) -> bool {
 /// one message.
 fn circumstances(
     core: &Core,
-    rows: &Rows<'_, '_>,
-    now: u64,
     row: &CardRow,
     surface: Surface,
 ) -> Result<authority::Circumstances, Refusal> {
-    let allows_once = surface.allows_once
-        && surface.is_told(row)
-        && is_told_whole(core, rows, now, row, surface)?;
+    let allows_once =
+        surface.allows_once && surface.is_told(row) && is_told_whole(core, row, surface)?;
     Ok(authority::Circumstances {
         channel_allows_once: allows_once,
         depleted: core.store.reserve() == ReserveState::Depleted,
@@ -417,12 +416,10 @@ fn circumstances(
 /// whoever sends it.
 pub(crate) fn verdicts(
     core: &Core,
-    rows: &Rows<'_, '_>,
-    now: u64,
     row: &CardRow,
     surface: Surface,
 ) -> Result<Vec<Verdict>, Refusal> {
-    let so = circumstances(core, rows, now, row, surface)?;
+    let so = circumstances(core, row, surface)?;
     Ok(authority::tables().verdicts(answered_as(&core.catalog, row), surface.of, so))
 }
 
@@ -722,9 +719,14 @@ pub(crate) fn item(
         CardState::Withdrawn => system::CardState::Withdrawn,
     };
     let may = if waiting {
-        verdicts(core, rows, now, row, surface)?
+        verdicts(core, row, surface)?
     } else {
         Vec::new()
+    };
+    let mut link = if waiting {
+        link(core, rows, now, row, &may)?
+    } else {
+        None
     };
     let catalog = &core.catalog;
     let mut payload = None;
@@ -733,12 +735,13 @@ pub(crate) fn item(
         CardKind::Line | CardKind::Ask | CardKind::RestoreChecklist => {
             let mut shown = shown_of(row)?;
             let sentence = sentence_of_line(catalog, row);
-            if !is_told_whole(core, rows, now, row, surface)? {
-                let address = address(rows, now, row)?;
-                let told = surface.holds(&shown.title, sentence, &shown.facts, address.as_deref());
-                shown.facts.truncate(told);
-                shown.facts.push(longer());
+            if !is_told_whole(core, row, surface)? {
+                shown.facts = surface.told(&shown.title, sentence, shown.facts, link.as_deref());
                 shown.payload = None;
+            } else if surface.is_told(row) {
+                // What is asked goes before where else it is answered.
+                link = link
+                    .filter(|link| surface.holds(&shown.title, sentence, &shown.facts, Some(link)));
             }
             let facts = shown.facts.into_iter().map(|fact| system::Fact {
                 label: fact.label,
@@ -783,11 +786,6 @@ pub(crate) fn item(
         facts.retain(|fact| fact.label == ASKED_FROM && !fact.untrusted);
         payload = None;
     }
-    let link = if waiting {
-        link(core, rows, now, row, &may)?
-    } else {
-        None
-    };
     let of_line = row.line.as_deref().filter(|_| row.kind == CardKind::Line);
     Ok(system::Card {
         card: row.id,
@@ -837,15 +835,10 @@ fn link(
     row: &CardRow,
     may: &[Verdict],
 ) -> Result<Option<String>, Refusal> {
-    let kernels = verdicts(core, rows, now, row, Surface::KERNEL)?;
+    let kernels = verdicts(core, row, Surface::KERNEL)?;
     if kernels.iter().all(|verdict| may.contains(verdict)) {
         return Ok(None);
     }
-    address(rows, now, row)
-}
-
-/// The home's own page with the card `row` on it.
-fn address(rows: &Rows<'_, '_>, now: u64, row: &CardRow) -> Result<Option<String>, Refusal> {
     let home = if row.kind == CardKind::Fresh {
         Some(request_of(row)?.audience)
     } else {
@@ -2457,7 +2450,7 @@ pub(crate) fn waiting(
     let own = |row: &CardRow| row.athanor == found.athanor;
     let row = row.filter(own).ok_or(NOT_FOUND)?;
     let surface = Surface::of(rows, found.via)?;
-    let so = circumstances(core, rows, now, &row, surface)?;
+    let so = circumstances(core, &row, surface)?;
     let (tables, card) = (authority::tables(), answered_as(&core.catalog, &row));
     if !tables.settles(card, surface.of, settlement.verdict, so) {
         // What the surface may give and a depleted home does not take is
