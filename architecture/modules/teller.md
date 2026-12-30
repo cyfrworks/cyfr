@@ -137,7 +137,7 @@ Every stored secret uses envelope format version `0x05`, authenticated against i
 - Each envelope uses a fresh random 256-bit data key with AES-256-GCM throughout.
 - The wrapping key is `HKDF-SHA256(master, salt = home id, info = "cyfr/v2/vault/" + kind)`.
 - Payload associated data is the version byte plus the canonical JSON of `Binding`; key-wrap associated data appends the master key label. An envelope moved to another athanor, entry, revision, destination, or place in a request fails both decryption layers.
-- Rotating the master key rewraps only the data key under the new label while leaving the payload ciphertext unchanged. Narrowing a binding re-encrypts the payload under a fresh data key.
+- Master-key rotation is *(Not built yet)*: a keyring is created with one master key (`k1`) and no command adds a master key, changes `primary`, or rewraps a home's envelopes. When `rewrap` receives an equal binding for an older label it rewraps only the data key under the primary label while leaving the payload ciphertext unchanged; narrowing a binding re-encrypts the payload under a fresh data key.
 - Envelopes with any other version byte are rejected.
 
 ### 4.2 The floor
@@ -222,7 +222,7 @@ OAuth authorization and refresh run inside Teller so client secrets, PKCE verifi
 ```
 
 - **Teller makes the verifier and never releases it.** It leaves Teller only sealed, in the attempt envelope Sanctum keeps with the pending grant, and nothing but Teller opens that. The provider URL that `vault.authorize` answers carries only the challenge.
-- **One grant shape for both hosts.** A grant is asked with `returns: browser` or `returns: native`, and the provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback` ([Prism](prism.md) §4.8). `returns` decides only how `state` and `code` travel back to the home: the kernel document posts them under its session cookie, or hands them to the native host through its return link for the host to post. `begin` and `code` are the same jobs for both, and Teller is told nothing of which it was.
+- **One grant shape for both hosts.** A grant is asked with `returns: browser` or `returns: native`, and the provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback` ([Prism](prism.md) §4.8). `returns` decides only how `state` and `code` travel back to the home: the kernel document posts them under its session cookie, or hands them to the native host through its return link for the host to post *(native return-link delivery is Not built yet)*. `begin` and `code` are the same jobs for both, and Teller is told nothing of which it was.
 - **The code is redeemed only after Sanctum's check.** Sanctum asks for `code` once the posting session is the session that asked, the grant is pending and unexpired, and its `state` is unused ([Sanctum](sanctum.md) §4.9). The authorization code passes through `cyfrd` on the way and is unusable there, as it is to anyone who intercepts a return, without the sealed verifier and the client's secret.
 - **Teller seals what it redeemed.** The account's tokens come back as an `oauth` envelope. No host seals that kind, and no token is ever answered in plaintext.
 - Refresh is single-flight per entry inside Teller. `cyfrd` commits the new envelope before using the new access token, so a crash loses at most one refresh. If a provider rotates refresh tokens and rejects a lost one, the entry transitions to `needs authorization`.

@@ -233,7 +233,11 @@ func startService(t *testing.T, setup func(*ServiceOptions), wrap func(http.Hand
 	if setup != nil {
 		setup(&o)
 	}
-	r.s = NewService(o)
+	svc, err := NewService(t.Context(), o)
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.s = svc
 	var h http.Handler = r.s.Handler()
 	if wrap != nil {
 		h = wrap(h)
