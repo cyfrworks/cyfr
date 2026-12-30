@@ -292,8 +292,13 @@ type snapshotManifest struct {
 	Scaffold []string `json:"scaffold"`
 	// TakenBy is the command that took the snapshot, update or backup
 	// (updater.command).
-	TakenBy  string `json:"taken_by"`
-	Complete bool   `json:"complete"`
+	TakenBy string `json:"taken_by"`
+	// HomesSize and HomesSHA256 record the exact size and SHA-256 digest of
+	// the homes tar archive when present, checked before anything stops on
+	// restore.
+	HomesSize   *int64 `json:"homes_size,omitempty"`
+	HomesSHA256 string `json:"homes_sha256,omitempty"`
+	Complete    bool   `json:"complete"`
 }
 
 // notARecord is a snapshot.json that is no snapshot's.
@@ -311,7 +316,8 @@ func readRecord(dir string) (snapshotManifest, error) {
 	fields := map[string]any{}
 	record := reflect.ValueOf(&m).Elem()
 	for i := range record.NumField() {
-		fields[record.Type().Field(i).Tag.Get("json")] = record.Field(i).Addr().Interface()
+		name, _, _ := strings.Cut(record.Type().Field(i).Tag.Get("json"), ",")
+		fields[name] = record.Field(i).Addr().Interface()
 	}
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	if open, err := decoder.Token(); err != nil || open != json.Delim('{') {
@@ -425,10 +431,14 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	if err != nil {
 		return err
 	}
+	var homesSize *int64
+	var homesSHA string
 	if c.kept != nil {
-		if err := u.readHomes(dir); err != nil {
+		size, sum, err := u.readHomes(dir)
+		if err != nil {
 			return keptRefused{err}
 		}
+		homesSize, homesSHA = &size, sum
 		parts = append(parts, "homes")
 	}
 	held, err := u.readLinkRegion(dir)
@@ -454,6 +464,19 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		return err
 	}
 	parts = append(parts, "compose")
+	for _, name := range operatorParts {
+		data, _, err := readProjectFile(name)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("copy %s: %w", name, err)
+		}
+		if err := writeNewFile(filepath.Join(dir, name), data); err != nil {
+			return err
+		}
+		parts = append(parts, name)
+	}
 
 	record := snapshotManifest{
 		Version:        release,
@@ -462,6 +485,8 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 		StorageAdapter: storageAdapter,
 		Scaffold:       managed,
 		TakenBy:        u.command,
+		HomesSize:      homesSize,
+		HomesSHA256:    homesSHA,
 		Complete:       true,
 	}
 	if err := checkTaken(dir, record, u.retired); err != nil {
@@ -508,7 +533,8 @@ func copyScaffold(names []string, dst string) error {
 	}
 	defer root.Close()
 	for _, name := range names {
-		info, err := root.Lstat(name)
+		osName := filepath.FromSlash(name)
+		info, err := root.Lstat(osName)
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -518,11 +544,11 @@ func copyScaffold(names []string, dst string) error {
 		if !info.Mode().IsRegular() {
 			return fmt.Errorf("%s is not a regular file", name)
 		}
-		target := filepath.Join(dst, name)
+		target := filepath.Join(dst, osName)
 		if err := os.MkdirAll(filepath.Dir(target), 0700); err != nil {
 			return err
 		}
-		in, err := root.Open(name)
+		in, err := root.Open(osName)
 		if err != nil {
 			return err
 		}

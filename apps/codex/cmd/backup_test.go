@@ -427,3 +427,121 @@ func TestBackupLeavesOutARegionThatDoesNotRead(t *testing.T) {
 		})
 	}
 }
+
+// A snapshot copies Caddyfile, .env.locus and docker-compose.override.yml when
+// they exist, leaves them out when absent, refuses a non-regular file before
+// stopping anything, puts them back on restore with their modes, and rolls
+// docker-compose.override.yml back on a refused restore.
+func TestBackupAndRestoreKeepOperatorFiles(t *testing.T) {
+	const (
+		caddySnap    = "# snapshot caddy\n"
+		locusSnap    = "LOCUS_API_KEY=secret-from-snapshot\n"
+		overrideSnap = "services:\n  cyfrd:\n    labels:\n      cyfr.snap: '1'\n"
+		overrideLive = "services:\n  cyfrd:\n    labels:\n      cyfr.live: '1'\n"
+	)
+	t.Run("present, restored onto a fresh folder", func(t *testing.T) {
+		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+			s.edit("Caddyfile", caddySnap)
+			s.edit(".env.locus", locusSnap)
+			s.edit("docker-compose.override.yml", overrideSnap)
+		})
+		for _, name := range []string{"Caddyfile", ".env.locus", "docker-compose.override.yml"} {
+			info, err := os.Stat(filepath.Join(r.dir, name))
+			if err != nil {
+				t.Fatalf("snapshot lacks %s: %v", name, err)
+			}
+			if info.Mode().Perm() != 0o600 {
+				t.Errorf("snapshot/%s mode = %o, want 0600", name, info.Mode().Perm())
+			}
+		}
+		// Simulate restoring on a new machine where the operator files are absent or default.
+		r.edit("Caddyfile", "# default caddy\n")
+		r.lose(".env.locus")
+		r.lose("docker-compose.override.yml")
+
+		out, err := r.restore(false)
+		if err != nil {
+			t.Fatalf("restore: %v\n%s", err, out)
+		}
+		if got := read(t, filepath.Join(r.project, "Caddyfile")); got != caddySnap {
+			t.Errorf("Caddyfile = %q, want %q", got, caddySnap)
+		}
+		if got := read(t, filepath.Join(r.project, ".env.locus")); got != locusSnap {
+			t.Errorf(".env.locus = %q, want %q", got, locusSnap)
+		}
+		if got := read(t, filepath.Join(r.project, "docker-compose.override.yml")); got != overrideSnap {
+			t.Errorf("docker-compose.override.yml = %q, want %q", got, overrideSnap)
+		}
+		if info, err := os.Stat(filepath.Join(r.project, "Caddyfile")); err != nil || info.Mode().Perm() != 0o644 {
+			t.Errorf("restored Caddyfile mode = %v (%v), want 0644", info, err)
+		}
+		if info, err := os.Stat(filepath.Join(r.project, ".env.locus")); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("restored .env.locus mode = %v (%v), want 0600", info, err)
+		}
+		if info, err := os.Stat(filepath.Join(r.project, "docker-compose.override.yml")); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("restored docker-compose.override.yml mode = %v (%v), want 0600", info, err)
+		}
+	})
+
+	t.Run("refused after publish rolls back docker-compose.override.yml", func(t *testing.T) {
+		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+			s.edit("Caddyfile", caddySnap)
+			s.edit(".env.locus", locusSnap)
+			s.edit("docker-compose.override.yml", overrideSnap)
+		})
+		r.edit("Caddyfile", "# live caddy\n")
+		r.edit(".env.locus", "LOCUS_API_KEY=live\n")
+		r.edit("docker-compose.override.yml", overrideLive)
+		r.answer("eval.out", `CYFR_LIVE_SLOTS={"release":"0.8.0","slots":[{"instance":"c1","node":"cyfr@other-host","owner":"o2","release":"0.8.0","lease_until":"2026-10-16T12:00:12Z"}]}`+"\n")
+		out, err := r.restore(false)
+		if err == nil || !strings.Contains(err.Error(), "cyfr@other-host") {
+			t.Fatalf("restore answered %v\n%s", err, out)
+		}
+		if got := read(t, filepath.Join(r.project, "docker-compose.override.yml")); got != overrideLive {
+			t.Errorf("refused restore left docker-compose.override.yml = %q, want %q", got, overrideLive)
+		}
+		if got := read(t, filepath.Join(r.project, "Caddyfile")); got != "# live caddy\n" {
+			t.Errorf("refused restore changed Caddyfile to %q", got)
+		}
+		if got := read(t, filepath.Join(r.project, ".env.locus")); got != "LOCUS_API_KEY=live\n" {
+			t.Errorf("refused restore changed .env.locus to %q", got)
+		}
+	})
+
+	t.Run("conflict with another override filename refuses before landing", func(t *testing.T) {
+		r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+			s.edit("docker-compose.override.yml", overrideSnap)
+		})
+		r.lose("docker-compose.override.yml")
+		r.edit("compose.override.yml", overrideLive)
+		out, err := r.restore(false)
+		if err == nil || !strings.Contains(err.Error(), "compose.override.yml") || !strings.Contains(err.Error(), "nothing of the snapshot was put back") {
+			t.Fatalf("restore answered %v\n%s", err, out)
+		}
+		if got := read(t, filepath.Join(r.project, "docker-compose.override.yml")); got != "<absent>" {
+			t.Errorf("refused restore wrote docker-compose.override.yml: %q", got)
+		}
+	})
+
+	t.Run("symlink operator file refused before stop", func(t *testing.T) {
+		for _, name := range []string{"Caddyfile", ".env.locus", "docker-compose.override.yml"} {
+			t.Run(name, func(t *testing.T) {
+				s := newUpdateScenario(t, shippedCompose(t), nil)
+				s.backupScaffold()
+				outside := filepath.Join(t.TempDir(), "secret")
+				if err := os.WriteFile(outside, []byte("outside\n"), 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if err := os.Symlink(outside, filepath.Join(s.project, name)); err != nil {
+					t.Fatal(err)
+				}
+				out, err := s.backup()
+				if err == nil || !strings.Contains(err.Error(), name) || !strings.Contains(err.Error(), "nothing was changed") {
+					t.Fatalf("cyfr backup with symlink %s answered %v\n%s", name, err, out)
+				}
+				s.nothingStopped()
+				s.noBackups()
+			})
+		}
+	})
+}

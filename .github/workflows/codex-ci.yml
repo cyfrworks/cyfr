@@ -267,6 +267,18 @@ jobs:
           for t in $LINK_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/link-tests.log" || { echo "::error::the scaffold link test $t did not run and pass"; exit 1; }; done
           if grep -- "--- SKIP: " "$RUNNER_TEMP/link-tests.log"; then echo "::error::a scaffold link test or case skipped"; exit 1; fi
 
+      # Scaffold parsing and backup/restore keep canonical forward-slash paths
+      # on Windows as well as Unix, and reject backslashes in archives and
+      # manifests. Each must run and pass here.
+      - name: go test (scaffold and backup/restore paths on Windows ran and passed)
+        shell: bash
+        run: |
+          set -euo pipefail
+          PATH_TESTS="TestParseKeepsManagedSlashPathsOnEveryPlatform TestBackupAndRestoreOnEveryPlatform TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths"
+          go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${PATH_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/path-tests.log"
+          for t in $PATH_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/path-tests.log" || { echo "::error::the Windows path test $t did not run and pass"; exit 1; }; done
+          if grep -- "--- SKIP: " "$RUNNER_TEMP/path-tests.log"; then echo "::error::a Windows path test skipped"; exit 1; fi
+
   test-macos:
     # The CLI ships for macOS; this runs its checks on the platform's own
     # filesystem, process and trust-store behavior.

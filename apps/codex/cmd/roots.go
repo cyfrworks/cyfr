@@ -115,7 +115,7 @@ func folderPath(name string) string {
 // one of them (ownPlace).
 var (
 	ownPlaces = []string{".cyfr", "data", snapshotsFolder}
-	ownFiles  = slices.Concat(restoreFiles, access.ComposeMainFiles, access.ComposeOverrideFiles, []string{stagedCompose, "Caddyfile", ".env.example", ".gitignore", nginxSiteFile})
+	ownFiles  = slices.Concat(restoreFiles, access.ComposeMainFiles, access.ComposeOverrideFiles, []string{stagedCompose, stagedOverride, caddyfilePart, locusEnvPart, ".env.example", ".gitignore", nginxSiteFile})
 )
 
 // ownPlace is whether here, a path in CYFR's folder, is the folder itself, or a

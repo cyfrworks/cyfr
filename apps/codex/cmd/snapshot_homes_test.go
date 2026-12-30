@@ -5,6 +5,7 @@ package cmd
 
 import (
 	"archive/tar"
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -577,6 +578,176 @@ func TestARefusalSaysNoAthanorAnEditedRecordChose(t *testing.T) {
 					t.Errorf("the refusal says %q of the record", said)
 				}
 			}
+		})
+	}
+}
+
+// A damaged or altered homes archive is refused before anything stops, so
+// neither the database nor people's live program folders are touched.
+func TestRestoreRefusesDamagedHomesArchiveBeforeStopping(t *testing.T) {
+	writeTar := func(t *testing.T, entries ...*tar.Header) []byte {
+		t.Helper()
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		for _, h := range entries {
+			if err := tw.WriteHeader(h); err != nil {
+				t.Fatal(err)
+			}
+			if h.Typeflag == tar.TypeReg && h.Size > 0 {
+				if _, err := tw.Write(bytes.Repeat([]byte("a"), int(h.Size))); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		if err := tw.Close(); err != nil {
+			t.Fatal(err)
+		}
+		return buf.Bytes()
+	}
+	updateManifest := func(t *testing.T, dir string, edit func(map[string]any)) {
+		t.Helper()
+		p := filepath.Join(dir, "snapshot.json")
+		var m map[string]any
+		if err := json.Unmarshal([]byte(read(t, p)), &m); err != nil {
+			t.Fatal(err)
+		}
+		edit(m)
+		data, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(p, data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	setHomesAndManifest := func(t *testing.T, dir string, data []byte) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, "homes"), data, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		sum := sha256.Sum256(data)
+		updateManifest(t, dir, func(m map[string]any) {
+			if _, ok := m["homes_size"]; ok {
+				m["homes_size"] = len(data)
+			}
+			if _, ok := m["homes_sha256"]; ok {
+				m["homes_sha256"] = hex.EncodeToString(sum[:])
+			}
+		})
+	}
+
+	cases := map[string]func(t *testing.T, r *restoreScenario){
+		"empty file": func(t *testing.T, r *restoreScenario) {
+			setHomesAndManifest(t, r.dir, nil)
+		},
+		"not a tar archive": func(t *testing.T, r *restoreScenario) {
+			setHomesAndManifest(t, r.dir, []byte("not a tar archive at all"))
+		},
+		"truncated mid-file": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 2048})
+			setHomesAndManifest(t, r.dir, raw[:1024])
+		},
+		"truncated at block boundary without EOF blocks": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 512})
+			// Strip the two 512-byte zero end-of-archive blocks.
+			setHomesAndManifest(t, r.dir, raw[:len(raw)-1024])
+		},
+		"truncated to a single EOF zero block": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 512})
+			setHomesAndManifest(t, r.dir, raw[:len(raw)-512])
+		},
+		"trailing garbage after EOF blocks": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 512})
+			garbage := append(slices.Clone(raw), bytes.Repeat([]byte("X"), 512)...)
+			setHomesAndManifest(t, r.dir, garbage)
+		},
+		"path traversal entry": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "../escaped", Typeflag: tar.TypeReg, Mode: 0o600, Size: 4})
+			setHomesAndManifest(t, r.dir, raw)
+		},
+		"device file entry": func(t *testing.T, r *restoreScenario) {
+			raw := writeTar(t, &tar.Header{Name: "./devnull", Typeflag: tar.TypeChar, Mode: 0o600, Devmajor: 1, Devminor: 3})
+			setHomesAndManifest(t, r.dir, raw)
+		},
+		"bit flip breaks recorded sha256": func(t *testing.T, r *restoreScenario) {
+			p := filepath.Join(r.dir, "homes")
+			raw, err := os.ReadFile(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// Flip a byte inside the file payload (valid tar, wrong digest).
+			idx := bytes.Index(raw, []byte("token-of-the-program"))
+			if idx < 0 {
+				t.Fatal("signIn payload not found in homes tar")
+			}
+			raw[idx] ^= 0x01
+			if err := os.WriteFile(p, raw, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		},
+		"manifest homes_size mismatch": func(t *testing.T, r *restoreScenario) {
+			updateManifest(t, r.dir, func(m map[string]any) {
+				m["homes_size"] = 999999
+			})
+		},
+		"manifest only homes_sha256 without homes_size": func(t *testing.T, r *restoreScenario) {
+			updateManifest(t, r.dir, func(m map[string]any) {
+				delete(m, "homes_size")
+				if _, ok := m["homes_sha256"]; !ok {
+					m["homes_sha256"] = strings.Repeat("0", 64)
+				}
+			})
+		},
+	}
+
+	for name, spoil := range cases {
+		t.Run(name, func(t *testing.T) {
+			var volume string
+			r := newRestoreScenario(t, shippedCompose(t), nil, func(s *updateScenario) {
+				volume = s.addLocus()
+				keptFile(t, volume, signIn, "token-of-the-program")
+			})
+			keptFile(t, volume, signIn, "live-work-since")
+			r.edit(databaseAt, migratedDatabase)
+			spoil(t, r)
+
+			out, err := r.restore(false)
+			if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+				t.Fatalf("restore answered %v\n%s", err, out)
+			}
+			r.nothingStopped()
+			if writes := r.stackWrites(); len(writes) != 0 {
+				t.Errorf("refused restore wrote through the stack:\n%s", strings.Join(writes, "\n"))
+			}
+			if got := read(t, filepath.Join(volume, filepath.FromSlash(signIn))); got != "live-work-since" {
+				t.Errorf("live program folder was altered to %q", got)
+			}
+			if got := read(t, filepath.Join(r.project, databaseAt)); got != migratedDatabase {
+				t.Errorf("live database was altered")
+			}
+		})
+	}
+}
+
+// A snapshot whose home.db or home.json is a symlink is refused before
+// anything stops.
+func TestRestoreRefusesNonRegularHomeFilesBeforeStopping(t *testing.T) {
+	for _, target := range []string{"home/home.db", "home/home.json"} {
+		t.Run(target, func(t *testing.T) {
+			r := newRestoreScenario(t, shippedCompose(t), nil, nil)
+			at := filepath.Join(r.dir, filepath.FromSlash(target))
+			moved := at + ".real"
+			if err := os.Rename(at, moved); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink(filepath.Base(moved), at); err != nil {
+				t.Fatal(err)
+			}
+			out, err := r.restore(false)
+			if err == nil || !strings.Contains(err.Error(), "nothing was changed") {
+				t.Fatalf("restore with symlink %s answered %v\n%s", target, err, out)
+			}
+			r.nothingStopped()
 		})
 	}
 }

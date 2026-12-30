@@ -84,7 +84,49 @@ func (u *updater) placeDatabase() error {
 			}
 		}
 	}
-	return u.rootsReady()
+	if err := u.rootsReady(); err != nil {
+		return err
+	}
+	return u.operatorFilesReady()
+}
+
+// operatorParts are the operator-managed files in CYFR's folder backed up
+// when present as regular files and restored with their modes.
+const (
+	caddyfilePart    = "Caddyfile"
+	locusEnvPart     = ".env.locus"
+	overrideFilePart = "docker-compose.override.yml"
+)
+
+var (
+	operatorParts     = []string{caddyfilePart, locusEnvPart, overrideFilePart}
+	operatorFileModes = map[string]os.FileMode{
+		caddyfilePart:    0644,
+		locusEnvPart:     0600,
+		overrideFilePart: 0600,
+	}
+)
+
+// operatorFilesReady refuses a backup or update before anything stops when an
+// operator file in CYFR's folder exists as a symlink, directory or other
+// non-regular entry that a snapshot cannot safely copy.
+func (u *updater) operatorFilesReady() error {
+	root, err := os.OpenRoot(".")
+	if err != nil {
+		return fmt.Errorf("cyfr %s could not open CYFR's folder (%v); %s", u.command, err, u.unchanged(nothingWasChanged))
+	}
+	defer root.Close()
+	for _, name := range operatorParts {
+		info, err := root.Lstat(name)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+		case err != nil:
+			return fmt.Errorf("cyfr %s could not read %s (%v); %s", u.command, name, err, u.unchanged(nothingWasChanged))
+		case !info.Mode().IsRegular():
+			return fmt.Errorf("%s is not a regular file, so the snapshot cannot hold it; %s", name, u.unchanged(nothingWasChanged))
+		}
+	}
+	return nil
 }
 
 // unplaced is the refusal of a home whose folders did not read.
@@ -137,20 +179,20 @@ const storageAdapter = "local"
 // keys stay out of every backup, and a restored home's node is held to its
 // .env before Serve opens. The link's relay region is (linkRegionPart): it is
 // part of the link every installation saved, as the tunnel key in .env is.
-var snapshotParts = []string{homePart, tellerPart, "homes", linkRegionPart, rootsPart, "scaffold", ".env", "compose"}
+var snapshotParts = []string{homePart, tellerPart, "homes", linkRegionPart, rootsPart, "scaffold", ".env", "compose", caddyfilePart, locusEnvPart, overrideFilePart}
 
 // folderParts are the parts of a snapshot that are folders.
 var folderParts = []string{homePart, tellerPart, "scaffold"}
 
-// checkParts refuses a snapshot that lacks a part: only the relay region and
-// the file of certificates are not every home's, and that file is one's whose
-// .env, of these values, names it.
+// checkParts refuses a snapshot that lacks a part: only the relay region, the
+// file of certificates and the operator files are optional, and the file of
+// certificates is required when .env names it.
 func checkParts(s *snapshotFiles, values map[string]string) error {
 	if s.manifest.StorageAdapter != storageAdapter {
 		return fmt.Errorf("snapshot.json's storage adapter is %s, and this release keeps no home there", s.manifest.StorageAdapter)
 	}
 	for _, part := range snapshotParts {
-		if part != linkRegionPart && part != rootsPart && !s.parts[part] {
+		if part != linkRegionPart && part != rootsPart && !slices.Contains(operatorParts, part) && !s.parts[part] {
 			return fmt.Errorf("snapshot.json does not list the part %s", part)
 		}
 	}
@@ -180,8 +222,14 @@ func checkContents(s *snapshotFiles) error {
 		}
 	}
 	home := s.path(homePart)
+	dbPath := filepath.Join(home, "home.db")
+	if info, err := os.Lstat(dbPath); err != nil {
+		return fmt.Errorf("the database does not read (%v)", err)
+	} else if !info.Mode().IsRegular() {
+		return errors.New("the database is not a regular file")
+	}
 	head := make([]byte, len(sqliteMagic))
-	f, err := os.Open(filepath.Join(home, "home.db"))
+	f, err := os.Open(dbPath)
 	if err != nil {
 		return fmt.Errorf("the database does not read (%v)", err)
 	}
@@ -190,10 +238,16 @@ func checkContents(s *snapshotFiles) error {
 	if !bytes.Equal(head[:n], sqliteMagic) {
 		return errors.New("the database is not a SQLite file")
 	}
+	descPath := filepath.Join(home, path.Base(access.HomeDescription))
+	if info, err := os.Lstat(descPath); err != nil {
+		return fmt.Errorf("its home's description does not read (%v)", err)
+	} else if !info.Mode().IsRegular() {
+		return errors.New("its home's description is not a regular file")
+	}
 	var described struct {
 		HomeID string `json:"home_id"`
 	}
-	data, err := os.ReadFile(filepath.Join(home, path.Base(access.HomeDescription)))
+	data, err := os.ReadFile(descPath)
 	if err == nil {
 		err = json.Unmarshal(data, &described)
 	}
@@ -207,7 +261,15 @@ func checkContents(s *snapshotFiles) error {
 	if described.HomeID == "" || described.HomeID != values[access.InstanceVar] {
 		return fmt.Errorf("its home is CYFR %q, and its .env names CYFR %q (%s)", described.HomeID, values[access.InstanceVar], access.InstanceVar)
 	}
-	return checkTeller(s.path(tellerPart), described.HomeID)
+	if err := checkTeller(s.path(tellerPart), described.HomeID); err != nil {
+		return err
+	}
+	if s.parts["homes"] {
+		if err := checkHomes(s); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // readRestoredConfig reads the configuration the snapshot's compose file and
@@ -310,6 +372,23 @@ func (r *restorer) putParts() error {
 	if err := putScaffoldBack(r.snap.dir, r.snap.manifest.Scaffold); err != nil {
 		return err
 	}
+	for _, name := range []string{caddyfilePart, locusEnvPart} {
+		if !r.snap.parts[name] {
+			continue
+		}
+		data, err := os.ReadFile(r.snap.path(name))
+		if err != nil {
+			return fmt.Errorf("read %s from snapshot: %w", name, err)
+		}
+		if err := putProjectFile(name, data, operatorFileModes[name]); err != nil {
+			return fmt.Errorf("put %s back: %w", name, err)
+		}
+	}
+	if r.snap.parts[caddyfilePart] || r.snap.parts[locusEnvPart] {
+		if err := access.SyncDir("."); err != nil {
+			return err
+		}
+	}
 	for _, f := range ownedFolders {
 		fmt.Fprintf(r.out, "Putting %s back...\n", f.what)
 		if err := r.writeOwned(f); err != nil {
@@ -384,7 +463,7 @@ func ownedArchive(out io.Writer, root *os.Root, f owned, said io.Writer) error {
 		case d.IsDir():
 			h.Typeflag, h.Name, h.Mode = tar.TypeDir, h.Name+"/", 0o700
 		case mode&fs.ModeSymlink != 0:
-			target, err := root.Readlink(rel)
+			target, err := root.Readlink(filepath.FromSlash(rel))
 			if err != nil {
 				return err
 			}
@@ -401,7 +480,7 @@ func ownedArchive(out io.Writer, root *os.Root, f owned, said io.Writer) error {
 		if err := tw.WriteHeader(h); err != nil || h.Typeflag != tar.TypeReg {
 			return err
 		}
-		file, err := root.Open(rel)
+		file, err := root.Open(filepath.FromSlash(rel))
 		if err != nil {
 			return err
 		}

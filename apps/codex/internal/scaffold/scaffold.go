@@ -104,7 +104,7 @@ func (r *Release) check(root *os.Root) error {
 		if e.dir {
 			dirs = append(dirs, e.name)
 		} else {
-			dirs = append(dirs, filepath.Dir(e.name))
+			dirs = append(dirs, path.Dir(e.name))
 		}
 	}
 	return checkDirs(root, dirs...)
@@ -117,7 +117,7 @@ func checkDirs(root *os.Root, dirs ...string) error {
 	seen := map[string]bool{}
 	for _, dir := range dirs {
 		at := ""
-		for _, part := range strings.Split(filepath.ToSlash(filepath.Clean(dir)), "/") {
+		for _, part := range strings.Split(path.Clean(filepath.ToSlash(dir)), "/") {
 			if part == "." {
 				break
 			}
@@ -165,8 +165,9 @@ func (r *Release) Write(overwriteManaged bool) error {
 		return err
 	}
 	for _, e := range r.entries {
+		osName := filepath.FromSlash(e.name)
 		if e.dir {
-			if err := makeDir(root, e.name); err != nil {
+			if err := makeDir(root, osName); err != nil {
 				return fmt.Errorf("mkdir %s: %w", e.name, err)
 			}
 			continue
@@ -174,20 +175,20 @@ func (r *Release) Write(overwriteManaged bool) error {
 		managed := overwriteManaged && IsManaged(e.name)
 		// Skip non-managed files that already exist (idempotent).
 		if !managed {
-			if _, err := root.Lstat(e.name); err == nil {
+			if _, err := root.Lstat(osName); err == nil {
 				continue
 			}
 		}
-		if err := makeDir(root, filepath.Dir(e.name)); err != nil {
+		if err := makeDir(root, filepath.FromSlash(path.Dir(e.name))); err != nil {
 			return fmt.Errorf("mkdir parent %s: %w", e.name, err)
 		}
 		if managed {
-			if err := replaceFile(root, e.name, e.data, e.mode); err != nil {
+			if err := replaceFile(root, osName, e.data, e.mode); err != nil {
 				return fmt.Errorf("write %s: %w", e.name, err)
 			}
 			continue
 		}
-		f, err := root.OpenFile(e.name, os.O_CREATE|os.O_WRONLY|os.O_EXCL, e.mode)
+		f, err := root.OpenFile(osName, os.O_CREATE|os.O_WRONLY|os.O_EXCL, e.mode)
 		if err != nil {
 			if os.IsExist(err) {
 				continue // race: created between Lstat and OpenFile
@@ -216,7 +217,7 @@ func MakeDir(name string) error {
 		return err
 	}
 	defer root.Close()
-	return makeDir(root, name)
+	return makeDir(root, filepath.FromSlash(name))
 }
 
 // makeDir makes the directory name in root and any missing parent with
@@ -256,7 +257,7 @@ func ReplaceFile(name string, data []byte, mode os.FileMode) error {
 		return err
 	}
 	defer root.Close()
-	return replaceFile(root, name, data, mode)
+	return replaceFile(root, filepath.FromSlash(name), data, mode)
 }
 
 // replaceFile writes data over the file at name in root, mode, through a
@@ -386,10 +387,13 @@ func Parse(tarball []byte) (*Release, error) {
 			return nil, fmt.Errorf("read scaffold tar: %w", err)
 		}
 
-		name := filepath.Clean(hdr.Name)
-
-		// Path traversal protection: reject absolute paths and ".." components.
-		if filepath.IsAbs(name) || strings.HasPrefix(name, "..") || strings.Contains(name, string(filepath.Separator)+"..") {
+		// Archive entries use forward slashes; reject backslashes, "." and
+		// any path that is not a clean local path on every platform.
+		if strings.ContainsRune(hdr.Name, '\\') {
+			continue
+		}
+		name := path.Clean(hdr.Name)
+		if name == "." || !fs.ValidPath(name) || !filepath.IsLocal(filepath.FromSlash(name)) {
 			continue
 		}
 

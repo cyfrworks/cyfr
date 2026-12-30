@@ -12,6 +12,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -256,6 +257,12 @@ func restoreWithRelease(dir, version string) string {
 	return fmt.Sprintf("Use release %s of cyfr to read the snapshot's .env. Install it with '%s'.%s Then run:\n  %s", version, install, from, restoreCommand(dir))
 }
 
+// validProjectPath reports whether name is a canonical forward-slash relative
+// path inside the project on every platform.
+func validProjectPath(name string) bool {
+	return name != "." && fs.ValidPath(name) && path.Clean(name) == name && !strings.ContainsRune(name, '\\') && filepath.IsLocal(filepath.FromSlash(name))
+}
+
 // checkScaffoldPart checks snapshot.json's scaffold list against the
 // scaffold owner's policy and the scaffold/ directory: each name a local,
 // clean path that scaffold.IsManaged admits, listed once, and every file
@@ -264,7 +271,7 @@ func checkScaffoldPart(s *snapshotFiles) error {
 	listed := map[string]bool{}
 	for _, name := range s.manifest.Scaffold {
 		switch {
-		case !filepath.IsLocal(name) || filepath.Clean(name) != name:
+		case !validProjectPath(name):
 			return fmt.Errorf("snapshot.json lists the scaffold file %q, which is no path in the project", name)
 		case !scaffold.IsManaged(name):
 			return fmt.Errorf("snapshot.json lists the scaffold file %s, which cyfr update does not manage", name)
@@ -285,6 +292,7 @@ func checkScaffoldPart(s *snapshotFiles) error {
 		if err != nil {
 			return err
 		}
+		rel = filepath.ToSlash(rel)
 		if !entry.Type().IsRegular() || !listed[rel] {
 			return fmt.Errorf("scaffold/ holds %s, which snapshot.json does not list as a scaffold file", rel)
 		}
@@ -299,7 +307,7 @@ func checkScaffoldPart(s *snapshotFiles) error {
 // project, as cyfr update writes them.
 func putScaffoldBack(dir string, names []string) error {
 	for _, name := range names {
-		data, err := os.ReadFile(filepath.Join(dir, "scaffold", name))
+		data, err := os.ReadFile(filepath.Join(dir, "scaffold", filepath.FromSlash(name)))
 		if errors.Is(err, fs.ErrNotExist) {
 			if err := removeProjectFile(name); err != nil {
 				return fmt.Errorf("remove %s: %w", name, err)
@@ -320,7 +328,7 @@ func putScaffoldBack(dir string, names []string) error {
 // directory made first, through the scaffold's writer (an os.Root of the
 // project).
 func putProjectFile(name string, data []byte, mode os.FileMode) error {
-	if err := scaffold.MakeDir(filepath.Dir(name)); err != nil {
+	if err := scaffold.MakeDir(path.Dir(filepath.ToSlash(name))); err != nil {
 		return err
 	}
 	return scaffold.ReplaceFile(name, data, mode)
@@ -335,7 +343,7 @@ func removeProjectFile(name string) error {
 		return err
 	}
 	defer root.Close()
-	if err := root.Remove(name); err != nil && !os.IsNotExist(err) {
+	if err := root.Remove(filepath.FromSlash(name)); err != nil && !os.IsNotExist(err) {
 		return err
 	}
 	return nil
@@ -350,14 +358,15 @@ func readProjectFile(name string) ([]byte, os.FileMode, error) {
 		return nil, 0, err
 	}
 	defer root.Close()
-	info, err := root.Lstat(name)
+	osName := filepath.FromSlash(name)
+	info, err := root.Lstat(osName)
 	if err != nil {
 		return nil, 0, err
 	}
 	if !info.Mode().IsRegular() {
 		return nil, 0, fmt.Errorf("%s is not a file", name)
 	}
-	data, err := root.ReadFile(name)
+	data, err := root.ReadFile(osName)
 	return data, info.Mode().Perm(), err
 }
 
@@ -565,13 +574,17 @@ type restorer struct {
 var restoreFiles = append([]string{"docker-compose.yml", ".env"}, scaffold.SeccompProfiles...)
 
 // replaces are the files the restore replaces with the snapshot's: those of
-// every CYFR, and the one of certificates that the snapshot's .env names in
-// CYFR's folder.
+// every CYFR, docker-compose.override.yml when the snapshot holds one, and the
+// file of certificates that the snapshot's .env names in CYFR's folder.
 func (r *restorer) replaces() []string {
-	if roots := r.snap.rootsHere(); roots != "" {
-		return append(slices.Clone(restoreFiles), roots)
+	files := slices.Clone(restoreFiles)
+	if r.snap.parts[overrideFilePart] {
+		files = append(files, overrideFilePart)
 	}
-	return restoreFiles
+	if roots := r.snap.rootsHere(); roots != "" {
+		files = append(files, roots)
+	}
+	return files
 }
 
 // releaseHold gives up the start that an interrupted command owes: from here on
@@ -884,11 +897,14 @@ func (r *restorer) lowerBarrier() error {
 	return writeDurable(".env", data, 0600)
 }
 
-// stagedCompose is where the restore writes the snapshot's compose file
-// until the configuration it gives cyfr is read and carries the bar; only
-// then is it renamed over docker-compose.yml (publishCompose), so the
-// compose file in place delivers the bar at every step.
-const stagedCompose = ".docker-compose.yml.restore"
+// stagedCompose and stagedOverride are where the restore writes the snapshot's
+// compose files until the configuration they give cyfr is read and carries the
+// bar; only then are they renamed into place (publishCompose), so the compose
+// files in place deliver the bar at every step.
+const (
+	stagedCompose  = ".docker-compose.yml.restore"
+	stagedOverride = ".docker-compose.override.yml.restore"
+)
 
 // restoreDevices settles the device settings the restored .env holds and
 // says, before anything stops, what they do here. A snapshot's .env is the
@@ -978,22 +994,38 @@ func (r *restorer) putConfigFiles() error {
 	if info, err := os.Stat("docker-compose.yml"); err == nil {
 		mode = info.Mode().Perm()
 	}
-	return writeDurable(stagedCompose, compose, mode)
+	if err := writeDurable(stagedCompose, compose, mode); err != nil {
+		return err
+	}
+	if r.snap.parts[overrideFilePart] {
+		override, err := os.ReadFile(r.snap.path(overrideFilePart))
+		if err != nil {
+			return err
+		}
+		overrideMode := operatorFileModes[overrideFilePart]
+		if info, err := os.Stat(overrideFilePart); err == nil {
+			overrideMode = info.Mode().Perm()
+		}
+		if err := writeDurable(stagedOverride, override, overrideMode); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // publishCompose puts each seccomp profile the snapshot holds in place,
-// then renames the staged compose file, whose configuration
-// readRestoredConfig read with the bar reaching cyfr, over
-// docker-compose.yml: the first container run under it (refuseLiveMembers'
-// offline read) is of a service that names one. A profile the snapshot
-// does not hold is one its compose file does not name, and putParts
-// removes it with the other scaffold files the snapshot lacks.
+// then renames the staged compose files, whose configuration
+// readRestoredConfig read with the bar reaching cyfr, into place:
+// the first container run under it (refuseLiveMembers' offline read) is of a
+// service that names one. A profile the snapshot does not hold is one its
+// compose file does not name, and putParts removes it with the other scaffold
+// files the snapshot lacks.
 func (r *restorer) publishCompose() error {
 	for _, name := range scaffold.SeccompProfiles {
 		if !slices.Contains(r.snap.manifest.Scaffold, name) {
 			continue
 		}
-		data, err := os.ReadFile(filepath.Join(r.snap.dir, "scaffold", name))
+		data, err := os.ReadFile(filepath.Join(r.snap.dir, "scaffold", filepath.FromSlash(name)))
 		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
@@ -1012,17 +1044,23 @@ func (r *restorer) publishCompose() error {
 	if err := access.ReplaceFile(stagedCompose, "docker-compose.yml"); err != nil {
 		return err
 	}
+	if r.snap != nil && r.snap.parts[overrideFilePart] {
+		if err := access.ReplaceFile(stagedOverride, overrideFilePart); err != nil {
+			return err
+		}
+	}
 	return access.SyncDir(".")
 }
 
 // stagedComposeArgs are the compose arguments that read the configuration
 // the staged compose file gives once it is docker-compose.yml: the file set
 // compose loads by default (access.DefaultFiles), the staged file in
-// docker-compose.yml's place, under the complete selection every compose
-// call of the engine makes (the project, the directory and the snapshot's
-// head's profiles). The set is refused when compose's default is not
-// docker-compose.yml and at most one override file, the set the staged
-// file is published into.
+// docker-compose.yml's place (and stagedOverride in
+// docker-compose.override.yml's place when the snapshot holds one), under the
+// complete selection every compose call of the engine makes (the project, the
+// directory and the snapshot's head's profiles). The set is refused when
+// compose's default is not docker-compose.yml or when another override file
+// conflicts with the snapshot's docker-compose.override.yml.
 func (r *restorer) stagedComposeArgs(args ...string) ([]string, error) {
 	main, override, err := access.DefaultFiles(".")
 	if err != nil {
@@ -1030,6 +1068,12 @@ func (r *restorer) stagedComposeArgs(args ...string) ([]string, error) {
 	}
 	if main != "docker-compose.yml" {
 		return nil, fmt.Errorf("the project's compose file is %s, so docker compose would not load the docker-compose.yml cyfr restore puts back; rename it docker-compose.yml", main)
+	}
+	if r.snap != nil && r.snap.parts[overrideFilePart] {
+		if override != "" && override != overrideFilePart {
+			return nil, fmt.Errorf("the project holds %s, which conflicts with the snapshot's %s; remove or rename %s first", override, overrideFilePart, override)
+		}
+		override = stagedOverride
 	}
 	files := []string{"compose", "-p", access.ProjectName("."), "-f", stagedCompose}
 	if override != "" {
@@ -1076,6 +1120,9 @@ func (r *restorer) putBackHeld() error {
 	if err := os.Remove(stagedCompose); err != nil && !errors.Is(err, fs.ErrNotExist) {
 		errs = append(errs, err)
 	}
+	if err := os.Remove(stagedOverride); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		errs = append(errs, err)
+	}
 	if head, err := r.engine.Head(); err == nil {
 		r.head = head
 	}
@@ -1113,8 +1160,16 @@ func refuseUnwritableProject(snap *snapshotFiles) error {
 	}
 	defer root.Close()
 	for _, name := range snap.manifest.Scaffold {
-		if _, err := root.Stat(filepath.Dir(name)); err != nil && !errors.Is(err, fs.ErrNotExist) {
+		if _, err := root.Stat(filepath.FromSlash(path.Dir(name))); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return fmt.Errorf("%s cannot be restored: the directory of its scaffold file %s does not lie in this project (%v); nothing was changed", snap.dir, name, err)
+		}
+	}
+	for _, name := range operatorParts {
+		if !snap.parts[name] {
+			continue
+		}
+		if info, err := root.Lstat(name); err == nil && info.IsDir() {
+			return fmt.Errorf("%s cannot be restored: %s in this project is a directory; nothing was changed", snap.dir, name)
 		}
 	}
 	if err := firstUnwritable(putBackPlaces(snap)); err != nil {
@@ -1130,11 +1185,12 @@ func refuseUnwritableProject(snap *snapshotFiles) error {
 func putBackPlaces(snap *snapshotFiles) []string {
 	dirs := []string{"."}
 	for _, name := range snap.manifest.Scaffold {
-		_, err := os.Lstat(filepath.Join(snap.dir, "scaffold", name))
-		if _, held := os.Lstat(name); errors.Is(err, fs.ErrNotExist) && errors.Is(held, fs.ErrNotExist) {
+		osName := filepath.FromSlash(name)
+		_, err := os.Lstat(filepath.Join(snap.dir, "scaffold", osName))
+		if _, held := os.Lstat(osName); errors.Is(err, fs.ErrNotExist) && errors.Is(held, fs.ErrNotExist) {
 			continue
 		}
-		dirs = append(dirs, filepath.Dir(name))
+		dirs = append(dirs, filepath.Dir(osName))
 	}
 	return dirs
 }
