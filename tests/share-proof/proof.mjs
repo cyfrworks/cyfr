@@ -175,7 +175,7 @@ try {
   await ana.session.call("shared_thread.remove", { thread, person: adminId });
   await ana.session.call("shared_thread.add", { thread, person: beaId });
   const ends = async () => {
-    for (const runner of [ana, bea]) assert.deepEqual([await offers(runner), (await runner.runs()).why, called()], [[], NONE, []]);
+    for (const runner of [ana, bea]) assert.deepEqual([await offers(runner), (await runner.runs()).why, called()], [[], NEEDS, []]);
     assert.equal((await shares(admin)).yours.find((one) => one.share === lent).state, "revoked");
   };
   await ends();
