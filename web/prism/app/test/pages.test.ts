@@ -324,12 +324,12 @@ test("what a credential holds is replaced in the kernel's form, and code is kept
 
 test("a credential that says no place in a request is not said to be sent, and is given again where it is", async () => {
   const of = (entry: string, kind: string, more: Json = {}) => ({ entry, name: entry, kind, hosts: ["api.example"], default: false, disclosable: false, revision: 1, state: "live", ...more });
-  const listed = [of("key", "api_key"), of("account", "oauth"), of("bot", "chat", { placement: "/bot{}" }), of("client", "oauth_client"), of("signs", "signing"), of("parts", "bundle", { disclosable: true })];
+  const listed = [of("key", "api_key"), of("account", "oauth"), of("bot", "chat", { placement: "/bot{}" }), of("client", "oauth_client"), of("signs", "signing"), of("parts", "bundle", { disclosable: true }), of("ended", "api_key", { state: "revoked" }), of("left", "oauth", { state: "revoked", placement: "authorization: Bearer {}" })];
   const { ground: on, kernel } = await ground({ "vault.list": { entries: { entries: listed, more: false } } });
   const made = await shown(settings(on, "credentials"));
   const rows = made.classed("row") as Page[];
   const says = rows.map((row) => /not sent until you [a-z ]+(?= ·|[A-Z]|$)|sent to api\.example/.exec(row.textContent)?.[0]);
-  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined, undefined]);
+  assert.deepEqual(says, ["not sent until you replace it", "not sent until you connect it again", "sent to api.example", "sent to api.example", undefined, undefined, undefined, undefined], "one that was ended goes nowhere, and is not given again");
   rows[0]!.button("Replace").click();
   rows[1]!.button("Connect again").click();
   await settle();
@@ -609,9 +609,9 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
   const only = (nth: number, sentence: RegExp, found: string[]) => found.forEach((said, at) => (at === nth ? assert.match(said, sentence) : assert.equal(said, "")));
   assert.ok(says().every((said) => said === ""));
   only(0, /one-to-one threads with them close, for you too\. What they kept stays sealed/, await presses(0, deny));
-  only(1, /^They find what they kept, and what others still share with them works again\. What they shared does not, and what they scheduled stays paused/, await presses(1, "Let back in"));
+  only(1, /^They find what they kept, and what others still share with them works again\. What they shared does not, and what they scheduled stays paused.* A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept\.$/, await presses(1, "Let back in"));
   only(1, /deleted for good/, await presses(1, erase));
-  only(4, /^What they kept was erased/, await presses(4, "Let back in"));
+  only(4, /^What they kept was erased, .* A one-to-one thread can be started anew by either of the two once both are here, with what was said in it if that is still kept\.$/, await presses(4, "Let back in"));
   // Of somebody who left nothing here, nothing is said to stay.
   only(5, /^They cannot sign in any more\. Nothing of theirs is kept here\.$/, await presses(5, deny));
 });
@@ -619,13 +619,14 @@ test("whoever is let in may be made an administrator or removed, whoever is not 
 /** A home with this page's person and Bob, whom its door lets in or not, as the home answers it. */
 async function withBob() {
   let isIn = true;
+  let revision = 1;
   const account = "bob";
-  const bob = () => ({ account, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived", erasable: false, ...(isIn ? {} : { erasable_at: Date.now() + 86_400_000 }) });
-  const alice = { account: "alice", administrator: true, admitted: true, bytes: 1, erasable: false, person: ME, name: "alice", state: "live" };
+  const bob = () => ({ account, revision, administrator: false, admitted: isIn, bytes: 5, person: OTHER_PERSON, name: "bob", state: isIn ? "live" : "archived", erasable: false, ...(isIn ? {} : { erasable_at: Date.now() + 86_400_000 }) });
+  const alice = { account: "alice", revision: 1, administrator: true, admitted: true, bytes: 1, erasable: false, person: ME, name: "alice", state: "live" };
   const made = await ground({
     "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? [alice, bob()] : show === "rules" ? [{ account, person: OTHER_PERSON, rule: isIn ? "allow" : "deny" }] : [] } }),
-    "door.deny": () => ((isIn = false), { denied: { account, person: OTHER_PERSON } }),
-    "door.allow": () => ((isIn = true), { allowed: { account, person: OTHER_PERSON } }),
+    "door.deny": () => (([isIn, revision] = [false, revision + 1]), { denied: { account, person: OTHER_PERSON } }),
+    "door.allow": ({ seen }: Json) => (seen !== revision ? { changed: { revision } } : (([isIn, revision] = [true, revision + 1]), { allowed: { account, person: OTHER_PERSON } })),
     // A home names nobody to everyone whom it lets in no more.
     "shared_thread.everyone": () => ({ everyone: { more: false, people: [{ person: ME, name: "alice" }, ...(isIn ? [{ person: OTHER_PERSON, name: "bob" }] : [])] } }),
   });
@@ -744,7 +745,7 @@ test("whoever takes their own administration away is shown how they stand, and n
 test("a home that refuses the people, or does not say who asks, leaves nobody's name on the page", async () => {
   let says: "administers" | "stands" | "nothing" = "administers";
   const nowhere = () => refusal("not_found", "There is nothing here.", "not_found");
-  const removed = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const removed = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const first = { more: true, people: [{ ...removed, account: "alice", administrator: true, admitted: true, person: ME, name: "alice", state: "live" }, removed] };
   const { ground: on, gone } = await ground({
     "athanor.get": () => (says === "nothing" ? refusal("busy", "Try again in a moment.") : athanor(says === "administers")),
@@ -782,12 +783,13 @@ test("what came of it is said as the home says it, in a row of a later piece of 
   // Rook is on the second piece. What they kept is erased by another administrator as this one asks.
   let state = "live";
   let isIn = true;
-  const member = (nth: number) => ({ account: `per_${`${nth}`.padStart(4, "0")}`, administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", nth), name: `p${nth}`, state: "live" });
-  const rook = () => ({ ...member(200), name: "rook", admitted: isIn, state });
+  let revision = 1;
+  const member = (nth: number) => ({ revision: 1, account: `per_${`${nth}`.padStart(4, "0")}`, administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", nth), name: `p${nth}`, state: "live" });
+  const rook = () => ({ ...member(200), name: "rook", revision, admitted: isIn, state });
   const { ground: on, kernel } = await ground({
     "door.list": ({ show, after }: Json) => (show !== "people" ? { [show]: { more: false, [show]: [] } } : { people: after ? { more: false, people: [member(100), rook()] } : { more: true, people: [member(1), member(2)] } }),
-    "door.deny": () => (([isIn, state] = [false, "archived"]), { denied: { account: rook().account } }),
-    "door.allow": () => ((isIn = true), { allowed: { account: rook().account } }),
+    "door.deny": () => (([isIn, state, revision] = [false, "archived", revision + 1]), { denied: { account: rook().account } }),
+    "door.allow": ({ seen }: Json) => (seen !== revision ? { changed: { revision } } : (([isIn, revision] = [true, revision + 1]), { allowed: { account: rook().account } })),
   });
   const made = await shown(settings(on, "people"));
   made.button("More").click();
@@ -801,11 +803,11 @@ test("what came of it is said as the home says it, in a row of a later piece of 
   assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
   row().button("Let back in").click();
   assert.match(row().classed("asks")[0]?.textContent ?? "", /^Let back in: press againThey find what they kept/);
-  state = "erased";
+  [state, revision] = ["erased", 4];
   row().button("Let back in: press again").click();
   for (let turn = 0; turn < 6; turn++) await settle();
-  // What was promised is not so any more: nobody was let in by it, and they are asked anew.
-  assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false);
+  // What was promised is not so any more: the home is told what that was, lets nobody in by it, and they are asked anew.
+  assert.deepEqual([kernel.asked("door.allow"), isIn], [[{ account: rook().account, seen: 2 }], false]);
   assert.equal(row().classed("row-says")[0]?.textContent, "They were not let in yet: what they kept was erased.");
   assert.deepEqual(await does("Let back in"), [4, "@rook was let back in. What they kept was erased, and they begin anew.", ""]);
   assert.deepEqual(await does(words("door.deny").title), [4, "@rook was removed. What they kept stays sealed until you let them back in.", ""]);
@@ -813,7 +815,7 @@ test("what came of it is said as the home says it, in a row of a later piece of 
 });
 
 test("a second press that changes nothing says so by how the home says they stand by then", async () => {
-  const rook = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const rook = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const by: [string, Json[], string, string][] = [
     ["let in by another", [{ ...rook, admitted: true, state: "live" }], "They were let back in already. They find what they kept.", ""],
     ["erased and let in by another", [{ ...rook, admitted: true, state: "erased" }], "They were let back in already. What they kept was erased, and they begin anew.", ""],
@@ -822,7 +824,7 @@ test("a second press that changes nothing says so by how the home says they stan
   ];
   for (const [how, now, inRow, beneath] of by) {
     let people: Json[] = [rook];
-    const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }) });
+    const { ground: on, kernel } = await ground({ "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }), "door.allow": { changed: { revision: 5 } } });
     const made = await shown(settings(on, "people"));
     made.button("Let back in").click();
     people = now;
@@ -830,14 +832,42 @@ test("a second press that changes nothing says so by how the home says they stan
     for (let turn = 0; turn < 6; turn++) await settle();
     const everyone = made.classed("part")[0] as Page;
     assert.deepEqual([everyone.classed("row-says").map(({ textContent }) => textContent).join(), everyone.classed("feedback")[0]?.textContent], [inRow, beneath], how);
-    assert.equal(kernel.calls.some(([op]) => op === "door.allow"), false, how);
+    assert.deepEqual(kernel.asked("door.allow"), [{ account: rook.account, seen: 2 }], how);
+  }
+});
+
+test("an account nobody had come in by is let in as that, and whoever came and went since is asked about anew", async () => {
+  const [account, person] = ["per_0000cafe", fixtureId("usr", 1)];
+  const carol = { account, revision: 3, administrator: false, admitted: false, bytes: 1, erasable: false, person, name: "carol", state: "archived" };
+  for (const isNew of [true, false]) {
+    let [came, rule] = [false, "deny"];
+    const { ground: on, kernel } = await ground({
+      "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? (came ? [carol] : []) : show === "rules" ? [{ account, rule, ...(came ? { person } : {}) }] : [] } }),
+      "door.allow": ({ seen }: Json) => (seen === (came ? 3 : 0) ? ((rule = "allow"), { allowed: { account } }) : { changed: { revision: 3 } }),
+    });
+    const made = await shown(settings(on, "people"));
+    const outside = () => made.classed("part").find((part) => part.textContent.startsWith("Not here yet")) as Page;
+    outside().button("Let in").click();
+    came = !isNew;
+    outside().button("Let in: press again").click();
+    for (let turn = 0; turn < 6; turn++) await settle();
+    assert.deepEqual(kernel.asked("door.allow"), [{ account, seen: 0 }]);
+    if (isNew) {
+      assert.ok(outside().textContent.includes("May come in"));
+      continue;
+    }
+    // She came, kept something and was removed: that is what they are asked about now.
+    const row = made.classed("row")[0] as Page;
+    assert.deepEqual([rule, row.classed("row-says")[0]?.textContent], ["deny", "They were not let in yet."]);
+    row.button("Let back in").click();
+    assert.match(row.classed("asks")[0]?.textContent ?? "", /press againThey find what they kept/);
   }
 });
 
 test("what came of a change goes with the people it names", async () => {
   // Whoever let Rook in is an administrator as that is done and as the page is read again, and is refused the people by then.
   let isRefused = false;
-  const rook = { account: "per_0000beef", administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
+  const rook = { account: "per_0000beef", revision: 2, administrator: false, admitted: false, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "archived" };
   const { ground: on } = await ground({
     "athanor.get": () => athanor(true),
     "door.list": ({ show }: Json) => (isRefused ? refusal("not_found", "There is nothing here.", "not_found") : { [show]: { more: false, [show]: show === "people" ? [rook] : [] } }),
@@ -851,7 +881,7 @@ test("what came of a change goes with the people it names", async () => {
 });
 
 test("what came of a change is said under the list where the row it was done in is there no more", async () => {
-  let people: Json[] = [{ account: "per_0000beef", administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "live" }];
+  let people: Json[] = [{ account: "per_0000beef", revision: 1, administrator: false, admitted: true, bytes: 1, erasable: false, person: fixtureId("usr", 1), name: "rook", state: "live" }];
   const { ground: on } = await ground({
     "door.list": ({ show }: Json) => ({ [show]: { more: false, [show]: show === "people" ? people : [] } }),
     "door.deny": () => ((people = []), { denied: { account: "per_0000beef" } }),
@@ -889,6 +919,17 @@ test("a decision that stands for many says how many more there were, and until w
   assert.equal(said.length, 2);
   assert.ok(said[0]?.endsWith(` · and ${(5321).toLocaleString()} more until ${when(until)}`), said[0]);
   assert.ok(said[1]?.endsWith(when(at)), said[1]);
+});
+
+test("that something was read is no decision, and the list goes on to what is one", async () => {
+  const of = (decision: number, operation: string) => ({ decision, operation, title: operation === "thread.seen" ? "Mark as seen" : "Add this credential", actor: "person", admitted: true, came_to: "done", at: 1 });
+  // The newest page is of nothing else.
+  const all = [...Array.from({ length: 51 }, (_, nth) => of(60 - nth, "thread.seen")), of(9, "vault.put"), of(8, "thread.seen")];
+  const { ground: on, kernel } = await ground({ "decision.list": ({ before = 99 }: Json) => ({ decisions: { decisions: all.filter(({ decision }) => decision < before).slice(0, 50) } }) });
+  const made = await shown(settings(on, "home"));
+  await settle();
+  assert.deepEqual([made.classed("setting-meta").length, made.textContent.includes("Add this credential"), made.textContent.includes("Mark as seen")], [1, true, false]);
+  assert.deepEqual(kernel.asked("decision.list"), [{ limit: 50 }, { limit: 50, before: 11 }]);
 });
 
 test("a decision says what was asked, what came of it and why, in words a person reads", async () => {
@@ -1092,8 +1133,8 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
     "webhook.create": { created: { path: "/h", webhook: "std" } },
     "entry.search": { entries: { more: false, entries: [{ entry: "r:local.hook", active: "1.2.0", description: "", origin: "own" }] } },
     "entry.inspect": ({ entry, functions, webhook }: Json) => {
-      if (webhook) return says instanceof Error ? says : { webhook: { fills: "webhook", ...(webhook === "none" ? { is: "unknown", others } : says) } };
-      if (functions) return { functions: { version: "1.2.0", document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }, { name: "note", type: { option: "string" } }] }] } } };
+      if (webhook) return says instanceof Error ? says : { webhook: { fills: "webhook", ...(webhook === "none" ? { is: "unknown", digest: fixtureDigest(1), others } : says) } };
+      if (functions) return { functions: { version: "1.2.0", digest: fixtureDigest(1), document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }, { name: "note", type: { option: "string" } }] }] } } };
       return { entry: { entry, active: "1.2.0", versions: [{ version: "1.2.0" }] } };
     },
   });
@@ -1228,8 +1269,11 @@ test("a call that the home refused once it was signed for stands in its form aga
     const { ground: on, kernel } = await ground({ ...held, ...answers }, { op, args: given });
     const view = opens(on);
     const made = await shown(view);
-    // It stands open, and the page says why it is there again.
-    assert.deepEqual([form(made, title)?.getAttribute("open"), form(made, title)?.classed("handed")[0]?.textContent], ["", HANDED], op);
+    // It stands open, and says why it is there again. A change is of the thing as it stood when it was sent: where that is another by now, the form says so and shows what it is now, before anything can be sent over it.
+    const says = form(made, title)?.classed("handed")[0]?.textContent ?? "";
+    assert.equal(form(made, title)?.getAttribute("open"), "", op);
+    if (!op.endsWith(".update")) assert.equal(says, HANDED, op);
+    else assert.match(says, op === "program.update" ? /^Your CYFR did not do this after you signed for it\. What you filled in is here again, and what it is of was changed since\. Read what it is now before you send this over it\.shell was changed elsewhere since you sent this\. It is this now:usedAt its terminalcommandshenvironmentNothingkeysNonefolderNone keptmay reachEvery public hostWhat you filled in stands below\./ : /search was changed elsewhere since you sent this\. It is this now:reachedhttps:\/\/mcp\.example\/mcpcredentialNonetoolsAll it offersWhat you filled in stands below\./, op);
     assert.deepEqual(kernel.asked(op), [], op);
     // Sent as it stands, it is the call that was made: nothing of it was lost or made up.
     await fill(made, title, {});
@@ -1248,6 +1292,171 @@ test("a call that the home refused once it was signed for stands in its form aga
 });
 
 const MCP = "https://mcp.example/mcp";
+
+for (const isProgram of [true, false]) {
+  const op = isProgram ? "program.update" : "toolserver.update";
+  test(`a ${isProgram ? "program's" : "tool server's"} change that was handed back is kept over a first reading that fails, and stands in its form once it is read`, async () => {
+    const fresh = { program: "shell", way: "terminal", revision: 7, command: "sh", keys: [], environment: [], folder: { scratch: {} }, sessions: [], ended: [] };
+    const changes = isProgram ? { program: "shell", seen: 3, command: "bash -l", keys: [], environment: [], folder: { scratch: {} } } : { server: "search", seen: 3, at: { url: { url: "https://other.example/mcp" } } };
+    const inspect = isProgram ? "program.inspect" : "toolserver.inspect";
+    const read = isProgram ? { program: fresh } : { server: { server: "search", revision: 7, at: { url: { url: MCP } } } };
+    for (const again of ["Change", "Try again"]) {
+      const { ground: on, kernel } = await ground({ "schedule.list": { schedules: { schedules: [] } }, "feed.list": { feeds: { feeds: [] } }, "program.list": { programs: { programs: [fresh] } }, [inspect]: refusal("busy", "Try again in a moment.") }, { op, args: changes });
+      const view = isProgram ? automation(on) : settings(on, "servers");
+      const made = await shown(view);
+      // Nothing is lost and nothing is sent: the page says that it is kept, and why it is in no form yet.
+      assert.deepEqual([kernel.asked(inspect).length, kernel.asked(op)], [1, []], again);
+      assert.match(made.classed("handed")[0]?.textContent ?? "", new RegExp(`^Your CYFR did not do what you signed for of ${isProgram ? "shell" : "search"}\\. What you filled in is kept on this page\\. .*Try again$`), again);
+      // Asked again from the note, or by opening the thing itself: it is the change that was sent, over what was read now.
+      kernel.answers[inspect] = read;
+      (again === "Change" ? made : (made.classed("handed")[0] as Page)).button(again).click();
+      for (let turn = 0; turn < 5; turn++) await settle();
+      const fields = form(made, isProgram ? "Change shell" : "Change search").tagged("input", "textarea").map((one) => one.value);
+      assert.ok(fields.includes(isProgram ? "bash -l" : "https://other.example/mcp"), `${again}: ${JSON.stringify(fields)}`);
+      assert.deepEqual([kernel.asked(inspect).length, kernel.asked(op), made.classed("handed").length], [2, [], 1], again);
+      view.end?.();
+    }
+  });
+}
+
+test("a tool server's change that was handed back goes to that server alone: no list brings it into another's form, and a server that is gone is offered anew", async () => {
+  const row = (server: string) => ({ server, reached: { url: `https://${server}.example/mcp` }, state: "connected", tools: 1, revision: 7 });
+  const args = { server: "search", seen: 3, at: { url: { url: "https://other.example/mcp" } } };
+  // The server is gone: what was filled in is offered as a new one, and said so.
+  const gone = await ground({ "toolserver.list": { servers: { servers: [row("weather")] } }, "toolserver.inspect": ({ server }: Json) => (server === "search" ? refusal("not_found", "You have no server of this name.", "not_found") : { server: { server, revision: 7, at: { url: row(server).reached } } }) }, { op: "toolserver.update", args });
+  const view = settings(gone.ground, "servers");
+  const made = await shown(view);
+  const offered = form(made, "Connect this server");
+  assert.equal(offered.getAttribute("open"), "");
+  assert.match(offered.classed("handed")[0]?.textContent ?? "", /search is gone by now\. What you filled in is here as a new server: connect it if you still want it\.$/);
+  assert.ok(offered.tagged("input").some(({ value }) => value === "https://other.example/mcp") && offered.tagged("input").some(({ value }) => value === "search"));
+  // Its person changes another server meanwhile. A server of the old name that comes into the list takes nothing from them.
+  made.button("Change").click();
+  await settle();
+  const typed = form(made, "Change weather").tagged("input")[0] as Page;
+  typed.value = "https://weather.example/new";
+  typed.dispatch("input");
+  view.reach?.(false, false);
+  gone.kernel.answers["toolserver.list"] = { servers: { servers: [row("weather"), row("search")] } };
+  view.reach?.(true, false);
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([gone.kernel.asked("toolserver.update"), form(made, "Change search"), form(made, "Change weather")?.tagged("input").some((one) => one.value === typed.value)], [[], undefined, true]);
+  view.end?.();
+
+  // A reading that fails while another change is open: what was handed back waits, and takes that change's place at no press.
+  const busy = await ground({ "toolserver.list": { servers: { servers: [row("weather"), row("search")] } }, "toolserver.inspect": ({ server }: Json) => (server === "search" ? refusal("busy", "Try again in a moment.") : { server: { server, revision: 7, at: { url: row(server).reached } } }) }, { op: "toolserver.update", args });
+  const other = settings(busy.ground, "servers");
+  const page = await shown(other);
+  page.tagged("button").filter(({ textContent }) => textContent === "Change")[0]?.click();
+  await settle();
+  const open = form(page, "Change weather").tagged("input")[0] as Page;
+  open.value = "https://weather.example/new";
+  open.dispatch("input");
+  (page.classed("handed")[0] as Page).button("Try again").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.match(page.classed("handed")[0]?.textContent ?? "", /Another change is open: send or cancel that first\./);
+  assert.equal(form(page, "Change weather")?.tagged("input").some((one) => one.value === open.value), true);
+  other.end?.();
+});
+
+for (const unread of [false, true]) {
+  test(`what a webhook that was handed back gives its function is sent only as it stands in the form${unread ? ": unread, it is not sent, and is read once more from there" : ""}`, async () => {
+    const entry = "r:local.hook";
+    const starts = { reagent: { entry, function: "api#push", input: { branch: "dev-branch" } } };
+    const args = { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts, digest: fixtureDigest(1) };
+    let isUnread = unread;
+    const { ground: on, kernel } = await ground({
+      "webhook.create": { created: { path: "/h", webhook: "std" } },
+      "vault.list": { entries: { entries: [{ entry: args.signed_with, name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } },
+      "entry.search": { entries: { more: false, entries: [{ entry, active: "1.2.0", description: "", origin: "own" }] } },
+      "entry.inspect": ({ functions, webhook }: Json) => {
+        if (webhook) return { webhook: { fills: "webhook", is: webhook === "none" ? "unknown" : "takes", others: ["api#push"], digest: fixtureDigest(1) } };
+        if (functions && isUnread) return refusal("busy", "Try again in a moment.");
+        if (functions) return { functions: { version: "1.2.0", digest: fixtureDigest(1), document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }] }] } } };
+        return { entry: { entry, active: "1.2.0", versions: [{ version: "1.2.0" }] } };
+      },
+    }, { op: "webhook.create", args });
+    const view = automation(on);
+    const made = await shown(view);
+    const webhook = form(made, "New webhook");
+    const seen = () => webhook.tagged("input", "textarea").some(({ value }) => value.includes("dev-branch"));
+    assert.deepEqual([seen(), kernel.asked("webhook.create")], [!unread, []]);
+    await fill(made, "New webhook", {});
+    if (!unread) return void (assert.deepEqual(kernel.asked("webhook.create"), [args]), view.end?.());
+    // Nothing of it is in the form, so nothing of it goes: the form says why, and reads it once more without choosing the reagent anew.
+    assert.deepEqual(kernel.asked("webhook.create"), []);
+    assert.match(webhook.textContent, /What api#push is given could not be read, so it is not shown here and is not sent\. Try again in a moment\./);
+    isUnread = false;
+    // The one beside the function: the list of reagents has its own.
+    (webhook.classed("target")[0] as Page).tagged("button").filter(({ textContent }) => textContent === "Try again").at(-1)?.click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    assert.equal(seen(), true);
+    await fill(made, "New webhook", {});
+    assert.deepEqual(kernel.asked("webhook.create"), [args]);
+    view.end?.();
+  });
+}
+
+test("a webhook's reagent that is another at sending than the one the form showed is not sent with the new one's digest", async () => {
+  const entry = "r:local.hook";
+  let digest = fixtureDigest(1);
+  const { ground: on, kernel } = await ground({
+    "webhook.create": { created: { path: "/h", webhook: "std" } },
+    "vault.list": { entries: { entries: [{ entry: fixtureId("ent", 1), name: "github", kind: "signing", state: "live", hosts: ["a.example"] }], more: false } },
+    "entry.search": { entries: { more: false, entries: [{ entry, active: "1.2.0", description: "", origin: "own" }] } },
+    "entry.inspect": ({ functions, webhook }: Json) => {
+      if (webhook) return { webhook: { fills: "webhook", is: webhook === "none" ? "unknown" : "takes", others: ["api#push"], digest } };
+      if (functions) return { functions: { version: "1.2.0", digest, document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }] }] } } };
+      return { entry: { entry, active: "1.2.0", versions: [{ version: "1.2.0" }] } };
+    },
+  }, { op: "webhook.create", args: { title: "Pushes", signed_with: fixtureId("ent", 1), sent: { header: "x-sig", delivery: "x-id" }, starts: { reagent: { entry, function: "api#push", input: { branch: "dev" } } }, digest } });
+  const view = automation(on);
+  const made = await shown(view);
+  digest = fixtureDigest(2);
+  await fill(made, "New webhook", {});
+  assert.deepEqual(kernel.asked("webhook.create"), []);
+  assert.match(form(made, "New webhook").textContent, /r:local\.hook is another by now than what is shown here\. Choose it again, and look at what its function is given\./);
+  view.end?.();
+});
+
+test("a program's change that was handed back says what the program is by now, where that is another than the one it was sent for", async () => {
+  const restored = async (way: string, revision: number) => {
+    const args = { program: "shell", seen: 3, command: "bash -l", keys: [], environment: [], folder: { scratch: {} } };
+    const { ground: on, kernel } = await ground({
+      "program.list": refusal("busy", "Try again in a moment."),
+      "program.inspect": { program: { program: "shell", way, revision, command: "sh", keys: [], environment: [], folder: { scratch: {} } } },
+      "program.update": refusal("confirmation_required", "Confirm this change first.", "confirmation_required"),
+    }, { op: "program.update", args });
+    const view = automation(on);
+    const made = await shown(view);
+    const says = form(made, "Change shell").classed("handed")[0]?.textContent ?? "";
+    await fill(made, "Change shell", {});
+    view.end?.();
+    return { says, seen: kernel.asked("program.update")[0]?.seen };
+  };
+  // The very program it was sent for: it is said plainly, and goes over that.
+  const same = await restored("terminal", 3);
+  assert.deepEqual([same.seen, same.says.includes("was changed elsewhere")], [3, false]);
+  // One of its name that is used otherwise by now: the form says what it is, its use first, before the change can go over it.
+  const replaced = await restored("mcp", 7);
+  assert.equal(replaced.seen, 7);
+  assert.match(replaced.says, /shell was changed elsewhere since you sent this\. It is this now:usedA server of toolscommandsh/);
+});
+
+test("a program that is gone by the time its change is handed back is offered as a new one, with what was filled in", async () => {
+  const args = { program: "shell", seen: 3, command: "bash -l", keys: [], environment: [{ name: "A", is: { text: "b" } }], folder: { kept: { megabytes: 50 } } };
+  const { ground: on, kernel } = await ground({ "program.list": { programs: { programs: [] } }, "program.inspect": refusal("not_found", "You have no program of this name.", "not_found"), "program.create": { created: { program: "shell", revision: 1 } } }, { op: "program.update", args });
+  const view = automation(on);
+  const made = await shown(view);
+  const offered = form(made, "Add this program");
+  assert.equal(offered.getAttribute("open"), "");
+  assert.match(offered.classed("handed")[0]?.textContent ?? "", /shell is gone by now\. What you filled in is here as a new program: say how it is used, and add it if you still want it\.$/);
+  await fill(made, "Add this program", {});
+  assert.deepEqual([kernel.asked("program.update"), kernel.asked("program.create")], [[], [{ program: "shell", way: "terminal", command: "bash -l", keys: [], environment: [{ name: "A", is: { text: "b" } }], folder: { kept: { megabytes: 50 } } }]]);
+  view.end?.();
+});
+
+
 /** The page of tool servers over one that `is` so. */
 async function serving(is: () => Json | Promise<Json>) {
   const { ground: on, kernel } = await ground({ "toolserver.inspect": async () => ({ server: { server: "search", revision: 7, ...(await is()) } }), "toolserver.update": { updated: { server: "search", revision: 8 } }, "toolserver.create": { created: { server: "new", revision: 9 } } });
@@ -1558,6 +1767,320 @@ const sendsOf = async (made: Page, title: string): Promise<string> => {
   // One that was sent is over, and may be there no more.
   return (form(made, title) as Page | undefined)?.classed("trouble")[0]?.textContent ?? "";
 };
+
+/** The page of programs over one that names its hosts, was refused `refused`, and has a terminal. `held` is what its home has by now. */
+async function bounded(refused: Json[], more: Json = {}, other?: Json) {
+  const program = { program: "shell", way: "terminal", command: "bash", revision: 3, folder: { scratch: {} }, environment: [], keys: [], hosts: ["a.example"], sessions: [{ session: "s1", way: "terminal", state: "open", opened_at: 1 }], ended: [], ...more };
+  const held = { refused, program };
+  const { ground: on, kernel } = await ground({
+    "program.list": () => ({ programs: { programs: [held.program, ...(other ? [{ ...held.program, ...other }] : [])] } }),
+    "program.inspect": ({ program }: Json) => {
+      const { sessions: _, ended: __, ...is } = program === other?.program ? { ...held.program, ...other } : held.program;
+      return { program: is };
+    },
+    // Nothing else there is can be changed.
+    "schedule.list": { schedules: { schedules: [] } },
+    "feed.list": { feeds: { feeds: [] } },
+    "program.refusals": () => ({ refusals: { revision: held.program.revision, refusals: held.refused } }),
+    "program.update": { updated: { program: "shell", revision: 4 } },
+  });
+  const view = automation(on);
+  const made = await shown(view);
+  return { made, kernel, held, terminal: made.classed("terminal")[0] as Page, end: () => view.end?.() };
+}
+const [CRATES, OLD_ONLY] = [{ host: "crates.example", reason: "not_named", at: Date.UTC(2027, 0, 2) }, { host: "six.example", reason: "no_ipv4", at: Date.UTC(2027, 0, 1) }];
+const refusedOf = (terminal: Page) => terminal.classed("refused")[0] as Page;
+const asksOf = (kernel: FakeKernel) => kernel.asked("program.refusals").length;
+
+test("below a program's terminal stand the hosts it did not reach, when and why, though it writes nothing of them", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const waits = async (ms = 4000) => {
+    at.mock.timers.tick(ms);
+    await turns();
+  };
+  const { made, kernel, held, terminal, end } = await bounded([]);
+  made.button("Watch s1").click();
+  await turns();
+  assert.equal(refusedOf(terminal).hidden, true);
+  held.refused = [CRATES, OLD_ONLY];
+  await waits();
+  assert.deepEqual(refusedOf(terminal).classed("row").map((row) => [row.tagged("code")[0]?.textContent, row.classed("row-meta")[0]?.textContent, row.tagged("button").length]), [
+    ["crates.example", `${when(CRATES.at)} · It is none of the hosts it may reach.`, 1],
+    // One that naming it would not let it reach says what would.
+    ["six.example", `${when(OLD_ONLY.at)} · It may reach this host, but the host had no IPv4 address when the program started, and a program reaches nothing else. Use another host that has one, or start the program again once this one does.`, 0],
+  ]);
+  // The same said again moves nothing that is pointed at, and what could not be read leaves what was said.
+  const button = refusedOf(terminal).button("Let it reach this");
+  await waits();
+  kernel.answers["program.refusals"] = refusal("busy", "Not now.", "unavailable");
+  await waits();
+  assert.equal(refusedOf(terminal).button("Let it reach this"), button);
+  assert.equal(made.classed("trouble").map(({ textContent }) => textContent).join(""), "");
+
+  // However much it writes, it is asked no more often.
+  const before = asksOf(kernel);
+  for (let piece = 0; piece < 5; piece++) kernel.says("program.output", { base64: btoa("curl: (6)") }, 1);
+  await waits(3999);
+  assert.equal(asksOf(kernel), before);
+  await waits(1);
+  assert.equal(asksOf(kernel), before + 1);
+  // Nobody asks while nobody looks: another page is in front, or the terminal is out of view.
+  const log = terminal.classed("log")[0] as Page;
+  for (const [hides, shows] of [
+    [() => Object.assign(document, { visibilityState: "hidden" }), () => Object.assign(document, { visibilityState: "visible" })],
+    [() => (log.rect = { x: 0, y: 2000, width: 10, height: 10 }), () => (log.rect = { x: 0, y: 10, width: 10, height: 10 })],
+  ] as [() => void, () => void][]) {
+    hides();
+    const asked = asksOf(kernel);
+    await waits(20_000);
+    assert.equal(asksOf(kernel), asked);
+    shows();
+    await waits();
+    assert.equal(asksOf(kernel), asked + 1);
+  }
+  // Once more as it ends, and not after.
+  kernel.answers["program.refusals"] = { refusals: { revision: 3, refusals: [CRATES] } };
+  const last = asksOf(kernel);
+  kernel.says("program.output", { ended: { reason: "It ended with status 1." } }, 1);
+  await turns();
+  await waits(20_000);
+  assert.equal(asksOf(kernel), last + 1);
+  end();
+});
+
+test("a terminal that was left, or whose page was, asks no more what its program was refused", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const leaves of [(terminal: Page) => terminal.button("Stop watching").click(), (_: Page, end: () => void) => end()]) {
+    const { made, kernel, terminal, end } = await bounded([CRATES]);
+    made.button("Watch s1").click();
+    await turns();
+    const before = asksOf(kernel);
+    assert.equal(before, 1);
+    leaves(terminal, end);
+    at.mock.timers.tick(20_000);
+    await turns();
+    assert.equal(asksOf(kernel), before);
+    end();
+  }
+});
+
+test("a program that may reach every public host is asked for none it did not reach", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const { made, kernel, end } = await bounded([], { hosts: undefined });
+  assert.throws(() => made.button("Hosts it did not reach"));
+  made.button("Watch s1").click();
+  at.mock.timers.tick(20_000);
+  await turns();
+  assert.equal(asksOf(kernel), 0);
+  end();
+});
+
+test("what a program of the same name was refused is none of a terminal's before it, and no host goes into a program it was not refused to", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const another = { host: "other.example", reason: "not_named", at: 5 };
+  const { made, kernel, held, terminal, end } = await bounded([CRATES]);
+  made.button("Watch s1").click();
+  await turns();
+  const old = refusedOf(terminal).button("Let it reach this");
+  // Elsewhere it is made anew under its name, and was refused another host.
+  held.program = { ...held.program, revision: 9, hosts: ["b.example"], sessions: [] };
+  held.refused = [another];
+  old.click();
+  await turns();
+  assert.equal(form(made, "Change shell"), undefined);
+  assert.match(made.classed("trouble").map(({ textContent }) => textContent).join(""), /^shell was changed since it was refused crates\.example, so that was not added\./);
+  assert.equal(refusedOf(terminal).hidden, true);
+  assert.equal(refusedOf(terminal).classed("row").length, 0);
+  // Nor does its own last word bring them there.
+  const before = asksOf(kernel);
+  kernel.says("program.output", { ended: { reason: "It was changed." } }, 1);
+  await turns();
+  assert.equal(asksOf(kernel), before + 1);
+  assert.equal(refusedOf(terminal).classed("row").length, 0);
+  end();
+});
+
+test("a form that is open stays as it is filled in where a host was refused to a newer revision, and that is said beside the host", async () => {
+  const { made, kernel, held, terminal, end } = await bounded([CRATES]);
+  made.button("Change").click();
+  await turns();
+  await sets(form(made, "Change shell"), "Command", "typed");
+  held.program = { ...held.program, revision: 9 };
+  made.button("Hosts it did not reach").click();
+  await turns();
+  const lets = refusedOf(terminal).button("Let it reach this");
+  const filled = () => {
+    const at = form(made, "Change shell");
+    const command = at.tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Command")?.tagged("input")[0];
+    return [command?.value, at.tagged("input").filter((one) => one.getAttribute("aria-label") === "A host").map(({ value }) => value)];
+  };
+  const asked = kernel.asked("program.inspect").length;
+  lets.click();
+  await turns();
+  assert.deepEqual(filled(), ["typed", ["a.example"]]);
+  assert.equal(kernel.asked("program.inspect").length, asked);
+  assert.match(wrongIn(refusedOf(terminal)), /^shell was changed since you opened Change, and was refused this as it is now\. What you filled in is still there\. Cancel it and press Change again/);
+  // Opened anew by its person, it is of the program as it is now, and the host goes in.
+  form(made, "Change shell").button("Cancel").click();
+  made.button("Change").click();
+  await turns();
+  lets.click();
+  await turns();
+  assert.deepEqual(filled(), ["bash", ["a.example", "crates.example"]]);
+  assert.equal(wrongIn(refusedOf(terminal)), "");
+  // And a host that was refused before is put in no form of the newer one.
+  held.program = { ...held.program, revision: 10 };
+  made.button("Change").click();
+  await turns();
+  await sets(form(made, "Change shell"), "Command", "newer");
+  lets.click();
+  await turns();
+  assert.deepEqual(filled(), ["newer", ["a.example"]]);
+  end();
+});
+
+test("what a program was refused at its end is read though it ended at once, and once it is seen where nobody looked", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const waits = async (ms: number) => {
+    at.mock.timers.tick(ms);
+    await turns();
+  };
+  for (const isHidden of [false, true]) {
+    const { made, kernel, held, terminal, end } = await bounded([], { sessions: [] });
+    // No list says the session: it was over by the time one was read.
+    kernel.answers["program.session"] = { opened: { session: "s7", revision: 3 } };
+    made.button("Open a terminal").click();
+    await turns();
+    if (isHidden) Object.assign(document, { visibilityState: "hidden" });
+    held.refused = [CRATES];
+    const before = asksOf(kernel);
+    kernel.says("program.output", { ended: { reason: "It ended with status 6." } }, 1);
+    await turns();
+    if (isHidden) {
+      await waits(60_000);
+      assert.equal(asksOf(kernel), before);
+      Object.assign(document, { visibilityState: "visible" });
+      // Until it was read it is owed, whatever stood in the way.
+      kernel.answers["program.refusals"] = refusal("busy", "Not now.", "unavailable");
+      await waits(4000);
+      kernel.answers["program.refusals"] = () => ({ refusals: { revision: 3, refusals: held.refused } });
+      await waits(4000);
+    }
+    assert.deepEqual(refusedOf(terminal).classed("row").map((row) => row.tagged("code")[0]?.textContent), ["crates.example"]);
+    const last = asksOf(kernel);
+    await waits(60_000);
+    assert.equal(asksOf(kernel), last);
+    end();
+  }
+});
+
+test("a home that answers slowly is asked once at a time, and what its program was refused last is read after that", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  const waits = async (ms: number) => {
+    at.mock.timers.tick(ms);
+    await turns();
+  };
+  const { made, kernel, held, terminal, end } = await bounded([]);
+  /** Each reading that waits for its answer. */
+  const asked: (() => void)[] = [];
+  const answers = async () => {
+    asked.shift()?.();
+    await turns();
+  };
+  kernel.answers["program.refusals"] = () => new Promise((done) => asked.push(() => done({ refusals: { revision: 3, refusals: held.refused } })));
+  const hosts = () => refusedOf(terminal).classed("row").map((row) => row.tagged("code")[0]?.textContent);
+  made.button("Watch s1").click();
+  await turns();
+  await waits(60_000);
+  assert.deepEqual([asksOf(kernel), asked.length], [1, 1]);
+  // It is heard however long it took, and the next begins once four seconds went by after it.
+  held.refused = [OLD_ONLY];
+  await answers();
+  assert.deepEqual(hosts(), ["six.example"]);
+  await waits(3999);
+  assert.equal(asked.length, 0);
+  await waits(1);
+  assert.equal(asked.length, 1);
+  // It ends while that one is under way, which knows nothing of the end.
+  kernel.says("program.output", { ended: { reason: "It ended with status 6." } }, 1);
+  await waits(60_000);
+  assert.equal(asked.length, 1);
+  await answers();
+  assert.equal(asked.length, 1);
+  held.refused = [CRATES, OLD_ONLY];
+  await waits(5000);
+  await answers();
+  assert.deepEqual(hosts(), ["crates.example", "six.example"]);
+  const last = asksOf(kernel);
+  await waits(60_000);
+  assert.equal(asksOf(kernel), last);
+  // One that is left while it waits begins none after it.
+  made.button("Watch s1").click();
+  await turns();
+  terminal.button("Stop watching").click();
+  const waited = at.mock.method(globalThis, "setTimeout");
+  await answers();
+  await waits(60_000);
+  assert.deepEqual([asksOf(kernel), waited.mock.callCount()], [last + 1, 0]);
+  end();
+});
+
+test("a terminal that was opened of a program that is another by now asks nothing of what that was refused", async (at) => {
+  at.mock.timers.enable({ apis: ["setTimeout"] });
+  for (const hosts of [["a.example"], undefined]) {
+    const { made, kernel, end } = await bounded([CRATES], { sessions: [], hosts });
+    kernel.answers["program.session"] = { opened: { session: "s7" } };
+    made.button("Open a terminal").click();
+    await turns();
+    at.mock.timers.tick(20_000);
+    await turns();
+    assert.equal(asksOf(kernel), 0);
+    end();
+  }
+});
+
+test("a host is put in no form in the place of another program's that is open, and whose that is, is said beside it", async () => {
+  const { made, kernel, terminal, end } = await bounded([CRATES], {}, { program: "web", revision: 7, sessions: [] });
+  rowOf(made, "web").button("Change").click();
+  await turns();
+  await sets(form(made, "Change web"), "Command", "typed");
+  rowOf(made, "shell").button("Hosts it did not reach").click();
+  await turns();
+  const lets = refusedOf(terminal).button("Let it reach this");
+  const asked = kernel.asked("program.inspect").length;
+  lets.click();
+  await turns();
+  const command = form(made, "Change web").tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Command")?.tagged("input")[0];
+  assert.deepEqual([command?.value, form(made, "Change shell"), kernel.asked("program.inspect").length], ["typed", undefined, asked]);
+  assert.match(wrongIn(refusedOf(terminal)), /^Change is open for web, and what you filled in there is still there\. Send or cancel it, and then add this host\./);
+  form(made, "Change web").button("Cancel").click();
+  lets.click();
+  await turns();
+  assert.equal(wrongIn(refusedOf(terminal)), "");
+  assert.deepEqual(form(made, "Change shell").tagged("input").filter((one) => one.getAttribute("aria-label") === "A host").map(({ value }) => value), ["a.example", "crates.example"]);
+  end();
+});
+
+test("a host that was refused is put in the form of its program, beside what is typed there, and sent as that is", async () => {
+  const other = { ...CRATES, host: "static.crates.example" };
+  const { made, kernel, held, terminal, end } = await bounded([CRATES, other], { way: "brain" });
+  made.button("Hosts it did not reach").click();
+  await turns();
+  const lets = (host: string) => (terminal.tagged("button").find((one) => one.getAttribute("aria-label") === `Let shell reach ${host}`) as Page).click();
+  lets("crates.example");
+  await turns();
+  await sets(form(made, "Change shell"), "Megabytes of a folder it keeps, or 0", "64");
+  // Twice is once, and what was typed meanwhile stays.
+  for (const host of ["static.crates.example", "static.crates.example"]) lets(host);
+  await turns();
+  assert.equal(kernel.asked("program.inspect").length, 1);
+  held.refused = [];
+  await sendsOf(made, "Change shell");
+  assert.deepEqual(kernel.asked("program.update"), [{ program: "shell", seen: 3, command: "bash", environment: [], keys: [], folder: { kept: { megabytes: 64 } }, hosts: ["a.example", "crates.example", "static.crates.example"] }]);
+  assert.match(terminal.textContent, /None that is still known\./);
+  assert.equal(terminal.classed("row").length, 0);
+  end();
+});
 
 test("a program's key is chosen of those that go to its provider, or to the address that is asked instead", async () => {
   const { made, kernel, end } = await programming();
@@ -3730,7 +4253,7 @@ test("a later version is told of only where one is, and is gone over to only whe
 
 test("what nobody chose of one of the crew is shown as CYFR comes with it, and is chosen by no other change", async () => {
   const labels = words("crew.set").labels as Record<"text" | "tools" | "brain" | "retired", string>;
-  const [Reagent, Model, Program] = ["For a model: the reagent that asks it", "Which model", "For a program: its name"];
+  const [Model, Program] = ["Which model", "For a program: its name"];
   const release = { ...CAME, text: "You are Aqua." };
   const aqua = (has: Json = {}) => whole("aqua", 2, has, release);
   const as = { name: "aqua", seen: 2, release: 1 };
@@ -3741,7 +4264,7 @@ test("what nobody chose of one of the crew is shown as CYFR comes with it, and i
   assert.deepEqual(await sends({}, { [labels.text]: "Be brief." }), [{ ...own, text: "Be brief." }]);
   assert.deepEqual(await sends({}, { [labels.tools]: "file.read, note.add" }), [{ ...as, tools: ["file.read", "note.add"] }]);
   assert.deepEqual(await sends({ tools: ["note.add"] }, { [labels.tools]: "" }), [{ ...as, tools: [] }]);
-  assert.deepEqual(await sends({}, { [labels.brain]: "model", [Reagent]: "r:local.openrouter:2.0.4", [Model]: "m-1" }), [{ ...as, brain: { model: { reagent: "r:local.openrouter:2.0.4", model: "m-1" } } }]);
+  assert.deepEqual(await sends({}, { [labels.brain]: "model", Reagent: "r:local.openrouter", Version: "2.0.4", [Model]: "m-1" }), [{ ...as, brain: { model: { reagent: "r:local.openrouter:2.0.4", model: "m-1" } } }]);
   // What they chose goes with every change until they choose what CYFR comes with.
   const program = { name: "claude", effort: "high", access: "plan" };
   const mine = { text: "Mine.", tools: ["file.read"], brain: { program } };
@@ -3753,13 +4276,13 @@ test("what nobody chose of one of the crew is shown as CYFR comes with it, and i
   assert.deepEqual(await sends(opus, { [Program]: "codex", [Model]: "opus" }), [{ ...own, ...mine, brain: { program: { name: "codex", model: "opus" } } }]);
   assert.deepEqual(await sends(opus, { [Program]: "codex", [Model]: "gpt-5.2" }), [{ ...own, ...mine, brain: { program: { name: "codex", model: "gpt-5.2" } } }]);
 
-  const half = await changesCrew(aqua(), { [labels.brain]: "model", [Reagent]: "r:local.openrouter:2.0.4" });
+  const half = await changesCrew(aqua(), { [labels.brain]: "model", Reagent: "r:local.openrouter", Version: "2.0.4" });
   assert.deepEqual([half.sent, half.trouble], [[], "Say which model it is, and which reagent asks it."]);
   // One is let go of for the other, and nothing that was filled in for the one that is not chosen is dropped unsaid.
   const gpt = { brain: { model: { reagent: "r:local.openai:2.0.3", model: "gpt-5" } } };
   assert.deepEqual(await sends(gpt, { [labels.brain]: "program", [Program]: "claude" }), [{ ...as, brain: { program: { name: "claude" } } }]);
-  assert.deepEqual(await sends(mine, { [labels.brain]: "model", [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), [{ ...own, ...mine, ...gpt }]);
-  const [kept, named] = [await changesCrew(aqua(mine), { [Reagent]: "r:local.openai:2.0.3", [Model]: "gpt-5" }), await changesCrew(aqua(gpt), { [Program]: "claude" })];
+  assert.deepEqual(await sends(mine, { [labels.brain]: "model", Reagent: "r:local.openai", Version: "2.0.3", [Model]: "gpt-5" }), [{ ...own, ...mine, ...gpt }]);
+  const [kept, named] = [await changesCrew(aqua(mine), { Reagent: "r:local.openai", Version: "2.0.3", [Model]: "gpt-5" }), await changesCrew(aqua(gpt), { [Program]: "claude" })];
   assert.deepEqual([kept.sent, named.sent], [[], []]);
   assert.match(kept.trouble ?? "", /named a reagent, and chose a program/);
   assert.match(named.trouble ?? "", /named a program, and chose a model/);
@@ -3783,7 +4306,7 @@ test("a part is its person's own or as CYFR comes with it by the choice that is 
     made.button("Change").click();
     for (let turn = 0; turn < 3; turn++) await settle();
     const open = form(made, "Change aqua");
-    const parts = open.tagged("fieldset");
+    const parts = open.tagged("fieldset").filter((part) => part.classed("target").length === 0);
     assert.equal(parts.length, 2);
     for (const part of parts) does(part.tagged("select")[0] as Page, part.tagged("input", "textarea")[0] as Page);
     await fill(made, "Change aqua", {});
@@ -3814,17 +4337,127 @@ test("one who is added to the crew is given what CYFR comes with, unless somethi
   await fill(made, "Add one to your crew", { ...named, [labels.tools]: "file.read note.add" });
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", seen: 0, text: "Help." }, { name: "Bo", seen: 0, text: "Help.", tools: ["file.read", "note.add"] }]);
   // Half of what somebody thinks with is said, and nobody is made to think with another.
-  const [Thinks, Reagent, Model, Program] = [words("crew.set").labels.brain as string, "For a model: the reagent that asks it", "Which model", "For a program: its name"] as const;
-  const none = { [Thinks]: "release", [Reagent]: "", [Model]: "", [Program]: "" };
-  for (const [half, why] of [[{ [Thinks]: "model", [Reagent]: "r:local.http" }, /^Say which model it is/], [{ [Thinks]: "model", [Model]: "m-1" }, /^Say which model it is/], [{ [Reagent]: "r:local.http", [Model]: "m-1" }, /^Say whether/], [{ [Thinks]: "program" }, /^Say which program/]] as const) {
+  const [Thinks, Model, Program] = [words("crew.set").labels.brain as string, "Which model", "For a program: its name"] as const;
+  const none = { [Thinks]: "release", Reagent: "", [Model]: "", [Program]: "" };
+  for (const [half, why] of [[{ [Thinks]: "model", Reagent: "r:local.http" }, /^Say which model it is/], [{ [Thinks]: "model", [Model]: "m-1" }, /^Say which model it is/], [{ Reagent: "r:local.http", [Model]: "m-1" }, /^Say whether/], [{ [Thinks]: "program" }, /^Say which program/]] as const) {
     await fill(made, "Add one to your crew", { ...named, ...none, ...half });
     assert.match(form(made, "Add one to your crew").classed("trouble")[0]?.textContent ?? "", why);
   }
   assert.equal(kernel.asked("crew.set").length, 2);
   // Each is chosen of what there is.
-  for (const [whole, brain] of [[{ [Thinks]: "model", [Reagent]: "r:local.http", [Model]: "m-1" }, { model: { reagent: "r:local.http", model: "m-1" } }], [{ [Thinks]: "program", [Program]: "claude" }, { program: { name: "claude" } }]] as const) {
+  for (const [whole, brain] of [[{ [Thinks]: "model", Reagent: "r:local.http", [Model]: "m-1" }, { model: { reagent: "r:local.http", model: "m-1" } }], [{ [Thinks]: "program", [Program]: "claude" }, { program: { name: "claude" } }]] as const) {
     await fill(made, "Add one to your crew", { ...named, ...none, ...whole });
     assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, brain);
+  }
+});
+
+test("a model's reagent and its version are chosen of what there is, alike for one who is added and one who is changed", async () => {
+  const [Thinks, Model] = [words("crew.set").labels.brain as string, "Which model"];
+  const held: Record<string, string[]> = { "r:local.openai": ["2.1.0", "2.0.3"], "r:local.openrouter": ["2.0.4"] };
+  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy("r:local.openai:1.9.0") });
+  let isRead = true;
+  const { ground: on, kernel } = await ground({
+    "crew.list": { crew: { members: [{ ...CAME, ...ada, shipped: false }] } },
+    "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "ada" ? ada : whole(name, 1, {}, { text: "Be kind." }) } }),
+    "crew.set": { set: { revision: 9 } },
+    "entry.search": { entries: { more: false, entries: Object.keys(held).map((entry) => ({ entry, active: held[entry]?.[0], description: "Asks a model.", origin: "seed" })) } },
+    "entry.inspect": ({ entry }: Json) => (isRead ? { entry: { entry, active: held[entry]?.[0], versions: held[entry]?.map((version) => ({ version, digest: digestOf(version), origin: "seed", stored_at: 1 })) } } : refusal("unavailable", "Busy.", "unavailable")),
+  });
+  const made = await shown(settings(on, "aqua"));
+  const rests = async () => {
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  const field = (title: string, label: string) => form(made, title).tagged("label").find((one) => one.tagged("span")[0]?.textContent === label)?.tagged("select")[0] as Page;
+  const offered = (title: string, label: string) => field(title, label).tagged("option").map((option) => option.getAttribute("value"));
+  const chooses = async (title: string, label: string, value: string) => {
+    field(title, label).value = value;
+    field(title, label).dispatch("change");
+    await rests();
+  };
+  made.button("Change").click();
+  await rests();
+  const [ADD, CHANGE] = ["Add one to your crew", "Change ada"];
+  // Whoever is changed stands as they are, by a version that is here no more too.
+  assert.deepEqual([field(CHANGE, "Reagent").value, field(CHANGE, "Version").value, offered(CHANGE, "Version")], ["r:local.openai", "1.9.0", ["", "1.9.0", "2.1.0", "2.0.3"]]);
+  assert.deepEqual(offered(ADD, "Version"), [""]);
+  for (const title of [ADD, CHANGE]) {
+    // What was chosen of one reagent is chosen of no other.
+    await chooses(title, "Reagent", "r:local.openrouter");
+    assert.deepEqual([field(title, "Version").value, offered(title, "Version")], ["", ["", "2.0.4"]]);
+    await chooses(title, "Reagent", "r:local.openai");
+    assert.deepEqual([offered(title, "Reagent"), offered(title, "Version")], [["", "r:local.openai", "r:local.openrouter"], ["", "2.1.0", "2.0.3"]]);
+  }
+  // Versions that cannot be read are said to be, and read when that is asked.
+  isRead = false;
+  await chooses(ADD, "Reagent", "r:local.openrouter");
+  isRead = true;
+  const unread = () => form(made, ADD).classed("unread").find((one) => one.textContent.startsWith("Its versions could not be read.")) as Page;
+  assert.deepEqual([unread().hidden, offered(ADD, "Version")], [false, [""]]);
+  unread().button("Try again").click();
+  await rests();
+  assert.deepEqual([unread().hidden, offered(ADD, "Version")], [true, ["", "2.0.4"]]);
+  await chooses(ADD, "Reagent", "r:local.openai");
+
+  await chooses(ADD, "Version", "2.0.3");
+  await fill(made, ADD, { [words("crew.set").labels.name as string]: "Bo", [words("crew.set").labels.text as string]: "Help.", [Thinks]: "model", [Model]: "gpt-5.2" });
+  await chooses(CHANGE, "Version", "2.0.3");
+  await fill(made, CHANGE, {});
+  assert.deepEqual(kernel.asked("crew.set").map(({ name, brain }) => [name, brain]), [["Bo", thinksBy("r:local.openai:2.0.3")], ["ada", thinksBy("r:local.openai:2.0.3")]]);
+  // The one in use, whichever that comes to be, is named by none.
+  assert.deepEqual((await changesCrew(ada, { Reagent: "r:local.openai", Version: "" })).sent[0]?.brain, thinksBy("r:local.openai"));
+  assert.deepEqual((await changesCrew(ada, { [words("crew.set").labels.text as string]: "You count twice." })).sent[0]?.brain, thinksBy("r:local.openai:1.9.0"));
+});
+
+test("one of the crew may think by an exact version of a reagent that is switched off, which starts nothing by itself", async () => {
+  const labels = words("crew.set").labels as Record<"name" | "text" | "brain", string>;
+  const [OFF, ON] = ["r:local.archive", "r:local.openai"];
+  const versions = (...held: string[]) => held.map((version) => ({ version, digest: digestOf(version), origin: "seed", stored_at: 1 }));
+  const held: Record<string, Json> = { [OFF]: { versions: versions("1.1.0", "1.0.0") }, [ON]: { active: "2.1.0", versions: versions("2.1.0") } };
+  // One that somebody writes and never built has no version to think by.
+  const found = [{ entry: OFF, description: "Asks an old model.", origin: "seed" }, { entry: ON, active: "2.1.0", description: "", origin: "seed" }, { entry: "r:local.unbuilt", description: "" }];
+  const answers = {
+    "crew.set": { set: { revision: 9 } },
+    "entry.search": { entries: { more: false, entries: found } },
+    "entry.inspect": ({ entry }: Json) => ({ entry: { entry, ...held[entry] } }),
+  };
+  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy(OFF) });
+  const { ground: on, kernel } = await ground({ ...answers, "crew.list": { crew: { members: [{ ...CAME, ...ada, shipped: false }] } }, "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "ada" ? ada : whole(name, 1, {}, { text: "Be kind." }) } }) });
+  const made = await shown(settings(on, "aqua"));
+  made.button("Change").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  const field = (title: string, label: string) => form(made, title).tagged("label").find((one) => one.tagged("span")[0]?.textContent === label)?.tagged("select")[0] as Page;
+  const offered = (title: string, label: string) => field(title, label).tagged("option").map(({ textContent }) => textContent);
+  const chooses = async (title: string, label: string, value: string) => {
+    field(title, label).value = value;
+    field(title, label).dispatch("change");
+    for (let turn = 0; turn < 5; turn++) await settle();
+  };
+  const [ADD, CHANGE] = ["Add one to your crew", "Change ada"];
+  const filled = { [ADD]: { [labels.name]: "Bo", [labels.text]: "Help.", [labels.brain]: "model", "Which model": "gpt-5.2" }, [CHANGE]: {} };
+  for (const title of [ADD, CHANGE] as const) {
+    await chooses(title, "Reagent", ON);
+    assert.deepEqual(offered(title, "Version"), ["Whichever is in use", "2.1.0"], title);
+    await chooses(title, "Reagent", OFF);
+    assert.deepEqual([offered(title, "Reagent"), offered(title, "Version")], [["None", `${OFF}, switched off: Asks an old model.`, ON], ["Choose one of its versions", "1.1.0", "1.0.0"]], title);
+    // None of it is in use: nothing is sent before a version is chosen.
+    const sent = kernel.asked("crew.set").length;
+    await fill(made, title, filled[title] as Record<string, string>);
+    assert.deepEqual([form(made, title).classed("trouble")[0]?.textContent, kernel.asked("crew.set").length], [`${OFF} is switched off. Choose which of its versions is asked.`, sent], title);
+    await chooses(title, "Version", "1.0.0");
+    await fill(made, title, {});
+    assert.deepEqual(kernel.asked("crew.set").at(-1)?.brain, thinksBy(`${OFF}:1.0.0`), title);
+  }
+  // Whoever thinks by it since before it was switched off stays as they are while nobody chooses anew.
+  made.button("Change").click();
+  for (let turn = 0; turn < 5; turn++) await settle();
+  await fill(made, CHANGE, { [labels.text]: "You count twice." });
+  assert.deepEqual([kernel.asked("crew.set").at(-1)?.text, kernel.asked("crew.set").at(-1)?.brain], ["You count twice.", thinksBy(OFF)]);
+
+  const { ground: starts } = await ground(answers);
+  const automatic = await shown(automation(starts));
+  for (const title of ["New schedule", "New feed", "New webhook"]) {
+    const reagent = form(automatic, title).tagged("select").find((one) => one.getAttribute("aria-label") === "Reagent") as Page;
+    assert.deepEqual(reagent.tagged("option").map((option) => option.getAttribute("value")), ["", ON], title);
   }
 });
 
@@ -4489,6 +5122,14 @@ test("a chat that is active and silent says why, and what brings it back", async
   const { ground: on } = await ground({ "channel.list": { channels: { channels: [chat], more: false } } });
   const made = await shown(settings(on, "chats"));
   assert.match(made.classed("row")[0]?.textContent ?? "", /silent: its token cannot be used\. Replace it under Credentials, or pair the chat again with another/);
+});
+
+test("toolchains that are not known yet are not said to be none", async () => {
+  const { ground: on } = await ground({ "build.toolchains": { unknown: {} } });
+  const made = await shown(entries(on));
+  const toolchains = made.classed("part").find((section) => section.tagged("h2")[0]?.textContent === "Toolchains");
+  assert.match(toolchains?.textContent ?? "", /Known while something of yours is built or run, and shortly after\. You can build at any time\./);
+  assert.doesNotMatch(toolchains?.textContent ?? "", /no build toolchains/);
 });
 
 test("a list refusal stays with that list, and Retry reads it again", async () => {

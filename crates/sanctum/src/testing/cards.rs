@@ -587,7 +587,8 @@ pub async fn gives_more(sanctum: &Sanctum, id: &str, more: usize) {
 
 /// Has `many` tool servers have `entry`, by turns sent with their requests and
 /// shown to them, as it stands.
-pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize) {
+pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize, about: &str) {
+    let about = about.to_owned();
     let given = kept(sanctum, move |rows, _| {
         let row = rows.entry(entry)?.expect("the credential is stored");
         let bound = crate::deck::bound(&row).ok();
@@ -606,7 +607,7 @@ pub async fn gives_to(sanctum: &Sanctum, entry: EntryId, many: usize) {
                 audience_rev: None,
                 bound,
                 named: format!("Tool server s{nth}"),
-                about: "Use it".to_owned(),
+                about: about.clone(),
                 until: None,
                 definition: Some(format!("toolserver:s{nth}")),
             })?;

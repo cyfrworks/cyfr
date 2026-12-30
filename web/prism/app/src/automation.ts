@@ -177,14 +177,19 @@ export function automation(ground: Ground): View {
   );
   const signed: Field[] = [{ name: "title" }, { name: "signed_with", kind: "pick", choices: secrets }, { name: "header", label: "Header with the signature", value: "x-hub-signature-256" }, { name: "prefix", label: "What stands before it", optional: true, value: "sha256=" }, { name: "delivery", label: "Header that tells deliveries apart", value: "x-github-delivery" }];
   const unmade = ground.handed("webhook.create");
+  /** The reagent the form shows, by the digest of what was read of it for that. */
+  let shownAs: string | undefined;
+  const receives = { receives: true, shown: true, seen: (digest: string | undefined) => void (shownAs = digest) } as const;
   const webhook = page.form(
     "webhook.create",
     unmade
-      ? [...filledIn(signed, { title: unmade.title, signed_with: unmade.signed_with, ...unmade.sent }), ...("reagent" in unmade.starts ? starting(unmade.starts.reagent, { receives: true }) : filledIn(starting(undefined, { receives: true }), { ...unmade.starts.thread }))]
-      : [...signed, ...starting(undefined, { receives: true })],
+      ? [...filledIn(signed, { title: unmade.title, signed_with: unmade.signed_with, ...unmade.sent }), ...("reagent" in unmade.starts ? starting(unmade.starts.reagent, receives) : filledIn(starting(undefined, receives), { ...unmade.starts.thread }))]
+      : [...signed, ...starting(undefined, receives)],
     async ({ title, signed_with, header, prefix, delivery, ...rest }) => {
       const starts = started(rest);
       const looked = "reagent" in starts ? await hears(kernel, starts.reagent) : {};
+      // The digest that goes along is of what the form showed, and of nothing the home made of the reagent since.
+      if (looked.digest !== undefined && shownAs !== undefined && looked.digest !== shownAs) throw new Missing(`${"reagent" in starts ? starts.reagent.entry : "It"} is another by now than what is shown here. Choose it again, and look at what its function is given.`);
       return { ...looked, title, signed_with, sent: { header, delivery, ...(prefix ? { prefix } : {}) }, starts };
     },
     () => webhooks.again(),

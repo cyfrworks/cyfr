@@ -18,6 +18,8 @@ mod canvas;
 mod cards;
 #[path = "aqua/conformance.rs"]
 mod conformance;
+#[path = "aqua/lists.rs"]
+mod lists;
 #[path = "aqua/live.rs"]
 mod live;
 #[path = "aqua/origins.rs"]

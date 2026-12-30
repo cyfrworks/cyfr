@@ -1787,10 +1787,18 @@ impl<O: Operation> Admitted<O> {
         &self.admission
     }
 
-    /// The transaction it is in asks its person first, and does nothing else.
-    pub(crate) fn asks(&self) {
+    /// The transaction it is in asks its person first, on `card`, and does
+    /// nothing else.
+    pub(crate) fn asks(&self, card: CardId) {
         if let Some(taking) = &self.admission.basis.taking {
-            taking.asks();
+            taking.asks(card);
+        }
+    }
+
+    /// The transaction it is in is kept, and what it was asked for is refused.
+    pub(crate) fn is_refused(&self, why: &Refusal) {
+        if let Some(taking) = &self.admission.basis.taking {
+            taking.is_refused(why);
         }
     }
 
@@ -2210,6 +2218,20 @@ impl<S: Stream> Grant<S> {
             return Err(ENDED);
         }
         self.core.read(tx, &self.basis, self.reach)
+    }
+
+    /// Every shared thread its person has a seat in, where `read` would open
+    /// their own athanor: a stream that is of one thread learns nothing of the
+    /// others.
+    pub fn seats(&self, tx: &ReadTx<'_>) -> Result<Vec<SharedThreadId>, Refusal> {
+        if self.ends.revoked.is_cancelled() {
+            return Err(ENDED);
+        }
+        if self.reach != Reach::Own {
+            return Err(NO_ROWS);
+        }
+        drop(self.core.enter(tx, &self.basis)?);
+        self.core.judge.seats_of(&self.core.rows(tx), self.person())
     }
 }
 

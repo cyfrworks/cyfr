@@ -11,7 +11,7 @@ use prima::op::{Lane, Replay};
 use crate::catalog::{Operation, Stream};
 
 pub const CATALOG_DIGEST: &str =
-    "sha256:6313139a0ebeabdfbd10806b1a4754cdda3dd48d825d4a06c2c7708c6ebaa84e";
+    "sha256:e7226f4f6dd7a43d5e21d1df6ee1ac46496309f9935a72fa2ab490475b42c883";
 
 pub const OPERATIONS: &[Operation] = &[
     Operation {
@@ -729,7 +729,19 @@ pub const OPERATIONS: &[Operation] = &[
         replay: Replay::Safe,
     },
     Operation {
+        name: "thread.seen",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
         name: "thread.stop",
+        kernel_only: false,
+        http: false,
+        replay: Replay::Safe,
+    },
+    Operation {
+        name: "thread.unread",
         kernel_only: false,
         http: false,
         replay: Replay::Safe,
@@ -900,6 +912,11 @@ pub const STREAMS: &[Stream] = &[
         name: "system.cards",
         kernel_only: true,
         lane: Lane::System,
+    },
+    Stream {
+        name: "thread.changes",
+        kernel_only: false,
+        lane: Lane::Interactive,
     },
     Stream {
         name: "thread.events",

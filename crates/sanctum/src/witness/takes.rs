@@ -267,6 +267,8 @@ mod tests {
             signer: None,
             state: DeviceState::Waiting,
             put_out: false,
+            suspended: false,
+            unread: false,
             at: 1,
         };
         held(

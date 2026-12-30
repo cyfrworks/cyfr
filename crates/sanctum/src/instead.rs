@@ -16,7 +16,7 @@ use prima::{Class, Reason, Refusal};
 use crate::cards::Also;
 use crate::deck::{self, Goes, Stands, inert};
 use crate::grants;
-use crate::handlers::kind_word;
+use crate::handlers::{kind_named, paths_said};
 use crate::rows::{EntryRow, EntryState};
 use crate::shares;
 use crate::tables::Rows;
@@ -26,7 +26,7 @@ pub(crate) const GONE: &str = "What it holds is gone for good once this is done.
 /// What an account that is connected again does to it.
 pub(crate) const STAYS: &str = "It stays as it is until you have signed in.";
 
-const TOO_MANY: Refusal = Refusal::new(
+pub(crate) const TOO_MANY: Refusal = Refusal::new(
     Class::Conflict,
     Reason::new("too_many_have_it"),
     "More tool servers and programs have this credential than a card can name. Remove some, or give them another credential first.",
@@ -82,11 +82,7 @@ fn known(row: &EntryRow) -> [Was; 13] {
     if !grants::are_scopes(&scopes) {
         scopes = vec![format!("{} things, more than a card names", scopes.len())];
     }
-    let paths = if is_sent && to.has_every_path() {
-        vec!["Every path".to_owned()]
-    } else {
-        to.paths.iter().map(ToString::to_string).collect()
-    };
+    let paths = if is_sent { paths_said(to) } else { Vec::new() };
     let held_back = "Held back since the restore. This puts it in use.";
     [
         Was::of(
@@ -94,49 +90,74 @@ fn known(row: &EntryRow) -> [Was; 13] {
             "Until now: in use",
             (row.state == EntryState::Suspended).then_some(held_back),
         ),
-        Was::of("was_kind", "Until now: kind", [kind_word(row.kind)]),
+        Was::of("was_kind", "Until now: kind", [kind_named(row.kind)]),
         Was::of("was_provider", "Until now: provider", &row.provider),
         Was::of(
             "was_client",
-            "Until now: client",
+            "Until now: known there as",
             oauth.map(|it| &it.client_id),
         ),
         Was::of(
             "was_sign_in_url",
-            "Until now: its sign-in page",
+            "Until now: people sign in at",
             &row.sign_in_url,
         ),
         Was::of(
             "was_exchange_url",
-            "Until now: where tokens come from",
+            "Until now: its tokens come from",
             oauth.map(|it| &it.token_endpoint),
         ),
         Was {
             none: "Nowhere",
-            ..Was::of("was_hosts", "Until now: sent to", &to.hosts)
+            ..Was::of("was_hosts", "Until now: CYFR sent it only to", &to.hosts)
         },
         Was::of(
             "was_port",
-            "Until now: scheme and port",
+            "Until now: sent over, and at port",
             is_sent.then(|| format!("{}, {}", to.scheme.word(), to.port)),
         ),
         Was::of(
             "was_methods",
-            "Until now: methods",
+            "Until now: with these kinds of request",
             to.methods.iter().map(|method| method.word()),
         ),
-        Was::of("was_paths", "Until now: paths", paths),
+        Was::of(
+            "was_paths",
+            "Until now: at these paths, and all below them",
+            paths,
+        ),
         Was {
             none: "In no request",
-            ..Was::of("was_placement", "Until now: sent as", &row.placement)
+            ..Was::of(
+                "was_placement",
+                "Until now: sent as, with {} for the secret",
+                &row.placement,
+            )
         },
-        Was::of("was_scopes", "Until now: what it asked for", scopes),
+        Was::of("was_scopes", "Until now: the access on file", scopes),
         Was::of(
             "was_seen",
             "Until now: code may see it",
             [if row.disclosable { "yes" } else { "no" }],
         ),
     ]
+}
+
+/// What comes of a way that something has a credential, and what a card calls
+/// that.
+const WAYS: [(Goes, &str, &str); 3] = [
+    (Goes::On, "was_had_by", "Goes on with the new one"),
+    (
+        Goes::Where,
+        "was_had_where",
+        "Goes on only where the new one may be sent",
+    ),
+    (Goes::No, "was_had", "Stops until you set it up again"),
+];
+
+/// Whether `it` is what a card says of those that have the credential.
+pub(crate) fn is_of_holders(it: &Also) -> bool {
+    WAYS.iter().any(|(_, name, _)| *name == it.name)
 }
 
 /// What becomes of the tool servers and programs that have `held` once `now`
@@ -146,15 +167,7 @@ fn had_by(rows: &Rows<'_, '_>, held: &EntryRow, now: &EntryRow) -> Result<Vec<Wa
     let given = deck::given_of(rows, held, now)?;
     let each: BTreeSet<_> = given.iter().map(|(it, _)| &it.definition).collect();
     let mut had = Vec::new();
-    for (goes, name, label) in [
-        (Goes::On, "was_had_by", "Goes on with the new one"),
-        (
-            Goes::Where,
-            "was_had_where",
-            "Goes on only where the new one may be sent",
-        ),
-        (Goes::No, "was_had", "Stops until you set it up again"),
-    ] {
+    for (goes, name, label) in WAYS {
         let ways = given.iter().filter(|(_, it)| *it == goes);
         let ways: BTreeSet<_> = ways
             .map(|(answer, _)| format!("{}: {}", answer.named, answer.about))

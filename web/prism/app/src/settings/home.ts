@@ -65,8 +65,13 @@ export function home(ground: Ground, page: Page, viewer: Viewer): void {
   const stands = viewed(page, viewer, (me) => standing(ground, page, me));
   const decisions = page.list(
     async (before) => {
-      const { decisions } = (await kernel.call("decision.list", { limit: 50, ...(before ? { before: Number(before) } : {}) })).decisions;
-      return { items: decisions, next: decisions.length === 50 ? String(decisions.at(-1)?.decision) : undefined };
+      // That something was read is recorded as well, for each time. It is no decision, and what is one would be lost among them.
+      for (let from = before; ; ) {
+        const { decisions } = (await kernel.call("decision.list", { limit: 50, ...(from ? { before: Number(from) } : {}) })).decisions;
+        const items = decisions.filter(({ operation }) => operation !== "thread.seen");
+        from = decisions.length === 50 ? String(decisions.at(-1)?.decision) : undefined;
+        if (items.length > 0 || from === undefined) return { items, next: from };
+      }
     },
     decision,
     "No decisions have been recorded.",

@@ -15,7 +15,7 @@ import { fileURLToPath } from "node:url";
 
 import { stubHome } from "../kernel/test/stub-home.ts";
 import { GlbFile, SQUARE, facts, painted } from "../app/test/canvas.ts";
-import { FILES, ME } from "../kernel/test/stub-roster.ts";
+import { FILES, ME, OTHER_PERSON } from "../kernel/test/stub-roster.ts";
 import { browser, click, proof, until } from "./browser.mjs";
 import { APP, GUARD_MS, person, say } from "./person.mjs";
 
@@ -235,6 +235,8 @@ await proof(async (keep) => {
   step("what ends something is asked for twice at its button, where nothing moves by it and all of what goes is seen, and a key that is held down asks once");
 
   // ── what the kernel does for it ────────────────────────────
+  // The kernel hears of the window's new size as it is drawn, and every answer waits anew from then.
+  await page.call(KERNEL, () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
   await press("the docs", "button.link");
   await barred(`Open ${new URL(home.accounts).host}`);
   // The press comes once the guard is over, with some room.
@@ -635,9 +637,6 @@ await proof(async (keep) => {
   step("the ways to walk a thread are reached in a hand, and Studio is as it was, with no WebGL context left behind");
 
   // A form of the application's whose call the home refuses only once it was signed for: its person is back in that form, with what they filled in.
-  await press("Settings", ".rail button");
-  await press("Tool servers", ".sections button");
-  await page.waitFor(APP, "the form for a server", () => [...document.querySelectorAll("details summary")].some((made) => made.textContent === "Connect this server"));
   /** Fills in the form to connect a server, and sends it. */
   const connects = (called, address) => {
     const form = [...document.querySelectorAll("details")].find((made) => made.querySelector("summary")?.textContent === "Connect this server");
@@ -658,14 +657,89 @@ await proof(async (keep) => {
     const typed = (label) => [...(form?.querySelectorAll("label") ?? [])].find((made) => made.querySelector("span")?.textContent === label)?.querySelector("input")?.value;
     return Boolean(form?.open && form.querySelector(".handed")) && typed("Called") === called && typed("Its address") === address;
   };
-  await page.call(APP, connects, "taken", "https://mcp.example/mcp");
-  await answer("Connect this server", "Sign");
-  await sign();
-  await page.waitFor(KERNEL, "the home's refusal", () => document.querySelector("dialog.form[open]")?.textContent.includes("You have a server called that already."));
-  await page.call(KERNEL, click, "dialog.form button", "Close");
-  await page.waitFor(APP, "the form, filled in again", connecting, "taken", "https://mcp.example/mcp");
+  /** Whether what says why the form is open again is all on the screen. */
+  const said = () => {
+    const { top, bottom } = document.querySelector(".handed").getBoundingClientRect();
+    return top >= 0 && bottom <= innerHeight;
+  };
+  // At a desk, and in a hand, where the form is longer than its window.
+  for (const [width, height] of [[1280, 860], [360, 640]]) {
+    await page.resize(width, height);
+    await press("Settings", ".rail button");
+    await press("Tool servers", ".sections button");
+    await page.waitFor(APP, "the form for a server", () => [...document.querySelectorAll("details summary")].some((made) => made.textContent === "Connect this server"));
+    await page.call(APP, connects, "taken", "https://mcp.example/mcp");
+    await answer("Connect this server", "Sign");
+    await sign();
+    await page.waitFor(KERNEL, "the home's refusal", () => document.querySelector("dialog.form[open]")?.textContent.includes("You have a server called that already."));
+    await page.call(KERNEL, click, "dialog.form button", "Close");
+    await page.waitFor(APP, "the form, filled in again", connecting, "taken", "https://mcp.example/mcp");
+    await page.waitFor(APP, `what says why it is open, in sight at ${width} wide`, said);
+  }
+  await page.resize(1280, 860);
   await today_();
-  step("a form whose call the home refuses once it was signed for stands open again, with what its person filled in");
+  step("a form whose call the home refuses once it was signed for stands open again, with what its person filled in, and what says so is in sight at a desk and in a hand");
+
+  // ── what others do, on a page that nobody pressed ──────────
+  const SHARED = "sth_01a09fee-045b-770b-b745-a62792bb8701";
+  const saw = (thread) => home.heard.map((frame) => JSON.parse(frame)).filter(({ op, args }) => op === "thread.seen" && args.thread.startsWith(thread)).length;
+  // Without its pictures: whoever leaves a thread calls off those still being read, and a browser does not always say that such a one is over.
+  await page.goto("about:blank");
+  home.canvas = undefined;
+  await page.goto(`${home.origin}/`);
+  await page.waitFor(APP, "today's thread again", isHeading, "Today");
+  // What comes while its person only looks at it is before their eyes: the page has the focus once it is loaded.
+  const sawBefore = saw("thr_");
+  home.say({ message: { id: "msg_01a09fee-045b-770b-b745-a62792bb8790", at: Date.now(), author: { aqua: ME }, body: "Good morning." } });
+  await until("that it was seen", () => saw("thr_") > sawBefore);
+  home.shares({ thread: SHARED, title: "Garden" });
+  home.say({ message: { id: "msg_01a09fee-045b-770b-b745-a62792bb8791", at: Date.now(), author: { person: OTHER_PERSON }, body: "Shall we?" } }, SHARED);
+  await page.waitFor(APP, "the mark at the new thread", () => [...document.querySelectorAll(".thread-link")].find((link) => link.textContent.startsWith("Garden"))?.querySelector(".news"));
+  await page.waitFor(KERNEL, "the sign in the tab's title", () => document.title === "• CYFR");
+  home.shares({ thread: SHARED, title: "Orchard" });
+  await page.waitFor(APP, "its new title", () => [...document.querySelectorAll(".thread-title")].some((title) => title.textContent === "Orchard"));
+  await page.call(APP, () => [...document.querySelectorAll(".thread-link")].find((link) => link.textContent.startsWith("Orchard")).click());
+  await until("that it was seen as well", () => saw(SHARED) === 1);
+  await page.waitFor(KERNEL, "the tab's title as it was", () => document.title === "CYFR");
+  // What comes while a panel lies over the messages is not seen: whoever goes elsewhere from there finds it marked, and whoever closes it has seen it.
+  for (const width of [720, 320]) {
+    await page.resize(width, 740);
+    // By the pointer, as a person does: a script's press leaves the focus where it was, and the panel open.
+    const pressed = async (selector, starts) => {
+      // What is where it stands once the page was drawn at its size.
+      await page.call(APP, () => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
+      const from = await page.call(KERNEL, () => document.querySelector("iframe").getBoundingClientRect().y);
+      const { x, y } = await page.call(APP, (selector, starts) => {
+        const { x, y, width, height } = [...document.querySelectorAll(selector)].find((made) => made.textContent.trim().startsWith(starts) && made.checkVisibility()).getBoundingClientRect();
+        return { x: x + width / 2, y: y + height / 2 };
+      }, selector, starts);
+      await page.press(x, from + y);
+    };
+    for (const leaves of [true, false]) {
+      const had = saw(SHARED);
+      await pressed(".manage > summary", "");
+      await page.waitFor(APP, "the panel", () => document.querySelector(".manage[open] .form-panel input"));
+      home.say({ message: { id: `msg_01a09fee-045b-770b-b745-a62792b${width}${leaves ? 1 : 2}0`, at: Date.now(), author: { person: OTHER_PERSON }, body: "Water now?" } }, SHARED);
+      await page.waitFor(KERNEL, "the sign in the tab's title", () => document.title === "• CYFR");
+      await sleep(300);
+      assert.equal(saw(SHARED), had, `nothing is told as seen under the panel, at ${width}`);
+      if (leaves) {
+        await pressed(".rail button", "Entries");
+        await page.waitFor(APP, "the entries", () => document.body.getAttribute("data-page") === "entries");
+        await sleep(700);
+        assert.deepEqual([saw(SHARED), await page.call(KERNEL, () => document.title)], [had, "• CYFR"]);
+        await press("Threads", ".rail button");
+        await page.call(APP, () => [...document.querySelectorAll(".thread-link")].find((link) => link.textContent.startsWith("Orchard")).click());
+      } else await pressed(".manage > summary", "");
+      await until("that it was seen", () => saw(SHARED) > had);
+      await page.waitFor(KERNEL, "the tab's title as it was", () => document.title === "CYFR");
+    }
+  }
+  home.canvas = { revision: 1, nodes, assets };
+  await page.resize(1280, 860);
+  await press("Today", ".thread-link");
+  await page.waitFor(APP, "today's thread", isHeading, "Today");
+  step("what somebody else begins, writes and titles is there without a reload, marked in the list and at the tab until it is before its person's eyes, with nothing pressed");
 
   // A picture that is still being read as the session ends is refused, and the browser writes that down as an error.
   await textured("drawn once more");
@@ -702,4 +776,4 @@ await proof(async (keep) => {
   const expected = /favicon\.ico|focus-without-user-activation|probe\/docs/;
   assert.deepEqual(page.troubles.filter((trouble) => !expected.test(trouble)), [], "no error of Prism's own");
   console.log(`\n${passed} steps passed`);
-}, 90_000);
+}, 120_000);

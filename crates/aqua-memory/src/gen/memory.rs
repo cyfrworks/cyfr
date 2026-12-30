@@ -67,6 +67,7 @@ pub mod memory {
                 kind: "memory",
             }),
             labels: &[("memory", "Memory"), ("thread", "Thread")],
+            as_written: &[],
             summary: "Forget one thing that is remembered.",
             args_schema: None,
             title: "Forget this",
@@ -167,6 +168,7 @@ pub mod memory {
             recorded: false,
             resource: None,
             labels: &[("before", "Before"), ("thread", "Thread")],
+            as_written: &[],
             summary: "What is remembered, the newest first.",
             args_schema: None,
             title: "Memory",
@@ -236,6 +238,7 @@ pub mod memory {
             recorded: false,
             resource: None,
             labels: &[("about", "About"), ("limit", "At most")],
+            as_written: &[],
             summary: "Find what you and your Aqua remember, by what it is about.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"about\":{\"description\":\"About\",\"maxLength\":1024,\"minLength\":1,\"type\":\"string\"},\"limit\":{\"description\":\"At most\",\"maximum\":50,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"about\"],\"type\":\"object\"}",

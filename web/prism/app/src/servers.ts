@@ -5,10 +5,12 @@
 // there are, what each offers, and one of its tools tried by hand.
 
 import { button, el } from "./dom.ts";
-import type { At, FailingFor, Patterns, ServerState } from "./gen/toolserver.ts";
+import type { At, FailingFor, Patterns, ServerState, ToolserverInspectAnswer } from "./gen/toolserver.ts";
+import { Refused } from "./kernel.ts";
 import { Choices, type Field, type Ground, type Listing, Missing, Page, facts, part, pill, row, turns } from "./parts.ts";
 import { programChoices } from "./programs.ts";
 import { type NamedWords, named } from "./rows.ts";
+import { why } from "./thread.ts";
 import { credentialChoices } from "./settings/credentials.ts";
 
 const TOOLS: NamedWords = { all: "Every tool it offers", only: "Only these", one: "A tool", like: "search, or read_* for each that begins so" };
@@ -89,7 +91,47 @@ export function servers(ground: Ground, page: Page): void {
     offers = undefined;
     return detail.chooses();
   };
-  let unchanged = ground.handed("toolserver.update");
+  /** A change that was handed back, kept with this page until it stands in a form over the server as it was read. */
+  let back = ground.handed("toolserver.update");
+  /** Where it says what became of that change while it is in no form. */
+  const kept = el("div", {});
+  /** The change that is open, if one is. */
+  let editing: HTMLElement | undefined;
+  /** How a server is by now, for whoever is about to send something over it. */
+  const now = ({ at, tools }: { at: At; tools?: Patterns }) => ({
+    reached: "url" in at ? at.url.url : `Program: ${at.program}`,
+    credential: "url" in at && at.url.attached ? `In ${at.url.attached.header}` : "None",
+    tools: tools ? tools.join(", ") || "None" : "All it offers",
+  });
+  /**
+   * Puts what was handed back into the form of the server it was sent for, read anew, and never by a list that shows a
+   * server of its name. A reading that fails keeps it, and so does another change that is open: it takes no other's
+   * place. A server that is another by now than the one it was sent for is shown as it is before anything can be sent
+   * over it, and one that is gone is offered as a new one.
+   */
+  async function restores(): Promise<void> {
+    if (!back) return;
+    const { server, seen, ...filled } = back;
+    if (editing?.isConnected && editing.hasAttribute("open")) return page.kept(kept, server, "Another change is open: send or cancel that first.", restores);
+    const inspected = await kernel.call("toolserver.inspect", { server }).catch((error: unknown) => error);
+    if (!back) return;
+    if (inspected instanceof Refused && inspected.refusal.class === "not_found") {
+      back = undefined;
+      kept.replaceChildren();
+      connecting.replaceChildren(page.again(connects({ ...filled, server }), el("p", {}, `${server} is gone by now. What you filled in is here as a new server: connect it if you still want it.`)));
+      return;
+    }
+    if (inspected instanceof Error || !("server" in (inspected as object))) return page.kept(kept, server, why(inspected, "It could not be read just now."), restores);
+    const is = (inspected as ToolserverInspectAnswer).server;
+    const { shows } = chooses();
+    const form = page.form("toolserver.update", fieldsOf(has, filled), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), list.again()), `Change ${server}`, undefined, { of: () => server });
+    shows(form);
+    editing = form;
+    back = undefined;
+    kept.replaceChildren();
+    // It was sent for the server as it stood then. Sent from here it goes over the one that was read now, and shown.
+    page.again(form, ...(is.revision === seen ? [] : [el("p", {}, `${server} was changed elsewhere since you sent this. It is this now:`), facts(now(is)), el("p", {}, "What you filled in stands below. Sending it puts that in the place of what is there now.")]));
+  }
   const list = page.list(
     async () => {
       const answer = await kernel.call("toolserver.list", {});
@@ -97,21 +139,18 @@ export function servers(ground: Ground, page: Page): void {
     },
     ({ server, reached, state, reason, tools }, again) => {
       const reachedAt = "url" in reached ? reached.url : `Program: ${reached.program}`;
-      const change = async (back?: { at: At; tools?: Patterns }) => {
+      const change = async () => {
+        // What was handed back of this very server stands in its form, whoever opens it.
+        if (back?.server === server) return restores();
         const { shows, says } = chooses();
         const inspected = await page.does(() => kernel.call("toolserver.inspect", { server }), undefined, says);
         if (!inspected) return;
         const is = inspected.server;
-        const form = page.form("toolserver.update", fieldsOf(has, back ?? is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
+        const form = page.form("toolserver.update", fieldsOf(has, is), (filled) => ({ server, seen: is.revision, at: atOf(filled), ...toolsOf(filled) }), () => (shows(), again()), `Change ${server}`, undefined, { of: () => server });
         form.setAttribute("open", "");
         shows(form);
-        if (back) page.again(form);
+        editing = form;
       };
-      // A change of this one that was handed back stands open again, over the server as it is now.
-      if (unchanged?.server === server) {
-        void change(unchanged);
-        unchanged = undefined;
-      }
       const meta = el("span", { class: "setting-meta" });
       const tells = (stands: Stands) => {
         const { state, count } = stands;
@@ -127,7 +166,7 @@ export function servers(ground: Ground, page: Page): void {
         server,
         meta,
         button("Its tools", () => chooses().shows(offered(server))),
-        button("Change", () => change()),
+        button("Change", change),
         page.act("toolserver.delete", { server }, again),
       );
     },
@@ -184,15 +223,18 @@ export function servers(ground: Ground, page: Page): void {
     form.setAttribute("open", "");
     shows(part(tool, description !== undefined && el("p", {}, description), facts({ takes: input_schema }), form, returned, button("All its tools", () => chooses().shows(offered(server)))));
   }
+  /** The form that connects a server, begun empty or `filled` in with what was handed back, for a server of that name. */
+  const connects = (filled?: { server: string; at: At; tools?: Patterns }) =>
+    page.form(
+      "toolserver.create",
+      [{ name: "server", like: "search", value: filled?.server ?? "" }, ...fieldsOf(has, filled)],
+      (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }),
+      () => list.again(),
+    );
   const unmade = ground.handed("toolserver.create");
-  const connect = page.form(
-    "toolserver.create",
-    [{ name: "server", like: "search", value: unmade?.server ?? "" }, ...fieldsOf(has, unmade)],
-    (filled) => ({ server: filled.server, at: atOf(filled), ...toolsOf(filled) }),
-    () => list.again(),
-  );
-  if (unmade) page.again(connect);
-  page.add(part("Your servers", list.element, connect), detail.element);
+  const connecting = el("div", {}, unmade ? page.again(connects(unmade)) : connects());
+  void restores();
+  page.add(part("Your servers", list.element, kept, connecting), detail.element);
   page.returns(() => {
     void list.again();
     void offers?.list.again();

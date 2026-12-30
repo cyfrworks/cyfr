@@ -189,6 +189,11 @@ export class Kernel {
     this.#bridge.page(page);
   }
 
+  /** Tells the host whether something is there that its person has not seen. */
+  unread(unread: boolean): void {
+    this.#bridge.unread(unread);
+  }
+
   /** Asks to save a file, which its person allows in the kernel's bar. The kernel reads it of the home itself. Resolves to whether they did. */
   async download(file: Saved): Promise<boolean> {
     return "saved" in ((await this.#ask({ t: "host", act: "download", arg: file })) as object);

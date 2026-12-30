@@ -732,8 +732,13 @@ impl LocusClient {
             .iter()
             .map(|(name, it)| (*name, it.as_str()))
             .collect();
-        let connects = role.way.reaches(LocusRole::Builds, &role.address);
-        Ok(http::open(connects, &role.address, route, &headers, body.as_bytes()).await?)
+        let reached = role.way.reaches(LocusRole::Builds, &role.address).await?;
+        let reached = std::future::ready(Ok(reached));
+        let opened = http::open(reached, &role.address, route, &headers, body.as_bytes()).await;
+        if signed && opened.is_err() {
+            self.doubt.arises();
+        }
+        Ok(opened?)
     }
 
     /// Has the role run a build of the home's, and answers what it made or
@@ -753,10 +758,14 @@ impl LocusClient {
             let mut lines = self.posts(BUILD, &body, true).await?;
             let mut answer = Answer::new(ordered.kind);
             loop {
-                let line = lines.next(MAX_LINE_BYTES).await?;
+                let line = lines.next(MAX_LINE_BYTES).await;
                 // An answer that ends before it says what came of the build
-                // is one that was cut short.
-                let line = line.ok_or(Broken)?;
+                // is one that was cut short. The role ends that of a home it
+                // knows no more so, and says nothing of why.
+                if matches!(line, Ok(None) | Err(NoLine::Broken)) {
+                    self.doubt.arises();
+                }
+                let line = line?.ok_or(Broken)?;
                 if let Some(came) = answer.line(&line)? {
                     if answer.is_unknown {
                         self.doubt.arises();

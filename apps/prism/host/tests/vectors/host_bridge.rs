@@ -141,6 +141,7 @@ fn msg_of(said: &FromApp) -> Json {
         FromApp::Cancel { id } => json!({"t": "cancel", "id": id}),
         FromApp::Draft(draft) => json!({"t": "draft", "draft": draft.0}),
         FromApp::Page(page) => json!({"t": "page", "page": page.name()}),
+        FromApp::Unread(unread) => json!({"t": "unread", "unread": unread}),
         FromApp::Host { id, act } => {
             let (act, arg) = act_json(act);
             let mut msg = json!({"t": "host", "id": id, "act": act});

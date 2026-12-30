@@ -38,7 +38,7 @@ use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, BeganRow,
     DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, EVENTS, FIRST_WAITING, GOING_TURNS, GONE, HAND_OUT,
-    HOLD_MESSAGE, LAST_STEP, LAST_TURN, LATEST_TURN, LIVE_TURN, LIVE_TURNS, LOST_MESSAGES,
+    HOLD_MESSAGE, LAST_STEP, LAST_TURN, LATEST_TURN, LISTED, LIVE_TURN, LIVE_TURNS, LOST_MESSAGES,
     LOST_TURNS, MESSAGES_AFTER, MessageRow, NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN,
     NamedRow, PENDING_STEPS, Pinned, READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAVE_TURN,
     SESSION_NAMED, SESSION_OVER, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD,
@@ -313,6 +313,15 @@ pub(crate) fn open(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<Open>,
         since: row.since,
         at: step.at,
     }))
+}
+
+/// Whether `event` says that nobody knows if the step it is of was done.
+fn is_unknown(event: &TurnEvent) -> bool {
+    match event {
+        TurnEvent::ToolResult { result, .. } => *result == ToolOutcome::Uncertain,
+        TurnEvent::BrainDone(BrainEnd::Failed(why)) => why.class == Class::Uncertain,
+        _ => false,
+    }
 }
 
 /// What is shown of a turn at `phase`.
@@ -931,7 +940,7 @@ impl Turns<'_, '_, '_> {
                     }
                 }
                 // Nobody knows whether it was told this, and that is said
-                // by now: the step that would have told it is done.
+                // by now: the step that would have told it is over.
                 TurnEvent::BrainDone(BrainEnd::Failed(why)) if *why == brain::NOT_KNOWN_TOLD => {
                     turn.posts.retain(|post| *post != of.idem);
                 }
@@ -1572,8 +1581,13 @@ impl Turns<'_, '_, '_> {
                 // answer.
                 self.ends_started(&turn, &of.idem)?;
             }
+            let outcome = if events.iter().any(is_unknown) {
+                "uncertain"
+            } else {
+                "done"
+            };
             // Whoever is first has done it.
-            if self.settle(turn.id, of.seq, "done")? == 0 {
+            if self.settle(turn.id, of.seq, outcome)? == 0 {
                 return Err(LANDED);
             }
         }
@@ -1626,6 +1640,10 @@ impl Turns<'_, '_, '_> {
             shown.clone_into(&mut turn.shown);
         }
         self.save(&turn)?;
+        if was_live && !turn.live {
+            // What it said and put there stands from here on.
+            self.rows.signal(LISTED.within(self.rows.scope()));
+        }
         // Whatever this did to its calls, none may be left that waits.
         self.is_calling()?;
         Ok(turn)

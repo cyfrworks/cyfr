@@ -65,6 +65,7 @@ pub mod feed {
                 kind: "feed",
             }),
             labels: &[("name", "Feed"), ("seen", "The revision it is at")],
+            as_written: &[],
             summary: "End a feed for good.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
@@ -151,6 +152,7 @@ pub mod feed {
                 kind: "feed",
             }),
             labels: &[("name", "Feed")],
+            as_written: &[],
             summary: "What a feed of yours runs, what that is given, and what its result has to be.",
             args_schema: None,
             title: "How this feed is set up",
@@ -226,6 +228,7 @@ pub mod feed {
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
+            as_written: &[],
             summary: "What is kept fresh for your pages.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
@@ -300,6 +303,7 @@ pub mod feed {
                 kind: "feed",
             }),
             labels: &[("name", "Feed"), ("seen", "The revision it is at")],
+            as_written: &[],
             summary: "Have a feed run no more until it is resumed.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
@@ -385,6 +389,7 @@ pub mod feed {
                 kind: "feed",
             }),
             labels: &[("name", "Feed"), ("seen", "The revision it is at")],
+            as_written: &[],
             summary: "Have a feed that is paused go on.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"name\":{\"description\":\"Feed\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"name\",\"seen\"],\"type\":\"object\"}",
@@ -510,6 +515,7 @@ pub mod feed {
                 ("seen_paused", "Seen paused"),
                 ("shape", "Holds to"),
             ],
+            as_written: &["input", "shape"],
             summary: "Keep what a reagent's function returns fresh, for a page to read by name.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"entry\":{\"description\":\"Reagent\",\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"every_minutes\":{\"description\":\"Every so many minutes\",\"maximum\":60,\"minimum\":1,\"type\":\"integer\"},\"function\":{\"description\":\"Function\",\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"description\":\"With\",\"type\":\"object\"},\"label\":{\"description\":\"Shown as\",\"maxLength\":80,\"minLength\":1,\"type\":\"string\"},\"name\":{\"description\":\"Called\",\"maxLength\":64,\"minLength\":1,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Seen paused\",\"type\":\"boolean\"},\"shape\":{\"description\":\"Holds to\",\"type\":\"object\"}},\"required\":[\"entry\",\"every_minutes\",\"function\",\"input\",\"label\",\"name\",\"shape\"],\"type\":\"object\"}",

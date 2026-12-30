@@ -423,6 +423,7 @@ impl Opus {
                 person: wants.person,
                 server: program.server,
                 epoch: program.epoch,
+                revision: program.revision,
                 way: wants.way,
                 is_shown: !apart && program.definition.shown().next().is_some(),
                 loads_packs: !apart && program.definition.wire(program.way).packs,
@@ -467,18 +468,32 @@ impl Opus {
     }
 
     async fn starts(&self, live: &Live) -> Result<String, Refusal> {
-        let locus = self.programs_at(live.athanor).await?;
-        let backends = locus.backends()?;
         for _ in 0..TRIES {
             let (asked, is_first) = match live.asked() {
-                Some(asked) => (asked, false),
+                Some(asked) => {
+                    self.programs_at(live.athanor).await?;
+                    (asked, false)
+                }
                 None => (self.prepares(live).await?, true),
             };
-            let opened = match self.holds_packs(live, &asked).await? {
+            let packs = self.holds_packs(live, &asked).await;
+            if matches!(packs, Ok(Ok(_))) {
+                self.may_start(live).await?;
+            }
+            // From here to where it is asked for nothing else comes between.
+            let locus = self.loci.programs_now(live.athanor)?;
+            // The place was had anew since. Nothing is ready there, or what is was
+            // let go of as the service was greeted, and nobody renews it. What may
+            // run already is asked for by its name wherever it is.
+            let owner = &asked.owner;
+            if is_first && !(owner.is_ready_at(&locus) && self.held.has(owner)) {
+                continue;
+            }
+            let backends = locus.backends()?;
+            let opened = match packs? {
                 Ok(packs) => {
                     let (nonce, name) = (nonce()?, packs.as_ref().map(|given| given.name));
                     *lock(&live.packs) = packs;
-                    self.may_start(live).await?;
                     // From here on it may run, whatever is heard of it.
                     *lock(&live.asked) = Some(asked.clone());
                     let open = Open {

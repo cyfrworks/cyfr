@@ -5,10 +5,11 @@
 // theirs and one of its functions, and a time in a clock's words. What there
 // is to choose is the home's to say.
 
-import { el } from "./dom.ts";
+import { button, el } from "./dom.ts";
+import type { Found } from "./gen/entry.ts";
 import type { Reagent, When } from "./gen/schedule.ts";
 import { type Arguments, type Described, given, labelled } from "./given.ts";
-import { Choices, type Field, type Ground, Missing, picker } from "./parts.ts";
+import { Choices, type Control, type Field, type Ground, Missing, picker } from "./parts.ts";
 import type { Choice } from "../../shared/src/names.ts";
 
 /** The first of what an entry says of itself, as long as a line has room for. */
@@ -17,24 +18,30 @@ function brief(description: string): string {
   return line.length > 60 ? `${line.slice(0, 60).trimEnd()}…` : line;
 }
 
-/** The reagents a person uses, by name. One that was switched off starts nothing. */
-async function reagents({ kernel }: Ground): Promise<Choice[]> {
+/** The reagents a person has, by name, each as it is `called`: one that is called nothing is left out. */
+async function reagents({ kernel }: Ground, called: (found: Found) => string | undefined): Promise<Choice[]> {
   const found: Choice[] = [];
   for (let after: string | undefined, more = true; more; ) {
     const { entries } = await kernel.call("entry.search", { kind: "reagent", ...(after ? { after } : {}) });
-    for (const { entry, active, description } of entries.entries) if (active) found.push([entry, [entry, brief(description)].filter(Boolean).join(": ")]);
+    for (const one of entries.entries) {
+      const says = called(one);
+      if (says) found.push([one.entry, [says, brief(one.description)].filter(Boolean).join(": ")]);
+    }
     after = entries.entries.at(-1)?.entry;
     more = entries.more && after !== undefined;
   }
   return found;
 }
 
-/** Those to choose from, for every form of a page. */
+/** Those that are used, to choose from for every form of a page: one that was switched off starts nothing. */
 export function usedReagents(ground: Ground): Choices {
   const used = new Choices("You use no reagent. Choose a version of one under Entries first.");
-  void used.offer(() => reagents(ground));
+  void used.offer(() => reagents(ground, ({ entry, active }) => active && entry));
   return used;
 }
+
+/** What is said of no version by itself, where the one in use is asked each time. */
+const IN_USE = "Whichever is in use";
 
 /** What to choose from for whatever starts a reagent: `used` are the reagents there are, for every form of a page. */
 export interface Starting {
@@ -45,7 +52,87 @@ export interface Starting {
   pins?: true;
   /** It may start something else in its place. */
   optional?: true;
+  /** What it is filled in as was not read of the home: it is sent only as it stands in the form, and never unseen. */
+  shown?: true;
+  /** Told what the reagent that is shown is, by the digest of all that was read of it, and that none is. */
+  seen?(digest: string | undefined): void;
 }
+
+/** Has a few to choose from be `options`, with the one of `value` chosen. */
+const says = (control: HTMLSelectElement, options: Choice[], value = "") => {
+  control.replaceChildren(...options.map(([of, words]) => el("option", { value: of }, words)));
+  control.value = value;
+};
+
+/** A reagent of those there are, and one version of it or whichever is in use, as `is` begins them. `none` is what no version is called of the reagent that is chosen. What was chosen of one reagent is chosen of no other. `chose` is told of each choice. */
+function versioned(used: Choices, is: string, none: (entry?: string) => string, { optional = false, chose }: { optional?: boolean | undefined; chose(): void }) {
+  const [publisher = "", name = "", began = ""] = is.split(":");
+  const version = el("select", {});
+  const offers = (versions: string[], at = version.value) => says(version, [["", none(entry.read())], ...[...new Set([at, ...versions])].filter(Boolean).map((one): Choice => [one, one])], at);
+  const entry = picker("Reagent", used, { value: is && `${publisher}:${name}`, optional, chose: () => {
+    offers([], "");
+    chose();
+  } });
+  version.addEventListener("change", chose);
+  return {
+    entry,
+    version,
+    /** Has the versions there are to choose from, and the one that is chosen. */
+    offers,
+    clear() {
+      entry.clear();
+      offers([], began);
+    },
+  };
+}
+
+/** What a person chooses of a reagent that is asked by its name: which, and at which version. One that is switched off is asked by a version that is named alone. Reads as that name, and as the very one it `is` while nobody changes it. */
+export const reagentAt = (ground: Ground, is = "") => (): Control => {
+  const held = new Choices("You have no reagent with a version. Get one under Entries first.");
+  /** Those that are switched off, as the home said last. */
+  const off = new Set<string>();
+  let isAnew = false;
+  const unread = el("span", { class: "unread", hidden: "" }, el("span", { role: "status" }, "Its versions could not be read."), button("Try again", () => read()));
+  let reading = 0;
+  const read = async () => {
+    const [mine, of] = [++reading, entry.read()];
+    unread.hidden = true;
+    if (of === undefined) return;
+    const found = await ground.kernel.call("entry.inspect", { entry: of }).catch(() => undefined);
+    // What comes late is of what is chosen no more.
+    if (mine !== reading) return;
+    const inspected = found && "entry" in found ? found.entry : undefined;
+    unread.hidden = inspected !== undefined;
+    if (!inspected) return;
+    if (inspected.active) off.delete(of);
+    else off.add(of);
+    offers(inspected.versions.map(({ version }) => version));
+  };
+  const { entry, version, offers, clear } = versioned(held, is, (of) => (of !== undefined && off.has(of) ? "Choose one of its versions" : IN_USE), { optional: true, chose() {
+    isAnew = true;
+    void read();
+  } });
+  const begins = () => {
+    isAnew = false;
+    clear();
+    void read();
+  };
+  begins();
+  void held.offer(() => reagents(ground, ({ entry, active, origin }) => {
+    if (active || origin === undefined) return active && entry;
+    off.add(entry);
+    return `${entry}, switched off`;
+  }));
+  return {
+    element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), unread),
+    wants() {
+      const of = isAnew && version.value === "" ? entry.read() : undefined;
+      return of !== undefined && off.has(of) ? `${of} is switched off. Choose which of its versions is asked.` : undefined;
+    },
+    read: () => (isAnew ? [entry.read(), version.value].filter(Boolean).join(":") : is) || undefined,
+    clear: begins,
+  };
+};
 
 /** What the home says of a reagent at one version of it. */
 interface Looked {
@@ -56,111 +143,113 @@ interface Looked {
   examples: Record<string, { args?: Record<string, unknown> }[]>;
   /** The argument the home fills in. */
   fills?: string | undefined;
+  /** Of all that was read of it: another one is another reagent, whatever it is called. */
+  digest?: string | undefined;
 }
 
-/** Every function of `entry` a webhook may start, and the argument the home fills in. Which take a delivery is the home's rule: it says so whatever is asked for. */
-async function receiving(kernel: Ground["kernel"], entry: string): Promise<{ names: Set<string>; fills: string }> {
+/** Every function of `entry` a webhook may start, and the argument the home fills in, as long as it is what `digest` is of. Which take a delivery is the home's rule: it says so whatever is asked for. */
+async function receiving(kernel: Ground["kernel"], entry: string, digest: string): Promise<{ names: Set<string>; fills: string } | undefined> {
   const names = new Set<string>();
-  for (let from: number | undefined, of: string | undefined; ; ) {
+  for (let from: number | undefined; ; ) {
     const answer = await kernel.call("entry.inspect", { entry, webhook: "none", ...(from ? { from } : {}) });
     if (!("webhook" in answer)) throw new Missing(`${entry} could not be read.`);
-    const { others, digest, fills, next } = answer.webhook;
-    if (from !== undefined && digest !== of) throw new Missing(`${entry} was changed while it was read.`);
+    const { is, others, digest: of, fills, next } = answer.webhook;
+    // Nothing starts of one that is switched off.
+    if (is === "unused") return { names: new Set(), fills };
+    if (of !== digest) return undefined;
     for (const name of others) names.add(name);
     if (next === undefined) return { names, fills };
-    [from, of] = [next, digest];
+    from = next;
   }
 }
 
+/** How often an entry that is changed while it is read is read anew, from the first. */
+const READS = 4;
+
+/** The functions there are to start of `entry`, what each takes, and the version they are of: all of one definition of it. */
+async function functionsOf(kernel: Ground["kernel"], entry: string, receives: boolean): Promise<Pick<Looked, "functions" | "fills" | "digest"> & { version: string }> {
+  for (let read = 0; read < READS; read++) {
+    const answer = await kernel.call("entry.inspect", { entry, functions: true });
+    if (!("functions" in answer)) throw new Missing(`${entry} could not be read.`);
+    const { version, digest, document } = answer.functions;
+    const hook = receives ? await receiving(kernel, entry, digest) : undefined;
+    if (receives && !hook) continue;
+    const { functions = [] } = document as { functions?: Described[] };
+    return { version, digest, functions: functions.filter(({ name, json }) => json && (!hook || hook.names.has(name))), fills: hook?.fills };
+  }
+  throw new Missing(`${entry} is another each time it is read.`);
+}
+
 async function look({ kernel }: Ground, entry: string, receives = false): Promise<Looked> {
-  const at = entry.split(":")[2];
-  const [whole, all, hook] = await Promise.all([
-    kernel.call("entry.inspect", { entry }),
-    kernel.call("entry.inspect", { entry, functions: true }),
-    receives ? receiving(kernel, entry) : undefined,
-  ]);
-  if (!("entry" in whole) || !("functions" in all)) throw new Missing(`${entry} could not be read.`);
-  const { functions = [] } = all.functions.document as { functions?: Described[] };
-  return {
-    version: at ?? all.functions.version,
-    versions: whole.entry.versions.map(({ version }) => version),
-    functions: functions.filter(({ name, json }) => json && (!hook || hook.names.has(name))),
-    examples: (whole.entry.described?.manifest as { examples?: Looked["examples"] } | undefined)?.examples ?? {},
-    fills: hook?.fills,
-  };
+  const [whole, { version, digest, functions, fills }] = await Promise.all([kernel.call("entry.inspect", { entry }), functionsOf(kernel, entry, receives)]);
+  if (!("entry" in whole)) throw new Missing(`${entry} could not be read.`);
+  const { versions, described } = whole.entry;
+  // What another version shows is no hint for this one.
+  const { examples = {} } = (described?.version === version ? described.manifest : {}) as { examples?: Looked["examples"] };
+  return { version: entry.split(":")[2] ?? version, versions: versions.map(({ version }) => version), functions, examples, fills, digest };
 }
 
 /** What a person chooses of a reagent: which, at which version, which function of it, and what that is given. Filled in as it `is`, and that very thing while nobody changes it. What was chosen of one reagent, or of one version, is chosen of no other. */
-export const target = (ground: Ground, { used, receives, pins, optional }: Starting, is?: Reagent): Field => ({
+export const target = (ground: Ground, { used, receives, pins, optional, shown, seen }: Starting, is?: Reagent): Field => ({
   name: "reagent",
   label: optional ? "A function of a reagent" : "What it runs",
   ...(optional ? { optional } : {}),
   make() {
-    const [publisher = "", name = "", began = ""] = is?.entry.split(":") ?? [];
-    const base = is ? `${publisher}:${name}` : "";
-    const version = el("select", {});
     const called = el("select", {});
     const args = el("div", { class: "given" });
     /** Whether anything but what it is given was chosen anew. */
     let isAnew = false;
     let looked: Looked | undefined;
     let filled: Arguments | undefined;
-    const says = (control: HTMLSelectElement, options: Choice[], value = "") => {
-      control.replaceChildren(...options.map(([of, words]) => el("option", { value: of }, words)));
-      control.value = value;
-    };
     const fill = () => {
       const chosen = looked?.functions.find((one) => one.name === called.value);
       filled = chosen && given(chosen, isAnew ? undefined : (is?.input as Record<string, unknown> | undefined), looked?.examples[chosen.name]?.[0]?.args, looked?.fills);
       args.replaceChildren(...(filled?.elements ?? []));
     };
     let reading = 0;
+    // Read once more as it is chosen: choosing the reagent again would take what it is given with it.
+    const unread = el("span", { class: "unread", hidden: "" }, button("Try again", () => read()));
     const read = async () => {
       const [mine, at] = [++reading, version.value];
       const of = entry.read();
       [looked, filled] = [undefined, undefined];
+      unread.hidden = true;
+      seen?.(undefined);
       args.replaceChildren();
       const kept = isAnew ? "" : (is?.function ?? "");
       const keeps: Choice[] = kept ? [[kept, kept]] : [];
-      const inUse = pins ? "The one in use now" : "Whichever is in use";
-      if (of === undefined) {
-        says(version, [["", inUse]]);
-        return says(called, [["", "Choose a reagent first"]]);
-      }
+      if (of === undefined) return says(called, [["", "Choose a reagent first"]]);
       says(called, [["", "Loading…"], ...keeps], kept);
       const found = await look(ground, at ? `${of}:${at}` : of, receives).catch(() => undefined);
       // What comes late is of what is chosen no more.
       if (mine !== reading) return;
       looked = found;
-      const versions = [...new Set([...(at ? [at] : []), ...(found?.versions ?? [])])];
-      says(version, [["", inUse], ...versions.map((one): Choice => [one, one])], at);
+      seen?.(found?.digest);
+      unread.hidden = found !== undefined;
+      offers(found?.versions ?? []);
       const isThere = found?.functions.some((one) => one.name === kept);
       const none = !found ? "This could not be read" : found.functions.length > 0 ? "Choose one" : receives ? "It has none that takes a webhook's delivery" : "It has none to start";
       says(called, [["", none], ...(isThere ? [] : keeps.map(([of]): Choice => [of, `${of}, which is not there any more`])), ...(found?.functions ?? []).map((one): Choice => [one.name, one.name])], kept);
       fill();
     };
-    const entry = picker("Reagent", used, { value: base, ...(optional ? { optional } : {}), chose: () => {
+    const { entry, version, offers, clear: begins } = versioned(used, is?.entry ?? "", () => (pins ? "The one in use now" : IN_USE), { optional, chose() {
       isAnew = true;
-      says(version, [["", ""]]);
       void read();
     } });
-    version.addEventListener("change", () => {
-      isAnew = true;
-      void read();
-    });
     called.addEventListener("change", () => {
       isAnew = true;
       fill();
     });
     const clear = () => {
       isAnew = false;
-      entry.clear();
-      says(version, [[began, began]], began);
+      begins();
       void read();
     };
     clear();
     const chosen = (): Reagent | undefined => {
       const of = entry.read();
+      // What was handed back is no reading of the home's: while what it is given does not stand in the form, it is not sent.
+      if (is && !isAnew && !filled && shown) throw new Missing(`What ${is.function} is given could not be read, so it is not shown here and is not sent. Try again in a moment.`);
       if (is && !isAnew && (!filled || filled.isUntouched())) return is;
       if (of === undefined) return undefined;
       if (called.value === "") throw new Missing("Which function of the reagent it starts is missing.");
@@ -169,7 +258,7 @@ export const target = (ground: Ground, { used, receives, pins, optional }: Start
       const at = version.value || (pins ? looked.version : undefined);
       return { entry: at ? `${of}:${at}` : of, function: called.value, input };
     };
-    return { element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), labelled(receives ? "Function that takes the delivery" : "Function", called), args), read: chosen, clear };
+    return { element: el("div", { class: "target" }, labelled("Reagent", entry.element), labelled("Version", version), labelled(receives ? "Function that takes the delivery" : "Function", called), unread, args), read: chosen, clear };
   },
 });
 

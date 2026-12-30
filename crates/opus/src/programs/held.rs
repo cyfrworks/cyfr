@@ -24,6 +24,7 @@ use super::resume::Resumes;
 use super::server::{Slot, Talks};
 use crate::Opus;
 use crate::core::session::Over;
+use crate::locus::LocusClient;
 use crate::locus::backends::answer::RefusedHost;
 use crate::locus::backends::message::{Process, Size};
 use crate::ops::program::{Key, Way};
@@ -36,9 +37,17 @@ pub(super) fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// A program at one version, as the service runs it for this opening.
 pub(crate) struct Owner {
     pub(crate) of: SessionOwner,
-    /// Set once the service said that it runs it. Whoever comes first asks,
-    /// and the others wait for that answer.
-    pub(super) synced: OnceCell<()>,
+    /// Set once the service said that it runs it, to the client that it said so
+    /// to. Whoever comes first asks, and the others wait for that answer.
+    pub(super) synced: OnceCell<Arc<LocusClient>>,
+}
+
+impl Owner {
+    /// Whether it was made ready at `locus`: at that client, and not at another
+    /// of the same service, which may know the home by another secret.
+    pub(super) fn is_ready_at(&self, locus: &Arc<LocusClient>) -> bool {
+        self.synced.get().is_some_and(|it| Arc::ptr_eq(it, locus))
+    }
 }
 
 /// The process a session's was asked for as.
@@ -57,6 +66,8 @@ pub(crate) struct Live {
     /// the session is of.
     pub(crate) server: String,
     pub(crate) epoch: u64,
+    /// The program as its person defined it, which is what may reach what.
+    pub(super) revision: u64,
     pub(crate) way: Way,
     /// Whether its program is given a credential,
     pub(super) is_shown: bool,
@@ -113,6 +124,7 @@ pub(super) struct New {
     pub(super) person: prima::PersonId,
     pub(super) server: String,
     pub(super) epoch: u64,
+    pub(super) revision: u64,
     pub(super) way: Way,
     pub(super) is_shown: bool,
     pub(super) loads_packs: bool,
@@ -135,6 +147,7 @@ impl Live {
             person: new.person,
             server: new.server,
             epoch: new.epoch,
+            revision: new.revision,
             way: new.way,
             is_shown: new.is_shown,
             loads_packs: new.loads_packs,
@@ -350,9 +363,9 @@ struct Known {
     /// not know of: whatever it keeps may be another since, whom it is signed
     /// in as among it.
     marks: BTreeMap<String, u64>,
-    /// The hosts each program did not reach as it is defined now, whichever of
-    /// its sessions asked, the last first.
-    refused: BTreeMap<String, Vec<Unreached>>,
+    /// The hosts each program did not reach, whichever of its sessions asked,
+    /// the last first, and the revision of it that did not.
+    refused: BTreeMap<String, (u64, Vec<Unreached>)>,
     /// The athanors that were erased here and whose disks the service was
     /// not heard to have removed.
     erased: BTreeSet<AthanorId>,
@@ -479,6 +492,12 @@ impl Held {
         }
     }
 
+    /// Whether `owner` is still what its program runs as, and so is renewed.
+    pub(super) fn has(&self, owner: &Arc<Owner>) -> bool {
+        let runs = self.runs(&owner.of.server);
+        runs.is_some_and(|it| Arc::ptr_eq(&it, owner))
+    }
+
     /// The sessions whose process `owner` runs.
     pub(super) fn of_owner(&self, owner: &Arc<Owner>) -> Vec<Arc<Live>> {
         let is_its = |live: &Arc<Live>| {
@@ -559,8 +578,8 @@ impl Held {
     }
 
     /// The process of `live` was refused `hosts` so far, as was heard at `now`.
-    /// Of a session that is over nothing is news: its program may be another
-    /// since.
+    /// Of a session that is over nothing is news, and neither is what a program
+    /// was refused as it was before it was changed.
     pub(super) fn refuses(&self, live: &Live, hosts: Vec<RefusedHost>, now: u64) {
         let mut known = self.known();
         let heard = live.refused.fetch_max(hosts.len(), Ordering::Relaxed);
@@ -568,6 +587,13 @@ impl Held {
             return;
         }
         let kept = known.refused.entry(live.server.clone()).or_default();
+        if kept.0 > live.revision {
+            return;
+        }
+        if kept.0 < live.revision {
+            *kept = (live.revision, Vec::new());
+        }
+        let kept = &mut kept.1;
         for of in hosts.into_iter().skip(heard) {
             if kept.iter().all(|it| it.of.host != of.host) {
                 kept.insert(0, Unreached { of, at: now });
@@ -576,13 +602,13 @@ impl Held {
         kept.truncate(MAX_REFUSED);
     }
 
-    /// The hosts the program `server` was refused, the last first.
-    pub(super) fn refused(&self, server: &str) -> Vec<Unreached> {
-        self.known()
-            .refused
-            .get(server)
-            .cloned()
-            .unwrap_or_default()
+    /// The hosts the program `server` was refused as it is at `revision`, the
+    /// last first.
+    pub(super) fn refused(&self, server: &str, revision: u64) -> Vec<Unreached> {
+        let known = self.known();
+        let kept = known.refused.get(server);
+        let kept = kept.filter(|(of, _)| *of == revision);
+        kept.map(|(_, hosts)| hosts.clone()).unwrap_or_default()
     }
 
     /// The program `server` is another from here on, or gone: what it was
@@ -710,6 +736,7 @@ pub(super) mod tests {
             person: whose,
             server: format!("prg_{n}"),
             epoch: 1,
+            revision: 1,
             way,
             is_shown,
             loads_packs: false,
@@ -752,7 +779,7 @@ pub(super) mod tests {
         {
             held.refuses(live, said(live, n), at as u64);
         }
-        let kept = held.refused(&one.server);
+        let kept = held.refused(&one.server, 1);
         assert_eq!(kept.len(), MAX_REFUSED);
         assert_eq!((&kept[0].of, kept[0].at), (&said(&other, 10)[9], 3));
         assert_eq!(kept[9].of, said(&other, 1)[0]);
@@ -761,7 +788,33 @@ pub(super) mod tests {
         held.forgets(&one.server);
         one.finds(Over::CHANGED);
         held.refuses(&one, said(&one, 11), 5);
-        assert!(held.refused(&one.server).is_empty());
+        assert!(held.refused(&one.server, 1).is_empty());
+    }
+
+    /// What a program was refused is of it as it was defined then, whichever of
+    /// the change and the word of it is heard first.
+    #[test]
+    fn a_refused_host_is_of_the_program_as_it_was_then() {
+        let held = Held::default();
+        let refused = |host: &str| RefusedHost {
+            host: host.to_owned(),
+            reason: HostReason::NotNamed,
+        };
+        let hosts = |revision| {
+            let kept = held.refused("prg_1", revision).into_iter();
+            kept.map(|it| it.of.host).collect::<Vec<_>>()
+        };
+        let was = live(1, person(1), Way::Terminal, false);
+        let mut now = live(2, person(1), Way::Terminal, false);
+        let of = Arc::get_mut(&mut now).unwrap();
+        (of.server, of.revision) = (was.server.clone(), 2);
+        held.refuses(&was, vec![refused("a.example")], 1);
+        assert_eq!(hosts(1), ["a.example"]);
+        assert!(hosts(2).is_empty());
+        held.refuses(&now, vec![refused("b.example")], 2);
+        held.refuses(&was, vec![refused("a.example"), refused("c.example")], 3);
+        assert_eq!(hosts(2), ["b.example"]);
+        assert!(hosts(1).is_empty());
     }
 
     /// The writer may be done with a session before or after whoever asked

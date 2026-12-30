@@ -765,9 +765,9 @@ type spawn struct {
 	// spawn for, an `exited`'s `memory`, once its exit settled one; "" for
 	// none. Its release counts it (forget). s.mu guards it.
 	killedFor string
-	// retiring is what its retirement began the end of its leader with, or of
-	// its guest's: SIGKILL, or SIGTERM where it has a grace; 0 before, and for
-	// one that had ended already. s.mu guards it.
+	// retiring is what the keeper began the end of its leader with: SIGKILL, or
+	// SIGTERM where its retirement has a grace; 0 before, and for one that had
+	// ended already. s.mu guards it.
 	retiring unix.Signal
 
 	// exitOnce settles the leader's one `exited`, sent or never to be:
@@ -815,17 +815,17 @@ type spawn struct {
 	// its refusal, with its exit settled as none; guestEvents carries its
 	// guest's exit and release to its follower (followGuest); guestEnded
 	// closes once its guest released it, or is lost to it (gone), lost
-	// saying which, lostMemory why, and lostKilled that the keeper killed the
+	// saying which, lostMemory why, and lostByKeeper that the keeper ended the
 	// VM. followed is nil until its follower follows it, and closes once that
 	// has settled its exit; s.mu guards the field.
-	announced   chan struct{}
-	guestEvents chan []byte
-	guestEnded  chan struct{}
-	followed    chan struct{}
-	goneOnce    sync.Once
-	lost        bool
-	lostMemory  *string
-	lostKilled  bool
+	announced    chan struct{}
+	guestEvents  chan []byte
+	guestEnded   chan struct{}
+	followed     chan struct{}
+	goneOnce     sync.Once
+	lost         bool
+	lostMemory   *string
+	lostByKeeper bool
 	// spliceMu guards ends and spliced, its standard streams' two halves
 	// and the channel that closes once they are joined no more.
 	spliceMu sync.Mutex
@@ -2414,31 +2414,22 @@ func (s *server) memoryEnd(sp *spawn) *string {
 	return &memory
 }
 
-// endLeader begins, with s.mu held, the end of sp's leader by its retirement,
-// and keeps what it began with, so that its exit says whose end it was. With no
-// grace the leader is killed here, before the rest: only while it has not
+// endLeader begins, with s.mu held, the end of sp's leader by the keeper, by
+// its retirement or as its guard is lost, and keeps what it began with, so that
+// its exit says whose end it was. With no grace the leader is killed here, before the rest: only while it has not
 // ended, under the reaper's lock, so no end of its own is taken for the kill's.
 // With one, the retirement asks it in its own order.
 func (s *server) endLeader(sp *spawn, grace time.Duration) {
 	if sp.leader == nil || sp.leader.reaped() {
 		return
 	}
-	begins := beginsWith(grace)
-	sent := begins
-	if begins != unix.SIGKILL {
-		sent = 0
+	begins, sent := unix.SIGKILL, unix.SIGKILL
+	if grace > 0 {
+		begins, sent = unix.SIGTERM, 0
 	}
-	if proc.SignalChild(sp.leader.pid, sent) {
+	if proc.SignalChild(sp.leader.pid, sent) && sp.retiring == 0 {
 		sp.retiring = begins
 	}
-}
-
-// beginsWith is what a retirement with grace begins with.
-func beginsWith(grace time.Duration) unix.Signal {
-	if grace > 0 {
-		return unix.SIGTERM
-	}
-	return unix.SIGKILL
 }
 
 // retire ends a spawn once: every process of its uid is terminated, what

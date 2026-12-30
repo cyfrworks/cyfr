@@ -1378,14 +1378,15 @@ async fn a_question_outlives_the_records_of_the_right_it_is_of() {
         let opus = home.opus.clone();
         let athanor = home.athanor();
         let asked = home.store().write(Lane::Control, move |tx| {
-            let rows = tx.athanor(&arca::testkit::athanor(tx, athanor));
+            let grant = arca::testkit::athanor(tx, athanor);
+            let (rows, own) = (tx.athanor(&grant), tx.read_athanor(&grant));
             let (schedule, feed) = (
                 schedules::find(&rows, schedule)?.unwrap(),
                 feeds::find(&rows, feed)?.unwrap(),
             );
             let all = [
-                schedule.pausing(&opus, tx)?,
-                schedule.resuming(&opus, tx)?,
+                schedule.pausing(&opus, tx, &own)?,
+                schedule.resuming(&opus, tx, &own)?,
                 feed.pausing(&opus, tx)?,
                 feed.resuming(&opus, tx)?,
             ];

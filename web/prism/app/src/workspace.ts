@@ -7,7 +7,7 @@ import { Appearance } from "./appearance.ts";
 import { automation } from "./automation.ts";
 import { type ThreadView, threadView } from "./thread-view.ts";
 import type { Handed, Home, Transport } from "./bridge.ts";
-import { type View, button, el } from "./dom.ts";
+import { type View, button, el, uncovers } from "./dom.ts";
 import { Drafts, dayOf } from "./drafts.ts";
 import { entries, entry } from "./entries.ts";
 import { files } from "./files.ts";
@@ -61,6 +61,11 @@ export function workspace(transport: Transport): void {
   const kernel = new Kernel(transport, {
     home(home, { draft, page, refused, restarted }) {
       if (draft) drafts.restore(draft);
+      // A call that no form took is of the session it was handed back in, and goes with it.
+      if (restarted && handed) {
+        if (first === FORMS[handed.op]) first = { page: "thread" };
+        handed = undefined;
+      }
       const wasLive = live;
       live = home.state === "live";
       homeName.textContent = home.name;
@@ -76,6 +81,7 @@ export function workspace(transport: Transport): void {
       // While it was out of reach anything may have become another: whoever answers, and how a thread stands.
       if (!live && wasLive) threads.lost();
       if (live && !wasLive && people.me) threads.back();
+      if (restarted && people.me) threads.follow();
       // Loaded anew, as after a signature: its person is where they were, on that page as it opens.
       const was = PAGES.find(([, , place]) => place.page === page)?.[2];
       if (was) first = was;
@@ -122,9 +128,11 @@ export function workspace(transport: Transport): void {
     "aria-expanded": "false",
   });
   listed.replaceChildren(symbol("list"), "All threads");
+  threads.marks(listed);
   const pages = PAGES.map(([label, picture, place]) => {
     const element = button(label, () => go(place, true), { title: label });
     element.replaceChildren(symbol(picture), label);
+    if (place.page === "thread") threads.marks(element);
     return { place, element };
   });
   const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
@@ -184,6 +192,9 @@ export function workspace(transport: Transport): void {
           void threads.read();
         },
         stale: () => void threads.look(),
+        sees(place) {
+          if (threadHere !== undefined) threads.sees(threadHere, place);
+        },
         asked(thread) {
           if (threads.today === thread) return;
           threads.begun(thread);
@@ -269,6 +280,7 @@ export function workspace(transport: Transport): void {
     main.inert = open;
     if (open && focus) threads.focus();
     else if (wasOpen && focus) listed.focus();
+    if (wasOpen && !open) uncovers();
   }
 
   addEventListener("resize", () => {
@@ -299,7 +311,7 @@ export function workspace(transport: Transport): void {
     }
     strip.inert = false;
     go(first);
-    void threads.read();
+    threads.follow();
     void people.refresh();
   }
 

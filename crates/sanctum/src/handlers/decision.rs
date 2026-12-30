@@ -63,7 +63,7 @@ fn decision(catalog: &Catalog, row: DecisionRow) -> Decision {
         at: row.at,
         came_to: came_to(&row, class),
         class: word.and_then(|word| Some(word.as_str()?.to_owned())),
-        decision: row.id,
+        decision: row.place,
         ended_at: row.ended_at,
         more: (row.more > 0).then_some(row.more),
         operation: row.named,
@@ -111,6 +111,7 @@ mod tests {
         let row = |admitted, came_to| DecisionRow {
             id: 1,
             person: PersonId::mint(1, [1; 10]),
+            place: 1,
             actor: None,
             named: "entry.publish".to_owned(),
             stream: false,

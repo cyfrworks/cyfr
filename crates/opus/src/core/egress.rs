@@ -47,17 +47,24 @@ impl EgressPolicy {
 
     /// The addresses that `host` is known to be at before anyone looks it up:
     /// it is one itself, however it is spelled, or a name of this machine's own
-    /// (RFC 6761 §6.3). None for any other, and for a name the operator
-    /// listed: theirs may be another machine's.
+    /// (RFC 6761 §6.3). None for any other, and for a name below `localhost`
+    /// that the operator listed: theirs may be another machine's.
     pub(crate) fn known(&self, host: &str) -> Option<Vec<IpAddr>> {
         let spelled = host.parse().ok().or_else(|| numbers(host).map(IpAddr::V4));
         if let Some(address) = spelled {
             return Some(vec![address]);
         }
         let name = host.strip_suffix('.').unwrap_or(host);
-        let is_here = name == "localhost" || name.ends_with(".localhost");
-        (is_here && !self.is_listed(host))
+        let is_below = || name.ends_with(".localhost") && !self.is_listed(host);
+        (name == "localhost" || is_below())
             .then(|| vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()])
+    }
+
+    /// Whether nothing is sent to `host`, as far as that is known before anyone
+    /// looks it up.
+    pub(crate) fn is_nowhere(&self, host: &str) -> bool {
+        let known = self.known(host);
+        known.is_some_and(|at| self.pick(host, at).is_none())
     }
 
     /// The one of the `addresses` of `host` that a request there is sent
@@ -163,7 +170,10 @@ mod tests {
     #[test]
     fn a_host_is_known_by_every_spelling_that_is_looked_up_as_an_address() {
         let policy = EgressPolicy {
-            private_hosts: vec!["models.localhost".to_owned(), "10.1.2.5".to_owned()],
+            // This machine itself is reached by nobody, listed or not.
+            private_hosts: ["localhost", "models.localhost", "10.1.2.5"]
+                .map(str::to_owned)
+                .to_vec(),
             own: Vec::new(),
         };
         for (host, address) in [

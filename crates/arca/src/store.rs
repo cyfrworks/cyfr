@@ -20,7 +20,7 @@ use tokio::sync::{oneshot, watch};
 
 use crate::blob::{Blobs, Depot, Quota};
 use crate::domain::DomainSpec;
-use crate::engine::{Engine, Heads, Machine};
+use crate::engine::{Engine, Heads, Machine, Watch};
 use crate::error::StoreError;
 use crate::event::Head;
 use crate::holding;
@@ -602,8 +602,15 @@ impl Store {
 
     /// Rises each time what `head` counts does. A reader that missed some
     /// reads again from its own place.
+    /// One that is of a scope alone is watched by `watch`.
     pub fn signal(&self, head: Head) -> watch::Receiver<u64> {
-        self.0.heads.of(head).subscribe()
+        self.0.heads.everywhere(head)
+    }
+
+    /// Watches heads within scopes (`Head::within`), none before it is told
+    /// which.
+    pub fn watch(&self) -> Watch {
+        Watch::new(&self.0.heads)
     }
 
     pub fn home(&self) -> HomeId {

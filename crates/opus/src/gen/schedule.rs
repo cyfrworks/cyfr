@@ -58,6 +58,7 @@ pub mod schedule {
                 kind: "schedule",
             }),
             labels: &[("schedule", "Schedule")],
+            as_written: &[],
             summary: "End a schedule for good.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"schedule\"],\"type\":\"object\"}",
@@ -142,6 +143,7 @@ pub mod schedule {
                 kind: "schedule",
             }),
             labels: &[("schedule", "Schedule")],
+            as_written: &[],
             summary: "When a schedule of yours starts something, what, and what that is given.",
             args_schema: None,
             title: "How this schedule is set up",
@@ -217,6 +219,7 @@ pub mod schedule {
             recorded: false,
             resource: None,
             labels: &[("after", "After")],
+            as_written: &[],
             summary: "What starts at a time for you.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"after\":{\"description\":\"After\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[],\"type\":\"object\"}",
@@ -291,6 +294,7 @@ pub mod schedule {
                 kind: "schedule",
             }),
             labels: &[("schedule", "Schedule"), ("seen", "The revision it is at")],
+            as_written: &[],
             summary: "Have a schedule start nothing until it is resumed.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"schedule\",\"seen\"],\"type\":\"object\"}",
@@ -384,6 +388,7 @@ pub mod schedule {
                 kind: "schedule",
             }),
             labels: &[("schedule", "Schedule"), ("seen", "The revision it is at")],
+            as_written: &[],
             summary: "Have a schedule that is paused go on.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is at\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"}},\"required\":[\"schedule\",\"seen\"],\"type\":\"object\"}",
@@ -508,6 +513,7 @@ pub mod schedule {
                 ("title", "Called"),
                 ("when", "When"),
             ],
+            as_written: &["starts.reagent.input"],
             summary: "Start something at a time, or change when and what.",
             args_schema: Some(
                 "{\"additionalProperties\":false,\"properties\":{\"schedule\":{\"description\":\"Schedule\",\"maxLength\":40,\"minLength\":40,\"type\":\"string\"},\"seen\":{\"description\":\"The revision it is changed from\",\"maximum\":9007199254740991,\"minimum\":1,\"type\":\"integer\"},\"seen_paused\":{\"description\":\"Seen paused\",\"type\":\"boolean\"},\"starts\":{\"description\":\"Starts\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"reagent\":{\"additionalProperties\":false,\"properties\":{\"entry\":{\"maxLength\":200,\"minLength\":5,\"type\":\"string\"},\"function\":{\"maxLength\":200,\"minLength\":1,\"type\":\"string\"},\"input\":{\"type\":\"object\"}},\"required\":[\"entry\",\"function\",\"input\"],\"type\":\"object\"}},\"required\":[\"reagent\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"thread\":{\"additionalProperties\":false,\"properties\":{\"note\":{\"maxLength\":4096,\"minLength\":1,\"type\":\"string\"},\"thread\":{\"maxLength\":40,\"minLength\":40,\"type\":\"string\"}},\"required\":[\"note\",\"thread\"],\"type\":\"object\"}},\"required\":[\"thread\"],\"type\":\"object\"}]},\"title\":{\"description\":\"Called\",\"maxLength\":120,\"minLength\":1,\"type\":\"string\"},\"when\":{\"description\":\"When\",\"oneOf\":[{\"additionalProperties\":false,\"properties\":{\"cron\":{\"additionalProperties\":false,\"properties\":{\"expression\":{\"maxLength\":120,\"minLength\":9,\"type\":\"string\"},\"zone\":{\"maximum\":840,\"minimum\":-840,\"type\":\"integer\"}},\"required\":[\"expression\",\"zone\"],\"type\":\"object\"}},\"required\":[\"cron\"],\"type\":\"object\"},{\"additionalProperties\":false,\"properties\":{\"at\":{\"maximum\":9007199254740991,\"minimum\":0,\"type\":\"integer\"}},\"required\":[\"at\"],\"type\":\"object\"}]}},\"required\":[\"starts\",\"title\",\"when\"],\"type\":\"object\"}",

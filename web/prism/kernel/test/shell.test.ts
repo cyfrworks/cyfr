@@ -1380,6 +1380,20 @@ test("a revoke while a signed card is being settled opens nothing over sign-in a
   assert.equal(kernel.status.textContent, "Sign in to open your CYFR.");
 });
 
+test("the tab's title says that something is unread, and not what, for as long as the application that said so is there", async () => {
+  const kernel = await document_();
+  kernel.home.greet();
+  const app = application(kernel);
+  app.send({ t: "unread", unread: true });
+  await until(() => document.title === "• CYFR");
+  app.send({ t: "unread", unread: false });
+  await until(() => document.title === "CYFR");
+  app.send({ t: "unread", unread: true });
+  await until(() => document.title === "• CYFR");
+  kernel.home.say({ t: "revoke", reason: "session" });
+  assert.deepEqual([kernel.frames(), document.title], [[], "CYFR"]);
+});
+
 test("the application is taken down before the form for a secret is drawn, and is loaded anew afterwards on the page its person was on", async () => {
   for (const state of ["done", "closed", "signing"]) {
     const kernel = await document_();

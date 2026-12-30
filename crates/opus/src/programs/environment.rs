@@ -255,7 +255,7 @@ impl Opus {
             .synced
             .get_or_try_init(|| self.syncs(live, &owner, by));
         match synced.await {
-            Ok(()) => Ok(Some(owner.clone())),
+            Ok(_) => Ok(Some(owner.clone())),
             Err(Unsynced::Stale) => {
                 self.restarted(locus, &greeting.boot);
                 Ok(None)
@@ -268,8 +268,14 @@ impl Opus {
         }
     }
 
-    /// Has the service run `owner`, whose environment is read by `read_by`.
-    async fn syncs(&self, live: &Live, owner: &Owner, read_by: &ReadBy) -> Result<(), Unsynced> {
+    /// Has the service run `owner`, whose environment is read by `read_by`, and
+    /// answers which client it said that to.
+    async fn syncs(
+        &self,
+        live: &Live,
+        owner: &Owner,
+        read_by: &ReadBy,
+    ) -> Result<Arc<LocusClient>, Unsynced> {
         let of = &owner.of;
         let place = self.place(live.person, Use::Ask, SESSION_WAITS).await?;
         let mut leave = self.is_given(live, of, false).await?;
@@ -330,7 +336,7 @@ impl Opus {
             };
         }
         match synced {
-            Ok(_) => Ok(()),
+            Ok(_) => Ok(Arc::clone(&locus)),
             Err(Undone::Lost) => Err(Unsynced::Unsaid(UNANSWERED)),
             Err(Undone::Refused(refused)) => Err(match refused.code {
                 Code::StaleBoot => Unsynced::Stale,

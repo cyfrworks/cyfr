@@ -14,7 +14,6 @@ use prima::teller::{Answer, CredentialKind, Envelope, SessionOwner, TellerRefusa
 use sanctum::cards::{
     Allowed, Cards, Defined, Definition, EntryField, Program, ProgramKey, ToolServer,
 };
-use sanctum::ops::{DoorAllow, DoorHandlers};
 use sanctum::testing::{
     Shown, departs, disclosed, enters_anew, gives_to, lets, lets_in, makes, neighbour, renews,
 };
@@ -476,16 +475,7 @@ impl Two {
         for definition in both() {
             assert_eq!(self.stands(&definition).await, Err(ended()));
         }
-        let first = self.home.sanctum.clone();
-        let args = json!({ "account": bob().identifier });
-        let gate = self.home.sanctum.gate();
-        let let_in = gate.answer::<DoorAllow>(
-            &self.alice,
-            raw(args),
-            move |call| Box::pin(async move { DoorHandlers::allow(&*first, call).await }),
-            sanctum::unrepeatable,
-        );
-        answer(let_in.await);
+        super::door::lets_back(&self.home, &self.alice, &bob()).await;
     }
 }
 
@@ -809,6 +799,10 @@ async fn a_definition_says_how_its_credential_is_to_be_entered_again() {
     const WORK: &str = "ent_01a09fee-045b-770b-b745-a62792bb8790";
     let post = (Method::Post, PROVIDER);
     for kind in [CredentialKind::ApiKey, CredentialKind::Oauth] {
+        let mends = match kind {
+            CredentialKind::Oauth => "Connect it again",
+            _ => "Replace it",
+        };
         let two = Two::new().await;
         two.keeps_a(kind, WORK, "Work", false).await;
         let (server, program) = (
@@ -841,7 +835,7 @@ async fn a_definition_says_how_its_credential_is_to_be_entered_again() {
             let refused = refused.unwrap_err();
             assert_eq!(refused.reason.as_str(), "credential_placed_elsewhere");
             let said = &refused.message;
-            let is_told = ["sent as authorization: Bearer {}", "Replace it"];
+            let is_told = ["sent as authorization: Bearer {}", mends];
             let is_told = is_told.iter().all(|it| said.contains(it));
             assert!(is_told && !said.contains("Work"), "{said}");
         }
@@ -1192,7 +1186,7 @@ async fn a_card_names_no_more_than_64_that_have_a_credential() {
     let two = Two::new().await;
     let put = || a_key("OpenAI", "api_key", KEY, 2);
     // Half of them stop, and half go on.
-    gives_to(&two.home.sanctum, id(KEY), 64).await;
+    gives_to(&two.home.sanctum, id(KEY), 64, "Use it").await;
     let card = asked(two.home.put(&two.bob, raw(put())).await);
     let facts = two.home.card(&two.bob, card).await.facts;
     let named = |label: &str| {
@@ -1202,12 +1196,21 @@ async fn a_card_names_no_more_than_64_that_have_a_credential() {
     };
     assert_eq!(named("Goes on with the new one"), 32);
     assert_eq!(named("Stops until you set it up again"), 32);
-    gives_to(&two.home.sanctum, id(KEY), 65).await;
-    let mut another = put();
-    another["name"] = json!("Another call");
-    let refused = why(two.home.put(&two.bob, raw(another)).await);
+    // One more is refused, and so are fewer that are more than it can hold.
     let too_many = (Class::Conflict, "too_many_have_it".to_owned(), Stage::Fresh);
-    assert_eq!(refused, too_many);
+    for (many, about) in [(65, "Use it"), (40, &*"long ".repeat(50))] {
+        let two = Two::new().await;
+        gives_to(&two.home.sanctum, id(KEY), many, about).await;
+        let refused = why(two.home.put(&two.bob, raw(put())).await);
+        assert_eq!(refused, too_many, "{many}");
+    }
+    // What is too long by itself is too long whatever has it.
+    let two = Two::new().await;
+    gives_to(&two.home.sanctum, id(KEY), 2, "Use it").await;
+    let mut long = put();
+    long["destination"]["paths"] = json!([format!("/{}", "a".repeat(600))]);
+    let refused = why(two.home.put(&two.bob, raw(long)).await);
+    assert_eq!(refused.1, "confirmation_not_shown");
 }
 
 /// Every way what was given ends ends it for a tool server and for a program,
@@ -1630,4 +1633,52 @@ async fn what_a_program_may_be_shown_tells_a_renewed_account_from_another_one() 
         assert_eq!(mailer.may().await, Ok(now));
     }
     assert_eq!(mailer.written().await, []);
+}
+
+/// A confirmation whose time was up has expired, whoever comes to it first: its
+/// person who answers it, or the removal of the thing it was for.
+#[tokio::test]
+async fn a_confirmation_that_was_late_has_expired_though_its_thing_is_removed() {
+    for is_answered_first in [true, false] {
+        let two = Two::new().await;
+        let gate = two.home.sanctum.gate();
+        let card = asked(done::<Connect>(gate, &two.bob, raw(connects(&docs()))).await);
+        let stands = async || testing::card_stands(&two.home.sanctum, card).await;
+        assert_eq!(stands().await, ("open", 0));
+        two.home.clock.advance_ms(60 * 60 * 1_000);
+        let answers = async |revision: u64| {
+            let args = json!({ "card": card, "revision": revision, "verdict": "cancel" });
+            let refused = two.home.settle(&two.bob, raw(args)).await.unwrap_err();
+            refused.refusal().message.to_string()
+        };
+        if is_answered_first {
+            assert_eq!(answers(0).await, "This card has expired.");
+        }
+        let removed = two.within(two.him(), |tx, cards, me| {
+            cards.removed(tx, me, Defined::ToolServer("docs"), "docs")
+        });
+        assert_eq!(removed.await, Ok(()));
+        assert_eq!(stands().await, ("expired", 1), "{is_answered_first}");
+        assert_eq!(answers(1).await, "This card has expired.");
+        assert_eq!(stands().await, ("expired", 1), "{is_answered_first}");
+    }
+}
+
+/// A signature that nobody used is over with the thing it was for, and ends
+/// once, however often that is removed.
+#[tokio::test]
+async fn a_signature_that_was_not_used_ends_once() {
+    let two = Two::new().await;
+    let gate = two.home.sanctum.gate();
+    let card = asked(done::<Connect>(gate, &two.bob, raw(connects(&docs()))).await);
+    answer(two.home.signs(&two.bob, &bob(), card).await);
+    let stands = async || testing::card_stands(&two.home.sanctum, card).await;
+    assert_eq!(stands().await, ("settled", 1));
+    for _ in 0..2 {
+        let removed = two.within(two.him(), |tx, cards, me| {
+            cards.removed(tx, me, Defined::ToolServer("docs"), "docs")
+        });
+        assert_eq!(removed.await, Ok(()));
+        assert_eq!(stands().await, ("settled", 2));
+    }
 }
