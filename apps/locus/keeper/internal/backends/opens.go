@@ -49,7 +49,8 @@ type heldOpen struct{ _ byte } // not of size zero: each is its own
 // checks are made again with it.
 func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open, held *listener.Held) answer {
 	defer fatal("table.open")
-	heldUntil := t.clock.Now().Add(ms(lb.CloseWaitMs))
+	bound, stop := after(t.clock, ms(lb.CloseWaitMs)) // one for every time it is held
+	defer stop()
 	var queued *heldOpen
 	defer func() {
 		if queued != nil {
@@ -78,19 +79,12 @@ func (t *table) open(ctx context.Context, w *word, inv lb.Invoke, m *lb.Open, he
 			t.park(ctx)
 			return t.opened(ctx, step.runs, inv.Generation, m.Nonce, true)
 		case step.hold != nil:
-			left := heldUntil.Sub(t.clock.Now())
-			if left <= 0 {
-				return refuse("unavailable")
-			}
-			bound, stop := after(t.clock, left)
 			t.park(ctx)
 			select {
 			case <-step.hold:
-				stop()
 			case <-bound:
 				return refuse("unavailable")
 			case <-ctx.Done():
-				stop()
 				return answer{}
 			}
 		default:
