@@ -171,20 +171,23 @@ func holds(path string) (*os.File, error) {
 	return file, nil
 }
 
-// Idle is ErrLocked while another process has the file at the path open, whatever is in the
-// file, and also where there is none.
-func Idle(path string) error {
+// Idle has do done while no other process has the file at the path open, nor comes to have it,
+// whatever is in the file, and also where there is none. It is ErrLocked where one has it.
+func Idle(path string, do func() error) error {
 	ours.Lock()
 	defer ours.Unlock()
 	path, err := destination(path)
 	if err == nil {
 		var file *os.File
 		if file, err = openRegular(path, os.O_RDWR, nil); err == nil {
-			err = errors.Join(locks(file), lets(file))
+			if err = locks(file); err == nil {
+				err = do()
+			}
+			return errors.Join(err, lets(file))
 		}
 	}
 	if errors.Is(err, fs.ErrNotExist) {
-		return nil
+		return do() // One that begins now makes it, and has no home.
 	}
 	return err
 }

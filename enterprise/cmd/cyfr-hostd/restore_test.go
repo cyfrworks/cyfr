@@ -10,9 +10,11 @@ import (
 	"os/exec"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 )
@@ -26,6 +28,35 @@ func paths(t *testing.T, root string, args ...string) (all []string) {
 		}
 	}
 	return all
+}
+
+// down ends every process of the homes under the root where it stands, as a machine that goes
+// down does. Where no home has groups, `node stop` finds none of them.
+func down(t *testing.T, root string) {
+	t.Helper()
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		left := 0
+		all, err := filepath.Glob("/proc/[0-9]*/cmdline")
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range all {
+			text, err := os.ReadFile(path)
+			if err != nil || !strings.HasPrefix(string(text), filepath.Join(root, "fakehome")+"\x00") {
+				continue
+			}
+			left++
+			if pid, err := strconv.Atoi(filepath.Base(filepath.Dir(path))); err == nil {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+		if left == 0 {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%d processes of its homes do not go", left)
+		}
+	}
 }
 
 // The machine went down, whatever became of its hostd.db, and is restored as README has it. No
@@ -77,6 +108,7 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 			}
 			since, _ := creates(t, root, "since.example")
 			d.kill()
+			down(t, root)
 			database := filepath.Join(root, "hostd.db")
 			if err := damages(database); err != nil {
 				t.Fatal(err)
@@ -111,7 +143,8 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 			if out := does(t, root, "node", "unbar"); !strings.HasSuffix(out, "CYFR_RESTORE_DECLARED=1\n") {
 				t.Errorf("it printed %q", out)
 			}
-			if _, status := d.ask("home.example"); status != http.StatusOK {
+			_, status := d.ask("home.example")
+			if status != http.StatusOK {
 				t.Errorf("once it is declared it answers %d", status)
 			}
 			for _, path := range []string{own, others} {
@@ -119,7 +152,9 @@ func TestAMachineIsRestoredAfterItWentDown(t *testing.T) {
 					t.Errorf("what programs keep: %v", err)
 				}
 			}
-			d.ends(d.terminate)
+			if log := d.ends(d.terminate); status != http.StatusOK {
+				t.Logf("it wrote down\n%s", log)
+			}
 		})
 	}
 }

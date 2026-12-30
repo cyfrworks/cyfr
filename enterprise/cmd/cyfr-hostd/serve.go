@@ -715,28 +715,38 @@ func commands(ctx context.Context, root string, c operator.Command, oneUser bool
 }
 
 // idle is the answer to what is asked where hostd.db may be damaged, or gone, once no
-// cyfr-hostd has it open: one that begins or ends is waited for.
-func idle(root string, c operator.Command) (operator.Answer, error) {
+// cyfr-hostd has it open: one that begins or ends is waited for. Where the last was killed
+// its homes may run still, and write where another file is put back by then. So whatever is
+// left of them ends first, by the settings of that one and by what is on the disk.
+func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
 	database := databaseOf(root)
-	if err := store.Idle(database); err != nil {
-		return operator.Answer{}, err
-	}
 	var all []homes.Part
-	if c.OnDisk {
-		locus := &locusdir.Locus{Folder: filepath.Join(root, "locus")}
-		had, err := last(root)
-		if err == nil && had.Serve != nil {
-			var o options
-			if o, err = kept(root); o.locusDir != "" {
-				locus.Folder = o.locusDir
+	err := store.Idle(database, func() error {
+		o := options{root: root}
+		if had, err := last(root); err != nil {
+			return err
+		} else if had.Serve != nil {
+			if o, err = kept(root); err != nil {
+				return err
 			}
 		}
-		if err == nil {
-			all, err = homes.OnDisk(root, locus.KeptAt)
+		o.host.OneUser = oneUser
+		if err := o.finds(true); err != nil {
+			return err
 		}
-		if err != nil {
-			return operator.Answer{}, err
+		if err := o.host.Quiets(ctx, root); err != nil || !c.OnDisk {
+			return err
 		}
+		locus := &locusdir.Locus{Folder: o.locusDir}
+		if locus.Folder == "" {
+			locus.Folder = filepath.Join(root, "locus")
+		}
+		var err error
+		all, err = homes.OnDisk(root, func(row store.Home) (string, error) { return locus.Kept(ctx, row) })
+		return err
+	})
+	if err != nil {
+		return operator.Answer{}, err
 	}
 	return operator.Idle(c, database, store.Beside(database), all), nil
 }
@@ -745,7 +755,7 @@ func idle(root string, c operator.Command) (operator.Answer, error) {
 // homes. What it cannot begin is the error.
 func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
 	if c.Unopened() {
-		return idle(root, c)
+		return idle(ctx, root, c, oneUser)
 	}
 	o, err := kept(root)
 	if err != nil {

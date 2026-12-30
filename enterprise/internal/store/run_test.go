@@ -302,17 +302,31 @@ func TestAFileThatIsPutBackWhileItIsOpenIsNotWrittenTo(t *testing.T) {
 // Nobody has the file, or somebody does, whatever is in it.
 func TestWhetherAnybodyHasTheFile(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "hostd.db")
-	must(t, Idle(path))
+	fails := errors.New("what is done fails")
+	idle := func(what string) {
+		t.Helper()
+		if err := Idle(path, func() error { return fails }); !errors.Is(err, fails) {
+			t.Errorf("%s: %v", what, err)
+		}
+	}
+	idle("there is none")
 	must(t, os.WriteFile(path, []byte("no database"), 0o600))
-	must(t, Idle(path))
+	idle("it is none")
 	must(t, os.Remove(path))
 	s := open(t, path)
-	if err := Idle(path); !errors.Is(err, ErrLocked) {
+	if err := Idle(path, func() error { t.Error("it is done"); return nil }); !errors.Is(err, ErrLocked) {
 		t.Errorf("it is open, and nobody has it: %v", err)
 	}
 	must(t, s.Add(home(1)))
 	must(t, s.Close())
-	must(t, Idle(path))
+	idle("it is closed")
+	// Nobody comes to have it meanwhile.
+	must(t, Idle(path, func() error {
+		if said, err := asAnother("open", path); err == nil || !strings.Contains(string(said), ErrLocked.Error()) {
+			t.Errorf("another opens it: %v: %s", err, said)
+		}
+		return nil
+	}))
 	// It is as it was by that.
 	if got := rows(t, open(t, path)); len(got) != 1 {
 		t.Errorf("it holds %+v", got)
