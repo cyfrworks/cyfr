@@ -71,6 +71,71 @@ async fn standing(store: &Store) -> (Vec<i64>, Option<i64>, Vec<i64>) {
     read.await.unwrap()
 }
 
+/// Whoever keeps the last place there is as something begins tells what a
+/// record says happened before from what happened since, and in the same
+/// transaction as well.
+#[tokio::test]
+async fn what_begins_knows_which_records_are_of_what_happened_since() {
+    let store = home(&testkit::clock()).await.store;
+    let begins = async || {
+        let begun = store.write(Lane::Normal, |tx| {
+            tx.athanor(&testkit::athanor(tx, ids().0)).last_record()
+        });
+        begun.await.unwrap()
+    };
+    let first = begins().await;
+    let before = owe(&store, "a", serde_json::json!({})).await.unwrap();
+    let begun = begins().await;
+    assert!(first < before && before <= begun);
+    let within = store.write(Lane::Normal, |tx| {
+        let rows = tx.athanor(&testkit::athanor(tx, ids().0));
+        let before = rows.emit(changed("b", serde_json::json!({})))?;
+        let begun = rows.last_record()?;
+        let since = rows.emit(changed("c", serde_json::json!({})))?;
+        Ok::<_, StoreError>([before, begun, since])
+    });
+    let [before, within, since] = within.await.unwrap();
+    assert!(begun < before && before <= within && within < since);
+}
+
+/// Whoever comes upon a row before its consumer did learns what that is still
+/// to be told of it, by the thing it is of and of nothing else.
+#[tokio::test]
+async fn what_a_consumer_is_still_to_be_told_of_one_thing_is_known() {
+    let store = home(&testkit::clock()).await.store;
+    let copier = Arc::new(Copier);
+    let last = async |of: &'static str| {
+        let last = store.write(Lane::Normal, move |tx| tx.last_told::<Copier>(of));
+        let last = last.await.unwrap();
+        last.map(|told| (told.seq, told.revision, told.is_passed))
+    };
+    assert_eq!(last("a").await, None);
+    let first = owe(&store, "a", serde_json::json!({"note": 5}))
+        .await
+        .unwrap();
+    owe(&store, "b", serde_json::json!({"note": 6}))
+        .await
+        .unwrap();
+    assert_eq!(last("a").await, Some((first, Revision(1), false)));
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Passed(first)));
+    assert_eq!(last("a").await, Some((first, Revision(1), true)));
+    assert!(matches!(last("b").await, Some((.., false))));
+    assert_eq!(last("c").await, None);
+
+    // One that it gave up on it is past, and not through with: nor while that is
+    // to be tried again.
+    store.deliver(&copier).await.unwrap();
+    let lost = owe(&store, "d", serde_json::json!({"note": 7})).await;
+    let lost = lost.unwrap();
+    assert_eq!(testkit::gives_up::<Copier>(&store).await, lost);
+    let not_yet = Some((lost, Revision(1), false));
+    assert_eq!(last("d").await, not_yet);
+    store.retry(lost).await.unwrap();
+    assert_eq!(last("d").await, not_yet);
+    assert_eq!(store.deliver(&copier).await, Ok(Delivery::Passed(lost)));
+    assert_eq!(last("d").await, Some((lost, Revision(1), true)));
+}
+
 #[tokio::test]
 async fn a_record_commits_with_its_cause_and_a_reaction_with_its_cursor() {
     let store = home(&testkit::clock()).await.store;

@@ -29,6 +29,7 @@ use sanctum::{Execution, GoOn, Sanctum, TurnClaim, Widening, asking};
 
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain;
+use crate::consumers::standing::Changes;
 use crate::crew::Crew;
 use crate::engine::may_pass;
 use crate::hand::{Doing, Hand, Held};
@@ -36,12 +37,13 @@ use crate::messages::{self, By};
 use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, BeganRow,
-    DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, EVENTS, FIRST_WAITING, GOING_TURNS, HAND_OUT,
-    HOLD_MESSAGE, LAST_STEP, LAST_TURN, LATEST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER,
-    MessageRow, NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, NamedRow, PENDING_STEPS, Pinned,
-    READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAVE_TURN, SESSION_NAMED, SESSION_OVER, SET_LIVE,
-    SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD, STEP_OF_RUN, SettledRow, StepRow, TURN,
-    ThreadKind, ThreadRow, TurnRow, UNANSWERED, integer, json as written, maybe,
+    DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, EVENTS, FIRST_WAITING, GOING_TURNS, GONE, HAND_OUT,
+    HOLD_MESSAGE, LAST_STEP, LAST_TURN, LATEST_TURN, LIVE_TURN, LIVE_TURNS, LOST_MESSAGES,
+    LOST_TURNS, MESSAGES_AFTER, MessageRow, NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN,
+    NamedRow, PENDING_STEPS, Pinned, READ_BY_PROGRAMS, READ_IN_SESSION, ReadRow, SAVE_TURN,
+    SESSION_NAMED, SESSION_OVER, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS, STEP_OF_CARD,
+    STEP_OF_RUN, SettledRow, StepRow, TURN, ThreadKind, ThreadRow, TurnRow, UNANSWERED, Via,
+    integer, json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -107,7 +109,7 @@ impl Carrying {
             turn: turn.id,
             thread: turn.thread,
             person: turn.person,
-            standing: turn.standing,
+            standing: turn.standing(),
             fence: turn.fence,
             landed: AtomicU64::new(0),
             takes: OnceLock::new(),
@@ -465,7 +467,7 @@ impl Turns<'_, '_, '_> {
     /// schedule that fires, a build that ends and a card that is pressed
     /// end no turn.
     ///
-    /// A turn answers what was said from one place, of one thing. What was said
+    /// A turn answers what was said from one place, of one thing, by one right. What was said
     /// since in CYFR and not in the chat that asked first, or beside a shared
     /// thread and not of the day, begins the turn after it: each is answered
     /// where it was asked, with what it was asked beside, and tells the other
@@ -476,10 +478,11 @@ impl Turns<'_, '_, '_> {
     /// goes on there. It is told to the turn that answers what they say next.
     ///
     /// Whether it may go on is asked here, of whoever each is for and of what
-    /// asked for them, in the transaction that begins it. What may not for
-    /// now stays as it is, holds up nobody else's, and is begun once it may
-    /// (`aqua.next`). What may
-    /// never ends unanswered, and what comes after it is next.
+    /// asked for them, in the transaction that begins it, and by no right that
+    /// was given back since (`Sanctum::may_go_on`). What may not for now stays
+    /// as it is, holds up nobody else's, and is begun once it may
+    /// (`aqua.next`). What may never ends unanswered, and what comes after it
+    /// is next.
     pub(crate) fn begin(&self, thread: ThreadId) -> Result<Option<Begun>, Refusal> {
         if self.live(thread)?.is_some() {
             return Ok(None);
@@ -568,7 +571,7 @@ impl Turns<'_, '_, '_> {
                 answering: false,
             },
             member: who.name.clone(),
-            standing: last_ask.standing,
+            via: last_ask.via,
             brain_program: program,
             brain_session: session,
             brain_began: None,
@@ -580,6 +583,7 @@ impl Turns<'_, '_, '_> {
             stopped_by: None,
             since: self.rows.now().0,
             record: last_ask.record,
+            began_after: self.rows.last_record()?,
         };
         // The fence lets the turn read the context its batch has to fit with.
         self.add(&turn)?;
@@ -668,7 +672,8 @@ impl Turns<'_, '_, '_> {
     /// Tells whoever asked what `thread` would answer next that nothing can
     /// begin for it, once however often that is tried: in the chat they asked
     /// it in, or in CYFR. It is said by the turn that would have answered,
-    /// which there is none of, and asks for nothing.
+    /// which there is none of, and asks for nothing. It says of what was asked
+    /// that it is there, and is from what that was written from.
     fn not_begun(&self, thread: ThreadId) -> Result<(), Refusal> {
         let Some((_, asks, _)) = self.next_asked(thread)? else {
             return Ok(());
@@ -676,12 +681,14 @@ impl Turns<'_, '_, '_> {
         let Some(question) = asks.last() else {
             return Ok(());
         };
+        let mut read = ScopeSet::new();
+        asks.iter().for_each(|it| read.absorb(&it.source_scopes));
         let by = By::Aqua {
             person: question.person,
             turn: TurnId::mint(self.rows.now().0, threads::random()?),
-            standing: question.standing,
+            via: question.via,
             member: None,
-            read: &ScopeSet::new(),
+            read: &read,
             key: Some(&format!("{}:unbegun", question.id)),
         };
         messages::note(self.rows, ThreadRef::Own(thread), &by, NOT_BEGUN)?;
@@ -698,8 +705,8 @@ impl Turns<'_, '_, '_> {
         let of = thread.to_string();
         let answered = self.answered(&Threads::get(self.rows, thread)?)?;
         let goes = |it: &MessageRow| {
-            self.sanctum
-                .may_go_on(self.tx, it.person, it.standing, it.record)
+            let via = self.right(it.via)?;
+            self.sanctum.may_go_on(self.tx, it.person, via, it.record)
         };
         let (mut after, mut left) = (Seq(0), Vec::new());
         loop {
@@ -713,10 +720,10 @@ impl Turns<'_, '_, '_> {
             let Some(first) = asks.first() else {
                 return Ok(None);
             };
-            let (from, may) = ((first.standing, first.beside), goes(first)?);
+            let (from, may) = ((first.via, first.beside), goes(first)?);
             let mut together = 1;
             for next in asks.iter().skip(1) {
-                if (next.standing, next.beside) != from || goes(next)? != may {
+                if (next.via, next.beside) != from || goes(next)? != may {
                     break;
                 }
                 together += 1;
@@ -785,9 +792,9 @@ impl Turns<'_, '_, '_> {
             turn: turn.id,
             fence: turn.fence,
         };
-        let seat = self
-            .sanctum
-            .seat_execution(self.tx, turn.person, claim, turn.standing, beside);
+        let seat =
+            self.sanctum
+                .seat_execution(self.tx, turn.person, claim, turn.standing(), beside);
         let seat = match seat {
             Ok(seat) => seat,
             Err(why) => {
@@ -860,15 +867,44 @@ impl Turns<'_, '_, '_> {
         turn.fence = turn.fence.next().ok_or(NOT_DECIDED)?;
         turn.live = true;
         turn.since = self.rows.now().0;
+        turn.began_after = self.rows.last_record()?;
         self.lives(&turn)?;
         Ok(turn)
+    }
+
+    /// What `via` is held to. Where it asked before that was kept, its right is
+    /// the one that acts now, unless `aqua.standing` is still to hear of
+    /// anything that became of it: what that hears of marks it as gone.
+    fn right(&self, via: Option<Via>) -> Result<Option<(StandingId, Revision)>, Refusal> {
+        let Some((id, by)) = via else {
+            return Ok(None);
+        };
+        if let Some(by) = by {
+            return Ok(Some((id, by)));
+        }
+        let told = self.tx.last_told::<Changes>(&id.to_string())?;
+        let is_told = told.is_none_or(|told| told.is_passed);
+        let acting = self.sanctum.standings().acting(self.tx, id)?;
+        Ok(Some((id, acting.filter(|_| is_told).unwrap_or(GONE))))
+    }
+
+    /// Takes the right away from what `standing` asked for before it was kept
+    /// by which revision it did, now that something became of it.
+    pub(crate) fn loses(&self, standing: StandingId) -> Result<(), Refusal> {
+        let id = standing.to_string();
+        let of = [("standing", Value::Text(&id)), ("gone", integer(GONE.0))];
+        for lost in [LOST_MESSAGES, LOST_TURNS] {
+            self.rows.run(lost, of)?;
+        }
+        Ok(())
     }
 
     /// Whether `turn` may go on just now, for its person and what asked for
     /// them.
     fn may_go_on(&self, turn: &TurnRow) -> Result<GoOn, Refusal> {
+        let via = self.right(turn.via)?;
         self.sanctum
-            .may_go_on(self.tx, turn.person, turn.standing, turn.record)
+            .may_go_on(self.tx, turn.person, via, turn.record)
     }
 
     /// Says what the step `of` came to, and begins the next turn if this
@@ -949,7 +985,7 @@ impl Turns<'_, '_, '_> {
             fence,
             seq: of.seq,
             person: turn.person,
-            standing: turn.standing,
+            via: turn.via,
             member: turn.member.clone(),
             read: turn.state.read_scopes.clone(),
         }
@@ -973,7 +1009,7 @@ impl Turns<'_, '_, '_> {
         let by = By::Aqua {
             person: turn.person,
             turn: turn.id,
-            standing: turn.standing,
+            via: turn.via,
             member: turn.member.as_deref(),
             read: &turn.state.read_scopes,
             key: Some(key),
@@ -1056,14 +1092,18 @@ impl Turns<'_, '_, '_> {
         Ok(())
     }
 
-    /// Ends every turn of these rows that goes on and that `which` names.
+    /// Ends every turn of these rows that goes on, that `which` names and that
+    /// had begun by the record at `before`, which says that a right is gone:
+    /// it may have been given back since, and what began by it then goes on.
     pub(crate) fn end_where(
         &self,
         why: StopReason,
+        before: Seq,
         which: impl Fn(&TurnRow) -> bool,
     ) -> Result<(), Refusal> {
         let going: Vec<TurnRow> = self.rows.many(LIVE_TURNS, ())?;
-        for turn in going.into_iter().filter(which) {
+        let going = going.into_iter().filter(|turn| turn.began_after < before);
+        for turn in going.filter(which) {
             self.ends(turn, why)?;
         }
         Ok(())
@@ -1321,15 +1361,17 @@ impl Turns<'_, '_, '_> {
     ///
     /// One that is not fresh knows what it was told in each turn that was in
     /// it, also where no message says so. Before the turn hears a word of it,
-    /// the turn has read all that those had. If the program gave its name to
-    /// another since the turn asked for it, the program may be in that one,
-    /// and the turn does not go on with it.
+    /// the turn has read all that those had, and what the program was `given`
+    /// was written from. If the program gave its name to another since the turn
+    /// asked for it, the program may be in that one, and the turn does not go
+    /// on with it.
     pub(crate) fn note_session(
         &self,
         of: &Open,
         session: &str,
         posts: Vec<String>,
         fresh: bool,
+        given: &ScopeSet,
     ) -> Result<(), Refusal> {
         let mut turn = self.turn(of.turn)?;
         let had = self.session_of(&turn)?;
@@ -1358,6 +1400,7 @@ impl Turns<'_, '_, '_> {
         {
             turn.state.read_scopes.absorb(&read);
         }
+        turn.state.read_scopes.absorb(given);
         turn.brain_session = Some(session.to_owned());
         turn.brain_began = Some(began);
         turn.posts = posts;
@@ -1609,7 +1652,7 @@ impl Turns<'_, '_, '_> {
                 let by = By::Aqua {
                     person: turn.person,
                     turn: turn.id,
-                    standing: turn.standing,
+                    via: turn.via,
                     member: turn.member.as_deref(),
                     read: &turn.state.read_scopes,
                     key: None,
@@ -1816,7 +1859,9 @@ impl Turns<'_, '_, '_> {
         );
         let (state, read) = (written(&turn.state)?, written(&turn.state.read_scopes)?);
         let (posts, crew) = (written(&turn.posts)?, written(&turn.crew)?);
-        let standing = turn.standing.map(|id| id.to_string());
+        let standing = turn.standing().map(|id| id.to_string());
+        let standing_rev = turn.via.and_then(|(_, by)| by);
+        let standing_rev = standing_rev.map_or(Value::Null, |by| integer(by.0));
         let beside = turn.state.beside.map(|id| id.to_string());
         let row = [
             ("turn_id", Value::Text(&id)),
@@ -1830,6 +1875,7 @@ impl Turns<'_, '_, '_> {
             ("state", Value::Text(&state)),
             ("member", maybe(turn.member.as_deref())),
             ("standing_id", maybe(standing.as_deref())),
+            ("standing_rev", standing_rev),
             ("beside", maybe(beside.as_deref())),
             ("read_scopes", Value::Text(&read)),
             ("ended", Value::Null),
@@ -1845,6 +1891,7 @@ impl Turns<'_, '_, '_> {
             ("stopped_by", Value::Null),
             ("at", integer(turn.since)),
             ("record", integer(turn.record.0)),
+            ("began_after", integer(turn.began_after.0)),
         ];
         self.rows.run(ADD_TURN, row)?;
         self.lives(turn)
@@ -1881,6 +1928,7 @@ impl Turns<'_, '_, '_> {
             ("stopped_by", maybe(stopped_by.as_deref())),
             ("at", integer(turn.since)),
             ("record", integer(turn.record.0)),
+            ("began_after", integer(turn.began_after.0)),
         ];
         self.rows.run(SAVE_TURN, row)?;
         self.rows.signal(EVENTS);
@@ -1963,8 +2011,8 @@ fn asked(rows: &impl ScopedRead, question: MessageRow) -> Result<TurnEvent, Refu
     Ok(match (question.author, question.surface.as_str()) {
         (Author::Home, "schedule" | "webhook") => TurnEvent::ScheduleFired(ScheduleNote {
             schedule: question
-                .standing
-                .map_or_else(String::new, |id| id.to_string()),
+                .via
+                .map_or_else(String::new, |(id, _)| id.to_string()),
             body: question.body,
         }),
         _ => {

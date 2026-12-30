@@ -29,7 +29,7 @@ use crate::core::run::{Closed, Event};
 use crate::locus::{Killed, UNAVAILABLE, attempt_id, authority, execution_id, now_ms, random};
 use crate::ops::{RunStart, RunStop};
 use crate::tables::{CURSORS, GIVEN_UP, OpusTables};
-use crate::{LocusEndpoint, Opus, core, kept, rows, schedules};
+use crate::{LocusEndpoint, Opus, core, feeds, kept, rows, schedules};
 
 /// Rises when a run is started.
 pub const RUN_STARTED: Head = Head::new("opus.run.started");
@@ -682,6 +682,7 @@ fn writes(rows: &AthanorTx<'_, '_>, run: RunId, end: &RunEnd, how: Ending) -> Re
         let (state, _) = rows::spelled(end)?;
         rows::tell(rows, run, &rows::Told::State(state, None))?;
         schedules::ended(rows, run, end)?;
+        feeds::ended(rows, run, end)?;
         let attempt = rows::attempt(rows, run, Generation::FIRST)?;
         // One that closed stays as it did.
         if let Some(closed) = attempt.state.step(Event::Close(how.closed)) {
@@ -764,6 +765,9 @@ impl Opus {
         let begun = self.sanctum.store().write(Lane::Normal, move |tx| {
             let rows = tx.athanor(&op.enter(tx)?);
             let (args, drew_on) = (op.args(), op.read_scopes(tx)?);
+            // Whether it is run at all says something of the entry.
+            let entry = opus.compendium.entries().drew_on(&rows, &args.entry)?;
+            entry.iter().for_each(|scope| op.drew_on(*scope));
             opus.begin(
                 &rows,
                 NewRun {

@@ -478,7 +478,7 @@ async fn the_home_s_own_files_are_reached_by_no_run_that_ended() {
 /// there, what it is called and how large it is, as much as what it says.
 #[tokio::test]
 async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() {
-    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 19], &ALL).await;
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 23], &ALL).await;
     let own = ScopeId::Athanor(home.athanor);
     let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
     let (run, started, mut writer) = attached(&home, &mut worker, KEEPER, "api#go").await;
@@ -520,6 +520,82 @@ async fn whoever_is_told_of_a_file_of_the_home_s_own_has_read_what_it_drew_on() 
         let expected = ScopeSet::from_iter([own, studio]);
         assert_eq!(read().await, expected, "{action} {path}");
     }
+
+    // That something is in the way of what a run writes is told of it too.
+    let there = brings(5, "write", "data/notes/there.md", b"it says");
+    writer.call(Callback::Storage, &there).await.ok();
+    let (run, _, mut next) = attached(&home, &mut worker, KEEPER, "api#go").await;
+    let below = brings(1, "write", "data/notes/there.md/below.md", b"x");
+    let refused = next.call(Callback::Storage, &below).await;
+    assert_eq!(guest(refused), "storage_conflict");
+    let read = home.run(run).await.unwrap().read_scopes;
+    assert_eq!(read, ScopeSet::from_iter([own, studio]));
+
+    // And how large what it adds to is, by there being no room behind it.
+    // What it writes over is charged for by itself.
+    let room = Room::of(&home).await;
+    let home = home.held_to(room.clone());
+    room.is(20);
+    for (act, bytes, read) in [
+        ("write", &[7; 21][..], &[own][..]),
+        ("append", b"x", &[own, studio]),
+    ] {
+        let (run, _, mut next) = attached(&home, &mut worker, KEEPER, "api#go").await;
+        let adds = brings(1, act, "data/one.txt", bytes);
+        let full = next.call(Callback::Storage, &adds).await;
+        assert_eq!(guest(full), "storage_quota_exceeded", "{act}");
+        let has = home.run(run).await.unwrap().read_scopes;
+        assert_eq!(has, read.iter().copied().collect(), "{act}");
+    }
+}
+
+/// What a run puts behind a file keeps the bytes there are, and those are from
+/// all that they are from as it is written: also from what somebody had read who
+/// wrote the very same while room was found.
+#[tokio::test]
+async fn what_a_run_puts_behind_a_file_keeps_what_that_is_from_as_it_is_written() {
+    let (home, mut worker) = keeper(vec![LineAnswer::Allow; 3], &ALL).await;
+    let home = home.on_its_own_files();
+    let (path, me) = ("data/one.txt", sanctum::testing::people().seated[0]);
+    let opus = home.opus.clone();
+    let studio = ScopeId::Shared(SharedThreadId::mint(1, [1; 10]));
+    let puts = async |text: &str, from: &[ScopeId]| {
+        let from = from.iter().copied().collect();
+        opus::testkit::writes_from(&opus, me, path, text.as_bytes(), from).await;
+    };
+    puts("1234", &[]).await;
+    let room = Room::of(&home).await;
+    room.is(1 << 20);
+    let asked = [(); 2].map(|()| {
+        let ((came, comes), (go, goes)) = (oneshot::channel(), oneshot::channel());
+        room.slow.lock().unwrap().push_back((came, goes));
+        (comes, go)
+    });
+    let held = home.held_to(room.clone());
+    let (_, _, mut runner) = attached(&held, &mut worker, KEEPER, "api#go").await;
+    let [(looks, looked), (writes, written)] = asked;
+    let meanwhile = async {
+        // It is longer by then, so there is room to be found once more.
+        looks.await.unwrap();
+        puts("123456789", &[]).await;
+        looked.send(()).unwrap();
+        writes.await.unwrap();
+        puts("123456789", &[studio]).await;
+        written.send(()).unwrap();
+    };
+    let adds = brings(1, "append", path, b"!");
+    let (told, ()) = tokio::join!(runner.call(Callback::Storage, &adds), meanwhile);
+    told.ok();
+
+    let (run, _, mut reader) = attached(&held, &mut worker, KEEPER, "api#go").await;
+    let read = reader
+        .call(Callback::Storage, &act(1, "read", path))
+        .await
+        .ok();
+    let expected = json!({ "content": b64::encode(b"123456789!"), "encoding": "base64", "path": path, "size": 10 });
+    assert_eq!(read, json_of(expected));
+    let read = held.run(run).await.unwrap().read_scopes;
+    assert!(read.contains(&studio), "{read:?}");
 }
 
 /// A home in `folder` that decides by its own rows, and whose person holds
@@ -770,7 +846,10 @@ async fn a_delete_of_a_run_nobody_watches_is_left_and_ends_it() {
     assert_eq!(home.run(run).await.unwrap().state, lapsed);
     let card = left(&home, &browser).await;
     assert_eq!(card_state(&home.sanctum, card.card).await, "left");
-    answers(&home, &browser, (card.card, card.revision), "allow_once").await;
+    // It is asked each time, and there is nobody left to allow it to.
+    let may: Vec<_> = card.verdicts.iter().map(|it| json!(it)).collect();
+    assert_eq!(may, [json!("deny")]);
+    answers(&home, &browser, (card.card, card.revision), "deny").await;
     assert_eq!(
         runner.call(Callback::Storage, &delete).await.refused().0,
         "ended"

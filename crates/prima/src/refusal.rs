@@ -8,7 +8,7 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::id::CardId;
+use crate::id::{CardId, ScopeSet};
 use crate::json::{self, object};
 use crate::object_only;
 
@@ -58,11 +58,15 @@ impl std::error::Error for Refusal {}
 /// when the class is `confirmation_required`, on every surface and in every
 /// language: a refusal of that class that names none is one nobody could
 /// answer, and is not written.
+///
+/// It has with it what it was told from, for whoever passes it on inside the
+/// home. No surface writes that.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Answered", into = "Answered")]
 pub struct GateRejection {
     refusal: Refusal,
     card: Option<CardId>,
+    read: ScopeSet,
 }
 
 impl GateRejection {
@@ -76,7 +80,20 @@ impl GateRejection {
                 stage: Stage::Fresh,
             },
             card: Some(card),
+            read: ScopeSet::new(),
         }
+    }
+
+    /// The same, told from what `read` names.
+    #[must_use]
+    pub fn told_from(self, read: ScopeSet) -> Self {
+        Self { read, ..self }
+    }
+
+    /// Everything it was told from. Whoever is told it has read each of
+    /// those scopes.
+    pub fn read(&self) -> &ScopeSet {
+        &self.read
     }
 
     pub fn refusal(&self) -> &Refusal {
@@ -115,6 +132,7 @@ impl From<Refusal> for GateRejection {
         Self {
             refusal,
             card: None,
+            read: ScopeSet::new(),
         }
     }
 }
@@ -178,6 +196,7 @@ impl TryFrom<Answered> for GateRejection {
                 stage: answered.stage,
             },
             card: answered.card,
+            read: ScopeSet::new(),
         })
     }
 }
@@ -369,6 +388,7 @@ pub enum Stage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::id::{ScopeId, SharedThreadId};
     use crate::testkit::{own_vectors, text, vectors};
 
     fn class(name: &str) -> Class {
@@ -518,6 +538,24 @@ mod tests {
         for case in vectors.cases("refused") {
             let read = serde_json::from_value::<GateRejection>(case["rejection"].clone());
             assert!(read.is_err(), "{}", case["why"]);
+        }
+    }
+
+    #[test]
+    fn what_a_rejection_was_told_from_is_written_on_no_surface() {
+        let thread = ScopeId::Shared(SharedThreadId::mint(1, [7; 10]));
+        let from = ScopeSet::from_iter([thread]);
+        let taken = Refusal::new(Class::Conflict, Reason::new("taken"), "Taken.");
+        for plain in [
+            GateRejection::from(taken),
+            GateRejection::confirm(CardId::mint(1, [7; 10])),
+        ] {
+            let told = plain.clone().told_from(from.clone());
+            assert_eq!((told.read(), plain.read()), (&from, &ScopeSet::new()));
+            let written = serde_json::to_string(&told).unwrap();
+            assert_eq!(written, serde_json::to_string(&plain).unwrap());
+            let read: GateRejection = serde_json::from_str(&written).unwrap();
+            assert_eq!(read, plain);
         }
     }
 

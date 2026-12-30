@@ -22,7 +22,8 @@ use sanctum::ops::system::{self, Verdict};
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle, SystemSettleArgs};
 use sanctum::testing::{self, AllowGate, LiveGate, Parts, Rights, athanor_of, by_device, people};
 use sanctum::{
-    Admitted, Caller, Execution, ExecutionFences, Place, RawCall, RawSubject, Sanctum, TurnClaim,
+    Admitted, Caller, Execution, ExecutionFences, Outcome, Place, RawCall, RawSubject, Sanctum,
+    TurnClaim,
 };
 use serde_json::json;
 use serde_json::value::to_raw_value;
@@ -31,9 +32,9 @@ use tokio::sync::oneshot;
 use super::{Files, tree};
 use crate::core::files::{FilePath, FolderPath};
 use crate::ops::{
-    FeedDelete, FeedHandlers, FeedSet, FileDelete, FileHandlers, FileMove, FileOffer,
-    FileOfferArgs, FileWrite, ScheduleDelete, ScheduleHandlers, ScheduleSet, ToolserverCall,
-    ToolserverHandlers, WebhookDelete, WebhookHandlers,
+    FeedDelete, FeedHandlers, FeedList, FeedSet, FileDelete, FileHandlers, FileMove, FileOffer,
+    FileOfferArgs, FileWrite, ScheduleDelete, ScheduleHandlers, ScheduleList, ScheduleSet,
+    ToolserverCall, ToolserverHandlers, WebhookDelete, WebhookHandlers,
 };
 use crate::triggers::tests::shipped;
 use crate::{EgressPolicy, LocusClient, Opus};
@@ -256,7 +257,7 @@ impl Home {
     }
 
     /// The same of one they asked beside the shared thread `beside`.
-    pub(super) fn turn_beside(&self, person: PersonId, beside: Option<SharedThreadId>) -> Caller {
+    pub(crate) fn turn_beside(&self, person: PersonId, beside: Option<SharedThreadId>) -> Caller {
         let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
         let step = Execution::Turn { turn, fence };
         self.turns.open(person, step);
@@ -266,7 +267,7 @@ impl Home {
     }
 
     /// That step has read `scopes` too.
-    pub(super) fn turn_reads(&self, person: PersonId, scopes: &ScopeSet) {
+    pub(crate) fn turn_reads(&self, person: PersonId, scopes: &ScopeSet) {
         let (turn, fence) = (TurnId::mint(1, [1; 10]), Generation::FIRST);
         self.turns
             .reads(person, Execution::Turn { turn, fence }, scopes);
@@ -304,6 +305,17 @@ impl Home {
         named: &str,
         args: serde_json::Value,
     ) -> Result<serde_json::Value, GateRejection> {
+        let answered = self.outcome(who, named, args).await;
+        answered.map(|answer| serde_json::from_str(answer.get()).unwrap())
+    }
+
+    /// The same as the Gate gives it, with what it was told from.
+    pub(crate) async fn outcome(
+        &self,
+        who: &Caller,
+        named: &str,
+        args: serde_json::Value,
+    ) -> Outcome {
         // However often a test does.
         testing::unhurried(&self.opus.sanctum);
         let (gate, opus) = (self.opus.sanctum.gate(), self.opus.clone());
@@ -317,20 +329,21 @@ impl Home {
                     .await
             }};
         }
-        let answered = match named {
+        match named {
             "feed.delete" => by!(FeedDelete, FeedHandlers::delete),
+            "feed.list" => by!(FeedList, FeedHandlers::list),
             "feed.set" => by!(FeedSet, FeedHandlers::set),
             "file.delete" => by!(FileDelete, FileHandlers::delete),
             "file.move" => by!(FileMove, FileHandlers::r#move),
             "file.offer" => by!(FileOffer, FileHandlers::offer),
             "file.write" => by!(FileWrite, FileHandlers::write),
             "schedule.delete" => by!(ScheduleDelete, ScheduleHandlers::delete),
+            "schedule.list" => by!(ScheduleList, ScheduleHandlers::list),
             "schedule.set" => by!(ScheduleSet, ScheduleHandlers::set),
             "toolserver.call" => by!(ToolserverCall, ToolserverHandlers::call),
             "webhook.delete" => by!(WebhookDelete, WebhookHandlers::delete),
             _ => panic!("nobody here is asked to {named}"),
-        };
-        answered.map(|answer| serde_json::from_str(answer.get()).unwrap())
+        }
     }
 
     /// The card that `who` has their person asked on, and nothing else is
@@ -450,14 +463,7 @@ impl Home {
         bytes: &[u8],
         drew_on: ScopeSet,
     ) {
-        let (path, staged) = (file(path), self.stages(who, bytes).await);
-        let wrote = self.rows(who, move |rows| {
-            tree::write(rows, &path, None, staged, &drew_on)
-        });
-        assert!(matches!(
-            wrote.await,
-            Ok(tree::Wrote::Written(_) | tree::Wrote::Had(_))
-        ));
+        crate::testkit::writes_from(&self.opus, who, path, bytes, drew_on).await;
     }
 
     pub(super) async fn deletes(&self, who: PersonId, path: &str) {
@@ -471,7 +477,7 @@ impl Home {
         while let Some(within) = folders.pop() {
             let folder = FolderPath::parse(&within).unwrap();
             let listed = self.rows(who, move |rows| tree::list(rows, &folder, "", 100));
-            for entry in listed.await.unwrap().0 {
+            for entry in listed.await.unwrap() {
                 let path = format!("{within}{}", entry.name());
                 if path.ends_with('/') {
                     folders.push(path);

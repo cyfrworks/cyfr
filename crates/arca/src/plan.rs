@@ -47,6 +47,8 @@ pub(crate) struct Owed {
     pub(crate) place: String,
     /// Whether it gave up on the record `?2`.
     pub(crate) gave_up: String,
+    /// The last record of `?2`, of its kinds, and whether it is through with that.
+    pub(crate) last: String,
 }
 
 impl Owed {
@@ -553,6 +555,14 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
         gave_up: format!(
             "SELECT EXISTS (SELECT 1 FROM main.{parked} WHERE consumer = ?1 AND seq = ?2)"
         ),
+        last: format!(
+            "SELECT seq, source_revision, at, seq <= {cursor} \
+             AND NOT EXISTS (SELECT 1 FROM main.{parked} AS given \
+             WHERE given.consumer = ?1 AND given.seq = outbox.seq) \
+             AND NOT EXISTS (SELECT 1 FROM main.outbox_again AS again \
+             WHERE again.consumer = ?1 AND again.seq = outbox.seq) \
+             FROM main.outbox WHERE kind IN ({kinds}) AND source_id = ?2 ORDER BY seq DESC LIMIT 1"
+        ),
     };
     let Owed {
         next,
@@ -562,9 +572,10 @@ fn owed(db: &Db, domain: &DomainSpec, spec: &ConsumerSpec) -> Result<Owed, Strin
         park,
         place,
         gave_up,
+        last,
         ..
     } = &owed;
-    for sql in [next, again, behind, pass, park, place, gave_up] {
+    for sql in [next, again, behind, pass, park, place, gave_up, last] {
         db.judge(Mode::Own, sql, |_| ())
             .map_err(|why| why.to_string())?;
     }

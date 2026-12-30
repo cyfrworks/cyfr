@@ -232,11 +232,11 @@ pub struct OwnThread { pub kind: OwnThreadKind, pub archived: bool }
 
 ```rust
 // opus::Files. No `Admitted<FileRead>`: the grant is the authority, and the bytes are read outside the transaction.
-pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str, seen: Revision) -> Result<FileAt, Refusal>;
+pub fn at(&self, rows: &AthanorRead<'_, '_>, path: &str) -> Result<FileAt, Refusal>;
 pub struct FileAt { pub blob: BlobRef, pub revision: Revision, pub size: u64, pub drew_on: ScopeSet }
 ```
 
-A file that is at another revision is refused as `stale`, and one that is not there as `not_found`.
+A file that is not there is refused as `not_found`. Canvas names the file's sources (`drew_on`) before it looks at anything of it, and then refuses one that is at another revision than the batch saw as `stale`.
 
 ### 3.5 Tables
 
@@ -482,8 +482,8 @@ A triangle costs two. Each drawn index of a point or line primitive costs one, a
 | A person | Any own thread, or a shared thread they sit in |
 | A turn | Its own thread, or the one shared thread it was asked beside |
 
-- **Where a turn may act is Aqua's fact, read under its fence.** `sanctum::ExecutionFences` answers `place(rows, execution)` with the turn's own thread and its `beside`, from the same row that holds the live fence, as it already answers `read_scopes`. `Admitted::place(tx)` gives it to a handler inside the transaction; a person's call has none.
-- **`open` is the one door.** It compares `thread` with that place, then takes the `AthanorGrant` or the `SeatCheck`. A turn that names any other thread is answered `not_found`, whatever seats its person has. A turn that ended, or whose step was taken over, fails its fence first. A seat lost since admission fails the last check. Reads and writes go through the same door.
+- **Where a turn may act is Aqua's fact, read under its fence.** `sanctum::ExecutionFences` answers `place(rows, execution)` with the turn's own thread and its `beside`, from the same row that holds the live fence, as it already answers `read_scopes`. `Admitted::acts_in(tx, thread)` compares it with a thread inside the transaction; a person's call has none.
+- **`open` is the one door.** It asks that of `thread`, then takes the `AthanorGrant` or the `SeatCheck`. A turn that names any other thread is answered `not_found`, whatever seats its person has. A turn that ended, or whose step was taken over, fails its fence first. A seat lost since admission fails the last check. Reads and writes go through the same door.
 - **Nothing is left out on the wire.** `thread` is required, so the Gate decides and records the scope the call really has. A brain never writes a thread ID: its form of both operations has `beside: true` in place of `thread`, as its cards do. Without it, Aqua's core fills in the turn's own thread, also when the turn was asked beside another. With it and no thread beside, the call is refused before the Gate.
 
 **Which revisions a batch may name.** `base` is a revision this canvas has reached, or 0. A higher one is refused as `revision_unknown`, and the caller reads again. Every container, target, part, parameter, and asset a batch names must be there, and every node among them must have been `made` at or before `base`, or in the batch; otherwise the answer is `changed`.
@@ -515,7 +515,7 @@ A person watching the screen has the last word. A model works from what it read 
 **One key, one answer.** `canvas.apply` and `canvas.act` are `keyed`:
 
 - **Every answer is kept**, `changed` and `asked` included, in `canvas_answers` under the caller's own key, in the transaction that decided it. No history bound touches it.
-- **A repeat is let in as the first call was.** The Gate hands a repeat over as a `Repeat<O>`, which only reads. `Repeat::place(tx)` answers what `Admitted::place` does. In the one snapshot that reads the kept answer, `reopen` asks for the turn's live fence and its place, compares `thread` with that place, and has `Repeat::read` take the live seat of a shared thread. Only then does it open the caller's own athanor, where the row must be of this thread. A turn that ended, another turn of the same person that was asked elsewhere, and a seat lost since the first call get what a first call would: a refusal, and nothing of the answer.
+- **A repeat is let in as the first call was.** The Gate hands a repeat over as a `Repeat<O>`, which only reads. `Repeat::acts_in(tx, thread)` fails as `Admitted::acts_in` does. In the one snapshot that reads the kept answer, `reopen` asks that, under the turn's live fence, and has `Repeat::read` take the live seat of a shared thread. Only then does it open the caller's own athanor, where the row must be of this thread. A turn that ended, another turn of the same person that was asked elsewhere, and a seat lost since the first call get what a first call would: a refusal, and nothing of the answer.
 - **Asking again after a yes is another call.** A turn whose card is settled makes the call again as a new step, with a new key and the same content. It is decided afresh, and `Flow::clear` finds the answer by content (§4.6). A lost reply to the first call still replays as `asked`, with the same card.
 - **What a crash leaves is `uncertain`.** The Gate writes that a call ended, and what its answer was read from, after the handler's commit. If `cyfrd` ends between the two, the batch stands and the Gate cannot vouch for its answer: a repeat is refused as `uncertain`, and Canvas does not answer in its place. The caller reads the canvas, where the revision and its writer say whether it was done. A turn's step ends `uncertain` the same way ([aqua.md](aqua.md) §4.5).
 - **A key lasts 30 days**, by Sanctum's one constant for both rows. If the kept answer goes first, a repeat is `uncertain`. If the Gate's record goes first, the key is free, the next call under it is a first call, and its answer replaces the row that stood there.
@@ -544,13 +544,14 @@ This binds only what widens. A batch that everyone seated could have been told a
 | A write by a hand in an own thread | Nothing; for a brought file, what the file drew on |
 | Any write on a shared canvas, once it is committed | `{Shared(thread)}` alone: a person said it there, or it was cleared for everyone there |
 | A node | The union of every write it ever took, replaced properties included, for as long as it is there |
+| A model, or what points at a part of one, whose file is replaced | Those of the old file and of the new as well, where an override or a hold is carried over by the names in both or falls away for want of one |
 | An asset | Those of the batch that brought it |
 | What `undo` puts back | Those the value had, and the node's |
 | An act, and its `Told` | The node's, and the act's own |
 
-**Every answer to a turn carries it.** Before it answers, Canvas calls `Admitted::drew_on` with the thread's scope and the sources of everything the answer was worked out from: each node told, its containers and the siblings laid out with it, the nodes it holds on to, its asset, and its acts. The Gate gives those with the answer, and Aqua's core joins them to the turn's `read_scopes` with the result. An outline, a pointing, a list of parts, `applied` with its `replaced`, and `changed` with its `newer` are answers like any other. A press reaches a turn as a home note written from its `Told`, which adds the same. People's own reading is not tracked, as nowhere in CYFR.
+**Every answer to a turn carries it.** Before it answers, Canvas calls `Admitted::drew_on` with the thread's scope and the sources of everything the answer was worked out from: each node told, its containers and the siblings laid out with it, the nodes it holds on to, its asset, and its acts. Of a batch that was done, that is every node it touched as it stood before and as it stands, so an asset that was swapped, or went with its node, counts as well. The Gate gives those with the answer, and Aqua's core joins them to the turn's `read_scopes` with the result. An outline, a pointing, a list of parts, `applied` with its `replaced`, and `changed` with its `newer` are answers like any other. A press reaches a turn as a home note written from its `Told`, which adds the same. People's own reading is not tracked, as nowhere in CYFR.
 
-**A refusal says nothing of what is on the canvas.** The Gate gives no sources with a refusal, so a Canvas refusal has none to give. It is a fixed reason and fixed words, with at most the place of an operation in the batch and names the caller wrote in that very call. It never has a stored name, value, writer, count, or revision. Whatever depends on a particular node (it is gone, newer, locked, of another kind, or was made from something else) is `changed`, a typed answer, and never a refusal. A bound that would be passed is named with its fixed limit, and not with how much there is.
+**A refusal says nothing of what is on the canvas, but that an asset has a name already or is of another kind, and that a revision to undo is somebody else's.** It is a fixed reason and fixed words, with at most the place of an operation in the batch and names the caller wrote in that very call. It never has a stored name, value, writer, count, or revision. Whatever depends on a particular node (it is gone, newer, locked, of another kind, or was made from something else) is `changed`, a typed answer, and never a refusal. What a refusal does tell comes with its sources: `asset_name_taken` and `asset_of_another_kind` with those of the asset, and one for a brought file, that it changed, is too large, or is not what it has to be, with that file's. A brought file is looked at when it is copied and again when the batch is written, and counts with what it was written from at both. A bound that would be passed is named with its fixed limit, and not with how much there is.
 
 **`asked` is a card's ID and nothing else.** Canvas calls `drew_on` for it too, with the sources of all the batch touches and of every brought file, and the Gate gives them with it. Aqua's core takes them in on `CardRaised { call, card, read }`, before it waits, so the turn has them whether its person says yes, says no, or never answers. They widen nothing the card did not show: what stands on a shared canvas draws on that thread alone, and a brought file's scopes are among the sources the card names. What the card shows of stored nodes, their names and kinds, goes to the person. The turn learns that it was allowed, or a fixed refusal.
 
@@ -851,7 +852,7 @@ An **offline generator** is one whose manifest says so, and needs no trust in wh
 - **Who drew it is never in the drawing.** `by` comes from the admitted caller. Prism shows it, and who will read an answer, outside anything a node draws.
 - **Untrusted bytes are parsed, never run.** The inspector refuses what it cannot bound, and `cyfrd` holds no decoder of pictures, textures, or geometry.
 - **Outsiders get `not_found`**, the same for a thread, a node, an asset, and a blob.
-- **A refusal tells a turn nothing it did not write itself** (§4.6). What depends on stored rows is an answer, and carries its sources.
+- **A refusal tells a turn nothing it did not write itself, but of a file it brings and of the asset that has a name already** (§4.6). Those come with their sources. Whatever else depends on stored rows is an answer, and carries its own.
 - **Nothing is logged of a canvas** but IDs, counts, sizes, and refusal classes.
 
 **The one unrecorded disclosure.** `canvas.tell` shows other people where someone is looking, and no decision record says that it did. It is `read` in the catalog because it changes no state, and that word says nothing of who learns what. It is allowed because it is a person's own live act, among people seated with them, of positions alone, and gone when their screen is. No other operation shows anything to others unrecorded, and this one stays off the `turn` and `run` planes.
@@ -947,7 +948,7 @@ No Canvas test needs Locus, a browser, or a GPU.
 
 | From | Contract | Double |
 |---|---|---|
-| Sanctum | The Gate, `Admitted::place` and `Repeat::place`, seats, `Flow::clear`, and cards that refuse what they cannot show | `sanctum::testing` (`AllowGate`, `RefuseGate`, `lines(script)`), with a scripted place |
+| Sanctum | The Gate, `Admitted::acts_in` and `Repeat::acts_in`, seats, `Flow::clear`, and cards that refuse what they cannot show | `sanctum::testing` (`AllowGate`, `RefuseGate`, `lines(script)`), with a scripted place |
 | Arca | Scoped transactions, the outbox, `Blobs::stage` and `Blobs::piece` | Arca's in-memory home |
 | Opus | `Files::at` (§3.4) | `opus::testkit` |
 | Aqua | `OwnThreads` | A map of threads in `canvas::testkit` |

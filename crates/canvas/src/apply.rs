@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use arca::{AthanorRead, BlobRef, Lane, Tx as _, WriteTx};
+use arca::{AthanorRead, BlobRef, Lane, ScopedRead as _, Tx as _, WriteTx};
 use prima::canvas::NodeId;
 use prima::{AthanorId, CardId, Class, Reason, Refusal, Revision, ScopeId, ScopeSet, ThreadRef};
 use sanctum::cards::{Checked as Asking, Fact, Line, LineKind};
@@ -20,6 +20,7 @@ use crate::inspect::{Inspected, inspect};
 use crate::open::{Opened, look, open, own_of, reopen};
 use crate::ops::canvas::{Bring, Op};
 use crate::ops::{CanvasApply, CanvasApplyAnswer};
+use crate::ports::{FileAt, Files};
 use crate::rows::{self, Brought, load};
 use crate::scene::batch::{self, Done, Kept, Outcome, Writing};
 use crate::scene::check::{Checked, check};
@@ -73,8 +74,18 @@ pub(crate) async fn apply(
     parts: &Arc<Parts>,
     call: Admitted<CanvasApply>,
 ) -> Result<CanvasApplyAnswer, Refusal> {
-    let batch = check(call.args())?;
-    let call = Arc::new(call);
+    let (batch, call) = (check(call.args()), Arc::new(call));
+    let batch = match batch {
+        Ok(batch) => batch,
+        // Whoever may not draw there is told that, and nothing of the batch.
+        Err(why) => {
+            let (parts, store) = (parts.clone(), parts.store().clone());
+            let looks = store
+                .read(move |tx| look(&call, tx, &*parts.threads, call.args().thread).map(drop));
+            looks.await?;
+            return Err(why);
+        }
+    };
     let copied = brings(parts, &call, &batch).await?;
     let (parts, call) = (parts.clone(), call.clone());
     let store = parts.store().clone();
@@ -100,6 +111,22 @@ pub(crate) async fn repeat(
     kept.await?.ok_or(Repeat::<CanvasApply>::unanswerable())
 }
 
+/// The file of `rows` at `path`. Whatever becomes of the batch from here on is
+/// worked out from it too, also where that itself is refused.
+fn looks_at(
+    files: &dyn Files,
+    rows: &AthanorRead<'_, '_>,
+    call: &Admitted<CanvasApply>,
+    path: &str,
+) -> Result<FileAt, Refusal> {
+    let at = files.at(rows, path)?;
+    if call.execution().is_some() {
+        call.drew_on(rows.scope());
+        at.drew_on.iter().for_each(|it| call.drew_on(*it));
+    }
+    Ok(at)
+}
+
 /// Copies every file the batch brings in to where the thread's bytes are.
 async fn brings(
     parts: &Arc<Parts>,
@@ -120,12 +147,9 @@ async fn brings(
             let grant = call.enter(tx)?;
             let (rows, own) = (tx.athanor(&grant), own_of(tx, &grant)?);
             let found = wanted.into_iter().map(|bring| {
-                let at = parts.files.at(&rows, &bring.file, Revision(bring.seen))?;
-                // Whatever becomes of the batch from here on is worked out
-                // from the file too, also where that itself is refused.
-                if call.execution().is_some() {
-                    call.drew_on(ScopeId::Athanor(own));
-                    at.drew_on.iter().for_each(|it| call.drew_on(*it));
+                let at = looks_at(parts.files.as_ref(), &rows, &call, &bring.file)?;
+                if at.revision != Revision(bring.seen) {
+                    return Err(FILE_CHANGED);
                 }
                 if at.size > MAX_ASSET {
                     return Err(TOO_LARGE);
@@ -221,13 +245,21 @@ async fn copies(
     })
 }
 
-/// Fails unless every file that was copied is still what its path has.
-fn are_still(parts: &Parts, rows: &AthanorRead<'_, '_>, copied: &[Copied]) -> Result<(), Refusal> {
+/// Fails unless every file that was copied is still what its path has. The
+/// same bytes may have been written again from more by then, and what is
+/// brought in is from that too.
+fn are_still(
+    parts: &Parts,
+    rows: &AthanorRead<'_, '_>,
+    call: &Admitted<CanvasApply>,
+    copied: &mut [Copied],
+) -> Result<(), Refusal> {
     for file in copied {
-        let at = parts.files.at(rows, &file.path, file.seen)?;
-        if at.blob.digest != file.from.digest {
+        let at = looks_at(parts.files.as_ref(), rows, call, &file.path)?;
+        if at.revision != file.seen || at.blob.digest != file.from.digest {
             return Err(FILE_CHANGED);
         }
+        file.drew_on.absorb(&at.drew_on);
     }
     Ok(())
 }
@@ -237,12 +269,12 @@ fn draws(
     tx: &WriteTx<'_>,
     call: &Admitted<CanvasApply>,
     batch: &Checked,
-    copied: Vec<Copied>,
+    mut copied: Vec<Copied>,
 ) -> Result<CanvasApplyAnswer, Refusal> {
     let thread = call.args().thread;
     let opened = open(call, tx, &*parts.threads, thread)?;
     let grant = call.enter(tx)?;
-    are_still(parts, &tx.read_athanor(&grant), &copied)?;
+    are_still(parts, &tx.read_athanor(&grant), call, &mut copied)?;
     let answer = match &opened {
         Opened::Own(rows, ..) => {
             let held = held(rows, thread, batch)?;
@@ -408,7 +440,7 @@ fn drew_on(done: &Done) -> ScopeSet {
     let named = done.replaced.iter().map(|it| &it.node);
     let mut from = sources::of(&done.doc, done.touched.iter().chain(named));
     for was in done.doc.before().into_values().flatten() {
-        from.absorb(&was.sources);
+        from.absorb(&sources::alone(&done.doc, was));
     }
     from
 }

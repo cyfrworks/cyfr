@@ -764,7 +764,7 @@ impl TurnState {
         };
         Ok(match parsed {
             Parsed::Operation => Decision::CallTool(call.clone()),
-            Parsed::Canvas { beside, mut args } => {
+            Parsed::InThread { beside, mut args } => {
                 let thread = match place(beside)? {
                     Place::Own => ThreadRef::Own(self.thread),
                     Place::Beside(thread) => ThreadRef::Shared(thread),

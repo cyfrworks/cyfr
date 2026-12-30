@@ -31,10 +31,10 @@ use prima::task::{BoxFuture, Token};
 use prima::teller::{Answer, Envelope, IntakeKey, Job, RequestHead, SendLimits, VERSION};
 use prima::{
     Actor, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, OpDecl,
-    OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, SharedThreadId, Stage, StandingId,
-    Stream, ThreadRef, TurnId,
+    OpName, Operation, PersonId, Plane, Refusal, RunId, ScopeId, ScopeSet, SharedThreadId, Stage,
+    StandingId, Stream, ThreadRef, TurnId,
 };
-use sanctum::cards::{Checked, Fact, Line, LineKind, To};
+use sanctum::cards::{Checked, Defining, Definition, Fact, Line, LineKind, To};
 use sanctum::ops::system::{Card, CardKind, CardState, Verdict};
 use sanctum::ops::{
     ChannelHandlers, ChannelList, ChannelPair, SystemCards, SystemHandlers, SystemSettle,
@@ -44,10 +44,10 @@ use sanctum::testing::{
     self, Account, AllowGate, Directory, FakeCustody, LiveGate, Parts, Rights, alice, bob,
 };
 use sanctum::{
-    Admitted, Attach, BegunBy, Caller, Dispatch, EntryFacts, Event, Execution, ExecutionFences,
-    Foundation, Freshness, Gate, Handlers, Outcome, Paired, Place, RawCall, RawSubject, Repeat,
-    RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe, Subscription,
-    ToolFacts, ToolProxy, TurnClaim, Writer, Written,
+    Admitted, Attach, BegunBy, Caller, Definitions, Dispatch, EntryFacts, Event, Execution,
+    ExecutionFences, Foundation, Freshness, Gate, Handlers, Outcome, Paired, Place, RawCall,
+    RawSubject, Repeat, RunClaim, Sanctum, Session, SessionToken, SignInAnswer, Source, Subscribe,
+    Subscription, ToolFacts, ToolProxy, TurnClaim, Writer, Written,
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -310,6 +310,8 @@ struct Open {
     places: Arc<Mutex<BTreeMap<TurnId, Place>>>,
     /// What began whatever asks from here on, where a test says.
     begun_by: Arc<Mutex<Option<BegunBy>>>,
+    /// What each schedule, webhook and feed that a test names is called.
+    called: Arc<Mutex<BTreeMap<StandingId, String>>>,
 }
 
 impl ExecutionFences for Open {
@@ -342,6 +344,26 @@ impl ExecutionFences for Open {
         _execution: Execution,
     ) -> Result<Option<BegunBy>, Refusal> {
         Ok(*self.begun_by.lock().unwrap())
+    }
+}
+
+impl Definitions for Open {
+    fn shows(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        _operation: &OpName,
+        _args: &str,
+        _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+    ) -> Result<Defining, Refusal> {
+        Ok(Defining::default())
+    }
+
+    fn called(
+        &self,
+        _rows: &AthanorRead<'_, '_>,
+        standing: StandingId,
+    ) -> Result<Option<String>, Refusal> {
+        Ok(self.called.lock().unwrap().get(&standing).cloned())
     }
 }
 
@@ -439,6 +461,7 @@ fn home_of_parts(
         custody: teller.unkept(),
         entries: Arc::new(Reagents),
         fences: Arc::new(open.clone()),
+        definitions: Arc::new(open.clone()),
         tools: Arc::new(served.clone()),
         ..Parts::default()
     };
@@ -1321,6 +1344,41 @@ async fn a_repeat_is_read_from_what_its_first_was_though_the_home_opened_again()
     let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
     let me = Caller::from(me.unwrap());
     again(&home, &me).await;
+}
+
+/// A call that its owner refused is refused so again under its key, from
+/// what the first refusal was told from: whatever the owner would find by
+/// then, and though the home was shut in between.
+#[tokio::test]
+async fn a_refusal_told_again_is_told_from_what_it_was_at_first() {
+    let home = home_in_a_file();
+    let (me, token) = home.signs_in(&alice()).await.unwrap();
+    let lent = ScopeId::Shared(SharedThreadId::mint(1, [4; 10]));
+    let asks = async |home: &Home, me: &Caller, finds: Option<ScopeId>| {
+        let first = move |call: Admitted<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            call.drew_on(finds.expect("it is asked once"));
+            Box::pin(async { Err(Repeat::<Probe>::unanswerable()) })
+        };
+        let repeat = |_: Repeat<Probe>| -> BoxFuture<'static, Result<(), Refusal>> {
+            unreachable!("it was not answered")
+        };
+        let gate = home.sanctum.gate();
+        let refused = gate.answer::<Probe>(me, keyed("k1", json!({})), first, repeat);
+        refused.await.unwrap_err()
+    };
+    let refused = asks(&home, &me, Some(lent)).await;
+    assert_eq!(*refused.read(), ScopeSet::from_iter([lent]));
+    assert_eq!(asks(&home, &me, None).await, refused);
+
+    let Home { sanctum, file, .. } = home;
+    let (folder, lease) = file.unwrap();
+    drop(sanctum);
+    lease.release().await.unwrap();
+    let home = home_of(Some(folder));
+    let people = home.sanctum.people();
+    let me = people.session(&token, ORIGIN, Ingress::Loopback).await;
+    let me = Caller::from(me.unwrap());
+    assert_eq!(asks(&home, &me, None).await, refused);
 }
 
 #[tokio::test]
@@ -3272,7 +3330,7 @@ async fn a_standing_is_held_only_while_it_acts() {
 
 /// A card nobody watches is left for its person in the transaction that
 /// ends what asked: it waits for them with no time to wait out, and is
-/// answered as any other.
+/// answered as any other but for the run that is over alone.
 #[tokio::test]
 async fn a_card_that_is_left_waits_for_its_person() {
     let home = home();
@@ -3294,7 +3352,7 @@ async fn a_card_that_is_left_waits_for_its_person() {
     let left = home.card(&me, card).await;
     assert_eq!((left.state, left.deadline), (CardState::Left, None));
     assert_eq!(left.revision, before.revision + 1);
-    assert_eq!(left.verdicts, before.verdicts);
+    assert_eq!(left.verdicts, [Verdict::Deny, Verdict::AllowAlways]);
     // Nobody is owed anything yet, and leaving it again changes nothing.
     leaves(&home, card).await.unwrap();
     leaves(&home, CardId::mint(1, [9; 10])).await.unwrap();
@@ -3303,7 +3361,7 @@ async fn a_card_that_is_left_waits_for_its_person() {
     // For as long as its person may answer anything, it waits.
     home.clock.advance_ms(50 * MINUTE_MS);
     assert_eq!(home.card(&me, card).await.state, CardState::Left);
-    answer(home.says(&me, card, "allow_once").await);
+    answer(home.says(&me, card, "allow_always").await);
     assert_eq!(home.owed(), 1);
     // One that was answered is not left: it waits no more.
     leaves(&home, card).await.unwrap();
@@ -3451,10 +3509,10 @@ async fn a_card_left_as_its_asker_ends_waits_for_its_person() {
     // The run's end, told again, ends nothing more.
     ends(&home, Vec::new(), Withdrawal::AskerEnded).await;
     assert_eq!(states(&home).await.len(), 3);
-    // Its person answers it as any other, with nobody there to go on.
+    // Its person answers it for good, with nobody there to go on.
     assert_eq!(
         home.card(&me, left).await.verdicts,
-        [Verdict::Deny, Verdict::AllowOnce, Verdict::AllowAlways]
+        [Verdict::Deny, Verdict::AllowAlways]
     );
 
     // What it showed is no longer what would be done: it ends too.

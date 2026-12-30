@@ -937,15 +937,19 @@ const GONE: (&str, &str) = ("compendium_activations", "changes");
 
 /// The columns that a later migration adds to the tables of the first, each
 /// with its type.
-const LATER: [(&str, &str); 4] = [
+const LATER: [(&str, &str); 7] = [
     ("compendium_versions", "scroll_files TEXT"),
     (
         "compendium_versions",
         "stored_bytes INTEGER NOT NULL DEFAULT 0 CHECK (stored_bytes >= 0)",
     ),
+    ("compendium_versions", SOURCES),
+    ("compendium_sources", SOURCES),
+    ("compendium_builds", SOURCES),
     ("compendium_entries", "activation_revision INTEGER"),
     ("compendium_orders", "record INTEGER NOT NULL DEFAULT 0"),
 ];
+const SOURCES: &str = "source_scopes TEXT NOT NULL DEFAULT '[]'";
 
 /// A home where only the first migration ran keeps a shared thread's page,
 /// with its files, and how somebody's screen is arranged. It opens with their
@@ -1058,32 +1062,53 @@ async fn a_home_of_the_first_migration_opens_with_its_entries_and_none_of_its_pa
     assert_eq!(place.count(&kept), changes.len() as u64);
 }
 
-/// That an athanor was made may be tried again long after it was, once the next
-/// opening has given it what is shipped. What its person removed since does not
-/// come back by that, and what they lack is theirs.
+/// That an athanor was made was given up on, the next opening gave it all that is
+/// shipped, and its person switched two of it off and removed one. They stay so,
+/// though its making is tried again.
 #[tokio::test]
-async fn an_entry_that_was_removed_does_not_come_back_by_a_late_record() {
-    let all = ["r:local.gone:1.0.0", "r:local.kept:1.0.0"];
-    let place = Place::made(&ships(&all)).await;
-    let (open, alice) = place.followed(&ships(&all)).await;
+async fn what_its_person_took_away_stays_away_once_the_making_is_tried_again() {
+    let all = ships(&[
+        "r:local.off:1.0.0",
+        "s:local.off:1.0.0",
+        "r:local.gone:1.0.0",
+    ]);
+    let place = Place::made(&all).await;
+    let (open, alice) = place.followed(&all).await;
     let hers = open.athanor(&alice).await;
+    open.switches_off(&alice, "r:local.off").await;
+    open.switches_off(&alice, "s:local.off").await;
     open.removes(&alice, "r:local.gone").await;
     open.closes().await;
-    let made = format!(
-        "SELECT seq FROM outbox WHERE kind = 'sanctum.athanor.made' AND scope_id = '{hers}'"
-    );
-    let made = place.count(&made);
-    let planted = format!("INSERT INTO compendium_parked VALUES ('compendium.fill', {made}, 1)");
-    by_hand(&place.0, &planted);
+    let made = place.count("SELECT seq FROM outbox WHERE kind = 'sanctum.athanor.made'");
+    let parked = format!("INSERT INTO compendium_parked VALUES ('compendium.fill', {made}, 1)");
+    by_hand(&place.0, &parked);
 
-    let (open, _) = place.followed(&ships(&all)).await;
-    open.sanctum.store().retry(prima::Seq(made)).await.unwrap();
+    let (open, _) = place.followed(&all).await;
+    let is = async |open: &Open| {
+        let gone = open.compendium.clone();
+        let read = open.sanctum.store().read(move |tx| {
+            let rows = arca::Tx::read_athanor(tx, &arca::testkit::athanor(tx, hers));
+            Ok::<_, Refusal>(
+                gone.entries()
+                    .inspect(&rows, &entry("r:local.gone"))
+                    .is_ok(),
+            )
+        });
+        let gone = read.await.unwrap();
+        (
+            open.runs(hers, "r:local.off").await,
+            open.scrolls(hers).await,
+            gone,
+        )
+    };
+    let away = (None, Vec::<String>::new(), false);
+    assert_eq!(is(&open).await, away);
+    let again = open.sanctum.store().retry(prima::Seq(made)).await;
+    assert_eq!(again.unwrap().len(), 1);
     open.closes().await;
-    // The next opening hands it out before what it owes by itself.
-    let (open, _) = place.followed(&ships(&all)).await;
+    let (open, _) = place.followed(&all).await;
+    assert_eq!(open.sanctum.store().parked().await, Ok(vec![]));
     let done = open.sanctum.store().seen_to(1).await.unwrap();
     assert_eq!(done[0].what, arca::Became::Passed);
-    assert_eq!(open.runs(hers, "r:local.gone").await, None);
-    let kept = open.runs(hers, "r:local.kept").await;
-    assert_eq!(kept, Some("1.0.0".to_owned()));
+    assert_eq!(is(&open).await, away, "(runs, scrolls in use, is there)");
 }
