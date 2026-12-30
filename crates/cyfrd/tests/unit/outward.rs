@@ -278,6 +278,15 @@ async fn where_a_request_may_go_is_held_to_once_more() {
         ("https://tools.lan/", "93.184.216.34:443", true),
         // In the clear it goes to nobody but a private address that is listed.
         ("http://tools.lan/", "93.184.216.34:80", false),
+        ("http://tools.lan/", "[::ffff:10.0.0.7]:80", true),
+        ("http://tools.lan/", "[fd00::7]:80", true),
+        // Each carries a private address, and leads elsewhere.
+        ("http://tools.lan/", "[2606:4700::5efe:a00:7]:80", false),
+        ("http://tools.lan/", "[2002:a00:7::1]:80", false),
+        ("http://tools.lan/", "[64:ff9b::a00:7]:80", false),
+        ("http://tools.lan/", "[2001:0:a00:7::1]:80", false),
+        ("http://tools.lan/", "[fd00::5efe:808:808]:80", false),
+        ("https://tools.lan/", "[2606:4700::5efe:a00:7]:443", true),
         ("http://tools.example/", "93.184.216.34:80", false),
         ("http://tools.example/", "10.0.0.7:80", false),
         ("https://tools.example/", "10.0.0.7:443", false),

@@ -840,35 +840,45 @@ async fn a_private_server_is_reached_where_the_operator_listed_its_host() {
 }
 
 /// The host of a server that is reached without TLS may lead to a public
-/// address by the time it is asked. Nothing is sent there, with a credential or
-/// without: what is asked of it would cross the network in the clear.
+/// address by the time it is asked, also to one that carries a private one.
+/// Nothing is sent there, with a credential or without: what is asked of it
+/// would cross the network in the clear.
 #[tokio::test]
 async fn nothing_is_sent_in_the_clear_to_a_public_address() {
     const PLAIN: &str = "http://tools.lan:8080/mcp";
     let private = "10.0.0.7".parse().unwrap();
-    let home = Home::on(
-        Hosts::default().at("tools.lan", public()),
-        listed(&["tools.lan"]),
-    );
-    home.rights.keep(home.me, in_the_clear());
-    for (server, at) in [
-        ("signed", home.at(PLAIN)),
-        ("open", json!({ "url": { "url": PLAIN } })),
+    // As they are, by ISATAP, by 6to4 and by NAT64, which https would reach, and
+    // by Teredo, which nothing does.
+    const OTHERWISE: &str = "Without https, ";
+    const NEVER: &str = "The server is at an address CYFR does not send to.";
+    for (public, why) in [
+        (public(), OTHERWISE),
+        ("2606:4700::5efe:a00:7".parse().unwrap(), OTHERWISE),
+        ("2002:a00:7::1".parse().unwrap(), OTHERWISE),
+        ("64:ff9b::a00:7".parse().unwrap(), OTHERWISE),
+        ("2001:0:a00:7::1".parse().unwrap(), NEVER),
     ] {
-        home.connects(json!({ "server": server, "at": at }))
-            .await
-            .unwrap();
-        home.round().await;
-        let stands = home.stands(home.me, server).await;
-        assert_eq!(
-            (&stands["state"], &stands["reason"]),
-            (
-                &json!("failing"),
-                &json!("The server is at an address CYFR does not send to.")
-            )
+        let home = Home::on(
+            Hosts::default().at("tools.lan", public),
+            listed(&["tools.lan"]),
         );
+        home.rights.keep(home.me, in_the_clear());
+        for (server, at) in [
+            ("signed", home.at(PLAIN)),
+            ("open", json!({ "url": { "url": PLAIN } })),
+        ] {
+            home.connects(json!({ "server": server, "at": at }))
+                .await
+                .unwrap();
+            home.round().await;
+            let stands = home.stands(home.me, server).await;
+            assert_eq!(stands["state"], "failing", "{public}");
+            let reason = stands["reason"].as_str().unwrap();
+            assert!(reason.starts_with(why), "{public}: {reason}");
+        }
+        let sent = (home.sent().len(), home.hosts.outside().sent().len());
+        assert_eq!(sent, (0, 0), "{public}");
     }
-    assert!(home.sent().is_empty() && home.hosts.outside().sent().is_empty());
 
     // Of several it goes to the private one, whichever is found first.
     let both = Hosts::default().at("tools.lan", public());

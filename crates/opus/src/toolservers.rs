@@ -498,10 +498,8 @@ impl ToolServers<'_> {
                 let url = tools::address(&address.url, listed)?;
                 // A name is looked up before each request. What is an
                 // address already is refused here.
-                let is_over_tls = url.scheme == "https";
-                let may = |it| egress.pick_server(is_over_tls, url.name(), [it]).is_some();
-                if !url.literal().is_none_or(may) {
-                    return Err(reach::NOT_REACHED);
+                if let Some(literal) = url.literal() {
+                    reach::picked(egress, &url, &[literal])?;
                 }
                 let attached = address.attached.as_ref().map(|attached| {
                     let (header, _) = placed(attached)?;

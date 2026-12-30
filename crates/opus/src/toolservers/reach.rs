@@ -17,7 +17,7 @@
 //! One to a server that was connected without a credential is decided the
 //! same, but for the credential, and goes by no teller (`OutwardHttp`).
 
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -41,7 +41,7 @@ use crate::mcp::http::{Http, Post, Posts};
 use crate::ops::toolserver::{At, Attached};
 use crate::places::{Place, Use};
 use crate::programs::entering;
-use crate::{Opus, Unattached};
+use crate::{EgressPolicy, Opus, Unattached};
 
 /// How long the lookup of a host may take.
 const FOUND_WITHIN: Duration = Duration::from_secs(10);
@@ -51,10 +51,16 @@ const NOT_FOUND: Refusal = Refusal::new(
     Reason::new("tool_server_not_found"),
     "There is nothing at the server's address.",
 );
-pub(super) const NOT_REACHED: Refusal = Refusal::new(
+const NOT_REACHED: Refusal = Refusal::new(
     Class::Forbidden,
     Reason::new("tool_server_address_refused"),
     "The server is at an address CYFR does not send to.",
+);
+const IN_THE_CLEAR: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("tool_server_in_the_clear"),
+    "Without https, a server is asked only at a private address of a host that this CYFR's \
+     operator listed. Give its https address.",
 );
 const NOT_IN_TIME: Refusal = Refusal::new(
     Class::Timeout,
@@ -124,6 +130,17 @@ impl Whose {
     }
 }
 
+/// The one of `at`, where the host of `to` is, that a request there is sent
+/// to.
+pub(super) fn picked(egress: &EgressPolicy, to: &Url, at: &[IpAddr]) -> Result<IpAddr, Refusal> {
+    let pick = |is_over_tls| egress.pick_server(is_over_tls, to.name(), at.iter().copied());
+    let is_over_tls = to.scheme == "https";
+    pick(is_over_tls).ok_or_else(|| {
+        let with_tls = !is_over_tls && pick(true).is_some();
+        if with_tls { IN_THE_CLEAR } else { NOT_REACHED }
+    })
+}
+
 impl Opus {
     /// The address a request to `to` is pinned to: one its host is at that
     /// may be reached.
@@ -138,9 +155,7 @@ impl Opus {
         if at.is_empty() {
             return Err(NOT_FOUND);
         }
-        let is_over_tls = to.scheme == "https";
-        let address = self.egress.pick_server(is_over_tls, to.name(), at);
-        Ok(SocketAddr::new(address.ok_or(NOT_REACHED)?, to.port))
+        Ok(SocketAddr::new(picked(&self.egress, to, &at)?, to.port))
     }
 
     /// What carries messages to `server`, for whoever `whose` is.
