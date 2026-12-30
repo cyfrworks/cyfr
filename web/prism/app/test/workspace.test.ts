@@ -13,7 +13,7 @@ import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
-import { reads } from "../../kernel/test/stub-roster.ts";
+import { ME, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
 import { type Page, happens, page, settle } from "./page.ts";
@@ -295,6 +295,45 @@ test("a shared thread that is begun here stands in the one list, beside a person
   assert.deepEqual([asked("shared_thread.create"), heading()], [[{ title: "Plans" }], "Plans"]);
   assert.ok(list.button("Plans").getAttribute("aria-current"));
   assert.ok(list.button("Move the blog"));
+});
+
+test("a thread is begun with whoever is chosen by name: several who are seated as it is made, or one alone", async () => {
+  const [bob, eve] = ["usr_01a09fee-045b-770b-b745-a62792bb8790", "usr_01a09fee-045b-770b-b745-a62792bb8791"];
+  const paired = SHARED.replace(/.$/, "9");
+  const { body, press, heading, asked, turns } = await opened(1200, {
+    "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }, { person: eve, name: "eve" }], more: false } },
+    "shared_thread.pair": { paired: { thread: paired } },
+  });
+  const list = body.classed("threads")[0] as Page;
+  const folded = list.classed("new-thread")[0] as Page & { open: boolean };
+  folded.open = true;
+  folded.dispatch("toggle");
+  await turns();
+  const kind = folded.tagged("select")[0] as Page;
+  const chooses = (label: string) => folded.tagged("select").find((made) => made.getAttribute("aria-label") === label) as Page;
+  const picks = (from: Page, value: string) => ((from.value = value), from.dispatch("change"));
+  picks(kind, "shared");
+  (folded.tagged("input")[0] as Page).value = "Plans";
+  const seats = chooses("People to seat");
+  assert.deepEqual(seats.tagged("option").map((option) => option.textContent), ["Choose one", "@bob", "@eve"]);
+  for (const person of [bob, eve, eve]) picks(seats, person);
+  const taken = () => (folded.classed("chosen")[0] as Page).tagged("button").map((made) => made.textContent);
+  assert.deepEqual([taken(), seats.value], [["@bob ×", "@eve ×"], ""]);
+  folded.button("@bob ×").click();
+  assert.deepEqual(taken(), ["@eve ×"]);
+  picks(seats, bob);
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.create"), heading(), taken()], [[{ title: "Plans", people: [eve, bob] }], "Plans", []]);
+  assert.ok(list.button("PlansWith @eve, @bob"));
+
+  // With one person: nobody is asked for until someone is chosen.
+  picks(kind, "pair");
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.pair"), folded.classed("trouble")[0]?.textContent], [[], "Choose who it is with first."]);
+  picks(chooses("With whom"), bob);
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.pair"), heading()], [[{ person: bob }], "@bob"]);
+  assert.doesNotMatch(list.textContent, /usr_/);
 });
 
 test("a thread someone else shared is found in the list, by its title or by who else is in it, and one that is put away among those", async () => {

@@ -7,7 +7,7 @@ import { test } from "node:test";
 import type { Card } from "../src/cards.ts";
 import { CREDIT } from "../src/sync.ts";
 import { bridged } from "./bridged.ts";
-import { type FakeElement, type Json, settle } from "./fakes.ts";
+import { type FakeElement, type Json, opensShare, settle } from "./fakes.ts";
 
 test("what only the kernel may call or read is refused here, and the home hears nothing", async () => {
   const { says, told, sent } = bridged();
@@ -151,7 +151,7 @@ test("a call's key is what the home takes for one, and nothing else is carried",
 });
 
 test("no form is opened over a card that waits, whoever asks", async () => {
-  const { says, told, forms, card } = bridged();
+  const { says, told, forms, card, home } = bridged();
   card.waits = true;
   for (const [id, act] of ["secret_form", "pair_form", "share_form"].entries()) says({ t: "host", id, act });
   await settle();
@@ -159,6 +159,7 @@ test("no form is opened over a card that waits, whoever asks", async () => {
   assert.deepEqual(told.map((message) => { const { id, refusal } = message as Json; return [id, refusal.class, refusal.reason]; }), [0, 1, 2].map((id) => [id, "conflict", "card_open"]));
   card.waits = false;
   says({ t: "host", id: 3, act: "share_form" });
+  await opensShare(home);
   assert.equal((forms.dialog as unknown as FakeElement).open, true);
 });
 
@@ -175,7 +176,7 @@ test("end of an epoch answers open work once and drops late replies", async () =
 });
 
 test("the application asks for a form, and learns only how it ended", async () => {
-  const { says, told, forms, answer } = bridged();
+  const { says, told, forms, answer, home } = bridged();
   says({ t: "host", id: 5, act: "secret_form" });
   const dialog = forms.dialog as unknown as FakeElement;
   assert.equal(dialog.open, true);
@@ -198,8 +199,9 @@ test("the application asks for a form, and learns only how it ended", async () =
 
   // The application opens the share form and fills in nothing of it.
   says({ t: "host", id: 10, act: "share_form" });
+  await opensShare(home);
   assert.equal(dialog.querySelectorAll("h2")[0]?.textContent, "Share");
-  assert.deepEqual(dialog.querySelectorAll("input").map((field) => field.value), ["", ""]);
+  assert.deepEqual(dialog.querySelectorAll("select").map((field) => field.value), ["", "person", ""]);
   dialog.close();
   await settle();
   assert.deepEqual(told.at(-1), { t: "ret", id: 10, ok: { state: "closed" } });
