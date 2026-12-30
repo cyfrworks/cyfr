@@ -664,7 +664,7 @@ func (p *spliceProof) space() error {
 	p.says("a private address stays refused, a host's or not", space, ask{Op: "tls", Name: "elsewhere.test", To: "10.1.2.3:443"}, "EHOSTUNREACH")
 	p.says("the island stays refused, a host's or not", space, ask{Op: "tls", Name: "elsewhere.test", To: "198.51.100.254:443"}, "EHOSTUNREACH")
 	p.says("a private host the deployment names passes as before", space, ask{Op: "plain", To: targetAddress + ":80"}, `"port 80\n"`)
-	p.says("its port 53 is refused at once, a DNS server that would pass a name on", space, ask{Op: "plain", To: targetAddress + ":53"}, "ECONNREFUSED")
+	p.says("its port 53 is refused at once, a DNS server that would pass a name on", space, ask{Op: "plain", To: targetAddress + ":53"}, "EHOSTUNREACH")
 	p.says("over UDP too", space, ask{Op: "udp", To: targetAddress + ":53"}, "EHOSTUNREACH")
 	gateway, inner := slotAddresses(p.rng, 0)
 	srv.mu.Lock()
