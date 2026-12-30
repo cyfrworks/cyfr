@@ -367,6 +367,27 @@ test("a terminal that ended, or that nothing comes of any more, takes no typing"
   view.end?.();
 });
 
+test("what a program said last stays where it ended while nothing was read of it", async () => {
+  const said = btoa("$ make\nerror: no rule\n");
+  // The home starts again under an open terminal, or its stream stops and is read again.
+  for (const [again, ended] of [
+    [(on: Page, kernel: FakeKernel) => kernel.reading.get("program.output")?.reread(), "It was closed."],
+    [(on: Page, kernel: FakeKernel) => (kernel.stops("program.output", "ended"), on.button("Try again").click()), "It ended with status 2."],
+  ] as [(on: Page, kernel: FakeKernel) => void, string][]) {
+    const { ground: on, kernel } = await ground({ "program.session": { opened: { session: "s1" } } });
+    const view = automation(on);
+    const made = await shown(view);
+    made.button("Open a terminal").click();
+    await settle();
+    const terminal = made.classed("terminal")[0] as Page;
+    kernel.says("program.output", { base64: said }, 1);
+    again(terminal, kernel);
+    kernel.says("program.output", { ended: { reason: ended } }, 1);
+    assert.equal(terminal.classed("log")[0]?.textContent, `$ make\nerror: no rule\n\n[It ended: ${ended}]\n`);
+    view.end?.();
+  }
+});
+
 test("a program is given a provider's key by the provider's own address, or another's", async () => {
   const { ground: on, kernel } = await ground({ "program.create": { created: { program: "p", revision: 1 } } });
   const view = automation(on);
@@ -591,7 +612,7 @@ test("a crew member's tools are sent only where they were changed, and one who i
 });
 
 test("a chat is listed by the name of its app, whichever it is, and one of the person's own choosing by what they called it", async () => {
-  const chat = (platform: string, more: Json = {}) => ({ channel: `std_${platform}`, platform, state: "active", allow_once: false, ranat: 1, ...more });
+  const chat = (platform: string, more: Json = {}) => ({ channel: `std_${platform}`, platform, state: "active", allow_once: false, made_at: 1, ...more });
   const channels = [...["telegram", "slack", "discord", "whatsapp"].map((platform) => chat(platform)), chat("external", { label: "Matrix" })];
   const { ground: on } = await ground({ "channel.list": { channels: { channels, more: false } } });
   const made = await shown(settings(on, "chats"));

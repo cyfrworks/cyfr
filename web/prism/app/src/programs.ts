@@ -98,8 +98,15 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
       shown.scrollTop = shown.scrollHeight;
     };
     let over = false;
+    /** Whether the home says its output anew. What is shown goes as the first of that comes: of a session that is over it holds none, and says the end alone. */
+    let anew = false;
     const output = reading(kernel, "this terminal", "program.output", { program, session }, {
       item(written) {
+        if (anew && !("ended" in written)) {
+          shown.textContent = begun = "";
+          reads = new TextDecoder();
+        }
+        anew = false;
         if ("base64" in written) write(reads.decode(fromBase64(written.base64), { stream: true }));
         else if ("missed" in written) write(`\n[${written.missed} bytes were written too fast to show]\n`);
         else {
@@ -108,10 +115,8 @@ export function programs(ground: Ground, page: Page, ends: (() => void)[]): HTML
           void list.again();
         }
       },
-      // The home says all it still holds from its first piece on, which no letter and no escape of before runs into.
       reread() {
-        shown.textContent = begun = "";
-        reads = new TextDecoder();
+        anew = true;
       },
       over: () => over,
       live(is) {
