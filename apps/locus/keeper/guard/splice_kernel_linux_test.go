@@ -6,7 +6,6 @@
 package guard
 
 import (
-	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"crypto/tls"
@@ -418,15 +417,23 @@ func standInAsker() int {
 				return said(err)
 			}
 			defer c.Close()
-			_ = c.SetDeadline(time.Now().Add(patience))
-			if _, err := c.Write([]byte("q")); err != nil {
-				return said(err)
+			// Asked again each second, as a resolver does: past the first few
+			// refusals the kernel sends one a second, where it keeps the test
+			// from lifting that limit.
+			for until := time.Now().Add(patience); ; {
+				if _, err := c.Write([]byte("q")); err != nil {
+					return said(err)
+				}
+				_ = c.SetReadDeadline(time.Now().Add(time.Second))
+				answer := make([]byte, 1)
+				_, err := c.Read(answer)
+				if err == nil {
+					return string(answer)
+				}
+				if !errors.Is(err, os.ErrDeadlineExceeded) || time.Now().After(until) {
+					return said(err)
+				}
 			}
-			line, err := bufio.NewReader(c).ReadByte()
-			if err != nil {
-				return said(err)
-			}
-			return string(line)
 		}
 		return "unknown"
 	}, ownNetns(), udp, tcp)
