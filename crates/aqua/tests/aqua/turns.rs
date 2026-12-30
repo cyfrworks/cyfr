@@ -1765,6 +1765,7 @@ async fn what_a_tool_was_read_from_is_read_by_the_turn_that_asked_it() {
         place: None,
         answer: to_raw_value(&json!({ "found": "Hello" })).unwrap(),
         read: ScopeSet::from_iter([lent, shared]),
+        is_repeat: false,
     });
     let thread = home.say("k1", "Hi").await;
     let turn = turn(&home, thread).await;

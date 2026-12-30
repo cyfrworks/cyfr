@@ -216,6 +216,8 @@ pub fn older() -> arca::DomainSpec {
     let later = [
         "ADD_MESSAGE",
         "ADD_TURN",
+        "LOST_MESSAGES",
+        "LOST_TURNS",
         "SAVE_TURN",
         "STOP_THREAD",
         "WAITING_THREADS",

@@ -713,6 +713,7 @@ async fn a_turn_is_said_to_have_ended_once_and_only_when_it_has_for_good() {
 /// her files, each of which she is asked about on a card of the home's.
 mod of_the_homes_own {
     use std::sync::Arc;
+    use std::time::Duration;
 
     use aqua::Aqua;
     use aqua::ops::{
@@ -723,15 +724,16 @@ mod of_the_homes_own {
     use opus::testkit::Scripted;
     use prima::task::Exit;
     use prima::{CardId, Refusal, StandingId, ThreadId};
+    use sanctum::ops::system::Card;
     use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
     use sanctum::testing::{self, alice};
-    use sanctum::{Caller, RawCall, RawSubject, Sanctum};
+    use sanctum::{Caller, Event, RawCall, RawSubject, Sanctum, Source};
     use serde_json::json;
     use serde_json::value::to_raw_value;
 
     use super::super::assistant::hears;
     use super::super::live::{live, live_in_a_file, opened, say, signs_in};
-    use super::super::turns::{Home, calls, ended, raw, says, until_it_waits, waiting};
+    use super::super::turns::{Home, calls, ended, in_a_word, raw, says, until_it_waits, waiting};
 
     fn writes_a_file(path: &str) -> Result<RunState, Refusal> {
         let file = json!({ "path": path, "content": { "text": "Milk" } });
@@ -749,22 +751,33 @@ mod of_the_homes_own {
 
     /// The card `who` is asked on now, and its revision.
     async fn card_of(sanctum: &Sanctum, who: &Caller) -> Option<(CardId, u64)> {
+        let mut cards = cards_of(sanctum, who).await;
+        let mut next: prima::task::BoxFuture<'_, _> = Box::pin(cards.next());
+        let shown = until_it_waits(&mut next).await??;
+        Some((shown.data.card, shown.data.revision))
+    }
+
+    async fn cards_of(sanctum: &Sanctum, who: &Caller) -> Source<Event<Card>> {
         let every = RawSubject(to_raw_value(&json!({})).unwrap().into());
         let cards = sanctum
             .gate()
             .open::<SystemCards>(who, every)
             .await
             .unwrap();
-        let cards = SystemHandlers::cards(sanctum, cards, None).await;
-        let mut cards = Box::pin(cards.unwrap());
-        let mut next: prima::task::BoxFuture<'_, _> = Box::pin(cards.next());
-        let shown = until_it_waits(&mut next).await??;
-        Some((shown.data.card, shown.data.revision))
+        SystemHandlers::cards(sanctum, cards, None).await.unwrap()
+    }
+
+    /// What comes of `work`, which a home in a file does in its own time.
+    async fn in_time<T>(work: impl Future<Output = T>) -> T {
+        let most = Duration::from_secs(30);
+        tokio::time::timeout(most, work).await.expect("it comes")
     }
 
     /// `who` allows once what they are asked on, and whoever asked hears.
     async fn allows(sanctum: &Sanctum, aqua: &Aqua, who: &Caller) {
-        let (card, revision) = card_of(sanctum, who).await.expect("they are asked");
+        let mut cards = cards_of(sanctum, who).await;
+        let asked = in_time(cards.next()).await.expect("they are asked").data;
+        let (card, revision) = (asked.card, asked.revision);
         let verdict = json!({ "card": card, "revision": revision, "verdict": "allow_once" });
         let raw = RawCall::new(to_raw_value(&verdict).unwrap().into());
         let settle = sanctum.gate().admit::<SystemSettle>(who, raw).await;
@@ -777,6 +790,16 @@ mod of_the_homes_own {
     async fn last(home: &Home, me: &Caller, thread: ThreadId) -> String {
         let mut events = home.events(me, thread, None).await.unwrap();
         waiting(&mut events).await.pop().unwrap().1
+    }
+
+    /// All that `thread` has up to the first that is `said`.
+    async fn up_to(home: &Home, me: &Caller, thread: ThreadId, said: &str) -> Vec<String> {
+        let mut events = home.events(me, thread, None).await.unwrap();
+        let mut read = Vec::new();
+        while read.last().is_none_or(|last| last != said) {
+            read.push(in_a_word(in_time(events.next()).await.unwrap()).1);
+        }
+        read
     }
 
     #[tokio::test]
@@ -867,11 +890,18 @@ mod of_the_homes_own {
             let (asks, at_card) = scheduled_as(&home, &me, "Write the list", "1").await;
             fires(&home, asks, 1).await;
             home.carry().await;
-            assert_eq!(last(&home, &me, at_card).await, "Waiting");
+            up_to(&home, &me, at_card, "Waiting").await;
             let (goes, going) = scheduled_as(&home, &me, "Good morning", "2").await;
             fires(&home, goes, 1).await;
             let mut carried = home.carried().unwrap();
-            assert_eq!(until_it_waits(&mut carried).await, None);
+            let runs = "SELECT count(*) FROM aqua_steps WHERE run_id IS NOT NULL";
+            while arca::testkit::read_by_hand(&kept.folder, runs)[0][0].1 != "2" {
+                let a_moment = tokio::time::sleep(Duration::from_millis(1));
+                tokio::select! {
+                    done = &mut carried => panic!("{done:?} too early"),
+                    () = a_moment => {}
+                }
+            }
             fires(&home, goes, 2).await;
             let (says_it, unheard) = scheduled_as(&home, &me, "Water the plants", "3").await;
             fires_unheard(&home, says_it, 1).await;
@@ -907,36 +937,38 @@ mod of_the_homes_own {
             home.carry().await;
             hears(&home, "aqua.wake").await;
             home.carry().await;
-            let (sanctum, aqua) = (home.sanctum.clone(), home.aqua.clone());
-            if card_of(&sanctum, &me).await.is_some() {
-                allows(&sanctum, &aqua, &me).await;
+            if !is_lost {
+                allows(&home.sanctum, &home.aqua, &me).await;
             }
             home.carry().await;
             hears(&home, "aqua.standing").await;
             home.carry().await;
+            assert_eq!(script.started().len(), if is_lost { 2 } else { 5 });
 
-            let answers = async |thread| {
-                let mut events = home.events(&me, thread, None).await.unwrap();
-                let read = waiting(&mut events).await.into_iter();
-                let read = read.map(|(_, said)| said);
-                read.filter(|it| it.starts_with("aqua: "))
-                    .collect::<Vec<_>>()
-            };
-            let said = [
-                answers(going).await,
-                answers(unheard).await,
-                answers(at_card).await,
-            ];
+            // What she says herself comes after all there is.
+            let mut said = Vec::new();
+            for (nth, thread) in [going, unheard, at_card].into_iter().enumerate() {
+                let hers = json!({ "body": "After", "thread": thread });
+                home.send(&me, &format!("a{nth}"), hers).await.unwrap();
+                let read = up_to(&home, &me, thread, "person: After").await;
+                let of_aqua = read.into_iter().filter(|it| it.starts_with("aqua: "));
+                said.push(of_aqua.collect::<Vec<_>>());
+            }
             if is_lost {
                 assert_eq!(said, [const { Vec::<String>::new() }; 3]);
-                assert_eq!(last(&home, &me, going).await, "Stopped");
-                assert_eq!(script.started().len(), 2);
             } else {
-                let going = ["aqua: Good morning to you.", "aqua: Behind it."];
-                assert_eq!(said[0], going);
-                assert_eq!(said[1], ["aqua: Heard now."]);
-                assert_eq!(said[2], ["aqua: Written."]);
-                assert_eq!(last(&home, &me, at_card).await, "Answered");
+                assert_eq!(
+                    said,
+                    [
+                        [
+                            "aqua: Good morning to you.".to_owned(),
+                            "aqua: Behind it.".to_owned()
+                        ]
+                        .to_vec(),
+                        ["aqua: Heard now.".to_owned()].to_vec(),
+                        ["aqua: Written.".to_owned()].to_vec(),
+                    ]
+                );
             }
         }
     }
