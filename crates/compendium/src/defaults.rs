@@ -215,9 +215,12 @@ impl Others {
     }
 }
 
+/// What a card calls where an entry sends that it could send to before. It is
+/// new to nobody, and left out of a card that has no room for it.
+pub(crate) const STILL: &str = "Still sends to";
+
 /// Where an entry sends that it could send to before: as many as one fact
-/// holds, and how many more. They are new to nobody, so no card is held back
-/// for them.
+/// holds, and how many more.
 fn still(places: &[&String]) -> Option<Fact> {
     let said = |shown: usize| {
         let mut words: Vec<_> = places[..shown].iter().map(ToString::to_string).collect();
@@ -226,7 +229,7 @@ fn still(places: &[&String]) -> Option<Fact> {
             let more = places.len() - shown;
             words.push(format!("{and}{more} more that it could send to before"));
         }
-        Fact::written("Still sends to", words.join(", "))
+        Fact::written(STILL, words.join(", "))
     };
     let fits = |fact: &Fact| fact.value.chars().count() <= MAX_FACT_CHARS;
     let all = Some(said(places.len())).filter(fits);

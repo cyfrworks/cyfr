@@ -1322,6 +1322,49 @@ async fn a_card_says_what_stays_of_a_pattern_that_is_narrowed() {
     assert_eq!(said[0].1, format!("{}, {}, {more}", many[0], many[1]));
 }
 
+/// What stays is said where the card has a fact left for it, and keeps nobody
+/// from being asked where it has none.
+#[tokio::test]
+async fn a_card_with_no_room_for_what_stays_is_put_without_it() {
+    let home = Turned::new().await;
+    for (version, host) in [("1.0.0", "*.fam.example"), ("2.0.0", "x.fam.example")] {
+        let says = json!({
+            "caps": { "egress": { "domains": [host] } },
+            "defaults": { "memo": "short" },
+        });
+        home.ships_sending(version, &says).await;
+    }
+    home.does("entry.activate", sends("1.0.0", None)).await;
+    // What was changed fills so many facts, whole.
+    for (pieces, stays) in [(25, 1), (26, 0)] {
+        let memo = json!({ "memo": "a".repeat((pieces - 1) * 512 + 200) });
+        let next = sends("2.0.0", Some(memo.clone()));
+        let card = home.asked("entry.activate", &next).await;
+        let (_, _, facts) = home.shown(card).await;
+        let of = |label: &str| -> Vec<&str> {
+            let named = facts.iter().filter(|(it, _)| it == label);
+            named.map(|(_, value)| value.as_str()).collect()
+        };
+        assert_eq!(facts.len(), 32);
+        assert_eq!(of("Changed defaults?").len(), pieces);
+        assert_eq!(of("Changed defaults?").concat(), memo.to_string());
+        assert_eq!(of("No longer sends to?"), ["*.fam.example"]);
+        assert_eq!(of("Still sends to?"), vec!["x.fam.example"; stays]);
+        // The same asked again is the same question.
+        let again = home
+            .calls(&home.turn, "entry.activate", next)
+            .await
+            .unwrap();
+        assert_eq!(again["asked"]["card"], json!(card.to_string()));
+        home.says(card, "deny").await.unwrap();
+    }
+    // Of all else nothing is left out.
+    let memo = json!({ "memo": "a".repeat(26 * 512 + 200) });
+    let longer = sends("2.0.0", Some(memo));
+    let why = home.refused("entry.activate", &longer).await;
+    assert_eq!(why, "line_not_shown");
+}
+
 /// No card says that an entry sends to a place no more while a wider name of
 /// the version it would run has that in it: a run may go there all the same.
 #[tokio::test]
