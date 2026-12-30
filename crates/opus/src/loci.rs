@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use arca::Lane;
 use prima::digest::encode_hex;
-use prima::task::{Canceller, Exit, Token, Work};
+use prima::task::{BoxFuture, Canceller, Exit, Token, Work};
 use prima::{AthanorId, Class, HomeId, Reason, Refusal};
 use sanctum::Sanctum;
 use tokio::sync::{Notify, RwLock, oneshot};
@@ -90,7 +90,7 @@ struct Held {
     uses: Arc<()>,
     /// When something was last there.
     used_at: Instant,
-    /// Whether the home may be known there no more, and is to ask again.
+    /// Whether the home may be known there no more, and is to ask for it again.
     is_doubted: bool,
 }
 
@@ -139,6 +139,18 @@ struct Known {
     is_over: bool,
 }
 
+impl Known {
+    /// Every place at a Locus that was heard not to know the home is in doubt.
+    fn hears_doubts(&mut self) {
+        for (node, there) in &self.nodes {
+            if there.locus.doubt().is_taken() {
+                let held = self.held.values_mut().filter(|held| held.node == *node);
+                held.for_each(|held| held.is_doubted = true);
+            }
+        }
+    }
+}
+
 struct Placing {
     places: Arc<dyn LocusPlaces>,
     sanctum: Arc<Sanctum>,
@@ -184,7 +196,7 @@ impl Deref for At {
 }
 
 /// Waits for all of `works`, each beside the others.
-pub(crate) async fn all(mut works: Vec<prima::task::BoxFuture<'_, ()>>) {
+pub(crate) async fn all(mut works: Vec<BoxFuture<'_, ()>>) {
     std::future::poll_fn(|cx| {
         works.retain_mut(|work| work.as_mut().poll(cx).is_pending());
         if works.is_empty() {
@@ -270,6 +282,7 @@ impl Loci {
     /// The place `whom` has, unless it is `doubted` and only a sure one will do.
     fn held(&self, whom: &Whom, is_sure: bool) -> Option<At> {
         let mut known = self.known();
+        known.hears_doubts();
         let held = known.held.get_mut(whom)?;
         if is_sure && held.is_doubted {
             return None;
@@ -514,6 +527,8 @@ impl Loci {
     fn has(&self, whom: &Whom, node: String, handle: String, endpoint: LocusEndpoint) {
         let mut known = self.known();
         let known = &mut *known;
+        // Before the client that has them may go.
+        known.hears_doubts();
         // The same place is had by the same secret for as long as the home has
         // any there. By another it is another's part of the Locus, which has
         // nothing of what this home began.
@@ -549,15 +564,6 @@ impl Loci {
         }
     }
 
-    /// The service at `locus` does not know the home, or did not answer it. Its
-    /// place there is asked for again before anything else begins.
-    pub(crate) fn doubts(&self, locus: &LocusClient) {
-        let mut known = self.known();
-        let of = |held: &&mut Held| locus.node() == Some(held.node.as_str());
-        let held = known.held.values_mut();
-        held.filter(of).for_each(|held| held.is_doubted = true);
-    }
-
     /// The service that was started as `boot` is there no more.
     pub(crate) fn restarted(&self, boot: &str) {
         self.all().iter().for_each(|locus| locus.forgets(boot));
@@ -570,23 +576,29 @@ impl Loci {
         known.here.remove(&athanor);
     }
 
-    /// Lets go of each place that nothing was at for long enough. `is_busy` says
-    /// of an athanor whether anything of it is.
+    /// Lets go of each place that nothing was at for long enough, and asks again
+    /// for each that is in doubt and in use: what goes on there asks for none.
+    /// `is_busy` says of an athanor whether anything of it is there.
     async fn gives_up(&self, is_busy: impl Fn(&AthanorId) -> bool) {
         let Some(placing) = &self.0.placing else {
             return;
         };
-        let unused: Vec<Whom> = {
-            let mut known = self.known();
+        let (unused, doubted) = {
+            let (mut known, mut doubted) = (self.known(), Vec::new());
+            known.hears_doubts();
             for (whom, held) in &mut known.held {
                 let is_at_work = matches!(whom, Whom::Athanor(athanor) if is_busy(athanor));
                 if is_at_work || Arc::strong_count(&held.uses) > 1 {
                     held.used_at = Instant::now();
+                    if held.is_doubted {
+                        doubted.push(whom.clone());
+                    }
                 }
             }
             let held = known.held.iter();
             let unused = held.filter(|(_, held)| held.used_at.elapsed() >= LEFT_AFTER);
-            unused.map(|(whom, _)| whom.clone()).collect()
+            let unused: Vec<Whom> = unused.map(|(whom, _)| whom.clone()).collect();
+            (unused, doubted)
         };
         for whom in unused {
             let _alone = placing.turn.write().await;
@@ -603,6 +615,11 @@ impl Loci {
                 released.await;
             }
         }
+        let asks = doubted.into_iter().map(|whom| {
+            // One that is not had stays in doubt.
+            Box::pin(async move { drop(self.place(whom).await) }) as BoxFuture<'_, ()>
+        });
+        all(asks.collect()).await;
     }
 
     /// Takes the place of `whom` out of those that are held, if `is_it`, and
