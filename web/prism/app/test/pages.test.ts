@@ -1084,6 +1084,12 @@ test("a crew member's tools are sent only where they were changed, and one who i
   await fill(made, "Add one to your crew", { ...named, [Tools]: " " });
   await fill(made, "Add one to your crew", { ...named, [Tools]: "file.read note.add" });
   assert.deepEqual(kernel.asked("crew.set"), [{ name: "Bo", seen: 0, text: "Help." }, { name: "Bo", seen: 0, text: "Help.", tools: ["file.read", "note.add"] }]);
+  // Half of what somebody thinks with is said, and nobody is made to think with another.
+  for (const [half, why] of [[{ "Thinks with a model, by": "r:local.http" }, /^Which model/], [{ "Thinks with a model, by": "", "Which model": "m-1" }, /^Which reagent/]] as const) {
+    await fill(made, "Add one to your crew", { ...named, ...half });
+    assert.match(form(made, "Add one to your crew").classed("trouble")[0]?.textContent ?? "", why);
+  }
+  assert.equal(kernel.asked("crew.set").length, 2);
 });
 
 test("a crew member who was changed elsewhere is not saved over unseen: what was typed stays, and what is there now is shown", async () => {

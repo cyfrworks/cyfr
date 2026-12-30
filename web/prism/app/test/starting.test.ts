@@ -75,6 +75,20 @@ test("a time is chosen in words, and only what it needs is asked for", () => {
   ] as [Record<string, string>, RegExp][]) assert.throws(() => when().set(values), (error) => error instanceof Missing && why.test(error.refusal.message));
 });
 
+test("a time that the clocks pass over is none, and one of before is kept to the millisecond", () => {
+  const was = process.env["TZ"];
+  process.env["TZ"] = "America/New_York";
+  try {
+    for (const [at, is] of [["2027-03-14T01:59", 1_805_007_540_000], ["2027-03-14T03:00", 1_805_007_600_000]] as const) assert.deepEqual(when().set({ "How often": "once", "On the day and at the time": at }), { at: is });
+    assert.throws(() => when().set({ "How often": "once", "On the day and at the time": "2027-03-14T02:30" }), (error) => error instanceof Missing && /clocks are put forward/.test(error.refusal.message));
+    const kept: When = { at: 1_805_007_540_123 };
+    assert.equal(when(kept).made.read(), kept);
+  } finally {
+    if (was === undefined) delete process.env["TZ"];
+    else process.env["TZ"] = was;
+  }
+});
+
 test("another clock than this screen's is said, kept and changed only as its person says", () => {
   const other = zone() === 345 ? 60 : 345;
   const is = cron("0 8 * * *", other);
