@@ -18,7 +18,7 @@ use prima::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::cards::{Also, Definition};
+use crate::cards::{Defining, Definition};
 use crate::custody::Custody;
 use crate::gate::{Caller, Execution, Outcome, RawCall, RawSubject, Subscription};
 use crate::people::Freshness;
@@ -182,7 +182,8 @@ pub struct ToolFacts {
 pub trait Definitions: Send + Sync {
     /// What a confirmation of `operation` with `args` shows before its other
     /// arguments: what the change adds, then what is said by leaving an
-    /// argument out, and how each part it changes stands in `rows`. `lost` says
+    /// argument out, and how each part it changes stands in `rows`. Beside it
+    /// is every credential the change gives. `lost` says
     /// which credentials a thing was signed for with and is not given any more.
     /// Nothing for an operation that is another's. A change that cannot
     /// be made of the thing as it stands is refused, and nobody is asked to
@@ -193,7 +194,7 @@ pub trait Definitions: Send + Sync {
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-    ) -> Result<Vec<Also>, Refusal>;
+    ) -> Result<Defining, Refusal>;
 }
 
 /// A call on its way to whoever owns its name.

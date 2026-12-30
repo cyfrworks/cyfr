@@ -27,9 +27,9 @@ use serde::{Deserialize, Serialize};
 use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
 use crate::cards::{
-    Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Definition,
-    Disclosure, EntryField, Fact, Line, LineKind, Program, ProgramKey, StorageAction, ToolServer,
-    Withdrawal, preview, unshowable,
+    Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
+    Definition, Disclosure, EntryField, Fact, Line, LineKind, Program, ProgramKey, StorageAction,
+    ToolServer, Withdrawal, preview, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -509,9 +509,10 @@ fn fact(label: &str, value: String) -> system::Fact {
 
 /// What a confirmation shows: every labelled detail of its preview, in the
 /// order the catalog gives them, and what it is on where none of them says so.
-/// A list that is longer than one fact holds is shown item by item. What a
-/// secret is bound to comes last: it is there to be signed, and says nothing
-/// to whoever reads the rest.
+/// A list that is longer than one fact holds is shown item by item, and so is
+/// one whose items stand between quotes, which is how its owner has them told
+/// apart. What a secret is bound to comes last: it is there to be signed, and
+/// says nothing to whoever reads the rest.
 pub(crate) fn confirmation_facts(preview: &Preview) -> Vec<system::Fact> {
     let (bound, said): (Vec<_>, Vec<_>) =
         preview.labels.iter().partition(|(name, _)| name == BINDING);
@@ -532,7 +533,8 @@ fn details(preview: &Preview, labels: &[&(String, String)]) -> Vec<system::Fact>
             Some(Detail::Text(text)) => facts.push(fact(label, text.clone())),
             Some(Detail::List(items)) => {
                 let joined = items.join(", ");
-                if joined.chars().count() <= MAX_VALUE_CHARS {
+                let is_quoted = items.iter().any(|item| item.starts_with('“'));
+                if !is_quoted && joined.chars().count() <= MAX_VALUE_CHARS {
                     facts.push(fact(label, joined));
                 } else {
                     facts.extend(items.iter().map(|item| fact(label, item.clone())));
@@ -851,15 +853,15 @@ pub(crate) fn fresh(
     {
         return Ok(());
     }
-    let first = || defining(core, tx, &change.basis, decl, asked);
-    let first = first().map_err(|why| why.at(Stage::Fresh))?;
+    let stands = defining(core, tx, &change.basis, decl, asked);
+    let Stands { first, stood } = stands.map_err(|why| why.at(Stage::Fresh))?;
     if let Some(mut row) = named {
         // A signature is good for a while, and for what its card said. One
         // that was not used in it, or that was given for a thing that stands
         // otherwise by now, lets nothing on: its person is asked anew.
         let signed = row.state == CardState::Settled && row.verdict == Some(Verdict::Sign);
         if signed && !lapsed(&row, now) {
-            if still_says(&row, decl, &first)? {
+            if row.stood == stood {
                 return Ok(());
             }
             lapse(&rows, &mut row).map_err(read)?;
@@ -873,7 +875,7 @@ pub(crate) fn fresh(
     for row in waiting.into_iter().filter(of_this_call) {
         let mut row = current(&rows, row, now).map_err(read)?;
         if waits(&row) {
-            if still_says(&row, decl, &first)? {
+            if row.stood == stood {
                 return Err(GateRejection::confirm(row.id));
             }
             row.state = CardState::Withdrawn;
@@ -927,6 +929,7 @@ pub(crate) fn fresh(
         manifest: None,
         line: None,
         entry: None,
+        stood,
         shown: signing.kept()?,
         thread: None,
         audience_rev: None,
@@ -940,53 +943,55 @@ pub(crate) fn fresh(
     Err(GateRejection::confirm(card))
 }
 
+/// What a confirmation says first of the thing it defines, and how that thing
+/// stands now. Nothing for a change that defines none.
+#[derive(Default)]
+pub(crate) struct Stands {
+    pub(crate) first: Vec<Also>,
+    /// Of all that is said first and of each credential the change gives, as
+    /// it is bound: a card holds for no other.
+    stood: Option<Digest>,
+}
+
 /// What a confirmation of `decl` shows of the thing it defines, as that
 /// thing's owner has it. Nobody is asked to sign for a change its owner would
-/// not make. Nothing for a change that defines none.
+/// not make.
 pub(crate) fn defining<'x>(
     core: &Core,
     tx: &impl Tx<'x>,
     basis: &Basis,
     decl: &OpDecl,
     asked: Arguments<'_>,
-) -> Result<Vec<Also>, Refusal> {
+) -> Result<Stands, Refusal> {
     if decl.fresh != Some(Fresh::ProgramDefinition) {
-        return Ok(Vec::new());
+        return Ok(Stands::default());
     }
     let args = json::write(&Value::Object(asked.0.clone()));
     let (own, rows) = (core.enter(tx, basis)?, core.rows(tx));
     let athanor = own.athanor();
     let lost = |definition: &Definition| core.judge.lost(core, &rows, athanor, definition);
     let owned = tx.read_athanor(&own);
-    core.definitions.shows(&owned, &decl.name, &args, &lost)
-}
-
-/// Whether the card `row` of a change that `decl` is says of the thing it
-/// defines what is so of it now, which is `first`: no less, and no more. Of a
-/// change that defines nothing there is nothing to say.
-fn still_says(row: &CardRow, decl: &OpDecl, first: &[Also]) -> Result<bool, Refusal> {
-    if decl.fresh != Some(Fresh::ProgramDefinition) {
-        return Ok(true);
+    let Defining { first, given } = core.definitions.shows(&owned, &decl.name, &args, &lost)?;
+    let mut credentials = Vec::new();
+    for id in given {
+        let entry = own_entry(&rows, athanor, id, |_| true)?;
+        credentials.push((id, entry.as_ref().map(bound).transpose()?));
     }
-    let (_, record) = signing(row)?;
-    let Preview {
-        labels, details, ..
-    } = record.preview;
-    let said = |(label, it): (&(String, String), &Also)| {
-        (label.0.as_str(), label.1.as_str()) == (it.name, it.label)
-            && details.get(it.name) == Some(&it.value)
-    };
-    // Behind it stand the arguments, and each is shown under a name of its own.
-    let is_argument = |(name, _): &(String, String)| {
-        let mut arguments = decl.labels.iter();
-        arguments.any(|(argument, _)| {
-            let rest = name.strip_prefix(argument);
-            rest.is_some_and(|rest| rest.is_empty() || rest.starts_with('_'))
+    let said: Vec<_> = first
+        .iter()
+        .map(|it| {
+            let value = match &it.value {
+                Detail::Text(text) => std::slice::from_ref(text),
+                Detail::List(items) => items,
+            };
+            (it.name, it.label, value)
         })
-    };
-    Ok(labels.len() >= first.len()
-        && labels.iter().zip(first).all(said)
-        && labels[first.len()..].iter().all(is_argument))
+        .collect();
+    let stood = serde_json::to_string(&(said, credentials)).map_err(|_| UNSHOWN)?;
+    Ok(Stands {
+        first,
+        stood: Some(Digest::of(stood.as_bytes())),
+    })
 }
 
 /// The credentials `definition` was signed for with that it is not given any
@@ -1093,8 +1098,8 @@ pub(crate) fn confirmed<'x>(
     if let Some(args) = &admission.defining {
         let decl = core.catalog.operation(&admission.named);
         let decl = decl.ok_or(NOT_SIGNED)?;
-        let first = defining(core, tx, &admission.basis, decl, Arguments(args))?;
-        if !still_says(&row, decl, &first)? {
+        let stands = defining(core, tx, &admission.basis, decl, Arguments(args))?;
+        if row.stood != stands.stood {
             return Err(OUTDATED);
         }
     }
@@ -2207,6 +2212,7 @@ fn decided(core: &Core, tx: &WriteTx<'_>, line: Line) -> Result<Checked, Stop> {
         manifest: Some(line.manifest),
         line: Some(best.line),
         entry: best.offer.map(|offer| offer.entry.id),
+        stood: None,
         shown,
         thread,
         audience_rev,

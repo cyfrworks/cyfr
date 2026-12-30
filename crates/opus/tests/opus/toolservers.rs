@@ -37,7 +37,8 @@ use prima::{
 };
 use sanctum::testing::{
     AllowGate, Decisions, Directory, FakeCustody, Fences, Inline, LiveGate, NoQuota, Parts, Rights,
-    Signatures, alice, answers_kept, athanor_of, card_state, people, person, revokes, store,
+    Signatures, alice, answers_kept, athanor_of, card_state, enters_anew, people, person, revokes,
+    store,
 };
 use sanctum::{
     Caller, Custody, Execution, ExecutionFences, RawCall, RunClaim, Sanctum, ToolFacts, ToolProxy,
@@ -381,11 +382,11 @@ impl Home {
         let shown = self.signatures.preview(card).unwrap();
         let labels = shown.labels.into_iter();
         let first = labels.take_while(|(_, label)| !label.starts_with("At: "));
-        let text = |(name, label): (String, String)| match &shown.details[&name] {
-            Detail::Text(text) => (label, text.clone()),
-            Detail::List(_) => panic!("{label} is one line"),
+        let lines = |(name, label): (String, String)| match &shown.details[&name] {
+            Detail::Text(text) => vec![(label, text.clone())],
+            Detail::List(items) => items.iter().map(|it| (label.clone(), it.clone())).collect(),
         };
-        first.map(text).collect()
+        first.flat_map(lines).collect()
     }
 
     async fn delete(&self, who: PersonId, server: &str) -> Result<Value, GateRejection> {
@@ -1093,13 +1094,90 @@ async fn no_card_gives_a_credential_again_that_was_taken_back_after_it() {
     }
 }
 
-/// A name is written down once, however many of its characters text spells by
-/// two: what could be signed for whole is.
+/// A card is for the credential its person was asked about. Another secret that
+/// is entered in its place since is given to a server by no card of before,
+/// whatever that card said of the one it gives.
 #[tokio::test]
-async fn names_that_text_spells_by_two_have_room_on_a_card() {
-    let (home, browser) = Home::live().await;
+async fn no_card_gives_a_credential_that_was_entered_after_it() {
+    for before in ["new", "taken back"] {
+        for stage in ["waits", "is signed", "is let in"] {
+            let case = format!("{before}, {stage}");
+            let (home, browser) = Home::live().await;
+            let mut args = json!({ "server": "github", "at": home.at(URL), "tools": ["get"] });
+            if before == "taken back" {
+                home.connects_as(&browser, "github").await;
+                home.forgets(&browser, "credential").await;
+                args["seen"] = json!(1);
+            }
+            let asks = async |call: RawCall| match before {
+                "new" => home.create(&browser, call).await,
+                _ => home.update(&browser, call).await,
+            };
+            let card_of = async |call: RawCall| asks(call).await.unwrap_err().card().unwrap();
+            let card = card_of(raw(None, &args)).await;
+            assert_eq!(
+                card_of(raw(None, &args)).await,
+                card,
+                "{case}: nothing changed"
+            );
+            let signed = RawCall {
+                confirmation: Some(card),
+                ..raw(None, &args)
+            };
+            if stage != "waits" {
+                signs(&home.sanctum, &browser, card).await;
+            }
+            let enters = async || enters_anew(&home.sanctum, home.key).await;
+            if stage == "is let in" {
+                let (gate, tools) = (home.sanctum.gate(), home.opus.tool_servers());
+                let refused = if before == "new" {
+                    let op = gate
+                        .admit::<ToolserverCreate>(&browser, signed.clone())
+                        .await;
+                    enters().await;
+                    tools.create(op.unwrap()).await
+                } else {
+                    let op = gate
+                        .admit::<ToolserverUpdate>(&browser, signed.clone())
+                        .await;
+                    enters().await;
+                    tools.update(op.unwrap()).await
+                };
+                let why = refused.map(drop).unwrap_err();
+                assert_eq!(why.reason.as_str(), "confirmation_outdated", "{case}");
+            } else {
+                enters().await;
+            }
+            let another = card_of(signed).await;
+            assert_ne!(another, card, "{case}");
+            assert_eq!(answers_kept(&home.sanctum, home.me).await, 0, "{case}");
+            // The one that is raised for what there is now is good for it.
+            signs(&home.sanctum, &browser, another).await;
+            let call = RawCall {
+                confirmation: Some(another),
+                ..raw(None, &args)
+            };
+            asks(call).await.unwrap();
+            assert_eq!(answers_kept(&home.sanctum, home.me).await, 1, "{case}");
+        }
+    }
+}
+
+/// A list of names is written down once and in little more than it says, so
+/// that names which take many bytes have room for a signature too.
+#[tokio::test]
+async fn names_that_take_many_bytes_have_room_on_a_card() {
     let slashes = "\\".repeat(198);
-    let tools: Vec<String> = (10..34).map(|n| format!("{n}{slashes}")).collect();
+    // As much as a card has ever had room for.
+    let wide = format!("{}{}", "工".repeat(125), "t".repeat(73));
+    for rest in [slashes, wide] {
+        has_room_for((10..34).map(|n| format!("{n}{rest}")).collect()).await;
+    }
+}
+
+/// A server with `tools` is connected, and changed to be as it is.
+async fn has_room_for(tools: Vec<String>) {
+    let (home, browser) = Home::live().await;
     let at = json!({ "url": { "url": URL } });
     let mut args = json!({ "server": "github", "at": at, "tools": tools });
     for _ in 0..2 {
@@ -1108,6 +1186,9 @@ async fn names_that_text_spells_by_two_have_room_on_a_card() {
             None => home.create(&browser, raw(None, &args)).await,
         };
         let card = asked.unwrap_err().card().expect("a card has room for it");
+        let facts = raised(&home.sanctum, &browser, card).await.facts;
+        let named = facts.iter().filter(|fact| fact.label == "Tool");
+        assert_eq!(named.count(), tools.len(), "each is a fact of its own");
         signs(&home.sanctum, &browser, card).await;
         let signed = RawCall {
             confirmation: Some(card),

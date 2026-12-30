@@ -11,7 +11,7 @@ use prima::locus::stream::Unwelcome;
 use prima::task::BoxFuture;
 use prima::teller::{RequestHead, SendLimits};
 use prima::{EntryId, Generation, OpName, Refusal, RunId, ScopeSet};
-use sanctum::cards::{Also, Definition};
+use sanctum::cards::{Defining, Definition};
 use sanctum::{Attached, BegunBy, Definitions, ToolFacts, ToolProxy};
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -225,7 +225,7 @@ impl Definitions for DefinitionTable {
         operation: &OpName,
         args: &str,
         lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-    ) -> Result<Vec<Also>, Refusal> {
+    ) -> Result<Defining, Refusal> {
         crate::toolservers::shows(rows, operation, args, lost)
     }
 }

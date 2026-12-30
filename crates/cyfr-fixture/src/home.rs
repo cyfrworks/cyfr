@@ -12,7 +12,7 @@ use arca::{AthanorRead, DomainSpec, LeaseKeeper, Store};
 use prima::secret::Secret;
 use prima::task::{BoxFuture, Computing, Tasks, Work};
 use prima::{Catalog, Class, EntryId, Mark, OpName, Operation, Reason, Refusal};
-use sanctum::cards::{Also, Definition};
+use sanctum::cards::{Defining, Definition};
 use sanctum::{
     Admitted, Caller, Chats, Custody, Definitions, DirectoryTransport, Dispatch, Foundation,
     Freshness, Handlers, Logged, Outcome, Ports, RawCall, Sanctum, Subscribe, Subscription,
@@ -74,8 +74,8 @@ impl Definitions for Nobody {
         _operation: &OpName,
         _args: &str,
         _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-    ) -> Result<Vec<Also>, Refusal> {
-        Ok(Vec::new())
+    ) -> Result<Defining, Refusal> {
+        Ok(Defining::default())
     }
 }
 

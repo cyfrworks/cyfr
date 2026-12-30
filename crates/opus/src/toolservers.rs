@@ -38,7 +38,7 @@ use prima::net;
 use prima::op::Bounded;
 use prima::teller::Template;
 use prima::{Class, EntryId, Generation, OpName, Operation, Reason, Refusal, RunId};
-use sanctum::cards::{self, Also, Confirmed, Defined};
+use sanctum::cards::{self, Also, Confirmed, Defined, Defining};
 use sanctum::{Admitted, Execution, Repeat, ToolFacts};
 use serde::de::DeserializeOwned;
 use tokio::time::Instant;
@@ -249,39 +249,32 @@ pub(crate) fn declared(
     }))
 }
 
-/// What each tool a card names is called there, the first as the argument they
-/// are all of.
-const NAMES: [&str; 24] = [
-    "tools", "tools_2", "tools_3", "tools_4", "tools_5", "tools_6", "tools_7", "tools_8",
-    "tools_9", "tools_10", "tools_11", "tools_12", "tools_13", "tools_14", "tools_15", "tools_16",
-    "tools_17", "tools_18", "tools_19", "tools_20", "tools_21", "tools_22", "tools_23", "tools_24",
-];
-
-/// What a confirmation of a server shows first. Each tool the change lets in
-/// is named whole, apart from those that were let in before it, and every tool
-/// is said where none is named. Of each part that is another than it was, what
-/// it was stands beside it. `lost` says whether the server is not given its
-/// credential any more: one that its person took back is given again by a change
-/// that names it. It is the server they looked at, and `update` changes no
-/// other.
+/// What a confirmation of a server shows first, and the credential the server
+/// is given. Each tool the change lets in is named whole, apart from those that
+/// were let in before it, and every tool is said where none is named. Of each
+/// part that is another than it was, what it was stands beside it. `lost` says
+/// whether the server is not given its credential any more: one that its person
+/// took back is given again by a change that names it. It is the server they
+/// looked at, and `update` changes no other.
 pub(crate) fn shows(
     rows: &impl ScopedRead,
     operation: &OpName,
     args: &str,
     lost: &dyn Fn(&cards::Definition) -> Result<Vec<EntryId>, Refusal>,
-) -> Result<Vec<Also>, Refusal> {
+) -> Result<Defining, Refusal> {
     let text = |name, label, value: &str| Also {
         name,
         label,
         value: Detail::Text(value.to_owned()),
     };
-    // Each is a fact of its own: what is between two of them is nobody's.
-    let mut names = NAMES.into_iter();
-    let mut each = |label, patterns: Vec<&String>| -> Vec<Also> {
-        let shown = patterns.into_iter().zip(&mut names);
-        shown
-            .map(|(it, name)| text(name, label, &tools::quoted(it)))
-            .collect()
+    let names = |name, label, patterns: Vec<&String>| Also {
+        name,
+        label,
+        value: Detail::List(patterns.into_iter().map(|it| tools::quoted(it)).collect()),
+    };
+    let gives = |at: &At, first| Defining {
+        first,
+        given: reached(at).1.map(|it| it.entry).into_iter().collect(),
     };
     let every = || text("tools", "Tools", "Every tool it offers");
     let alone = |at: &At| {
@@ -299,13 +292,13 @@ pub(crate) fn shows(
         let args: ToolserverCreateArgs = said(args)?;
         let mut shown = match &args.tools {
             None => vec![every()],
-            Some(patterns) => each("Tool", patterns.iter().collect()),
+            Some(patterns) => vec![names("tools", "Tool", patterns.iter().collect())],
         };
         shown.extend(alone(&args.at));
-        return Ok(shown);
+        return Ok(gives(&args.at, shown));
     }
     if *operation != ToolserverUpdate::NAME {
-        return Ok(Vec::new());
+        return Ok(Defining::default());
     }
     let args: ToolserverUpdateArgs = said(args)?;
     let was = rows::server(rows, &args.server)?.ok_or(NO_SERVER)?;
@@ -320,8 +313,16 @@ pub(crate) fn shows(
                 tools::are_offered(was.patterns.as_deref(), Some(std::slice::from_ref(*it)))
             };
             let (before, new): (Vec<_>, Vec<_>) = patterns.iter().partition(let_in);
-            shown.extend(each("New tool", new));
-            shown.extend(each("Tool", before));
+            // One of the two has the argument's own name, which stands for the
+            // argument itself.
+            if before.is_empty() {
+                shown.push(names("tools", "New tool", new));
+            } else {
+                if !new.is_empty() {
+                    shown.push(names("new_tools", "New tool", new));
+                }
+                shown.push(names("tools", "Tool", before));
+            }
         }
     }
     if args.tools != was.patterns {
@@ -351,7 +352,7 @@ pub(crate) fn shows(
         shown.push(text("sent", "Credential", "None"));
     }
     shown.extend(alone(&args.at));
-    Ok(shown)
+    Ok(gives(&args.at, shown))
 }
 
 /// The arguments the Gate read already, as it wrote them down.

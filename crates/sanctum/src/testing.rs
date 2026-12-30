@@ -35,8 +35,8 @@ use prima::{
 };
 
 use crate::cards::{
-    Allowed, Also, Arguments, Attachable, Called, Checked, Confirmed, Content, Definition,
-    Disclosure, Line, LineKind, preview, unshowable,
+    Allowed, Also, Arguments, Attachable, Called, Checked, Confirmed, Content, Defining,
+    Definition, Disclosure, Line, LineKind, preview, unshowable,
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
@@ -714,7 +714,7 @@ impl Judge for Allow {
             let asked = Content {
                 args: asked,
                 called: &Called::new(),
-                first: first.await?,
+                first: first.await?.first,
                 also,
             };
             signatures.hold(found.person, decl, met, asked)
@@ -1442,8 +1442,8 @@ impl Definitions for Nothing {
         _operation: &OpName,
         _args: &str,
         _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
-    ) -> Result<Vec<Also>, Refusal> {
-        Ok(Vec::new())
+    ) -> Result<Defining, Refusal> {
+        Ok(Defining::default())
     }
 }
 

@@ -582,6 +582,15 @@ pub struct Also {
     pub value: Detail,
 }
 
+/// What the owner of the thing a change defines says of that change.
+#[derive(Default)]
+pub struct Defining {
+    /// What its card shows before the other arguments.
+    pub first: Vec<Also>,
+    /// The credentials the thing is given by it.
+    pub given: Vec<EntryId>,
+}
+
 /// All that a card of a change is made of.
 pub(crate) struct Content<'a> {
     pub(crate) args: Arguments<'a>,
