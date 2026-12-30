@@ -569,6 +569,50 @@ describe("/account/add and /account/devices", () => {
     assert.equal(await adding(env, await here(env), key).sign(), "listed")
   })
 
+  // Who somebody is, is what their passkey proves (`namedByPasskey`): each page
+  // says why one that proves nothing is refused, asks for no second signature,
+  // shows none of the account and changes nothing of it.
+  test("a passkey that does not prove whose account it is opens neither page", async () => {
+    const replayed = await (await authenticator(identity.keys.passkey_1, null)).assert({challenge: new Uint8Array(32)})
+    const other = await authenticator(identity.keys.passkey_2, null)
+    const proving = {
+      "the account's own": [(options, real) => real(options), null],
+      "a passkey on no account": [async (options, real) => ({...(await real(options)), identifier: null}), "no_account"],
+      "a passkey the account does not list": [async (options, _real, identifier) => ({...(await other.assert(options)), identifier}), "unknown_passkey"],
+      "another challenge's, replayed": [async (_options, _real, identifier) => ({...replayed, identifier}), "not_proven"],
+      "another passkey's signature": [async (options, _real, identifier) => ({...(await other.assert(options)), credentialId: replayed.credentialId, identifier}), "not_proven"],
+      "no one verified": [async (options, real) => {
+        const made = await real(options)
+        const authenticatorData = made.authenticatorData.slice()
+        authenticatorData[32] = 0x01
+        return {...made, authenticatorData}
+      }, "not_proven"]
+    }
+    const device = identity.keys.device_1
+    const pages = {
+      add: [addRun, "add", "added", {hash: `#key=${device.public}&alg=ed25519&kind=device&code=${device.kid.slice(7, 23)}`}],
+      devices: [devicesRun, "open", "list", {hash: ""}]
+    }
+    for (const [page, [run, press, opens, location]] of Object.entries(pages)) {
+      for (const [name, [prove, reason]] of Object.entries(proving)) {
+        const net = world()
+        const {env, passkey, identifier} = await accountWithPasskey(net)
+        const real = passkey.assert.bind(passkey)
+        let asked = 0
+        // The first answer alone is forged: the next one would sign the change.
+        passkey.assert = (options) => (asked++ === 0 ? prove(options, real, identifier) : real(options))
+        const doc = documentFor(page)
+        await run(doc, {...env, location})
+        await doc.getElementById(press).click()
+        const at = `${page}: ${name}`
+        assert.equal(doc.getElementById(opens).hidden, reason !== null, at)
+        assert.equal(doc.getElementById("ask-error").textContent, reason === null ? "" : words(new Refusal(reason)), at)
+        assert.equal(asked, reason === null && page === "add" ? 2 : 1, at)
+        assert.equal(net.logs.get(identifier).length, reason === null && page === "add" ? 3 : 2, at)
+      }
+    }
+  })
+
   test("another device's link opened in the same tab shows that device's code, and the last one's is gone", async () => {
     const net = world()
     const link = ({public: key, kid}) => `#${new URLSearchParams({key, alg: "ed25519", kind: "device", code: kid.slice(7, 23)})}`
