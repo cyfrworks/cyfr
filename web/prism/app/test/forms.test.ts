@@ -518,7 +518,7 @@ test("a file is edited as it stood at one revision, and only the last that was a
   view.button("Edit").click();
   await rest();
   assert.equal(form(view, "Edit a.txt"), undefined);
-  assert.match(said(view), /could not be read whole/);
+  assert.match(said(view), /changed while it was read/);
 });
 
 test("a file that was changed elsewhere while it was edited is shown before it is saved over", async () => {

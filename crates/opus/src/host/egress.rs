@@ -24,7 +24,7 @@ use sanctum::cards::{Allowed, Fact, LineKind, To};
 
 use super::{
     CALL_WITHIN, Guarded, LOST, Of, Step, answered, by_number, decide, denied, once, provider,
-    standing_answer, unplaced, unread,
+    standing_answer, unconnected, unplaced, unread,
 };
 use crate::core::egress::chosen;
 use crate::core::{self, Asked, Standing, Url};
@@ -144,16 +144,10 @@ fn whole(response: sanctum::Attached) -> Result<sanctum::Attached, NotSent> {
     Ok(response)
 }
 
-/// What a run is told that was started to use one credential of its person's,
-/// by name. A line cannot say which it is to be, and no other is used in its
-/// place.
-pub(super) const NAMED: &str =
-    "A credential that is named for a child is not used here. Leave the child's connection out.";
-
 /// What a guest is told of an account whose token could not be renewed.
 pub(super) fn unrenewed(why: &Refusal) -> Answer {
     if why.class == Class::SetupRequired {
-        super::unconnected(&why.message)
+        unconnected(&why.message)
     } else {
         Answer::guest("request_failed", &why.message)
     }
@@ -414,9 +408,6 @@ impl Opus {
                 let message = "No credential is declared under that name.";
                 return answered(Answer::guest("connection_not_granted", message));
             };
-            if live.run.connection.is_some() {
-                return answered(Answer::guest("connection_not_granted", NAMED));
-            }
             if let Some(refused) = fills_it_itself(&placement, &own, &asked) {
                 return answered(refused);
             }
@@ -544,13 +535,22 @@ impl Opus {
             // That transaction is the one that holds the home's lease.
             // It is written down there as sent, since it is from here on that
             // nobody can take it back: a home that goes away meanwhile finds
-            // it so.
+            // it so. What somebody else shares is handed over by the share it
+            // was allowed by, if that stands there too.
             let (at, post) = (of.clone(), post.clone());
             let still = self.step(move |tx| {
                 let live = at.live(tx, false)?;
-                Ok(rows::posted(&live.rows, at.run, &post, Known::Sent)?)
+                match at.sanctum.cards().stands(tx, &allowed) {
+                    Ok(()) => {}
+                    Err(why) if why.class == Class::NotFound => {
+                        return answered(unconnected(&why.message));
+                    }
+                    Err(why) => return Err(why.into()),
+                }
+                rows::posted(&live.rows, at.run, &post, Known::Sent)?;
+                Ok(allowed)
             });
-            still.await?;
+            let allowed = still.await?;
             Ok((place, allowed, attach, timeout_ms))
         };
         let ready = tokio::time::timeout(CALL_WITHIN, ready).await;

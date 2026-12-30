@@ -11,6 +11,7 @@ import (
 	"maps"
 	"net"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -269,7 +270,7 @@ func TestAStatusIsMadeOnceThereIsRoomForIt(t *testing.T) {
 		t.Fatal(got.Raw)
 	}
 	r.setRoom(lb.MaxStatusAnswerBytes)
-	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":12}` {
+	if got := answerWithin(t, status, "the status"); got.Raw != `{"owners":[],"version":13}` {
 		t.Fatalf("a status given room once its owner was released answered %s", got.Raw)
 	}
 }
@@ -645,4 +646,46 @@ func TestAForgottenSessionLeavesItsStderrAlone(t *testing.T) {
 	if outs, total := held(); outs != lb.MaxSessions || total != 0 {
 		t.Fatalf("%d outputs hold %d once the owner was retired", outs, total)
 	}
+}
+
+func TestScratchStatusHoldsBackAnUnfinishedCredential(t *testing.T) {
+	r := newOwnerRig(t, given{})
+	owner := r.c.Owner("ath_a", "mcp_a", 1)
+	r.sync(t, owner, 600_000, program("scratch", nil))
+
+	check := func(t *testing.T, want string) {
+		t.Helper()
+		got := r.c.Control(t, "status", map[string]any{
+			"owners": []map[string]any{{"athanor": "ath_a", "server": "mcp_a"}},
+		})
+		field := `"stderr_tail":` + strconv.Quote(want)
+		if got.Status != 200 || !strings.Contains(got.Raw, field) {
+			t.Fatalf("status stderr wanted %s, received %s", field, got.Raw)
+		}
+	}
+	write := func(t *testing.T, id, data string) {
+		t.Helper()
+		r.spawnOf(t, id).push(t, keeperclient.Event{
+			Kind: keeperclient.EventData, Stream: frame.StreamStderr, Data: []byte(data),
+		})
+	}
+
+	for cut := 0; cut <= len(canary); cut++ {
+		t.Run(strconv.Itoa(cut), func(t *testing.T) {
+			id := r.open(t, owner, cut+1, nil)
+			defer r.exits(t, id)
+			write(t, id, "before "+canary[:cut])
+			if cut < len(canary) {
+				check(t, "before ")
+			} else {
+				check(t, "before [REDACTED]")
+			}
+			write(t, id, canary[cut:]+" after")
+			check(t, "before [REDACTED] after")
+		})
+	}
+	id := r.open(t, owner, len(canary)+2, nil)
+	write(t, id, "before "+canary[:len(canary)-1])
+	r.gone(t, id)
+	check(t, "before ")
 }

@@ -11,6 +11,10 @@ use sanctum::ops::{
     ShareAudience, ShareCreate, ShareCreateArgs, ShareHandlers, ShareList, ShareRevoke,
 };
 
+use super::accounts::goes_and_is_back;
+use super::door::comes_at;
+use super::threads::two;
+use super::vault::to_send;
 use super::*;
 
 const DAY_MS: u64 = 86_400_000;
@@ -292,6 +296,111 @@ async fn a_threads_audience_is_whoever_sits_there_at_each_use() {
         testing::unseat(&home.sanctum, thread, bob).await;
         assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
     }
+    // It is for those its owner sits with, and who sits there without them is
+    // nobody they shared it with.
+    testing::seat(&home.sanctum, thread, bob).await;
+    testing::unseat(&home.sanctum, thread, three.owner).await;
+    assert_eq!(home.enters(bob, share).await, Err(nothing));
+}
+
+/// Whoever is taken out of a thread shares nothing with it any more: not with
+/// whoever stays, not with whoever comes after, and not once they are back.
+/// What they share otherwise goes on, and so does what others share there.
+#[tokio::test]
+async fn what_someone_shares_with_a_thread_ends_with_their_seat() {
+    let home = home();
+    let me = home.alice().await;
+    let owner = person_of(&me);
+    let [(bob, b), (_, eve)] = two(&home).await;
+    let key = lendable("OpenAI", KEY, 1);
+    testing::store(&home.sanctum, owner, CredentialKind::ApiKey, key).await;
+    let thread = home.group(&me, &[b]).await;
+    let beside = home.group(&me, &[b]).await;
+    let with = |thread: SharedThreadId| json!({ "thread": thread });
+    let there = home.lends(owner, KEY, with(thread)).await;
+    let [elsewhere, to_bob] = [with(beside), json!({ "person": b })];
+    let elsewhere = home.lends(owner, KEY, elsewhere).await;
+    let to_bob = home.lends(owner, KEY, to_bob).await;
+    let bobs = home.lends(b, WEATHER, with(thread)).await;
+    assert!(home.enters(b, there).await.is_ok());
+
+    answer(home.removes(&bob, thread, owner).await);
+    answer(home.adds(&bob, thread, eve).await);
+    let nothing = home.nothing(b).await;
+    for person in [b, eve] {
+        assert_eq!(home.enters(person, there).await, Err(nothing.clone()));
+    }
+    for goes_on in [elsewhere, to_bob] {
+        assert!(home.enters(b, goes_on).await.is_ok());
+    }
+    assert!(home.enters(eve, bobs).await.is_ok());
+
+    // Its owner is told that it ended, and being seated again brings nothing
+    // back.
+    answer(home.adds(&bob, thread, owner).await);
+    assert_eq!(home.enters(eve, there).await, Err(nothing));
+    let listed = home.share_list(&me, json!({})).await;
+    let yours = listed["shares"]["yours"].as_array().unwrap().iter();
+    let ended = yours.filter(|share| share["state"] == "revoked");
+    let ended: Vec<_> = ended.map(|share| share["share"].clone()).collect();
+    assert_eq!(ended, [json!(there)]);
+}
+
+/// A pair closes when either goes, and what the two shared with it ends: the
+/// thread they have when they pair again is shared nothing by itself.
+#[tokio::test]
+async fn what_two_share_with_their_pair_ends_as_it_closes() {
+    let home = home();
+    let me = home.alice().await;
+    let owner = person_of(&me);
+    let [(bob, b), _] = two(&home).await;
+    let pair = home.pairs_up(&me, b).await;
+    let mine = home.lends(owner, WEATHER, json!({ "thread": pair })).await;
+    let bobs = home.lends(b, WEATHER, json!({ "thread": pair })).await;
+    assert!(home.enters(b, mine).await.is_ok());
+    assert!(home.enters(owner, bobs).await.is_ok());
+    testing::unseated(&home.sanctum, b).await;
+    assert_eq!(home.pairs_up(&bob, owner).await, pair);
+    let nothing = home.nothing(b).await;
+    assert_eq!(home.enters(b, mine).await, Err(nothing.clone()));
+    assert_eq!(home.enters(owner, bobs).await, Err(nothing));
+}
+
+/// Whoever answers a card for good once what it would use is shared with them no
+/// more leaves nothing standing, and what asked is told that there is no
+/// credential. What else they allowed stands, and so does an answer to a share
+/// that goes on.
+#[tokio::test]
+async fn an_answer_for_good_to_a_share_that_ended_leaves_nothing_standing() {
+    let home = home();
+    let me = home.alice().await;
+    let owner = person_of(&me);
+    let [(bob, b), _] = two(&home).await;
+    let key = lendable("OpenAI", KEY, 1);
+    testing::store(&home.sanctum, owner, CredentialKind::ApiKey, key).await;
+    let thread = home.group(&me, &[b]).await;
+    home.lends(owner, KEY, json!({ "thread": thread })).await;
+    let beside = http(RunId::mint(1, [1; 10]), b, 1, "a reagent");
+    let beside = asked_card(home.checks(beside).await);
+    answer(home.says(&bob, beside, "allow_always").await);
+    let stands = home.stands(&bob).await;
+    assert_eq!(stands.len(), 1);
+
+    let card = asked_card(home.checks(to_send(b, 2)).await);
+    answer(home.removes(&bob, thread, owner).await);
+    answer(home.says(&bob, card, "allow_always").await);
+    assert_eq!(home.stands(&bob).await, stands);
+    assert_eq!(
+        refused(home.checks(to_send(b, 2)).await),
+        "no_credential_fits"
+    );
+
+    home.lends(owner, KEY, json!({ "person": b })).await;
+    let card = asked_card(home.checks(to_send(b, 3)).await);
+    answer(home.says(&bob, card, "allow_always").await);
+    assert_eq!(home.stands(&bob).await.len(), 2);
+    let sent = home.checks(to_send(b, 4)).await;
+    assert!(matches!(sent, Checked::Allowed(_)));
 }
 
 /// One that was revoked, one of another audience, one of a credential that
@@ -331,6 +440,76 @@ async fn a_share_ends_with_its_owners_athanor() {
     testing::archive(&three.home.sanctum, three.owner).await;
     let nothing = three.home.nothing(three.bob).await;
     assert_eq!(three.home.enters(three.bob, share).await, Err(nothing));
+}
+
+/// What someone shares waits from the moment that their account cannot be
+/// believed any more, whether or not the home has asked for it since, and goes
+/// on once it is read again.
+#[tokio::test]
+async fn a_share_waits_while_its_owners_account_cannot_be_read() {
+    let (home, me, bob) = owned().await;
+    let share = home.lends(person_of(&me), WEATHER, EVERYONE()).await;
+    let nothing = home.nothing(bob).await;
+    home.directory.reachable(false);
+    home.clock.advance_ms(DAY_MS - 1);
+    testing::follow_all(&home.sanctum).await;
+    assert!(home.enters(bob, share).await.is_ok());
+    home.clock.advance_ms(1);
+    assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(home.enters(bob, share).await, Err(nothing));
+    home.directory.reachable(true);
+    testing::follow_all(&home.sanctum).await;
+    assert!(home.enters(bob, share).await.is_ok());
+}
+
+/// On a home its owner reaches from its own machine alone, what they share waits
+/// the same, though they shared it only once their account was believed no more:
+/// it is others who use it. The owner goes on.
+#[tokio::test]
+async fn a_share_waits_though_its_owner_is_on_the_homes_own_machine() {
+    let home = home();
+    let me = comes_at(&home, &alice(), "http://127.0.0.1:4000", None).await;
+    let bob = PersonId::mint(1, [2; 10]);
+    testing::resident(&home.sanctum, bob).await;
+    let nothing = home.nothing(bob).await;
+    home.directory.reachable(false);
+    home.clock.advance_ms(DAY_MS);
+    testing::follow_all(&home.sanctum).await;
+    let share = home.lends(person_of(&me), WEATHER, EVERYONE()).await;
+    assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
+    testing::follow_all(&home.sanctum).await;
+    assert_eq!(home.enters(bob, share).await, Err(nothing));
+    let listed = home.share_list(&me, json!({})).await;
+    assert_eq!(listed["shares"]["yours"][0]["state"], "live");
+    home.directory.reachable(true);
+    testing::follow_all(&home.sanctum).await;
+    assert!(home.enters(bob, share).await.is_ok());
+}
+
+/// What someone signed for and nobody did yet is over once they go, and is
+/// signed for again when they are back.
+#[tokio::test]
+async fn a_signature_is_good_for_nothing_once_its_person_was_gone() {
+    for closes in [true, false] {
+        let home = home();
+        let admin = home.alice().await;
+        let him = testing::let_in(&home.sanctum, &bob()).await;
+        let before = home.signs_in(&bob()).await.unwrap().0;
+        let key = lendable("OpenAI", KEY, 1);
+        testing::store(&home.sanctum, him, CredentialKind::ApiKey, key).await;
+        let args = json!({ "subject": KEY, "audience": { "person": person_of(&admin) } });
+        let card = asked(home.share_call(&before, raw(args.clone())).await);
+        answer(home.signs(&before, &bob(), card).await);
+
+        let back = goes_and_is_back(&home, &admin, &bob(), closes).await;
+        let anew = asked(home.share_call(&back, with(card, args.clone())).await);
+        assert_ne!(anew, card);
+        let listed = home.share_list(&back, json!({})).await;
+        assert_eq!(listed["shares"]["yours"], json!([]), "closes: {closes}");
+        answer(home.signs(&back, &bob(), anew).await);
+        answer(home.share_call(&back, with(anew, args)).await);
+    }
 }
 
 /// Changing whom a thing is shared with is signed for, and ending it is not:

@@ -80,11 +80,14 @@ const (
 )
 
 // stageTimeout bounds a stage from start to exec. restartAfter is how long a
-// role's process waits after its end before it starts again; startsTimeout bounds the wait of a role's end for its
-// spawns' starts in flight, longer than a start takes: its hosts'
-// resolution, a kept uid's retirement and its stage are each bounded
-// within it. Past it the keeper ends, its last act the kill of every
-// role's group (serve). Variables so a test can shorten them.
+// role's process waits after its end before it starts again; startsTimeout
+// bounds the wait of a role's end for its spawns' starts in flight. A start
+// leaves what it waits for of another's as its role's end begins
+// (client.gone): a kept uid's retirement, and its person's VM's boot and
+// waking, which take longer than this. Its hosts' resolution, its stage and
+// each answer of its guest are bounded within it. Past it the keeper ends,
+// its last act the kill of every role's group (serve). Variables so a test
+// can shorten them.
 var (
 	stageTimeout  = 10 * time.Second
 	restartAfter  = time.Second
@@ -138,11 +141,6 @@ func Main(args []string) int {
 			}
 		}
 	}
-	if !cfg.Starts() {
-		log.Error("refusing to start: homes have no folder for their files in %s, so no role would run", cfg.Locus)
-		return ExitConfig
-	}
-
 	raw, err := os.ReadFile("/proc/self/status")
 	if err != nil {
 		log.Error("reading /proc/self/status: %v", err)
@@ -165,6 +163,20 @@ func Main(args []string) int {
 	}
 	if err := unix.Prctl(unix.PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0); err != nil {
 		log.Error("refusing to start: PR_SET_CHILD_SUBREAPER: %v", err)
+		return ExitConfig
+	}
+	// Before any folder of the host's is looked at: what confines the container
+	// says why one would not open.
+	enforced, err := stage.Confinement()
+	if err != nil {
+		log.Error("refusing to start: %v", err)
+		return ExitConfig
+	}
+	if !enforced {
+		log.Info("this host enforces no AppArmor, so nothing stands in the place of Docker's masks, which the container's system paths unmask: the keeper alone, never a space, may write /proc/sys")
+	}
+	if !cfg.Starts() {
+		log.Error("refusing to start: homes have no folder for their files in %s, so no role would run", cfg.Locus)
 		return ExitConfig
 	}
 	var homeRoots []string
@@ -233,14 +245,6 @@ func Main(args []string) int {
 		log.Error("refusing to start: clearing the supplementary groups: %v", err)
 		return ExitConfig
 	}
-	enforced, err := stage.Confinement()
-	if err != nil {
-		log.Error("refusing to start: %v", err)
-		return ExitConfig
-	}
-	if !enforced {
-		log.Info("this host enforces no AppArmor, so nothing stands in the place of Docker's masks, which the container's system paths unmask: the keeper alone, never a space, may write /proc/sys")
-	}
 	if err := probeSpaces(self, cfg, accounts); err != nil {
 		log.Error("refusing to start: %v", err)
 		return ExitConfig
@@ -287,7 +291,7 @@ func Main(args []string) int {
 		log.Error("refusing to start: reading this network namespace: %v", err)
 		return ExitConfig
 	}
-	s.guard = guard.NewClient(cfg.Guard, netns, s.guardLost)
+	s.guard = guard.NewClient(cfg.Guard, netns, s.guardLost, s.hostRefused)
 	for _, spec := range cfg.Pools {
 		if spec.Routed() {
 			if err := s.proveGuard(spec); err != nil {
@@ -561,7 +565,7 @@ func (s *server) proveGuard(spec pool.Spec) error {
 		return refuse(fmt.Errorf("its probe's descriptors: %w", err))
 	}
 	id := randomHex(16)
-	r, err := s.guard.Admit(id, guard.ReachIsland, nil, files[0], files[1], files[2])
+	r, err := s.guard.Admit(id, "", guard.ReachIsland, nil, files[0], files[1], files[2])
 	for _, f := range files {
 		_ = f.Close()
 	}
@@ -791,6 +795,12 @@ type spawn struct {
 	guest      string
 	guestPlace string
 	guestPID   int
+	// refusedHosts are the hosts it asked for and was refused, of which its
+	// role was told the first toldHosts; hostsTold says that its spawned is
+	// sent, and each is told as it is met. s.mu guards the three.
+	refusedHosts []protocol.RefusedHost
+	toldHosts    int
+	hostsTold    bool
 	// roomHeld is what holds the VM where its guest refused its place for
 	// room (guestRoom), sent with its refusal; its start alone, on one
 	// goroutine, writes and reads it.
@@ -860,11 +870,13 @@ type client struct {
 	channel *os.File
 	writeMu sync.Mutex
 	// places are the places it holds, by its own ids; route is its space's
-	// route once admitted; ended says its end has begun, from which no
-	// spawn is held for it. s.mu guards the three.
+	// route once admitted. s.mu guards both.
 	places map[string]*place
 	route  *guard.Route
-	ended  bool
+	// gone closes, under s.mu, as its end begins (endBegins), from which no
+	// place or spawn is held for it: what waits for another's work on its
+	// behalf waits for this beside it.
+	gone chan struct{}
 	// starts counts its spawn starts in flight, each counted before its end
 	// began or not at all (beginStart); its end waits for them (endClient).
 	starts sync.WaitGroup
@@ -877,6 +889,23 @@ type client struct {
 	out     []any
 	drainMu sync.Mutex
 	wake    chan struct{}
+}
+
+// ended is whether c's end has begun.
+func (c *client) ended() bool {
+	select {
+	case <-c.gone:
+		return true
+	default:
+		return false
+	}
+}
+
+// endBegins begins c's end, once, with s.mu held.
+func (c *client) endBegins() {
+	if !c.ended() {
+		close(c.gone)
+	}
 }
 
 type server struct {
@@ -1718,7 +1747,7 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 	}
 	// The resolution may outlast the client's process: a command of a role
 	// whose end has begun never starts.
-	if s.clientEnded(c) {
+	if c.ended() {
 		s.log.Warn("spawn %s refused: role %s's process ended as its hosts resolved", req.ID, c.role.spec.Name)
 		return nil, protocol.CodeInternal
 	}
@@ -1781,7 +1810,7 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 		return sp, code
 	}
 	s.log.Info("spawn %s: uid %d, leader pid %d", sp.id, uid, sp.leader.pid)
-	s.send(c, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
+	s.announce(sp, protocol.NewSpawned(req.ID, sp.id, uid, sp.leader.pid))
 	go s.watchLeader(sp)
 	return sp, ""
 }
@@ -1792,24 +1821,17 @@ func (s *server) startSpawn(c *client, req *protocol.Request, limits admission.L
 func (s *server) beginStart(c *client) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if c.ended {
+	if c.ended() {
 		return false
 	}
 	c.starts.Add(1)
 	return true
 }
 
-// clientEnded reports whether c's end has begun.
-func (s *server) clientEnded(c *client) bool {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return c.ended
-}
-
 // owns reports, with s.mu held, whether c still owns what it starts: its
 // end has not begun (endClient marks it under s.mu), nor the keeper's.
 func (s *server) owns(c *client) bool {
-	return !c.ended && !s.closing.Load()
+	return !c.ended() && !s.closing.Load()
 }
 
 // errNotOwned refuses a start whose role's end, or the keeper's, began
@@ -1829,7 +1851,7 @@ var errNotOwned = errors.New("its role's process, or the keeper, ended as it sta
 func (s *server) hold(sp *spawn) string {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if sp.client.ended {
+	if sp.client.ended() {
 		s.log.Warn("spawn %s refused: role %s's process ended as it started", sp.id, sp.client.role.spec.Name)
 		return protocol.CodeInternal
 	}
@@ -2102,7 +2124,13 @@ func (s *server) launch(sp *spawn, req *protocol.Request, e egress) (string, err
 	}
 	_ = specW.Close()
 	if routes {
-		if code, err := s.admitSpawn(sp, keeperRoute, e); err != nil {
+		s.mu.Lock()
+		whose := ""
+		if p := sp.client.places[sp.place]; p != nil {
+			whose = p.whose.Athanor
+		}
+		s.mu.Unlock()
+		if code, err := s.admitSpawn(sp, whose, keeperRoute, e); err != nil {
 			return code, err
 		}
 	}
@@ -2266,6 +2294,11 @@ func (s *server) reportExit(sp *spawn) {
 		default:
 			c := sp.leader.status.ExitStatus()
 			code = &c
+		}
+		// Who hears of the exit may ask no more of the spawn: what it was
+		// refused comes before.
+		if s.guard != nil {
+			s.guard.Heard()
 		}
 		s.send(sp.client, protocol.NewExited(sp.id, code, sig, memory))
 	})

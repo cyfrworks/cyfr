@@ -285,6 +285,7 @@ pub(super) fn called(rows: &impl ScopedRead, key: &str) -> Result<Option<Changed
 pub(super) fn add(
     rows: &impl ScopedTx,
     definition: &Definition,
+    revision: u64,
     ask: RunId,
 ) -> Result<(), StoreError> {
     let (ask, reached) = (ask.to_string(), json(&definition.at)?);
@@ -294,7 +295,7 @@ pub(super) fn add(
         ("ask_id", Value::Text(&ask)),
         ("reached", Value::Text(&reached)),
         ("patterns", or_null(patterns.as_deref())),
-        ("revision", number(1)),
+        ("revision", number(revision)),
         ("state", Value::Text("unasked")),
         ("reason", Value::Null),
         ("tools_digest", Value::Null),
@@ -304,12 +305,14 @@ pub(super) fn add(
     rows.run(ADD_TOOL_SERVER, row).map(drop)
 }
 
-/// Has the server be as it is defined now, if it is as it was at `seen`.
+/// Has the server be as it is defined now, at `revision`, if it is as it was
+/// at `seen`.
 /// Nobody has asked the server it is now anything, and what the one before
 /// offered is not its own. True when this did.
 pub(super) fn set(
     rows: &impl ScopedTx,
     definition: &Definition,
+    revision: u64,
     seen: u64,
 ) -> Result<bool, StoreError> {
     let reached = json(&definition.at)?;
@@ -319,6 +322,7 @@ pub(super) fn set(
         ("reached", Value::Text(&reached)),
         ("patterns", or_null(patterns.as_deref())),
         ("call_key", or_null(definition.call_key.as_deref())),
+        ("revision", number(revision)),
         ("seen", number(seen)),
     ];
     let set = rows.run(SET_TOOL_SERVER, row)?.0 > 0;

@@ -30,7 +30,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use compendium::Compendium;
 use prima::json::{self, Members, Value, object};
-use prima::locus::host_api::Callback;
+use prima::locus::host_api::{BoundaryRefusal, Callback};
 use prima::locus::instance;
 use prima::task::BoxFuture;
 use prima::{EntryRef, HomeId};
@@ -193,7 +193,7 @@ impl FakeLocus {
         lock(&self.0.plays).insert(reagent.to_owned(), play);
     }
 
-    /// The service its homes' programs run on. A brain or a browser of one
+    /// The service its homes' programs run on. A brain of one
     /// is played with `testkit::programs`.
     pub fn backends(&self) -> &FakeBackends {
         &self.0.backends
@@ -298,8 +298,11 @@ impl Guest {
     }
 
     /// The call itself was refused before anything of the reagent ran.
-    pub async fn is_refused(self, error: &str) -> Reply {
-        let end = [("status", "refused".into()), ("error", error.into())];
+    pub async fn is_refused(self, reason: BoundaryRefusal) -> Reply {
+        let end = [
+            ("status", "refused".into()),
+            ("reason", reason.name().into()),
+        ];
         self.closes(Callback::Fail, end).await
     }
 

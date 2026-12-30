@@ -183,6 +183,14 @@ fn same(val: &Val, json: &Json) -> bool {
     }
 }
 
+fn refusal_kind(case: &serde_json::Value) -> FaultKind {
+    if case["missing"] == true {
+        FaultKind::MissingArgument
+    } else {
+        FaultKind::Invalid
+    }
+}
+
 #[test]
 fn every_types_case_reads_writes_and_refuses_as_the_vector_says() {
     let cases = FIXTURES.vector["types"].as_array().expect("types");
@@ -214,7 +222,7 @@ fn every_types_case_reads_writes_and_refuses_as_the_vector_says() {
             let args = format!(r#"{{"v":{}}}"#, entry(refuse));
             let fault = build(&export, &args).expect_err(&args);
             let path = format!("/v{}", refuse["path"].as_str().expect("path"));
-            assert_eq!(fault.kind, FaultKind::Invalid, "{wit} {args}: {fault:?}");
+            assert_eq!(fault.kind, refusal_kind(refuse), "{wit} {args}: {fault:?}");
             assert_eq!(fault.path, path, "{wit} {args}: {fault:?}");
             assert!(
                 fault.sentence.starts_with(&format!("args{path}: ")),
@@ -281,7 +289,7 @@ fn every_schemas_case_accepts_and_refuses_its_arguments() {
             let fault = build(&export, &args).expect_err(&args);
             assert_eq!(
                 fault.kind,
-                FaultKind::Invalid,
+                refusal_kind(refuse),
                 "{function} {args}: {fault:?}"
             );
             assert_eq!(

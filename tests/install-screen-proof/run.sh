@@ -48,10 +48,10 @@
 # nor the images it names pulled, which only a published release can. Nor does
 # it show the install script going on into cyfr up, which
 # tests/install-verify-test.sh holds with stand-ins. No packet reaches
-# cyfr.run, the account service is the stand-in at https://dir.test in the
-# guest, and the link is off (lib.sh). The person's browser is this machine's
-# Node, which finds the guest's loopback by a port the run's SSH connection
-# forwards.
+# cyfr.run and none asks for tailcat.dev (lib.sh), and the account service is
+# the stand-in at https://dir.test in the guest. The person's browser is this
+# machine's Node, which finds the guest's loopback by a port the run's SSH
+# connection forwards.
 #
 # The setup link's token is in this shell's memory and on its standard inputs
 # alone: a transcript has it taken out (lib.sh, pane_save), no picture is
@@ -284,7 +284,7 @@ first_run() {
 }
 
 # cyfr up once more, in the terminal that started before the docker group. The
-# lines are upWith's (apps/codex/cmd/lifecycle.go), said to whoever sits at
+# lines are runUp's (apps/codex/cmd/lifecycle.go), said to whoever sits at
 # this machine: its private address, and the setup link there.
 SETUP_TOKEN=""
 starts() {
@@ -296,7 +296,7 @@ starts() {
   check "it says CYFR is running, and where" sh -c 'grep -qxF "CYFR is running." "$1" && grep -qxF "  Prism on this computer: $2/" "$1"' sh "$GUEST_DIR/transcript-up.txt" "$HOME_AT"
   SETUP_TOKEN=$(printf '%s\n' "$PANE_SCREEN" | setup_token "$HOME_AT") || SETUP_TOKEN=""
   check "it gives one setup link, at $HOME_AT" test -n "$SETUP_TOKEN"
-  check "its first answer ends on the CYFR app" says up "Your journey awaits in the CYFR app."
+  check "it speaks of no app and of no link but that one" sh -c '! grep -qE "CYFR app|cyfr://" "$1"' sh "$GUEST_DIR/transcript-up.txt"
   pane_step_end up || fail "the terminal was not cleared"
   LINK_SHOWN=""
   [ -n "$SETUP_TOKEN" ] || fail "cyfr up gave no setup link, so nobody can set this CYFR up ($GUEST_DIR/transcript-up.txt)"
@@ -469,10 +469,9 @@ server_install() {
   installs_the_program
   requirements_refused
   first_run
-  step "this tree's images in the guest, its account service in .env, and the link off"
+  step "this tree's images in the guest, and its account service in .env"
   candidate_images_load
   home_settings
-  link_off
   starts
   again_in_that_terminal
   first_person
