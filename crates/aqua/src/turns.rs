@@ -36,9 +36,10 @@ use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, DROP_ALL_SETTLED,
     DROP_LIVE, DROP_SETTLED, EVENTS, LAST_STEP, LAST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER,
-    MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned, SAVE_TURN, SET_LIVE,
-    SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN, STOPPED_TURN, SettledRow,
-    StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer, json as written, maybe,
+    MessageRow, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned, READ_IN_SESSION, ReadRow,
+    SAVE_TURN, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURN, STEP_OF_CARD, STEP_OF_RUN,
+    STOPPED_TURN, SettledRow, StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer,
+    json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -918,6 +919,10 @@ impl Turns<'_, '_, '_> {
     /// and the posts of it the program has and may not have answered. One
     /// that is `fresh`, or another than the turn had, was told nothing of
     /// what was said in the thread: whatever the one before it heard.
+    ///
+    /// Any other knows what it was told in each turn it thought for, also
+    /// where no message says so. Before the turn hears a word of it, the turn
+    /// has read all that those had.
     pub(crate) fn note_session(
         &self,
         of: &Open,
@@ -928,6 +933,10 @@ impl Turns<'_, '_, '_> {
         let mut turn = self.turn(of.turn)?;
         if fresh || turn.brain_session.as_deref() != Some(session) {
             (turn.heard, turn.unheard) = (Seq(0), 0);
+        }
+        let of = [("session", Value::Text(session))];
+        for ReadRow(read) in self.rows.many(READ_IN_SESSION, of)? {
+            turn.state.read_scopes.absorb(&read);
         }
         turn.brain_session = Some(session.to_owned());
         turn.posts = posts;

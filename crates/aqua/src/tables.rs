@@ -124,6 +124,8 @@ arca::statements! { AquaTables;
         ORDER BY t.stopped_at DESC LIMIT 1";
     OPEN_FENCE = query "SELECT t.fence, t.read_scopes, t.thread_id, t.beside, t.standing_id
         FROM own_aqua_turns t WHERE t.turn_id = :turn AND t.live = 1";
+    READ_IN_SESSION = query "SELECT DISTINCT t.read_scopes FROM own_aqua_turns t
+        WHERE t.brain_session = :session";
     LAST_CHANGE = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
         WHERE t.thread_id = :thread ORDER BY t.seq DESC LIMIT 1";
     CHANGES_AFTER = query "SELECT t.seq, t.turn_id, t.shown FROM own_aqua_turns t
@@ -533,6 +535,15 @@ impl Record for FenceRow {
             beside: unless_null(row, "beside", || parsed(row, "beside"))?,
             standing: unless_null(row, "standing_id", || parsed(row, "standing_id"))?,
         })
+    }
+}
+
+/// What some turn has drawn on.
+pub(crate) struct ReadRow(pub(crate) ScopeSet);
+
+impl Record for ReadRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        read_json(row, "read_scopes").map(Self)
     }
 }
 

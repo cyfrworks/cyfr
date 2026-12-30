@@ -312,6 +312,7 @@ A person's Aqua acts for them in a shared thread strictly under their live seat,
 - It reads only shared threads in which its person is currently seated, each read through a `SharedRead` backed by a `SeatCheck`.
 - Nothing leaves an athanor for a shared thread except lines the person says aloud, what they draw and press on its canvas, and what their Aqua says, places, or draws there during an active step of a standing turn.
 - `read_scopes` grows with every `ToolResult`, every `CardRaised`, every recall, and every stored row loaded (§3.4).
+- **A program's session keeps its sources.** A program remembers all it was told in its session, also what no message of the thread says. Before a turn hears anything of a program that goes on with a session, the `read_scopes` of every turn that session was used in are added to its own, a turn that goes on from a card included.
 - A question asked beside a shared thread sets `beside`. That turn—and all work it starts—reaches only that thread: it posts to no other thread, draws on no other shared canvas, and its Memory items carry that thread's scope.
 
 **The commit is the authority.** Every `SayAloud` and shared `PlaceCard` commits in a single transaction that verifies all three checks in the same snapshot:
