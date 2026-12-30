@@ -83,7 +83,7 @@ func (d *stateDocker) Run(ctx context.Context, c access.Call) (access.Result, er
 		fmt.Fprintln(f, strings.Join(c.Args, " "))
 		f.Close()
 	}
-	project := access.ProjectName(".")
+	project := projectName(".")
 	cs := d.load()
 	if res, ok := homeAnswers(c); ok {
 		return res, nil
@@ -165,7 +165,7 @@ func interruptedSwitch(t *testing.T) (*stateDocker, string, string) {
 			t.Fatal(err)
 		}
 	}
-	project := access.ProjectName(".")
+	project := projectName(".")
 	docker.save(map[string]stateContainer{project + "-cyfr-1": {Service: access.CyfrService, State: "running"}})
 
 	stdout, stderr, status := runAsCyfr(t, "real-state-kill", dir, "access", "browser", "domain", "--domain", "cyfr.example.com", "--yes")
@@ -229,7 +229,7 @@ func recoveredUp(t *testing.T, docker *stateDocker, id, out string) {
 		t.Errorf("cyfr up did not report the recovered change before its own start:\n%s", out)
 	}
 
-	e, err := access.Open(".", docker)
+	e, err := access.Open(".", marked(docker))
 	if err != nil {
 		t.Fatal(err)
 	}

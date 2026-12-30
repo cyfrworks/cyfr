@@ -11,6 +11,7 @@ import { test } from "node:test";
 import { type Home, portTransport } from "../src/bridge.ts";
 import type { Ground } from "../src/parts.ts";
 import { People } from "../src/people.ts";
+import { threadView } from "../src/thread-view.ts";
 import { Threads } from "../src/threads.ts";
 import { workspace } from "../src/workspace.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
@@ -268,6 +269,312 @@ test("an acknowledgement clears the sent draft after the composer was closed", a
   assert.equal(reopened.body.classed("composer")[0]?.tagged("textarea")[0]?.value, "");
 });
 
+test("the thread that is opened is read anew wherever in the list it is, and what was loaded stays", async () => {
+  const name = (nth: number) => THREAD.replace("8798", nth.toString(16).padStart(4, "0"));
+  let retired = false;
+  /** Sixty threads, the newest first, and Scout's near the end: past what one answer holds. */
+  const all = () => Array.from({ length: 60 }, (_, at) => 0x9fff - at).map((nth) => ({ id: name(nth), kind: nth === 0x9fff - 55 ? "crew" : "workspace", ...(nth === 0x9fff - 55 ? { member: "Scout", ...(retired ? { retired } : {}) } : {}), title: nth === 0x9fff - 55 ? "Finds" : `Work ${nth}`, archived: false, at: 1 }));
+  const kernel = new FakeKernel({
+    "thread.list": ({ before, archived }: Json) => {
+      const found = archived ? [] : all().filter(({ id }) => before === undefined || id < before);
+      return { threads: { threads: found.slice(0, 50), ...(found.length > 50 ? { next: found[49]?.id } : {}) } };
+    },
+    "shared_thread.list": { threads: { threads: [], more: false } },
+  });
+  page();
+  let changes = 0;
+  const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => void changes++);
+  await threads.read();
+  await threads.read(true);
+  const finds = name(0x9fff - 55);
+  const listed = () => all().filter(({ id }) => threads.stands(id).listed).length;
+  assert.deepEqual([listed(), threads.stands(finds).listed?.retired], [60, undefined]);
+  const opens = async () => {
+    threads.show({ page: "thread", thread: finds });
+    for (let turn = 0; turn < 5; turn++) await settle();
+    return [threads.stands(finds).listed?.retired, listed()];
+  };
+  retired = true;
+  assert.deepEqual(await opens(), [true, 60]);
+  threads.show({ page: "settings", section: "aqua" });
+  retired = false;
+  assert.deepEqual(await opens(), [undefined, 60]);
+  assert.ok(changes >= 4);
+
+  // Opened by its address, before anything of so long ago was loaded.
+  const fresh = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => {});
+  await fresh.read();
+  retired = true;
+  fresh.show({ page: "thread", thread: finds });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([fresh.stands(finds).listed?.member, fresh.stands(finds).listed?.retired], ["Scout", true]);
+});
+
+/** The thread with Ada as the list has it, and what is said in it, seen through the workspace. */
+async function withAda(was: Json, answers: Json = {}) {
+  const CREW = THREAD.replace("8798", "8797");
+  const row = (more: Json) => ({ id: CREW, kind: "crew", member: "Ada", title: "Words", archived: false, at: 1, ...more });
+  const rows = (...found: Json[]) => ({ threads: { threads: found } });
+  Object.assign(answers, { "thread.list": rows(row(was)), "message.send": { sent: { message: "m1", seq: 1, thread: CREW } } });
+  const at = await opened(1200, answers);
+  const { body, asked, turns } = at;
+  const composer = () => body.classed("composer")[0] as Page;
+  const words = () => composer().tagged("textarea")[0] as Page;
+  return {
+    ...at, answers, row, rows, words, composer, CREW,
+    link: () => (body.classed("threads")[0] as Page).button("Words (Ada)"),
+    type(text: string) {
+      words().value = text;
+      words().dispatch("input");
+    },
+    /** Both ways to send, and what left by them. */
+    async sends() {
+      composer().button("Send").click();
+      words().dispatch("keydown", { key: "Enter" });
+      await turns();
+      return asked("message.send").length;
+    },
+    waits: () => (composer().classed("waits")[0] as Page).textContent,
+    told: () => (body.classed("turn")[0] as Page).textContent,
+  };
+}
+const INSTEAD = "Ada is retired: your Aqua answers what you say here.";
+const FINDING = "Finding out who answers here…";
+
+test("nothing is sent in the thread of one of the crew until it is known who answers, and what was written stays", async () => {
+  for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
+    const { answers, row, rows, link, type, sends, waits, told, words, composer, asked, turns, press, CREW } = await withAda(was);
+    await press("Settings");
+    const held = later<unknown>();
+    answers["thread.list"] = held.promise;
+    link().click();
+    await turns();
+    type("What do you think?");
+    assert.deepEqual([await sends(), words().value, waits(), told()], [0, "What do you think?", FINDING, ""]);
+    // It can be written meanwhile, and files put with it.
+    assert.deepEqual([composer().button("Send").disabled, words().disabled ?? false, composer().button("Attach files").disabled ?? false], [true, false, false]);
+    type("What do you think of it?");
+    held.resolve(rows(row(now)));
+    await turns();
+    // The earlier presses send nothing now that it is known.
+    assert.deepEqual([asked("message.send"), words().value, waits(), told()], [[], "What do you think of it?", "", says]);
+    await press("Send", composer());
+    assert.deepEqual([asked("message.send"), words().value], [[{ thread: CREW, body: "What do you think of it?" }], ""]);
+  }
+});
+
+test("where it could not be found out who answers that is said, and asked again when its person has it asked", async () => {
+  for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
+    const { answers, row, rows, link, type, sends, waits, told, words, composer, press, turns } = await withAda(was);
+    await press("Settings");
+    answers["thread.list"] = undefined;
+    link().click();
+    await turns();
+    type("What do you think?");
+    const REFUSED = "It could not be found out who answers here, so nothing can be sent. No thread.list.Try again";
+    assert.deepEqual([await sends(), words().value, waits(), told()], [0, "What do you think?", REFUSED, ""]);
+    // Refused once more it is offered once more.
+    await press("Try again", composer());
+    assert.deepEqual([await sends(), waits()], [0, REFUSED]);
+    // It is among those of nobody here.
+    answers["thread.list"] = rows();
+    await press("Try again", composer());
+    assert.deepEqual([await sends(), waits()], [0, REFUSED.replace("No thread.list.", "This thread is not among yours.")]);
+    answers["thread.list"] = rows(row(now));
+    await press("Try again", composer());
+    assert.deepEqual([words().value, waits(), told()], ["What do you think?", "", says]);
+    assert.equal(document.activeElement, words());
+    assert.equal(await sends(), 1);
+  }
+});
+
+test("a key that is held while it is found out who answers sends nothing, and one that is pressed anew does", async () => {
+  for (const [was, now, says] of [[{}, { retired: true }, INSTEAD], [{ retired: true }, {}, ""]] as const) {
+    for (const from of ["composer", "Try again"]) {
+      const { answers, row, rows, link, type, waits, told, words, composer, asked, press, turns } = await withAda(was);
+      const enter = async (how: Json = {}) => (words().dispatch("keydown", { key: "Enter", ...how }), turns());
+      await press("Settings");
+      const held = later<unknown>();
+      answers["thread.list"] = from === "composer" ? held.promise : undefined;
+      link().click();
+      await turns();
+      type("What do you think?");
+      if (from === "composer") await enter();
+      else {
+        // Enter on the button presses it, and goes on in the composer, which has the focus then.
+        answers["thread.list"] = held.promise;
+        await press("Try again", composer());
+        assert.equal(document.activeElement, words());
+      }
+      assert.equal(waits(), FINDING);
+      await enter({ repeat: true });
+      held.resolve(rows(row(now)));
+      await turns();
+      await enter({ repeat: true });
+      assert.deepEqual([asked("message.send"), words().value, waits(), told()], [[], "What do you think?", "", says], from);
+      await enter({ shiftKey: true });
+      assert.equal(asked("message.send").length, 0);
+      await enter();
+      assert.deepEqual([asked("message.send").length, words().value], [1, ""], from);
+    }
+  }
+});
+
+test("one's own thread that could not be read can be written in once it is read, by the list or by asking again", async () => {
+  for (const by of ["the list", "Try again"]) {
+    const made = { id: THREAD.replace("8798", "879a"), kind: "workspace", title: "Plans", archived: false, at: 1 };
+    const { answers, rows, waits, words, type, sends, composer, heading, body, press } = await withAda({}, { "thread.create": { created: { thread: made.id } } });
+    const list = body.classed("threads")[0] as Page;
+    answers["thread.list"] = rows();
+    await press("Show those put away");
+    answers["thread.list"] = undefined;
+    (list.tagged("input")[0] as Page).value = "Plans";
+    await press("New thread", list);
+    type("The first of them");
+    assert.equal(await sends(), 0);
+    assert.match(waits(), /^It could not be found out who answers here/);
+    answers["thread.list"] = rows(made);
+    if (by === "the list") await press("Show those in use");
+    else await press("Try again", composer());
+    assert.deepEqual([heading(), waits(), words().value, composer().button("Send").disabled], ["Plans", "", "The first of them", false], by);
+    assert.equal(await sends(), 1, by);
+  }
+});
+
+test("who answers is asked again once a home that was out of reach is back", async () => {
+  const { answers, row, rows, link, type, sends, waits, told, home, turns } = await withAda({});
+  link().click();
+  await turns();
+  assert.equal(waits(), "");
+  type("Are you there?");
+  const held = later<unknown>();
+  answers["thread.list"] = held.promise;
+  home("lost");
+  home("live");
+  await turns();
+  assert.deepEqual([await sends(), waits()], [0, FINDING]);
+  held.resolve(rows(row({ retired: true })));
+  await turns();
+  assert.deepEqual([waits(), told(), await sends()], ["", INSTEAD, 1]);
+});
+
+test("a thread that is in no list yet says whose it is before anything is sent in it", async () => {
+  const { answers, row, rows, link, type, sends, waits, body, heading, press, turns } = await withAda({});
+  const opens = link();
+  answers["thread.list"] = rows();
+  await press("Show those put away");
+  const held = later<unknown>();
+  answers["thread.list"] = held.promise;
+  opens.click();
+  await turns();
+  type("Hello");
+  assert.deepEqual([await sends(), waits()], [0, FINDING]);
+  held.resolve(rows(row({ archived: true })));
+  await turns();
+  const head = body.classed("thread-head")[0] as Page;
+  assert.deepEqual([heading(), head.tagged("p")[0]?.textContent, (head.tagged("input")[0] as Page).value], ["Words", "Ada", "Words"]);
+  assert.ok(head.button("Bring back"));
+  assert.equal(await sends(), 1);
+});
+
+test("a thread that was opened before the list has it is called as any other once it is read, and what is typed for its title stays", async () => {
+  const BOB = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const everyone = { everyone: { more: false, people: [{ person: BOB }] as { person: string; name?: string }[] } };
+  const row = { thread: SHARED, archived: false, aqua_listens: true, seated: 2, others: [BOB] };
+  const own = { id: THREAD.replace("8798", "879a"), kind: "workspace", title: "Plans", archived: false, at: 1 };
+  const [none, NAMELESS] = [{ threads: { threads: [], more: false } }, `Someone (…${BOB.slice(-4)})`];
+  for (const [kind, was, says] of [
+    ["pair", { ...row, kind: "pair" }, [NAMELESS, `With ${NAMELESS}`, ""]],
+    ["pair", { ...row, kind: "pair", title: "Plans" }, ["Plans", `With ${NAMELESS}`, "Plans"]],
+    ["group", { ...row, kind: "group", title: "@bob" }, ["@bob", "Group", "@bob"]],
+    ["own", own, ["Plans", undefined, "Plans"]],
+  ] as const) {
+    for (const typed of ["", "Mine"]) {
+      const [op, there] = kind === "own" ? (["thread.list", { threads: { threads: [was] } }] as const) : (["shared_thread.list", { threads: { threads: [was], more: false } }] as const);
+      const answers: Json = { "shared_thread.list": none, "shared_thread.everyone": everyone, "thread.list": none, [op]: none };
+      // A run was started in it, and leads there: the list has nothing of it.
+      const run = { ...reads("run.get", {})?.run.run, thread: was === own ? own.id : SHARED };
+      Object.assign(answers, { "run.list": { runs: { runs: [run] } }, "run.get": { run: { run, uncertain: [] } } });
+      const { body, press, heading } = await opened(1200, answers);
+      await press("Automation");
+      await press("Details", body.classed("page")[0]);
+      await press("Open the thread");
+      const head = () => body.classed("thread-head")[0] as Page;
+      const title = () => head().tagged("input")[0] as Page;
+      const before = [heading(), head().classed("with").length, title().value];
+      assert.deepEqual(before, [kind === "own" ? "Thread" : "Shared thread", 0, ""], kind);
+      if (typed) title().value = typed;
+      const field = title();
+      answers[op] = there;
+      await press("Show those put away");
+      await press("Show those in use");
+      assert.deepEqual([heading(), head().classed("with")[0]?.textContent, title().value], [...says.slice(0, 2), typed || says[2]], kind);
+      assert.equal(title(), field);
+      assert.equal(head().tagged("h1").length, 1);
+    }
+  }
+});
+
+test("a name that comes late is said in the head of a thread that was opened before the list had it", async () => {
+  const BOB = "usr_01a09fee-045b-770b-b745-a62792bb8790";
+  const kernel = new FakeKernel({ "shared_thread.everyone": { everyone: { more: false, people: [{ person: BOB }] } }, "shared_thread.people": { people: { people: [BOB], more: false } } });
+  const ground = { kernel: kernel.as, people: new People(kernel.as), asks: {}, posture: () => "desk", go() {} } as unknown as Ground;
+  await ground.people.refresh();
+  const view = threadView(ground, { known() {}, changed() {}, async update() {} }, SHARED);
+  page().append(view.element as unknown as Page);
+  const head = () => [(view.element as unknown as Page).tagged("h1")[0]?.textContent, (view.element as unknown as Page).classed("with")[0]?.textContent];
+  view.stands({ with: BOB, kind: "pair" });
+  kernel.answers["shared_thread.everyone"] = { everyone: { more: false, people: [{ person: BOB, name: "bob" }] } };
+  await ground.people.refresh();
+  assert.deepEqual(head(), ["@bob", "With @bob"]);
+  // Titled by somebody, it says with whom still.
+  view.stands({ title: "Plans", with: BOB, kind: "pair" });
+  assert.deepEqual(head(), ["Plans", "With @bob"]);
+  view.end?.();
+});
+
+test("in today's thread, one's own and a shared one nobody waits for who answers", async () => {
+  const garden = { thread: SHARED, kind: "group", archived: false, aqua_listens: true, title: "Garden" };
+  const answers: Json = { "message.send": { sent: { message: "m1", seq: 1, thread: THREAD } }, "shared_thread.list": { threads: { threads: [garden], more: false } } };
+  const { body, press, asked } = await opened(1200, answers);
+  let sent = 0;
+  for (const label of ["Today", "Move the blog", "Garden"]) {
+    answers["thread.list"] = later<unknown>().promise;
+    await press(label);
+    const words = body.classed("composer")[0]?.tagged("textarea")[0] as Page;
+    words.value = "hello";
+    words.dispatch("input");
+    await press("Send");
+    assert.equal(asked("message.send").length, ++sent, label);
+  }
+});
+
+test("a list that was asked for before the open thread was read says nothing over what that found", async () => {
+  page();
+  const row = { id: THREAD, kind: "crew", member: "Ada", title: "Words", archived: false, at: 1 };
+  const answer = (one: Json) => ({ threads: { threads: [one] } });
+  const kernel = new FakeKernel({ "thread.list": answer(row), "shared_thread.list": { threads: { threads: [], more: false } } });
+  const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => {});
+  await threads.read();
+  const [older, newer] = [later<unknown>(), later<unknown>()];
+  kernel.answers["thread.list"] = () => older.promise;
+  const reading = threads.read();
+  kernel.answers["thread.list"] = answer({ ...row, retired: true });
+  threads.show({ page: "thread", thread: THREAD });
+  for (let turn = 0; turn < 5; turn++) await settle();
+  older.resolve(answer(row));
+  await reading;
+  assert.deepEqual([threads.stands(THREAD).answers, threads.stands(THREAD).listed?.retired], ["known", true]);
+  // One that is asked for meanwhile has the thread read once more, whichever answers first.
+  kernel.answers["thread.list"] = () => newer.promise;
+  threads.show({ page: "thread", thread: THREAD });
+  kernel.answers["thread.list"] = answer(row);
+  await threads.read();
+  newer.resolve(answer({ ...row, retired: true }));
+  for (let turn = 0; turn < 5; turn++) await settle();
+  assert.deepEqual([threads.stands(THREAD).answers, threads.stands(THREAD).listed?.retired], ["known", undefined]);
+});
+
 test("an earlier acknowledgement preserves the draft written in a newer composer", async () => {
   const ack = later<unknown>();
   const openedHere = await opened(1200, { "message.send": ack.promise });
@@ -462,13 +769,16 @@ test("a shared thread that is begun here stands in the one list, beside a person
 test("a thread is begun with whoever is chosen by name: several who are seated as it is made, or one alone", async () => {
   const [bob, eve] = ["usr_01a09fee-045b-770b-b745-a62792bb8790", "usr_01a09fee-045b-770b-b745-a62792bb8791"];
   const paired = SHARED.replace(/.$/, "9");
+  // Eve came in after the page read who is here, and is there the first time the list is opened.
+  const everyone = { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }], more: false };
   const answers: Record<string, unknown> = {
-    "shared_thread.everyone": { everyone: { people: [{ person: ME, name: "me" }, { person: bob, name: "bob" }, { person: eve, name: "eve" }], more: false } },
+    "shared_thread.everyone": { everyone },
     "shared_thread.pair": { paired: { thread: paired } },
   };
   const { body, press, heading, asked, turns } = await opened(1200, answers);
   const list = body.classed("threads")[0] as Page;
   const folded = list.classed("new-thread")[0] as Page & { open: boolean };
+  everyone.people.push({ person: eve, name: "eve" });
   folded.open = true;
   folded.dispatch("toggle");
   await turns();
@@ -488,6 +798,20 @@ test("a thread is begun with whoever is chosen by name: several who are seated a
   await press("New thread", folded);
   assert.deepEqual([asked("shared_thread.create"), heading(), taken()], [[{ title: "Plans", people: [eve, bob] }], "Plans", []]);
   assert.ok(list.button("PlansWith @eve, @bob"));
+
+  // A group begins with whoever was chosen for it, or not at all: one who left meanwhile is taken off first.
+  picks(kind, "shared");
+  (folded.tagged("input")[0] as Page).value = "Garden";
+  for (const person of [bob, eve]) picks(seats, person);
+  everyone.people = everyone.people.filter(({ person }) => person !== eve);
+  folded.open = true;
+  folded.dispatch("toggle");
+  await turns();
+  await press("New thread", folded);
+  assert.deepEqual([asked("shared_thread.create").length, taken(), folded.classed("trouble")[0]?.textContent], [1, ["@bob ×", "Not in this list any more ×"], "Take off whoever says “Not in this list any more”, or choose again."]);
+  folded.button("Not in this list any more ×").click();
+  await press("New thread", folded);
+  assert.deepEqual(asked("shared_thread.create").at(-1), { title: "Garden", people: [bob] });
 
   // With one person: nobody is asked for until someone is chosen.
   picks(kind, "pair");

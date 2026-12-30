@@ -75,7 +75,7 @@ impl Consumer for Wake {
             asked: Some(record.seq()),
         };
         messages::note(&rows, ThreadRef::Own(thread), &by, &note.note)?;
-        let next = engine.turns(tx, &rows).begin(thread)?;
+        let next = engine.turns(tx, &rows).begins_next(thread)?;
         engine.starts_after(tx, next.into_iter().collect());
         Ok(Reaction::Done)
     }
@@ -106,7 +106,7 @@ fn used<'x>(
         asked: Some(record.seq()),
     };
     messages::note(rows, ThreadRef::Own(thread), &by, &pressed::said(&told))?;
-    let next = engine.turns(tx, rows).begin(thread)?;
+    let next = engine.turns(tx, rows).begins_next(thread)?;
     engine.starts_after(tx, next.into_iter().collect());
     Ok(Reaction::Done)
 }

@@ -14,7 +14,7 @@ import { type Credential, type Destination, type Held, destinationOf, documentOf
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
 import { type Outcome, unreadable } from "./sync.ts";
 import { byLines, bySpaces, byWords } from "../../shared/src/lists.ts";
-import { type Choice, type Names, type Sits, apart, called as calledHere, sharedThreads } from "../../shared/src/names.ts";
+import { type Choice, type Names, type Sits, apart, called as calledHere, sharedThreads, titled } from "../../shared/src/names.ts";
 import { isObject } from "./wire/port.ts";
 import { refused } from "./wire/rejection.ts";
 
@@ -63,6 +63,7 @@ const BUNDLED = 16;
 /** A chat app this CYFR has no bridge to, as `channel.list` calls it: its person's own script or app, which calls with a token. */
 const OWN = "external";
 const NOTHING = "You have nothing to share yet. What can be shared is an API key that code may not see: store one under Credentials first.";
+const NARROW = "Whoever uses one could reach everything at its address. Name a path below / for it under Credentials first, such as /v1.";
 const CHOOSE = "Choose one";
 const NO_BOT = "Add your bot's token as a credential first.";
 /** What a token of one's own is let to: what any paired chat is. */
@@ -78,12 +79,25 @@ const line = (attributes: Record<string, string> = {}) => el("input", { autocomp
 /** A field for a secret: no keyboard learns it, and nothing checks how it is spelled. */
 const hidden = () => line({ type: "password", required: "", autocorrect: "off", autocapitalize: "none", spellcheck: "false" });
 const choice = (options: [value: string, label: string][]) => el("select", {}, ...options.map(([value, label]) => el("option", { value }, label)));
-/** A choice of one among what a home lists, by what each is called: none is made for its person. */
-const among = (options: Choice[]) => {
-  const made = choice([["", CHOOSE], ...apart(options, [CHOOSE])]);
-  made.required = true;
+/** Has `select` offer `options` by what each is called: none is chosen for its person, and what they chose stays while it is there. */
+function offers(select: HTMLSelectElement, options: readonly Choice[]): void {
+  const chosen = select.value;
+  select.replaceChildren(...[["", CHOOSE] as Choice, ...options].map(([value, label]) => el("option", { value }, label)));
+  select.value = options.some(([of]) => of === chosen) ? chosen : "";
+}
+/** A choice of one among what a home lists. */
+const among = (options: readonly Choice[]) => {
+  const made = el("select", { required: "" });
+  offers(made, options);
   return made;
 };
+/** What a share is made of, as its home lists it: `wide` is what has to be narrowed before it is shared. */
+interface Shareable {
+  what: readonly Choice[];
+  wide: readonly Choice[];
+  person: readonly Choice[];
+  thread: readonly Choice[];
+}
 
 export class Forms {
   readonly dialog = el("dialog", { class: "form", "aria-labelledby": "form-title" });
@@ -267,9 +281,8 @@ export class Forms {
     if (!providers?.length) this.status.textContent = providers ? NO_PROVIDER : "The providers could not be read. Close this and try again.";
   }
 
-  /** Asks which credential to share and who may use it: one person, a shared thread's members, or everyone here. Each is chosen by what it is called. */
-  async share(called?: AbortSignal): Promise<Filled> {
-    const before = this.#open;
+  /** What can be shared, who is here and which threads its person sits in, each by what it is called now, or nothing where not all of it was read. */
+  async #shareable(): Promise<Shareable | undefined> {
     const calls = this.#confirmations;
     const [entries, own, everyone, threads] = await Promise.all([
       calls.list("vault.list", "entries", "entry"),
@@ -277,40 +290,73 @@ export class Forms {
       calls.list("shared_thread.everyone", "everyone", "person", "people"),
       calls.list("shared_thread.list", "threads", "thread"),
     ]);
-    // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
-    if (called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
     const mine = "ok" in own && isObject(own.ok) && isObject(own.ok.athanor) ? own.ok.athanor.person : undefined;
-    if (!entries || !everyone || !threads || typeof mine !== "string") return this.ask("Share", "What you have and who is here could not be read. Close this and try again.", [], undefined, called);
-    // What a home shares is a key that runs send and no code sees.
-    const held = entries.filter(({ kind, state, disclosable }) => kind === "api_key" && state === "live" && disclosable !== true);
-    if (held.length === 0) return this.ask("Share", NOTHING, [], undefined, called);
+    if (!entries || !everyone || !threads || typeof mine !== "string") return undefined;
     const names: Names = new Map(everyone.map(({ person, name }) => [String(person), typeof name === "string" ? name : undefined]));
     const name = (person: string) => calledHere(person, names, mine);
-    const what = among(held.map(({ entry, name, hosts }) => [String(entry), `${String(name)}, sent to ${(hosts as string[]).join(", ")}`]));
-    const people = [...names.keys()].filter((person) => person !== mine).map((person): Choice => [person, name(person)]).sort(([, one], [, other]) => one.localeCompare(other));
-    const whom = { person: among(people), thread: among(sharedThreads(threads as unknown as Sits[], name)) };
+    // The home says of each whether it can be shared. One that has to be narrowed first is shown with that, and is no choice.
+    const offered = apart(entries.filter(({ shareable }) => shareable !== undefined).map(({ entry, name, hosts }) => [String(entry), `${titled(String(name)) ?? "No name"}, sent to ${(hosts as string[]).join(", ")}`]), [CHOOSE]);
+    const isWide = (of: string) => entries.some(({ entry, shareable }) => entry === of && shareable !== "now");
+    return {
+      what: offered.filter(([of]) => !isWide(of)),
+      wide: offered.filter(([of]) => isWide(of)),
+      person: apart([...names.keys()].filter((person) => person !== mine).map((person): Choice => [person, name(person)]).sort(([, one], [, other]) => one.localeCompare(other)), [CHOOSE]),
+      thread: apart(sharedThreads(threads as unknown as Sits[], name), [CHOOSE]),
+    };
+  }
+
+  /**
+   * Asks which credential to share and who may use it: one person, a shared
+   * thread's members, or everyone here. Each is chosen by what it is called.
+   * All of it is read once more as the form is sent: where what was chosen is
+   * gone, or is called something else by now, nothing is sent, and its person
+   * looks again.
+   */
+  async share(called?: AbortSignal): Promise<Filled> {
+    const before = this.#open;
+    let held = await this.#shareable();
+    // Another form or a card came meanwhile, or the session ended: this one is opened over neither, nor after it.
+    if (called?.aborted || this.asked() || this.#open !== before) return { state: "closed" };
+    if (!held) return this.ask("Share", "What you have and who is here could not be read. Close this and try again.", [], undefined, called);
+    const narrowed = ({ wide }: Shareable) => wide.map(([, words]) => el("li", {}, words));
+    if (held.what.length === 0) return this.ask("Share", held.wide.length > 0 ? `Nothing you have can be shared as it is. ${NARROW}` : NOTHING, held.wide.length > 0 ? [el("ul", {}, ...narrowed(held))] : [], undefined, called);
+    const [what, person, thread] = [among(held.what), among(held.person), among(held.thread)];
     const audience = choice([["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
-    const who = el("div");
+    const [who, wide] = [el("div"), el("div")];
     const chosen = () => {
       const of = audience.value;
       this.status.textContent = "";
-      if (of === "person") who.replaceChildren(people.length > 0 ? field("Who", whom.person) : el("p", {}, "Nobody else is here yet."));
-      else if (of === "thread") who.replaceChildren(threads.length > 0 ? field("Which thread", whom.thread) : el("p", {}, "You sit in no shared thread."));
+      if (of === "person") who.replaceChildren(held?.person.length ? field("Who", person) : el("p", {}, "Nobody else is here yet."));
+      else if (of === "thread") who.replaceChildren(held?.thread.length ? field("Which thread", thread) : el("p", {}, "You sit in no shared thread."));
       else who.replaceChildren();
     };
+    const shows = (now: Shareable) => {
+      for (const [select, options] of [[what, now.what], [person, now.person], [thread, now.thread]] as const) offers(select, options);
+      wide.replaceChildren(...(now.wide.length > 0 ? [el("p", {}, `Not to be shared as they are. ${NARROW}`), el("ul", {}, ...narrowed(now))] : []));
+      chosen();
+    };
     audience.addEventListener("change", chosen);
-    chosen();
+    shows(held);
+    const missing = (message: string): Outcome => ({ refusal: refused("invalid_argument", "missing", message) });
     return this.ask(
       "Share",
       "They can use it and never see what it holds. You can end the share at any time.",
-      [field("What", what), field("With", audience), who],
-      async () => {
+      [field("What", what), field("With", audience), who, wide],
+      async (live) => {
         const of = audience.value;
-        if (!what.value) return { refusal: refused("invalid_argument", "missing", "Choose what to share first.") };
-        if (of === "everyone") return calls.call("share.create", { subject: what.value, audience: { everyone: {} } });
-        const to = (of === "thread" ? whom.thread : whom.person).value;
-        if (!to) return { refusal: refused("invalid_argument", "missing", "Choose who to share it with first.") };
-        return calls.call("share.create", { subject: what.value, audience: of === "thread" ? { thread: to } : { person: to } });
+        const to = of === "person" ? person : of === "thread" ? thread : undefined;
+        if (!what.value) return missing("Choose what to share first.");
+        if (to && !to.value) return missing("Choose who to share it with first.");
+        const words = ({ what: whats, person, thread }: Shareable) => [whats.find(([one]) => one === what.value)?.[1], to && (of === "person" ? person : thread).find(([one]) => one === to.value)?.[1]];
+        const [was, now] = [words(held as Shareable), await this.#shareable()];
+        if (!live()) return missing("Nothing was sent.");
+        if (!now) return missing("What you have and who is here could not be read again. Nothing was sent. Try again.");
+        const is = words(now);
+        held = now;
+        shows(now);
+        if (is[0] === undefined || (to && is[1] === undefined)) return missing("What you chose is not there any more. Nothing was sent. Choose again.");
+        if (is[0] !== was[0] || is[1] !== was[1]) return missing("What you chose is called something else by now. Nothing was sent. Look at it again, and then continue.");
+        return this.#confirmations.call("share.create", { subject: what.value, audience: to === undefined ? { everyone: {} } : of === "thread" ? { thread: to.value } : { person: to.value } });
       },
       called,
     );

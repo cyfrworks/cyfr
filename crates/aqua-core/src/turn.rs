@@ -315,6 +315,9 @@ pub struct TurnState {
     /// The transcript prefix from before the messages this turn answers.
     #[serde(default)]
     pub history: usize,
+    /// Whether a model request of this turn left out earlier person messages.
+    #[serde(default)]
+    pub omitted_history: bool,
     pub transcript: Transcript,
     /// What the brain has said so far of the answer it is giving.
     pub saying: Delta,

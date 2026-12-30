@@ -123,10 +123,22 @@ func (r *restorer) butTheirs() string {
 	return ", but for " + strings.Join(theirs, " and ") + ", which somebody changed since and which is left so"
 }
 
-// lastLook refuses, before the first part of CYFR is replaced, where somebody saved
-// a file of its folder since, one the snapshot has not among them: the parts would come under another configuration than
-// the one that was checked with them.
+// lastLook refuses, before the first part of CYFR is replaced, where the project is
+// no longer this folder's, or this computer has another CYFR by now beside a folder
+// that held none, or somebody saved a file of the folder since, one the snapshot
+// has not among them: the parts would come under another configuration than the one
+// that was checked with them.
 func (r *restorer) lastLook() error {
+	ctx, cancel := r.detached(composeRunTimeout)
+	defer cancel()
+	if err := r.engine.CheckOwner(ctx); err != nil {
+		return engineFailure(err)
+	}
+	if r.headless || r.barredBy != "" {
+		if err := refuseBesideAnother(ctx, r.snap); err != nil {
+			return err
+		}
+	}
 	if err := refuseBeside(r.snap); err != nil {
 		return err
 	}

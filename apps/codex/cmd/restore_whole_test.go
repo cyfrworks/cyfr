@@ -140,7 +140,7 @@ func TestARestorePutsBackWhatItCheckedWhateverBecomesOfTheSnapshot(t *testing.T)
 			}
 			for at, want := range map[string]string{
 				filepath.Join(volume, filepath.FromSlash(signIn)): "token-of-the-program",
-				databaseAt: sqliteBytes, ".env": string(r.env), composeName: compose,
+				databaseAt: sqliteBytes, ".env": ofFolder(r.project, string(r.env)), composeName: compose,
 				locusEnvFile: "LOCUS_X=saved\n", "docker-compose.override.yml": savedOverride,
 			} {
 				if got := read(t, at); got != want {
