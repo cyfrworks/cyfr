@@ -21,7 +21,8 @@ use prima::locus::host_api::Callback;
 use prima::teller::Recipient;
 use sanctum::cards::{Allowed, LineKind};
 
-use super::egress::{fact, unrenewed};
+use super::egress::fact;
+use super::shown::Stopped;
 use super::{
     Guard, Guarded, LOST, Live, Looked, Of, answered, denied, once, provider, unplaced, unread,
 };
@@ -124,16 +125,23 @@ impl Opus {
         self.shows(of, Wanted { callback, asked }).await
     }
 
+    /// Shows what is `wanted` to its runner. What comes to nothing is told by
+    /// when it did: a refusal until what its person allowed is used up, since
+    /// nothing was begun, and a failure from then on, whatever it was. An
+    /// account's token may be under renewal at its provider by then, and they
+    /// are asked anew before the same is shown.
     async fn shows(&self, of: Of, wanted: Wanted) -> Answer {
         let place = match self.place_of(of.run, Use::Ask).await {
             Ok(place) => place,
             Err(why) => return unplaced(&why, Answer::refused("unavailable")),
         };
         let (at, callback) = (of.clone(), wanted.callback);
-        let Showing { ask_no, named, to } = wanted.asked.clone();
+        let Showing { ask_no, to, .. } = wanted.asked.clone();
         let allows = move |tx: &WriteTx<'_>, by: &Looked| wanted.allowed(tx, &at, by);
         let allowed = match self.guarded(&of, allows).await {
             Ok(allowed) => allowed,
+            // Whether it was used up is not known.
+            Err(Stopped::Failed(why)) if why.class == Class::Uncertain => return Answer::Unsure,
             Err(stopped) => return stopped.answer(ask_no),
         };
         // Committed: from here on the attempt is one that holds it, whether
@@ -147,29 +155,22 @@ impl Opus {
             Ok(allowed) => allowed,
             Err(why) => {
                 self.came(&of, post, Known::Answered).await;
-                return unrenewed(&why);
+                // Where its person has to connect the account again, it says so.
+                return Answer::failed(&why.message);
             }
         };
         let shown = place.discloses(vec![allowed], to).await;
-        // Sealed for one call and answered to nobody, it was shown to nobody.
-        self.came(&of, post, Known::Answered).await;
+        // Sealed for one call and answered to nobody, it was shown to nobody:
+        // it is answered once it is written down that it was.
+        if let Err(unwritten) = self.written_down(&of, post, Known::Answered).await {
+            return unwritten;
+        }
         match shown {
             Ok(shown) => Answer::Ok(object([
                 ("ciphertext", shown.ciphertext.as_str().into()),
                 ("enc", shown.enc.as_str().into()),
             ])),
-            Err(why) => match (why.class, why.reason.as_str()) {
-                (Class::Forbidden, _) => Answer::guest("disclosure_refused", &named),
-                (_, "field_absent") => Answer::guest("secret_denied", &named),
-                (Class::SetupRequired, _) => {
-                    let remedy = object([
-                        ("kind", "oauth".into()),
-                        ("provider", named.as_str().into()),
-                    ]);
-                    Answer::guest("setup_required", &why.message).with("remediation", remedy)
-                }
-                _ => Answer::refused("unavailable"),
-            },
+            Err(why) => Answer::failed(&why.message),
         }
     }
 }

@@ -19,6 +19,7 @@ arca::domain! {
         opus_runs: Athanor,
         opus_attempts: Athanor,
         opus_live: Home,
+        opus_trees: Home,
         opus_uncertain: Athanor,
         opus_lines: Athanor,
         opus_pins: Athanor,
@@ -63,13 +64,17 @@ arca::domain! {
         opus_file_receipts.custody held_by holder,
     }
     sources {
+        // What a run says, and why it ended, is from what it has read by then:
+        // that is added there before it is told any of it (`READS`).
         opus_runs (function, changes) from read_scopes,
         opus_schedules (title, starts) from source_scopes,
         opus_notes (note) from source_scopes,
         // Its result is its run's, which has its own, and people alone read it.
         opus_feeds (name, binding) from source_scopes,
         opus_files (digest) from source_scopes,
-        opus_files (path, folder) from name_scopes,
+        // What the last of a path is called is from `name_scopes` as well, which
+        // a file keeps by itself where its whole folder is moved.
+        opus_files (path, folder) from folder_scopes,
         opus_file_offers (name, digest) from source_scopes,
         opus_file_receipts (name, folder, digest) from source_scopes,
     }
@@ -145,26 +150,33 @@ arca::statements! { OpusTables;
         WHERE l.run_id = :run_id AND l.ended IS NOT NULL AND l.written = 0";
     WRITTEN = update opus_live set "written = 1" where "run_id = :run_id";
 
-    // A run of this athanor, with how its attempt stands while it is open.
+    // A run of this athanor, with how its attempt stands while it is open. Of
+    // a tree that is being deleted nobody is told, whatever is left of it.
     RUN = query "SELECT r.run_id, r.entry, r.manifest, r.artifact, r.changes, r.most_output, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
         r.read_scopes, r.started_at, r.ended_at, r.output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
-        WHERE r.run_id = :run_id";
+        WHERE r.run_id = :run_id AND NOT EXISTS (SELECT 1 FROM opus_trees t
+            WHERE t.root_id = r.root_id AND t.state = 'going')";
     RUNS = query "SELECT r.run_id, r.entry, r.manifest, r.artifact, r.changes, r.most_output, r.function, r.origin, r.standing_id, r.thread_id, r.parent_id, r.root_id, r.depth,
         r.read_scopes, r.started_at, r.ended_at, NULL AS output, r.answered, l.runner, l.claim_until, l.lease_until,
         coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
         WHERE r.run_id < :before AND (:named IS NULL OR instr(lower(r.entry), :named) > 0)
             AND (:open = 0 OR coalesce(r.ended, l.ended) IS NULL)
+            AND NOT EXISTS (SELECT 1 FROM opus_trees t
+            WHERE t.root_id = r.root_id AND t.state = 'going')
         ORDER BY r.run_id DESC LIMIT :most";
     // What one was called with, as far as it is kept.
-    INPUT = query "SELECT r.input FROM own_opus_runs r WHERE r.run_id = :run_id AND r.input IS NOT NULL";
+    INPUT = query "SELECT r.input FROM own_opus_runs r WHERE r.run_id = :run_id AND r.input IS NOT NULL AND NOT EXISTS (SELECT 1 FROM opus_trees t
+            WHERE t.root_id = r.root_id AND t.state = 'going')";
     // What a page draws of the last ones.
     RECENT_RUNS = query "SELECT r.run_id, r.parent_id, r.entry, r.function, r.origin, r.started_at, r.ended_at,
             coalesce(r.ended, l.ended) AS ended, coalesce(r.refusal, l.refusal) AS refusal, r.answered
         FROM own_opus_runs r LEFT JOIN opus_live l ON l.run_id = r.run_id
-        WHERE r.run_id < :before ORDER BY r.run_id DESC LIMIT :most";
+        WHERE r.run_id < :before AND NOT EXISTS (SELECT 1 FROM opus_trees t
+            WHERE t.root_id = r.root_id AND t.state = 'going')
+        ORDER BY r.run_id DESC LIMIT :most";
     // The column `connection` is written and read by nothing: to drop it would
     // write every run there is anew as the home opens.
     ADD_RUN = insert opus_runs (run_id, entry, manifest, artifact, changes, most_output, function, origin, standing_id, thread_id, parent_id,
@@ -182,7 +194,8 @@ arca::statements! { OpusTables;
         WHERE r.ended IS NULL AND r.began_after < :before
             AND (:standing_id IS NULL OR r.standing_id = :standing_id) ORDER BY r.run_id";
     READS = update opus_runs set "read_scopes = :read_scopes" where "run_id = :run_id";
-    BY_KEY = query "SELECT r.run_id FROM own_opus_runs r WHERE r.call_key = :call_key";
+    BY_KEY = query "SELECT r.run_id FROM own_opus_runs r WHERE r.call_key = :call_key AND NOT EXISTS (SELECT 1 FROM opus_trees t
+            WHERE t.root_id = r.root_id AND t.state = 'going')";
     LAST_GIVEN = query "SELECT r.run_id FROM own_opus_runs r
         WHERE r.call_key > :begins AND r.call_key < :ends
         AND substr(r.call_key, length(:begins) + 1) NOT GLOB '*[^0-9]*'
@@ -262,6 +275,57 @@ arca::statements! { OpusTables;
         where "root_id = :root_id AND kind = :kind AND held_by = :held_by";
     LET_GO = update opus_holds set "held = 0" where "root_id = :root_id AND held_by = :held_by";
 
+    // --- What is kept of a tree, and for how long ---
+
+    // Every tree there is, for whoever has entered nobody's rows.
+    TREE_ROW = query "SELECT t.said FROM opus_trees t WHERE t.root_id = :root_id";
+    ADD_TREE = insert opus_trees (root_id, athanor_id, said, state, due_at);
+    TREE_SAID = update opus_trees set "said = :said" where "root_id = :root_id";
+    TREE_STANDS = update opus_trees set "state = :state, due_at = :due_at" where "root_id = :root_id";
+    FORGOTTEN = delete opus_trees where "root_id = :root_id";
+    // The next of those the home knows, whether or not anything of theirs is
+    // due, and how far their history was looked at where that is due. None of
+    // it waits past the latest there is by now but for a clock that was ahead.
+    TURNS = query "SELECT a.athanor_id, a.person_id,
+            CASE WHEN a.history_at <= :now OR a.history_at > :latest THEN a.history END AS history
+        FROM opus_usage_athanors a WHERE a.athanor_id > :after ORDER BY a.athanor_id LIMIT :most";
+    DUE_TREE = query "SELECT t.root_id, t.state FROM opus_trees t
+        WHERE t.athanor_id = :athanor_id AND t.due_at <= :now ORDER BY t.due_at LIMIT 1";
+    // So many of the times that a clock which was ahead gave.
+    TREES_AHEAD = update opus_trees set "due_at = :due_at" where "rowid IN
+        (SELECT t.rowid FROM opus_trees t WHERE t.state = :state AND t.due_at > :latest LIMIT :most)";
+    HISTORY_STANDS = update opus_usage_athanors set "history = :history, history_at = 0" where "athanor_id = :athanor_id";
+    HISTORY_WAITS = update opus_usage_athanors set "history_at = :history_at" where "athanor_id = :athanor_id";
+    TENDED = update opus_usage_athanors set "tended_as = :tended_as" where "athanor_id = :athanor_id";
+    TENDS = query "SELECT count(*) AS n FROM opus_usage_athanors a
+        WHERE a.athanor_id = :athanor_id AND a.tended_as = :run_id";
+    HISTORY = query "SELECT r.run_id, r.parent_id, r.ended FROM own_opus_runs r
+        WHERE r.run_id > :after ORDER BY r.run_id LIMIT :most";
+
+    // So many of what one run left of each kind: what is deleted of a tree is
+    // deleted in pieces.
+    DROP_LINES = delete opus_lines where "run_id = :run_id AND ask_no IN
+        (SELECT l.ask_no FROM own_opus_lines l WHERE l.run_id = :run_id LIMIT :most)";
+    DROP_PINS = delete opus_pins where "run_id = :run_id AND pin_id IN
+        (SELECT p.pin_id FROM own_opus_pins p WHERE p.run_id = :run_id LIMIT :most)";
+    DROP_RATES = delete opus_rates where "run_id = :run_id AND bucket IN
+        (SELECT t.bucket FROM own_opus_rates t WHERE t.run_id = :run_id LIMIT :most)";
+    DROP_POSTS = delete opus_uncertain where "run_id = :run_id AND (op, post_key) IN
+        (SELECT u.op, u.post_key FROM own_opus_uncertain u WHERE u.run_id = :run_id LIMIT :most)";
+    DROP_EVENTS = delete opus_run_events where "run_id = :run_id AND seq <= :upto";
+    // The first events a run still has after one, and how many bytes each is.
+    EVENT_BYTES = query "SELECT e.seq, coalesce(length(CAST(e.event AS BLOB)), 0) AS bytes
+        FROM own_opus_run_events e WHERE e.run_id = :run_id AND e.seq > :after ORDER BY e.seq LIMIT :most";
+    DROP_HOLDS = delete opus_holds where "root_id = :root_id AND (kind, held_by) IN
+        (SELECT h.kind, h.held_by FROM own_opus_holds h WHERE h.root_id = :root_id LIMIT :most)";
+    DROP_ATTEMPTS = delete opus_attempts where "run_id = :run_id AND generation IN
+        (SELECT a.generation FROM own_opus_attempts a WHERE a.run_id = :run_id LIMIT :most)";
+    RUN_BYTES = query "SELECT coalesce(length(CAST(r.input AS BLOB)), 0)
+            + coalesce(length(CAST(r.output AS BLOB)), 0) AS bytes
+        FROM own_opus_runs r WHERE r.run_id = :run_id";
+    DROP_RUN = delete opus_runs where "run_id = :run_id";
+    DROP_ITS_OCCURRENCES = delete opus_schedule_occurrences where "run_id = :run_id";
+
     // --- Triggers ---
 
     // What is due by a time, after the last one looked at, and when the
@@ -292,16 +356,24 @@ arca::statements! { OpusTables;
     OPEN_OF = query "SELECT l.run_id FROM opus_live l
         WHERE l.athanor_id = :athanor_id AND l.ended IS NULL ORDER BY l.run_id";
 
-    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, s.source_scopes, d.due_at
+    // The run a schedule, a feed or a webhook last started is said for as long
+    // as it is kept.
+    SCHEDULE = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id = :standing_id";
-    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run, s.source_scopes, d.due_at
+    SCHEDULES = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         WHERE s.standing_id > :after ORDER BY s.standing_id LIMIT :most";
     SCHEDULE_CALLED = query "SELECT s.standing_id FROM own_opus_schedules s WHERE s.call_key = :call_key";
     // Every one there is: no person has more of them than they may
     // (`triggers::has_room`).
-    STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at, s.last_run,
+    STANDINGS = query "SELECT s.standing_id, s.title, s.due, s.starts, s.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = s.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run,
             s.run_count, s.error_count, s.revision, s.source_scopes, d.due_at
         FROM own_opus_schedules s LEFT JOIN opus_due d ON d.standing_id = s.standing_id
         ORDER BY s.standing_id";
@@ -346,13 +418,19 @@ arca::statements! { OpusTables;
     ADD_WEBHOOK = insert opus_webhooks (standing_id, slug, title, sent, starts, entry, call_key);
     DROP_WEBHOOK = delete opus_webhooks where "standing_id = :standing_id";
 
-    FEED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, f.source_scopes, d.due_at
+    FEED = query "SELECT f.standing_id, f.binding, f.version, f.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.standing_id = :standing_id";
-    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, f.source_scopes, d.due_at
+    FEEDS = query "SELECT f.standing_id, f.binding, f.version, f.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name > :after ORDER BY f.name LIMIT :most";
-    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.last_at, f.last_run, f.source_scopes, d.due_at
+    FEED_NAMED = query "SELECT f.standing_id, f.binding, f.version, f.last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = f.last_run AND NOT EXISTS (SELECT 1 FROM opus_trees t
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run, f.source_scopes, d.due_at
         FROM own_opus_feeds f LEFT JOIN opus_due d ON d.standing_id = f.standing_id
         WHERE f.name = :name";
     // The last result of each, or of the one named, in the order they came.
@@ -363,6 +441,7 @@ arca::statements! { OpusTables;
         source_scopes);
     SET_FEED = update opus_feeds set "binding = :binding, entry = :entry, version = :version, source_scopes = :source_scopes, result = NULL, revision = NULL, result_at = NULL, last_at = NULL, last_run = NULL"
         where "standing_id = :standing_id";
+    FEED_GOES_ON = update opus_feeds set "source_scopes = :source_scopes" where "standing_id = :standing_id";
     KEEP_RESULT = update opus_feeds set "result = :result, revision = :revision, result_at = :result_at"
         where "standing_id = :standing_id";
     FEED_STARTED = update opus_feeds set "last_at = :last_at, last_run = :last_run"
@@ -394,7 +473,9 @@ arca::statements! { OpusTables;
 
     DELIVERED = query "SELECT count(*) AS n FROM own_opus_deliveries d
         WHERE d.standing_id = :standing_id AND d.delivery_id = :delivery_id";
-    LAST_DELIVERY = query "SELECT d.received_at AS last_at, d.run_id AS last_run FROM own_opus_deliveries d
+    LAST_DELIVERY = query "SELECT d.received_at AS last_at,
+            (SELECT r.run_id FROM own_opus_runs r WHERE r.run_id = d.run_id AND NOT EXISTS (SELECT 1 FROM opus_trees t
+                WHERE t.root_id = r.root_id AND t.state = 'going')) AS last_run FROM own_opus_deliveries d
         WHERE d.standing_id = :standing_id ORDER BY d.received_at DESC, d.delivery_id DESC LIMIT 1";
     ADD_DELIVERY = insert opus_deliveries (standing_id, delivery_id, digest, received_at, run_id);
 
@@ -462,44 +543,47 @@ arca::statements! { OpusTables;
     ADD_FILE_TREE = insert opus_file_trees (revision, run_id, generation);
     REVISED = update opus_file_trees set "revision = :revision" where "revision < :revision";
 
-    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at, f.source_scopes, f.name_scopes
+    FILE = query "SELECT f.digest, f.holder, f.size, f.revision, f.written_at, f.source_scopes, f.name_scopes, f.folder_scopes
         FROM own_opus_files f WHERE f.path = :path";
     FILES_IN = query "SELECT f.path, f.size, f.revision, f.written_at FROM own_opus_files f
         WHERE f.folder = :folder AND f.path > :after ORDER BY f.path LIMIT :most";
     // The next folder that has a file of its own, up to where a folder ends.
     NEXT_FOLDER = query "SELECT f.folder FROM own_opus_files f
         WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
+    // One in `:folder`, which ends at `:end`: directly in it, where one is.
+    FOLDER_NAMED = query "SELECT f.folder_scopes FROM own_opus_files f
+        WHERE f.folder >= :folder AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
     // What the files between two paths were written and named from.
-    SOURCES_AMONG = query "SELECT DISTINCT f.source_scopes, f.name_scopes FROM own_opus_files f
+    SOURCES_AMONG = query "SELECT DISTINCT f.source_scopes, f.name_scopes, f.folder_scopes FROM own_opus_files f
         WHERE f.path >= :from AND f.path < :end";
-    FILES_UNDER = query "SELECT f.path, f.holder, f.source_scopes, f.name_scopes FROM own_opus_files f
+    FILES_UNDER = query "SELECT f.path, f.holder, f.source_scopes, f.name_scopes, f.folder_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end ORDER BY f.path LIMIT :most";
     // Of those, the ones that came to where they are by a revision.
-    FILES_UPTO = query "SELECT f.path, f.holder, f.source_scopes, f.name_scopes FROM own_opus_files f
+    FILES_UPTO = query "SELECT f.path, f.holder, f.source_scopes, f.name_scopes, f.folder_scopes FROM own_opus_files f
         WHERE f.path > :after AND f.path < :end AND f.placed <= :upto ORDER BY f.path LIMIT :most";
     // All of a folder, by what its files were written and named from: how many
     // they are and what they come to, with the revision of each.
-    FOLDER_WHOLE = query "SELECT count(*) AS n, sum(f.size) AS size, group_concat(f.revision) AS revisions, f.source_scopes, f.name_scopes
-        FROM own_opus_files f WHERE f.path > :after AND f.path < :end GROUP BY f.source_scopes, f.name_scopes";
+    FOLDER_WHOLE = query "SELECT count(*) AS n, sum(f.size) AS size, group_concat(f.revision) AS revisions, f.source_scopes, f.name_scopes, f.folder_scopes
+        FROM own_opus_files f WHERE f.path > :after AND f.path < :end GROUP BY f.source_scopes, f.name_scopes, f.folder_scopes";
     // A file that was accepted has its room before it is in its place.
     FILES_HELD = query "SELECT count(*) + (SELECT count(*) FROM own_opus_file_receipts r WHERE r.state = 'received') AS n
         FROM own_opus_files f";
-    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, placed, written_at, source_scopes, name_scopes);
+    ADD_FILE = insert opus_files (path, folder, digest, holder, size, revision, placed, written_at, source_scopes, name_scopes, folder_scopes);
     SET_FILE = update opus_files
         set "digest = :digest, size = :size, revision = :revision, placed = :revision, written_at = :written_at, source_scopes = :source_scopes"
         where "path = :path";
     SET_READ_FOR = update opus_files set "source_scopes = :source_scopes" where "path = :path";
     MOVE_FILE = update opus_files
-        set "path = :to, folder = :folder, placed = :placed, name_scopes = :name_scopes" where "path = :path";
+        set "path = :to, folder = :folder, placed = :placed, name_scopes = :name_scopes, folder_scopes = :folder_scopes" where "path = :path";
     // Everything in the folder `:from`, which ends at `:end`. Each keeps what
-    // it was named from, and has what whoever moves it had `:read` beside
-    // that, a list without its brackets. One that is there twice is one.
+    // the folders it is in were named from, and has beside that what this one
+    // is now, a list without its brackets. One that is there twice is one.
     MOVE_FOLDER = update opus_files
         set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1), placed = :placed,
-            name_scopes = CASE
-                WHEN instr(name_scopes, :read) > 0 THEN name_scopes
-                WHEN name_scopes = '[]' THEN '[' || :read || ']'
-                ELSE substr(name_scopes, 1, length(name_scopes) - 1) || ',' || :read || ']' END"
+            folder_scopes = CASE
+                WHEN instr(folder_scopes, :named_from) > 0 THEN folder_scopes
+                WHEN folder_scopes = '[]' THEN '[' || :named_from || ']'
+                ELSE substr(folder_scopes, 1, length(folder_scopes) - 1) || ',' || :named_from || ']' END"
         where "path > :from AND path < :end";
     DROP_FILE = delete opus_files where "path = :path";
 
@@ -724,6 +808,8 @@ arca::statements! { OpusTables;
     // --- What the home's own lists have of a scope that is erased ---
 
     DROP_LIVE_OF = delete opus_live where "athanor_id = :scope";
+    DROP_TREES_OF = delete opus_trees
+        where "rowid IN (SELECT t.rowid FROM opus_trees t WHERE t.athanor_id = :scope LIMIT :most)";
     DROP_DUE_OF = delete opus_due where "athanor_id = :scope";
     DROP_SLUGS_OF = delete opus_slugs where "athanor_id = :scope";
     DROP_ATTACHED_OF = delete opus_attached where "athanor_id = :scope";

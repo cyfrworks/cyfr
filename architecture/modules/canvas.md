@@ -366,7 +366,7 @@ The catalog is closed: an unknown kind or property is refused at decoding. A kin
 
 The shape follows A2UI: a flat list of components from a closed host catalog, bound to data, with no code. Two of its features have no counterpart here. Nothing like `sendDataModel` exists: only what a person sends leaves their screen. No renderer `functions` exist: a control names no function, operation, or address. **No kind takes a secret**, and `form` has no masked field.
 
-**`card.shows` is an ID and nothing more.** The thread card stays Aqua's. Whoever draws the node reads it with `card.list {thread, card}` for the same thread and under their own right, and answers it with `card.act`. One that is not in this thread, or is gone, is drawn as a placeholder. Canvas neither reads nor checks it.
+**`card.shows` is an ID and nothing more.** The thread card stays Aqua's. Whoever draws the node reads it with `card.list {thread, card}` for the same thread and under their own right, and answers it with `card.act`. Prism reads it again whenever `cards.changes` says that the thread's cards changed, and says whose Aqua put it there. Where the home stops that stream, the thread says why, with the way to read it again: over the messages, or over the canvas while those are out of sight, and it moves as the window is made narrower or wider. In a node it is read and no more: its person opens it whole, over the board, to answer or dismiss it, since a node may leave less room than the card says. Before a dismissal is pressed a second time it names every card inside that one that goes with it, read with `card.list {thread, inside}`. One that is not in this thread, or is gone, is drawn as a placeholder, and one that could not be read as a failure with the way to read it again. Canvas neither reads nor checks it.
 
 **2D board:**
 
@@ -544,7 +544,7 @@ This binds only what widens. A batch that everyone seated could have been told a
 | A write by a hand in an own thread | Nothing; for a brought file, what the file drew on |
 | Any write on a shared canvas, once it is committed | `{Shared(thread)}` alone: a person said it there, or it was cleared for everyone there |
 | A node | The union of every write it ever took, replaced properties included, for as long as it is there |
-| A model, or what points at a part of one, whose file is replaced | Those of the old file as well, where an override or a hold is carried over by that file's names or falls away |
+| A model, or what points at a part of one, whose file is replaced | Those of the old file and of the new as well, where an override or a hold is carried over by the names in both or falls away for want of one |
 | An asset | Those of the batch that brought it |
 | What `undo` puts back | Those the value had, and the node's |
 | An act, and its `Told` | The node's, and the act's own |

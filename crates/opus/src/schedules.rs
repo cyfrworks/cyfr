@@ -80,7 +80,7 @@ pub(crate) struct Schedule {
     pub(crate) starts: Starts,
     /// When it is next due. None for one that is paused or over.
     pub(crate) next: Option<u64>,
-    last: Option<Last>,
+    pub(crate) last: Option<Last>,
     /// What it was written from: every scope that a turn which set it had
     /// read, for as long as anything of that stands.
     pub(crate) drew_on: ScopeSet,
@@ -130,18 +130,6 @@ impl Schedule {
     /// Whether it starts nothing until its person says so, as it `stands`.
     fn is_still(&self, stands: Stands) -> bool {
         stands != Stands::GivenBack && self.next(stands).is_none()
-    }
-
-    /// What it was written from that stays once it is as `args` say, which is
-    /// all of it unless they say everything anew.
-    fn stays(&self, args: &ScheduleSetArgs) -> ScopeSet {
-        let is_another =
-            self.title != args.title && self.when != args.when && self.starts != args.starts;
-        if is_another {
-            ScopeSet::new()
-        } else {
-            self.drew_on.clone()
-        }
     }
 }
 
@@ -484,7 +472,7 @@ impl Schedules<'_> {
             // A turn may have read on since it was admitted.
             let mut drew_on = op.read_scopes(tx)?;
             if let Some((before, _)) = &before {
-                drew_on.absorb(&before.stays(args));
+                drew_on.absorb(&before.drew_on);
             }
             let sources = write_scopes(&drew_on)?;
             let sources = ("source_scopes", Value::Text(&sources));
@@ -559,6 +547,8 @@ impl Schedules<'_> {
                 }
             };
             let found = find(&rows, id)?.ok_or(GONE)?;
+            // As it is now, which another may have written since.
+            found.drew_on.iter().for_each(|scope| op.drew_on(*scope));
             let stands = triggers::stands(&opus, tx, &rows, id)?;
             if op.is_by_a_turn() && !found.is_so(op.args(), stands) {
                 return Err(GONE);
@@ -579,8 +569,10 @@ impl Schedules<'_> {
             let rows = tx.athanor(&op.enter(tx)?);
             let after = op.args().after.map(|id| id.to_string());
             let found = triggers::after(&rows, SCHEDULES, &after.unwrap_or_default())?;
-            let (found, more): (Vec<Schedule>, _) = triggers::page(found);
+            // That there is more says that the next one is there too.
+            let found: Vec<Schedule> = found;
             found.iter().for_each(|it| has_read(&op, &it.drew_on));
+            let (found, more) = triggers::page(found);
             let now = rows.now().0;
             let shown = |it: Schedule| {
                 Ok(schedule::Schedule {

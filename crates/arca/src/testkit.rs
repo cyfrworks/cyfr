@@ -471,7 +471,16 @@ pub fn check_above<D: Statements>(below: &[DomainSpec]) {
         sourceless: D::SOURCELESS,
         statements: D::ALL,
     };
-    if let Err(why) = sources::are_said(&said) {
+    let domains: Vec<_> = below
+        .iter()
+        .copied()
+        .chain([DomainSpec::of::<D>()])
+        .collect();
+    let home = bench::opens(&domains).unwrap_or_else(|why| panic!("{why}"));
+    let holds = |table: &str, column: &str| {
+        sources::holds_sources(&home.db, table, column).expect("the table is there")
+    };
+    if let Err(why) = sources::are_said(&said, holds) {
         panic!("{why}");
     }
     if let Err(why) = bench::compare(below, DomainSpec::of::<D>(), "") {

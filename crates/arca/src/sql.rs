@@ -295,6 +295,13 @@ impl<'s> Text<'s> {
         }
     }
 
+    /// Whether whoever runs it gives something of it: it has a parameter.
+    #[cfg(feature = "testkit")]
+    pub(crate) fn is_given(&self) -> bool {
+        let mut tokens = self.tokens.iter();
+        tokens.any(|token| matches!(token.kind, Kind::Param(_)))
+    }
+
     /// The table this names and the name it is given there: `own_notes n`,
     /// `own_notes AS n` or `own_notes`.
     pub(crate) fn table(&self) -> Option<(&str, &str)> {

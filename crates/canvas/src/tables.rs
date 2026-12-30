@@ -42,8 +42,8 @@ arca::domain! {
     }
     blobs { canvas_assets.digest held_by holder }
     sources {
-        canvas_nodes (props) from source_scopes,
-        canvas_assets (names) from source_scopes,
+        canvas_nodes (node, props) from source_scopes,
+        canvas_assets (asset, names) from source_scopes,
         canvas_acts (did) from source_scopes,
     }
     sourceless {

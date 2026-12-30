@@ -1,5 +1,5 @@
 {
-  "comment": "The digest of a wire catalog, by which a home and whoever connects to it know that they were built of one: SHA-256 over the canonical JSON (RFC 8785) of the projection. contracts/gen (src/digest.rs) writes it into cyfrd and into Prism. catalog is a catalog that is no home's, each family by its name as its file says it; projection is what is hashed of it, with every default of contracts/schema/catalog.schema.json written out and what only tells a reader something taken away by where it stands; digest is that one's. Each of keeps is an edit of it whose digest is the same: at a JSON pointer, to another value, or taken out where there is no to; or a whole catalog that is written otherwise. Each of changes is one whose digest is another, which it names. A home whose digest is another is refused by whoever connects to it, which sends it nothing. A reader that has no catalogs (crates/cyfrd, web/prism/kernel) holds projection to digest.",
+  "comment": "The digest of a wire catalog, by which a home and whoever connects to it know that they were built of one: SHA-256 over the canonical JSON (RFC 8785) of the projection. contracts/gen (src/digest.rs) writes it into cyfrd and into Prism. catalog is a catalog that is no home's, each family by its name as its file says it; projection is what is hashed of it, with every default of contracts/schema/catalog.schema.json written out and what only tells a reader something, or is a home's own, taken away by where it stands; digest is that one's. Each of keeps is an edit of it whose digest is the same: at a JSON pointer, to another value, or taken out where there is no to; or a whole catalog that is written otherwise. Each of changes is one whose digest is another, which it names. A home whose digest is another is refused by whoever connects to it, which sends it nothing. A reader that has no catalogs (crates/cyfrd, web/prism/kernel) holds projection to digest.",
   "catalog": {
     "note": {
       "family": "note",
@@ -290,6 +290,7 @@
     {"why": "an operation's title", "edits": [{"at": "/note/operations/note.keep/words/title", "to": "Write it down"}]},
     {"why": "an operation's sentence left out", "edits": [{"at": "/note/operations/note.keep/words/sentence"}]},
     {"why": "an operation's label", "edits": [{"at": "/note/operations/note.keep/words/labels/words", "to": "What to keep"}]},
+    {"why": "what an operation's answers come to", "edits": [{"at": "/note/operations/note.keep/comes_to", "to": {"kept": "done", "words": "nothing"}}]},
     {"why": "a case written by hand", "edits": [{"at": "/note/operations/note.keep/cases/0/why", "to": "a short note"}]},
     {"why": "an operation's cases left out", "edits": [{"at": "/note/operations/note.keep/cases"}]},
     {"why": "a stream's case written by hand", "edits": [{"at": "/note/streams/note.changes/cases/0/args/after", "to": "n2"}]},

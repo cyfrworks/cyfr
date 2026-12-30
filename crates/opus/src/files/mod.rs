@@ -41,7 +41,7 @@ use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileLook, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
 use asks::{Came, Writing, asked};
-use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Stands, Whole, Wrote};
+use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Over, Stands, Whole, Wrote};
 
 pub(crate) use offers::LostSeats;
 
@@ -250,11 +250,9 @@ fn has_met<O: Operation>(
 
 /// What a write comes to, before anything is stored for it.
 enum Comes {
-    /// The file is to have all this, in the place of the revision that was
-    /// seen or of whatever is there. The scopes are those that what stays of
-    /// its bytes drew on. What a turn that writes has read is added as it is
+    /// The file is to have all this. What it is from is found as it is
     /// written.
-    To(Vec<u8>, Option<u64>, ScopeSet),
+    To(Vec<u8>, Over),
     /// Nothing is to be written.
     Already(Wrote),
 }
@@ -371,8 +369,9 @@ impl Files<'_> {
     }
 
     /// Writes `given` as the file the call names, or behind what it has. The
-    /// same write again finds its bytes there, and is answered as the first:
-    /// nothing is stored for it, and nobody is charged or asked.
+    /// same write again finds its bytes there, and is answered as the first
+    /// but that they were there already: nothing is stored for it, and nobody
+    /// is charged or asked.
     pub(crate) async fn write(
         &self,
         call: Admitted<FileWrite>,
@@ -380,7 +379,9 @@ impl Files<'_> {
     ) -> Result<Came<Wrote>, Refusal> {
         let call = Arc::new(call);
         let came = self.writes(&call, given).await?;
-        if let Came::Done(Wrote::Written(stands) | Wrote::Changed(stands)) = &came {
+        if let Came::Done(Wrote::Written(stands) | Wrote::Had(stands) | Wrote::Changed(stands)) =
+            &came
+        {
             has_read(&call, &stands.drew_on);
         }
         Ok(came)
@@ -416,11 +417,11 @@ impl Files<'_> {
             let (own, there, may) = found.await?;
             let given = (given.as_slice(), asks.digest);
             let comes_to = self.comes_to(there.as_ref(), given, call.args());
-            let (whole, seen, stays) = match comes_to.await {
+            let (whole, over) = match comes_to.await {
                 // It was written again while it was read.
                 Err(why) if why.class == Class::NotFound => continue,
                 comes_to => match comes_to? {
-                    Comes::To(whole, seen, stays) => (whole, seen, stays),
+                    Comes::To(whole, over) => (whole, over),
                     Comes::Already(wrote) => return Ok(Came::Done(wrote)),
                 },
             };
@@ -432,7 +433,7 @@ impl Files<'_> {
             let asking = cards.asks(call, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
                 has_met(&at, &rows, &says.path)?;
-                says.about(&rows, seen, to)
+                says.about(&rows, over.seen(), to)
             });
             if let Some(card) = asking.await? {
                 return Ok(Came::Asked(card));
@@ -443,14 +444,13 @@ impl Files<'_> {
             let wrote = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
                 has_met(&at, &rows, &says.path)?;
-                let about = || says.about(&rows, seen, to);
+                let about = || says.about(&rows, over.seen(), to);
                 if let Some(card) = asked((&sanctum, tx), &at, about)? {
                     return Ok(Came::Asked(card));
                 }
                 // A turn may have read on since it was admitted.
-                let mut drew_on = at.read_scopes(tx)?;
-                drew_on.absorb(&stays);
-                let wrote = tree::write(&rows, &says.path, seen, staged, &drew_on)?;
+                let drew_on = at.read_scopes(tx)?;
+                let wrote = tree::write(&rows, &says.path, over, staged, &drew_on)?;
                 Ok::<_, Refusal>(Came::Done(wrote))
             });
             let came = wrote.await?;
@@ -474,17 +474,17 @@ impl Files<'_> {
         let Some(after) = args.behind else {
             let same = there.is_some_and(|file| file.blob.digest == digest);
             return Ok(match met(stands.revision, same, args.seen) {
-                Met::Writes => Comes::To(given.to_vec(), args.seen, ScopeSet::new()),
-                Met::Repeats => Comes::Already(Wrote::Written(stands)),
+                Met::Writes => Comes::To(given.to_vec(), Over::All(args.seen)),
+                Met::Repeats => Comes::Already(Wrote::Had(stands)),
                 Met::Changed => Comes::Already(Wrote::Changed(stands)),
             });
         };
         let size = there.map(|file| file.size);
-        let written = match behind(size, after, given.len() as u64) {
+        let had = match behind(size, after, given.len() as u64) {
             Behind::Writes => {
                 if met(stands.revision, false, args.seen) == Met::Writes {
                     let whole = tree::with(&self.opus.blobs, there, given).await?;
-                    return Ok(Comes::To(whole, Some(stands.revision), stands.content));
+                    return Ok(Comes::To(whole, Over::Behind(stands.revision)));
                 }
                 false
             }
@@ -493,8 +493,8 @@ impl Files<'_> {
                 .ends_with(given),
             Behind::Changed => false,
         };
-        Ok(Comes::Already(if written {
-            Wrote::Written(stands)
+        Ok(Comes::Already(if had {
+            Wrote::Had(stands)
         } else {
             Wrote::Changed(stands)
         }))

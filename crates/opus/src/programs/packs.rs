@@ -5,6 +5,7 @@
 //! change. The service calls each a pack, keeps a copy of each set under its
 //! name, and is handed one only where it has none.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use compendium::ActiveScroll;
@@ -169,8 +170,7 @@ impl Opus {
         let mut files = files.iter();
         for scroll in scrolls {
             // Its files are in the order its row lists them in.
-            let held = scroll.unpack(&self.archive(scroll).await?);
-            let held = held.map_err(Unready::Refused)?;
+            let held = self.scroll_files(scroll).await?;
             for (bytes, file) in held.values().zip(files.by_ref()) {
                 parts
                     .left
@@ -184,10 +184,13 @@ impl Opus {
         parts.ends().await
     }
 
-    /// The files of `scroll` as one. One that is stored no more was removed.
-    async fn archive(&self, scroll: &ActiveScroll) -> Result<Vec<u8>, Unready> {
-        let archive = self.compendium.entries().artifact(&scroll.archive).await;
-        archive.map_err(|why| match why.class {
+    /// The files of `scroll`. One that is stored no more was removed.
+    async fn scroll_files(
+        &self,
+        scroll: &ActiveScroll,
+    ) -> Result<BTreeMap<String, Vec<u8>>, Unready> {
+        let files = self.compendium.entries().files(scroll).await;
+        files.map_err(|why| match why.class {
             Class::NotFound => Unready::Moved,
             _ => Unready::Refused(why),
         })

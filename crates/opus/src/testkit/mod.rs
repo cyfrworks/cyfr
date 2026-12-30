@@ -8,7 +8,6 @@ pub mod locus;
 pub mod programs;
 
 mod host;
-mod outside;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::net::IpAddr;
@@ -20,7 +19,7 @@ use compendium::testkit::FakeBuilds;
 use prima::json::Value;
 use prima::task::{BoxFuture, Computing, Tasks, Token, Work};
 use prima::{Class, EntryRef, PersonId, Reason, Refusal, RunId, ScopeId, ScopeSet, StandingId};
-use sanctum::testing::{NoQuota, athanor_of, numbered};
+use sanctum::testing::{NoQuota, Outside, athanor_of, numbered};
 use sanctum::{Admitted, CallKey, Repeat, Sanctum};
 
 use crate::core::files::FilePath;
@@ -33,7 +32,6 @@ use crate::{EgressPolicy, Loci, LocusClient, LocusEndpoint, Opus, schedules};
 
 pub use host::{Papers, Tools, held_to, starts, with_places};
 pub use locus::{FakeLocus, Guest};
-pub use outside::Outside;
 
 /// The domains a home is opened with for `Scripted::alone`, above Sanctum's
 /// and in order: Opus's own, and the one below it that its tables name.
@@ -56,9 +54,12 @@ pub async fn writes_from(opus: &Opus, who: PersonId, path: &str, bytes: &[u8], d
     let staged = staged.expect("the bytes are kept");
     let wrote = opus.sanctum.store().write(Lane::Normal, move |tx| {
         let rows = tx.athanor(&arca::testkit::athanor(tx, athanor_of(who)));
-        tree::write(&rows, &path, None, staged, &drew_on)
+        tree::write(&rows, &path, tree::Over::All(None), staged, &drew_on)
     });
-    assert!(matches!(wrote.await, Ok(tree::Wrote::Written(_))));
+    assert!(matches!(
+        wrote.await,
+        Ok(tree::Wrote::Written(_) | tree::Wrote::Had(_))
+    ));
 }
 
 /// What makes the file of a closed home one that was left before what is due,
@@ -74,7 +75,7 @@ pub const BEFORE_RIGHTS: &str = "
     ALTER TABLE opus_attached DROP COLUMN began_after;
     ALTER TABLE opus_schedules DROP COLUMN source_scopes;
     ALTER TABLE opus_feeds DROP COLUMN source_scopes;
-    DELETE FROM migrations WHERE domain = 'opus_' AND number >= 11;
+    DELETE FROM migrations WHERE domain = 'opus_' AND number >= 12;
 ";
 
 /// Has `schedule`, which starts a note, say it as at `due_at`, whether or not
@@ -85,12 +86,23 @@ pub fn fires(
     schedule: StandingId,
     due_at: u64,
 ) -> Result<(), Refusal> {
+    fires_from(sanctum, tx, schedule, due_at, &ScopeSet::new())
+}
+
+/// The same, of a note that a turn wrote which had read what `drew_on` names.
+pub fn fires_from(
+    sanctum: &Sanctum,
+    tx: &WriteTx<'_>,
+    schedule: StandingId,
+    due_at: u64,
+    drew_on: &ScopeSet,
+) -> Result<(), Refusal> {
     let live = sanctum.standings().hold(tx, schedule)?;
     let rows = tx.athanor(live.grant());
-    match schedules::find(&rows, schedule)?.map(|it| (it.starts, it.drew_on)) {
-        Some((Starts::Thread(note), drew_on)) => {
+    match schedules::find(&rows, schedule)?.map(|it| it.starts) {
+        Some(Starts::Thread(note)) => {
             let by = (schedule, live.revision());
-            schedules::says(&rows, by, due_at, (&note, &drew_on))
+            schedules::says(&rows, by, due_at, (&note, drew_on))
         }
         _ => panic!("{schedule} says nothing"),
     }
@@ -258,7 +270,13 @@ impl Scripted {
     /// no athanor holds any.
     pub fn alone(&self, sanctum: Arc<Sanctum>) -> Opus {
         let (builds, quota) = (Arc::new(FakeBuilds::default()), Arc::new(NoQuota));
-        let compendium = Compendium::new(sanctum.clone(), builds, quota, Vec::new());
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         self.opus(sanctum, Arc::new(compendium))
     }
 
@@ -272,11 +290,21 @@ impl Scripted {
             EgressPolicy::default(),
             Arc::new(Outside::default()),
             Arc::new(NoQuota),
+            Arc::new(NobodyWaits),
         );
         Opus {
             engine: Engine::Scripted(self.clone()),
             ..built
         }
+    }
+}
+
+/// A home where nothing waits for a run but those who hear of its end.
+pub struct NobodyWaits;
+
+impl crate::ports::RunReaders for NobodyWaits {
+    fn waits(&self, _rows: &arca::AthanorRead<'_, '_>, _run: RunId) -> Result<bool, Refusal> {
+        Ok(false)
     }
 }
 
@@ -383,6 +411,7 @@ impl Hosts {
             self.egress.clone(),
             Arc::new(self.outside.clone()),
             Arc::new(NoQuota),
+            Arc::new(NobodyWaits),
         );
         Opus {
             names: Arc::new(self),

@@ -56,8 +56,9 @@ pub struct RowBytes {
 
 /// The columns of a tenant's table that hold what somebody wrote or named, and
 /// the one that says what that was written from: every scope that a turn or a
-/// run which wrote it had read, as a JSON list, and none for what a person wrote
-/// (`SECURITY.md` §7). Every statement that writes one of them writes that too.
+/// run which wrote it had read, as a JSON list or by the number of a row that has
+/// one, and none for what a person wrote (`SECURITY.md` §7). Every statement
+/// that writes one of them is given that too.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SourceColumn {
     pub table: &'static str,

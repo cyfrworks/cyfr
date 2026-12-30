@@ -30,8 +30,8 @@ use crate::ops::{
 };
 use crate::runs::{Begun, Origin, RunEnd};
 use crate::tables::{
-    ADD_FEED, ADD_RESULT, FEED, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS, KEEP_RESULT,
-    LAST_RESULT, RESULTS, SET_FEED,
+    ADD_FEED, ADD_RESULT, FEED, FEED_GOES_ON, FEED_NAMED, FEED_STARTED, FEEDS, FORGET_RESULTS,
+    KEEP_RESULT, LAST_RESULT, RESULTS, SET_FEED,
 };
 use crate::triggers::{self, Acts, Count, Kind, Last, Stands, stored};
 use crate::watch::{Look, watch};
@@ -340,8 +340,8 @@ impl Feeds<'_> {
             if let Leave::Asked(card) = opus.sanctum.cards().turn(tx, &op, about)? {
                 return Ok(FeedSetAnswer::Asked { card });
             }
-            // It is set whole, but for the name, which whoever set it first
-            // chose. A turn may have read on since it was admitted.
+            // Whatever was said of it before, whoever sets it goes on from
+            // that. A turn may have read on since it was admitted.
             let mut drew_on = op.read_scopes(tx)?;
             if let Some((before, _)) = &before {
                 drew_on.absorb(&before.drew_on);
@@ -350,10 +350,13 @@ impl Feeds<'_> {
             let sources = ("source_scopes", Value::Text(&sources));
             let id = match before {
                 Some((before, _)) => {
-                    if !is_same {
+                    let named = before.id.to_string();
+                    let named = ("standing_id", Value::Text(&named));
+                    if is_same {
+                        // It goes on as it was, since they said so.
+                        ScopedTx::run(&rows, FEED_GOES_ON, [sources, named])?;
+                    } else {
                         while triggers::stop(&rows, &rows::open(&rows, before.id)?)? {}
-                        let named = before.id.to_string();
-                        let named = ("standing_id", Value::Text(&named));
                         let [binding, entry, version] = said;
                         ScopedTx::run(&rows, SET_FEED, [binding, entry, version, sources, named])?;
                     }
@@ -393,8 +396,10 @@ impl Feeds<'_> {
             let rows = tx.athanor(&op.enter(tx)?);
             let after = op.args().after.as_deref().unwrap_or_default();
             let found = triggers::after(&rows, FEEDS, after)?;
-            let (found, more): (Vec<Feed>, _) = triggers::page(found);
+            // That there is more says that the next one is there too.
+            let found: Vec<Feed> = found;
             found.iter().for_each(|it| has_read(&op, &it.drew_on));
+            let (found, more) = triggers::page(found);
             let shown = |it: Feed| feed::Feed {
                 feed: it.id,
                 state: match it.next {

@@ -6,8 +6,8 @@
 Run as docker-compose.yml's locus service, driven only by requests
 signed as CYFR signs them (harness.py). The keeper bounds every session at
 half of the pool's work, never under a session's least bound; the suite
-makes the work twice that least beside what the runtime's warm floor keeps of
-it, on this machine (`WORK`, through the reserve compose reads), so a
+makes the work twice that least and two sessions' relays, beside what the
+runtime's warm floor keeps of it, on this machine (`WORK`, through the reserve compose reads), so a
 session's bound is half of that, and no setting names a bound:
 
 - Every session's process runs in a cgroup of its own whose memory.max is
@@ -77,13 +77,13 @@ from harness import (  # noqa: E402
 )
 import imagesuite  # noqa: E402
 
-# The pool's work of the bound case: twice a session's least bound, beside
-# what the warm floor keeps, which no session has. A session's bound is half
+# The pool's work of the bound case: twice a session's least bound and its
+# relay, beside what the warm floor keeps, which no session has. A session's bound is half
 # of the work. The hog's session and its sibling's are charged their allowance
-# (the least) together for their first seconds, which is all but the floor's:
+# (the least) and its relay together for their first seconds, which is all but the floor's:
 # a session opened beside them waits for room until an allowance's time has
 # passed, within the keeper's wait.
-WORK = 2 * imagesuite.LEAST_CAP_BYTES["session"] + imagesuite.FLOOR_BYTES
+WORK = 2 * (imagesuite.LEAST_CAP_BYTES["session"] + imagesuite.RELAY_BYTES) + imagesuite.FLOOR_BYTES
 BOUND = imagesuite.cap_bytes("program", WORK)
 HOG, SIBLING = owner_of("hog"), owner_of("sibling")
 
@@ -566,8 +566,8 @@ def refuses_for_room(stack):
         mine = held["mine"]
         expect(ROOM_WAIT_S - 1 <= waited <= ROOM_WAIT_S + 5,
                f"the refusal came after the room's wait and no later ({waited:.1f} s)", waited)
-        expect(held["need"] == imagesuite.ALLOWANCE_BYTES["session"] and held["free"] < held["need"],
-               "held names a session's allowance as the need, more than was free", held)
+        expect(held["need"] == imagesuite.ALLOWANCE_BYTES["session"] + imagesuite.RELAY_BYTES and held["free"] < held["need"],
+               "held names a session's allowance and its relay as the need, more than was free", held)
         expect([(h["kind"], h.get("subject")) for h in mine] == [("program", own["server"])]
                and mine[0]["bytes"] >= ROOM_HOLD,
                f"of {asking['athanor']}'s own, held names its holder by its row, {own['server']}", held)

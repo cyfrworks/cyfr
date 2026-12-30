@@ -18,11 +18,14 @@
 //! (`super::guarded`): each act is its own number, so CYFR asks the person
 //! for each one no standing answer covers.
 //!
-//! CYFR's own refusal is answered as it is (`refused`), and the person's
-//! no as `line_denied`; the attempt no longer holding its row, or CYFR's
-//! store unable to answer, is `storage_error`; a call whose answer was
-//! lost is `uncertain`, since a write may be at the path. Each call is a
-//! `storage.call` event.
+//! Which of `cyfr:host/types.error` a call that came to nothing is goes by
+//! the shape of CYFR's answer (`unsuccessful`, `guest_error.json`'s
+//! `cases`). Refused by CYFR, by the person or because the attempt is over,
+//! and ended while the person was waited for, it is `refused`: nothing was
+//! done. One that CYFR began and could not finish, such as a read of bytes
+//! that are gone, is `failed`, and so is one whose answer does not read. A
+//! call whose answer was lost is `uncertain`, since a write may be at the
+//! path. Each call is a `storage.call` event.
 
 use std::time::Instant;
 
@@ -284,22 +287,34 @@ async fn asked(
                 None => Err(not_current()),
             }
         }
+        outcome => Err(unsuccessful(outcome)),
+    })
+}
+
+/// What the guest is told of a storage call that came to nothing.
+fn unsuccessful(outcome: Outcome) -> Error {
+    match outcome {
         Outcome::Answered(Reading::GuestError {
             kind,
             message,
             remediation,
-        }) => Err(super::invoke::cyfr_refusal(&kind, &message, remediation)),
+        }) => super::invoke::cyfr_refusal(&kind, &message, remediation),
         Outcome::Answered(Reading::Line {
             refusal: "line_denied",
             ..
-        }) => Err(refused(words::LINE_DENIED_KIND, words::LINE_DENIED)),
-        Outcome::Answered(Reading::Refused("unavailable")) => Err(super::failed(
-            words::STORAGE_KIND,
-            words::STORAGE_UNAVAILABLE,
-        )),
-        Outcome::Uncertain => Err(super::uncertain(Callback::Storage)),
-        _ => Err(not_current()),
-    })
+        }) => refused(words::LINE_DENIED_KIND, words::LINE_DENIED),
+        Outcome::Answered(Reading::Refused("unavailable")) => {
+            refused(words::STORAGE_KIND, words::STORAGE_UNAVAILABLE)
+        }
+        Outcome::Answered(Reading::Refused(_) | Reading::Line { .. }) => {
+            refused(words::STORAGE_KIND, words::STORAGE_NOT_CURRENT)
+        }
+        Outcome::Answered(Reading::Failed(message)) => {
+            super::failed(words::STORAGE_KIND, message.as_str())
+        }
+        Outcome::Uncertain => super::uncertain(Callback::Storage),
+        _ => not_current(),
+    }
 }
 
 fn not_current() -> Error {
