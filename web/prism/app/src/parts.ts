@@ -622,7 +622,7 @@ function lost(text: string): string | undefined {
   for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
     if (token.startsWith('"')) continue;
     const [number, isWhole] = [Number(token), /^-?\d+$/.test(token)];
-    if (isWhole ? !Number.isSafeInteger(number) || Object.is(number, -0) : !Number.isFinite(number) || /^-?\d+$/.test(String(number))) return token;
+    if (isWhole ? !Number.isSafeInteger(number) : !Number.isFinite(number) || /^-?\d+$/.test(String(number))) return token;
   }
   return undefined;
 }
