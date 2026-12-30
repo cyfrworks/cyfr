@@ -8,6 +8,8 @@
 import type { AssetBytes } from "../src/kernel.ts";
 import type { Clock } from "../src/canvas/presence.ts";
 import type { Asset, Batch, CanvasPort, Hears, Kind, ModelFacts, NodeView, Streams } from "../src/canvas/types.ts";
+import { checkedCall } from "../../test/checked-calls.ts";
+import { refusal } from "./home.ts";
 
 type Json = Record<string, any>;
 
@@ -32,6 +34,8 @@ export class FakeHome implements CanvasPort {
 
   async call(op: string, args: Json): Promise<any> {
     this.calls.push([op, args]);
+    const why = checkedCall(op, args);
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
     const answer = this.answers[op];
     const said = await (typeof answer === "function" ? answer(args) : answer);
     if (said === undefined || said instanceof Error) throw said ?? new Error(`no answer to ${op}`);
@@ -66,8 +70,10 @@ export class FakeHome implements CanvasPort {
     if (held && !held.stopped) held.on.end(reason);
   }
 
-  async asset(_thread: string, blob: string): Promise<AssetBytes> {
+  async asset(thread: string, blob: string): Promise<AssetBytes> {
     this.calls.push(["asset", { blob }]);
+    const why = checkedCall("canvas.asset", { thread, blob });
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
     const file = this.files.get(blob);
     if (!file) throw new Error("not_found");
     return file;

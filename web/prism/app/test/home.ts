@@ -7,6 +7,7 @@
 
 import type { Follower, Kernel, PickedFile, Saved } from "../src/kernel.ts";
 import { Refused } from "../src/kernel.ts";
+import { checkedCall } from "../../test/checked-calls.ts";
 
 type Json = Record<string, any>;
 
@@ -44,6 +45,8 @@ export class FakeKernel {
 
   async call(op: string, args: Json): Promise<unknown> {
     this.calls.push([op, args]);
+    const why = checkedCall(op, args);
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
     const answer = this.answers[op];
     const said = await (typeof answer === "function" ? answer(args) : answer);
     if (said === undefined) throw refusal("not_offered_here", `There is no ${op} here.`, "not_found");
@@ -77,7 +80,9 @@ export class FakeKernel {
     this.heard.get(stream)?.item(item, "0");
   }
 
-  async asset(): Promise<never> {
+  async asset(thread: string, blob: string): Promise<never> {
+    const why = checkedCall("canvas.asset", { thread, blob });
+    if (why) throw refusal("invalid_argument", why, "invalid_argument");
     throw refusal("not_found", "There is no such asset here.", "not_found");
   }
 

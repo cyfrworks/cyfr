@@ -45,10 +45,22 @@ export const BUILT = { catalog: CATALOG_DIGEST, release: "2.0.0" };
 /** The home's end of `/sync`: every socket a kernel opened, and what it sent on each. */
 export class FakeHome {
   readonly sockets: { heard: Heard; sent: Json[]; texts: string[]; closed: boolean }[] = [];
+  /** Page tests can hold calls to the catalog. Wire tests choose the frames themselves. */
+  checkCall?: (op: string, args: unknown) => string | undefined;
+
   readonly dial: Dial = (heard) => {
     const socket = { heard, sent: [] as Json[], texts: [] as string[], closed: false };
     this.sockets.push(socket);
-    return { send: (text) => void (socket.texts.push(text), socket.sent.push(JSON.parse(text))), close: () => void (socket.closed = true) };
+    return {
+      send: (text) => {
+        const frame: Json = JSON.parse(text);
+        socket.texts.push(text);
+        socket.sent.push(frame);
+        const why = frame.t === "call" ? this.checkCall?.(frame.op, frame.args) : undefined;
+        if (why) queueMicrotask(() => heard.message(JSON.stringify({ t: "ret", id: frame.id, refusal: { class: "invalid_argument", reason: "malformed_arguments", message: why, stage: "shaped" } })));
+      },
+      close: () => void (socket.closed = true),
+    };
   };
 
   get last() {
