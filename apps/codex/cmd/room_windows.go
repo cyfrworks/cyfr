@@ -26,11 +26,12 @@ func freeBytes(dir string) (uint64, error) {
 	return free, nil
 }
 
-// openToolLog opens the kept lines file name for adding: made new, or,
+// openToolLog opens the kept lines file name for adding: made new, this
+// account's alone (createPrivate), or,
 // where a failed run of this command made it already, that file again only
 // where it is a regular file and no link.
 func openToolLog(name string) (*os.File, error) {
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	f, err := createPrivate(name)
 	if !errors.Is(err, fs.ErrExist) {
 		return f, err
 	}

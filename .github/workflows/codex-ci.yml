@@ -106,7 +106,7 @@ jobs:
       # tests that call requireCompose (TestComposeTestsAreTheOnesCIRequires).
       - name: go test (the Docker Compose tests ran and passed)
         env:
-          COMPOSE_TESTS: TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred TestRestoreStagedComposeResolvesAsTheDefaultOverrideSet TestRestoreStagedReadSelectsAsTheEngine TestUpRecoversAnInterruptedSwitchThroughTheRealEngine TestAccessTailnetServesAClosedHomeAgainThroughTheRealEngine TestUpStartsOnThisMachineOnlyThroughTheRealEngine TestRestoreBarKeepsAMultilineValueWithAnEscapedQuoteWhole TestUpdateRefusesBeforeTheLockAndAnyRecovery
+          COMPOSE_TESTS: TestANewCYFRSwitchesThroughTheRealEngineAndHostDocker TestRestoreKilledAtItsConfigurationReadLeavesComposeBarred TestRestoreReadsTheConfigurationComposeThenRuns TestRestoreStagedReadSelectsAsTheEngine TestUpRecoversAnInterruptedSwitchThroughTheRealEngine TestAccessTailnetServesAClosedHomeAgainThroughTheRealEngine TestUpStartsOnThisMachineOnlyThroughTheRealEngine TestRestoreBarKeepsAMultilineValueWithAnEscapedQuoteWhole TestUpdateRefusesBeforeTheLockAndAnyRecovery
         run: |
           set -euo pipefail
           docker compose version
@@ -221,17 +221,18 @@ jobs:
           for t in $LINK_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/link-tests.log" || { echo "::error::the scaffold link test $t did not run and pass"; exit 1; }; done
           if grep -- "--- SKIP: " "$RUNNER_TEMP/link-tests.log"; then echo "::error::a scaffold link test or case skipped"; exit 1; fi
 
-      # Scaffold parsing and backup/restore keep canonical forward-slash paths
-      # on Windows as well as Unix, and reject backslashes in archives and
-      # manifests. Each must run and pass here.
-      - name: go test (scaffold and backup/restore paths on Windows ran and passed)
+      # A backup and a restore on Windows: names with forward slashes in the
+      # scaffold and in a snapshot, every file back, and a snapshot and the copy
+      # a restore works from private by an access list of their own, the
+      # platform's. Each must run and pass here, and none may skip.
+      - name: go test (backup and restore on Windows ran and passed)
         shell: bash
         run: |
           set -euo pipefail
-          PATH_TESTS="TestParseKeepsManagedSlashPathsOnEveryPlatform TestBackupAndRestoreOnEveryPlatform TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths"
-          go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${PATH_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/path-tests.log"
-          for t in $PATH_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/path-tests.log" || { echo "::error::the Windows path test $t did not run and pass"; exit 1; }; done
-          if grep -- "--- SKIP: " "$RUNNER_TEMP/path-tests.log"; then echo "::error::a Windows path test skipped"; exit 1; fi
+          BACKUP_TESTS="TestParseKeepsManagedSlashPathsOnEveryPlatform TestBackupAndRestoreOnEveryPlatform TestCheckScaffoldPartRejectsBackslashAndNonCleanPaths TestSnapshotsArePrivateInAFolderOpenToAll"
+          go test ./internal/scaffold/ ./cmd/ -race -count=1 -v -run "^(${BACKUP_TESTS// /|})\$" 2>&1 | tee "$RUNNER_TEMP/backup-tests.log"
+          for t in $BACKUP_TESTS; do grep -q -- "--- PASS: $t " "$RUNNER_TEMP/backup-tests.log" || { echo "::error::the Windows backup test $t did not run and pass"; exit 1; }; done
+          if grep -- "--- SKIP: " "$RUNNER_TEMP/backup-tests.log"; then echo "::error::a Windows backup test skipped"; exit 1; fi
 
   test-macos:
     # The CLI ships for macOS; this runs its checks on the platform's own

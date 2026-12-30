@@ -747,7 +747,7 @@ func (r *restoreScenario) configAsBefore(compose, env string) {
 // that is there and is not a SQLite file fails it;
 // an image's inspection answers from image.*; <key>.kill kills the calling process with SIGKILL, as a
 // crash would. A network's read and removal answer as fakeDocker's do. A
-// call naming the staged compose file sees that file, every other
+// call naming the compose file in the restore's own copy sees that file, every other
 // docker-compose.yml. With compose.profiles, a compose run refuses, as
 // compose does, a seccomp profile its file names that the project lacks.
 // A one-off run of the link service with sh runs its script for real, on
@@ -807,7 +807,7 @@ answer() {
 if [ "$1" = compose ]; then
   shift
   while [ "$1" = -p ] || [ "$1" = -f ] || [ "$1" = --project-directory ] || [ "$1" = --profile ]; do
-    if [ "$1" = -f ] && [ "$2" = .docker-compose.yml.restore ]; then file="$2"; fi
+    if [ "$1" = -f ]; then case "$2" in */snapshot/compose) file="$2" ;; esac; fi
     if [ "$1" = -p ]; then project="$2"; fi
     shift 2
   done

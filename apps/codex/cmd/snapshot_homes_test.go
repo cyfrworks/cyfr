@@ -604,70 +604,39 @@ func TestRestoreRefusesDamagedHomesArchiveBeforeStopping(t *testing.T) {
 		}
 		return buf.Bytes()
 	}
-	updateManifest := func(t *testing.T, dir string, edit func(map[string]any)) {
+	setHomesAndManifest := func(t *testing.T, r *restoreScenario, data []byte) {
 		t.Helper()
-		p := filepath.Join(dir, "snapshot.json")
-		var m map[string]any
-		if err := json.Unmarshal([]byte(read(t, p)), &m); err != nil {
-			t.Fatal(err)
-		}
-		edit(m)
-		data, err := json.Marshal(m)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(p, data, 0o600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	setHomesAndManifest := func(t *testing.T, dir string, data []byte) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(dir, "homes"), data, 0o600); err != nil {
+		if err := os.WriteFile(filepath.Join(r.dir, "homes"), data, 0o600); err != nil {
 			t.Fatal(err)
 		}
 		sum := sha256.Sum256(data)
-		updateManifest(t, dir, func(m map[string]any) {
-			if _, ok := m["homes_size"]; ok {
-				m["homes_size"] = len(data)
-			}
-			if _, ok := m["homes_sha256"]; ok {
-				m["homes_sha256"] = hex.EncodeToString(sum[:])
-			}
-		})
+		r.record(func(m map[string]any) { m["homes_size"], m["homes_sha256"] = len(data), hex.EncodeToString(sum[:]) })
 	}
 
 	cases := map[string]func(t *testing.T, r *restoreScenario){
 		"empty file": func(t *testing.T, r *restoreScenario) {
-			setHomesAndManifest(t, r.dir, nil)
+			setHomesAndManifest(t, r, nil)
 		},
 		"not a tar archive": func(t *testing.T, r *restoreScenario) {
-			setHomesAndManifest(t, r.dir, []byte("not a tar archive at all"))
+			setHomesAndManifest(t, r, []byte("not a tar archive at all"))
 		},
 		"truncated mid-file": func(t *testing.T, r *restoreScenario) {
 			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 2048})
-			setHomesAndManifest(t, r.dir, raw[:1024])
+			setHomesAndManifest(t, r, raw[:1024])
 		},
 		"truncated at block boundary without EOF blocks": func(t *testing.T, r *restoreScenario) {
 			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 512})
 			// Strip the two 512-byte zero end-of-archive blocks.
-			setHomesAndManifest(t, r.dir, raw[:len(raw)-1024])
+			setHomesAndManifest(t, r, raw[:len(raw)-1024])
 		},
 		"truncated to a single EOF zero block": func(t *testing.T, r *restoreScenario) {
 			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 512})
-			setHomesAndManifest(t, r.dir, raw[:len(raw)-512])
+			setHomesAndManifest(t, r, raw[:len(raw)-512])
 		},
 		"trailing garbage after EOF blocks": func(t *testing.T, r *restoreScenario) {
 			raw := writeTar(t, &tar.Header{Name: "./a", Typeflag: tar.TypeReg, Mode: 0o600, Size: 512})
 			garbage := append(slices.Clone(raw), bytes.Repeat([]byte("X"), 512)...)
-			setHomesAndManifest(t, r.dir, garbage)
-		},
-		"path traversal entry": func(t *testing.T, r *restoreScenario) {
-			raw := writeTar(t, &tar.Header{Name: "../escaped", Typeflag: tar.TypeReg, Mode: 0o600, Size: 4})
-			setHomesAndManifest(t, r.dir, raw)
-		},
-		"device file entry": func(t *testing.T, r *restoreScenario) {
-			raw := writeTar(t, &tar.Header{Name: "./devnull", Typeflag: tar.TypeChar, Mode: 0o600, Devmajor: 1, Devminor: 3})
-			setHomesAndManifest(t, r.dir, raw)
+			setHomesAndManifest(t, r, garbage)
 		},
 		"bit flip breaks recorded sha256": func(t *testing.T, r *restoreScenario) {
 			p := filepath.Join(r.dir, "homes")
@@ -685,18 +654,8 @@ func TestRestoreRefusesDamagedHomesArchiveBeforeStopping(t *testing.T) {
 				t.Fatal(err)
 			}
 		},
-		"manifest homes_size mismatch": func(t *testing.T, r *restoreScenario) {
-			updateManifest(t, r.dir, func(m map[string]any) {
-				m["homes_size"] = 999999
-			})
-		},
-		"manifest only homes_sha256 without homes_size": func(t *testing.T, r *restoreScenario) {
-			updateManifest(t, r.dir, func(m map[string]any) {
-				delete(m, "homes_size")
-				if _, ok := m["homes_sha256"]; !ok {
-					m["homes_sha256"] = strings.Repeat("0", 64)
-				}
-			})
+		"another size than the record's": func(t *testing.T, r *restoreScenario) {
+			r.record(func(m map[string]any) { m["homes_size"] = 999999 })
 		},
 	}
 

@@ -187,12 +187,14 @@ func lockedEngine(ctx context.Context, e stackEngine, command string, out io.Wri
 	return recovered(ctx, e, e.Resume, command, out)
 }
 
-// recovered is lockedEngine with resume as e's recovery.
+// recovered is lockedEngine with resume as e's recovery. A copy of a snapshot
+// that a killed restore left goes with it (dropLeftStages).
 func recovered(ctx context.Context, e stackEngine, resume func(context.Context) ([]access.Receipt, error), command string, out io.Writer) (stackEngine, func(), []access.Receipt, error) {
 	unlock, err := e.Lock(command)
 	if err != nil {
 		return nil, nil, nil, engineFailure(err)
 	}
+	dropLeftStages()
 	receipts, err := resume(ctx)
 	for _, r := range receipts {
 		fmt.Fprintln(out, "Recovered: "+describeReceipt(r))

@@ -18,6 +18,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strconv"
+	"strings"
 
 	"github.com/cyfr/codex/internal/access"
 	"github.com/cyfr/codex/internal/link"
@@ -48,9 +49,10 @@ var ownedFolders = []owned{
 	{tellerPart, access.TellerFolder, 10002, 10001, "the keys' folder"},
 }
 
-// toldFiles are the files by which cyfr tells a program what it is started
-// with, which it takes from one that not even it can write.
-var toldFiles = []string{homePart + "/" + path.Base(access.HomeDescription), tellerPart + "/policy.json"}
+// closedFiles are the files that not even whose they are may write: those by
+// which cyfr tells a program what it is started with, and the keyring, which the
+// teller puts another in the place of (crates/teller/src/keyring.rs).
+var closedFiles = []string{homePart + "/" + path.Base(access.HomeDescription), tellerPart + "/policy.json", tellerPart + "/" + keyringFile}
 
 // linkOwner is the link service's user, whose the relay region is.
 const linkOwner = "10003:10001"
@@ -87,46 +89,7 @@ func (u *updater) placeDatabase() error {
 	if err := u.rootsReady(); err != nil {
 		return err
 	}
-	return u.operatorFilesReady()
-}
-
-// operatorParts are the operator-managed files in CYFR's folder backed up
-// when present as regular files and restored with their modes.
-const (
-	caddyfilePart    = "Caddyfile"
-	locusEnvPart     = ".env.locus"
-	overrideFilePart = "docker-compose.override.yml"
-)
-
-var (
-	operatorParts     = []string{caddyfilePart, locusEnvPart, overrideFilePart}
-	operatorFileModes = map[string]os.FileMode{
-		caddyfilePart:    0644,
-		locusEnvPart:     0600,
-		overrideFilePart: 0600,
-	}
-)
-
-// operatorFilesReady refuses a backup or update before anything stops when an
-// operator file in CYFR's folder exists as a symlink, directory or other
-// non-regular entry that a snapshot cannot safely copy.
-func (u *updater) operatorFilesReady() error {
-	root, err := os.OpenRoot(".")
-	if err != nil {
-		return fmt.Errorf("cyfr %s could not open CYFR's folder (%v); %s", u.command, err, u.unchanged(nothingWasChanged))
-	}
-	defer root.Close()
-	for _, name := range operatorParts {
-		info, err := root.Lstat(name)
-		switch {
-		case errors.Is(err, fs.ErrNotExist):
-		case err != nil:
-			return fmt.Errorf("cyfr %s could not read %s (%v); %s", u.command, name, err, u.unchanged(nothingWasChanged))
-		case !info.Mode().IsRegular():
-			return fmt.Errorf("%s is not a regular file, so the snapshot cannot hold it; %s", name, u.unchanged(nothingWasChanged))
-		}
-	}
-	return nil
+	return u.ownerFilesReady()
 }
 
 // unplaced is the refusal of a home whose folders did not read.
@@ -179,24 +142,35 @@ const storageAdapter = "local"
 // keys stay out of every backup, and a restored home's node is held to its
 // .env before Serve opens. The link's relay region is (linkRegionPart): it is
 // part of the link every installation saved, as the tunnel key in .env is.
-var snapshotParts = []string{homePart, tellerPart, "homes", linkRegionPart, rootsPart, "scaffold", ".env", "compose", caddyfilePart, locusEnvPart, overrideFilePart}
+var snapshotParts = append([]string{homePart, tellerPart, "homes", linkRegionPart, rootsPart, "scaffold", ".env", composePart}, ownerFiles...)
 
 // folderParts are the parts of a snapshot that are folders.
 var folderParts = []string{homePart, tellerPart, "scaffold"}
 
-// checkParts refuses a snapshot that lacks a part: only the relay region, the
-// file of certificates and the operator files are optional, and the file of
-// certificates is required when .env names it.
+// checkParts refuses a snapshot that lacks a part, or the record of one that is
+// held to it: only the relay region, the file of certificates and ownerFiles
+// are optional, and the file of certificates is required when .env names it.
 func checkParts(s *snapshotFiles, values map[string]string) error {
 	if s.manifest.StorageAdapter != storageAdapter {
 		return fmt.Errorf("snapshot.json's storage adapter is %s, and this release keeps no home there", s.manifest.StorageAdapter)
 	}
 	for _, part := range snapshotParts {
-		if part != linkRegionPart && part != rootsPart && !slices.Contains(operatorParts, part) && !s.parts[part] {
+		if part != linkRegionPart && part != rootsPart && !slices.Contains(ownerFiles, part) && !s.parts[part] {
 			return fmt.Errorf("snapshot.json does not list the part %s", part)
 		}
 	}
+	if s.manifest.HomesSize == nil || !sha256Hex.MatchString(s.manifest.HomesSHA256) {
+		return errors.New("snapshot.json does not record the size and the digest of its archive of the folders programs keep (homes_size, homes_sha256), so what it holds of them cannot be checked")
+	}
+	if err := checkModes(s); err != nil {
+		return err
+	}
+	overrides := slices.DeleteFunc(slices.Clone(access.ComposeOverrideFiles), func(name string) bool { return !s.parts[name] })
+	if len(overrides) > 1 {
+		return fmt.Errorf("it holds %s, of which docker compose reads one", strings.Join(overrides, " and "))
+	}
 	s.roots, s.rootsNamed = rootsFile(values), values[access.RootsVar]
+	s.rootsPlain = access.SaysRoots(s.at, s.rootsNamed)
 	switch {
 	case s.roots != "" && !s.parts[rootsPart]:
 		return fmt.Errorf("its .env names a file of certificates (%s), and snapshot.json does not list the part %s that holds it", access.RootsVar, rootsPart)
@@ -261,15 +235,7 @@ func checkContents(s *snapshotFiles) error {
 	if described.HomeID == "" || described.HomeID != values[access.InstanceVar] {
 		return fmt.Errorf("its home is CYFR %q, and its .env names CYFR %q (%s)", described.HomeID, values[access.InstanceVar], access.InstanceVar)
 	}
-	if err := checkTeller(s.path(tellerPart), described.HomeID); err != nil {
-		return err
-	}
-	if s.parts["homes"] {
-		if err := checkHomes(s); err != nil {
-			return err
-		}
-	}
-	return nil
+	return checkTeller(s.path(tellerPart), described.HomeID)
 }
 
 // readRestoredConfig reads the configuration the snapshot's compose file and
@@ -281,11 +247,7 @@ func (r *restorer) readRestoredConfig() error {
 	}
 	ctx, cancel := r.detached(composeRunTimeout)
 	defer cancel()
-	staged, err := r.stagedComposeArgs("config", "--format", "json")
-	if err != nil {
-		return refuse("%v", err)
-	}
-	raw, err := r.dockerOutput(ctx, staged...)
+	raw, err := r.dockerOutput(ctx, r.stagedComposeArgs("config", "--format", "json")...)
 	if err != nil {
 		return fmt.Errorf("docker compose could not read the snapshot's configuration (%v)", err)
 	}
@@ -312,10 +274,7 @@ func (r *restorer) checkLayout() error {
 	if err != nil {
 		return fmt.Errorf("CYFR's folder does not read (%v)", err)
 	}
-	snapshot, err := filepath.EvalSymlinks(r.snap.dir)
-	if err != nil {
-		return fmt.Errorf("the snapshot directory does not read (%v)", err)
-	}
+	snapshot := resolvedOr(r.snap.dir)
 	if data := resolvedOr(r.config.mounts[0].Source); within(snapshot, data) || within(data, snapshot) {
 		return fmt.Errorf("The snapshot is on the host in %s, whose folders are emptied before it is written back. Move it out of there", data)
 	}
@@ -363,32 +322,11 @@ func (r *restorer) placeRestoredDatabase() error {
 	return nil
 }
 
-// putParts puts the scaffold files back, then the home's folder and its
-// teller's, then the folders programs keep, then the link's relay region when
-// the snapshot holds one. Each part is replaced whole, so a restore run again
-// after a failure puts every part back from the start.
+// putParts puts the home's folder and its teller's back, then the folders
+// programs keep, then the link's relay region when the snapshot holds one.
+// Each part is replaced whole, so a restore run again after a failure puts
+// every part back from the start.
 func (r *restorer) putParts() error {
-	fmt.Fprintln(r.out, "Putting the scaffold files back...")
-	if err := putScaffoldBack(r.snap.dir, r.snap.manifest.Scaffold); err != nil {
-		return err
-	}
-	for _, name := range []string{caddyfilePart, locusEnvPart} {
-		if !r.snap.parts[name] {
-			continue
-		}
-		data, err := os.ReadFile(r.snap.path(name))
-		if err != nil {
-			return fmt.Errorf("read %s from snapshot: %w", name, err)
-		}
-		if err := putProjectFile(name, data, operatorFileModes[name]); err != nil {
-			return fmt.Errorf("put %s back: %w", name, err)
-		}
-	}
-	if r.snap.parts[caddyfilePart] || r.snap.parts[locusEnvPart] {
-		if err := access.SyncDir("."); err != nil {
-			return err
-		}
-	}
 	for _, f := range ownedFolders {
 		fmt.Fprintf(r.out, "Putting %s back...\n", f.what)
 		if err := r.writeOwned(f); err != nil {
@@ -433,7 +371,7 @@ func (r *restorer) writeOwned(f owned) error {
 	}
 	defer root.Close()
 	pr, pw := io.Pipe()
-	go func() { pw.CloseWithError(ownedArchive(pw, root, f, r.out)) }()
+	go func() { pw.CloseWithError(ownedArchive(pw, root, f)) }()
 	err = run(pr, "tar", "-x", "-f", "-", "-C", placeRoot, "--numeric-owner", "--same-owner", "--same-permissions")
 	pr.CloseWithError(errors.New("the write ended"))
 	if err == nil {
@@ -445,10 +383,10 @@ func (r *restorer) writeOwned(f owned) error {
 // ownedArchive writes into out the archive of the snapshot's part root as the
 // folder f: built by cyfr, since the person may have edited the snapshot, each
 // name under the folder's own, never through a link, the folders 0700 and the
-// files 0600 or, for what a program is started with, 0400 (toldFiles), all of
-// f's user. What is neither a file, a folder nor a link is
-// left out and said.
-func ownedArchive(out io.Writer, root *os.Root, f owned, said io.Writer) error {
+// files 0600 or, where nothing writes into one, 0400 (closedFiles), all of
+// f's user. The copy the restore works from holds nothing else than files,
+// folders and links (copySnapshot).
+func ownedArchive(out io.Writer, root *os.Root, f owned) error {
 	tw := tar.NewWriter(out)
 	err := fs.WalkDir(root.FS(), ".", func(rel string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -470,12 +408,11 @@ func ownedArchive(out io.Writer, root *os.Root, f owned, said io.Writer) error {
 			h.Typeflag, h.Linkname, h.Mode = tar.TypeSymlink, target, 0o777
 		case mode.IsRegular():
 			h.Typeflag, h.Mode, h.Size = tar.TypeReg, 0o600, info.Size()
-			if slices.Contains(toldFiles, path.Join(f.part, rel)) {
+			if slices.Contains(closedFiles, path.Join(f.part, rel)) {
 				h.Mode = 0o400
 			}
 		default:
-			fmt.Fprintf(said, "Skipped %s, neither a file, a directory nor a link.\n", path.Join(f.part, rel))
-			return nil
+			return fmt.Errorf("the snapshot's %s is neither a file, a folder nor a link", path.Join(f.part, rel))
 		}
 		if err := tw.WriteHeader(h); err != nil || h.Typeflag != tar.TypeReg {
 			return err
@@ -539,7 +476,14 @@ const readerService = "locus"
 // snapshot belongs to the release it is leaving, whose CLI still reads the
 // settings the switch removes.
 func checkTaken(dir string, record snapshotManifest, retired []string) error {
-	if _, err := checkSnapshot(dir, record, retired...); err != nil {
+	_, err := checkSnapshot(dir, dir, record, retired...)
+	if err == nil {
+		var homes *os.File
+		if homes, err = os.Open(filepath.Join(dir, "homes")); err == nil {
+			err = errors.Join(checkHomes(homes, *record.HomesSize, record.HomesSHA256), homes.Close())
+		}
+	}
+	if err != nil {
 		return keptRefused{fmt.Errorf("a restore would refuse what was copied, since %w", err)}
 	}
 	return nil

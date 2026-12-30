@@ -293,12 +293,16 @@ type snapshotManifest struct {
 	// TakenBy is the command that took the snapshot, update or backup
 	// (updater.command).
 	TakenBy string `json:"taken_by"`
-	// HomesSize and HomesSHA256 record the exact size and SHA-256 digest of
-	// the homes tar archive when present, checked before anything stops on
-	// restore.
-	HomesSize   *int64 `json:"homes_size,omitempty"`
-	HomesSHA256 string `json:"homes_sha256,omitempty"`
-	Complete    bool   `json:"complete"`
+	// HomesSize and HomesSHA256 are the size and the SHA-256 digest of the
+	// archive of the folders programs keep, which a restore holds it to
+	// before anything stops (checkHomes).
+	HomesSize   *int64 `json:"homes_size"`
+	HomesSHA256 string `json:"homes_sha256"`
+	// Modes are the permissions of docker-compose.yml, as the part compose,
+	// and of each of ownerFiles the snapshot holds, "0" and three octal
+	// digits: the snapshot's own files are 0600 each.
+	Modes    map[string]string `json:"modes"`
+	Complete bool              `json:"complete"`
 }
 
 // notARecord is a snapshot.json that is no snapshot's.
@@ -398,9 +402,10 @@ func (m snapshotManifest) taken() string {
 // of certificates .env names (readStorage), the folders programs keep
 // (readHomes), the link service's relay region when it keeps one
 // (readLinkRegion), the scaffold files managed names (scaffold.IsManaged)
-// as they stand, .env and the compose file as the command read it, then
-// snapshot.json, which `cyfr restore` reads. Directories are 0700 and files
-// 0600. backups/ holds a .gitignore ignoring all of it,
+// as they stand, .env, the compose file as the command read it and the
+// person's files beside it (readOwnerFiles), then snapshot.json, which
+// `cyfr restore` reads. Its folder is this account's alone (mkdirPrivate),
+// directories in it 0700 and files 0600. backups/ holds a .gitignore ignoring all of it,
 // since a snapshot holds the keyring. cyfr update and cyfr backup both
 // take it.
 func (u *updater) takeSnapshot(release string, managed []string) error {
@@ -410,14 +415,14 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	if err := u.keptReady(context.WithoutCancel(u.ctx)); err != nil {
 		return err
 	}
-	if err := os.Mkdir(snapshotsFolder, 0700); err != nil && !errors.Is(err, fs.ErrExist) {
+	if err := mkdirPrivate(snapshotsFolder); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	if err := writeNewFile(filepath.Join(snapshotsFolder, ".gitignore"), []byte(backupsIgnore)); err != nil && !errors.Is(err, fs.ErrExist) {
 		return err
 	}
 	dir := filepath.Join(snapshotsFolder, now.Format("20060102T150405Z"))
-	if err := os.Mkdir(dir, 0700); err != nil {
+	if err := mkdirPrivate(dir); err != nil {
 		return err
 	}
 	if abs, err := filepath.Abs(dir); err == nil {
@@ -431,14 +436,20 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	if err != nil {
 		return err
 	}
-	var homesSize *int64
-	var homesSHA string
+	record := snapshotManifest{
+		Version:        release,
+		TakenAt:        now.Format(time.RFC3339),
+		StorageAdapter: storageAdapter,
+		Scaffold:       managed,
+		TakenBy:        u.command,
+		Complete:       true,
+	}
 	if c.kept != nil {
 		size, sum, err := u.readHomes(dir)
 		if err != nil {
 			return keptRefused{err}
 		}
-		homesSize, homesSHA = &size, sum
+		record.HomesSize, record.HomesSHA256 = &size, sum
 		parts = append(parts, "homes")
 	}
 	held, err := u.readLinkRegion(dir)
@@ -460,36 +471,18 @@ func (u *updater) takeSnapshot(release string, managed []string) error {
 	parts = append(parts, ".env")
 	// The compose file as the command read it, so a restore puts the
 	// release's image lines back with the rest.
-	if err := writeNewFile(filepath.Join(dir, "compose"), u.compose.original); err != nil {
+	if err := writeNewFile(filepath.Join(dir, composePart), u.compose.original); err != nil {
 		return err
 	}
-	parts = append(parts, "compose")
-	for _, name := range operatorParts {
-		data, _, err := readProjectFile(name)
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return fmt.Errorf("copy %s: %w", name, err)
-		}
-		if err := writeNewFile(filepath.Join(dir, name), data); err != nil {
-			return err
-		}
-		parts = append(parts, name)
+	parts = append(parts, composePart)
+	owned, modes, err := readOwnerFiles(dir)
+	if err != nil {
+		return err
 	}
+	parts = append(parts, owned...)
 
-	record := snapshotManifest{
-		Version:        release,
-		TakenAt:        now.Format(time.RFC3339),
-		Parts:          parts,
-		StorageAdapter: storageAdapter,
-		Scaffold:       managed,
-		TakenBy:        u.command,
-		HomesSize:      homesSize,
-		HomesSHA256:    homesSHA,
-		Complete:       true,
-	}
-	if err := checkTaken(dir, record, u.retired); err != nil {
+	record.Parts, record.Modes = parts, modes
+	if err := u.keepNamed(checkTaken(dir, record, u.retired)); err != nil {
 		return err
 	}
 	if len(u.retired) > 0 {
