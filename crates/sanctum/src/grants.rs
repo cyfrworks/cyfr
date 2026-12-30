@@ -638,6 +638,7 @@ impl Vault {
                     session,
                     device,
                     execution: None,
+                    taking: None,
                     reduces: false,
                 };
                 let athanor = core.enter(tx, &basis)?.athanor();

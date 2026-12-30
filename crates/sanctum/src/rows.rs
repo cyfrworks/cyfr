@@ -660,8 +660,8 @@ pub(crate) struct DecisionRow {
     /// The scopes the answer was read from, as JSON: of a call that holds
     /// its key and was answered, for whoever makes it again.
     pub(crate) read_scopes: Option<String>,
-    /// How many more calls of its caller it stands for: those that came
-    /// after it, by `ended_at`, and were refused as it was, or let in as it
-    /// was, and only counted (`tally`).
+    /// How many more calls of its caller it stands for: those of the same
+    /// name that came after it, by `ended_at`, ended in the same class and
+    /// were only counted (`tally`).
     pub(crate) more: u64,
 }

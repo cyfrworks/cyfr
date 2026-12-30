@@ -34,6 +34,7 @@ use crate::rates::{Counting, Tried};
 use crate::room;
 use crate::source::{Event, Source, as_json};
 use crate::tables::Rows;
+use crate::taken::{self, Taking};
 
 /// Who is calling. Every caller but an anonymous one is exactly one person's.
 /// Sanctum itself found the person or the standing, and only it makes those.
@@ -490,6 +491,9 @@ pub(crate) struct Met {
     /// Whether it only takes authority away, once that is known
     /// (`room::only_takes_away`).
     pub(crate) reduces: bool,
+    /// Whether it is let in while the home takes on nothing more
+    /// (`room::takes_nothing_on`), once that is known.
+    pub(crate) light: bool,
     pub(crate) confirmation: Option<CardId>,
     /// What the call is counted as. None for one that is not counted: a
     /// subscription, and a read that is not written down.
@@ -530,6 +534,7 @@ impl Met {
             once: false,
             recorded: true,
             reduces: false,
+            light: false,
             confirmation: None,
             tried: None,
         }
@@ -595,10 +600,13 @@ impl Drop for Working {
 
 /// What writing a decision down found.
 pub(crate) enum Recorded {
-    /// It is the first of its key, or has none. One that is not written down
-    /// has no row: a read that is not recorded, and a call that is only
-    /// counted (`tally`).
+    /// It is the first of its key, or has none. One that has no row yet is
+    /// written down by how it ends: a read that is not recorded, and one that
+    /// a home without room lets in.
     First(Option<Working>),
+    /// The same of a call that only takes authority away. It is written down
+    /// where it takes something.
+    Takes(Arc<Taking>),
     /// The same call under the same key was answered before, and well: by the
     /// row that holds the key, from what was read in these scopes.
     Again(RecordId, ScopeSet),
@@ -715,6 +723,9 @@ pub(crate) struct Basis {
     pub(crate) session: Option<Session>,
     pub(crate) device: Option<Connection>,
     pub(crate) execution: Option<Execution>,
+    /// What is written down of the call as it takes something, for one that
+    /// only takes away.
+    pub(crate) taking: Option<Arc<Taking>>,
     /// Whether it is a right to something that only takes authority away
     /// (`room::only_takes_away`). Whoever is paused while their account
     /// cannot be read still has that: nothing keeps a person from ending
@@ -794,11 +805,11 @@ impl CallKey {
 /// Decides. The one that ships reads the home's rows; `testing` has one that
 /// answers what a test tells it.
 ///
-/// What is admitted is written by the one `record`, and whatever of
-/// somebody's call is refused by the one `refused`: a call that names nothing,
-/// one that does not read, one refused by a row and one refused as it was to
-/// be recorded alike. Nobody's call is refused and counted, and comes to
-/// neither (`Gate::refuse_recorded`).
+/// What is admitted is written by the one `record`, and whatever ended with no
+/// row of its own by the one `keep`: a call that names nothing, one that does
+/// not read, one refused by a row, one its owner refused of which nothing was
+/// written, and one that changed nothing alike. Nobody's call is refused and
+/// counted, and comes to neither (`Gate::refuse_recorded`).
 use crate::cards::Asking;
 use crate::flow::Speaking;
 use crate::reactions::Reacting;
@@ -870,8 +881,11 @@ pub(crate) trait Judge:
     /// that is being answered and `NOT_KNOWN` after. One whose first was
     /// refused by its owner is refused so again, and one whose first was
     /// answered is `Recorded::Again`, with what that was read from. A
-    /// decision that cannot be written is not made, but of what only takes
-    /// authority away: that is let in all the same, and counted.
+    /// decision that cannot be written is not made.
+    ///
+    /// Of a call that only takes authority away nothing is written here, and
+    /// nothing is waited for but what its key says: it is
+    /// `Recorded::Takes`, and its decision is written with what it takes.
     ///
     /// It is counted first (`Counting`). One whose caller made the last they
     /// may of this minute meanwhile is refused.
@@ -879,17 +893,25 @@ pub(crate) trait Judge:
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
+        basis: &'a Basis,
+        footing: &'a Arc<Footing>,
     ) -> BoxFuture<'a, Result<Recorded, Refusal>>;
 
-    /// Writes down that `met` was refused, whichever step refused it, or
-    /// counts it where it is not written (`tally`): it stands either way.
-    /// One that waits for a card had room, and is counted as a call too.
-    fn refused<'a>(
+    /// Writes down how `met`, which has no row, ended: with nothing changed,
+    /// or refused, whichever step or owner refused it. Past what its caller
+    /// has in an hour, and where it cannot be written, it is counted
+    /// (`tally`). It stands either way. One that waits for a card had room,
+    /// and is counted as a call too.
+    fn keep<'a>(
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        why: &'a Refusal,
+        ended: Result<(), &'a Refusal>,
     ) -> BoxFuture<'a, ()>;
+
+    /// Counts `met`, which was let in, has no row and was dropped by whoever
+    /// was to answer it.
+    fn dropped(&self, core: &Core, met: &Met);
 
     /// Writes how the call of `record` ended, which only takes authority
     /// away if it `reduces`. One that is never written is what `uncertain`
@@ -947,12 +969,13 @@ impl Core {
                 return Err(NOT_OPEN);
             }
         }
-        // Counted for whoever answers the call, whichever crate that is: none
-        // of them writes in a transaction it did not enter here.
+        // Counted and written down for whoever answers the call, whichever
+        // crate that is: none of them writes in a transaction it did not
+        // enter here.
         if basis.reduces
             && let Some(tx) = tx.writes()
         {
-            self.rows_mut(tx).reduces()?;
+            taken::enters(self, tx, basis.taking.as_ref())?;
         }
         Ok(grant)
     }
@@ -1016,6 +1039,7 @@ impl Core {
             session: caller.session().cloned(),
             device: caller.device().cloned(),
             execution: caller.execution(),
+            taking: None,
             reduces,
         };
         self.enter(tx, &basis).map(drop)?;
@@ -1038,6 +1062,7 @@ impl Core {
             session: None,
             device: None,
             execution: Some(claim),
+            taking: None,
             reduces: false,
         })
     }
@@ -1166,18 +1191,26 @@ impl Gate {
             met.tried = Tried::call(caller, O::DECL);
         }
         let decided = self.decide::<O>(&mut met, &raw).await;
-        let (args, reach, basis, actor) = self.refuse_recorded(&met, decided).await?;
-        let recorded = self.record(&met).await?;
-        let claim = match &recorded {
-            Recorded::First(working) => working.as_ref().map(|it| it.record),
-            Recorded::Again(record, _) => Some(*record),
+        let (args, reach, mut basis, actor) = self.refuse_recorded(&met, decided).await?;
+        let (judge, footing) = (&self.core.judge, Arc::default());
+        let recorded = judge.record(&self.core, &met, &basis, &footing).await;
+        let recorded = recorded.map_err(GateRejection::from);
+        let recorded = self.refuse_recorded(&met, recorded).await?;
+        // What it does first, or what its first was read from.
+        let (claim, first) = match recorded {
+            Recorded::Again(record, read) => (Some(record), Err(read)),
+            Recorded::First(working) => (working.as_ref().map(|it| it.record), Ok(working)),
+            Recorded::Takes(taking) => {
+                basis.taking = Some(taking);
+                (None, Ok(None))
+            }
         };
         // Whatever holds no key is asked again as it is, and has none.
         let key = met.idem.as_ref().filter(|_| met.once).zip(claim);
         let key = key.map(|(given, claim)| CallKey::of(basis.found.person, given, claim));
         let core = self.core.clone();
-        Ok(match (recorded, key) {
-            (Recorded::Again(_, read), Some(key)) => {
+        Ok(match (first, key) {
+            (Err(read), Some(key)) => {
                 let call = Repeat {
                     args,
                     basis,
@@ -1188,10 +1221,10 @@ impl Gate {
                 Passed::Repeat(call, read)
             }
             // Without a key there is nothing it repeats.
-            (Recorded::Again(..), None) => {
+            (Err(_), None) => {
                 return self.refuse_recorded(&met, Err(ANSWERED.into())).await;
             }
-            (Recorded::First(working), key) => Passed::First(Admitted {
+            (Ok(working), key) => Passed::First(Admitted {
                 args,
                 reach,
                 admission: Admission {
@@ -1203,7 +1236,7 @@ impl Gate {
                     confirmation: met.confirmation,
                 },
                 working,
-                footing: Arc::default(),
+                footing,
                 allowed: Arc::default(),
                 core,
             }),
@@ -1228,7 +1261,7 @@ impl Gate {
         let found = self.core.store.read(move |tx| {
             let found = core.judge.admit(&core, tx, O::DECL, &asked)?;
             let rows = core.rows(tx);
-            let reduces = room::only_takes_away(&rows, O::DECL, &found, &said)?;
+            let reduces = room::only_takes_away(&core, &rows, O::DECL, &found, &said)?;
             let basis = core.stands(tx, &asked.caller, found, reduces)?;
             room::room(&core, O::DECL, &asked, reduces)?;
             Ok::<_, Refusal>(basis)
@@ -1236,6 +1269,7 @@ impl Gate {
         let basis = found.await?;
         // What only takes authority away is not counted.
         met.reduces = basis.reduces;
+        met.light = room::takes_nothing_on(O::DECL, met.reduces);
         if met.reduces {
             met.tried = None;
         }
@@ -1249,14 +1283,6 @@ impl Gate {
                 .await?;
         }
         Ok((args, reach, basis, actor))
-    }
-
-    /// Records a call every step before let through, or that it was refused
-    /// as it was to be.
-    async fn record(&self, met: &Met) -> Result<Recorded, GateRejection> {
-        let recorded = self.core.judge.record(&self.core, met).await;
-        let recorded = recorded.map_err(GateRejection::from);
-        self.refuse_recorded(met, recorded).await
     }
 
     /// Records a refusal and answers it, whichever step made it.
@@ -1274,7 +1300,7 @@ impl Gate {
                 self.core.nobodys.fetch_add(1, Ordering::Relaxed);
             } else {
                 let judge = &self.core.judge;
-                judge.refused(&self.core, met, why.refusal()).await;
+                judge.keep(&self.core, met, Err(why.refusal())).await;
             }
         }
         decided
@@ -1291,7 +1317,7 @@ impl Gate {
         first: impl FnOnce(Admitted<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
         repeat: impl FnOnce(Repeat<O>) -> BoxFuture<'static, Result<O::Answer, Refusal>>,
     ) -> Outcome {
-        let met = Met::call(caller, O::NAME, &raw);
+        let mut met = Met::call(caller, O::NAME, &raw);
         let mut call = match self.pass::<O>(caller, raw).await? {
             Passed::First(call) => call,
             // What it is answered is the first call's record, which has
@@ -1307,21 +1333,38 @@ impl Gate {
         // until its ending is written or this is dropped without one.
         let (working, footing) = (call.working.take(), call.footing.clone());
         let (reach, athanor) = (call.reach, call.admission.basis.found.athanor);
-        let reduces = call.admission.basis.reduces;
+        let taking = call.admission.basis.taking.clone();
+        met.reach = Some(reach);
+        // One that has a row says itself that it was let in, and of a read
+        // that is not recorded nothing does.
+        let mut unsaid = Unsaid {
+            core: &self.core,
+            met: (working.is_none() && O::DECL.recorded).then_some(&met),
+            taking: taking.as_deref(),
+        };
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));
         let read = footing.read(reach, athanor);
-        if let Some(working) = &working {
-            let ended = Ended {
-                refused: outcome.as_ref().err().cloned(),
-                shut_out: footing.shut_out(),
-                bytes: outcome.as_ref().map_or(0, |answer| answer.get().len()),
-                read: read.clone(),
-            };
-            self.core
-                .judge
-                .finish(&self.core, working.record, reduces, ended)
-                .await;
+        unsaid.met = None;
+        let judge = &self.core.judge;
+        let taken = taking.as_ref().and_then(|taking| taking.written());
+        let record = working.as_ref().map(|working| working.record).or(taken);
+        match (record, &outcome) {
+            (Some(record), _) => {
+                let ended = Ended {
+                    refused: outcome.as_ref().err().cloned(),
+                    shut_out: footing.shut_out(),
+                    bytes: outcome.as_ref().map_or(0, |answer| answer.get().len()),
+                    read: read.clone(),
+                };
+                let reduces = taking.is_some();
+                judge.finish(&self.core, record, reduces, ended).await;
+            }
+            // It took nothing, or it is a read that has no row: how it ended
+            // is what there is to say.
+            (None, Err(why)) => judge.keep(&self.core, &met, Err(why)).await,
+            (None, Ok(_)) if O::DECL.recorded => judge.keep(&self.core, &met, Ok(())).await,
+            (None, Ok(_)) => {}
         }
         Ok(Answered {
             answer: outcome?,
@@ -1343,7 +1386,7 @@ impl Gate {
         let refusal = |why: GateRejection| why.refusal().clone();
         let (subject, basis, revoked, reach) =
             self.refuse_recorded(&met, decided).await.map_err(refusal)?;
-        self.record(&met).await.map_err(refusal)?;
+        self.core.judge.keep(&self.core, &met, Ok(())).await;
         let going = basis.going();
         let ends = Ends {
             // Signing out ends what was opened in that session, and so does
@@ -1431,6 +1474,24 @@ impl Gate {
                 after,
             })
             .await
+    }
+}
+
+/// A call that was let in and of which nothing says so yet. Dropped before it
+/// was answered, it is counted: whoever calls and goes is written down too.
+struct Unsaid<'a> {
+    core: &'a Core,
+    /// None once it was answered.
+    met: Option<&'a Met>,
+    taking: Option<&'a Taking>,
+}
+
+impl Drop for Unsaid<'_> {
+    fn drop(&mut self) {
+        let is_taken = self.taking.is_some_and(|taking| taking.written().is_some());
+        if let Some(met) = self.met.filter(|_| !is_taken) {
+            self.core.judge.dropped(self.core, met);
+        }
     }
 }
 
@@ -1536,7 +1597,8 @@ impl<O: Operation> Admitted<O> {
         self.admission.basis.came_by()
     }
 
-    /// The caller's own key for this call, if it has one. Its owner writes
+    /// The caller's own key for this call, if it has one: none for a call
+    /// that only takes away, whose key is kept with what it takes. Its owner writes
     /// it beside what the call did, in the same transaction, and finds the
     /// answer by it when the call is repeated (`Repeat`).
     pub fn key(&self) -> Option<&CallKey> {

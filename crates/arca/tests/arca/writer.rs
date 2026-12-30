@@ -673,3 +673,38 @@ async fn a_decision_that_cannot_be_written_down_is_refused() {
     assert_eq!(order[..3], ["control", "normal", "audit"]);
     assert_eq!(order.len(), 1_026);
 }
+
+/// What is asked to be done last commits with the rest or not at all, once
+/// under a name, and sees whether anything was changed by then.
+#[tokio::test]
+async fn what_is_done_last_of_a_transaction_commits_with_it_or_not_at_all() {
+    let store = home(&testkit::clock()).await.store;
+    let athanor = ids().0;
+    let last = |changes: bool, fails: bool| {
+        store.write(Lane::Normal, move |tx| {
+            for _ in 0..2 {
+                tx.before_commit("test.last", move |tx| {
+                    let mine = tx.athanor(&testkit::athanor(tx, athanor));
+                    if tx.has_changed() {
+                        add(&mine, 2, "last")?;
+                    }
+                    if fails {
+                        return Err(StoreError::Unavailable);
+                    }
+                    Ok(())
+                });
+            }
+            assert!(!tx.has_changed());
+            if changes {
+                add(&tx.athanor(&testkit::athanor(tx, athanor)), 1, "first")?;
+            }
+            Ok::<_, StoreError>(())
+        })
+    };
+    assert_eq!(last(true, true).await, Err(StoreError::Unavailable));
+    assert_eq!(seen(&store).await, Ok(vec![]));
+    assert_eq!(last(false, false).await, Ok(()));
+    assert_eq!(seen(&store).await, Ok(vec![]));
+    assert_eq!(last(true, false).await, Ok(()));
+    assert_eq!(seen(&store).await, Ok(vec![1, 2]));
+}

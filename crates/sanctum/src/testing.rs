@@ -44,8 +44,8 @@ use crate::custody::{
 };
 use crate::events::StandingChange;
 use crate::gate::{
-    Admission, Basis, Caller, Ended, Execution, Found, Going, IDEMPOTENCY_RETENTION_MS, Judge,
-    KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded,
+    Admission, Basis, Caller, Ended, Execution, Footing, Found, Going, IDEMPOTENCY_RETENTION_MS,
+    Judge, KEY_TAKEN, Met, NOT_KNOWN, Named, PersonCaller, RawCall, Reach, RecordId, Recorded,
     STILL_AT_WORK, Session, StandingCaller,
 };
 use crate::live::Live;
@@ -577,10 +577,10 @@ impl Decisions {
         Ok(Recorded::First(Some(core.at_work.begin(record))))
     }
 
-    fn refused(&self, core: &Core, met: &Met, why: &Refusal) {
+    fn keep(&self, core: &Core, met: &Met, ended: Result<(), &Refusal>) {
         lock(&self.0).push(Row {
-            admitted: false,
-            ended: Some(Err(why.clone())),
+            admitted: ended.is_ok(),
+            ended: Some(ended.map(|()| ScopeSet::new()).map_err(Clone::clone)),
             ..Self::row(core, met)
         });
     }
@@ -709,20 +709,25 @@ impl Judge for Allow {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
+        _basis: &'a Basis,
+        _footing: &'a Arc<Footing>,
     ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
         let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
     }
 
-    fn refused<'a>(
+    fn keep<'a>(
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        why: &'a Refusal,
+        ended: Result<(), &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
-        self.decisions.refused(core, met, why);
+        self.decisions.keep(core, met, ended);
         Box::pin(async {})
     }
+
+    /// Every call that is let in has its row here.
+    fn dropped(&self, _core: &Core, _met: &Met) {}
 
     fn finish<'a>(
         &'a self,
@@ -887,20 +892,25 @@ impl Judge for Refuse {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
+        _basis: &'a Basis,
+        _footing: &'a Arc<Footing>,
     ) -> BoxFuture<'a, Result<Recorded, Refusal>> {
         let recorded = self.decisions.record(core, met);
         Box::pin(async { recorded })
     }
 
-    fn refused<'a>(
+    fn keep<'a>(
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        why: &'a Refusal,
+        ended: Result<(), &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
-        self.decisions.refused(core, met, why);
+        self.decisions.keep(core, met, ended);
         Box::pin(async {})
     }
+
+    /// Every call that is let in has its row here.
+    fn dropped(&self, _core: &Core, _met: &Met) {}
 
     fn finish<'a>(
         &'a self,
@@ -1287,8 +1297,20 @@ pub async fn forget(sanctum: &Sanctum) -> usize {
 /// Writes down what was only counted, as an open home does every hour, and says
 /// how many rows that made.
 pub async fn tallied(sanctum: &Sanctum) -> usize {
-    let written = crate::tally::write(&sanctum.core).await;
+    let written = sweeps_tallies(sanctum).await;
     written.expect("what was counted is written")
+}
+
+/// The same, or why it is not written yet.
+pub async fn sweeps_tallies(sanctum: &Sanctum) -> Result<usize, Refusal> {
+    crate::tally::write(&sanctum.core, Lane::Audit).await
+}
+
+/// Does what an open home does every hour once more and as it closes.
+pub async fn closes(sanctum: &Sanctum) {
+    let (closes, token) = Token::new();
+    closes.cancel();
+    crate::purge::sweeps(sanctum.core.clone(), token).await;
 }
 
 /// What a test's Sanctum is given. Each part does nothing until the test

@@ -136,9 +136,10 @@ pub(crate) enum Counted {
     /// may does not keep them from signing it away.
     Device(Digest),
     Standing(StandingId),
-    /// The attempts and the steps that act for a person, as one. No rate
-    /// holds their calls: their own budgets do.
-    Work(PersonId),
+    /// The attempts that act for a person, as one, and the steps that do. No
+    /// rate holds their calls: their own budgets do.
+    Runs(PersonId),
+    Turns(PersonId),
 }
 
 impl Counted {
@@ -150,7 +151,8 @@ impl Counted {
                 _ => Self::Person(caller.person),
             },
             Caller::Standing(caller) => Self::Standing(caller.standing),
-            Caller::Run(_) | Caller::Turn(_) => Self::Work(caller.person()?),
+            Caller::Run(_) => Self::Runs(caller.person()?),
+            Caller::Turn(_) => Self::Turns(caller.person()?),
             Caller::Anonymous(_) => return None,
         })
     }
@@ -160,7 +162,11 @@ impl Counted {
     const fn is_a_stranger(self) -> bool {
         match self {
             Self::Client(_) | Self::Account(_) | Self::Writer(_) => true,
-            Self::Person(_) | Self::Device(_) | Self::Standing(_) | Self::Work(_) => false,
+            Self::Person(_)
+            | Self::Device(_)
+            | Self::Standing(_)
+            | Self::Runs(_)
+            | Self::Turns(_) => false,
         }
     }
 }
@@ -237,11 +243,11 @@ pub(crate) fn too_often(now: WallTime) -> Refusal {
 
 /// How often each caller does each kind of thing.
 pub(crate) trait Counting: Send + Sync {
-    /// Whether `tried` may be done once more at `now`. It counts nothing.
-    fn may(&self, core: &Core, tried: &Tried, now: WallTime) -> Result<(), Refusal>;
+    /// Whether `tried` may be done once more now. It counts nothing.
+    fn may(&self, core: &Core, tried: &Tried) -> Result<(), Refusal>;
 
     /// Counts all of `tried`, or refuses them and counts none.
-    fn counts(&self, core: &Core, tried: &[Tried], now: WallTime) -> Result<(), Refusal>;
+    fn counts(&self, core: &Core, tried: &[Tried]) -> Result<(), Refusal>;
 }
 
 /// What was done in one window: what was counted in any other is forgotten
@@ -292,10 +298,16 @@ impl Done {
 pub(crate) struct Counts(Mutex<Window>);
 
 impl Counts {
-    /// The window `now` is in, with nothing counted in it yet if it is
-    /// another than the last.
-    fn at(&self, now: WallTime) -> std::sync::MutexGuard<'_, Window> {
+    /// The time by `clock`, and the window it is in, with nothing counted in
+    /// it yet if it is another than the last. The clock is read once nobody
+    /// else has the window: whoever read it before could bring back a minute
+    /// that is over, and what was counted since would be gone.
+    fn at(
+        &self,
+        clock: impl FnOnce() -> WallTime,
+    ) -> (std::sync::MutexGuard<'_, Window>, WallTime) {
         let mut held = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = clock();
         let began_at = window(now);
         if held.began_at != began_at {
             *held = Window {
@@ -303,7 +315,7 @@ impl Counts {
                 of: HashMap::new(),
             };
         }
-        held
+        (held, now)
     }
 
     /// Forgets how often anyone did anything, as the turn of a minute does.
@@ -325,12 +337,13 @@ impl Window {
 }
 
 impl Counting for Live {
-    fn may(&self, core: &Core, tried: &Tried, now: WallTime) -> Result<(), Refusal> {
-        core.counts.at(now).may(tried, now)
+    fn may(&self, core: &Core, tried: &Tried) -> Result<(), Refusal> {
+        let (window, now) = core.counts.at(|| core.store.now());
+        window.may(tried, now)
     }
 
-    fn counts(&self, core: &Core, tried: &[Tried], now: WallTime) -> Result<(), Refusal> {
-        let mut window = core.counts.at(now);
+    fn counts(&self, core: &Core, tried: &[Tried]) -> Result<(), Refusal> {
+        let (mut window, now) = core.counts.at(|| core.store.now());
         tried.iter().try_for_each(|tried| window.may(tried, now))?;
         for tried in tried {
             window.of.entry(tried.kind).or_default().count(tried.by);
@@ -342,12 +355,12 @@ impl Counting for Live {
 impl Core {
     /// Whether `tried` may be done once more now.
     pub(crate) fn may(&self, tried: &Tried) -> Result<(), Refusal> {
-        self.judge.may(self, tried, self.store.now())
+        self.judge.may(self, tried)
     }
 
     /// Counts all of `tried` now, or refuses them and counts none.
     pub(crate) fn count(&self, tried: &[Tried]) -> Result<(), Refusal> {
-        self.judge.counts(self, tried, self.store.now())
+        self.judge.counts(self, tried)
     }
 }
 
@@ -391,7 +404,7 @@ mod tests {
             )
         };
         let count = |tried: Tried| {
-            let mut window = counts.at(now);
+            let (mut window, now) = counts.at(|| now);
             window.may(&tried, now)?;
             window.of.entry(tried.kind).or_default().count(tried.by);
             Ok::<_, Refusal>(())
@@ -409,15 +422,28 @@ mod tests {
             count(from(nth)).unwrap();
         }
         let kept = |kind| {
-            let window = counts.at(now);
+            let (window, _) = counts.at(|| now);
             window.of.get(&kind).map_or(0, |of| of.strangers.len())
         };
         assert_eq!((kept(Kind::Ticket), kept(Kind::SignIn)), (STRANGERS, 0));
         assert_eq!(count(guesses), Err(too_often(now)));
-        assert_eq!(counts.at(now).of[&Kind::Ticket].by(known.by), 1);
+        assert_eq!(counts.at(|| now).0.of[&Kind::Ticket].by(known.by), 1);
         // The next window begins with nobody in it.
         let next = WallTime(now.0 + WINDOW_MS);
-        assert!(counts.at(next).of.is_empty());
+        assert!(counts.at(|| next).0.of.is_empty());
+    }
+
+    /// Whoever comes as a minute turns is counted in the minute it is by then:
+    /// nobody reads the clock and waits for whoever counts after.
+    #[test]
+    fn the_clock_is_read_by_whoever_has_the_window() {
+        let counts = Counts::default();
+        let begins = WallTime(7 * WINDOW_MS);
+        let (window, now) = counts.at(|| {
+            assert!(counts.0.try_lock().is_err());
+            begins
+        });
+        assert_eq!((window.began_at, now), (begins.0, begins));
     }
 
     #[test]

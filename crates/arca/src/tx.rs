@@ -268,6 +268,8 @@ pub struct WriteTx<'x> {
     /// What to tell and to signal once it commits.
     told: RefCell<Vec<Tell>>,
     raised: RefCell<Vec<Head>>,
+    /// What is done last of all in it, by the name it was asked for under.
+    lasts: RefCell<Vec<(&'static str, Last)>>,
     /// What it published and what it let go of. It commits if the rows say
     /// the same of each.
     claimed: RefCell<Vec<Claimed>>,
@@ -291,6 +293,7 @@ impl<'x> WriteTx<'x> {
             now: engine.machine.wall(),
             told: RefCell::default(),
             raised: RefCell::default(),
+            lasts: RefCell::default(),
             claimed: RefCell::default(),
             reduced: Cell::default(),
             _brand: PhantomData,
@@ -384,6 +387,33 @@ impl<'x> WriteTx<'x> {
     /// runs, so it waits for nothing itself.
     pub fn after_commit(&self, tell: impl FnOnce() + Send + 'static) {
         self.told.borrow_mut().push(Box::new(tell));
+    }
+
+    /// Whether it changed any row so far.
+    pub fn has_changed(&self) -> bool {
+        self.engine.has_changed()
+    }
+
+    /// Has `last` run once everything else of this is done, and before it
+    /// commits: what that writes commits with the rest or not at all, and
+    /// where it fails nothing does. It runs once under one `name`, however
+    /// often it is asked for, and not for a transaction that comes to nothing
+    /// by its own word.
+    pub fn before_commit(
+        &self,
+        name: &'static str,
+        last: impl for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError> + 'static,
+    ) {
+        let mut lasts = self.lasts.borrow_mut();
+        if lasts.iter().all(|(other, _)| *other != name) {
+            lasts.push((name, Box::new(last)));
+        }
+    }
+
+    /// Does what is to be done last of all.
+    pub(crate) fn ends(&self) -> Result<(), StoreError> {
+        let lasts = self.lasts.take();
+        lasts.into_iter().try_for_each(|(_, last)| last(self))
     }
 
     pub(crate) fn raise(&self, head: Head) {

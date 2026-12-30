@@ -139,7 +139,7 @@ pub(crate) async fn sweeps(core: Arc<Core>, token: Token) -> Exit {
         let done = [
             sweep(&core).await,
             forget(&core, &token).await,
-            tally::write(&core).await,
+            tally::write(&core, Lane::Audit).await,
         ];
         for swept in done {
             if swept.is_err_and(|why| why == Refusal::from(StoreError::NotOwner)) {
@@ -147,8 +147,9 @@ pub(crate) async fn sweeps(core: Arc<Core>, token: Token) -> Exit {
             }
         }
         if timeout(SWEEP_EVERY, token.cancelled()).await.is_ok() {
-            // What cannot be written now is lost with this opening.
-            let _: Result<usize, Refusal> = tally::write(&core).await;
+            // It is lost with this opening otherwise: it is written though
+            // there be no room, and is little.
+            let _: Result<usize, Refusal> = tally::write(&core, Lane::Control).await;
             return Exit::Done;
         }
     }

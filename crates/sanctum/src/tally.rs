@@ -1,96 +1,107 @@
 // SPDX-License-Identifier: Apache-2.0
 // Copyright 2026 CYFR Works Inc.
 
-//! What the home writes down of the calls that no rate holds back.
+//! What the home writes down of what no rate holds back and nothing came of.
 //!
 //! Most of what is let in is counted (`rates`), and so are the rows of it.
-//! What is refused is not, nor is a subscription, nor what only takes
-//! authority away, which is let in however often it is asked for. Of each of
-//! those a caller has so many rows an hour. The next is kept in memory with
-//! how many came after it, and is one row once the hour is over
-//! (`purge::sweeps`): nobody fills the home's disk by asking, and nothing
-//! they asked goes unsaid.
+//! What takes authority away is not, and has a row for each time it does
+//! (`taken`). Neither is what is refused, a call that takes away and finds
+//! nothing to take, nor a subscription. Of those a caller has so many rows an
+//! hour, and as many of subscriptions. The rest is counted in memory, by the
+//! name of what was asked for and the class it was refused with, and is one
+//! row for each once the hour is over (`purge::sweeps`): nobody fills the
+//! home's disk by asking, and whatever they tried is named.
 //!
-//! While the home's storage is depleted, what is left of it is for taking
-//! authority away. Whatever is let in then has the same number of rows, and
-//! no more of them until there is room, and the rest is counted alone.
+//! A home whose storage is depleted writes none of it until there is room,
+//! but for the last as it closes: those are few, and are lost otherwise.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use arca::{Lane, ReserveState};
-use prima::Refusal;
+use arca::Lane;
+use prima::{Class, Refusal};
 
 use crate::Core;
 use crate::rates::Counted;
 use crate::rows::DecisionRow;
 
-/// How many rows of each sort one caller has in an hour.
+/// How many rows one caller has in an hour, and how many of subscriptions.
 pub(crate) const ROWS: u64 = 100;
 
 /// How many rows go in one commit: nobody else writes while they do.
 const BATCH: usize = 500;
 
-/// What of a caller's is held to so many rows, each sort by itself: whoever
-/// is refused again and again hides nothing they had taken away.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub(crate) enum Sort {
-    Refused,
-    /// A subscription that was let in.
-    Opened,
-    /// A call that was let in and is counted by no rate.
-    LetIn,
+/// Whose rows, and whether they are of subscriptions.
+type Whose = (Counted, bool);
+
+/// What is counted as one: what a caller asked for by a name, and the class it
+/// was refused with, if it was. There are no more names than the catalog has,
+/// and one for all it does not.
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct Alike {
+    by: Whose,
+    named: String,
+    class: Option<Class>,
 }
 
-/// Whose rows, and of which sort.
-pub(crate) type Whose = (Counted, Sort);
-
 #[derive(Default)]
-struct Tally {
-    /// How many of its rows were written.
-    written: u64,
-    /// The first that was not, with how many there were after it.
-    rest: Option<DecisionRow>,
+struct Hour {
+    /// How many rows of each caller were written.
+    written: HashMap<Whose, u64>,
+    /// The first of each that was not, with how many there were after it.
+    rest: HashMap<Alike, DecisionRow>,
 }
 
-/// What each caller had written down and what was only counted, since the
-/// last was written (`write`). It has as many callers at most as the home
-/// has people, devices and standings.
+/// What each caller had written down and what was only counted, since the last
+/// was written (`write`). It has as many callers at most as the home has
+/// people, devices and standings, and begins with none as a home opens.
 #[derive(Default)]
-pub(crate) struct Tallies(Mutex<HashMap<Whose, Tally>>);
+pub(crate) struct Tallies(Mutex<Hour>);
 
 impl Tallies {
-    fn held(&self) -> MutexGuard<'_, HashMap<Whose, Tally>> {
+    fn held(&self) -> MutexGuard<'_, Hour> {
         // Nothing panics while it holds this lock.
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Whether a home whose storage is as `reserve` says writes one more row
-    /// of `whose`, which is one of theirs then. What it does not is counted
-    /// (`counts`).
-    pub(crate) fn takes(&self, whose: Whose, reserve: ReserveState) -> bool {
-        let most = match (reserve, whose.1) {
-            (ReserveState::Ok, _) | (ReserveState::Depleted, Sort::LetIn) => ROWS,
-            (ReserveState::Depleted, Sort::Refused | Sort::Opened) => 0,
-        };
-        let mut held = self.held();
-        let tally = held.entry(whose).or_default();
-        let takes = tally.written < most;
-        tally.written += u64::from(takes);
+    /// Whether one more row of `by` may be written, which is one of theirs
+    /// then.
+    fn takes(&self, by: Whose) -> bool {
+        let mut hour = self.held();
+        let written = hour.written.entry(by).or_insert(0);
+        let takes = *written < ROWS;
+        *written += u64::from(takes);
         takes
     }
 
-    /// Counts `row`, which is not written, among what `whose` did. It holds
-    /// no key: whoever makes the call again makes another.
-    pub(crate) fn counts(&self, whose: Whose, row: DecisionRow) {
-        let row = DecisionRow {
-            idem: None,
-            keyed: false,
-            ..row
+    /// Counts `row`, which is not written, among what `by` did of the kind.
+    pub(crate) fn counts(&self, by: Counted, class: Option<Class>, row: DecisionRow) {
+        let alike = Alike {
+            by: (by, row.stream),
+            named: row.named.clone(),
+            class,
         };
-        let mut held = self.held();
-        let rest = &mut held.entry(whose).or_default().rest;
-        *rest = Some(match rest.take() {
+        self.held().adds(alike, row);
+    }
+
+    /// What was only counted, the earliest first. Everyone begins anew.
+    fn take(&self) -> Vec<(Alike, DecisionRow)> {
+        let mut rest: Vec<_> = std::mem::take(&mut *self.held()).rest.into_iter().collect();
+        rest.sort_by_key(|(_, row)| row.at);
+        rest
+    }
+
+    /// Forgets what anyone had written down and what was counted, as the
+    /// turn of an hour does.
+    #[cfg(any(test, feature = "testkit"))]
+    pub(crate) fn forget(&self) {
+        *self.held() = Hour::default();
+    }
+}
+
+impl Hour {
+    fn adds(&mut self, alike: Alike, row: DecisionRow) {
+        let row = match self.rest.remove(&alike) {
             None => row,
             Some(rest) => {
                 let (first, then) = if row.at < rest.at {
@@ -105,48 +116,46 @@ impl Tallies {
                     ..first
                 }
             }
-        });
-    }
-
-    /// What was only counted, and by whom, the earliest first. Everyone
-    /// begins anew.
-    fn take(&self) -> Vec<(Whose, DecisionRow)> {
-        let taken = std::mem::take(&mut *self.held());
-        let rest = |(whose, tally): (Whose, Tally)| Some((whose, tally.rest?));
-        let mut rest: Vec<_> = taken.into_iter().filter_map(rest).collect();
-        rest.sort_by_key(|(_, row)| row.at);
-        rest
-    }
-
-    /// Forgets what anyone had written down and what was counted, as the
-    /// turn of an hour does.
-    #[cfg(any(test, feature = "testkit"))]
-    pub(crate) fn forget(&self) {
-        self.held().clear();
+        };
+        self.rest.insert(alike, row);
     }
 }
 
-/// Writes down what was only counted, one row for each caller and sort, and
-/// says how many there were: each caller has as many rows again. What cannot
-/// be written is kept for the next time, and so is all of it while the
-/// home's storage is depleted.
-pub(crate) async fn write(core: &Arc<Core>) -> Result<usize, Refusal> {
-    if core.store.reserve() == ReserveState::Depleted {
-        return Ok(0);
+/// Writes `row` down for `by`, or counts it: past what they have in an hour,
+/// and where it cannot be written. Whether the home has room for it is asked
+/// where it is written, however long it waited to be.
+pub(crate) async fn keeps(core: &Arc<Core>, by: Counted, class: Option<Class>, row: DecisionRow) {
+    if core.tallies.takes((by, row.stream)) {
+        let (held, mut mine) = (core.clone(), row.clone());
+        let written = core.store.write(Lane::Audit, move |tx| {
+            held.rows_mut(tx).add_decision(&mut mine)
+        });
+        if written.await.is_ok() {
+            return;
+        }
     }
+    core.tallies.counts(by, class, row);
+}
+
+/// Writes down in `lane` what was only counted, one row for each caller, name
+/// and class, and says how many there were: each caller has as many rows
+/// again. What cannot be written is kept for the next time.
+pub(crate) async fn write(core: &Arc<Core>, lane: Lane) -> Result<usize, Refusal> {
     let counted = core.tallies.take();
     let mut wrote = Ok(counted.len());
     for some in counted.chunks(BATCH) {
         let (held, rows) = (core.clone(), some.to_vec());
-        let written = core.store.write(Lane::Audit, move |tx| {
+        let written = core.store.write(lane, move |tx| {
             let to = held.rows_mut(tx);
             rows.into_iter()
                 .try_for_each(|(_, mut row)| to.add_decision(&mut row))
         });
         if let Err(why) = written.await {
-            for (whose, row) in some {
-                core.tallies.counts(*whose, row.clone());
+            let mut hour = core.tallies.held();
+            for (alike, row) in some {
+                hour.adds(alike.clone(), row.clone());
             }
+            drop(hour);
             wrote = Err(Refusal::from(why));
         }
     }

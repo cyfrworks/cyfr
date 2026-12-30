@@ -55,6 +55,7 @@ mod shares;
 mod source;
 mod standings;
 mod tables;
+mod taken;
 mod tally;
 #[cfg(feature = "testkit")]
 pub mod testing;

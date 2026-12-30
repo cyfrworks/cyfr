@@ -24,29 +24,27 @@ pub fn unhurried(sanctum: &Sanctum) {
 }
 
 impl Counting for Allow {
-    fn may(&self, _core: &Core, tried: &Tried, now: WallTime) -> Result<(), Refusal> {
+    fn may(&self, core: &Core, tried: &Tried) -> Result<(), Refusal> {
         match tried.by {
             Counted::Person(person) if lock(&self.rights.0).too_often.contains(&person) => {
-                Err(too_often(now))
+                Err(too_often(core.store.now()))
             }
             _ => Ok(()),
         }
     }
 
-    fn counts(&self, core: &Core, tried: &[Tried], now: WallTime) -> Result<(), Refusal> {
-        tried
-            .iter()
-            .try_for_each(|tried| self.may(core, tried, now))
+    fn counts(&self, core: &Core, tried: &[Tried]) -> Result<(), Refusal> {
+        tried.iter().try_for_each(|tried| self.may(core, tried))
     }
 }
 
 /// Whoever it refuses is refused as the test told it, and for nothing else.
 impl Counting for Refuse {
-    fn may(&self, _core: &Core, _tried: &Tried, _now: WallTime) -> Result<(), Refusal> {
+    fn may(&self, _core: &Core, _tried: &Tried) -> Result<(), Refusal> {
         Ok(())
     }
 
-    fn counts(&self, _core: &Core, _tried: &[Tried], _now: WallTime) -> Result<(), Refusal> {
+    fn counts(&self, _core: &Core, _tried: &[Tried]) -> Result<(), Refusal> {
         Ok(())
     }
 }

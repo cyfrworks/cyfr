@@ -39,7 +39,7 @@ use crate::gate::{Admission, Basis, Execution, Found};
 use crate::grants;
 use crate::handlers::BINDING;
 use crate::ops::SystemBroaden;
-use crate::ops::system::{self, Verdict};
+use crate::ops::system::{self, SystemSettleArgs, Verdict};
 use crate::people::RETURN_PATH;
 use crate::ports::BegunBy;
 use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, Kept};
@@ -1322,6 +1322,7 @@ fn named(
                 session: None,
                 device: None,
                 execution: None,
+                taking: None,
                 reduces: false,
             };
             let grant = core.enter(tx, &basis)?;
@@ -2062,6 +2063,16 @@ pub(crate) struct Settlement {
     pub(crate) verdict: Verdict,
 }
 
+impl Settlement {
+    pub(crate) fn of(args: &SystemSettleArgs) -> Self {
+        Self {
+            card: args.card,
+            revision: args.revision,
+            verdict: args.verdict,
+        }
+    }
+}
+
 const fn verdict_word(verdict: Verdict) -> &'static str {
     match verdict {
         Verdict::Deny => "deny",
@@ -2138,6 +2149,26 @@ pub(crate) fn waiting(
         return Err(CHANGED);
     }
     Ok(row)
+}
+
+/// Whether `settlement`, which `found`'s person may give now, allows nothing:
+/// it says no, or signs for a change that only takes authority away.
+pub(crate) fn only_takes_away(
+    core: &Core,
+    rows: &Rows<'_, '_>,
+    found: &Found,
+    settlement: &Settlement,
+) -> Result<bool, Refusal> {
+    match waiting(core, rows, found, settlement, core.store.now().0) {
+        Ok(row) => Ok(match settlement.verdict {
+            Verdict::Deny | Verdict::Cancel => true,
+            Verdict::Sign => reduces(&core.catalog, &row),
+            Verdict::AllowOnce | Verdict::AllowAlways | Verdict::Dismiss => false,
+        }),
+        // Whoever answers what is not there to be answered is told so where
+        // it is settled.
+        Err(_) => Ok(false),
+    }
 }
 
 /// Settles a card with a verdict its surface may give. The first answer

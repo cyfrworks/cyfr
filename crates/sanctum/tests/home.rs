@@ -418,7 +418,6 @@ fn home_of_parts(
             .with::<Probe>()
             .with::<Start>()
             .with::<Remove>()
-            .with::<tally::LetGo>()
             .with::<places::Draw>()
             .with::<approvals::Fetch>()
             .with::<approvals::Discard>()

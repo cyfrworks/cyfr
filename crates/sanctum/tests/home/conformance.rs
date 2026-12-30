@@ -122,7 +122,10 @@ struct Declared {
     scope: String,
     effect: String,
     fresh: bool,
-    recorded: bool,
+    /// Whether its being let in is written down: not of a read that is not
+    /// recorded, nor of what only takes authority away, whose decision is
+    /// made as something is taken.
+    let_in: bool,
 }
 
 impl Declared {
@@ -135,7 +138,7 @@ impl Declared {
             scope: word_of(decl.scope),
             effect: word_of(decl.effect),
             fresh: decl.fresh.is_some(),
-            recorded: decl.recorded,
+            let_in: decl.recorded && decl.reduces_authority != Reduces::Yes,
         }
     }
 
@@ -148,7 +151,7 @@ impl Declared {
             scope: word_of(decl.scope),
             effect: "read".to_owned(),
             fresh: false,
-            recorded: true,
+            let_in: true,
         }
     }
 }
@@ -1322,7 +1325,7 @@ async fn every_call_comes_to_what_the_tables_say_and_is_written_down_so() {
                 }
                 // Nobody's call is written down nowhere.
                 let somebody = who.caller.person();
-                if let Some(person) = somebody.filter(|_| refusal.is_some() || decl.recorded) {
+                if let Some(person) = somebody.filter(|_| refusal.is_some() || decl.let_in) {
                     let early = [Stage::Known, Stage::Shaped];
                     let met = refusal
                         .as_ref()
@@ -1851,14 +1854,15 @@ async fn a_right_that_ends_after_a_call_is_admitted_ends_the_call() {
                 let done = home.asks(&me, name, with(card, args)).await;
                 assert!(done.is_ok(), "{name}: {done:?}");
             }
-            if decl.recorded {
-                // It was let in, and is written down as what it ended in.
-                let written = decisions(sanctum, since).await;
-                let it = written.iter().find(|it| it.idem.is_some()).unwrap();
-                let refusal = it.refusal.as_ref().map(|why| why.class);
-                let is = (it.admitted, it.ended, refusal);
-                assert_eq!(is, (true, true, Some(should.0)), "{name}, {way:?}");
-            }
+            // It was let in, and is written down as what it ended in, whether
+            // or not a row said before that it was let in.
+            let written = decisions(sanctum, since).await;
+            let of_this = |it: &&Decision| it.named == name && it.refusal.is_some();
+            let it = written.iter().find(of_this);
+            let it = it.unwrap_or_else(|| panic!("{name}, {way:?}: {written:?}"));
+            let refusal = it.refusal.as_ref().map(|why| why.class);
+            let is = (it.admitted, it.ended, refusal);
+            assert_eq!(is, (decl.let_in, true, Some(should.0)), "{name}, {way:?}");
             *cells.entry(way).or_insert(0) += 1;
         }
     }

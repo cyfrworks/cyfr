@@ -110,6 +110,9 @@ impl<'x> WriteTx<'x> {
     pub fn security(&self, cap: &SecurityCap) -> SecurityTx<'_, 'x>;
     pub fn purge(&self, cap: &PurgeCap<'x>) -> PurgeTx<'_, 'x>;      // §4.4: deletes, and nothing else
     pub fn now(&self) -> WallTime;               // read once per transaction
+    pub fn has_changed(&self) -> bool;                              // whether any row was changed so far
+    pub fn before_commit(&self, name: &'static str, f: impl for<'y> FnOnce(&WriteTx<'y>) -> Result<(), StoreError> + 'static);
+                                                                    // the last step of the transaction, once under a name (§4.2)
     pub fn after_commit(&self, f: impl FnOnce() + Send + 'static);   // writer-thread post-commit hook (discarded on rollback/timeout/panic)
 }
 impl<'x> ReadTx<'x> {                            // the same doors, for reading
@@ -269,11 +272,13 @@ Lease acquisition, renewal, clean release, and terminal loss follow a one-way fa
 
 One dedicated OS thread owns the sole SQLite write connection and executes closures queued by callers:
 
-1. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the audited operation is refused rather than dropping its audit record. Sanctum records what only takes authority away in `Control`, so a full `Audit` lane holds none of it up ([sanctum.md](sanctum.md) §4.1).
+1. **Strict lane priority.** Queues drain strictly in order: `Control`, then `Normal`, then `Audit`. `Audit` has a bounded queue; when full, the record is refused and its owner decides what becomes of it. Sanctum refuses the operation, or counts what it was a record of. It records what takes authority away in `Control`, with the change itself, so a full `Audit` lane holds none of that up ([sanctum.md](sanctum.md) §4.1).
 2. **Synchronous closures.** Every write closure is `FnOnce` and synchronous. Because it cannot `.await`, it cannot be canceled mid-transaction, hold a lock across an async point, or perform network I/O.
 3. **Bounded deadlines.** Each closure runs with a deadline (250 ms by default, or an explicit higher budget declared per call). SQLite's progress handler interrupts overrun queries, and the writer also checks total elapsed time covering the closure's own Rust execution before committing—rolling back, suppressing post-commit signals, and returning `Timeout` regardless of whether the closure returned `Ok` or `Err`. Lease renewals therefore wait at most one closure deadline, safely inside the 5 s renewal period.
 4. **Drop-safe callers.** Awaiting a write only awaits its result; dropping the caller's future never cancels the queued closure.
 5. **Post-commit signals and hooks.** In-memory signals and lightweight `WriteTx::after_commit` hooks (such as Sanctum's session and right-revocation token cancellations) fire on the writer thread strictly after SQLite commits, before the next write and before answering the caller—even if the caller's future was dropped—and are discarded on refusal, rollback, timeout, panic, or commit failure. Closures never publish signals or cancellations directly.
+
+**The last step.** `WriteTx::before_commit` runs a closure once everything else of the transaction is done and before it commits. What it writes commits with the rest or not at all, and where it fails nothing does. It runs once under a name, however often it is asked for, and `WriteTx::has_changed` tells it whether any row was changed by then.
 
 **Pragmas and checkpointing.** Arca sets and verifies six pragmas on open: `journal_mode=WAL`, `synchronous=FULL`, `foreign_keys=ON`, `trusted_schema=OFF`, `secure_delete=ON`, and `temp_store=MEMORY`, and disables SQLite's automatic checkpointing (`wal_autocheckpoint=0`). Arca queues explicit WAL checkpoints in the `Normal` lane (behind `Control` renewals) at a single point (`Engine::fold`), which for a home kept in object storage waits until everything in the journal is acknowledged there (§4.10).
 
@@ -403,7 +408,7 @@ Arca maintains a preallocated reserve file on each filesystem root so authority 
 - **Trip before release.** The depletion latch flips to `Depleted` before the reserve file is deleted so the reclaimed disk space is available strictly for revocation commits and their WAL growth.
 - **Hysteresis against flapping.** Returning to `Ok` requires `mark_bytes` **plus** the reserve size so reclaimed space never falsely looks like healthy headroom.
 - **In-memory latch.** The latch is computed at startup and refreshed every 5 s in memory. `storage_reserve` stores thresholds and staged byte promises, never the latch itself, because the exact moment the latch flips is when database writes may begin failing.
-- **Exempt operations.** Lease renewals, revocations, shutdown writes, and declared restore transitions (which only reduce authority) bypass the depletion latch.
+- **Exempt operations.** Lease renewals and whatever is written in the `Control` lane (revocations, shutdown writes, and declared restore transitions, which only reduce authority) bypass the depletion latch. `Normal` and `Audit` do not. Each transaction asks as it begins and again before it commits, so what waited while the disk filled up is not written.
 - **Card settlement rules.** `system.settle` is judged by verdict and card: *deny* and *cancel* are always admitted, *allow* and *approve* are rejected while depleted, and a confirmation signature is admitted only if the underlying operation itself has `reduces_authority: true`.
 - **No false revocations.** If a revocation still fails to commit despite the reserve, CYFR returns an error; it never reports a right as revoked unless the revocation committed durably.
 
