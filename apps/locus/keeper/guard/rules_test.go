@@ -86,8 +86,8 @@ func cat(lists ...[]string) []string {
 }
 
 // The guard installs every metadata and private row of its table and the
-// island's own rows, in this order: for the namespace's own processes, the
-// control plane, the island's subnets, the service's own loopback and the
+// island's own rows, in this order: for the namespace's own processes,
+// Azure's resolver before the refusals, the control plane, the island's subnets, the service's own loopback and the
 // deployment's private hosts; and for the spaces, what every route is held
 // to (the metadata, the control plane and the island's subnets; then the
 // private rows), the jumps to each route's chain and to its replies, the
@@ -118,6 +118,8 @@ func TestTheStaticRulesAreTheTableAndTheIslandsRowsInOrder(t *testing.T) {
 			"ip6tables -A CYFR_GUARD -o sp+ -j REJECT --reject-with icmp6-adm-prohibited",
 			"iptables -A CYFR_GUARD -m conntrack ! --ctstate NEW -j ACCEPT",
 			"ip6tables -A CYFR_GUARD -m conntrack ! --ctstate NEW -j ACCEPT",
+			"iptables -A CYFR_GUARD -d 168.63.129.16/32 -p udp --dport 53 -j ACCEPT",
+			"iptables -A CYFR_GUARD -d 168.63.129.16/32 -p tcp --dport 53 -j ACCEPT",
 		},
 		rejects("CYFR_GUARD", metadataV4),
 		rejects("CYFR_GUARD", metadataV6),
@@ -186,7 +188,7 @@ func TestTheTableHoldsEveryRangeTheIslandMustRefuse(t *testing.T) {
 		}
 		return false
 	}
-	for _, r := range strings.Fields("169.254.0.0/16 100.100.100.200/32 192.0.0.192/32 fe80::/10 fd00:ec2::254/128") {
+	for _, r := range strings.Fields("169.254.0.0/16 100.100.100.200/32 192.0.0.192/32 168.63.129.16/32 fe80::/10 fd00:ec2::254/128 fd20:ce::254/128") {
 		if !has(metadataV4, r) && !has(metadataV6, r) {
 			t.Errorf("the metadata rows lack %s", r)
 		}
@@ -545,7 +547,7 @@ func TestTheDigestIsOfTheStaticRulesAlone(t *testing.T) {
 // A guard given a resolver, a person's VM's guard given the host's guard
 // at a link-local address, lets its own processes reach that one address
 // and port, before the metadata and private refusals would refuse it; a
-// guard given none, as every host's, holds no such rule.
+// guard given none, as every host's, lets them reach Azure's in its place.
 func TestAGivenResolverIsTheOneOwnDestinationPastTheRefusals(t *testing.T) {
 	log, _ := logged()
 	plain, err := staticRules(log, anIsland())
@@ -573,13 +575,11 @@ func TestAGivenResolverIsTheOneOwnDestinationPastTheRefusals(t *testing.T) {
 	if udp < 0 || tcp < 0 || refused < 0 || udp > refused || tcp > refused {
 		t.Fatalf("the resolver's rules at %d and %d, the metadata's refusal at %d:\n%s", udp, tcp, refused, strings.Join(lines, "\n"))
 	}
-	without := slices.DeleteFunc(slices.Clone(lines), func(l string) bool { return strings.Contains(l, "169.254.0.53") })
-	if !slices.Equal(without, commands(plain.rules)) {
-		t.Fatalf("a given resolver changed more than its two rules:\n%s", strings.Join(lines, "\n"))
+	azures := slices.Clone(lines)
+	for i, l := range azures {
+		azures[i] = strings.Replace(l, "169.254.0.53/32", "168.63.129.16/32", 1)
 	}
-	for _, l := range commands(plain.rules) {
-		if strings.Contains(l, "169.254.0.53") {
-			t.Fatalf("a guard given no resolver holds %q", l)
-		}
+	if !slices.Equal(azures, commands(plain.rules)) {
+		t.Fatalf("a given resolver changed more than whose the two rules are:\n%s", strings.Join(lines, "\n"))
 	}
 }
