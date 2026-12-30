@@ -34,6 +34,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -65,6 +66,7 @@ type Homes interface {
 	Claim(ctx context.Context, id, version string) error
 	Settle(id string) error
 	Withdraw(ctx context.Context, id string) error
+	Reclaim(ctx context.Context, id string, as homes.Stays, written func(from, to store.State) error) error
 }
 
 // Rows are the standbys as they are written down, and the nodes that are trusted:
@@ -78,10 +80,11 @@ type Rows interface {
 	// AddStand is of one that is over before anything was made by it.
 	AddStand(store.Stand) error
 	MoveStand(store.Stand) error
+	ShiftStand(b store.Stand, from, to store.State) error
 	Trusted(node string) (ed25519.PublicKey, error)
 	// Follows says whose a home is by now that was taken over, of one that was known here
-	// by another node's word before it came.
-	Follows(home, node, to string, last int64) error
+	// by another node's word before it came, or, with kept, that may keep something here.
+	Follows(home, node, to string, last int64, kept bool) error
 }
 
 // Book is where the homes keep something on other nodes, and whose each is by the word of
@@ -94,6 +97,8 @@ type Book interface {
 	Takes(ctx context.Context, home, from string, opening int64, handed bool) error
 	Passes(ctx context.Context, home, to string, opening int64) error
 	Handovers(ctx context.Context, home string) ([][]byte, error)
+	// Signed is what this node signed as it handed a home over last, or nothing.
+	Signed(ctx context.Context, home string) (identity.Handover, error)
 }
 
 // Witness is this node's rollback witness: how far each home has come, that one has
@@ -161,7 +166,7 @@ type under struct {
 	shut   string
 	now    store.Custody
 	covers int64
-	watch  watch
+	watch  replica.Watch
 
 	// These are whoever's who is at it: what the other node was told by this process,
 	// of each kind, and the key that this node waits by.
@@ -175,18 +180,7 @@ type under struct {
 // Start has every standby that is not over go on, and this node be asked for
 // others, until Stop.
 func Start(config Config) (*Standbys, error) {
-	e := &Standbys{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}}
-	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Standbys), Of: "standby", Log: e.Log}
-	if e.Looks == 0 {
-		e.Looks = looksEach
-	}
-	if e.Silent == 0 {
-		e.Silent = SilentFor
-	}
-	if e.Now == nil {
-		e.Now = time.Now
-	}
-	e.ctx, e.end = context.WithCancel(context.Background())
+	e := still(config)
 	rows, err := e.Rows.Standbys()
 	if err != nil {
 		return nil, err
@@ -202,6 +196,23 @@ func Start(config Config) (*Standbys, error) {
 	}
 	e.work.Go(e.listens)
 	return e, nil
+}
+
+// still is a node of which no standby goes on yet.
+func still(config Config) *Standbys {
+	e := &Standbys{Config: config, self: config.Key.ID(), under: map[string]*under{}, lately: map[string]string{}}
+	e.box = &letters.Box{Key: e.Key, Trusted: e.Rows.Trusted, Kept: e.Group.Letters(replica.Standbys), Of: "standby", Log: e.Log}
+	if e.Looks == 0 {
+		e.Looks = looksEach
+	}
+	if e.Silent == 0 {
+		e.Silent = replica.SilentFor
+	}
+	if e.Now == nil {
+		e.Now = time.Now
+	}
+	e.ctx, e.end = context.WithCancel(context.Background())
+	return e
 }
 
 // own is whether this node is one of the two, by the state that the row is in too.
@@ -222,10 +233,14 @@ func (e *Standbys) Stop() {
 	e.work.Wait()
 }
 
+func of(row store.Stand) *under {
+	return &under{Stand: row, at: make(chan struct{}, 1), stirred: make(chan struct{}, 1), unsure: make(chan struct{}, 1), over: make(chan struct{}), told: map[string]said{}}
+}
+
 // goes has the standby go on until it is over, or the node stops. On a node that
 // has begun to stop it goes on once the next one starts.
 func (e *Standbys) goes(row store.Stand) {
-	t := &under{Stand: row, at: make(chan struct{}, 1), stirred: make(chan struct{}, 1), unsure: make(chan struct{}, 1), over: make(chan struct{}), told: map[string]said{}}
+	t := of(row)
 	e.mu.Lock()
 	defer e.mu.Unlock()
 	if e.ctx.Err() != nil {
@@ -287,6 +302,8 @@ func (e *Standbys) once(t *under) error {
 	switch {
 	case row.State.Finished():
 		return nil // Somebody ended it meanwhile.
+	case row.Restored:
+		err = e.settles(e.ctx, t, row, false)
 	case row.Primary == e.self:
 		err = e.has(e.ctx, t, row)
 	default:
@@ -319,10 +336,14 @@ func (e *Standbys) row(t *under) store.Stand {
 
 // is has the standby be as next, once that is on the disk.
 func (e *Standbys) is(t *under, next store.Stand) error {
+	return e.writes(t, next, e.Rows.MoveStand)
+}
+
+func (e *Standbys) writes(t *under, next store.Stand, written func(store.Stand) error) error {
 	if e.row(t) == next {
 		return nil
 	}
-	if err := e.Rows.MoveStand(next); err != nil {
+	if err := written(next); err != nil {
 		return fmt.Errorf("that the standby is %s was not written: %w", next.State, err)
 	}
 	e.mu.Lock()
@@ -341,10 +362,14 @@ func (e *Standbys) is(t *under, next store.Stand) error {
 // ends is is of one that is over, and since why, which whoever reads the one reads
 // beside it.
 func (e *Standbys) ends(t *under, next store.Stand, why string) error {
+	return e.moves(t, next, why, e.Rows.MoveStand)
+}
+
+func (e *Standbys) moves(t *under, next store.Stand, why string, written func(store.Stand) error) error {
 	e.mu.Lock()
 	e.lately[next.ID] = why
 	e.mu.Unlock()
-	err := e.is(t, next)
+	err := e.writes(t, next, written)
 	if err != nil {
 		e.mu.Lock()
 		delete(e.lately, next.ID)
@@ -413,15 +438,23 @@ func (e *Standbys) has(ctx context.Context, t *under, row store.Stand) error {
 		if err := e.Book.Passes(ctx, row.Home, row.Node, last); err != nil {
 			return fmt.Errorf("the home was taken over, and is not signed over: %w", err)
 		}
-		if err := e.Rows.Follows(row.Home, e.self, row.Node, last); err != nil {
+		if err := e.Rows.Follows(row.Home, e.self, row.Node, last, false); err != nil {
 			return err
 		}
 		next.State = store.StandbyTaken
-		if err := e.ends(t, next, "the node took the home over: `cyfr-hostd home remove` takes away what is here of it"); err != nil {
+		if err := e.ends(t, next, "the node took the home over. "+restored.Removes); err != nil {
 			return err
 		}
 		e.Log.Warn("a home was taken over by the node that stood by for it, and does not open here any more", "standby", row.ID, "home", row.Home, "node", row.Node)
 		return e.box.Delete(ctx, row.ID, kinds...)
+	}
+	if _, err := e.Rows.Trusted(row.Node); errors.Is(err, store.ErrUntrusted) && row.State != store.StandbyClearing {
+		// It was, or it would not stand by. Its operator said otherwise while a restore was under
+		// way: the claim names it no more, by which it could take the home over.
+		next.State = store.StandbyClearing
+		return e.ends(t, next, "the node is trusted no more")
+	} else if err != nil && !errors.Is(err, store.ErrUntrusted) {
+		return err
 	}
 	own := claim != nil && claim.Owner == e.self && !claim.Retired
 	names := func(node string) error {
@@ -715,7 +748,7 @@ func (e *Standbys) looksAt(ctx context.Context, t *under, home string) (*replica
 	answered := e.Now()
 	e.mu.Lock()
 	defer e.mu.Unlock()
-	t.watch.sees(version, began, answered)
+	t.watch.Sees(version, began, answered)
 	return claim, version, nil
 }
 
@@ -935,13 +968,18 @@ func (e *Standbys) opens(ctx context.Context, t *under, row store.Stand, version
 	}
 	// It is this node's by its claim, and nothing of it is placed anywhere before this. It was
 	// taken over after the opening that the row has (needs), which changes no more by then.
-	if err := e.Book.Takes(ctx, row.Home, row.Primary, row.Covers, false); err != nil {
+	err := e.Book.Takes(ctx, row.Home, row.Primary, row.Covers, false)
+	if row.Restored && errors.Is(err, replica.ErrPutBack) {
+		// It was this node's own word already, as it took the home over before.
+		err = e.Book.Adds(ctx, row.Home)
+	}
+	if err != nil {
 		return fmt.Errorf("the home is open here, and where it keeps something on other nodes is not known yet: %w", err)
 	}
 	if err := e.Homes.Settle(row.Home); err != nil {
 		return err
 	}
-	row.State, row.Pinned = store.StandbyTaken, ""
+	row.State, row.Pinned, row.Restored = store.StandbyTaken, "", false
 	if err := e.ends(t, row, "this node took the home over"); err != nil {
 		return err
 	}
@@ -969,7 +1007,7 @@ func (e *Standbys) needs(ctx context.Context, t *under, row store.Stand) (_ stor
 		return no(errors.New("no whole copy of the home is in the object storage yet, and no other node can have it"))
 	}
 	e.mu.Lock()
-	stood := t.watch.stood()
+	stood := t.watch.Stood()
 	e.mu.Unlock()
 	if left := e.Silent - stood; left > 0 {
 		return no(fmt.Errorf("the node %s may be at work on the home still: its claim has stood unchanged for %s since this node began to watch, and has to for %s. Ask again in %s", row.Primary, stood.Truncate(time.Second), e.Silent, (left + time.Second - 1).Truncate(time.Second)))

@@ -21,25 +21,34 @@ const (
 	handedOff = "handed_off"
 	// Or that nothing comes of it.
 	abandon = "abandon"
+	// Whether the node that has the home by its claim has it, by that opening or a later one,
+	// before anything of it is deleted here. It says routed to that, or refused. That is by
+	// an id of its own.
+	confirm = "confirm"
 	// From the one it comes to: that it does not take the home, the key that what
 	// the teller keeps is sealed to, that the home is claimed, and that it is open.
 	refused   = "refused"
 	importKey = "import_key"
 	claimed   = "claimed"
 	routed    = "routed"
+	// From a node that was put back, and that has a home by its claim of which nothing is
+	// there that opens it: whoever had the home before may have that still. It is of no
+	// transfer yet.
+	missing = "missing"
 )
 
 // kinds are all of them, in the order in which they are taken away: the one that
 // begins a transfer goes before all that comes of it, but for a refusal, which
 // nobody looks for once that is gone, and the one that ends it goes last: what asks
 // for a place is never there without it, once it was.
-var kinds = []string{refused, prepare, importKey, bundle, handedOff, claimed, routed, abandon}
+var kinds = []string{refused, prepare, confirm, missing, importKey, bundle, handedOff, claimed, routed, abandon}
 
 // said is the body of each. Which members one has is of its kind.
 type said struct {
-	// Home and Host are the home's, in every one.
+	// Home and Host are the home's, in every one but missing: whoever says that knows the
+	// name of the home no more.
 	Home string `json:"home"`
-	Host string `json:"host"`
+	Host string `json:"host,omitempty"`
 	// Bytes are how many the home has on the disk it leaves.
 	Bytes int64 `json:"bytes,omitempty"`
 	// Key is what the teller's files are to be sealed to, and KID the name of the
@@ -49,7 +58,7 @@ type said struct {
 	// Bundle is those files, sealed.
 	Bundle []byte `json:"bundle,omitempty"`
 	// Generation is the last of the home on the node it leaves, or the first on
-	// the one it comes to.
+	// the one it comes to, or the least that is asked about.
 	Generation int64 `json:"generation,omitempty"`
 	// AuthorityRev is how often authority was taken away in the home by then, as the
 	// witness of the node it leaves has it: with Generation, how far the home had
@@ -78,11 +87,13 @@ func (s said) Has(kind string) bool {
 		only.KID, only.Bundle, only.Generation, only.AuthorityRev, is = s.KID, s.Bundle, s.Generation, s.AuthorityRev, is && marked && s.KID != "" && len(s.Bundle) > 0
 	case handedOff:
 		only.KID, only.Generation, only.AuthorityRev, is = s.KID, s.Generation, s.AuthorityRev, is && marked && s.KID != ""
-	case claimed, routed:
+	case claimed, routed, confirm:
 		only.Generation, is = s.Generation, is && s.Generation > 0
 	case refused:
 		only.Why, is = s.Why, is && s.Why != ""
 	case abandon:
+	case missing:
+		is = homes.IsID(s.Home) && s.Host == ""
 	default:
 		return false
 	}

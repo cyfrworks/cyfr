@@ -57,13 +57,13 @@ func TestAHomeThatIsHandedOverOpensForNobody(t *testing.T) {
 		if _, err := b.node.SetupLink(b.Context(), "one"); !errors.Is(err, errMoving) {
 			t.Errorf("a link: %v", err)
 		}
-		if held, err := b.node.Bar(b.Context()); err != nil || len(held) != 0 {
+		if held, err := b.node.Bar(b.Context(), "one"); !errors.Is(err, errMoving) || len(held) != 0 {
 			t.Errorf("%v is barred, %v", held, err)
 		}
 		time.Sleep(24 * time.Hour)
 		b.is(store.Moving)
 		b.did()
-		if err := b.node.Reclaim(b.Context(), "one", func() error { return b.rows.write("row closed, and its transfer") }); err != nil {
+		if err := b.node.Reclaim(b.Context(), "one", Closed, func(_, to store.State) error { return b.rows.write("row " + string(to) + ", and its transfer") }); err != nil {
 			t.Error(err)
 		}
 		b.enter().Leave()
@@ -82,7 +82,7 @@ func TestAHomeIsWhereItWasWhereAStepIsNotWritten(t *testing.T) {
 		b.enter().Leave()
 	}, lives)
 	goes(t, store.Moving, settled, func(b bench) {
-		if err := b.node.Reclaim(b.Context(), "one", func() error { return broken }); !errors.Is(err, broken) {
+		if err := b.node.Reclaim(b.Context(), "one", Closed, func(_, _ store.State) error { return broken }); !errors.Is(err, broken) {
 			t.Errorf("it is reclaimed: %v", err)
 		}
 		b.is(store.Moving)
@@ -228,7 +228,7 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 					t.Error("what the storage has of one that has gone is taken away")
 				}
 			}
-			if err := b.node.Depart(b.Context(), "one"); (err == nil) != departs {
+			if err := b.node.Depart(b.Context(), "one", true); (err == nil) != departs {
 				t.Errorf("one that is %s has gone from here: %v", state, err)
 			}
 			if !departs {
@@ -237,7 +237,7 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 				return
 			}
 			b.did("row removed", "unmake, disks too", "row gone")
-			if err := b.node.Depart(b.Context(), "one"); err != nil {
+			if err := b.node.Depart(b.Context(), "one", true); err != nil {
 				t.Error(err)
 			}
 			b.did()

@@ -51,8 +51,13 @@ type Command struct {
 	Homes []string `json:"homes,omitempty"`
 	// JSON is an answer for a program to read.
 	JSON bool `json:"json,omitempty"`
-	// Yes is the word of whoever has a home deleted that it is meant, and
-	// Confirm the hostname they typed for it when they were asked.
+	// OnDisk is of what is on the disk, whatever hostd.db says or whether it reads.
+	OnDisk bool `json:"on_disk,omitempty"`
+	// Null is an answer of paths alone, each ended by a NUL: whatever a path has in it, a
+	// shell hands it on whole.
+	Null bool `json:"null,omitempty"`
+	// Yes is the word of whoever has a home deleted, or taken from another node, that
+	// it is meant, and Confirm the hostname they typed for it when they were asked.
 	Yes     bool   `json:"yes,omitempty"`
 	Confirm string `json:"confirm,omitempty"`
 	// Node is the id of another node of the hosting group, and Key the one that it
@@ -80,11 +85,13 @@ type command struct {
 	// to is whether it is of a node that a home goes to or that stands by for it, and
 	// leaves whether something of the home may be left behind by that.
 	to, leaves bool
-	// way is whether it may be said where the node is asked.
-	way bool
+	// way is whether it may be said where the node is asked, and found whether it may be of
+	// what is on the disk.
+	way, found bool
 	// address is a new home's, asked an answer for a program, and sure the
-	// word that a home is to be deleted.
-	address, asked, sure bool
+	// word that a home is to be deleted. takes is whether it may take a home from
+	// another node, for which the same word is asked where it comes to that.
+	address, asked, sure, takes bool
 	// changes is whether it does anything to a home, or to whom this node trusts,
 	// which is written down by whoever does it.
 	changes    bool
@@ -196,9 +203,15 @@ At a terminal it asks for the home's hostname before anything is deleted.
 --yes is that answer where a program asks, and without either nothing is
 removed. It prints the id and the hostname of the home it removed.
 
-A barred home is not removed: ` + "`node unbar`" + ` ends that. Nor is one that is on
-its way to another node or from one: ` + "`transfer list`" + ` says which. Nor is one that
-a node stands by for: ` + "`standby clear`" + ` ends that.`,
+A barred home is removed as any other is: that is the way out where its files are lost,
+and no other home waits for it any more. What it keeps here stays, where hostd.db was
+put back and the home is another node's by now: that may be the other node's since.
+
+A home that is on its way to another node or from one is not removed: ` + "`transfer list`" + `
+says which. Once it has been open on the other, by its claim, it is: only what is here of
+it is deleted then, and the node that has it is named. That is for where that node does
+not say so itself, since it does not trust this one. Be sure that the home is there. Where
+that node says that it does not have the home, what is here stays. Nor is one that a node stands by for: ` + "`standby clear`" + ` ends that.`,
 	},
 	{
 		name: "home list", typed: "home list [--json]", asked: true,
@@ -246,24 +259,45 @@ fast is a proxy or a name that leads here by mistake.
 is gone. Where none serves it says so, and changes nothing.`,
 	},
 	{
-		name: "node bar", typed: "node bar [HOME ...]", most: every, changes: true,
-		does: "hold every home, or these, for a restore",
-		more: `Closes every home, or the ones named, and holds each for a restore of its
-files from a snapshot. Nobody opens a barred home, it has no setup link, and
-it is not removed.
+		name: "node bar", typed: "node bar HOME [HOME ...]", least: 1, most: every, changes: true,
+		does: "hold these homes, whose files are to be put back",
+		more: `Closes the homes and holds each for a restore of its files from a snapshot, while
+the others go on. Nobody opens a barred home, and it has no setup link. Put back the
+folders of those homes, and not hostd.db.
 
-The only way out is ` + "`node unbar`" + `, which declares a restore. That signs
+The way out is ` + "`node unbar`" + `, which declares a restore. Where a home's files are lost that
+cannot be, and ` + "`home remove`" + ` takes it away instead. A declared restore signs
 every person of the home out, and suspends their credentials, paired chats,
 schedules, webhooks and feeds until each person turns them on again. Bar a
-home only to restore it.`,
+home only to restore it.
+
+To restore the whole machine nothing is barred first: whichever cyfr-hostd or
+command opens a hostd.db that was put back finds that out, says so, and holds every home
+and the trust in every other node.`,
 	},
 	{
 		name: "node unbar", typed: "node unbar [HOME ...]", most: every, changes: true,
 		does: "declare the restore of every home that is held, or of these: it signs everybody out",
-		more: `Declares that each barred home, or each one named, was restored, and lets
+		more: `Declares that each home that is held, or each one named, was restored, and lets
 it be opened again. It prints the restore's id for each
 (CYFR_RESTORE_ID=home:restore), and last how many were declared
-(CYFR_RESTORE_DECLARED=). Where there are homes and none is barred, it fails.
+(CYFR_RESTORE_DECLARED=). Where there are homes and nothing is held, it fails.
+
+The object storage is asked first whose each home is by now, also one that was put
+there only since the backup, and has to answer. One that is another node's is not
+declared and does not open here, and is named. That node is asked whether it has it, at
+once or as cyfr-hostd is started again: ` + "`transfer list`" + ` says what it waits for, and how
+the home opens here again. Named by itself a home that is closed is asked for too.
+
+Held are the homes that ` + "`node bar`" + ` barred, and every home of a hostd.db that was
+put back, one too that was on its way to another node: it is on it still, and this
+is run if it stays. Held too is the trust in every node that such a hostd.db names: one
+of them may have been trusted no more since the backup. ` + "`node list`" + ` shows them, and
+` + "`node untrust`" + ` takes one out. With no home named, this has the others be trusted again once
+every home is declared, and names them.
+
+Before all of that no home is made, and no other node has to do with this one's. A
+cyfr-hostd that started before has to be started again for it.
 
 A declared restore is run as the home opens next. It signs every person out,
 ends their devices, shares, invitations and setup links, and suspends every
@@ -272,14 +306,19 @@ it on again. That is so whether or not the home's files were changed while it
 was barred, which cyfr-hostd cannot know.`,
 	},
 	{
-		name: "node parts", typed: "node parts [--json]", asked: true,
+		name: "node parts", typed: "node parts [--on-disk] [--null | --json]", asked: true, found: true,
 		does: "print the paths a snapshot is made of, once nothing serves the homes",
 		more: `Prints the paths a snapshot of the node is made of: hostd.db and, for each
 home, its folder, its teller's, and what its programs kept. It answers only
 while no cyfr-hostd serves the homes and none of it can change: ` + "`node stop`" + `
 first.
 
---json prints the same for a program.`,
+--on-disk is for deleting what is here before a snapshot is put back. It goes by what is
+on the disk alone, so it answers where hostd.db is damaged or gone too. It prints what is
+beside hostd.db as well, and "-" for each hostname. It is no list for a snapshot.
+
+--null prints the paths alone, each ended by a NUL, as xargs -0 reads them. A path may have a
+space in it, so nothing else is to be cut into words. --json prints the same for a program.`,
 	},
 	{
 		name: "node identity", typed: "node identity",
@@ -315,6 +354,8 @@ heeded only by that key. Typed again with another, it is asked there from then o
 		more: `Has this node heed nothing that the other one says from now on, and send no home
 to it. It is refused while a home is on its way between the two, which ` + "`transfer list`" + `
 says, and while one stands by for a home of the other's: ` + "`standby list`" + ` says which.
+One that is held for a restore goes all the same: no home goes to it by what was under way
+then, it stands by for none, and one that it was handed is gone from here by its claim.
 
 What runs here of that node's homes ends within seconds, and what runs there of this
 one's is that node's to end: type it there too. The disks that are kept stay. Those that
@@ -354,13 +395,14 @@ is known by, where it is asked, and what it said last of itself, if it has said
 anything.
 
 STATE is ready, draining (nothing new comes to it) or offline, which is also one that
-has said nothing. MEMORY is how much a home could have there now, RUN and ASLEEP how
+has said nothing. It is held where hostd.db was put back: the node is not trusted before
+` + "`node unbar`" + `. MEMORY is how much a home could have there now, RUN and ASLEEP how
 many virtual machines there are, and DISKS how many it keeps. HEARD is how long
 ago it was asked for that, by this machine's own clock: every 5 seconds by a
 cyfr-hostd that was started with --place, and no home is placed on a node that was not
 heard for 15.
 
---json prints the same for a program: id, public_key, at, state, kvm, capacity_bytes,
+--json prints the same for a program: id, public_key, at, held, state, kvm, capacity_bytes,
 available_bytes, reserved_bytes, cpu_capacity, active_vms, hibernated_vms,
 hibernated_bytes, kept_disks, disk_free_bytes, reported_at in Unix milliseconds or
 null, by the node's own clock, and heard_ms or null.`,
@@ -416,16 +458,42 @@ is known to the cyfr-hostd that serves, for as long as it does.
 in Unix milliseconds, and why.`,
 	},
 	{
-		name: "transfer abandon", typed: "transfer abandon TRANSFER", names: []string{"TRANSFER"}, changes: true,
+		name: "transfer abandon", typed: "transfer abandon TRANSFER [--yes]", names: []string{"TRANSFER"}, takes: true, changes: true,
 		does: "have a home stay that was to go to another node",
-		more: `Has nothing come of a transfer: the home is this node's as it was, closed until it
-is asked for, and the other node deletes what it made for it. It is typed on the
-node that the home was to leave.
+		more: `Has nothing come of a transfer: the home is the node's that it was to leave, closed
+until it is asked for, and the other one deletes what it made for it. It is typed on
+either of the two.
 
-TRANSFER is the transfer's id, as ` + "`home transfer`" + ` and ` + "`transfer list`" + ` print it. Once
-the home was handed over it is refused, whatever became of the other node: that
-node alone may open the home by then. It takes a cyfr-hostd that serves the
-homes, and object storage that answers.`,
+On the node that the home was to leave it has the home back, once that was handed over,
+only from a node that says that it does not have it, or that is gone for good. It waits
+until the home's claim has stood still for 20 seconds, so that nobody is at work on the
+home, and takes it then: the home opens here again by what object storage has of it. The
+other machine must not come back with this home. Where it does, the home stays shut
+there. If that node says meanwhile that the home is there, nothing is taken. And if the
+claim does not stand still, somebody is at work on the home: what is here of it is
+barred, and ` + "`home remove`" + ` takes it away.
+
+A node that says nothing may be well, with the home closed, and trust this one no more.
+So before the home is taken from it a terminal asks for the home's hostname. --yes is
+that answer where a program asks, and without either nothing is taken. Where the home is
+there, ` + "`home remove`" + ` takes away what is here of it, and nothing else.
+
+` + "`transfer list`" + ` says what a transfer waits for. A home that the other node took over, or
+that went there long ago, has a transfer by itself where that node says that it has
+nothing of it, and by ` + "`node unbar`" + ` with its name where that node is gone.
+
+On the node that the home was to come to it is refused once the home was claimed there.
+Before that the home is given back, and what was made of it here is deleted.
+
+Where hostd.db was put back, and nothing says whose the home is, this ends the
+transfer: the home is this node's if its claim names this one, and is barred until
+` + "`node unbar`" + ` declares its restore. Else ` + "`home remove`" + ` takes away what is here of it.
+What becomes of the home is printed.
+
+TRANSFER is the transfer's id, as ` + "`home transfer`" + ` and ` + "`transfer list`" + ` print it. It
+takes a cyfr-hostd that serves the homes, and object storage that answers. It is done
+while a restore is under way too: the home is held as before then, or, where it was
+handed over, waited for no more.`,
 	},
 	{
 		name: "standby set", typed: "standby set HOME --to NODE", least: 1, most: 1, to: true, changes: true,
@@ -462,7 +530,11 @@ began may still come to something.
 What the home's programs keep on the node that stands by is the home's, which was
 placed there: it stays, and goes with the home.
 
-It takes a cyfr-hostd that serves the homes, and object storage that answers.`,
+It takes a cyfr-hostd that serves the homes, and object storage that answers. It is done
+while a restore is under way too. Where the files of the home are lost here, have the
+other node take it over first: this is over by that then, and ` + "`home remove`" + ` takes away
+what is here. Typed on the node that stands by, for a home that this one took over
+before hostd.db was put back, it has the home be this node's, and barred.`,
 	},
 	{
 		name: "standby list", typed: "standby list [--json]", asked: true,
@@ -491,7 +563,8 @@ unchanged_ms, started_at in Unix milliseconds, and why.`,
 		name: "standby takeover", typed: "standby takeover HOME", least: 1, most: 1, changes: true,
 		does: "take a home over that this node stands by for, whose own node is silent",
 		more: `Has the home be this node's, and answers once it is open here. It is typed on the
-node that stands by, once the other one is lost.
+node that stands by, once the other one is lost. A home that this node took over
+before hostd.db was put back is opened again by it: its claim names this node then.
 
 It is done only while the home's claim names this node, and has stood unchanged for
 20 seconds by this node's own clock: the other one has stopped the home by then,
@@ -636,6 +709,9 @@ func (m *misuse) Error() string { return m.why }
 // its hostname did not type one to the end of its line.
 var ErrNotMeant = errors.New("nothing is removed")
 
+// errNotTaken is the same of a home that is not taken from another node.
+var errNotTaken = errors.New("nothing is taken")
+
 // Changes is whether the command does anything to a home, which is written
 // down where it is done.
 func (c Command) Changes() bool { return commands[c.Do].changes }
@@ -683,7 +759,11 @@ func Read(args []string) (c Command, root string, err error) {
 	if about.asked {
 		flags.BoolVar(&c.JSON, "json", false, "")
 	}
-	if about.sure {
+	if about.found {
+		flags.BoolVar(&c.OnDisk, "on-disk", false, "")
+		flags.BoolVar(&c.Null, "null", false, "")
+	}
+	if about.sure || about.takes {
 		flags.BoolVar(&c.Yes, "yes", false, "")
 	}
 	if about.to {
@@ -775,7 +855,14 @@ func (c Command) check() error {
 		return fmt.Errorf("there is no command %q", c.Do)
 	}
 	if len(c.Homes) < about.least || len(c.Homes) > about.most {
-		return fmt.Errorf("`%s` is of %s", c.Do, map[bool]string{true: "one home, by its id or its hostname", false: "no home"}[about.least == 1])
+		of := "no home"
+		if about.least == 1 {
+			of = "one home, by its id or its hostname"
+		}
+		if about.most > 1 {
+			of = "one home or more, each by its id or its hostname"
+		}
+		return fmt.Errorf("`%s` is of %s", c.Do, of)
 	}
 	for _, named := range c.Homes {
 		if !homes.IsID(named) && !homes.IsName(named) {
@@ -785,7 +872,13 @@ func (c Command) check() error {
 	if c.JSON && !about.asked {
 		return fmt.Errorf("`%s` has no answer for a program", c.Do)
 	}
-	if (c.Yes || c.Confirm != "") && !about.sure {
+	if c.OnDisk && !about.found {
+		return fmt.Errorf("`%s` is not of what is on the disk", c.Do)
+	}
+	if c.Null && (!about.found || c.JSON) {
+		return fmt.Errorf("`%s` prints no paths alone", c.Do)
+	}
+	if (c.Yes || c.Confirm != "") && !about.sure && !about.takes {
 		return fmt.Errorf("`%s` asks for no word that it is meant", c.Do)
 	}
 	if !about.address && c.Host != "" {
@@ -878,7 +971,19 @@ func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, sa
 	if !terminal {
 		return &misuse{fmt.Sprintf("`%s` deletes the home and all it has: --yes says that it is meant, where no terminal asks", c.Do), about.usage()}
 	}
-	fmt.Fprintf(says, "cyfr-hostd: `%s %s` deletes the home and all it has, and nothing but a snapshot brings it back.\nType the home's hostname to delete it: ", c.Do, c.Homes[0])
+	fmt.Fprintf(says, "cyfr-hostd: `%s %s` deletes the home and all it has, and nothing but a snapshot brings it back. Of a home that is on another node by its claim only what is here goes.\nType the home's hostname to delete it: ", c.Do, c.Homes[0])
+	return c.typed(ctx, in, says, ErrNotMeant)
+}
+
+// Meant has whoever takes a home from another node say that it is meant, as the node that was asked
+// to do it says what that comes to: at a terminal by the home's hostname, as Confirmed.
+func (c *Command) Meant(ctx context.Context, answer Answer, in io.Reader, says io.Writer) error {
+	fmt.Fprintf(says, "cyfr-hostd: %s.\nType the home's hostname to take it from that node: ", answer.Asks)
+	return c.typed(ctx, in, says, errNotTaken)
+}
+
+// typed reads the hostname that was asked for. nothing is what becomes of it without one.
+func (c *Command) typed(ctx context.Context, in io.Reader, says io.Writer, nothing error) error {
 	type line struct {
 		typed string
 		err   error
@@ -893,14 +998,14 @@ func (c *Command) Confirmed(ctx context.Context, terminal bool, in io.Reader, sa
 	select {
 	case <-ctx.Done():
 		fmt.Fprintln(says)
-		return fmt.Errorf("it was interrupted before a hostname was typed, and %w", ErrNotMeant)
+		return fmt.Errorf("it was interrupted before a hostname was typed, and %w", nothing)
 	case answer := <-read:
 		if answer.err != nil {
 			fmt.Fprintln(says)
-			return fmt.Errorf("no hostname was typed to the end of its line, and %w", ErrNotMeant)
+			return fmt.Errorf("no hostname was typed to the end of its line, and %w", nothing)
 		}
 		if c.Confirm = strings.TrimSpace(answer.typed); c.Confirm == "" {
-			return fmt.Errorf("no hostname was typed, and %w", ErrNotMeant)
+			return fmt.Errorf("no hostname was typed, and %w", nothing)
 		}
 		return nil
 	}

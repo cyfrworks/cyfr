@@ -30,7 +30,9 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/cgroup"
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -205,24 +207,25 @@ func (h *Host) Make(_ context.Context, row store.Home) error {
 }
 
 // Recall has what the home's programs keep on other nodes be deleted there. A home that
-// is another node's by its claim has nothing there that is this one's to delete.
-func (h *Host) Recall(ctx context.Context, row store.Home) error {
-	if h.Elsewhere == nil {
-		return nil
-	}
+// is another node's by its claim has nothing there that is this one's to delete, and is not
+// this one's.
+func (h *Host) Recall(ctx context.Context, row store.Home) (own bool, err error) {
 	if row.Replicated {
 		if h.Group == nil {
-			return errNoGroup
+			return false, errNoGroup
 		}
 		claim, _, err := h.Group.Claim(ctx, row.ID)
 		if err != nil {
-			return err
+			return false, err
 		}
 		if claim != nil && (claim.Owner != h.Node || claim.OfferedTo != "") {
-			return nil
+			return false, nil
 		}
 	}
-	return h.Elsewhere.Forget(ctx, row.ID)
+	if h.Elsewhere == nil {
+		return true, nil
+	}
+	return true, h.Elsewhere.Forget(ctx, row.ID)
 }
 
 // Unmake takes the home's groups and folders away with what is in them, what object
@@ -345,11 +348,68 @@ func (h *Host) Usage(row store.Home) (bytes int64, err error) {
 	return bytes, nil
 }
 
-// Part is where what is the home's is.
+// onDisk are the homes that have a folder under the hosting root, by what is on the disk alone:
+// hostd.db may not read, or be gone.
+func onDisk(root string) (rows []store.Home, err error) {
+	all, err := os.ReadDir(filepath.Join(root, "homes"))
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	for _, one := range all {
+		if one.IsDir() && IsID(one.Name()) {
+			rows = append(rows, store.Home{ID: one.Name(), Folder: filepath.Join(root, "homes", one.Name())})
+		}
+	}
+	return rows, err
+}
+
+// Quiets ends what an earlier node left running of each home that has a folder under the
+// hosting root, as Clear does, with nothing of hostd.db. The caller knows that no node serves
+// them, nor comes to.
+func (h *Host) Quiets(ctx context.Context, root string) error {
+	all, err := onDisk(root)
+	for _, row := range all {
+		err = errors.Join(err, h.clearGroups(ctx, row.ID, false))
+	}
+	return err
+}
+
+// OnDisk is where there is something of homes under the hosting root, by what is on the disk
+// alone. kept is where a home keeps something in the node's Locus, or empty where it does
+// not. That is the home's own where the home was ever open here. Of one that this node only
+// stands by for it is for the other node to say.
+func OnDisk(root string, kept func(store.Home) (string, error)) (parts []Part, err error) {
+	all, err := onDisk(root)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range all {
+		part := Part{ID: row.ID, Host: "-"}
+		for path, is := range map[string]*string{place(row.Folder).home(): &part.Home, place(row.Folder).teller(): &part.Teller} {
+			if _, err := os.Lstat(path); err == nil {
+				*is = path
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				return nil, err
+			}
+		}
+		if !(*Host)(nil).Lacks(row) {
+			if part.Kept, err = kept(row); err != nil {
+				return nil, err
+			}
+		}
+		if part.Home != "" || part.Teller != "" || part.Kept != "" {
+			parts = append(parts, part)
+		}
+	}
+	return parts, nil
+}
+
+// Part is where what is the home's is. What one that this node stands by for keeps in the
+// node's Locus is no part of it: it was placed here, and is for the other node to say.
 func (h *Host) Part(ctx context.Context, row store.Home) (Part, error) {
 	at := place(row.Folder)
 	part := Part{ID: row.ID, Host: row.Host, Home: at.home(), Teller: at.teller()}
-	if h.Locus != nil {
+	if h.Locus != nil && row.State != store.Standby {
 		kept, err := h.Locus.Kept(ctx, row)
 		if err != nil {
 			return Part{}, err
@@ -434,6 +494,34 @@ func (h *Host) Stored(ctx context.Context, row store.Home) (is Stored, err error
 		return is, err
 	}
 	return Stored{Claimed: true, Copied: claim.Base != nil, Settled: h.Group.Settled(claim)}, nil
+}
+
+// Whose asks the object storage for the home's claim: hostd.db may be from before the home was
+// kept there, or went to another node, and says neither then.
+func (h *Host) Whose(ctx context.Context, row store.Home) (is restored.Is, unasked bool, err error) {
+	if h.Group == nil {
+		if row.Replicated {
+			return is, false, errNoGroup
+		}
+		return restored.Of(h.Node, restored.Alone, "", 0, nil, identity.Handover{}), true, nil
+	}
+	claim, _, err := h.Group.Claim(ctx, row.ID)
+	if err != nil {
+		return is, false, err
+	}
+	return restored.Of(h.Node, restored.Alone, "", 0, claim, identity.Handover{}), false, nil
+}
+
+// Empties has the folder of the home's own files be as it was made.
+func (h *Host) Empties(row store.Home) error {
+	at, by := place(row.Folder), h.owners(row)
+	if err := os.RemoveAll(at.home()); err != nil {
+		return err
+	}
+	if err := os.Mkdir(at.home(), 0o700); err != nil {
+		return err
+	}
+	return errors.Join(at.own(by).give(by.machine), syncFolder(string(at)))
 }
 
 // Teller starts the home's teller, as its own user.

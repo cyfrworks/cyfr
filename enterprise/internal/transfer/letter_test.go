@@ -10,6 +10,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -135,15 +136,19 @@ func TestABodyIsOfItsKind(t *testing.T) {
 	right := map[string]said{
 		prepare: {Bytes: 5}, bundle: {KID: "kid", Bundle: []byte("sealed"), Generation: 7, AuthorityRev: &some}, handedOff: {KID: "kid", Generation: 7, AuthorityRev: &some}, abandon: {},
 		refused: {Why: "no room"}, importKey: {Key: key}, claimed: {Generation: 8}, routed: {Generation: 8},
+		confirm: {Generation: 8}, missing: {},
 	}
 	if len(right) != len(kinds) {
 		t.Fatalf("there are %d kinds", len(kinds))
 	}
-	same := [][2]string{{claimed, routed}}
+	same := []string{claimed, routed, confirm}
 	for kind, body := range right {
 		body.Home, body.Host = home, host
+		if kind == missing {
+			body.Host = "" // Whoever says that does not know it.
+		}
 		for _, other := range kinds {
-			alike := other == kind || kind == same[0][0] && other == same[0][1] || kind == same[0][1] && other == same[0][0]
+			alike := other == kind || slices.Contains(same, kind) && slices.Contains(same, other)
 			// A home that has nothing on the disk yet is asked a place for all the same.
 			alike = alike || kind == abandon && other == prepare
 			if body.Has(other) != alike {
@@ -219,6 +224,7 @@ func TestANodeSendsNoHomeButItsOwn(t *testing.T) {
 	bucket, a, b, home := two(t)
 	third := at(t, bucket, hosttest.Root(t, ""), nil)
 	trusts(t, third, b)
+	third.stops() // It would end what is said in its name, and that it began nothing of.
 	for what, one := range map[string]struct{ id, home string }{"another's": {drawn(), home}, "nobody's": {drawn(), "abcdefghijklmnop"}} {
 		bucket.Put("group/transfers/"+one.id+"/"+prepare, signed(t, third.key, identity.Message{From: third.key.ID(), To: b.key.ID(), Of: "transfer", Kind: prepare, About: one.id}, said{Home: one.home, Host: host}))
 		eventually(t, what+" is refused", func() bool { return bucket.Get("group/transfers/"+one.id+"/"+refused) != nil }, b)
@@ -328,7 +334,7 @@ func TestAKeyringThatWasPutBackDoesNotGo(t *testing.T) {
 	if state := a.transfer(id).State; state != store.TransferDraining {
 		t.Errorf("it is %s", state)
 	}
-	if err := a.Abandon(t.Context(), id); err != nil {
+	if err := a.givesUp(t.Context(), id); err != nil {
 		t.Fatal(err)
 	}
 	b.comes(id, store.TransferAbandoned)

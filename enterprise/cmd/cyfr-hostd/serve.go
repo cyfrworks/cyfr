@@ -73,11 +73,15 @@ type hosting struct {
 	// root is the hosting root, and group the object storage of a node that is
 	// started with one. transfers are the homes that go from one node to another
 	// by that, and standbys those that one stands by for: both are nil of a
-	// command's, or while a restore is under way.
+	// command's, and of a node that started while a restore was under way.
 	root  string
 	group *replica.Group
 	// book is where its homes keep something on other nodes, beside their claims in that.
-	book      *places.Book
+	book *places.Book
+	// waits is a node that would have to do with others, and does not: something was held for
+	// a restore as it started.
+	waits     bool
+	ending    sync.Mutex
 	transfers *transfer.Transfers
 	standbys  *standby.Standbys
 	// locus is the folder in which the node's Locus and the homes find each other, and
@@ -100,6 +104,9 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 			err = errors.Join(err, h.rows.Close())
 		}
 	}()
+	if found := h.rows.Found(); found != nil {
+		says.Warn(found.String(), "homes", found.Homes, "nodes", found.Nodes)
+	}
 	h.witness = &witness.Witness{Rows: h.rows, Log: says}
 	o.host.Witness = h.witness
 	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says}
@@ -143,7 +150,7 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 	h.Node, err = homes.New(ctx, homes.Config{
 		Root: o.root, Rows: h.rows, Machine: &o.host, Users: o.users, Known: homes.Known, MostOpen: o.open,
 		WakeWithin: homes.WakeWithin, DrainWithin: homes.DrainWithin, Quiet: o.quiet,
-		Barred: os.Getenv(homes.RestoreBar) != "", Alone: alone, Log: says,
+		Alone: alone, Log: says,
 	})
 	if err != nil {
 		return nil, err
@@ -195,8 +202,12 @@ var kvm, proc = "/dev/kvm", "/proc"
 // as such. None is while a restore is under way on this machine: what is written down
 // of what other nodes heard may be put back.
 func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
-	if alone || os.Getenv(homes.RestoreBar) != "" || !o.places && o.kvm == "" {
+	if alone || !o.places && o.kvm == "" {
 		return nil
+	}
+	if is, err := h.rows.Restoring(); err != nil || is {
+		h.waits = is
+		return err
 	}
 	own, err := identity.Load(o.root)
 	if err != nil {
@@ -338,19 +349,29 @@ func (h *hosting) Replicate(ctx context.Context, id string) error {
 	return nil
 }
 
-// Remove takes the certificate of a home that is gone away with it.
-func (h *hosting) Remove(ctx context.Context, id string) error {
-	if err := h.Node.Remove(ctx, id); err != nil {
-		return err
+// Remove takes the certificate of a home that is gone away with it. Of a home that went to
+// another node what is here is all that goes, and at is that node.
+func (h *hosting) Remove(ctx context.Context, id string) (at string, err error) {
+	if h.going() == nil {
+		if at, err = h.transfers.Removes(ctx, id); at != "" || err != nil {
+			return at, err
+		}
 	}
-	return h.made.Forget()
+	if err := h.Node.Remove(ctx, id); err != nil {
+		return "", err
+	}
+	return "", h.made.Forget()
 }
 
 // moves has the homes go on that go from one node to another, and those come
 // that are sent here, and has each node stand by that does. None does while a restore
 // is under way on this machine: what is written down of them may be put back.
 func (h *hosting) moves(says *slog.Logger) error {
-	if h.group == nil || h.Barred {
+	held, err := h.rows.Restoring()
+	if err != nil {
+		return err
+	}
+	if h.waits = h.waits || h.group != nil && held; h.group == nil || held {
 		rows, err := h.rows.Transfers()
 		if waits := slices.ContainsFunc(rows, func(row store.Transfer) bool { return !row.State.Finished() }); waits {
 			says.Error("homes are on their way between this node and another, and none goes on before cyfr-hostd is started with --replica-bucket and no restore is under way")
@@ -363,12 +384,33 @@ func (h *hosting) moves(says *slog.Logger) error {
 	}
 	own, err := identity.Load(h.root)
 	if err == nil {
-		h.transfers, err = transfer.Start(transfer.Config{Key: own, Homes: h, Rows: h.rows, Book: h.book, Witness: h.witness, Group: h.group, Log: says})
+		h.transfers, err = transfer.Start(h.transferring(own))
 	}
 	if err == nil {
-		h.standbys, err = standby.Start(standby.Config{Key: own, Homes: h, Rows: h.rows, Book: h.book, Witness: h.witness, Group: h.group, Log: says})
+		h.standbys, err = standby.Start(h.standing(own))
 	}
 	return err
+}
+
+func (h *hosting) transferring(own *identity.Key) transfer.Config {
+	return transfer.Config{Key: own, Homes: h, Rows: h.rows, Book: h.book, Witness: h.witness, Group: h.group, Log: h.says}
+}
+
+func (h *hosting) standing(own *identity.Key) standby.Config {
+	return standby.Config{Key: own, Homes: h, Rows: h.rows, Book: h.book, Witness: h.witness, Group: h.group, Log: h.says}
+}
+
+// restoring has do be done with a home that another node has to do with, on a node that would and
+// does not yet, since something is held for a restore. It is for what a home may have to be
+// rid of before that can end, one at a time.
+func (h *hosting) restoring(do func(own *identity.Key) error) error {
+	h.ending.Lock()
+	defer h.ending.Unlock()
+	own, err := identity.Load(h.root)
+	if err != nil {
+		return err
+	}
+	return do(own)
 }
 
 // Withdraw and Depart take the certificate of a home that is gone away with it, as
@@ -380,8 +422,8 @@ func (h *hosting) Withdraw(ctx context.Context, id string) error {
 	return h.made.Forget()
 }
 
-func (h *hosting) Depart(ctx context.Context, id string) error {
-	if err := h.Node.Depart(ctx, id); err != nil {
+func (h *hosting) Depart(ctx context.Context, id string, disks bool) error {
+	if err := h.Node.Depart(ctx, id, disks); err != nil {
 		return err
 	}
 	return h.made.Forget()
@@ -394,6 +436,23 @@ func (h *hosting) Identity() (operator.Identity, error) {
 		return operator.Identity{}, err
 	}
 	return operator.Identity{ID: own.ID(), Key: identity.WritePublic(own.Public())}, nil
+}
+
+// Trusts has the other nodes be trusted again that are held for a restore.
+func (h *hosting) Trusts() ([]string, error) { return h.rows.Trusts() }
+
+// Unbar has the node be asked, too, that has a home by its claim which is here and is not declared
+// for that. While a restore is under way nobody is: each is asked for once that is over.
+func (h *hosting) Unbar(ctx context.Context, ids ...string) (is homes.Unbarred, err error) {
+	if is, err = h.Node.Unbar(ctx, ids...); h.transfers == nil {
+		return is, err
+	}
+	for _, one := range is.Elsewhere {
+		if failed := h.transfers.Ask(one.Home); failed != nil {
+			err = errors.Join(err, fmt.Errorf("%s: the node that has the home by its claim is not asked for it: %w", one.Home, failed))
+		}
+	}
+	return is, err
 }
 
 func (h *hosting) Nodes() ([]place.Listed, error) {
@@ -482,8 +541,11 @@ func (h *hosting) going() error {
 	case h.group == nil:
 		return errors.New("this cyfr-hostd is started with no object storage, by which two nodes have to do with one home: `cyfr-hostd serve --replica-bucket` names it")
 	}
-	return errors.New("a restore is under way on this machine, and no other node has to do with its homes before it is over")
+	return errWaits
 }
+
+// errWaits is of a node that has to do with no other yet.
+var errWaits = errors.New("a restore was under way as this cyfr-hostd started, and no other node has to do with its homes before `cyfr-hostd node unbar` has ended that and it is started again")
 
 func (h *hosting) Transfer(ctx context.Context, id, to string, without bool) (string, error) {
 	if err := h.going(); err != nil {
@@ -492,11 +554,16 @@ func (h *hosting) Transfer(ctx context.Context, id, to string, without bool) (st
 	return h.transfers.Begin(ctx, id, to, without)
 }
 
-func (h *hosting) Abandon(ctx context.Context, id string) error {
-	if err := h.going(); err != nil {
-		return err
+func (h *hosting) Abandon(ctx context.Context, id string, meant bool) (is string, err error) {
+	if err := h.going(); errors.Is(err, errWaits) {
+		return is, h.restoring(func(own *identity.Key) error {
+			is, err = transfer.Abandons(ctx, h.transferring(own), id)
+			return err
+		})
+	} else if err != nil {
+		return "", err
 	}
-	return h.transfers.Abandon(ctx, id)
+	return h.transfers.Abandon(ctx, id, meant)
 }
 
 func (h *hosting) Appoint(ctx context.Context, id, node string) error {
@@ -507,7 +574,9 @@ func (h *hosting) Appoint(ctx context.Context, id, node string) error {
 }
 
 func (h *hosting) Clear(ctx context.Context, id string) error {
-	if err := h.going(); err != nil {
+	if err := h.going(); errors.Is(err, errWaits) {
+		return h.restoring(func(own *identity.Key) error { return standby.Clears(ctx, h.standing(own), id) })
+	} else if err != nil {
 		return err
 	}
 	return h.standbys.Clear(ctx, id)
@@ -540,6 +609,9 @@ func (h *hosting) Transfers() ([]transfer.Listed, error) {
 func (h *hosting) Status() operator.Status {
 	is := operator.Status{Serving: h.Serves(), Directory: operator.Directory{URL: h.told}}
 	is.States, is.Reported = h.States()
+	if held, err := h.rows.Held(); err == nil {
+		is.Held, is.Again = held, h.waits && held == store.Found{}
+	}
 	if h.directory != nil {
 		is.Directory, is.Unknown = h.directory.said(), h.seen.Unknown.Load()
 	}
@@ -687,9 +759,49 @@ func commands(ctx context.Context, root string, c operator.Command, oneUser bool
 	}
 }
 
+// idle is the answer to what is asked where hostd.db may be damaged, or gone, once no
+// cyfr-hostd has it open: one that begins or ends is waited for. Where the last was killed
+// its homes may run still, and write where another file is put back by then. So whatever is
+// left of them ends first, by the settings of that one and by what is on the disk.
+func idle(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
+	database := databaseOf(root)
+	var all []homes.Part
+	err := store.Idle(database, func() error {
+		o := options{root: root}
+		if had, err := last(root); err != nil {
+			return err
+		} else if had.Serve != nil {
+			if o, err = kept(root); err != nil {
+				return err
+			}
+		}
+		o.host.OneUser = oneUser
+		if err := o.finds(true); err != nil {
+			return err
+		}
+		if err := o.host.Quiets(ctx, root); err != nil || !c.OnDisk {
+			return err
+		}
+		locus := &locusdir.Locus{Folder: o.locusDir}
+		if locus.Folder == "" {
+			locus.Folder = filepath.Join(root, "locus")
+		}
+		var err error
+		all, err = homes.OnDisk(root, func(row store.Home) (string, error) { return locus.Kept(ctx, row) })
+		return err
+	})
+	if err != nil {
+		return operator.Answer{}, err
+	}
+	return operator.Idle(c, database, store.Beside(database), all), nil
+}
+
 // alone does the command in this process, while no cyfr-hostd serves the
 // homes. What it cannot begin is the error.
 func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (operator.Answer, error) {
+	if c.Unopened() {
+		return idle(ctx, root, c, oneUser)
+	}
 	o, err := kept(root)
 	if err != nil {
 		return operator.Answer{}, err
@@ -700,6 +812,9 @@ func alone(ctx context.Context, root string, c operator.Command, oneUser bool) (
 		return operator.Answer{}, err
 	}
 	answer, of := operator.Run(ctx, h, databaseOf(root), c)
+	if found := h.rows.Found(); found != nil {
+		answer.Err = "cyfr-hostd: " + found.String() + "\n" + answer.Err
+	}
 	// What is done to a home while no cyfr-hostd serves is written down where
 	// its operator has it: as that one writes it, and beside the answer.
 	if c.Changes() {

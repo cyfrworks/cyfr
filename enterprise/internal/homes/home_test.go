@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/restored"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -62,7 +63,11 @@ type rows struct {
 	// the home that closed last has of a lease.
 	last   int
 	leased int64
+	// restoring is whether some of them are held of rows that were put back.
+	restoring bool
 }
+
+func (r *rows) Restoring() (bool, error) { return r.restoring, nil }
 
 // breaks has nothing be written that begins as one of these does.
 func (r *rows) breaks(what ...string) {
@@ -112,6 +117,7 @@ func (r *rows) Replicate(_ string, is bool) error {
 func (r *rows) Add(home store.Home) error           { return r.write("add " + home.Host) }
 func (r *rows) Move(_ string, to store.State) error { return r.write("row " + string(to)) }
 func (r *rows) Declared(string) error               { return r.write("row declared") }
+func (r *rows) LetsGo(string) error                 { return r.write("row let go") }
 func (r *rows) Opened(_, activation string) error   { return r.write("row open " + activation) }
 func (r *rows) Closed(_ string, to store.State, said store.Said) error {
 	what := fmt.Sprintf("row %s %d", to, said.Generation)
@@ -150,11 +156,15 @@ type machine struct {
 	// recalls has what the home keeps on other nodes be deleted, or is nil where that is
 	// nothing.
 	recalls func(store.Home) error
+	// others is a home that is another node's by its claim.
+	others bool
 	// unmakesOf is told of each home that is taken away.
 	unmakesOf func(store.Home)
 	// stored is what object storage has of the home each time that is asked, or
 	// nil where there is none.
 	stored func() (Stored, error)
+	// whose is what the home is by its claim, or nil where it is this node's.
+	whose func(store.Home) (restored.Is, error)
 	// lacks is a home that has no file here, and keeps one whose programs keep
 	// something. free is how much room there is.
 	lacks bool
@@ -221,6 +231,17 @@ func (m *machine) Stored(context.Context, store.Home) (Stored, error) {
 	return m.stored()
 }
 
+// Whose is that the home is this node's, unless whose says otherwise.
+func (m *machine) Whose(_ context.Context, home store.Home) (restored.Is, bool, error) {
+	if m.whose == nil {
+		return restored.Is{What: restored.Ours}, m.stored == nil, nil
+	}
+	is, err := m.whose(home)
+	return is, false, err
+}
+
+func (m *machine) Empties(store.Home) error { m.did("empties"); return nil }
+
 func (m *machine) Make(_ context.Context, home store.Home) error {
 	m.did("make %s %d %d", home.Folder[:len("/srv/homes/")], home.UIDCyfrd, home.UIDTeller)
 	time.Sleep(m.slow)
@@ -242,12 +263,12 @@ func (m *machine) Unmake(ctx context.Context, home store.Home, disks bool) error
 	return m.unmakes(ctx)
 }
 
-func (m *machine) Recall(_ context.Context, home store.Home) error {
+func (m *machine) Recall(_ context.Context, home store.Home) (bool, error) {
 	if m.recalls == nil {
-		return nil
+		return !m.others, nil
 	}
 	m.did("recall")
-	return m.recalls(home)
+	return !m.others, m.recalls(home)
 }
 
 func (m *machine) Clear(ctx context.Context, home store.Home) error {

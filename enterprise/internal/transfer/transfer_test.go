@@ -213,18 +213,39 @@ func TestATransferIsAbandonedUntilTheHomeWasHandedOver(t *testing.T) {
 				if restarted {
 					a.again()
 				}
-				if err := b.Abandon(t.Context(), id); err == nil {
-					t.Error("it is abandoned where the home comes to")
-				}
-				err := a.Abandon(t.Context(), id)
-				if handed(point.from) {
+				told, err := a.Abandon(t.Context(), id, true)
+				if !point.there {
+					// It is this node's by its claim still, also where it was handed over.
+					if err != nil || told != Stays {
+						t.Fatalf("it is told %q, %v", told, err)
+					}
+				} else if point.from != store.TransferRouted && err == nil {
+					// The other has it open, and has not said so. It stays that one's, and what is
+					// here is its operator's to take away.
+					if told != NotOurs || a.state(home) != store.Barred {
+						t.Errorf("it is told %q, and the home is %s", told, a.state(home))
+					}
+					free()
+					if err := a.Remove(t.Context(), home); err != nil {
+						t.Error(err)
+					}
+					a.gone(home)
+					if is := b.is(host); is.Teller.Keyring != was.Teller.Keyring {
+						t.Errorf("it is %+v there", is)
+					}
+					if err := a.rows.Untrust(b.key.ID()); err != nil {
+						t.Error(err)
+					}
+					claims.one(t, a.key.ID(), b.key.ID())
+					return
+				} else if handed(point.from) {
 					if !errors.Is(err, replica.ErrHanded) {
 						t.Errorf("one that is %s: %v", point.from, err)
 					}
 					free()
 					arrives(t, bucket, a, b, home, id, was)
 					for _, one := range []*side{a, b} {
-						if err := one.Abandon(t.Context(), id); err == nil || !strings.Contains(err.Error(), "done by now") {
+						if err := one.givesUp(t.Context(), id); err == nil || !strings.Contains(err.Error(), "done by now") {
 							t.Errorf("one that is over: %v", err)
 						}
 					}
@@ -242,7 +263,7 @@ func TestATransferIsAbandonedUntilTheHomeWasHandedOver(t *testing.T) {
 					t.Errorf("it is %+v, and was %+v", is, was)
 				}
 				eventually(t, "nothing is left of what was said", func() bool { return len(lettersIn(bucket)) == 0 })
-				if err := a.Abandon(t.Context(), id); err == nil || !strings.Contains(err.Error(), "abandoned by now") {
+				if err := a.givesUp(t.Context(), id); err == nil || !strings.Contains(err.Error(), "abandoned by now") {
 					t.Errorf("again: %v", err)
 				}
 				// It goes all the same, once it is sent anew.
@@ -284,10 +305,12 @@ func TestAHomeThatWasHandedOverUnheardIsNotTakenBack(t *testing.T) {
 		t.Fatalf("it is %+v, and the claim %+v", row, claimOf(t, bucket, home))
 	}
 	abandoned := make(chan error)
-	go func() { abandoned <- a.Abandon(context.WithoutCancel(t.Context()), id) }()
+	go func() { abandoned <- a.givesUp(context.WithoutCancel(t.Context()), id) }()
 	time.Sleep(50 * time.Millisecond)
 	silent()
-	if err := <-abandoned; !errors.Is(err, replica.ErrHanded) {
+	// It is refused by what is known when it is looked at: that the home was handed over, or that the
+	// transfer, which went on meanwhile, is done.
+	if err := <-abandoned; !errors.Is(err, replica.ErrHanded) && (err == nil || err.Error() != "the transfer is done by now") {
 		t.Errorf("it is abandoned: %v", err)
 	}
 	arrives(t, bucket, a, b, home, id, was)
@@ -308,7 +331,7 @@ func TestATransferIsNotAbandonedOnAGuess(t *testing.T) {
 	})
 	ctx, done := context.WithTimeout(t.Context(), 200*time.Millisecond)
 	defer done()
-	if err := a.Abandon(ctx, id); err == nil || !strings.Contains(err.Error(), "is not known") {
+	if err := a.givesUp(ctx, id); err == nil || !strings.Contains(err.Error(), "is not known") {
 		t.Errorf("it is abandoned: %v", err)
 	}
 	if state := a.transfer(id).State; state != store.TransferShipped {
@@ -443,8 +466,22 @@ func TestAHomeStaysThatTheOtherNodeDoesNotTake(t *testing.T) {
 			}
 			b.starts()
 		}, "the home is on this node by now"},
-		"a restore is under way there": {func(c *homes.Config, _ *homes.Host) { c.Barred = true }, nil, "a restore is under way"},
-		"there are no users for it":    {func(c *homes.Config, _ *homes.Host) { c.Known = func(int) bool { return true } }, nil, "every user"},
+		"a restore is under way there": {nil, func(t *testing.T, _ *replicatest.Bucket, a, b *side, _ string) {
+			// It has a home of its own, and all that it knows was put back. Its operator has
+			// said of the other node alone that it is trusted again.
+			if _, err := b.Create(t.Context(), "own.example"); err != nil {
+				t.Fatal(err)
+			}
+			b.stops()
+			if err := os.Remove(filepath.Join(b.root, "hostd.run")); err != nil {
+				t.Fatal(err)
+			}
+			b.starts()
+			if err := b.rows.Trust(a.key.ID(), a.key.Public()); err != nil {
+				t.Fatal(err)
+			}
+		}, "a restore is under way"},
+		"there are no users for it": {func(c *homes.Config, _ *homes.Host) { c.Known = func(int) bool { return true } }, nil, "every user"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -505,7 +542,7 @@ func TestWhatMayNotGoDoesNot(t *testing.T) {
 	if all, err := a.rows.Transfers(); err != nil || len(all) != 0 {
 		t.Errorf("it holds %+v, %v", all, err)
 	}
-	if err := a.Abandon(t.Context(), stranger); !errors.Is(err, ErrNone) {
+	if err := a.givesUp(t.Context(), stranger); !errors.Is(err, ErrNone) {
 		t.Errorf("one that nobody knows of: %v", err)
 	}
 }
@@ -561,7 +598,8 @@ func TestANodeThatComesBackAsItWasOpensNothing(t *testing.T) {
 		t.Errorf("it opens: %v", err)
 	}
 	a.refuses("back again")
-	if after := claimOf(t, bucket, home); after.Write != before.Write {
+	// The one that has it open writes its claim anew all along.
+	if after := claimOf(t, bucket, home); after.Owner != before.Owner || after.Generation != before.Generation || after.OfferedTo != "" {
 		t.Errorf("its claim is %+v, and was %+v", after, before)
 	}
 	if is := b.is(host); is.Home != home {
@@ -675,4 +713,33 @@ func TestAHomeThatDoesNotOpenThereIsTriedAgain(t *testing.T) {
 	}
 	b.again()
 	arrives(t, bucket, a, b, home, id, was)
+}
+
+// isAs has a backup be as the hosting root is, or the root as the backup: all but what no
+// backup has, and the program that a test runs.
+func isAs(t *testing.T, from, to string) {
+	t.Helper()
+	each := func(folder string, does func(path string) error) {
+		t.Helper()
+		all, err := os.ReadDir(folder)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, one := range all {
+			if one.Name() == "hostd.run" || one.Name() == "node.key" || one.Name() == "fakehome" {
+				continue
+			}
+			if err := does(filepath.Join(folder, one.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	each(to, os.RemoveAll)
+	each(from, func(path string) error {
+		out, err := exec.Command("cp", "-a", path, to).CombinedOutput()
+		if err != nil {
+			err = fmt.Errorf("%w: %s", err, out)
+		}
+		return err
+	})
 }

@@ -11,11 +11,9 @@ import (
 	"strings"
 )
 
-// Of a restore, as contracts/vectors/restore_barrier.json has it for whoever
-// spells any of it: the variable that says one is under way, and what is
-// written of the homes whose own was declared.
+// What is written of the homes whose restore was declared, as
+// contracts/vectors/restore_barrier.json has it for whoever writes or reads it.
 const (
-	RestoreBar     = "CYFR_RESTORE_INCOMPLETE"
 	declaredPrefix = "CYFR_RESTORE_ID="
 	countPrefix    = "CYFR_RESTORE_DECLARED="
 )

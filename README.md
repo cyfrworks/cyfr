@@ -422,7 +422,49 @@ The commands, on the same machine as root:
 
 **Keeping a CYFR in a bucket.** What it commits is there about a second later. Whoever can read the bucket can read that CYFR, all but the secrets in its vault, so give it a bucket and a key of its own. A CYFR that cannot reach the bucket for 15 seconds closes, and opens again once it can. The bucket is no backup: what is deleted in the CYFR is deleted there within about eight days.
 
-**Backing the machine up.** Run `cyfr-hostd node stop`, then copy every path that `cyfr-hostd node parts` prints. To restore, run `cyfr-hostd node bar`, put the paths back, then run `cyfr-hostd node unbar`. That declares the restore, with the effects described [above](#backup-and-restore). `bar` and `unbar` take names, for one CYFR at a time.
+**Backing the machine up.** Stop it first. Then copy every path that `cyfr-hostd node parts` prints, with the folders they are in and with owners and modes as they are. In the parentheses the steps stop at the first that fails:
+
+```bash
+(
+set -euo pipefail
+cyfr-hostd node stop
+mkdir -m 700 /backup
+cyfr-hostd node parts --null | xargs -0 cp -a --parents -t /backup
+)
+```
+
+**A CYFR that came here from another machine since the backup is not in it,** and the steps below delete it. If the machine still works, look at `cyfr-hostd home list` first, and move such a one away with `cyfr-hostd home transfer`. That is over only when `cyfr-hostd transfer list` says `done`: do not begin the restore before.
+
+To restore, on the same machine or on a new one that has the same `--root`. This works after a crash too, and where `hostd.db` is damaged or gone. A new machine has nothing to stop or to delete, so leave the lines with `node stop` and `node parts` out there:
+
+```bash
+(
+set -euo pipefail
+cd /backup
+cyfr-hostd node stop
+cyfr-hostd node parts --on-disk --null | xargs -0 rm -rf --    # what is here now
+tar -cS --numeric-owner -- * | tar -x -p --numeric-owner -C /
+)
+cyfr-hostd serve ...    # as before
+cyfr-hostd node list    # the other machines, if there are any
+cyfr-hostd node unbar
+```
+
+`cyfr-hostd` finds out by itself that its database was put back, and says so. Nobody can open a CYFR of it before `node unbar`, which declares the restore, with the effects described [above](#backup-and-restore). So nothing that was revoked since the backup can be used again. If you keep CYFRs in a bucket, `node unbar` asks the bucket first which machine each one is on by now, and has to reach it. One that went to another machine since the backup does not open here, and `node unbar` names it. `cyfr-hostd transfer list` then says whether that machine has it. If it does not, as where you restored both, or if that machine is gone for good, `cyfr-hostd transfer abandon` has it open here again. It asks for the name first if the other machine says nothing, since that machine may be well: the CYFR stays shut there from then on. If the CYFR is there and only the rest of it is left here, `cyfr-hostd home remove` takes that away. Leave `hostd.run` in `--root` out of your backups: it is how that is found out.
+
+Other machines are not trusted before `node unbar` either. If you have stopped trusting one since the backup, type `cyfr-hostd node untrust` with its id first: `node unbar` has all the others be trusted again. Then start `cyfr-hostd` once more.
+
+**A snapshot of the whole volume** works too, if the machine is stopped while you make it. It has `hostd.run` in it, so a restore cannot be found out. After you put the volume back, delete that file before `cyfr-hostd` starts, and go on from `serve` above:
+
+```bash
+rm /var/lib/cyfr-hostd/hostd.run    # or where your --root is
+```
+
+If the files of one CYFR are lost, its restore cannot be declared, and no new CYFR is made on the machine while it waits. `cyfr-hostd home remove <id or name>` takes it away, and the others go on. If another machine stands by for it, have that one take it over first (`cyfr-hostd standby takeover`), then type `cyfr-hostd standby clear` and `home remove` here. If it was on its way to another machine, `cyfr-hostd transfer abandon` comes first.
+
+A CYFR that is kept in a bucket too belongs to the machine it was on, which the bucket knows by `node.key` in `--root`. Restore it there, with that file still in place. On a machine with another key it does not open.
+
+To restore one CYFR while the others go on, run `cyfr-hostd node bar <id or name>`, put its own folders back and not the database, then run `cyfr-hostd node unbar <id or name>`.
 
 ## The repository
 
