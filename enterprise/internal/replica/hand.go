@@ -153,6 +153,56 @@ const (
 	Standbys  = "standby/"
 )
 
+// places is what the key of each home's page begins with: where the home keeps something on
+// other nodes, and by whose word (internal/places). It stands beside the home's claim, for
+// whichever node has the home next, and no home has a name for it either.
+const places = "places/"
+
+// mostPageText is the longest that a page is.
+const mostPageText = 64 << 10
+
+// Page is the home's page and its version, or nil where it has none.
+func (g *Group) Page(ctx context.Context, home string) (text []byte, version string, err error) {
+	if err := g.Ready(ctx); err != nil {
+		return nil, "", err
+	}
+	ctx, done := context.WithTimeout(ctx, smallWithin)
+	defer done()
+	is, version, body, _ := g.pages().Get(ctx, home)
+	switch is {
+	case Missing:
+		return nil, "", nil
+	case Done:
+	default:
+		return nil, "", failed("reading where the home keeps something", is)
+	}
+	defer body.Close()
+	if text, err = io.ReadAll(io.LimitReader(body, mostPageText+1)); err != nil {
+		return nil, "", fmt.Errorf("%w: %w", ErrSilent, err)
+	}
+	return text, version, nil
+}
+
+// Turn has the text be the home's page, in the place of that version of it, or where there
+// is none if it is empty. It is false where another is there by then.
+func (g *Group) Turn(ctx context.Context, home string, text []byte, version string) (bool, error) {
+	if len(text) > mostPageText {
+		return false, fmt.Errorf("where the home keeps something takes %d bytes to say, and %d is the most", len(text), mostPageText)
+	}
+	ctx, done := context.WithTimeout(ctx, smallWithin)
+	defer done()
+	switch is, _ := g.pages().Put(ctx, home, bodyOf(text), If{Absent: version == "", Is: version}); is {
+	case Done:
+		return true, nil
+	case Unmet, Missing:
+		return false, nil
+	default:
+		return false, failed("writing down where the home keeps something", is)
+	}
+}
+
+func (g *Group) pages() prefixed { return prefixed{g.Storage, g.Prefix + places} }
+
 // mostLetter is the longest that a node says.
 const mostLetter = 6 << 20
 

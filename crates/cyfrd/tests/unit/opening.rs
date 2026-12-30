@@ -316,6 +316,7 @@ fn stop(end: &str) -> Option<Stop> {
         "listener_taken" => Stop::Unavailable(because()),
         "claim_lost" => OpenError::Elsewhere.into(),
         "claim_unknown" => OpenError::Unreached.into(),
+        "claim_too_large" => OpenError::ClaimTooLarge.into(),
         "unshipped" => arca::LeaseLost::Unshipped.into(),
         "unclaimed" => OpenError::Unclaimed.into(),
         "behind" => OpenError::Behind.into(),
