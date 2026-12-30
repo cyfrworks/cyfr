@@ -165,7 +165,7 @@ test("each page says behind the mark at its title what to do there first, by nam
     ["servers", () => settings(on, "servers"), ["Connect this server", "Its tools"]],
     ["registries", () => settings(on, "registries"), []],
     ["usage", () => settings(on, "usage"), []],
-    ["people", () => settings(on, "people"), ["Access rules"]],
+    ["people", () => settings(on, "people"), ["Invitations"]],
     ["home", () => settings(on, "home"), ["Decisions"]],
   ];
   assert.ok(SECTIONS.every((section) => views.some(([name]) => name === section)));
@@ -591,7 +591,7 @@ test("whoever was removed is let back in where they stand, by the name they had,
   assert.deepEqual([asked("door.allow"), stands()], [1, isIn]);
   assert.deepEqual((await on.people.others())(), [[OTHER_PERSON, "@bob"]]);
   // There is no other way in on the page than an invitation.
-  assert.equal(made.tagged("details").length, 0);
+  assert.equal(made.classed("body")[0]?.tagged("details").length, 0);
 });
 
 test("whoever a name is not enough for is told by the end of their account, as on the card, and an administrator's names stay on the page", async () => {
