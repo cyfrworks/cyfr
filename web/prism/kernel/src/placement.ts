@@ -32,7 +32,8 @@ const ITS_OWN: ReadonlySet<string> = new Set([
 
 const HEADER = /^(?:socket (?:\/[\w-]+)+ \+ )?([a-z\d!#$%&'*+.^_`|~-]{1,256}): (?! ).*(?<! )$/;
 const MEMBER = /^\?[\w.~-]+=[^&;#]*$/;
-const PATH = /^(?:\/(?!\.{1,2}(?:\/|$))[\w.~!$&'()*+,=:@{}-]+)+$/;
+/** With the secret in it, a path is one that a destination may have: the home's own characters, and no step that climbs. */
+const PATH = /^(?:\/(?!\.{1,2}(?:\/|$))[\w.~!$&'()*+,=:@-]+)+$/;
 
 /** Whether a secret of `kind` goes in requests. */
 export const isPlaced = (kind: Kind): boolean => PLACED.includes(kind);
@@ -56,7 +57,7 @@ export function placementOf(typed: string): string {
 export function misplaced(placement: string, kind: Kind): string | undefined {
   const isOne = /^[ -~]{3,512}$/.test(placement) && placement.split("{}").length === 2;
   const [, header] = HEADER.exec(placement) ?? [];
-  if (!isOne || !(header || MEMBER.test(placement) || PATH.test(placement))) return "Say one place in a request, with {} for the secret, such as authorization: Bearer {}.";
+  if (!isOne || !(header || MEMBER.test(placement) || PATH.test(placement.replace("{}", "x")))) return "Say one place in a request, with {} for the secret, such as authorization: Bearer {}.";
   if (header && (ITS_OWN.has(header) || header.startsWith("x-forwarded-"))) return `Your CYFR sets the header ${header} itself. Say another place.`;
   if (kind !== "chat" && /^(?:\/|socket )/.test(placement)) return "Only a chat bot’s token goes there. Say a header, or ?name={} for the address.";
   return undefined;

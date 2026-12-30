@@ -692,7 +692,7 @@ fn a_call_that_waits_for_a_card_ends_with_its_session() {
 /// The page to enter a credential on, sent as a person fills it in.
 fn enters(app: &mut App) {
     app.app(&host(1, "secret_form"));
-    assert_eq!(app.did(), ["compose Secret"]);
+    assert_eq!(app.did(), ["compose Secret(None)"]);
     let asker = Asker {
         generation: app.homes.generation,
         id: 1,

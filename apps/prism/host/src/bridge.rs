@@ -67,11 +67,9 @@ pub const MAX_OPEN_BYTES: usize = 8 * 1024 * 1024;
 /// A page of the host's own that the application may ask for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Form {
-    Secret {
-        /// The credential that is entered again, whose facts the host reads
-        /// of the home itself.
-        again: Option<EntryId>,
-    },
+    /// For a new credential, or for entering the one it names again, of which
+    /// the host reads what is known of the home itself.
+    Secret(Option<EntryId>),
     Pair,
     Share,
     Security,
@@ -679,7 +677,7 @@ impl HostAct {
         if act == "secret_form" {
             let entry = |it: &Value| it.as_text().and_then(|it| EntryId::parse(it).ok());
             let again = arg.map(|it| entry(it).ok_or(unfit)).transpose()?;
-            return Ok(Self::Form(Form::Secret { again }));
+            return Ok(Self::Form(Form::Secret(again)));
         }
         let form = match act {
             "pair_form" => Some(Form::Pair),
