@@ -58,6 +58,6 @@ fuzz_target!(|bytes: &[u8]| {
     // entries hold together.
     assert!(State::walk(log, &Says(false)).is_err());
     if let Ok(state) = State::walk(log, &Says(true)) {
-        let _ = state.extend(&document, &Says(true));
+        let _ = state.follow(log, &Says(true));
     }
 });

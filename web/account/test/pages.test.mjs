@@ -7,11 +7,11 @@ import {describe, test} from "node:test"
 
 import {passkeys} from "../src/ceremony.js"
 import {Refusal, b64, concat, digestOf, jcs, sha256, unb64, utf8} from "../src/encoding.js"
-import {extend, userId, walk} from "../src/identity.js"
+import {ed25519Key, follow, hash, next, passkeyAdded, signWith, userId, walk} from "../src/identity.js"
 import {ANSWER_MS, Unreachable} from "../src/network.js"
 import {attempts} from "../src/attempts.js"
 import {adding, readDevice, run as addRun} from "../src/pages/add.js"
-import {here, listing, namedByPasskey} from "../src/pages/common.js"
+import {deviceAdded, here, listing, namedByPasskey} from "../src/pages/common.js"
 import {removal, run as devicesRun} from "../src/pages/devices.js"
 import {Creation, run as createdRun} from "../src/pages/new.js"
 import {run as publishingRun} from "../src/pages/publishing.js"
@@ -104,8 +104,8 @@ function der(raw) {
 }
 
 // The directory and registry at ORIGIN, in memory: every write is checked
-// as cyfr.run checks it (a genesis walked, an entry extended onto the
-// head), and `lose(path)` drops the answer to the next write on a path
+// as cyfr.run checks it (a genesis walked, and an entry with the log it is
+// appended to), and `lose(path)` drops the answer to the next write on a path
 // after applying it, as a network that fails on the way back does. The
 // `refuseOnce(path, wait)` refuses the next request whose path begins so, as asked too often. The
 // current terms are `policy`'s, which a test changes as an operator does: an
@@ -131,14 +131,11 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     }
     const identifier = path.split("/")[3]
     const entries = logs.get(identifier)
-    const {state} = await walk(entries)
+    const {state} = await follow(entries)
     if (entry.seq <= state.seq && jcs(entries[entry.seq]) === jcs(entry)) return json(200, {identifier, seq: entry.seq, result: "exists", head: state.head})
     if (entry.prev !== state.head) return json(409, {error: "stale_head", head: state.head})
-    try {
-      await extend(state, entry)
-    } catch (error) {
-      return json(422, {error: "unverified", reason: error.reason})
-    }
+    const {error} = await walk([...entries, entry])
+    if (error) return json(422, {error: "unverified", reason: error.reason})
     entries.push(entry)
     return json(200, {identifier, seq: entry.seq, result: "accepted"})
   }
@@ -232,8 +229,7 @@ function world({policy = {version: "v1", url: `${ORIGIN}/terms`}} = {}) {
     const entries = logs.get(identifier)
     if (!entries) return json(404, {error: "not_found"})
     const after = Number(new URLSearchParams(search).get("after"))
-    const {state} = await walk(entries)
-    return json(200, {identifier, from: after + 1, next: null, head: state.head, length: entries.length, entries: entries.slice(after + 1)})
+    return json(200, {identifier, from: after + 1, next: null, head: await hash(entries.at(-1)), length: entries.length, entries: entries.slice(after + 1)})
   }
 
   // `answers`, while it is set, is what every write is answered with once it is done.
@@ -655,6 +651,79 @@ describe("/account/add and /account/devices", () => {
         assert.equal(asked, reason === null && page === "add" ? 2 : 1, at)
         assert.equal(net.logs.get(identifier).length, reason === null && page === "add" ? 3 : 2, at)
       }
+    }
+  })
+
+  // A device's key once added a passkey, and that entry stays on the log.
+  const spoiledAccount = async (net) => {
+    const account = await accountWithPasskey(net)
+    const {env, identifier} = account
+    const place = await here(env)
+    const {public: key, kid} = identity.keys.device_1
+    const device = await readDevice(new URLSearchParams({key, alg: "ed25519", kind: "device", code: kid.slice(7, 23)}))
+    await place.directory.append(identifier, await deviceAdded(env, await namedByPasskey(env, place.directory), device))
+    const {state} = await place.directory.read(identifier)
+    const own = await passkeyAdded({pub: unb64(identity.keys.passkey_2.public, 65), credentialId: unb64(identity.keys.passkey_2.credential_id, 1, 1023)})
+    const entry = await signWith(next(state, "add_key", own, {at: env.now(), signer: kid}), await ed25519Key(unb64(identity.keys.device_1.seed, 32)))
+    await assert.rejects(place.directory.append(identifier, entry), {reason: "unverified"}, "no directory takes it now")
+    net.logs.get(identifier).push(entry)
+    return {...account, place}
+  }
+  const SPOILED = "This account was changed by a device alone, so it cannot be used as it is. Use your recovery code and replace everything."
+
+  test("an account that a device's key changed is told so on each page, with what mends it, and one that is broken otherwise is not sent to its code", async () => {
+    const {public: key, kid} = identity.keys.device_2
+    const pages = {
+      devices: [devicesRun, "open", ""],
+      publishing: [publishingRun, "open", ""],
+      add: [addRun, "add", `#${new URLSearchParams({key, alg: "ed25519", kind: "device", code: kid.slice(7, 23)})}`]
+    }
+    for (const [page, [run, press, hash]] of Object.entries(pages)) {
+      const net = world()
+      const {env, identifier} = await spoiledAccount(net)
+      const doc = documentFor(page)
+      await run(doc, {...env, location: {hash}, leaving: () => {}})
+      const said = async () => (await doc.getElementById(press).click(), doc.getElementById("ask-error").textContent)
+      assert.equal(await said(), SPOILED, page)
+      net.logs.get(identifier).at(-1).sig = net.logs.get(identifier)[0].sig
+      assert.equal(await said(), "This account cannot be used here: its list of keys does not check out.", page)
+    }
+  })
+
+  test("the recovery code mends an account that a device's key changed, by replacing everything and by nothing else", async () => {
+    for (const asked of [false, true]) {
+      const net = world()
+      const {env, code, identifier, place, passkey} = await spoiledAccount(net)
+      const doc = documentFor("recover")
+      const at = (id) => doc.getElementById(id)
+      const now = signIn.verify.find((c) => c.name === "a passkey signs in").now_ms
+      await recoveryRun(doc, {...env, now: () => now, location: {hash: asked ? `#request=${signIn.fragments.requests.sign_in}` : ""}})
+      at("code-input").value = code
+      await at("enter-code").click()
+      assert.deepEqual([at("account").hidden, at("listed").hidden, at("adding").hidden, at("codes").hidden], [false, true, true, true])
+      assert.match(at("spoiled").textContent, /^This account was changed by a device alone, .* Replace everything, and it can be used again\.$/)
+
+      // The directory takes no other change, whoever signs it, and the page asks for none.
+      const recovery = await Recovery.open(env, place, code)
+      const {key: another} = await recovery.drawCode()
+      const before = net.logs.get(identifier).length
+      for (const change of [() => recovery.addPasskey(), () => recovery.addCode(another), () => recovery.removeKey(identity.keys.device_1.kid)]) await assert.rejects(change(), {reason: "spoiled"})
+      for (const [kind, own] of [["add_recovery", {recovery: [...recovery.state.recovery, another.pubText]}], ["remove_key", {kid: identity.keys.device_1.kid}]]) {
+        await assert.rejects(place.directory.append(identifier, await recovery.sign(kind, own)), {reason: "unverified"}, kind)
+      }
+      assert.equal(net.logs.get(identifier).length, before)
+
+      await at("replace").click()
+      await at("saved").click()
+      await until(() => net.logs.get(identifier).length > before && (asked ? !at("make").hidden : at("spoiled").hidden))
+      const {state, spoiled} = await place.directory.read(identifier)
+      assert.deepEqual([state.keys, state.recovery.length, spoiled], [[], 1, false], "no key that the device added is left")
+      const shown = asked ? "make" : "account"
+      assert.equal(at(shown).hidden, false)
+      if (!asked) assert.deepEqual([at("spoiled").hidden, at("adding").hidden], [true, false])
+      await at(asked ? "make-passkey" : "add-passkey").click()
+      assert.deepEqual((await place.directory.read(identifier)).state.keys.map(({kid}) => kid), [identity.keys.passkey_1.kid])
+      assert.equal((await namedByPasskey({...env, passkeys: passkey}, place.directory)).identifier, identifier)
     }
   })
 

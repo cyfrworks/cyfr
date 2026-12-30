@@ -1,5 +1,5 @@
 {
-  "comment": "Apache-2.0. Copyright 2026 CYFR Works Inc. Directory HTTP conformance (cyfr-directory/v2), consumed by CYFR and cyfr.run. Each scenario uses a fresh directory, rate windows and settings; omitted settings use production defaults. Requests are literal JSON objects, serialized compactly with UTF-8; null body means no body. The optional source is presented through a trusted proxy, default 198.51.100.1. Query values are strings. A step {\"tombstone\": identifier} is the operator's tombstone, made through each side's own administrator path (cyfr.run's admin action, the stand-in's control), not over this wire. Expect body fields are a top-level subset with exact nested values; omitted fields are unconstrained, null must be present. Only retry_after uses {min,max}, an inclusive integer range, and a header {body_field:retry_after} must equal that returned integer in decimal. Only listed response headers are constrained: names are case-insensitive, values exact. Content-Type is unconstrained; the response body must still decode as JSON except on a 413. A 413 constrains only status because the endpoint owns its error representation. Entry objects in response entries must also appear as canonical JCS bytes on the wire. keys carries unpadded base64url Ed25519 seeds and public keys, and for alg es256 the P-256 private scalar, uncompressed point and credential id; entries carries pre-signed canonical JCS strings (cyfr-identity/v2), a passkey's made at https://dir.test with relying party dir.test. A write answers 200 with identifier, seq, entry_hash and result (created, exists or accepted), and exists also names the current head; an entry already the one after its prev is exists, a prev that is not the head is stale_head. A malformed entry, a non-genesis at register and a genesis at append are invalid; any other refusal of the chain is unverified with its reason, but duplicate_key, which is 409. Entries signed by a recovery key may spend the recovery reserve; a genesis and an entry a listed key signs may not. Scenarios intentionally omit the daily write window, which the account service's own tests hold. The handles section is the handle registry's name routes, with a comment of its own.",
+  "comment": "Apache-2.0. Copyright 2026 CYFR Works Inc. Directory HTTP conformance (cyfr-directory/v2), consumed by CYFR and cyfr.run. Each scenario uses a fresh directory, rate windows and settings; omitted settings use production defaults. Requests are literal JSON objects, serialized compactly with UTF-8; null body means no body. The optional source is presented through a trusted proxy, default 198.51.100.1. Query values are strings. A step {\"tombstone\": identifier} is the operator's tombstone, made through each side's own administrator path (cyfr.run's admin action, the stand-in's control), not over this wire. Expect body fields are a top-level subset with exact nested values; omitted fields are unconstrained, null must be present. Only retry_after uses {min,max}, an inclusive integer range, and a header {body_field:retry_after} must equal that returned integer in decimal. Only listed response headers are constrained: names are case-insensitive, values exact. Content-Type is unconstrained; the response body must still decode as JSON except on a 413. A 413 constrains only status because the endpoint owns its error representation. Entry objects in response entries must also appear as canonical JCS bytes on the wire. keys carries unpadded base64url Ed25519 seeds and public keys, and for alg es256 the P-256 private scalar, uncompressed point and credential id; entries carries pre-signed canonical JCS strings (cyfr-identity/v2), a passkey's made at https://dir.test with relying party dir.test. A write answers 200 with identifier, seq, entry_hash and result (created, exists or accepted), and exists also names the current head; an entry already the one after its prev is exists, a prev that is not the head is stale_head. A malformed entry, a non-genesis at register and a genesis at append are invalid; any other refusal of the chain is unverified with its reason, but duplicate_key, which is 409. An entry is taken where the log with it is good, as identity.json says: so for a log that a device's entry from before spoiled a recover alone, and any other is unverified, wrong_signer. Entries signed by a recovery key may spend the recovery reserve; a genesis and an entry a listed key signs may not. Scenarios intentionally omit the daily write window, which the account service's own tests hold. The handles section is the handle registry's name routes, with a comment of its own.",
   "directory": "https://dir.test",
   "keys": {
     "alice-recovery": {
@@ -331,8 +331,8 @@
     "add-device": "{\"at\":1790000001000,\"key\":{\"alg\":\"ed25519\",\"kid\":\"sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c\",\"kind\":\"device\",\"pub\":\"i1P_c1sBypTs3oTELXNMZrGrNvMoPA8eKqDQoO725iY\"},\"kind\":\"add_key\",\"prev\":\"sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db\",\"protocol\":\"cyfr-identity/v2\",\"seq\":1,\"sig\":\"sLD9qc18McyO4YYJ8MGX087NAoLtNchS8Sqv0o-5BuayXsTGWeb9PLCNnfW4WPJDUj6hgNnqkBLTSKE93GjsAw\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
     "add-device-2-stale": "{\"at\":1790000001000,\"key\":{\"alg\":\"ed25519\",\"kid\":\"sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6\",\"kind\":\"device\",\"pub\":\"-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE\"},\"kind\":\"add_key\",\"prev\":\"sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db\",\"protocol\":\"cyfr-identity/v2\",\"seq\":1,\"sig\":\"8Fztn--M8CHSYaIRQLiX3hzmIKB2lbTP16X9RE9nvXQ4RR0g_4W_WuqOga_YECfMO_92NOHt2jNp2olPVawvAA\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
     "add-device-again": "{\"at\":1790000002000,\"key\":{\"alg\":\"ed25519\",\"kid\":\"sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c\",\"kind\":\"device\",\"pub\":\"i1P_c1sBypTs3oTELXNMZrGrNvMoPA8eKqDQoO725iY\"},\"kind\":\"add_key\",\"prev\":\"sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b\",\"protocol\":\"cyfr-identity/v2\",\"seq\":2,\"sig\":\"LKKwgizoNJX4FkrOUevEyLNAKy_HbbII0dgxaB3NdeWAtM4a5SMprvv7MNvDg6Q6Nt7xwvCVfF9JBPOFcrVZBg\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
-    "add-device-2-wrong-seq": "{\"at\":1790000002000,\"key\":{\"alg\":\"ed25519\",\"kid\":\"sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6\",\"kind\":\"device\",\"pub\":\"-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE\"},\"kind\":\"add_key\",\"prev\":\"sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b\",\"protocol\":\"cyfr-identity/v2\",\"seq\":5,\"sig\":\"8O-03hYmmG7N49v6cbodV2tUHTDzwDAVKYgeWtfGAQGhsgIPiZbAGES8gzL_TI_n11fyEKWVCGeDULxq1Q2hBA\",\"signer\":\"sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c\"}",
-    "add-device-2": "{\"at\":1790000002000,\"key\":{\"alg\":\"ed25519\",\"kid\":\"sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6\",\"kind\":\"device\",\"pub\":\"-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE\"},\"kind\":\"add_key\",\"prev\":\"sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b\",\"protocol\":\"cyfr-identity/v2\",\"seq\":2,\"sig\":\"UnoNanlqyRcYoek24IuG2NENbfzCpkHpbYUG9CKcaXhLI3uNBZHkOL5ZqjZY2G1P8crCNKks0NjP0XrXeL2fCw\",\"signer\":\"sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c\"}",
+    "add-device-2-wrong-seq": "{\"at\":1790000002000,\"key\":{\"alg\":\"ed25519\",\"kid\":\"sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6\",\"kind\":\"device\",\"pub\":\"-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE\"},\"kind\":\"add_key\",\"prev\":\"sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b\",\"protocol\":\"cyfr-identity/v2\",\"seq\":5,\"sig\":\"HrTcRU-93yfc-V-lVaIIsNCHp5iCxm-htK2cpFWW09pJUteUGV0-8jDv18fq1oU34TTuXu_eiZvchgC7gVQeBw\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
+    "add-device-2": "{\"at\":1790000002000,\"key\":{\"alg\":\"ed25519\",\"kid\":\"sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6\",\"kind\":\"device\",\"pub\":\"-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE\"},\"kind\":\"add_key\",\"prev\":\"sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b\",\"protocol\":\"cyfr-identity/v2\",\"seq\":2,\"sig\":\"Mdrs3N_9COhV8EYWMcZ0V2aSLCl3Nak6mUukmLN79gqrOWCIgEzy6lKAgg05hmuiO9OZdstFr0FbP73IDpCoDQ\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
     "add-device-forged": "{\"at\":1790000001000,\"key\":{\"alg\":\"ed25519\",\"kid\":\"sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c\",\"kind\":\"device\",\"pub\":\"i1P_c1sBypTs3oTELXNMZrGrNvMoPA8eKqDQoO725iY\"},\"kind\":\"add_key\",\"prev\":\"sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db\",\"protocol\":\"cyfr-identity/v2\",\"seq\":1,\"sig\":\"JJRsDq1jUgncjoV4byY3Ptknu_qx-vC26VS9jCM1t9XBWBI8gmHvPZLgjjy3RhAcuRo57X034WblamVZE-H1Dw\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
     "recover-by-device": "{\"at\":1790000002000,\"keys\":[{\"alg\":\"ed25519\",\"kid\":\"sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6\",\"kind\":\"device\",\"pub\":\"-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE\"}],\"kind\":\"recover\",\"prev\":\"sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys\"],\"seq\":2,\"sig\":\"WGpaCUQE1S2O67eShnA44vIdnZq_qna-shtkS8AMxbOo18TYs5gZKgv7lzl3k0TzA339HT5WSC2D_G6syesVCQ\",\"signer\":\"sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c\"}",
     "add-recovery-not-superset": "{\"at\":1790000002000,\"kind\":\"add_recovery\",\"prev\":\"sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys\"],\"seq\":2,\"sig\":\"mcjF0veV_kdeDofoApP7WSyTted_iWUNKgC-2Hz9CaaoV4P18AkutYyRMtKVvUFvVB4zAkVpJJDUFs_ptdDrAg\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
@@ -358,7 +358,11 @@
     "genesis-source-3": "{\"at\":1790000000000,\"directory\":\"https://dir.test\",\"kind\":\"genesis\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"ZPvIkY0VsRku5z6XENYKyqsWn-KYBnUjepXm4eRaRQ8\"],\"seq\":0,\"sig\":\"sQaGMVnTPpHvwo53QmtPAB6H80P6PrBo0YuFelsahHBnHNFvJYmnJ4HTf1cJOlcPWQ0i4zQlDne8oroWmISHAA\",\"signer\":\"recovery:sha256:aefb0e05571c1b94ea7a8048f8d2e8e5be93c12f2c30dcda6f9d9f48abbd5898\"}",
     "genesis-source-4": "{\"at\":1790000000000,\"directory\":\"https://dir.test\",\"kind\":\"genesis\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"v540Wv87IAZqB5acUkfe__QeUsTwlOgwc2C3D8bj5L0\"],\"seq\":0,\"sig\":\"amUsB9KA-sKHf9IdnnNzt4m88I0Mku7hnti2DcVy0TykN9JxaRB2fKsZ6LwHSnQhehtqgGbXO0f2Mt5n1SWODw\",\"signer\":\"recovery:sha256:2fde82f17140a116a261393e13e40c063887d59bb083db1b4e8444d5d82aead9\"}",
     "genesis-source-5": "{\"at\":1790000000000,\"directory\":\"https://dir.test\",\"kind\":\"genesis\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"GTRuKOljOBXqhfiJQT-PkVB3X5hPhbapfLsBAafqX7M\"],\"seq\":0,\"sig\":\"LZzOHRiTfpj4tc25woycE47lblLtUvBxnr0f6Vx1Bh931jJjuBpEKbwPRlQgldrFb5b6cWlyjHBHRNZY8AOcDw\",\"signer\":\"recovery:sha256:1517254cddb255415d27e7c910b9d36196a03bfcf82699fdeb5a4630905ec28d\"}",
-    "genesis-source-6": "{\"at\":1790000000000,\"directory\":\"https://dir.test\",\"kind\":\"genesis\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"1G0OrT2RtnDkX2RlDZhf6Tt5RveW25KU92lJv-ctsVI\"],\"seq\":0,\"sig\":\"1v9gA4GbbrwCuhwi4ALpXNlWTYigyJI2GS0qFJ5cCTQwdisdS8jlQDZnbThLYjsAe7rRiupEudnkNSmqxXbeCw\",\"signer\":\"recovery:sha256:434a4e53a97c98ab5c019ced5c3476c14f12d3b8b470c894c6cbe3b6dcdd0be8\"}"
+    "genesis-source-6": "{\"at\":1790000000000,\"directory\":\"https://dir.test\",\"kind\":\"genesis\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"1G0OrT2RtnDkX2RlDZhf6Tt5RveW25KU92lJv-ctsVI\"],\"seq\":0,\"sig\":\"1v9gA4GbbrwCuhwi4ALpXNlWTYigyJI2GS0qFJ5cCTQwdisdS8jlQDZnbThLYjsAe7rRiupEudnkNSmqxXbeCw\",\"signer\":\"recovery:sha256:434a4e53a97c98ab5c019ced5c3476c14f12d3b8b470c894c6cbe3b6dcdd0be8\"}",
+    "add-device-2-by-device": "{\"at\":1790000002000,\"key\":{\"alg\":\"ed25519\",\"kid\":\"sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6\",\"kind\":\"device\",\"pub\":\"-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE\"},\"kind\":\"add_key\",\"prev\":\"sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b\",\"protocol\":\"cyfr-identity/v2\",\"seq\":2,\"sig\":\"UnoNanlqyRcYoek24IuG2NENbfzCpkHpbYUG9CKcaXhLI3uNBZHkOL5ZqjZY2G1P8crCNKks0NjP0XrXeL2fCw\",\"signer\":\"sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c\"}",
+    "remove-device-by-device": "{\"at\":1790000003000,\"kid\":\"sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6\",\"kind\":\"remove_key\",\"prev\":\"sha256:b1de90e83f15b28eeaf4434870f0efb044d94026e6a4ed060af37ddff477b6fc\",\"protocol\":\"cyfr-identity/v2\",\"seq\":3,\"sig\":\"n2jw3Tx7J2K7BpI6DMLhP5uSAFwua6bRVws09D5f91EffvnO5jKZcXp9jUeIoVJHBMhn6wUnYGtWJ9Begb3TBg\",\"signer\":\"sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c\"}",
+    "recover-alice-from-passkey": "{\"at\":1790000002000,\"keys\":[{\"alg\":\"ed25519\",\"kid\":\"sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6\",\"kind\":\"device\",\"pub\":\"-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE\"}],\"kind\":\"recover\",\"prev\":\"sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys\"],\"seq\":2,\"sig\":\"MKW1ZHqOP8rSUjpby1EzxyiIOlCt5XdzRFRCE-7fVQnY_iNPpQmM88tOfwugvUL10NhdS-lAf5HnhdQnyVEDCA\",\"signer\":\"recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc\"}",
+    "add-recovery-after-passkey": "{\"at\":1790000003000,\"kind\":\"add_recovery\",\"prev\":\"sha256:251bcdb64db5e580884541c2a44c3e7d27a887041b36a1efd9400b8c5268dcf3\",\"protocol\":\"cyfr-identity/v2\",\"recovery\":[\"eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys\",\"UZ1813oLS-WUMd71keb-6ssGc6dAbtpKWGtHw7TPzi0\"],\"seq\":3,\"sig\":\"bqJls8S-5i3LF7ZajVUiJG6acNMqrflBnoI6NoQ-jyObdWHQJ9Rmm_Ucutbguk-lNudhGv-G6TMBA3XyL9Q_BA\",\"signer\":\"recovery:sha256:eb8e314f7566cd4d3883757ec40524536e044231ca089272f60e3fb50fa7ccec\"}"
   },
   "scenarios": [
     {
@@ -1295,14 +1299,14 @@
               "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
               "seq": 5,
               "at": 1790000002000,
-              "signer": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
               "key": {
-                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                 "alg": "ed25519",
+                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                 "kind": "device",
                 "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
               },
-              "sig": "8O-03hYmmG7N49v6cbodV2tUHTDzwDAVKYgeWtfGAQGhsgIPiZbAGES8gzL_TI_n11fyEKWVCGeDULxq1Q2hBA"
+              "sig": "HrTcRU-93yfc-V-lVaIIsNCHp5iCxm-htK2cpFWW09pJUteUGV0-8jDv18fq1oU34TTuXu_eiZvchgC7gVQeBw"
             }
           },
           "expect": {
@@ -1319,19 +1323,48 @@
             "method": "POST",
             "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
             "body": {
+              "at": 1790000002000,
+              "key": {
+                "alg": "ed25519",
+                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
+                "kind": "device",
+                "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
+              },
+              "kind": "add_key",
+              "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
+              "protocol": "cyfr-identity/v2",
+              "seq": 2,
+              "sig": "UnoNanlqyRcYoek24IuG2NENbfzCpkHpbYUG9CKcaXhLI3uNBZHkOL5ZqjZY2G1P8crCNKks0NjP0XrXeL2fCw",
+              "signer": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c"
+            }
+          },
+          "expect": {
+            "status": 422,
+            "body": {
+              "error": "unverified",
+              "reason": "wrong_signer"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
               "protocol": "cyfr-identity/v2",
               "kind": "add_key",
               "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
               "seq": 2,
               "at": 1790000002000,
-              "signer": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
               "key": {
-                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                 "alg": "ed25519",
+                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                 "kind": "device",
                 "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
               },
-              "sig": "UnoNanlqyRcYoek24IuG2NENbfzCpkHpbYUG9CKcaXhLI3uNBZHkOL5ZqjZY2G1P8crCNKks0NjP0XrXeL2fCw"
+              "sig": "Mdrs3N_9COhV8EYWMcZ0V2aSLCl3Nak6mUukmLN79gqrOWCIgEzy6lKAgg05hmuiO9OZdstFr0FbP73IDpCoDQ"
             }
           },
           "expect": {
@@ -1339,8 +1372,32 @@
             "body": {
               "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
               "seq": 2,
-              "entry_hash": "sha256:6ae98ab3cdb619906d017407a0a76d77195719d930e4385093ead513ba206fe5",
+              "entry_hash": "sha256:b1de90e83f15b28eeaf4434870f0efb044d94026e6a4ed060af37ddff477b6fc",
               "result": "accepted"
+            },
+            "headers": {}
+          }
+        },
+        {
+          "request": {
+            "method": "POST",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
+            "body": {
+              "at": 1790000003000,
+              "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
+              "kind": "remove_key",
+              "prev": "sha256:b1de90e83f15b28eeaf4434870f0efb044d94026e6a4ed060af37ddff477b6fc",
+              "protocol": "cyfr-identity/v2",
+              "seq": 3,
+              "sig": "n2jw3Tx7J2K7BpI6DMLhP5uSAFwua6bRVws09D5f91EffvnO5jKZcXp9jUeIoVJHBMhn6wUnYGtWJ9Begb3TBg",
+              "signer": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c"
+            }
+          },
+          "expect": {
+            "status": 422,
+            "body": {
+              "error": "unverified",
+              "reason": "wrong_signer"
             },
             "headers": {}
           }
@@ -1372,7 +1429,7 @@
               "seq": 1,
               "entry_hash": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
               "result": "exists",
-              "head": "sha256:6ae98ab3cdb619906d017407a0a76d77195719d930e4385093ead513ba206fe5"
+              "head": "sha256:b1de90e83f15b28eeaf4434870f0efb044d94026e6a4ed060af37ddff477b6fc"
             },
             "headers": {}
           }
@@ -1389,7 +1446,7 @@
               "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
               "from": 0,
               "next": null,
-              "head": "sha256:6ae98ab3cdb619906d017407a0a76d77195719d930e4385093ead513ba206fe5",
+              "head": "sha256:b1de90e83f15b28eeaf4434870f0efb044d94026e6a4ed060af37ddff477b6fc",
               "length": 3,
               "entries": [
                 {
@@ -1425,14 +1482,14 @@
                   "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
                   "seq": 2,
                   "at": 1790000002000,
-                  "signer": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
+                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
                   "key": {
-                    "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                     "alg": "ed25519",
+                    "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                     "kind": "device",
                     "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
                   },
-                  "sig": "UnoNanlqyRcYoek24IuG2NENbfzCpkHpbYUG9CKcaXhLI3uNBZHkOL5ZqjZY2G1P8crCNKks0NjP0XrXeL2fCw"
+                  "sig": "Mdrs3N_9COhV8EYWMcZ0V2aSLCl3Nak6mUukmLN79gqrOWCIgEzy6lKAgg05hmuiO9OZdstFr0FbP73IDpCoDQ"
                 }
               ]
             },
@@ -1513,14 +1570,14 @@
               "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
               "seq": 2,
               "at": 1790000002000,
-              "signer": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
               "key": {
-                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                 "alg": "ed25519",
+                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                 "kind": "device",
                 "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
               },
-              "sig": "UnoNanlqyRcYoek24IuG2NENbfzCpkHpbYUG9CKcaXhLI3uNBZHkOL5ZqjZY2G1P8crCNKks0NjP0XrXeL2fCw"
+              "sig": "Mdrs3N_9COhV8EYWMcZ0V2aSLCl3Nak6mUukmLN79gqrOWCIgEzy6lKAgg05hmuiO9OZdstFr0FbP73IDpCoDQ"
             }
           },
           "expect": {
@@ -1528,7 +1585,7 @@
             "body": {
               "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
               "seq": 2,
-              "entry_hash": "sha256:6ae98ab3cdb619906d017407a0a76d77195719d930e4385093ead513ba206fe5",
+              "entry_hash": "sha256:b1de90e83f15b28eeaf4434870f0efb044d94026e6a4ed060af37ddff477b6fc",
               "result": "accepted"
             },
             "headers": {}
@@ -1546,7 +1603,7 @@
               "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
               "from": 1,
               "next": null,
-              "head": "sha256:6ae98ab3cdb619906d017407a0a76d77195719d930e4385093ead513ba206fe5",
+              "head": "sha256:b1de90e83f15b28eeaf4434870f0efb044d94026e6a4ed060af37ddff477b6fc",
               "length": 3,
               "entries": [
                 {
@@ -1570,14 +1627,14 @@
                   "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
                   "seq": 2,
                   "at": 1790000002000,
-                  "signer": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
+                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
                   "key": {
-                    "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                     "alg": "ed25519",
+                    "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                     "kind": "device",
                     "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
                   },
-                  "sig": "UnoNanlqyRcYoek24IuG2NENbfzCpkHpbYUG9CKcaXhLI3uNBZHkOL5ZqjZY2G1P8crCNKks0NjP0XrXeL2fCw"
+                  "sig": "Mdrs3N_9COhV8EYWMcZ0V2aSLCl3Nak6mUukmLN79gqrOWCIgEzy6lKAgg05hmuiO9OZdstFr0FbP73IDpCoDQ"
                 }
               ]
             },
@@ -1587,7 +1644,7 @@
         {
           "request": {
             "method": "GET",
-            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/from/sha256:6ae98ab3cdb619906d017407a0a76d77195719d930e4385093ead513ba206fe5",
+            "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/from/sha256:b1de90e83f15b28eeaf4434870f0efb044d94026e6a4ed060af37ddff477b6fc",
             "body": null
           },
           "expect": {
@@ -1596,7 +1653,7 @@
               "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
               "from": 3,
               "next": null,
-              "head": "sha256:6ae98ab3cdb619906d017407a0a76d77195719d930e4385093ead513ba206fe5",
+              "head": "sha256:b1de90e83f15b28eeaf4434870f0efb044d94026e6a4ed060af37ddff477b6fc",
               "length": 3,
               "entries": []
             },
@@ -10542,19 +10599,20 @@
             "method": "POST",
             "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
             "body": {
-              "protocol": "cyfr-identity/v2",
+              "at": 1790000001000,
+              "key": {
+                "alg": "es256",
+                "credential_id": "JsuFk9n_F2-aC1nKAgkHow",
+                "kid": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4",
+                "kind": "passkey",
+                "pub": "BDWbTxYIongx9sF8Yuflk0-VX_wFXmtaiPPcwtBEJKuz5Z2mnzZTh0LLmptlP18EYY811u4vCReKfWNGbW3I3mg"
+              },
               "kind": "add_key",
               "prev": "sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+              "protocol": "cyfr-identity/v2",
               "seq": 1,
-              "at": 1790000001000,
-              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
-              "key": {
-                "kid": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
-                "alg": "ed25519",
-                "kind": "device",
-                "pub": "i1P_c1sBypTs3oTELXNMZrGrNvMoPA8eKqDQoO725iY"
-              },
-              "sig": "sLD9qc18McyO4YYJ8MGX087NAoLtNchS8Sqv0o-5BuayXsTGWeb9PLCNnfW4WPJDUj6hgNnqkBLTSKE93GjsAw"
+              "sig": "IuJwUnrB0of2qtOzzx5pAEICjjDkpCNXk4PPUAyAgYlKfxQu9EJREMb1RvhM_I40eYjdTEkWoff7iT0KuKBrDQ",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
             }
           },
           "expect": {
@@ -10562,7 +10620,7 @@
             "body": {
               "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
               "seq": 1,
-              "entry_hash": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
+              "entry_hash": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
               "result": "accepted"
             },
             "headers": {}
@@ -10573,19 +10631,23 @@
             "method": "POST",
             "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
             "body": {
-              "protocol": "cyfr-identity/v2",
-              "kind": "add_key",
-              "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
-              "seq": 2,
               "at": 1790000002000,
-              "signer": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
               "key": {
-                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                 "alg": "ed25519",
+                "kid": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
                 "kind": "device",
-                "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
+                "pub": "i1P_c1sBypTs3oTELXNMZrGrNvMoPA8eKqDQoO725iY"
               },
-              "sig": "UnoNanlqyRcYoek24IuG2NENbfzCpkHpbYUG9CKcaXhLI3uNBZHkOL5ZqjZY2G1P8crCNKks0NjP0XrXeL2fCw"
+              "kind": "add_key",
+              "prev": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
+              "protocol": "cyfr-identity/v2",
+              "seq": 2,
+              "sig": {
+                "authenticator_data": "EtNeXsHpvpmdyYLE6VcJ0X_0sC7OIKGCmXl8USbX8rsFAAAABw",
+                "client_data": "eyJ0eXBlIjoid2ViYXV0aG4uZ2V0IiwiY2hhbGxlbmdlIjoidkx3WkNaWVlfRVFnNWc4VDd4RUpGYk5sM3pXbXpvcmRONGYwQkZXQ09ndyIsIm9yaWdpbiI6Imh0dHBzOi8vZGlyLnRlc3QiLCJjcm9zc09yaWdpbiI6ZmFsc2V9",
+                "signature": "MEYCIQDVkt-rMFzfxtenv4ni9xNb38Fk4vzHXRlPrPcmabWNdgIhAKJmtPGEDHyPWE0IF-edBOk3dFMcd86fJOcdWchImtNn"
+              },
+              "signer": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4"
             }
           },
           "expect": {
@@ -10632,24 +10694,24 @@
             "method": "POST",
             "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
             "body": {
-              "protocol": "cyfr-identity/v2",
-              "kind": "recover",
-              "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
-              "seq": 2,
               "at": 1790000002000,
-              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
               "keys": [
                 {
-                  "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                   "alg": "ed25519",
+                  "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                   "kind": "device",
                   "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
                 }
               ],
+              "kind": "recover",
+              "prev": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
+              "protocol": "cyfr-identity/v2",
               "recovery": [
                 "eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys"
               ],
-              "sig": "wyh0rvBA-ujiurh9QApdGFYX1nVlHDtcJ2Q2T0pMQHIwfhg9TEUNlIgo6-eWWx6fe6xRPqu_Is1w_q8FukbrBg"
+              "seq": 2,
+              "sig": "MKW1ZHqOP8rSUjpby1EzxyiIOlCt5XdzRFRCE-7fVQnY_iNPpQmM88tOfwugvUL10NhdS-lAf5HnhdQnyVEDCA",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
             }
           },
           "expect": {
@@ -10657,7 +10719,7 @@
             "body": {
               "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
               "seq": 2,
-              "entry_hash": "sha256:b5f6c5a990fe4d5ffd5b3924974936d44c2641b36bffaf898232a587f6960d69",
+              "entry_hash": "sha256:251bcdb64db5e580884541c2a44c3e7d27a887041b36a1efd9400b8c5268dcf3",
               "result": "accepted"
             },
             "headers": {}
@@ -10668,17 +10730,17 @@
             "method": "POST",
             "path": "/directory/v1/per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db/append",
             "body": {
-              "protocol": "cyfr-identity/v2",
-              "kind": "add_recovery",
-              "prev": "sha256:b5f6c5a990fe4d5ffd5b3924974936d44c2641b36bffaf898232a587f6960d69",
-              "seq": 3,
               "at": 1790000003000,
-              "signer": "recovery:sha256:eb8e314f7566cd4d3883757ec40524536e044231ca089272f60e3fb50fa7ccec",
+              "kind": "add_recovery",
+              "prev": "sha256:251bcdb64db5e580884541c2a44c3e7d27a887041b36a1efd9400b8c5268dcf3",
+              "protocol": "cyfr-identity/v2",
               "recovery": [
                 "eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys",
                 "UZ1813oLS-WUMd71keb-6ssGc6dAbtpKWGtHw7TPzi0"
               ],
-              "sig": "un0tXDPF2zWQRIZy8z-p-kfM3tUke_jcZ_txSSrQWevNKeOEjGFiakyI9wEvseogBjjDakNJT4HpRRTL-gHFBw"
+              "seq": 3,
+              "sig": "bqJls8S-5i3LF7ZajVUiJG6acNMqrflBnoI6NoQ-jyObdWHQJ9Rmm_Ucutbguk-lNudhGv-G6TMBA3XyL9Q_BA",
+              "signer": "recovery:sha256:eb8e314f7566cd4d3883757ec40524536e044231ca089272f60e3fb50fa7ccec"
             }
           },
           "expect": {
@@ -10704,55 +10766,56 @@
               "identifier": "per_55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
               "from": 0,
               "next": null,
-              "head": "sha256:b5f6c5a990fe4d5ffd5b3924974936d44c2641b36bffaf898232a587f6960d69",
+              "head": "sha256:251bcdb64db5e580884541c2a44c3e7d27a887041b36a1efd9400b8c5268dcf3",
               "length": 3,
               "entries": [
                 {
-                  "protocol": "cyfr-identity/v2",
-                  "kind": "genesis",
-                  "seq": 0,
                   "at": 1790000000000,
-                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
                   "directory": "https://dir.test",
+                  "kind": "genesis",
+                  "protocol": "cyfr-identity/v2",
                   "recovery": [
                     "KxaMJSywtp2wDCSml67wE8QzLTZul1r1-dJJPbrV-i4"
                   ],
-                  "sig": "3nwGkF9R96QX2qEv8WkucJq6yvxiuQZob6XKXy5vMmO-QHvTbNNiGu_Qoz7KKRTmU92bF7nggGPxtcvVK9urDQ"
+                  "seq": 0,
+                  "sig": "3nwGkF9R96QX2qEv8WkucJq6yvxiuQZob6XKXy5vMmO-QHvTbNNiGu_Qoz7KKRTmU92bF7nggGPxtcvVK9urDQ",
+                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
                 },
                 {
-                  "protocol": "cyfr-identity/v2",
+                  "at": 1790000001000,
+                  "key": {
+                    "alg": "es256",
+                    "credential_id": "JsuFk9n_F2-aC1nKAgkHow",
+                    "kid": "sha256:fa71a065f35edd504c43a09f812cf9df3f6e2b4ee5b27ba53766ce320abc36e4",
+                    "kind": "passkey",
+                    "pub": "BDWbTxYIongx9sF8Yuflk0-VX_wFXmtaiPPcwtBEJKuz5Z2mnzZTh0LLmptlP18EYY811u4vCReKfWNGbW3I3mg"
+                  },
                   "kind": "add_key",
                   "prev": "sha256:55517eb234def1888e2058267bb50e18067f21a124b6d6163a2e74d2d6d7a4db",
+                  "protocol": "cyfr-identity/v2",
                   "seq": 1,
-                  "at": 1790000001000,
-                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
-                  "key": {
-                    "kid": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
-                    "alg": "ed25519",
-                    "kind": "device",
-                    "pub": "i1P_c1sBypTs3oTELXNMZrGrNvMoPA8eKqDQoO725iY"
-                  },
-                  "sig": "sLD9qc18McyO4YYJ8MGX087NAoLtNchS8Sqv0o-5BuayXsTGWeb9PLCNnfW4WPJDUj6hgNnqkBLTSKE93GjsAw"
+                  "sig": "IuJwUnrB0of2qtOzzx5pAEICjjDkpCNXk4PPUAyAgYlKfxQu9EJREMb1RvhM_I40eYjdTEkWoff7iT0KuKBrDQ",
+                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
                 },
                 {
-                  "protocol": "cyfr-identity/v2",
-                  "kind": "recover",
-                  "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
-                  "seq": 2,
                   "at": 1790000002000,
-                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
                   "keys": [
                     {
-                      "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                       "alg": "ed25519",
+                      "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                       "kind": "device",
                       "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
                     }
                   ],
+                  "kind": "recover",
+                  "prev": "sha256:241bb375606e2b5f9046d409e50dce72b7e6b9aa737628988feabc3bdc88aa92",
+                  "protocol": "cyfr-identity/v2",
                   "recovery": [
                     "eT4ixwa6DZLmnMXLci20v04QyWNz9_whzykrdik1Wys"
                   ],
-                  "sig": "wyh0rvBA-ujiurh9QApdGFYX1nVlHDtcJ2Q2T0pMQHIwfhg9TEUNlIgo6-eWWx6fe6xRPqu_Is1w_q8FukbrBg"
+                  "seq": 2,
+                  "sig": "MKW1ZHqOP8rSUjpby1EzxyiIOlCt5XdzRFRCE-7fVQnY_iNPpQmM88tOfwugvUL10NhdS-lAf5HnhdQnyVEDCA",
+                  "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc"
                 }
               ]
             },
@@ -10761,8 +10824,8 @@
         }
       ],
       "settings": {
-        "log_bytes": 1454,
-        "recovery_reserve_bytes": 1092
+        "log_bytes": 1538,
+        "recovery_reserve_bytes": 1176
       }
     },
     {
@@ -10868,14 +10931,14 @@
               "prev": "sha256:0d139fd338467fe26c0bb6b68c83673825f7f9f9cce900418a9a44a178e90b1b",
               "seq": 2,
               "at": 1790000002000,
-              "signer": "sha256:5a074e8c2cb53cd487c5b0b6778df317baab3919f2fdd6bb2fc7f63ba0d58b9c",
+              "signer": "recovery:sha256:626389010784fc563d2cc8fb48210ef0bfa2bafb2adbbbed65ccdb1108791cdc",
               "key": {
-                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                 "alg": "ed25519",
+                "kid": "sha256:8b39d0933f1f22c4518ea8b2f298b193021e3bdcdff5ae687904870308aed8d6",
                 "kind": "device",
                 "pub": "-1LhzZbWJATW38ioYhKXHmlvp4yhWDLjE3lqTvfixFE"
               },
-              "sig": "UnoNanlqyRcYoek24IuG2NENbfzCpkHpbYUG9CKcaXhLI3uNBZHkOL5ZqjZY2G1P8crCNKks0NjP0XrXeL2fCw"
+              "sig": "Mdrs3N_9COhV8EYWMcZ0V2aSLCl3Nak6mUukmLN79gqrOWCIgEzy6lKAgg05hmuiO9OZdstFr0FbP73IDpCoDQ"
             }
           },
           "expect": {

@@ -21,7 +21,7 @@
 
 import {isDirectoryUrl, isHome, isObject, jcs, refuse} from "./encoding.js"
 import {LIFETIME_MS} from "./attempts.js"
-import {walk} from "./identity.js"
+import {follow} from "./identity.js"
 import {ROUTES, handleAnswer, nameAnswer, refusal, tokensAnswer} from "./registry.js"
 
 const MAX_PAGES = 64
@@ -138,10 +138,12 @@ export function directory(url, fetchFn) {
     /**
      * The account's log read from its genesis, page by page, and walked:
      * `{state, entries}`. Throws `gone` for a tombstoned account,
-     * `not_found` for one the directory does not hold, and the walk's
-     * refusal for a log that does not verify or does not reach its head.
+     * `not_found` for one the directory does not hold, `spoiled` for one that
+     * a device's key changed, which who is `mending` it is given with
+     * `spoiled`, and the walk's refusal for a log that does not verify or does
+     * not reach its head.
      */
-    async read(identifier) {
+    async read(identifier, {mending = false} = {}) {
       const entries = []
       let after = -1
       for (let pages = 0; pages < MAX_PAGES; pages++) {
@@ -152,11 +154,11 @@ export function directory(url, fetchFn) {
         if (status !== 200 || !isObject(json) || json.identifier !== identifier || json.from !== after + 1 || !Array.isArray(json.entries)) refuse("invalid_page")
         entries.push(...json.entries)
         if (json.next === null) {
-          const walked = await walk(entries)
-          if (walked.error) refuse("unverified", walked.error)
-          const {state} = walked
+          const {error, state, spoiled} = await follow(entries)
+          if (error) refuse("unverified", error)
+          if (spoiled !== undefined && !mending) refuse("spoiled")
           if (state.identifier !== identifier || state.head !== json.head || state.seq + 1 !== json.length) refuse("invalid_page")
-          return {state, entries}
+          return {state, entries, spoiled: spoiled !== undefined}
         }
         if (json.next !== after + json.entries.length || json.entries.length === 0) refuse("invalid_page")
         after = json.next
