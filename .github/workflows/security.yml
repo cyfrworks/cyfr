@@ -56,6 +56,8 @@ concurrency:
 jobs:
   go-audit:
     name: Go Vulnerability Check (${{ matrix.tree }})
+    # govulncheck looks at the code as it is built for the machine it runs on,
+    # and amd64 is what most people run.
     runs-on: ubuntu-latest
     timeout-minutes: 5
     strategy:
@@ -126,7 +128,10 @@ jobs:
 
   security-scan-harness:
     name: Security Scan Wrapper Tests
-    runs-on: ubuntu-latest
+    # On arm64, as each job below it, since no processor matters to them: a
+    # machine of that kind is mostly free at once, and one of the others is
+    # waited for.
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -136,7 +141,7 @@ jobs:
 
   installer-verify:
     name: Installer Verification Tests
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -146,7 +151,7 @@ jobs:
 
   repo-scan:
     name: Trivy (secrets + IaC misconfig)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -177,7 +182,7 @@ jobs:
 
   npm-audit:
     name: npm Audit (shipped tincture lockfiles)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
