@@ -45,9 +45,7 @@ use prima::{
     Actor, CardId, Class, OpName, Operation as _, Reason, Refusal, Revision, RunId, ScopeSet,
     SharedThreadId, Stage, ThreadRef,
 };
-use sanctum::{
-    Answered, Caller, Clearance, IDEMPOTENCY_RETENTION_MS, RawCall, Repeat, Said, Sanctum, asking,
-};
+use sanctum::{Answered, Caller, Clearance, RawCall, Repeat, Said, Sanctum, asking};
 use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
@@ -1084,18 +1082,6 @@ impl Engine {
         }
     }
 
-    /// Whether `why`, which refused the call of `open`, leaves what came of the
-    /// same call unknown: it may have been made before the turn was last taken
-    /// up, or too long ago for its key to say, and the Gate refused whoever asks
-    /// now before it looked at that. They may have left the thread it reached,
-    /// and are told of their own turn's call and of nothing that is there.
-    fn says_nothing_of_the_first(&self, open: &Open, why: &Refusal) -> bool {
-        let age = self.store().now().0.saturating_sub(open.at.0);
-        let was_made = open.at.0 < open.since || age >= IDEMPOTENCY_RETENTION_MS;
-        // From `Once` on it looked.
-        was_made && !matches!(why.stage, Stage::Once | Stage::Recorded | Stage::Handler)
-    }
-
     /// Makes a call as the step `open`, by its name. One that starts a run
     /// is answered by the run's end.
     ///
@@ -1113,11 +1099,19 @@ impl Engine {
         let starts = name == RunStart::NAME;
         let key = open.idem.clone();
         let decl = self.sanctum.gate().catalog().operation(&name);
-        let is_keyed = decl.is_some_and(|decl| decl.replay == Replay::Keyed);
+        // One that only reads may be made as often as anyone likes.
+        let does = decl.is_some_and(|decl| decl.replay != Replay::Safe);
+        if does && !open.handed_out {
+            let of = open.clone();
+            let noted = self.write(turn, move |_, _, turns| turns.hand_out(&of));
+            if noted.await?.is_none() {
+                return Ok(None);
+            }
+        }
         let answer = match self.asks(turn, open, name, raw, key, token).await? {
             None => return Ok(None),
             Some(Err(why)) => {
-                let is_lost = is_keyed && self.says_nothing_of_the_first(open, &why);
+                let is_lost = does && open.handed_out && says_nothing_of_the_first(&why);
                 let why = if is_lost { LOST } else { why };
                 return Ok(Some(Came::Refused(why)));
             }
@@ -1431,6 +1425,13 @@ fn refused(call: &CallId, why: Refusal) -> TurnEvent {
 /// was made before whoever makes it now started over.
 fn is_being_made(why: &Refusal) -> bool {
     why.stage == Stage::Once && why.class == Class::Unavailable
+}
+
+/// Whether `why` refused a call before the Gate looked whether the same one was
+/// made before. Who asks may have left the thread it reached since, and is told
+/// of their own turn's call and of nothing that is there.
+fn says_nothing_of_the_first(why: &Refusal) -> bool {
+    !matches!(why.stage, Stage::Once | Stage::Recorded | Stage::Handler)
 }
 
 /// Whether the same thing may well be done a little later.
