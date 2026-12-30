@@ -358,16 +358,17 @@ async fn the_invitations_whose_time_is_up_go_and_those_that_wait_stay() {
 }
 
 /// Makes `folder` the home of a release that had the first `many` of these
-/// migrations, a table of frames, and none of the tables of `later`.
+/// migrations, the tables that have gone since, and none of the tables of
+/// `later`.
 async fn was(folder: &Path, parts: &Parts, many: usize, later: &[&str]) {
-    let frames = arca::Table {
-        name: "sanctum_frames",
+    let gone = ["sanctum_frames", "sanctum_rates"].map(|name| arca::Table {
+        name,
         scope: arca::TableScope::Security,
-    };
+    });
     let tables = crate::DOMAIN.tables.iter().copied();
     let tables = tables.filter(|table| !later.contains(&table.name));
     let release = arca::DomainSpec {
-        tables: Vec::leak(tables.chain([frames]).collect()),
+        tables: Vec::leak(tables.chain(gone).collect()),
         statements: &[],
         migrations: &crate::DOMAIN.migrations[..many],
         ..crate::DOMAIN

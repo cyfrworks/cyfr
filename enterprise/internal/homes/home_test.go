@@ -226,8 +226,12 @@ func (m *machine) Make(_ context.Context, home store.Home) error {
 	return m.fails
 }
 
-func (m *machine) Unmake(ctx context.Context, home store.Home) error {
-	m.did("unmake")
+func (m *machine) Unmake(ctx context.Context, home store.Home, disks bool) error {
+	if disks {
+		m.did("unmake, disks too")
+	} else {
+		m.did("unmake")
+	}
 	if m.unmakesOf != nil {
 		m.unmakesOf(home)
 	}

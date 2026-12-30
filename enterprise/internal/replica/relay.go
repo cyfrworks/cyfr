@@ -183,7 +183,8 @@ func asks(head []byte, size int64) (a asked, err error) {
 	default:
 		return a, errAsked
 	}
-	if err != nil || len(said) > 0 || size > mostBody || size > 0 && a.op != "put" {
+	if err != nil || len(said) > 0 || size > mostBody || size > 0 && a.op != "put" ||
+		a.key == claimKey && size > mostClaim {
 		return a, errAsked
 	}
 	return a, nil
@@ -324,7 +325,6 @@ func (g *Group) Claim(ctx context.Context, home string) (*Claim, string, error) 
 		return nil, "", failed("reading the home's claim", is)
 	}
 	defer body.Close()
-	const mostClaim = 64 << 10
 	text, err := io.ReadAll(io.LimitReader(body, mostClaim+1))
 	if err != nil {
 		return nil, "", fmt.Errorf("%w: %w", ErrSilent, err)
@@ -392,6 +392,9 @@ func (g *Group) Forget(ctx context.Context, home string) error {
 	}
 	deleting, done := context.WithTimeout(ctx, smallWithin)
 	defer done()
+	if is := g.pages().Delete(deleting, home); is != Done {
+		return failed("deleting where the home kept something", is)
+	}
 	if is := own.Delete(deleting, claimKey); is != Done {
 		return failed("deleting the home's claim", is)
 	}

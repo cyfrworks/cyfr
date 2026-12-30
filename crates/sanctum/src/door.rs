@@ -95,7 +95,8 @@ pub(crate) fn administrator_again<'x, O: Operation>(
     row.filter(PersonRow::administers).ok_or(NOWHERE)
 }
 
-/// Writes the rule of the door for `account`, in the place of any before.
+/// Writes the rule of the door for `account`, in the place of any other. One
+/// that is so already stays as it was made.
 fn rule(
     rows: &RowsMut<'_, '_>,
     account: &str,
@@ -103,6 +104,9 @@ fn rule(
     by: PersonId,
     at: u64,
 ) -> Result<(), Refusal> {
+    if rows.door(account)?.is_some_and(|row| row.door == door) {
+        return Ok(());
+    }
     let row = DoorRow {
         id: account.to_owned(),
         door,

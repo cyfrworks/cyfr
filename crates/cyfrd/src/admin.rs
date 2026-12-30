@@ -115,6 +115,13 @@ impl View {
         told["queues"] = json!(waits.collect::<BTreeMap<_, _>>());
         told["depleted"] = (self.store.reserve() == ReserveState::Depleted).into();
         told["unwitnessed_since"] = self.unwitnessed_since().into();
+        told["replication"] = self.store.copy_status().map_or(Value::Null, |status| {
+            json!({
+                "claim_bytes": status.claim_bytes,
+                "copy_required_above_bytes": status.serving_limit_bytes,
+                "last_copy_at": status.last_copy_at.map(|at| opus::utc(at.0)),
+            })
+        });
         told
     }
 

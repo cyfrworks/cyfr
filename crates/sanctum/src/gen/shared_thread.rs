@@ -92,9 +92,14 @@ pub mod shared_thread {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             if let Some(value) = &self.people {
                 ::prima::op::check_len("people", value.len(), 0, 100)?;
-                for item in value {
-                    ::prima::op::check_written("people", item, 40, 40)?;
-                }
+                ::prima::op::check_each(
+                    "people",
+                    value,
+                    |item| {
+                        ::prima::op::check_written("people", item, 40, 40)?;
+                        Ok(())
+                    },
+                )?;
             }
             ::prima::op::check_text("title", &self.title, 1, 120)?;
             Ok(())
@@ -642,9 +647,14 @@ pub mod shared_thread {
     impl ::prima::op::Bounded for Sitting {
         fn check(&self) -> Result<(), ::prima::op::OutOfBounds> {
             ::prima::op::check_len("others", self.others.len(), 0, 8)?;
-            for item in &self.others {
-                ::prima::op::check_written("others", item, 40, 40)?;
-            }
+            ::prima::op::check_each(
+                "others",
+                &self.others,
+                |item| {
+                    ::prima::op::check_written("others", item, 40, 40)?;
+                    Ok(())
+                },
+            )?;
             ::prima::op::check_integer("seated", i128::from(self.seated), 1, 1000000)?;
             ::prima::op::check_written("thread", &self.thread, 40, 40)?;
             if let Some(value) = &self.title {

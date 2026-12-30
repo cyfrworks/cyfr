@@ -35,7 +35,6 @@ const env = {
   // The address alone changes: the page goes on showing what it shows, and
   // loaded again it is the page of its new address.
   readdress: (address) => window.history.replaceState(null, "", address),
-  userAgent: navigator.userAgent,
   print: () => window.print()
 }
 
