@@ -87,7 +87,7 @@ fn known(row: &EntryRow) -> [Was; 12] {
         Scheme::Https => "https",
         Scheme::Http => "http",
     };
-    let paths = if is_sent && to.paths.is_empty() {
+    let paths = if is_sent && to.has_every_path() {
         vec!["Every path".to_owned()]
     } else {
         to.paths.iter().map(ToString::to_string).collect()

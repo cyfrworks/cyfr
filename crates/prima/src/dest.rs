@@ -216,7 +216,13 @@ impl Destination {
             && is_host(target.host, 1)
             && self.hosts.iter().any(|host| host.covers(target.host))
             && is_plain_path(target.path)
-            && (self.paths.is_empty() || self.paths.iter().any(|path| path.covers(target.path)))
+            && (self.has_every_path() || self.paths.iter().any(|path| path.covers(target.path)))
+    }
+
+    /// Whether every path of its hosts is covered, however that is spelled: by
+    /// naming none, or by `/`.
+    pub fn has_every_path(&self) -> bool {
+        self.paths.is_empty() || self.paths.iter().any(|path| path.0.is_empty())
     }
 
     /// What goes to no host by no method: a secret that is sent nowhere.
@@ -244,7 +250,7 @@ impl Destination {
             && self.port == other.port
             && self.methods.iter().any(|it| other.methods.contains(it))
             && self.hosts.iter().any(is_on)
-            && (self.paths.is_empty() || other.paths.is_empty() || self.paths.iter().any(is_at))
+            && (self.has_every_path() || other.has_every_path() || self.paths.iter().any(is_at))
     }
 
     /// Whether every request this covers, `other` covers too. Narrowing a
@@ -260,8 +266,8 @@ impl Destination {
                 .hosts
                 .iter()
                 .all(|host| other.hosts.iter().any(|wider| host.is_within(wider)))
-            && (other.paths.is_empty()
-                || !self.paths.is_empty()
+            && (other.has_every_path()
+                || !self.has_every_path()
                     && self
                         .paths
                         .iter()
@@ -431,6 +437,22 @@ mod tests {
             &[Post],
             &[]
         )));
+    }
+
+    /// Naming no path and naming `/` are one: neither is wider than the other,
+    /// and each is wider than any path below.
+    #[test]
+    fn every_path_is_one_thing_however_it_is_spelled() {
+        let of = |paths: &[&str]| to(&["a.example"], &[Method::Post], paths);
+        let every = [of(&[]), of(&["/"]), of(&["/v1", "/"])];
+        for one in &every {
+            assert!(one.covers(&post("a.example", "/any/where")), "{one:?}");
+            for other in &every {
+                assert!(one.is_within(other), "{one:?} in {other:?}");
+            }
+            assert!(of(&["/v1"]).is_within(one), "{one:?}");
+            assert!(!one.is_within(&of(&["/v1"])), "{one:?}");
+        }
     }
 
     #[test]

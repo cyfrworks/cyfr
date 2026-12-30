@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 use arca::{AthanorRead, Lane};
+use prima::dest::PathPrefix;
 use prima::digest::Digest;
 use prima::teller::{Answer, CredentialKind, Envelope, Job};
 use prima::{Class, EntryId, EntryRef, PersonId, Reason, Refusal, ShareId, SharedThreadId, Stage};
@@ -228,11 +229,14 @@ async fn an_account_is_not_shared() {
 }
 
 #[tokio::test]
-async fn a_credential_that_names_no_path_is_not_shared() {
-    let mut unbounded = lendable();
-    unbounded.destination.paths.clear();
-    let why = Rows::refuses(CredentialKind::ApiKey, unbounded).await;
-    assert_eq!(why, "credential_unbounded");
+async fn a_credential_that_goes_to_every_path_is_not_shared() {
+    for paths in [&[][..], &["/"], &["/v1", "/"]] {
+        let mut unbounded = lendable();
+        let paths = paths.iter().map(|path| PathPrefix::parse(path).unwrap());
+        unbounded.destination.paths = paths.collect();
+        let why = Rows::refuses(CredentialKind::ApiKey, unbounded).await;
+        assert_eq!(why, "credential_unbounded");
+    }
 }
 
 #[tokio::test]

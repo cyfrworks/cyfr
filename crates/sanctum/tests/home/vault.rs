@@ -845,6 +845,30 @@ async fn a_default_is_compared_as_what_it_will_be() {
     assert!(first(KEY).await && !first(third).await);
 }
 
+/// Naming no path and naming `/` are one: neither is a change of the other,
+/// and the secret is not sealed again for it.
+#[tokio::test]
+async fn every_path_spelled_another_way_changes_nothing() {
+    let home = home();
+    let me = home.alice().await;
+    home.stores(&me, a_key("OpenAI", "api_key", KEY, 1)).await;
+    let before = home.whole(&me, KEY).await;
+    let asked = home.teller.asked().len();
+    for paths in [&["/"][..], &[]] {
+        let same = json!({ "entry": KEY, "destination": to_paths(paths) });
+        let unchanged = json!({ "updated": { "entry": KEY, "revision": 1 } });
+        assert_eq!(answer(home.update(&me, same).await), unchanged);
+    }
+    assert_eq!(home.whole(&me, KEY).await, before);
+    assert_eq!(home.teller.asked().len(), asked);
+    // Nor does a card say that it was otherwise.
+    let mut again = a_key("OpenAI", "api_key", KEY, 2);
+    again["destination"] = to_paths(&["/"]);
+    let said = says_of_before(&home, &me, again).await;
+    let labels: Vec<_> = said.iter().map(|(label, _)| label.as_str()).collect();
+    assert_eq!(labels, ["Takes the place of"]);
+}
+
 /// Narrowing has the teller seal the same secret for less, as the next
 /// revision. Anywhere else than it may be sent now is refused before the
 /// teller is asked, and leaves it as it was.
