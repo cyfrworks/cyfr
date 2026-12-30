@@ -532,6 +532,7 @@ impl Turns<'_, '_, '_> {
                 budget: brain::BUDGET,
                 transcript: Transcript::default(),
                 history: 0,
+                omitted_history: false,
                 saying: Delta::default(),
                 answering: false,
             },
@@ -1257,16 +1258,22 @@ impl Turns<'_, '_, '_> {
         Ok(())
     }
 
-    /// Writes down the run that does the step `of`, which the turn's end
-    /// ends.
-    pub(crate) fn note(&self, of: &Open, run: RunId) -> Result<(), Refusal> {
+    /// Writes down the run that does the step and what was left out of its
+    /// model request, so either is known once the step is taken up again.
+    pub(crate) fn note(&self, of: &Open, run: RunId, omitted_history: bool) -> Result<(), Refusal> {
         let (turn, run) = (of.turn.to_string(), run.to_string());
         let noted = [
             ("turn", Value::Text(&turn)),
             ("seq", integer(of.seq)),
             ("run_id", Value::Text(&run)),
         ];
-        self.rows.run(NOTE_RUN, noted)?;
+        if self.rows.run(NOTE_RUN, noted)?.0 != 0 && omitted_history {
+            let mut turn = self.turn(of.turn)?;
+            if !turn.state.omitted_history {
+                turn.state.omitted_history = true;
+                self.save(&turn)?;
+            }
+        }
         // It is no call that may yet say it was asked on a card.
         self.is_calling()?;
         Ok(())
@@ -1563,6 +1570,11 @@ impl Turns<'_, '_, '_> {
             Decision::SayAloud { call, .. } => ("say_aloud", Some(call.0.as_str()), "pending"),
             Decision::PutCards(spec) => ("put_cards", Some(spec.call.0.as_str()), "pending"),
             Decision::PostMessage(message) => {
+                if turn.state.omitted_history {
+                    let body = "I left out some of your earlier messages to fit this request.";
+                    let key = format!("{}:history:{}", turn.id, Digest::of(body.as_bytes()));
+                    self.notice(turn, &key, body)?;
+                }
                 let by = By::Aqua {
                     person: turn.person,
                     turn: turn.id,
