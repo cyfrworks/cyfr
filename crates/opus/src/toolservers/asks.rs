@@ -68,6 +68,7 @@ fn failing_for(why: &Refusal, at: &At) -> FailingFor {
         | "tool_server_not_listed"
         | "tool_server_asked_back"
         | "tool_server_answer_unknown"
+        | "tool_server_answer_too_large"
         | "tool_server_answer_too_long" => FailingFor::Unreadable,
         _ if matches!(at, At::Program(_)) => FailingFor::Program,
         _ => match why.class {
@@ -405,6 +406,11 @@ mod tests {
                 refusal(Class::Unavailable, "tool_server_list_too_long"),
                 FailingFor::TooLong,
                 FailingFor::TooLong,
+            ),
+            (
+                refusal(Class::Unavailable, "tool_server_answer_too_large"),
+                FailingFor::Unreadable,
+                FailingFor::Unreadable,
             ),
             (
                 refusal(Class::Unavailable, "tool_server_answer_too_long"),

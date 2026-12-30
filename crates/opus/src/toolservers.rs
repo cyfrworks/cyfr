@@ -43,7 +43,7 @@ use crate::core::tools::{self, Declared};
 use crate::locus::random;
 use crate::mcp::Unanswered;
 use crate::mcp::client::{Client, Greeted, Use, Used};
-use crate::mcp::message::TOO_LONG;
+use crate::mcp::message::{TOO_LARGE, TOO_MUCH};
 use crate::ops::toolserver::{Address, At, Attached, FailingFor, Kept, ServerState};
 use crate::ops::{
     ToolserverCall, ToolserverCallAnswer, ToolserverCreate, ToolserverCreateArgs, ToolserverDelete,
@@ -934,7 +934,7 @@ impl ToolServers<'_> {
             used = client.uses(&greeted, &what, until).await;
         }
         used.map_err(|why| match why {
-            Unanswered::Lost(why) if why == TOO_LONG => UNREAD,
+            Unanswered::Lost(why) if [TOO_LARGE, TOO_MUCH].contains(&why) => UNREAD,
             Unanswered::Lost(_) => UNCERTAIN,
             why => unanswered(why),
         })
