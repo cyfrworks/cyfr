@@ -518,6 +518,9 @@ async fn what_is_kept_of_a_tree_is_charged_once_and_given_back_with_it() {
     let bytes = bytes_of(&kept, &[root, below]);
     assert!(bytes > 30_000, "{bytes}");
     let its = [(root.to_string(), bytes)];
+    // What the home came with is theirs too.
+    let blobs = "SELECT coalesce(sum(size), 0) FROM blobs WHERE charged_to IS NOT NULL";
+    let files: u64 = kept.asked(blobs)[0][0].parse().unwrap();
     let fits = async |kept: &Kept, most: u64| {
         let blobs = kept.home.store().blobs(Arc::new(Ceiling(most)));
         let charge = blobs.charge(kept.home.athanor(), 10).await;
@@ -525,16 +528,17 @@ async fn what_is_kept_of_a_tree_is_charged_once_and_given_back_with_it() {
             .map(drop)
             .map_err(|why| why.reason.as_str().to_owned())
     };
-    assert_eq!(fits(&kept, 10).await, Ok(()));
+    let full = Err("storage_quota_reached".to_owned());
+    assert_eq!(fits(&kept, files + 9).await, full);
+    assert_eq!(fits(&kept, files + 10).await, Ok(()));
     // Nobody has heard of its end yet, so that it is looked at again and again.
     for _ in 0..3 {
         kept.looks().await;
         assert_eq!(charged(&kept), its);
         kept.clock.advance_ms(UNREAD_MS);
     }
-    let full = Err("storage_quota_reached".to_owned());
-    assert_eq!(fits(&kept, bytes + 9).await, full);
-    assert_eq!(fits(&kept, bytes + 10).await, Ok(()));
+    assert_eq!(fits(&kept, files + bytes + 9).await, full);
+    assert_eq!(fits(&kept, files + bytes + 10).await, Ok(()));
 
     kept.heard().await;
     kept.looks().await;
@@ -542,7 +546,7 @@ async fn what_is_kept_of_a_tree_is_charged_once_and_given_back_with_it() {
     kept.clock.advance_ms(KEPT_MS);
     kept.finishes().await;
     assert_eq!((kept.stage(root), charged(&kept)), (None, vec![]));
-    assert_eq!(fits(&kept, 10).await, Ok(()));
+    assert_eq!(fits(&kept, files + 10).await, Ok(()));
 }
 
 /// A home that ran things before it kept such rows counts them once it is open,
