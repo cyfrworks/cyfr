@@ -307,7 +307,7 @@ mod tests {
     fn placements() {
         let vectors = vectors("placements");
         // What a person types is the kernel's to spell.
-        vectors.assert_sections(&["cases"], &["typed"]);
+        vectors.assert_sections(&["cases", "refused"], &["typed"]);
         for case in vectors.cases("cases") {
             let read = Placement::parse(text(&case["placement"]));
             let place = read.as_ref().ok().map(|it| match it.place() {
@@ -316,6 +316,10 @@ mod tests {
                 Place::Path { .. } => "path",
             });
             assert_eq!(place, case["in"].as_str(), "{case}");
+        }
+        for case in vectors.cases("refused") {
+            let read = Placement::parse(text(&case["placement"]));
+            assert_eq!(read, Err(InvalidPlacement), "{case}");
         }
     }
 

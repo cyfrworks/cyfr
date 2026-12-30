@@ -109,11 +109,11 @@ test("a destination is held in the home's one form of it before it is shown, sea
 });
 
 test("where in a request a secret goes is held in the home's one form of it", () => {
-  const { comment: _, cases, typed, ...more } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/placements.json", import.meta.url), "utf8")) as Record<"comment" | "cases" | "typed", Json[]>;
+  const { comment: _, cases, refused: _refused, typed, ...more } = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/placements.json", import.meta.url), "utf8")) as Record<"comment" | "cases" | "refused" | "typed", Json[]>;
   assert.deepEqual(more, {});
   for (const { typed: said, held } of typed) assert.equal(placementOf(said), held);
   // One that is held already is typed as it is.
-  for (const { placement, in: place } of cases) if (place) assert.equal(placementOf(placement), placement);
+  for (const { placement } of cases) assert.equal(placementOf(placement), placement);
 });
 
 test("the form seals what was typed, sends only what is sealed, and waits for the signature", async () => {

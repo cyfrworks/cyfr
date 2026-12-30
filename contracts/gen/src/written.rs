@@ -341,10 +341,12 @@ mod tests {
     fn a_placement_is_the_carried_vectors() {
         let vectors = include_str!("../../../contracts/vectors/placements.json");
         let vectors: Value = serde_json::from_str(vectors).unwrap();
-        for case in vectors["cases"].as_array().unwrap() {
-            let text = case["placement"].as_str().unwrap();
-            let is_one = is_text("prima::placement::Placement", text);
-            assert_eq!(is_one, Some(case["in"].is_string()), "{case}");
+        for (section, is_one) in [("cases", true), ("refused", false)] {
+            for case in vectors[section].as_array().unwrap() {
+                let text = case["placement"].as_str().unwrap();
+                let read = is_text("prima::placement::Placement", text);
+                assert_eq!(read, Some(is_one), "{case}");
+            }
         }
         let long = |bytes: usize| format!("x: {}{{}}", "a".repeat(bytes - 5));
         for (bytes, is_one) in [(512, true), (513, false)] {
