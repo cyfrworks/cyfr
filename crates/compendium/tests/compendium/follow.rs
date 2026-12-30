@@ -25,7 +25,8 @@ use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Operation, PersonId, Reason, Refusal, ScopeId};
 use sanctum::testing::{
-    Directory, NoQuota, Parts, alice, archive, athanor_kept, athanor_of, deny, people, resident,
+    Directory, NoQuota, Outside, Parts, alice, archive, athanor_kept, athanor_of, deny, people,
+    resident,
 };
 use sanctum::{Admitted, Caller, Followed, Foundation, Sanctum, Unfollowed};
 use serde::Serialize;
@@ -111,7 +112,13 @@ impl Place {
         });
         let builds = Arc::new(FakeBuilds::default());
         let shipped = shipped.to_vec();
-        let compendium = Compendium::new(sanctum.clone(), builds, ceiling.clone(), shipped);
+        let compendium = Compendium::new(
+            sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            ceiling.clone(),
+            shipped,
+        );
         Open {
             sanctum,
             compendium: Arc::new(compendium),

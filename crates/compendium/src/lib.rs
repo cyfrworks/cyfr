@@ -5,7 +5,8 @@
 //!
 //! Compendium parses what strangers wrote and runs none of it. It opens no
 //! connection and holds no credential: a registry is asked through
-//! Sanctum's `Custody`, and a build is run by whoever stands behind
+//! Sanctum's `Custody`, or by whoever stands behind `OutwardHttp` where it is
+//! asked without a credential, and a build is run by whoever stands behind
 //! `BuildRunner`.
 #![forbid(unsafe_code)]
 
@@ -47,7 +48,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use arca::{BlobRef, Blobs, Charge, Quota, StagedBlob, Store};
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, EntryRef, Reason, Refusal, RunId, ScopeId};
-use sanctum::Sanctum;
+use sanctum::{OutwardHttp, Sanctum};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 
 use keep::Keep;
@@ -113,6 +114,10 @@ pub(crate) struct Core {
     /// What every athanor is filled with as it is made, and follows after.
     shipped: Vec<Shipped>,
     names: Arc<dyn registry::Names>,
+    /// What asks a registry that takes no credential.
+    outward: Arc<dyn OutwardHttp>,
+    /// What each person has open at registries.
+    pulls: registry::Pulls,
     /// The builds this opening is at work on.
     building: Mutex<BTreeSet<RunId>>,
     /// The places of those who go through what an entry is.
@@ -130,6 +135,7 @@ impl Core {
     fn new(
         sanctum: Arc<Sanctum>,
         builds: Arc<dyn BuildRunner>,
+        outward: Arc<dyn OutwardHttp>,
         quota: Arc<dyn Quota>,
         shipped: Vec<Shipped>,
     ) -> Self {
@@ -140,6 +146,8 @@ impl Core {
             blobs,
             shipped,
             names: Arc::new(registry::SystemNames),
+            outward,
+            pulls: registry::Pulls::default(),
             building: Mutex::default(),
             computing: Arc::new(Semaphore::new(COMPUTED_AT_ONCE)),
             taking: Arc::new(Semaphore::new(TAKEN_AT_ONCE)),
@@ -290,10 +298,11 @@ impl Compendium {
     pub fn new(
         sanctum: Arc<Sanctum>,
         builds: Arc<dyn BuildRunner>,
+        outward: Arc<dyn OutwardHttp>,
         quota: Arc<dyn Quota>,
         shipped: Vec<Shipped>,
     ) -> Self {
-        Self::of(Core::new(sanctum, builds, quota, shipped))
+        Self::of(Core::new(sanctum, builds, outward, quota, shipped))
     }
 
     pub(crate) fn of(core: Core) -> Self {
