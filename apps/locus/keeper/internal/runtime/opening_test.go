@@ -16,10 +16,10 @@ import (
 	"github.com/cyfr/locus/keeper/internal/wire/locusstream"
 )
 
-func post(o *Opening, reads func(func()) bool) Posted {
+func post(o *Opening) Posted {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
-	return o.Post(ctx, "renew", "the-header", []byte("the-body"), reads)
+	return o.Post(ctx, "renew", "the-header", []byte("the-body"))
 }
 
 func reachedBy(t *testing.T, answer func(*stream.Asked)) *Opening {
@@ -30,7 +30,7 @@ func reachedBy(t *testing.T, answer func(*stream.Asked)) *Opening {
 }
 
 // A call is asked as its callback with its header and its body unchanged,
-// and answered with the home's status and bytes, whose reading is asked for once.
+// and answered with the home's status and bytes.
 func TestACallIsAskedOnceAndAnsweredWithTheHomesBytes(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
@@ -41,18 +41,14 @@ func TestACallIsAskedOnceAndAnsweredWithTheHomesBytes(t *testing.T) {
 		mu.Unlock()
 		_ = a.Answer(context.Background(), 200, []byte("sealed answer"))
 	})
-	reads := 0
 	for range 3 {
-		got := post(o, func(read func()) bool { reads++; read(); return true })
+		got := post(o)
 		if got.Status != 200 || string(got.Body) != "sealed answer" || got.Unsent {
 			t.Fatalf("a call answered %+v", got)
 		}
 	}
 	equal(t, "what the home was asked", seen, []string{"renew the-header the-body", "renew the-header the-body", "renew the-header the-body"})
-	if reads != 3 {
-		t.Fatalf("three answers were read %d times", reads)
-	}
-	if got := o.Post(context.Background(), "no_such_callback", "h", nil, nil); !got.Unsent || len(seen) != 3 {
+	if got := o.Post(context.Background(), "no_such_callback", "h", nil); !got.Unsent || len(seen) != 3 {
 		t.Fatalf("a callback there is not was asked: %+v", got)
 	}
 }
@@ -63,11 +59,11 @@ func TestACallWaitsForAStreamAndIsUnsentWithoutOne(t *testing.T) {
 	o := unreached(t, runtimetest.Start(t))
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if got := o.Post(ctx, "renew", "h", nil, nil); !got.Unsent || got.Status != 0 {
+	if got := o.Post(ctx, "renew", "h", nil); !got.Unsent || got.Status != 0 {
 		t.Fatalf("a call without a stream answered %+v", got)
 	}
 	came := make(chan Posted, 1)
-	go func() { came <- post(o, nil) }()
+	go func() { came <- post(o) }()
 	ok := answers(func(a *stream.Asked) { _ = a.Answer(context.Background(), 200, nil) })
 	time.Sleep(20 * time.Millisecond) // sleep-ok: the call is made to wait first
 	reach(t, o, ok)
@@ -79,14 +75,14 @@ func TestACallWaitsForAStreamAndIsUnsentWithoutOne(t *testing.T) {
 	s := o.live
 	o.mu.Unlock()
 	s.Close()
-	go func() { came <- post(o, nil) }()
+	go func() { came <- post(o) }()
 	time.Sleep(20 * time.Millisecond) // sleep-ok: the call is made to wait first
 	reach(t, o, ok)
 	if got := <-came; got.Status != 200 {
 		t.Fatalf("a call after its stream was over answered %+v", got)
 	}
 	ended := unreached(t, runtimetest.Start(t))
-	go func() { came <- post(ended, nil) }()
+	go func() { came <- post(ended) }()
 	ended.close()
 	if got := <-came; !got.Unsent {
 		t.Fatalf("a call whose opening ended answered %+v", got)
@@ -105,7 +101,7 @@ func TestACallSentAndUnansweredIsLostNotUnsent(t *testing.T) {
 		o := unreached(t, runtimetest.Start(t))
 		reach(t, o, answers(answer(o)))
 		ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
-		if got := o.Post(ctx, "tool_call", "h", []byte("b"), nil); got.Unsent || got.Status != 0 {
+		if got := o.Post(ctx, "tool_call", "h", []byte("b")); got.Unsent || got.Status != 0 {
 			t.Errorf("%s: a call sent and unanswered answered %+v", why, got)
 		}
 		cancel()
@@ -113,21 +109,18 @@ func TestACallSentAndUnansweredIsLostNotUnsent(t *testing.T) {
 }
 
 // An answer longer than the service reads for itself is one that did not arrive when
-// it is a 200, and so is one it did not come to read; a refusal past the bound keeps
-// its status and none of its body.
-func TestAnAnswerPastTheBoundOrNotReadDidNotArriveButARefusalKeepsItsStatus(t *testing.T) {
+// it is a 200; a refusal past the bound keeps its status and none of its body.
+func TestAnAnswerPastTheBoundDidNotArriveButARefusalKeepsItsStatus(t *testing.T) {
 	big := bytes.Repeat([]byte("a"), smallAnswer+1)
 	for _, c := range []struct {
 		status int
 		body   []byte
-		reads  bool
 		want   Posted
 	}{
-		{200, big, true, Posted{}},
-		{413, big, true, Posted{Status: 413}},
-		{200, []byte("fits"), false, Posted{}},
-		{200, big[1:], true, Posted{Status: 200, Body: big[1:]}},
-		{200, nil, true, Posted{Status: 200}},
+		{200, big, Posted{}},
+		{413, big, Posted{Status: 413}},
+		{200, big[1:], Posted{Status: 200, Body: big[1:]}},
+		{200, nil, Posted{Status: 200}},
 	} {
 		for _, declared := range []bool{true, false} {
 			o := reachedBy(t, func(a *stream.Asked) {
@@ -137,14 +130,9 @@ func TestAnAnswerPastTheBoundOrNotReadDidNotArriveButARefusalKeepsItsStatus(t *t
 					_ = a.End()
 				}
 			})
-			got := post(o, func(read func()) bool {
-				if c.reads {
-					read()
-				}
-				return c.reads
-			})
+			got := post(o)
 			if got.Status != c.want.Status || !bytes.Equal(got.Body, c.want.Body) || got.Unsent {
-				t.Errorf("a %d of %d bytes, read %v: %d, %d bytes", c.status, len(c.body), c.reads, got.Status, len(got.Body))
+				t.Errorf("a %d of %d bytes: %d, %d bytes", c.status, len(c.body), got.Status, len(got.Body))
 			}
 		}
 	}
@@ -161,7 +149,7 @@ func TestARefusalWhoseBodyIsCutShortOrNotReadByItsDeadlineIsLost(t *testing.T) {
 					_ = a.Write(context.Background(), []byte(body))
 				}
 			})
-			if got := post(o, nil); got.Status != 0 || got.Unsent || len(got.Body) != 0 {
+			if got := post(o); got.Status != 0 || got.Unsent || len(got.Body) != 0 {
 				t.Errorf("a %d cut short at %d bytes answered %+v", status, len(body), got)
 			}
 		}
@@ -173,7 +161,7 @@ func TestARefusalWhoseBodyIsCutShortOrNotReadByItsDeadlineIsLost(t *testing.T) {
 	})
 	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 	defer cancel()
-	if got := o.Post(ctx, "renew", "h", []byte("b"), nil); got.Status != 0 || got.Unsent {
+	if got := o.Post(ctx, "renew", "h", []byte("b")); got.Status != 0 || got.Unsent {
 		t.Errorf("a 413 still read at its deadline answered %+v", got)
 	}
 }

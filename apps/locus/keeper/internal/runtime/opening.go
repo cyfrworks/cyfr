@@ -195,9 +195,15 @@ type Posted struct {
 	Unsent bool
 }
 
-// smallAnswer is the longest answer the service reads for itself: to its own calls
-// and reports, and to a runner's for a pin, which it keeps.
-const smallAnswer = 64 << 10
+const (
+	// smallAnswer is the longest answer the service reads for itself, to its own
+	// calls and reports, and the longest refusal of an attached fetch, which goes to
+	// its runner in one frame.
+	smallAnswer = 64 << 10
+	// pinAnswer is the longest answer to a runner's call for a pin, which the relay
+	// reads too: every call a runner may have open may be one.
+	pinAnswer = 4 << 10
+)
 
 // Post asks the home for one host call of callback, its signed header ("" for
 // the service's own) and its body, once, by ctx's deadline (the callback's
@@ -206,13 +212,11 @@ const smallAnswer = 64 << 10
 // failed (its stream lost, or not read whole by the deadline), whatever its
 // status; and Unsent where nothing was sent. A refusal, any status but 200,
 // keeps its status where its body was past the bound, with none of its body:
-// its status is what a refusal says. reads, when not nil, is given the reading
-// once the answer began to come, to make it when there is room for it or not at
-// all: an answer it did not read did not arrive.
+// its status is what a refusal says.
 //
 // Nothing a call carries (its header, its body, its answer) is logged or
 // shows in any error the opening answers.
-func (o *Opening) Post(ctx context.Context, callback, header string, body []byte, reads func(read func()) bool) Posted {
+func (o *Opening) Post(ctx context.Context, callback, header string, body []byte) Posted {
 	reply, err := o.Open(ctx, callback, header, body)
 	if err != nil {
 		return Posted{Unsent: errors.Is(err, stream.ErrUnsent)}
@@ -221,16 +225,7 @@ func (o *Opening) Post(ctx context.Context, callback, header string, body []byte
 	if n := reply.Bytes; n != nil && *n > smallAnswer {
 		return past(reply)
 	}
-	var answer []byte
-	if err = reply.Body.Await(); err != nil {
-		return Posted{}
-	}
-	read := func() { answer, err = io.ReadAll(io.LimitReader(reply.Body, smallAnswer+1)) }
-	if reads == nil {
-		read()
-	} else if !reads(read) {
-		return Posted{}
-	}
+	answer, err := io.ReadAll(io.LimitReader(reply.Body, smallAnswer+1))
 	switch {
 	case err != nil:
 		return Posted{}

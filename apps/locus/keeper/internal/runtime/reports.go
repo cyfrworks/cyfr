@@ -42,7 +42,7 @@ func (o *Opening) report(ctx context.Context, callback string, body []byte, log 
 		}
 		cctx, cancel := context.WithTimeout(ctx, callWindow)
 		defer cancel()
-		posted := o.Post(cctx, callback, "", body, nil)
+		posted := o.Post(cctx, callback, "", body)
 		unsent = unsent && posted.Unsent
 		if posted.Status == 0 {
 			return nil, hostapi.Sent{}

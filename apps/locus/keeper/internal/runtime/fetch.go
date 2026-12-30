@@ -475,9 +475,8 @@ func (b *bound) remember(h heldPin) {
 // ownCall is one of the service's own calls for an attempt, its take_rate
 // or its egress_pin: sealed and signed afresh for each try under the
 // attempt's keys, presenting as the runner, asked of the opening that
-// started it, and asked again as the callback's class says. Its
-// answer, one piece at the most, is read in the relay's turn. unsent is a call none of whose tries
-// was sent: nothing of it happened, whatever its class. A host that speaks
+// started it, and asked again as the callback's class says. unsent is a call
+// none of whose tries was sent: nothing of it happened, whatever its class. A host that speaks
 // another version of the wire is logged; an answer lost and asked once
 // more, and a body past the host's bound, are not.
 func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, args any) (result hostapi.Result, unsent bool) {
@@ -502,9 +501,7 @@ func (s *relayState) ownCall(ctx context.Context, b *bound, callback string, arg
 		}
 		cctx, cancel := context.WithTimeout(ctx, callWindow)
 		defer cancel()
-		posted := b.opening.Post(cctx, callback, header, []byte(sealed), func(read func()) bool {
-			return s.inTurn(cctx, read)
-		})
+		posted := b.opening.Post(cctx, callback, header, []byte(sealed))
 		unsent = unsent && posted.Unsent
 		if posted.Status == 0 {
 			return fields, hostapi.Sent{}

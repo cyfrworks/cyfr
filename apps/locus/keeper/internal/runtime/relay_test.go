@@ -433,7 +433,7 @@ func TestNeitherReportIsAnOperationOfTheRelay(t *testing.T) {
 		}
 		t.Run(op, func(t *testing.T) {
 			r := newRelayRig(t)
-			body := fmt.Sprintf(`{"v":1,"attempt":%q,"seq":0,"kind":"host_call","op":%q,"header":"h","body":""}`,
+			body := fmt.Sprintf(`{"v":%d,"attempt":%q,"seq":0,"kind":"host_call","op":%q,"header":"h","body":""}`, runnerwire.RelayVersion,
 				r.attempt.Assignment.Attempt, op)
 			frame := append([]byte{0, 0, 0, byte(len(body))}, body...)
 			r.relay.deliver(frame)

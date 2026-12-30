@@ -247,8 +247,9 @@ with open(os.path.join(ROOT, "contracts", "vectors", "runner_relay.json")) as _r
     WINDOW_BYTES = _bounds["initial_credit"]
     # The most of an answer that a runner is handed at once.
     PIECE_BYTES = _bounds["max_piece_bytes"]
-    # The fetches a runner may have open at once, of all its runs.
+    # The fetches and the host calls a runner may have open at once, of all its runs.
     MAX_FETCHES = _bounds["max_fetches"]
+    MAX_CALLS = _bounds["max_calls"]
 # The fetches one run may have in flight (apps/locus/runner/src/budget.rs, FETCHES).
 RUN_FETCHES = 4
 # The window case's page: past one window, its one link at its very end,
@@ -341,13 +342,17 @@ GO_HEAP_GROWTH = 2
 # The service-bound case's measured slack, 15 MiB.
 SERVICE_SLACK = 15 * 1024 * 1024
 # What an open fetch holds of the service: its read, its answer's head at the most,
-# what its connection reads and writes of heads, its request and its connection;
-# and, which no collection doubles, its goroutines' stacks.
+# what its connection reads and writes of heads, its request and its connection, or
+# an attached one its frame, which is less; and, which no collection doubles, its
+# goroutines' stacks.
 FETCH_BYTES = MEMORY["fetch_read_bytes"] + MEMORY["fetch_head_bytes"] + 24 * 1024
 FETCH_STACKS = 24 * 1024
 # What the piece a runner is handed holds: its bytes, their base64 in its frame, and
 # the frame as the keeper's client writes it.
 PIECE_HELD = PIECE_BYTES + 2 * (PIECE_BYTES * 4 // 3 + 1024)
+# The longest answer to a call for a pin, which the service reads whole and every call
+# a runner may have open may be (apps/locus/keeper/internal/runtime/opening.go, pinAnswer).
+PIN_ANSWER = 4 * 1024
 # How long the head is of each answer that waits.
 HEAD_BYTES = 24 * 1024
 # The most that a runner's relay, a process of the keeper's program with next to
@@ -374,14 +379,14 @@ def service_allowance(fetches, runners, relays=0):
     """What the service's group may hold over its idle use with `fetches` fetches open, `runners` runners taking what
     comes for them and `relays` runners' relays more than it had.
 
-    Each runner is handed one piece at a time, however many answers come for it (PIECE_HELD), each open fetch holds
-    FETCH_BYTES, and what the service reads whole is within its count. Its heap may grow to GO_HEAP_GROWTH times that
+    Each runner is handed one piece at a time, however many answers come for it (PIECE_HELD), and may have calls for
+    a pin (PIN_ANSWER) in all its places; each open fetch holds FETCH_BYTES, and what the service reads whole is within its count. Its heap may grow to GO_HEAP_GROWTH times that
     before a collection; a fetch's stacks, each relay's process (RELAY_BYTES) and SERVICE_SLACK stand beside it.
 
     It rests on Go's default collector: a memory limit or a lower GOGC set in the service needs this case measured
     again. A service that held the answers whole would hold twelve of them here, over 130 MB alone.
     """
-    held = MEMORY["answering"] + runners * PIECE_HELD + fetches * FETCH_BYTES
+    held = MEMORY["answering"] + runners * (PIECE_HELD + MAX_CALLS * PIN_ANSWER) + fetches * FETCH_BYTES
     return GO_HEAP_GROWTH * held + fetches * FETCH_STACKS + SERVICE_SLACK + relays * RELAY_BYTES
 
 

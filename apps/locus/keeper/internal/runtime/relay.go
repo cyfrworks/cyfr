@@ -503,7 +503,8 @@ func asked(op string, args map[string]any) *heldPin {
 // where ctx ended before it was. Whoever has something of an answer for the runner
 // takes it from where it comes and holds it in its turn alone, until the runner
 // took it: so a relay holds one piece at a time, however many answers come and
-// however long its runner takes.
+// however long its runner takes. Nobody waits in its turn for what is to come: what
+// the runner has to have whole is whole before.
 func (s *relayState) inTurn(ctx context.Context, do func()) bool {
 	select {
 	case s.turn <- struct{}{}:
@@ -560,7 +561,7 @@ func (s *relayState) hands(ctx context.Context, p *poster, o *Opening, reply *st
 	case granted && p.op == "admit_child":
 		return w.left <= longestAdmission && s.admission(ctx, w, o, reply.Body)
 	case granted && p.asked != nil:
-		return w.left <= smallAnswer && s.pin(ctx, w, reply.Body)
+		return w.left <= pinAnswer && s.pin(ctx, w, reply.Body)
 	}
 	return w.left <= hostapi.MaxAnswerBytes && s.pieces(ctx, w, reply.Body, reply.Body.Await)
 }
@@ -588,21 +589,15 @@ func (s *relayState) pieces(ctx context.Context, w answerWord, from io.Reader, c
 	return true
 }
 
-// pin hands on an answer that may grant a pin, one piece at the most, which the
-// relay reads before the runner has it.
-func (s *relayState) pin(ctx context.Context, w answerWord, body *stream.Body) bool {
-	if body.Await() != nil {
+// pin hands on an answer that may grant a pin, which the relay reads before the
+// runner has it.
+func (s *relayState) pin(ctx context.Context, w answerWord, body *stream.Body) (handed bool) {
+	w.piece, w.left = make([]byte, w.left), 0
+	if _, err := io.ReadFull(body, w.piece); err != nil {
 		return false
 	}
-	handed := false
-	s.inTurn(ctx, func() {
-		w.piece, w.left = make([]byte, w.left), 0
-		if _, err := io.ReadFull(body, w.piece); err != nil {
-			return
-		}
-		w.whole = w.piece
-		handed = s.hand(w)
-	})
+	w.whole = w.piece
+	s.inTurn(ctx, func() { handed = s.hand(w) })
 	return handed
 }
 

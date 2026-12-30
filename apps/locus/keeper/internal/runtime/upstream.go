@@ -422,8 +422,8 @@ func (s *relayState) attachedFetch(ctx context.Context, re uint64, b *bound, req
 
 // attachedFrames hands the relay an admitted answer's frames, each whole,
 // their bodies within the attempt's max_response_size. A frame is read once its
-// length came and the runner's credit covers it, in the relay's turn: so a guest
-// that reads nothing leaves it with its home.
+// length came and the runner's credit covers it: so a guest that reads nothing
+// leaves it with its home.
 func (s *relayState) attachedFrames(dctx context.Context, re uint64, b *bound, reply *stream.Reply) string {
 	failed := func(err error) string {
 		switch {
@@ -449,49 +449,30 @@ func (s *relayState) attachedFrames(dctx context.Context, re uint64, b *bound, r
 		if _, ok := s.credited(dctx, re, uint64(n)); !ok {
 			return "timeout"
 		}
-		if err := reply.Body.Await(); err != nil {
+		frame := make([]byte, n)
+		if _, err := io.ReadFull(reply.Body, frame); err != nil {
 			return failed(err)
 		}
-		end := "timeout"
-		s.inTurn(dctx, func() {
-			frame := make([]byte, n)
-			if _, err := io.ReadFull(reply.Body, frame); err != nil {
-				end = failed(err)
-				return
-			}
-			if total += uint64(workerauth.FrameBodyBytes(frame)); total > b.limits.MaxResponseSize {
-				end = "response_too_large"
-			} else if s.tell(&fetchWord{re: re, frame: frame}) {
-				end = ""
-			}
-		})
-		if end != "" {
-			return end
+		if total += uint64(workerauth.FrameBodyBytes(frame)); total > b.limits.MaxResponseSize {
+			return "response_too_large"
+		}
+		if !s.tells(dctx, &fetchWord{re: re, frame: frame}) {
+			return "timeout"
 		}
 	}
 }
 
-// attachedRefused hands the relay CYFR's refusal of an attached request, one piece
-// at the most, read whole in the relay's turn once it began to come.
+// attachedRefused hands the relay CYFR's refusal of an attached request, which goes
+// in one frame, once all of it came.
 func (s *relayState) attachedRefused(dctx context.Context, re uint64, reply *stream.Reply, header string) string {
 	if *reply.Bytes > smallAnswer {
 		return "uncertain"
 	}
-	err := reply.Body.Await()
-	told := false
-	if err == nil {
-		s.inTurn(dctx, func() {
-			body := make([]byte, *reply.Bytes)
-			if _, err = io.ReadFull(reply.Body, body); err == nil {
-				told = s.tell(&fetchWord{re: re, refusal: &attachedRefusal{header: header, body: body}})
-			}
-		})
-	}
-	switch {
-	case told:
-		return ""
-	case err != nil && dctx.Err() == nil:
+	body := make([]byte, *reply.Bytes)
+	if _, err := io.ReadFull(reply.Body, body); err != nil && dctx.Err() == nil {
 		return "http_error"
+	} else if err != nil || !s.tells(dctx, &fetchWord{re: re, refusal: &attachedRefusal{header: header, body: body}}) {
+		return "timeout"
 	}
-	return "timeout"
+	return ""
 }

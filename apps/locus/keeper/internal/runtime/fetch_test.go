@@ -1029,7 +1029,7 @@ func TestAHeaderNameWithASpaceOrAColonClosesTheChannel(t *testing.T) {
 		r := newFetchRig(t)
 		pin := r.pin(up.url("/"), "fetch", "")
 		before := len(r.host.Requests(""))
-		body := `{"v":1,"attempt":"` + r.attempt.Assignment.Attempt + `","seq":` + strconv.FormatUint(r.end.sent, 10) +
+		body := `{"v":` + strconv.Itoa(runnerwire.RelayVersion) + `,"attempt":"` + r.attempt.Assignment.Attempt + `","seq":` + strconv.FormatUint(r.end.sent, 10) +
 			`,"kind":"fetch","pin":"` + pin + `","method":"GET","path":"/","headers":[["` + name + `","v"]],"body":""}`
 		r.relay.deliver(append([]byte{0, 0, 0, byte(len(body))}, body...))
 		if f := r.until("the close", isClose); f.Reason != "malformed" {
