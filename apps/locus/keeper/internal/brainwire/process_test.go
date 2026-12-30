@@ -7,9 +7,13 @@ package brainwire
 
 import (
 	"io"
+	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
+
+	lb "github.com/cyfr/locus/keeper/internal/wire/locusbackends"
 )
 
 // A harness that goes on after its input closes, as Claude Code 2.1.323
@@ -27,8 +31,8 @@ func TestAHarnessThatGoesOnAfterItsInputIsAskedToEndBeforeItIsKilled(t *testing.
 	if p.Status != 7 {
 		t.Fatalf("the harness ended by its own exit on TERM, not killed: status %d", p.Status)
 	}
-	if took := time.Since(started); took < termAfter || took >= closeWait {
-		t.Fatalf("it was asked to end after %v, and not killed at the %v bound: took %v", termAfter, closeWait, took)
+	if took := time.Since(started); took < 2*time.Second || took >= 5*time.Second {
+		t.Fatalf("the ordinary stop signalled outside its window: %v", took)
 	}
 }
 
@@ -42,6 +46,52 @@ func TestAHarnessThatEndsWithItsInputIsNotSignalled(t *testing.T) {
 	<-p.Done
 	if p.Status != 3 {
 		t.Fatalf("the harness ended by itself: status %d", p.Status)
+	}
+}
+
+func TestAStubbornHarnessIsReapedWithinTheKeepersGrace(t *testing.T) {
+	c := NewConn("standin", io.Discard, io.Discard)
+	marker := filepath.Join(t.TempDir(), "input-ended")
+	p, err := c.Spawn([]string{"/bin/sh", "-c", "trap '' TERM; cat >/dev/null; touch \"$1\"; while :; do sleep 0.05; done", "standin", marker})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(p.Stop)
+	done := make(chan struct{})
+	go func() { p.Stop(); close(done) }()
+	for due := time.Now().Add(time.Second); ; {
+		if _, err := os.Stat(marker); err == nil {
+			break
+		}
+		if time.Now().After(due) {
+			t.Fatal("the harness did not see EOF")
+		}
+		time.Sleep(5 * time.Millisecond) // sleep-ok: bounded poll for the stand-in's marker
+	}
+
+	began := time.Now()
+	c.BeginClose()
+	<-done
+	if took, grace := time.Since(began), time.Duration(lb.StopGraceMs)*time.Millisecond; took >= grace {
+		t.Fatalf("the harness took %v to reap with %v of keeper grace", took, grace)
+	}
+	select {
+	case <-p.Done:
+	default:
+		t.Fatal("the harness outlived the close")
+	}
+}
+
+func TestAHarnessCanUseTheCloseTimeLeftAfterEOF(t *testing.T) {
+	c := NewConn("standin", io.Discard, io.Discard)
+	p, err := c.Spawn([]string{"/bin/sh", "-c", "cat >/dev/null; sleep 1.4; exit 7"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.BeginClose()
+	p.Stop()
+	if p.Status != 7 {
+		t.Fatalf("the harness was cut off before its own exit: status %d", p.Status)
 	}
 }
 

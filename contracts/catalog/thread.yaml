@@ -65,6 +65,7 @@ operations:
         required: [thread]
         properties:
           thread: { $ref: "#/$defs/ThreadId" }
+    comes_to: { created: done }
     words:
       title: New thread
       labels: { title: Title, member: With }
@@ -95,6 +96,7 @@ operations:
         required: [thread]
         properties:
           thread: { $ref: "#/$defs/Thread" }
+    comes_to: { updated: done }
     words:
       title: Change this thread
       labels: { thread: Thread, title: Title, archived: Put away }
@@ -107,7 +109,7 @@ operations:
     scope: athanor
     kernel_only: false
     replay: safe
-    reduces_authority: false
+    reduces_authority: true
     recorded: true
     resource: { arg: thread, kind: thread }
     args:
@@ -123,8 +125,10 @@ operations:
         required: [turn]
         properties:
           turn: { $ref: "#/$defs/TurnId" }
-      # Nothing was going on, or the answer had already landed.
+      # Nothing was going on, or the answer had already landed. What was said
+      # there by now is held back all the same.
       idle: { type: object, additionalProperties: false, properties: {} }
+    comes_to: { stopped: done, idle: nothing }
     words:
       title: Stop
       labels: { thread: Thread }

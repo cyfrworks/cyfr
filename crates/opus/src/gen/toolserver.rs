@@ -89,6 +89,17 @@ pub mod toolserver {
         };
         type Args = ToolserverCallArgs;
         type Answer = ToolserverCallAnswer;
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    ToolserverCallAnswer::Asked { .. } => ::prima::op::CameTo::Asked,
+                    ToolserverCallAnswer::Returned { failed, .. } if *failed => {
+                        ::prima::op::CameTo::Failed
+                    }
+                    ToolserverCallAnswer::Returned { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -174,6 +185,10 @@ pub mod toolserver {
         };
         type Args = ToolserverCreateArgs;
         type Answer = ToolserverCreateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -240,6 +255,10 @@ pub mod toolserver {
         };
         type Args = ToolserverDeleteArgs;
         type Answer = ToolserverDeleteAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
@@ -513,6 +532,10 @@ pub mod toolserver {
         };
         type Args = ToolserverUpdateArgs;
         type Answer = ToolserverUpdateAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(_answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(::prima::op::CameTo::Done)
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }

@@ -49,8 +49,8 @@ func TestAVouchIsThisLocussOwnWordForTheKeyAndTheStart(t *testing.T) {
 	}
 }
 
-// A home is unknown without its file, and with one that is not as it should be,
-// which the keeper's log is told; one whose file this machine could not read is
+// A home is unknown without its file, and one with a file that is not as it should
+// be is told apart from it, which the keeper's log is told; one whose file this machine could not read is
 // neither known nor unknown.
 func TestAHomeKeyIsOfAHomeWhoseFileIsAsItShouldBe(t *testing.T) {
 	const home = "abcdefghijklmnop"
@@ -77,7 +77,7 @@ func TestAHomeKeyIsOfAHomeWhoseFileIsAsItShouldBe(t *testing.T) {
 	if err := os.Chmod(path, 0o444); err != nil {
 		t.Fatal(err)
 	}
-	asks(CodeUnknownHome, true)
+	asks(CodeUnreadHome, true)
 	if os.Geteuid() == 0 {
 		return // Nothing keeps root from its own folder.
 	}

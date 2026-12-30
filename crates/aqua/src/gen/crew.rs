@@ -204,6 +204,15 @@ pub mod crew {
         };
         type Args = CrewSetArgs;
         type Answer = CrewSetAnswer;
+        const IF_CHANGED: Option<::prima::op::CameTo> = Some(::prima::op::CameTo::Done);
+        fn comes_to(answer: &Self::Answer) -> Option<::prima::op::CameTo> {
+            Some(
+                match answer {
+                    CrewSetAnswer::Changed { .. } => ::prima::op::CameTo::Nothing,
+                    CrewSetAnswer::Set { .. } => ::prima::op::CameTo::Done,
+                },
+            )
+        }
         fn thread(_args: &Self::Args) -> Option<::prima::ThreadRef> {
             None
         }
