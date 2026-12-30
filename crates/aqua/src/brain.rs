@@ -214,8 +214,10 @@ const MAX_TOLD_BYTES: usize = 262_144;
 /// What a program is told next, and all that was said before it.
 pub(crate) struct Telling<'a> {
     pub(crate) next: Next<'a>,
-    /// What was said before that, the oldest first.
-    before: &'a [Message],
+    /// All that was said, the oldest first, and how much of it was before
+    /// that.
+    said: &'a Transcript,
+    before: usize,
     /// Which of those is the first a program that goes on with its session
     /// was not told.
     unheard: usize,
@@ -298,16 +300,17 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
     let called = said
         .iter()
         .rposition(|message| matches!(message, Message::Aqua { calls, .. } if !calls.is_empty()));
-    let unheard = |before: &[Message]| unheard.map_or(before.len(), |at| at.min(before.len()));
+    let unheard = |before: usize| unheard.map_or(before, |at| at.min(before));
     let Some(at) = called else {
         let asks = said.iter().rposition(Message::starts_exchange);
         let (before, question) = match asks {
-            Some(at) => (&said[..at], words(&said[at])),
-            None => (&said[..], vec![String::new()]),
+            Some(at) => (at, words(&said[at])),
+            None => (said.len(), vec![String::new()]),
         };
         return Telling {
             next: Next::Question(question),
             unheard: unheard(before),
+            said: &request.transcript,
             before,
             newest,
         };
@@ -327,8 +330,9 @@ pub(crate) fn telling(request: &BrainRequest, unheard: Option<usize>) -> Telling
     });
     Telling {
         next: Next::Results(results.collect()),
-        unheard: unheard(&said[..=at]),
-        before: &said[..=at],
+        unheard: unheard(at + 1),
+        said: &request.transcript,
+        before: at + 1,
         newest,
     }
 }
@@ -351,7 +355,7 @@ impl<'a> Telling<'a> {
         match past {
             Past::Whole => 0,
             Past::Unheard => self.unheard,
-            Past::Heard => self.before.len(),
+            Past::Heard => self.before,
         }
     }
 
@@ -368,11 +372,9 @@ impl<'a> Telling<'a> {
     /// besides, which count as if they were told, and `sight` how it sees the
     /// newest picture.
     pub(crate) fn context(&self, past: Past, beside: usize, sight: Sight) -> Vec<BrainBlock> {
-        let since = self.since(past);
-        let unheard = (since..).zip(&self.before[since..]);
-        let unheard = unheard.map(|(at, message)| {
+        let unheard = (self.since(past)..self.before).map(|at| {
             let newest = self.newest.as_ref().filter(|(newest, _)| *newest == at);
-            read(message, newest.map_or(Sight::Older, |_| sight))
+            read(self.said, at, newest.map_or(Sight::Older, |_| sight))
         });
         let unheard: Vec<_> = unheard.collect();
         let mut bytes = beside;
@@ -425,10 +427,11 @@ fn words(message: &Message) -> Vec<String> {
     }
 }
 
-/// A message as a program reads it that was not there when it was said.
-/// `sight` is of the picture a call looked at.
-fn read(message: &Message, sight: Sight) -> String {
-    match message {
+/// The message at `at` as a program reads it that was not there when it was
+/// said. Each says by itself what it is, since what stands before it may be
+/// left out. `sight` is of the picture a call looked at.
+fn read(said: &Transcript, at: usize, sight: Sight) -> String {
+    match &said.0[at] {
         Message::Person { body, points, .. } => {
             let mut said = format!("Your person said:\n{body}");
             if let Some(points) = points {
@@ -452,7 +455,8 @@ fn read(message: &Message, sight: Sight) -> String {
         Message::Tool { call, outcome } => {
             let (content, failed) = outcome.told(sight);
             let how = if failed { "was not done" } else { "came to" };
-            format!("Your call {} {how}:\n{content}", call.0)
+            let tool = said.tool_at(at);
+            format!("Your call {tool} ({}) {how}:\n{content}", call.0)
         }
     }
 }
@@ -1022,10 +1026,46 @@ mod tests {
         assert!(words.contains("your call c1 (file-look)"), "{words}");
     }
 
+    /// What a call came to says which tool it was, also where the call itself
+    /// is left out and another has its id. That counts like all it is told.
+    #[test]
+    fn a_result_that_stays_says_its_tool_where_its_call_is_left_out() {
+        let mut asked = request(&["Hi".to_owned()], ToolList::default());
+        let id = || CallId("c1".to_owned());
+        asked.transcript.0.push(Message::Aqua {
+            body: "a".repeat(100_000),
+            calls: vec![ToolCall {
+                id: id(),
+                operation: "note.list".to_owned(),
+                args: "{}".to_owned(),
+                provider: None,
+            }],
+        });
+        asked.transcript.0.push(Message::Tool {
+            call: id(),
+            outcome: ToolOutcome::of(Value::from("nothing")),
+        });
+        let asked = looks(asked);
+        let told = telling(&asked, None);
+        let kept = |beside| texts(told.context(Past::Whole, beside, Sight::Beside));
+        let whole = kept(0);
+        let [.., came, called] = &whole[..] else {
+            panic!("what the call came to, and the next")
+        };
+        assert_eq!(came, "Your call note-list (c1) came to:\n\"nothing\"");
+        assert!(called.contains("You called file-look (c1)"), "{called}");
+        let room = MAX_TOLD_BYTES - came.len() - called.len();
+        assert_eq!(kept(room), whole[2..]);
+        assert_eq!(kept(room + 1), whole[3..]);
+    }
+
     /// What goes before what a program is told next, as it reads that.
     fn before(told: &Telling<'_>, past: Past) -> Vec<String> {
-        let blocks = told.context(past, 0, Sight::Older).into_iter();
-        let texts = blocks.map(|block| match block {
+        texts(told.context(past, 0, Sight::Older))
+    }
+
+    fn texts(blocks: Vec<BrainBlock>) -> Vec<String> {
+        let texts = blocks.into_iter().map(|block| match block {
             BrainBlock::Text(text) => text,
             BrainBlock::File { .. } => panic!("it is told words"),
         });
