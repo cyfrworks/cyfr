@@ -412,7 +412,27 @@ async fn an_entry_says_what_was_changed_and_is_used_for_nothing() {
     let at = r#"{"at":"https://gw.example","days":4}"#;
     let latest = |version: &str| Some(version.to_owned());
     let moved = ("at".to_owned(), true, latest("2.1.0"));
-    assert_eq!(says("1.0.0", at).await, [moved]);
+    assert_eq!(says("1.0.0", at).await, [moved.clone()]);
+    // One that ends in / is the same to a version that sends there, and one
+    // that is no address is used by none.
+    let ends = r#"{"at":"https://gw.example/","days":4}"#;
+    assert_eq!(says("1.0.0", ends).await, [moved]);
+    let read = |version: &str| {
+        let named = entry(&format!("r:local.asks:{version}"));
+        home.read(athanor_of(me()), move |compendium, rows| {
+            compendium.entries().runnable(rows, &named)
+        })
+    };
+    assert_eq!(says("2.0.0", ends).await, []);
+    let runs = read("2.0.0").await.unwrap();
+    assert_eq!(runs.addresses, ["https://gw.example"]);
+    assert_eq!(
+        runs.defaults.get("at").unwrap().as_text(),
+        Some("https://gw.example")
+    );
+    let port = r#"{"at":"https://gw.example:8443"}"#;
+    let nowhere = ("at".to_owned(), true, None);
+    assert_eq!(says("1.0.0", port).await, [nowhere]);
     assert_eq!(says("2.0.0", at).await, []);
     assert_eq!(says("1.0.0", r#"{"days":4}"#).await, []);
     // One that has none of it, and the other way about.

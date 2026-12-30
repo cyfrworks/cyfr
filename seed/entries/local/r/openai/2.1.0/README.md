@@ -18,7 +18,7 @@ The source is one crate, `src/`, built for this reagent with `--features openai`
 
 ## Where it asks
 
-One default may be changed: `base_url`, `https://api.openai.com` as it ships. It is an address that starts with `https://`, and has no port and no `/` at its end; the reagent adds `/v1/responses` and `/v1/models` to it. Its manifest names that address's host as the only one its requests and the key go to, so another address needs a key whose own destination is that host. Each request asks first, as any use of a key does.
+One default may be changed: `base_url`, `https://api.openai.com` as it ships. It is an address that starts with `https://`, and has no port; a `/` at its end makes no difference. The reagent adds `/v1/responses` and `/v1/models` to it. Its manifest names that address's host as the only one its requests and the key go to, so another address needs a key whose own destination is that host. Each request asks first, as any use of a key does.
 
 ## Credentials
 

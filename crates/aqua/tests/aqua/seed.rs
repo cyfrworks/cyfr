@@ -516,59 +516,56 @@ async fn a_home_whose_crew_had_files_keeps_all_that_is_told_and_no_file() {
     assert_eq!(place.says(left), [""; 0]);
 }
 
-/// A home wrote the model it began with beside whatever its person changed of
-/// their crew. Nobody chose that, and it is the release's again. What they did
-/// choose stays, also where it differs from that by its version alone.
+/// What stands as someone's brain is what their person is told and what a save
+/// is compared with, whatever the digest beside it was made of. A choice stays
+/// through a release, also of what an older one began with.
 #[tokio::test]
-async fn a_brain_that_nobody_chose_is_the_release_s_again() {
+async fn a_brain_that_was_chosen_stays_and_a_save_is_compared_with_what_stands() {
     let (place, release) = (Place::new(), Release::of("v1"));
-    let before = DomainSpec {
-        migrations: &aqua::DOMAIN.migrations[..6],
-        ..aqua::DOMAIN
-    };
-    let (home, lease) = place.opens_with(before, &release);
+    let (home, lease) = place.opens(&release);
     testing::resident(&home.sanctum, me()).await;
     assert_eq!(opens_anew(&home).await, Ok(1));
-    let brain = |reagent: &str, model: &str| {
-        let brain = json!({ "model": { "model": model, "reagent": reagent } });
+    let sets = async |home: &Home, args: serde_json::Value| {
+        let args: CrewSetArgs = serde_json::from_value(args).unwrap();
+        match writes(home, move |rows| Crew::set(rows, &args)).await {
+            CrewSetAnswer::Set { member } => member,
+            answer => panic!("{answer:?}"),
+        }
+    };
+    let brain = |reagent: &str| {
+        let brain = json!({ "model": { "model": "gpt-5.2", "reagent": reagent } });
         serde_json::from_value::<Brain>(brain).unwrap()
     };
-    let set = |name: &str, brain: Brain| CrewSetArgs {
-        brain: Some(brain),
-        name: name.to_owned(),
-        retired: None,
-        seen: None,
-        text: Some("Mine.".to_owned()),
-        tools: None,
-    };
-    let chosen = [
-        ("ada", brain("r:local.openai:2.0.3", "gpt-5.2-mini")),
-        ("bob", brain("r:local.openai:2.1.0", "gpt-5.2")),
-        ("eve", brain("r:local.openrouter:2.0.4", "gpt-5.2")),
-    ];
-    let mut writes_all = vec![set(SOUL, brain("r:local.openai:2.0.3", "gpt-5.2"))];
-    writes_all.extend(chosen.iter().map(|(name, brain)| set(name, brain.clone())));
-    writes(&home, move |rows| {
-        for args in &writes_all {
-            Crew::set(rows, args)?;
-        }
-        Ok(())
-    })
-    .await;
+    let old = brain("r:local.openai:2.0.3");
+    let set = |name: &str| json!({ "name": name, "text": "Mine.", "brain": old });
+    for name in [SOUL, "ada"] {
+        assert_eq!(sets(&home, set(name)).await.brain, old, "{name}");
+    }
     drop(home);
     lease.release().await.unwrap();
 
-    let (home, _lease) = place.opens(&release);
-    let who = async |name: Option<&'static str>| {
-        let who = writes(&home, move |rows| Crew::who(rows, name)).await;
-        (who.text, who.brain)
-    };
-    let (text, thinks) = who(None).await;
-    assert!(text.starts_with("Mine."), "{text}");
-    assert_eq!(thinks, brain("r:local.openai", "gpt-5.2"));
-    for (name, brain) in chosen {
-        assert_eq!(who(Some(name)).await.1, brain, "{name}");
+    let (home, lease) = place.opens(&Release::of("v2"));
+    assert_eq!(opens_anew(&home).await, Ok(1));
+    for name in [SOUL, "ada"] {
+        assert_eq!(sets(&home, json!({ "name": name })).await.brain, old);
     }
+    let revision = sets(&home, set("ada")).await.revision;
+    assert_eq!(revision, 1);
+    drop(home);
+    lease.release().await.unwrap();
+
+    by_hand(
+        &place.0,
+        "UPDATE aqua_crew_revisions SET brain = NULL WHERE name = 'ada'",
+    );
+    let (home, _lease) = place.opens(&Release::of("v2"));
+    let stands = sets(&home, json!({ "name": "ada" })).await;
+    assert_eq!(
+        (stands.revision, stands.brain),
+        (1, brain("r:local.openai"))
+    );
+    let saved = sets(&home, set("ada")).await;
+    assert_eq!((saved.revision, saved.brain), (2, old));
 }
 
 /// What each revision of `name` says of its tools: the text its row has, or

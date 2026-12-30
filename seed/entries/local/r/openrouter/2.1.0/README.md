@@ -18,7 +18,7 @@ This entry has no source of its own. It is built from the openai entry's crate (
 
 ## Where it asks
 
-One default may be changed: `base_url`, `https://openrouter.ai/api/v1` as it ships. It is an address that starts with `https://`, and has no port and no `/` at its end; the reagent adds `/chat/completions` and `/models` to it. Its manifest names that address's host as the only one its requests and the key go to, so another address needs a key whose own destination is that host. Each request asks first, as any use of a key does.
+One default may be changed: `base_url`, `https://openrouter.ai/api/v1` as it ships. It is an address that starts with `https://`, and has no port; a `/` at its end makes no difference. The reagent adds `/chat/completions` and `/models` to it. Its manifest names that address's host as the only one its requests and the key go to, so another address needs a key whose own destination is that host. Each request asks first, as any use of a key does.
 
 ## Credentials
 

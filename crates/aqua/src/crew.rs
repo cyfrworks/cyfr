@@ -254,6 +254,18 @@ fn said_brain(row: &CrewRow) -> Result<Option<Brain>, Refusal> {
     brain.transpose().map_err(|_| UNREADABLE)
 }
 
+/// The digest of what the row says. `content` is of what it said as it was
+/// written.
+fn says(row: &CrewRow) -> Result<Digest, Refusal> {
+    let (tools, brain) = (said_tools(row)?, said_brain(row)?);
+    let content = Content {
+        text: &row.text,
+        tools: tools.as_deref(),
+        brain: brain.as_ref(),
+    };
+    content.digest()
+}
+
 fn member(row: &CrewRow) -> Result<Member, Refusal> {
     Ok(Member {
         brain: said_brain(row)?.unwrap_or_else(default_brain),
@@ -476,9 +488,7 @@ impl Crew {
         // To say what is so already makes no revision of it.
         let digest = content.digest()?;
         let as_it_is = match &stands {
-            Some(row) if row.retired == retired && row.content == digest.to_string() => {
-                Some(member(row)?)
-            }
+            Some(row) if row.retired == retired && says(row)? == digest => Some(member(row)?),
             None if name == SOUL && digest == Content::told(AS_SHIPPED).digest()? => {
                 Some(unwritten())
             }

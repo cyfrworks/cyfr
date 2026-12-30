@@ -138,7 +138,7 @@ export function entry(ground: Ground, named: string): View {
     if (described) parts.push(part("What it says of itself", facts(described.manifest)));
     if (changes) {
       const idle = (unused ?? []).map(({ default: name, address, version }) => el("p", { class: "quiet" },
-        `Version ${active}, which is in use, ${address ? `does not send to your ${name}: it has an address of its own` : `does not use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : "No version here does."}`));
+        `Version ${active}, which is in use, ${address ? `does not send to your ${name}: it has an address of its own` : `does not use your ${name}`}. ${version ? `Version ${version} does${address ? " send there" : ""}.` : address ? "No version here can send to what you wrote. Write https:// and the name of a host, with a path if it needs one, and no port." : "No version here does."}`));
       parts.push(part("Changed defaults", facts(changes), ...idle));
     }
     // A scroll has no defaults, and nothing runs one.

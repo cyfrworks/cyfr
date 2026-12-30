@@ -157,7 +157,7 @@ An entry reference has the form `kind:namespace.name[:version]`. The kind is one
 
 A tincture's manifest also has `tincture`, its page. **A scroll's has an empty `scroll: {}`, which declares the kind**, and may otherwise have only `description`, `tags`, and `category`: `caps`, `needs`, `asks`, `dependencies`, `examples`, `defaults`, and `tincture` are refused, since a scroll has no authority to declare. It cannot say where it mounts.
 
-**A host may be left to the person.** In `caps.egress.domains` and in a need's `hosts`, `{base_url}` stands for the host of the default `base_url`. Such a default is an address: `https://`, one host's name, and a path if it needs one, without a port, a query, or a `/` at its end. A version that ships another value there is refused, as is a changed one. A credential's `{base_url}` must be reached by `caps.egress` as `{base_url}` or `*`, so changing the address never leaves a key with a host the run cannot reach.
+**A host may be left to the person.** In `caps.egress.domains` and in a need's `hosts`, `{base_url}` stands for the host of the default `base_url`. Such a default is an address: `https://`, one host's name, and a path if it needs one, without a port, a query, or a `/` at its end. A version that ships another value there is refused, as is a changed one, but that a person may end it in `/`: it is the same address, and a run is given it without. A credential's `{base_url}` must be reached by `caps.egress` as `{base_url}` or `*`, so changing the address never leaves a key with a host the run cannot reach.
 
 Unknown members are refused. Any limit exceeding the platform ceiling is refused at validation and never clamped. A manifest declares what a run may attempt to reach, but grants no authority on its own.
 

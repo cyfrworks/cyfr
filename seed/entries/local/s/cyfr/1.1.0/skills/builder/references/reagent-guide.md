@@ -415,7 +415,7 @@ The environment holds nothing else. Never ask for a secret this way: a default i
 "defaults": {"base_url": "https://api.example.com/v1"}
 ```
 
-The run then reaches the host of that address, and no other in its place. Such a default starts with `https://` and names one host, with a path if it needs one. It has no port, no question mark and no `/` at its end. A key goes to a changed host only where its person allowed that key for it. A version that cannot send where its person says is not run, and says so: where you once left an address to them, go on leaving it under the same name.
+The run then reaches the host of that address, and no other in its place. Such a default starts with `https://` and names one host, with a path if it needs one. It has no port and no question mark. Ship it without a `/` at its end; where its person writes one, your code is given the address without it. A key goes to a changed host only where its person allowed that key for it. A version that cannot send where its person says is not run, and says so: where you once left an address to them, go on leaving it under the same name.
 
 ## Questions at a guarded call
 

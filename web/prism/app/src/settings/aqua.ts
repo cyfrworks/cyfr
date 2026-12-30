@@ -75,6 +75,26 @@ export function aqua(ground: Ground, page: Page): void {
     }
     throw new Error("not in the crew");
   };
+  /** Says of a member who names one version of a reagent that a later one is here, and offers them the one in use, whichever that comes to be. Their choice stays until its person takes it. */
+  const later = ({ name, revision, brain }: Member, again: () => unknown): Node => {
+    const at = el("div", { hidden: "" });
+    const [kind, named, version] = "model" in brain ? brain.model.reagent.split(":") : [];
+    if (!("model" in brain) || version === undefined) return at;
+    const { model } = brain.model;
+    const reagent = `${kind}:${named}`;
+    void kernel.call("entry.inspect", { entry: reagent }).then((answer) => {
+      if (!("entry" in answer)) return;
+      const { active, versions } = answer.entry;
+      // The latest is first, and one that is here no more is told of when it is asked.
+      if (versions.findIndex((it) => it.version === version) < 1) return;
+      at.hidden = false;
+      at.append(
+        el("p", { class: "quiet" }, `${name} thinks by version ${version} of ${reagent}, and by no other. Version ${versions[0]?.version} is here.`),
+        ...(active === undefined ? [] : [page.act("crew.set", { name, seen: revision, brain: { model: { model, reagent } } }, again, `Use the version in use (${active})`)]),
+      );
+    }, () => {});
+    return at;
+  };
   const changing = el("div", { class: "setting-detail" });
   const crew = page.list(
     async (after) => {
@@ -98,7 +118,7 @@ export function aqua(ground: Ground, page: Page): void {
         form.setAttribute("open", "");
         changing.replaceChildren(form);
       };
-      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(member)), button("Change", change));
+      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), thinksWith(member)), button("Change", change), later(member, again));
     },
     "There is no crew.",
   );
