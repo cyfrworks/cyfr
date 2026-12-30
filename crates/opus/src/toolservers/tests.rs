@@ -94,11 +94,10 @@ async fn a_purge_leaves_nothing_of_a_server_and_another_s_of_the_same_name_stays
     assert_eq!(due, [owners[1]]);
 }
 
-/// Two looks at a server were kept, the later one last, and whoever had the
-/// first goes on after whoever had the second. It is spoken to as the second
-/// was greeted, and by whoever is next as nobody was where that one failed.
+/// How a server was greeted is what whoever began that last found, whoever is
+/// done last: neither a greeting nor its end counts of one that began before.
 #[tokio::test]
-async fn a_server_is_spoken_to_as_the_last_look_that_was_kept_found_it() {
+async fn a_server_is_spoken_to_as_whoever_began_last_greeted_it() {
     let domains = [sanctum::DOMAIN, compendium::DOMAIN, crate::DOMAIN];
     let Opening { store, .. } = opening_with_domains(&clock(), &domains);
     let owner = athanor_of(people().seated[0]);
@@ -122,26 +121,40 @@ async fn a_server_is_spoken_to_as_the_last_look_that_was_kept_found_it() {
     let [first, second, used] = ["first", "second", "used"].map(Greeted::within);
 
     let links = Links::default();
-    links.hears(&server, 1, Some(first.clone()));
-    assert_eq!(links.greeted(&server), Some(first.clone()));
-    links.hears(&server, 3, Some(second.clone()));
-    links.hears(&server, 2, Some(first.clone()));
-    assert_eq!(links.greeted(&server), Some(second));
-    // A session that ended is greeted anew, and an earlier look says nothing
-    // of that either.
-    links.forgets(&server);
-    links.hears(&server, 2, Some(first.clone()));
-    assert_eq!(links.greeted(&server), None);
-    links.greets(&server, used.clone());
-    links.hears(&server, 2, Some(first.clone()));
-    assert_eq!(links.greeted(&server), Some(used));
-    links.hears(&server, 5, None);
-    links.hears(&server, 4, Some(first.clone()));
-    assert_eq!(links.greeted(&server), None);
-    // One that was changed has looks and a greeting of its own.
-    links.hears(&changed, 6, Some(first.clone()));
-    links.hears(&server, 5, None);
-    links.forgets(&server);
-    assert_eq!(links.greeted(&server), None);
-    assert_eq!(links.greeted(&changed), Some(first));
+    let is = |server: &Server| links.greeted(server).map(|(_, greeted)| greeted);
+    let [early, late] = [1, 2].map(|look| links.looks(&server, look));
+    links.greets(&server, late, Some(second.clone()));
+    // Whether the first answers, or is over with, or begins once more.
+    links.greets(&server, early, Some(first.clone()));
+    links.greets(&server, early, None);
+    links.looks(&server, 1);
+    assert_eq!(is(&server), Some(second.clone()));
+
+    // A use begins to greet it, and a look after that. The look is heard first.
+    let use_of_before = links.begins_to_greet(&server);
+    let look = links.looks(&server, 3);
+    assert_eq!(is(&server), None);
+    links.greets(&server, look, Some(second.clone()));
+    links.greets(&server, use_of_before, Some(first.clone()));
+    assert_eq!(is(&server), Some(second.clone()));
+    // Its session is over, and it takes none from whoever is there by now.
+    links.greets(&server, use_of_before, None);
+    assert_eq!(is(&server), Some(second));
+
+    // One that is over is over for everybody, and a later use greets anew.
+    links.greets(&server, look, None);
+    assert_eq!(is(&server), None);
+    let since = links.begins_to_greet(&server);
+    links.greets(&server, since, Some(used.clone()));
+    links.greets(&server, look, Some(first.clone()));
+    assert_eq!(is(&server), Some(used));
+
+    // One that was changed is greeted for itself, and nobody who asked it as it
+    // was says anything of that.
+    let look = links.looks(&changed, 4);
+    links.greets(&changed, look, Some(first.clone()));
+    links.looks(&server, 5);
+    links.greets(&server, since, None);
+    assert_eq!(is(&server), None);
+    assert_eq!(is(&changed), Some(first));
 }

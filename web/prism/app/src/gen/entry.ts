@@ -34,7 +34,7 @@ export interface EntryInspectArgs {
   log?: BuildId;
   webhook?: string;
 }
-export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; unused?: Array<Unused>; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { webhook: { digest?: Digest; fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; next?: Next; others: Array<string> } };
+export type EntryInspectAnswer = { entry: { active?: Version; build?: Build; changes?: Record<string, unknown>; described?: Described; entry: Entry; follows?: Follows; offered?: Version; origin?: Origin; source?: Source; unused?: Array<Unused>; versions: Array<Stored> } } | { file: { content: Content; next?: Next; path: Path; revision: Revision } } | { functions: { digest: Digest; document: Record<string, unknown>; version: Version } } | { held: { content: Content; digest: Digest; next?: Next; path: Path; version: Version } } | { log: { build: BuildId; next?: Next; text: string } } | { webhook: { digest?: Digest; fills: string; is: "unused" | "unknown" | "takes_none" | "takes"; next?: Next; others: Array<string> } };
 
 /** Make a version you built public in a registry. */
 export interface EntryPublishArgs {

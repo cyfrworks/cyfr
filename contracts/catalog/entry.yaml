@@ -131,9 +131,12 @@ operations:
       functions:
         type: object
         additionalProperties: false
-        required: [version, document]
+        required: [version, digest, document]
         properties:
           version: { $ref: "#/$defs/Version" }
+          # Of all of that version, as `webhook` says it of what it looked at:
+          # two answers with the same one are of the same functions.
+          digest: { $ref: "#/$defs/Digest" }
           # `functions` of the document.
           document: { x-document: { maxBytes: 229376 } }
       webhook:

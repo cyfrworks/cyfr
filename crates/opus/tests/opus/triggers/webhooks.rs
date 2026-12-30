@@ -202,6 +202,16 @@ async fn every_function_that_a_webhook_may_start_is_told_some_at_a_time() {
             "{named}"
         );
     }
+    // What each of them takes is told of the very same.
+    let (_, digest, _) = told(&home, "r:local.hook", "none").await;
+    let args = to_raw_value(&json!({ "entry": "r:local.hook", "functions": true })).unwrap();
+    let (me, gate) = (me(&home), home.sanctum.gate());
+    let call = gate.admit(&me, RawCall::new(args.into()));
+    let answer = EntryHandlers::inspect(&*home.compendium, call.await.unwrap()).await;
+    let EntryInspectAnswer::Functions { digest: of, .. } = answer.unwrap() else {
+        panic!("its functions")
+    };
+    assert_eq!(digest, Some(of));
     // The very last of a page is the last there is.
     assert_eq!(page(Some(66)).await.0.len(), 64);
     assert_eq!(page(Some(66)).await.1, None);

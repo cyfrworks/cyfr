@@ -1092,8 +1092,8 @@ test("nobody is asked to sign for a webhook the home would not make, and the for
     "webhook.create": { created: { path: "/h", webhook: "std" } },
     "entry.search": { entries: { more: false, entries: [{ entry: "r:local.hook", active: "1.2.0", description: "", origin: "own" }] } },
     "entry.inspect": ({ entry, functions, webhook }: Json) => {
-      if (webhook) return says instanceof Error ? says : { webhook: { fills: "webhook", ...(webhook === "none" ? { is: "unknown", others } : says) } };
-      if (functions) return { functions: { version: "1.2.0", document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }, { name: "note", type: { option: "string" } }] }] } } };
+      if (webhook) return says instanceof Error ? says : { webhook: { fills: "webhook", ...(webhook === "none" ? { is: "unknown", digest: fixtureDigest(1), others } : says) } };
+      if (functions) return { functions: { version: "1.2.0", digest: fixtureDigest(1), document: { functions: [{ name: "api#push", json: true, params: [{ name: "webhook", type: "string" }, { name: "branch", type: "string" }, { name: "note", type: { option: "string" } }] }] } } };
       return { entry: { entry, active: "1.2.0", versions: [{ version: "1.2.0" }] } };
     },
   });

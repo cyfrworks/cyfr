@@ -144,6 +144,7 @@ impl ToolServers<'_> {
     /// nothing from another. Why it does not answer as it should is kept too,
     /// and what it offered before stays.
     async fn hears(&self, server: &Server, person: PersonId, look: u64) -> Result<(), Refusal> {
+        let began = self.opus.links.looks(server, look);
         let (offers, greeted) = match self.offers(server, person).await {
             Ok((tools, greeted)) => (Ok(tools), Some(greeted)),
             Err(why) => (Err(why), None),
@@ -179,11 +180,11 @@ impl ToolServers<'_> {
         let kept = kept.await;
         match (&kept, greeted) {
             // It is greeted anew where it does not answer.
-            (Ok(true), greeted) => self.opus.links.hears(server, look, greeted),
+            (Ok(true), greeted) => self.opus.links.greets(server, began, greeted),
             (Ok(false), _) => {}
             // It, or the program it is, was changed or removed meanwhile, or the
             // home let go of whoever it was asked for.
-            (Err(_), _) => self.opus.links.forgets(server),
+            (Err(_), _) => self.opus.links.greets(server, began, None),
         }
         kept.map(drop)
     }
@@ -288,7 +289,6 @@ impl ToolServers<'_> {
             transport: &*transport,
             numbers: &self.opus.links.numbers,
         };
-        self.opus.links.forgets(server);
         let (greeted, has_tools) = client.greets(until).await.map_err(unanswered)?;
         let place = server.place();
         let mut taking = Taking::of(server.patterns.as_deref(), &place);

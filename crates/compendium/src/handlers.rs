@@ -6,6 +6,7 @@
 use std::sync::Arc;
 
 use arca::ScopedRead;
+use prima::digest::Digest;
 use prima::entry::EntryKind;
 use prima::json::Document;
 use prima::task::BoxFuture;
@@ -370,9 +371,10 @@ async fn inspect(
         }
         if call.args().functions == Some(true) {
             let held = of.held_for(&call, &rows, asked)?;
+            let digest = started::content_of(&rows, &held);
             let functions = held.functions.ok_or(NO_FUNCTIONS)?;
             let version = held.manifest.entry.version().unwrap_or_default();
-            return Ok(Read::Functions(version.to_owned(), functions));
+            return Ok(Read::Functions(version.to_owned(), digest, functions));
         }
         has_read(&call, &entries::drew_on(&rows, asked)?);
         if let Some(function) = &call.args().webhook {
@@ -396,7 +398,8 @@ async fn inspect(
             };
             Ok(EntryInspectAnswer::Log { build, next, text })
         }
-        Read::Functions(version, functions) => Ok(EntryInspectAnswer::Functions {
+        Read::Functions(version, digest, functions) => Ok(EntryInspectAnswer::Functions {
+            digest: digest.to_string(),
             document: document(&format!("{{\"functions\":{functions}}}"))?,
             version,
         }),
@@ -457,8 +460,9 @@ enum Read {
     File(String, sources::Tree),
     /// Of which version of a scroll, the file's path, and that version's files.
     Held(String, String, arca::BlobRef),
-    /// Of which version, and its functions as they are stored.
-    Functions(String, String),
+    /// Of which version, what all of that is, and its functions as they are
+    /// stored.
+    Functions(String, Digest, String),
     Log(prima::RunId, Option<arca::BlobRef>),
 }
 

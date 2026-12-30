@@ -130,8 +130,8 @@ const HELD: Record<string, Json> = {
 };
 const inspects = ({ entry, functions, webhook }: Json): Json => {
   const { versions, functions: all } = HELD[entry] as Json;
-  if (webhook) return { webhook: { is: "unknown", fills: "webhook", others: entry.startsWith("r:local.files") ? ["api#push"] : [] } };
-  if (functions) return { functions: { version: entry.split(":")[2] ?? "2.0.0", document: { functions: all } } };
+  if (webhook) return { webhook: { is: "unknown", fills: "webhook", digest: entry, others: entry.startsWith("r:local.files") ? ["api#push"] : [] } };
+  if (functions) return { functions: { digest: entry, version: entry.split(":")[2] ?? "2.0.0", document: { functions: all } } };
   return { entry: { entry, active: "2.0.0", versions: versions.map((version: string) => ({ version })), described: { version: "2.0.0", digest: "", manifest: {} } } };
 };
 
@@ -232,50 +232,78 @@ test("a webhook starts one of those the home says take a delivery, and nobody is
   assert.deepEqual(read(), { entry: "r:local.files", function: "api#push", input: { branch: "main" } });
 });
 
-test("a webhook's function is chosen of every one there is, however many answers they take", async () => {
-  const names = Array.from({ length: 130 }, (_, n) => `api#push-${n}`);
-  const functions = names.map((name) => ({ name, json: true, params: [{ name: "branch", type: "string" }] }));
-  const [digests, asked]: [string[], unknown[]] = [["one", "one", "one"], []];
-  const answers = {
+/** A home whose `r:local.many` has as many functions a webhook may start as there are `names` of, 64 to an answer. Told of each answer before it gives one, `reads` may make it another. */
+function receiver(reads: (what: "functions" | number, is: { digest: string; names: string[]; param: string }) => void = () => {}) {
+  const is = { digest: "one", names: Array.from({ length: 130 }, (_, n) => `api#push-${n}`), param: "branch" };
+  const asked: unknown[] = [];
+  const { ground } = setup({
     "entry.search": { entries: { more: false, entries: [found("r:local.many"), found("r:local.few")] } },
-    "entry.inspect": ({ entry, functions: all, webhook, from = 0 }: Json): Json => {
-      if (all) return { functions: { version: "2.0.0", document: { functions } } };
-      if (!webhook) return { entry: { entry, active: "2.0.0", versions: [{ version: "2.0.0" }], described: { version: "2.0.0", digest: "", manifest: {} } } };
-      asked.push(from);
-      const next = from + 64 < names.length ? { next: from + 64 } : {};
-      return { webhook: { is: "unknown", fills: "webhook", digest: digests[from / 64], others: entry === "r:local.few" ? ["api#push-0"] : names.slice(from, from + 64), ...(entry === "r:local.few" ? {} : next) } };
+    "entry.inspect": ({ entry, functions, webhook, from = 0 }: Json): Json => {
+      const isFew = entry === "r:local.few";
+      if (!functions && !webhook) return { entry: { entry, active: "2.0.0", versions: [{ version: "2.0.0" }], described: { version: "2.0.0", digest: "", manifest: {} } } };
+      if (!isFew) reads(functions ? "functions" : from, is);
+      asked.push(functions ? "functions" : from);
+      const names = isFew ? ["api#push-0"] : is.names;
+      const digest = isFew ? "few" : is.digest;
+      if (functions) return { functions: { version: "2.0.0", digest, document: { functions: names.map((name) => ({ name, json: true, params: [{ name: is.param, type: "string" }] })) } } };
+      return { webhook: { is: "unknown", fills: "webhook", digest, others: names.slice(from, from + 64), ...(from + 64 < names.length ? { next: from + 64 } : {}) } };
     },
-  };
-  const { ground } = setup(answers);
+  });
   const made = (target(ground, { used: usedReagents(ground), optional: true, receives: true }) as { make(): Control }).make();
   const element = made.element as unknown as Page;
   const field = (label: string) => element.tagged("label").find((one) => one.tagged("span")[0]?.textContent === label)?.tagged("select", "input", "textarea")[0] as Page;
   const set = async (label: string, value: string) => {
     field(label).value = value;
     field(label).dispatch("change");
-    await rest();
+    for (let turn = 0; turn < 4; turn++) await rest();
   };
-  const takes = "Function that takes the delivery";
+  return { asked, made, set, offers: () => field(TAKES).tagged("option").map(({ textContent }) => textContent) };
+}
+const TAKES = "Function that takes the delivery";
+
+test("a webhook's function is chosen of every one there is, however many answers they take", async () => {
+  const { asked, made, set, offers } = receiver();
   const chooses = async (last: string) => {
-    await set(takes, last);
+    await set(TAKES, last);
     await set("branch", "main");
     assert.deepEqual(made.read(), { entry: "r:local.many", function: last, input: { branch: "main" } });
   };
   await rest();
   await set("Reagent", "r:local.many");
-  assert.deepEqual(asked, [0, 64, 128]);
-  assert.equal(field(takes).tagged("option").length, 1 + names.length);
+  assert.deepEqual(asked, ["functions", 0, 64, 128]);
+  assert.equal(offers().length, 1 + 130);
   await chooses("api#push-129");
   // It is there to be chosen again once another was.
   await set("Reagent", "r:local.few");
-  assert.equal(field(takes).tagged("option").length, 2);
+  assert.equal(offers().length, 2);
   await set("Reagent", "r:local.many");
   await chooses("api#push-64");
-  // Another version came to be in use between two answers: they are not of one list.
-  digests[1] = "two";
-  await set("Reagent", "r:local.few");
+});
+
+test("the functions a webhook may start and what they take are of one version, though another comes to be in use between two answers", async () => {
+  // Before the first of those that are told, and between two of them.
+  for (const at of [0, 64]) {
+    let isOther = false;
+    const { asked, made, set, offers } = receiver((what, is) => {
+      if (what !== at || isOther) return;
+      isOther = true;
+      Object.assign(is, { digest: "two", names: ["api#push-0", "api#new"], param: "ref" });
+    });
+    await rest();
+    await set("Reagent", "r:local.many");
+    assert.deepEqual(asked, ["functions", 0, ...(at === 64 ? [64] : []), "functions", 0]);
+    assert.deepEqual(offers(), ["Choose one", "api#push-0", "api#new"]);
+    await set(TAKES, "api#push-0");
+    await set("ref", "main");
+    assert.deepEqual(made.read(), { entry: "r:local.many", function: "api#push-0", input: { ref: "main" } });
+  }
+  // One that is another each time is not read for ever.
+  let reads = 0;
+  const { asked, set, offers } = receiver((what, is) => void (what === 0 && (is.digest = String(++reads))));
+  await rest();
   await set("Reagent", "r:local.many");
-  assert.deepEqual(field(takes).tagged("option").map(({ textContent }) => textContent), ["This could not be read"]);
+  assert.equal(asked.length, 8);
+  assert.deepEqual(offers(), ["This could not be read"]);
 });
 
 test("what is there already and cannot be read, or is given what it does not take, stays as it is until it is changed", async () => {
