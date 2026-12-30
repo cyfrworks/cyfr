@@ -4,7 +4,7 @@
 // The application's one way out. Requests and streams go through the
 // same HostBridge on the browser and native hosts.
 
-import { HostBridge, type Bridged, type ToHost, type Transport } from "./bridge.ts";
+import { HostBridge, type Bridged, type Page, type ToHost, type Transport } from "./bridge.ts";
 import type { Answer, Args, Operation, Streams } from "./catalog.ts";
 
 /** An asset's bytes, whole. */

@@ -88,8 +88,6 @@ pub enum Saved {
     },
 }
 
-/// What the application asks of the host itself.
-#[derive(Debug, Clone, PartialEq, Eq)]
 /// The application's pages, each by its name. A host holds the one its
 /// person is on, and never anything of what the page shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -125,6 +123,8 @@ impl PageName {
     }
 }
 
+/// What the application asks of the host itself.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum HostAct {
     Form(Form),
     OpenLink(Page),

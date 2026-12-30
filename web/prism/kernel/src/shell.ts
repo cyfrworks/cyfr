@@ -91,7 +91,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** The application's frame was taken down while its person is asked something, and what it asked for is still open. */
   let taken = false;
   /** The page of the application its person is on, as the application last said it: the application that is loaded next opens there. */
-  let page = ((): Page | undefined => {
+  let place = ((): Page | undefined => {
     try {
       return PAGES.find((name) => name === browser.store.getItem(PAGE));
     } catch {
@@ -126,7 +126,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         session++;
         wanted = undefined;
         draft = "";
-        page = undefined;
+        place = undefined;
         held.clear();
         try {
           browser.store.removeItem(PAGE);
@@ -263,7 +263,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
 
   /** Holds which page its person is on, in the tab too: it is where they come back to from the account's pages. */
   function keep(said: Page): void {
-    page = said;
+    place = said;
     try {
       browser.store.setItem(PAGE, said);
     } catch {}
@@ -286,7 +286,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     bridge.enable();
     assets.connected(true);
     // Its home is the first thing it hears.
-    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(page ? { page } : {}) });
+    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}) });
     shown.tell({ t: "sys_state", open: false, waiting: 0 });
   }
 
