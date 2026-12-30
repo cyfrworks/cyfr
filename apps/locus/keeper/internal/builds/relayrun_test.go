@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/cyfr/locus/keeper/internal/frame"
+	"github.com/cyfr/locus/keeper/internal/keeperclient"
 	"github.com/cyfr/locus/keeper/internal/protocol"
 	"github.com/cyfr/locus/keeper/internal/wire/builderprotocol"
 )
@@ -315,9 +316,8 @@ func TestABuildThatExitsBeforeItsStdinIsAllWrittenIsAnsweredByItsExit(t *testing
 	}
 }
 
-// heldStdinFault is a keeper whose spawn's stdin write past its bound is
-// told to the run only as the run ends its feeder: once it is answering,
-// the exit and the release heard.
+// heldStdinFault keeps the stdin timeout from the event pump and lets the
+// feeder report it only as the run answers, after the exit and release.
 type heldStdinFault struct {
 	Keeper
 	timedOut chan struct{}
@@ -334,6 +334,15 @@ func (k *heldStdinFault) Spawn(req protocol.Request) (Spawn, error) {
 		return nil, err
 	}
 	return heldStdinSpawn{sp, k}, nil
+}
+
+func (s heldStdinSpawn) Next(ctx context.Context) (keeperclient.Event, error) {
+	for {
+		event, err := s.Spawn.Next(ctx)
+		if err != nil || event.Kind != keeperclient.EventRelayFault || event.Code != keeperclient.RelayStdinTimeout {
+			return event, err
+		}
+	}
 }
 
 func (s heldStdinSpawn) Write(ctx context.Context, stream byte, data []byte) error {
