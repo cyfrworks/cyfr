@@ -10,8 +10,8 @@ use arca::{
     StagedBlob, Value, WriteTx,
 };
 use prima::{
-    Actor, Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, Seq, SharedThreadId,
-    StandingId, ThreadRef, TurnId,
+    Class, MessageId, PersonId, Reason, Refusal, Revision, ScopeSet, Seq, SharedThreadId,
+    ThreadRef, TurnId,
 };
 use sanctum::{Admitted, CallKey};
 
