@@ -275,6 +275,44 @@ fn key() -> EntryId {
     EntryId::mint(1, [5; 10])
 }
 
+/// A run of the reagent, as its runner has it once it was attached, and
+/// what it was started with.
+async fn begun(
+    home: &Home,
+    worker: &mut Worker,
+    browser: &sanctum::Caller,
+    named: &str,
+) -> (RunId, Started, Runner) {
+    let run = home.start_as(browser, None, SIGNER, "api#go", json!({}));
+    let run = run.await.unwrap();
+    let started = worker.started.recv().await.unwrap();
+    let mut runner = Runner::of(&home.opus, &started, named);
+    runner.attach(&started).await.ok();
+    (run, started, runner)
+}
+
+/// Has the person of `run` let it read the credential once, as it asks to
+/// at `ask_no`.
+async fn lets_read(
+    home: &Home,
+    browser: &sanctum::Caller,
+    run: RunId,
+    runner: &mut Runner,
+    ask_no: u64,
+) {
+    let card = waits(home, run, runner, ask_no).await;
+    answers(home, browser, (card, 0), "allow_once").await;
+    home.settle(card, true).await;
+}
+
+/// Reads the credential at `ask_no`, as its person let it.
+async fn read(runner: &mut Runner, ask_no: u64) {
+    let (fields, get) = (runner.fields(), get(ask_no, "value"));
+    let shown = runner.call_as(Callback::SecretGet, &get, fields.clone(), |_| {});
+    let shown = shown.await.ok();
+    assert_eq!(runner.opens(&fields, &shown).as_deref(), Some(SECRET));
+}
+
 /// A run of the reagent that its person lets read it.
 async fn reads(
     home: &Home,
@@ -282,19 +320,33 @@ async fn reads(
     browser: &sanctum::Caller,
     named: &str,
 ) -> (RunId, Runner) {
-    let run = home.start_as(browser, None, SIGNER, "api#go", json!({}));
-    let run = run.await.unwrap();
-    let started = worker.started.recv().await.unwrap();
-    let mut runner = Runner::of(&home.opus, &started, named);
-    runner.attach(&started).await.ok();
-    let card = waits(home, run, &mut runner, 1).await;
-    answers(home, browser, (card, 0), "allow_once").await;
-    home.settle(card, true).await;
-    let (fields, get) = (runner.fields(), get(1, "value"));
-    let shown = runner.call_as(Callback::SecretGet, &get, fields.clone(), |_| {});
-    let shown = shown.await.ok();
-    assert_eq!(runner.opens(&fields, &shown).as_deref(), Some(SECRET));
+    let (run, _, mut runner) = begun(home, worker, browser, named).await;
+    lets_read(home, browser, run, &mut runner, 1).await;
+    read(&mut runner, 1).await;
     (run, runner)
+}
+
+/// Has `home` hold the reagent, and the one credential it may read.
+async fn keeps_key(home: &Home) {
+    holds_signer(home).await;
+    let destination = Destination {
+        hosts: vec![HostPattern::parse("api.service.test").unwrap()],
+        scheme: Scheme::Https,
+        port: 443,
+        methods: vec![Method::Get],
+        paths: Vec::new(),
+    };
+    let entry = VaultEntry {
+        entry: key(),
+        revision: 1,
+        name: "service.test".to_owned(),
+        destination,
+        disclosable: true,
+        live: true,
+        entered: 1,
+        expires_at: None,
+    };
+    store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
 }
 
 /// The card `run` waits at, once it asks for the credential.
@@ -335,25 +387,7 @@ impl Shown {
     }
 
     async fn of(home: Home, browser: sanctum::Caller, mut worker: Worker, teller: Teller) -> Self {
-        holds_signer(&home).await;
-        let destination = Destination {
-            hosts: vec![HostPattern::parse("api.service.test").unwrap()],
-            scheme: Scheme::Https,
-            port: 443,
-            methods: vec![Method::Get],
-            paths: Vec::new(),
-        };
-        let entry = VaultEntry {
-            entry: key(),
-            revision: 1,
-            name: "service.test".to_owned(),
-            destination,
-            disclosable: true,
-            live: true,
-            entered: 1,
-            expires_at: None,
-        };
-        store(&home.sanctum, home.me, CredentialKind::ApiKey, entry).await;
+        keeps_key(&home).await;
         let (run, runner) = reads(&home, &mut worker, &browser, "run_one").await;
         Self {
             home,
@@ -409,6 +443,95 @@ async fn a_shown_secret_is_written_down_as_shown_and_masked_in_all_the_run_says(
     // The same close again is not answered with what was posted.
     let again = shown.runner.call(Callback::Complete, &close).await;
     assert_eq!(again.refused().0, "ended");
+}
+
+/// Reads the credential at `ask_no` once `papers` were asked for `asked`
+/// acts, and lets as many of them go on as `let_go` says.
+async fn reads_meanwhile(
+    papers: &opus::testkit::Papers,
+    reader: &mut Runner,
+    ask_no: u64,
+    (asked, let_go): (usize, usize),
+) {
+    while papers.asked().len() < asked {
+        tokio::task::yield_now().await;
+    }
+    read(reader, ask_no).await;
+    for _ in 0..let_go {
+        papers.release();
+    }
+}
+
+/// A credential a run is shown while a write of its is on its way is looked
+/// for in that write too. What holds it is not written, and what holds none
+/// is looked through once more, for that one, before it is.
+#[tokio::test]
+async fn what_is_shown_while_a_write_is_on_its_way_is_looked_for_in_it() {
+    let (mut worker, teller) = (Worker::serve(), Teller::serve());
+    let (hosts, custody) = (Hosts::default(), FakeCustody::default());
+    let opened = Home::open_with(
+        &worker.runtime,
+        hosts,
+        listed(&[]),
+        custody,
+        teller.custody(),
+    );
+    let (mut home, browser) = opened.await;
+    // Each write waits, once it may be done, to be let go.
+    let papers = home.papers.clone().holding();
+    home.opus = std::sync::Arc::new(papers.of(&home.opus));
+    keeps_key(&home).await;
+    let (run, started, mut runner) = begun(&home, &mut worker, &browser, "run_one").await;
+    let mut reader = Runner::of(&home.opus, &started, "run_one");
+    let brings = |ask_no: u64, path: &str, contents: &str| {
+        let content = prima::b64::encode(contents.as_bytes());
+        json!({ "action": "write", "ask_no": ask_no, "content": content, "path": path }).to_string()
+    };
+
+    // Its person lets it write for good.
+    let first = brings(1, "data/notes.txt", "notes");
+    let asked = runner.call(Callback::Storage, &first).await;
+    assert_eq!(asked.refused().0, "asked");
+    let RunState::Parked(card) = home.run(run).await.unwrap().state else {
+        panic!("it waits at a card")
+    };
+    answers(&home, &browser, (card, 0), "allow_always").await;
+    home.settle(card, true).await;
+    papers.release();
+    runner.call(Callback::Storage, &first).await.ok();
+
+    // It was shown nothing when it brought this, and the key before any of
+    // it was put in its place.
+    lets_read(&home, &browser, run, &mut reader, 2).await;
+    let key = brings(3, "data/key.txt", &format!("The key is {SECRET}."));
+    let (answer, ()) = tokio::join!(
+        runner.call(Callback::Storage, &key),
+        reads_meanwhile(&papers, &mut reader, 2, (2, 1)),
+    );
+    assert_eq!(guest(answer), "storage_denied");
+    assert_eq!(papers.at(home.athanor, "data/key.txt"), None);
+    let told = home.events(run).await;
+    let denied = value(r#"{"denied":"file_holds_credential"}"#);
+    assert_eq!(told.last(), Some(&denied));
+
+    // Shown it once more meanwhile, what was looked through is looked
+    // through again.
+    lets_read(&home, &browser, run, &mut reader, 4).await;
+    let plain = "plain enough to be told from all else that is looked through";
+    let more = brings(5, "data/more.txt", plain);
+    let (answer, ()) = tokio::join!(
+        runner.call(Callback::Storage, &more),
+        reads_meanwhile(&papers, &mut reader, 4, (3, 2)),
+    );
+    let written = json!({ "path": "data/more.txt", "size": plain.len(), "written": true });
+    assert_eq!(answer.ok(), value(&written.to_string()));
+    let looked = teller.looked();
+    let twice = looked.iter().filter(|bytes| **bytes == plain.len());
+    assert_eq!(twice.count(), 2, "{looked:?}");
+    let there = papers
+        .at(home.athanor, "data/more.txt")
+        .map(|(bytes, _)| bytes);
+    assert_eq!(there.as_deref(), Some(plain.as_bytes()));
 }
 
 /// In a home as it opens: once a run has ended, the card it waits at is
