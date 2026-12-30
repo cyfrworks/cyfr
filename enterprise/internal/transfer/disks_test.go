@@ -4,6 +4,7 @@
 package transfer
 
 import (
+	"bytes"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -18,6 +19,8 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/place"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -57,7 +60,7 @@ func TestTheNodeThatAHomeGoesToKnowsWhereItKeepsSomething(t *testing.T) {
 		}
 	}
 	mine := store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 3, Live: true}
-	if err := b.rows.Heed(mine, a.key.Public()); err != nil {
+	if err := b.rows.Heed(mine, a.key.Public(), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	was := a.is(host)
@@ -66,45 +69,36 @@ func TestTheNodeThatAHomeGoesToKnowsWhereItKeepsSomething(t *testing.T) {
 	if got := b.credentials(home); len(got) != 2 || got[0] != want[0] && got[1] != want[0] || got[0] != want[1] && got[1] != want[1] {
 		t.Errorf("it holds %+v, and not %+v", got, want)
 	}
-	// What is owed to those is for whoever speaks with them: no transfer waits for it.
-	if all, err := a.rows.Handed(a.key.ID()); err != nil || len(all) != 2 {
-		t.Errorf("it owes %+v, %v", all, err)
-	}
 	was = b.is(host)
 	arrives(t, bucket, b, c, home, begins(t, b, c, home, false), was)
-	// And that what it has here is by the word of the node it came from.
-	last := []store.Credential{{Home: home, Node: k.key.ID(), By: c.key.ID(), Epoch: 1}, {Home: home, Node: c.key.ID(), By: b.key.ID(), Epoch: 1}}
-	if got := c.credentials(home); len(got) != 2 || !slices.Contains(got, last[0]) || !slices.Contains(got, last[1]) {
+	last := store.Credential{Home: home, Node: k.key.ID(), By: c.key.ID(), Epoch: 1}
+	if got := c.credentials(home); len(got) != 1 || got[0] != last {
 		t.Errorf("the last holds %+v", got)
 	}
-	for _, got := range b.credentials(home) {
-		if got.Node == b.key.ID() && got != (store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 4}) {
-			t.Errorf("the one before holds %+v", got)
-		}
+	// The one between knew the home by the first's word before it came, and knows it by the
+	// last one's since it went.
+	left := store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 4, Opening: b.lastOf(home)}
+	if got := b.credentials(home); !slices.Contains(got, left) {
+		t.Errorf("the one before holds %+v, and not %+v", got, left)
+	}
+	if got, err := c.book.Handovers(t.Context(), home); err != nil || len(got) != 2 {
+		t.Errorf("%d nodes signed it over, %v", len(got), err)
 	}
 }
 
-// The nodes are said with the hand-over alone, and each once.
-func TestWhatIsSaidOfWhereAHomeKeepsSomethingIsHeldToItsForm(t *testing.T) {
-	one, two, rev := strings.Repeat("0", 32), strings.Repeat("1", 32), int64(0)
-	is := said{Home: "abcdefghijklmnop", Host: host, KID: "kid", Generation: 1, AuthorityRev: &rev}
-	for what, of := range map[string]struct {
-		nodes []string
-		is    bool
-	}{
-		"none": {nil, true}, "one": {[]string{one}, true}, "two": {[]string{one, two}, true},
-		"one twice": {[]string{one, one}, false}, "in no order": {[]string{two, one}, false}, "what is none": {[]string{"../k"}, false}, "nothing": {[]string{""}, false},
-	} {
-		is.Nodes = of.nodes
-		if is.Has(handedOff) != of.is {
-			t.Errorf("%s: %v", what, !of.is)
-		}
-		is.Bundle = []byte("sealed")
-		if is.Has(bundle) != (of.nodes == nil) {
-			t.Errorf("%s, with what is sealed", what)
-		}
-		is.Bundle = nil
+// lastOf is the last opening of the home on the node, by the transfer that it went by.
+func (s *side) lastOf(home string) (last int64) {
+	s.Helper()
+	all, err := s.rows.Transfers()
+	if err != nil {
+		s.Fatal(err)
 	}
+	for _, one := range all {
+		if one.Home == home && one.From == s.key.ID() {
+			last = one.Predecessor
+		}
+	}
+	return last
 }
 
 // Where it cannot be written down there, the home does not come before it can.
@@ -116,7 +110,7 @@ func TestAHomeDoesNotComeBeforeItIsKnownWhereItKeepsSomething(t *testing.T) {
 		t.Fatal(err)
 	}
 	fails := make(chan struct{})
-	b.wraps = func(rows Rows) Rows { return forgetful{rows, fails} }
+	b.knows = func(rows places.Rows) places.Rows { return forgetful{rows, fails} }
 	b.again()
 	was := a.is(host)
 	id := begins(t, a, b, home, false)
@@ -126,14 +120,14 @@ func TestAHomeDoesNotComeBeforeItIsKnownWhereItKeepsSomething(t *testing.T) {
 	}
 	close(fails)
 	arrives(t, bucket, a, b, home, id, was)
-	if got := b.credentials(home); len(got) != 2 || !slices.ContainsFunc(got, func(c store.Credential) bool { return c.Node == k && c.By == b.key.ID() }) {
+	if got := b.credentials(home); len(got) != 1 || got[0].Node != k || got[0].By != b.key.ID() {
 		t.Errorf("it holds %+v", got)
 	}
 }
 
 // forgetful writes nowhere down that a home keeps something, before it is told to.
 type forgetful struct {
-	Rows
+	places.Rows
 	until chan struct{}
 }
 
@@ -174,7 +168,7 @@ func disks(t *testing.T) (bucket *replicatest.Bucket, a, b *side, home string) {
 		one.host.Locus = locus
 		one.starts()
 	}
-	if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public()); err != nil {
+	if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public(), false, nil); err != nil {
 		t.Fatal(err)
 	}
 	return bucket, a, b, home
@@ -260,7 +254,7 @@ func TestNoHomeIsPlacedWhereTheLastOfItIsStillToGo(t *testing.T) {
 	id := begins(t, a, b, home, true)
 	b.comes(id, store.TransferDone)
 	places := func(epoch int64) error {
-		return a.rows.Heed(store.Credential{Home: home, Node: a.key.ID(), By: b.key.ID(), Epoch: epoch, Live: true}, b.key.Public())
+		return a.rows.Heed(store.Credential{Home: home, Node: a.key.ID(), By: b.key.ID(), Epoch: epoch, Live: true}, b.key.Public(), false, nil)
 	}
 	for _, when := range []string{"as it is", "started again"} {
 		eventually(t, "all is gone but its row", func() bool { return strings.Contains(a.why(id), "the disk says no") }, a, b)
@@ -297,7 +291,7 @@ func TestAHomeDoesNotGetTheDisksOfAnother(t *testing.T) {
 				c := at(t, bucket, hosttest.Root(t, ""), nil)
 				trusts(t, b, c)
 				whose = "by the word of the node " + c.key.ID()
-				if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1}, c.key.Public()); err != nil {
+				if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1}, c.key.Public(), false, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -322,28 +316,156 @@ func TestAHomeDoesNotGetTheDisksOfAnother(t *testing.T) {
 	}
 }
 
-// What is kept under a home's id where it is, by a third node's word, is neither deleted as the
-// home leaves nor the next node's by that.
-func TestWhatIsAnothersStaysWhereAHomeLeaves(t *testing.T) {
+// What a home keeps on a node that it comes to may be there by the word of one that had it
+// long before, which was not asked for since. It is the home's by what that one signed.
+func TestAHomeGetsWhatItKeepsByTheWordOfOneThatHadItBefore(t *testing.T) {
 	t.Parallel()
-	_, a, b, home := disks(t)
-	third := store.Credential{Home: home, Node: a.key.ID(), By: strings.Repeat("c", 32), Epoch: 1}
-	if err := a.rows.Inherit(home, third.By, []string{third.Node}); err != nil {
+	bucket, a, b, home := disks(t)
+	c := at(t, bucket, hosttest.Root(t, ""), nil)
+	trusts(t, a, c)
+	trusts(t, b, c)
+	was := a.is(host)
+	arrives(t, bucket, a, c, home, begins(t, a, c, home, true), was)
+	was = c.is(host)
+	arrives(t, bucket, c, b, home, begins(t, c, b, home, false), was)
+	b.has("once it has come", home, true)
+	if b.is(host).Locus == "" {
+		t.Error("it has come, and has no Locus where its people's disks are")
+	}
+}
+
+// pages is what holds refuses where it is to stand where a home keeps something.
+func pages(method, key string, _ []byte) bool {
+	return method == http.MethodPut && strings.HasPrefix(key, "places/")
+}
+
+// The node that a home leaves may end between the offer in its claim and what it signs. The
+// other has the home only once that is there, also where the first was started again: whoever
+// keeps something of the home is never without one whose word counts.
+func TestAHomeIsSignedOverBeforeItIsHadElsewhere(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	was := a.is(host)
+	free := holds(bucket, pages)
+	id := begins(t, a, b, home, false)
+	a.comes(id, store.TransferHandedOff)
+	for range 2 {
+		eventually(t, "it says why", func() bool { return strings.Contains(a.why(id), "not signed over") }, a)
+		if claim := claimOf(t, bucket, home); claim.OfferedTo != b.key.ID() || b.transfer(id).State != store.TransferPreparing {
+			t.Errorf("its claim is %+v, and the transfer is %s there", claim, b.transfer(id).State)
+		}
+		a.again()
+	}
+	free()
+	arrives(t, bucket, a, b, home, id, was)
+	if got, err := b.book.Handovers(t.Context(), home); err != nil || len(got) != 1 {
+		t.Errorf("%d nodes signed it over, %v", len(got), err)
+	}
+}
+
+// Whoever has the storage's key put back what stood there before the home was handed over, once
+// the node that hands it over has said so: the home does not come by that, since it may keep
+// something that is not in it.
+func TestAHomeDoesNotComeByAnOlderWordOfWhereItKeepsSomething(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	k := strings.Repeat("a", 32)
+	page := "group/places/" + home
+	if err := a.book.Adds(t.Context(), home); err != nil {
 		t.Fatal(err)
 	}
-	a.again()
-	if a.is(host).Locus != "" {
-		t.Error("the home has a Locus where another's disks are kept under its id")
+	old := bytes.Clone(bucket.Get(page))
+	if err := a.rows.Inherit(home, a.key.ID(), []string{k}); err != nil {
+		t.Fatal(err)
 	}
-	id := begins(t, a, b, home, true)
-	a.comes(id, store.TransferDone)
-	a.gone(home)
-	a.has("once it has gone", home, true)
-	if got := a.credentials(home); !slices.Contains(got, third) {
+	was := a.is(host)
+	free := holds(bucket, func(method, key string, _ []byte) bool {
+		return method == http.MethodGet && strings.HasSuffix(key, "/"+handedOff) && bucket.Get("group/"+key) != nil
+	})
+	id := begins(t, a, b, home, false)
+	eventually(t, "it is handed over", func() bool { return bucket.Get("group/transfers/"+id+"/"+handedOff) != nil }, a)
+	now := bytes.Clone(bucket.Get(page))
+	if bytes.Equal(now, old) {
+		t.Fatal("nothing is signed as it is")
+	}
+	bucket.Put(page, old)
+	free()
+	eventually(t, "it says why", func() bool { return strings.Contains(b.why(id), replica.ErrPutBack.Error()) }, a, b)
+	if row := b.transfer(id); row.State != store.TransferPreparing || len(b.credentials(home)) != 0 {
+		t.Errorf("it is %s, and holds %+v", row.State, b.credentials(home))
+	}
+	bucket.Put(page, now)
+	arrives(t, bucket, a, b, home, id, was)
+	if got := b.credentials(home); len(got) != 1 || got[0].Node != k {
 		t.Errorf("it holds %+v", got)
 	}
-	if text := a.log.String(); !strings.Contains(text, "node rebind "+home) || !strings.Contains(text, third.By) {
-		t.Errorf("nobody is told whose it is\n%s", text)
+}
+
+// The last of a home goes from the node that it left after it went on, twice: whose it is
+// there is then that of the node that has it, by what the one between signed.
+func TestAHomeThatWentOnIsPlacedWhereItWasLong(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := disks(t)
+	c, d := at(t, bucket, hosttest.Root(t, ""), nil), at(t, bucket, hosttest.Root(t, ""), nil)
+	for _, one := range [][2]*side{{b, c}, {b, d}, {c, d}} {
+		trusts(t, one[0], one[1])
+	}
+	was := a.is(host)
+	arrives(t, bucket, a, b, home, begins(t, a, b, home, true), was)
+	free := make(chan struct{})
+	b.change = func(config *homes.Config, _ *homes.Host) { config.Rows = stuck{config.Rows, free} }
+	b.again()
+	id := begins(t, b, c, home, true)
+	c.comes(id, store.TransferDone)
+	eventually(t, "all is gone but its row", func() bool { return strings.Contains(b.why(id), "the disk says no") }, b)
+	next := begins(t, c, d, home, false)
+	c.comes(next, store.TransferDone)
+	d.comes(next, store.TransferDone)
+	shown, err := d.book.Handovers(t.Context(), home)
+	if err != nil {
+		t.Fatal(err)
+	}
+	places := func(shown [][]byte) error {
+		return b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: d.key.ID(), Epoch: 99, Live: true}, d.key.Public(), false, shown)
+	}
+	if err := places(shown); !errors.Is(err, store.ErrOwn) {
+		t.Errorf("before the last of it is gone: %v", err)
+	}
+	close(free)
+	b.comes(id, store.TransferDone)
+	b.gone(home)
+	if err := places(nil); !errors.As(err, new(*store.Elses)) {
+		t.Errorf("with nothing shown: %v", err)
+	}
+	if err := places(shown); err != nil {
+		t.Errorf("the node that has it: %v, where it is %+v", err, b.credentials(home))
+	}
+}
+
+// A home was to go to a node, and did not. It went to another, which has it be placed at the
+// first, where nothing of it ever was.
+func TestAHomeIsPlacedWhereItOnceWasToGo(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := two(t)
+	c := at(t, bucket, hosttest.Root(t, ""), nil)
+	trusts(t, a, c)
+	trusts(t, b, c)
+	was := a.is(host)
+	free := holds(bucket, puts(importKey))
+	id := begins(t, a, b, home, false)
+	b.comes(id, store.TransferPreparing)
+	if err := a.Abandon(t.Context(), id); err != nil {
+		t.Fatal(err)
+	}
+	free()
+	b.comes(id, store.TransferAbandoned)
+	b.gone(home)
+	if got := b.credentials(home); len(got) != 0 {
+		t.Errorf("it holds %+v", got)
+	}
+	arrives(t, bucket, a, c, home, begins(t, a, c, home, false), was)
+	if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1, Live: true}, c.key.Public(), false, nil); err != nil {
+		t.Errorf("the node that has the home gets no place for it: %v", err)
 	}
 }
 
@@ -364,6 +486,9 @@ func TestAHomeThatIsNotKnownToBeRemovedKeepsItsDisks(t *testing.T) {
 		t.Error(err)
 	}
 	a.has("once it is removed", home, false)
+	if keys := bucket.Keys(); len(keys) != 0 {
+		t.Errorf("there is still %q", keys)
+	}
 }
 
 // stuck does not have the row of a home be gone, before it is told to.

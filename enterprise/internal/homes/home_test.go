@@ -245,8 +245,6 @@ func (m *machine) Unmake(ctx context.Context, home store.Home, disks bool) error
 	return m.unmakes(ctx)
 }
 
-func (m *machine) Disks(store.Home) error { return nil }
-
 func (m *machine) Recall(_ context.Context, home store.Home) error {
 	if m.recalls == nil {
 		return nil

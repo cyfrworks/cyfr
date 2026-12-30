@@ -158,7 +158,7 @@ func TestWhatCameIsHadOnce(t *testing.T) {
 	_, a, b, home := two(t)
 	row := store.Stand{ID: drawn(), Home: home, Host: host, Primary: a.key.ID(), Node: b.key.ID(), State: store.StandbyStanding, Started: 1}
 	if err := b.Expect(t.Context(), homes.Leaving{ID: home, Host: host}, store.Standby, func(home store.Home, kept bool) error {
-		return b.rows.StandBy(home, kept, row, a.key.Public())
+		return b.rows.StandBy(home, kept, nil, row, a.key.Public())
 	}); err != nil {
 		t.Fatal(err)
 	}

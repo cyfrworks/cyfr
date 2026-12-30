@@ -85,7 +85,7 @@ type Home struct {
 }
 
 // layout is the version of the schema, which the file carries.
-const layout = 8
+const layout = 9
 
 // node_id is written by nothing yet: it is of a node that is one of several. A
 // home is in one transfer at a time and has one node stand by for it, which
@@ -175,6 +175,7 @@ CREATE TABLE credentials (
 	by_node TEXT NOT NULL CHECK (by_node NOT IN ('', node_id)),
 	epoch INTEGER NOT NULL CHECK (epoch > 0),
 	live INTEGER NOT NULL CHECK (live IN (0, 1)),
+	opening INTEGER NOT NULL DEFAULT 0 CHECK (opening >= 0),
 	PRIMARY KEY (home_id, node_id)
 ) STRICT;
 CREATE TABLE pool (
@@ -188,7 +189,7 @@ CREATE TABLE run (
 	number TEXT NOT NULL
 ) STRICT;
 INSERT INTO run VALUES (1, '');
-PRAGMA user_version = 8;`
+PRAGMA user_version = 9;`
 
 // ErrTaken is of a home whose id, name, folder or user another has.
 var ErrTaken = errors.New("another home has its id, its name, its folder or one of its users")

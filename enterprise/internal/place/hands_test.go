@@ -8,14 +8,19 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/control"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -214,12 +219,13 @@ func TestWhatATellerKnewOfAnOpeningIsGoneWithTheNext(t *testing.T) {
 	}
 }
 
-// remote is a node with a home that is closed, and keeps a disk at a node where another
-// home keeps one too.
+// remote is a node with a home that is closed, kept in object storage, and keeps a disk at a
+// node where another home keeps one too.
 func remote(t *testing.T) (a, k *node) {
 	t.Helper()
 	a, all := pair(t, 1)
 	k = all[0]
+	a.claims(home, 3, "")
 	a.sees()
 	for _, one := range []string{home, other} {
 		asks := a.opened(one)
@@ -327,7 +333,7 @@ func TestWhatIsKeptGoesWhereverItWasEndedInTheMiddle(t *testing.T) {
 		"the word is written down there and the Locus knows it still": func(_, k *node) {
 			c := k.credential(home, k)
 			c.Epoch, c.Live = c.Epoch+7, false
-			must(t, errors.Join(k.locus.Give(home, strings.Repeat("0a", 32)), k.rows.Heed(c, public(t, k, c.By))))
+			must(t, errors.Join(k.locus.Give(home, strings.Repeat("0a", 32)), k.rows.Heed(c, public(t, k, c.By), true, nil)))
 			k.ends()
 			k.opens()
 		},
@@ -436,9 +442,10 @@ func TestNoOtherNodeAndNoOldWordDeletesWhatAHomeKeeps(t *testing.T) {
 	for _, epoch := range []int64{was.Epoch, was.Epoch + 1, 1 << 50} {
 		k.clock.goes(locusdir.GoneWithin)
 		stays("another that is trusted", c, says(c, asksForget, ask{Epoch: epoch}), others)
-		stays("another that is trusted, to one of its own", c, says(c, asksHandoff, ask{Epoch: epoch, To: d.self}), others)
-		stays("the same, to itself", c, says(c, asksHandoff, ask{Epoch: epoch, To: c.self}), failed)
-		stays("the same, to the one it is", c, says(c, asksHandoff, ask{Epoch: epoch, To: a.self}), done)
+		stays("another that is trusted, with what it signed itself", c, says(c, asksForget, ask{Epoch: epoch, Handovers: [][]byte{signs(t, c, home, d.self, 9)}}), others)
+		stays("the same, with what is of another home", c, says(c, asksForget, ask{Epoch: epoch, Handovers: [][]byte{signs(t, a, other, c.self, 9)}}), others)
+		stays("the same, with what is to another", c, says(c, asksForget, ask{Epoch: epoch, Handovers: [][]byte{signs(t, a, home, d.self, 9)}}), others)
+		stays("the same, with what is from before the last opening there was", c, says(c, asksForget, ask{Epoch: epoch, Handovers: [][]byte{signs(t, a, home, c.self, was.Opening-1)}}), others)
 		stays("one that is not", stranger, says(stranger, asksForget, ask{Epoch: epoch}), "")
 		stays("another, by the word of the one it is", c, says(a, asksForget, ask{Epoch: epoch}), "")
 	}
@@ -446,9 +453,6 @@ func TestNoOtherNodeAndNoOldWordDeletesWhatAHomeKeeps(t *testing.T) {
 	stays("what is old", a, old, behind)
 	stays("what is of no epoch", a, says(a, asksForget, ask{}), failed)
 	stays("what is of one that there is none of", a, says(a, asksForget, ask{Epoch: 1 << 60}), failed)
-	stays("to a node that is none", a, says(a, asksHandoff, ask{Epoch: was.Epoch + 1, To: "nobody"}), failed)
-	stays("to the node itself", a, says(a, asksHandoff, ask{Epoch: was.Epoch + 1, To: k.self}), failed)
-	stays("to one that it does not trust", a, says(a, asksHandoff, ask{Epoch: was.Epoch + 1, To: stranger.self}), failed)
 	// The home is opened again meanwhile: what was said before it did deletes nothing.
 	begun := says(a, asksForget, ask{Epoch: was.Epoch + 1})
 	if is, err := a.sent(k, begun); err != nil || is.Is != ending {
@@ -496,73 +500,75 @@ func TestAHomeThatIsRemovedIsNotKnownAgainByWhatWasSaidBefore(t *testing.T) {
 	}
 }
 
-// goes has the home be the node to's by a transfer that is done, as the two write that
-// down, and by its claim.
-func goes(t *testing.T, home string, from, to *node) {
+// signs is what the node says of a home that it had.
+func signs(t *testing.T, by *node, home, to string, opening int64) []byte {
 	t.Helper()
-	all, err := from.rows.Homes()
+	text, err := by.key.HandsOver(home, to, opening)
 	must(t, err)
-	row := store.Transfer{ID: fmt.Sprintf("%032x", time.Now().UnixNano()), Home: home, Host: home + ".example", From: from.self, To: to.self, State: store.TransferDone, Started: 1}
-	for _, one := range all {
-		if one.ID == home {
-			must(t, errors.Join(from.rows.Delete(home), from.rows.Remove(home)))
-		}
-	}
-	var at []string
-	known, err := from.rows.Credentials()
-	must(t, err)
-	for _, c := range known {
-		if c.Home == home && c.By == from.self {
-			at = append(at, c.Node)
-		}
-	}
-	to.has(home)
-	to.owns(home, to.self)
-	must(t, errors.Join(from.rows.AddTransfer(row), to.rows.AddTransfer(row), to.rows.Inherit(home, to.self, at)))
+	return text
 }
 
-// A home that went to another node is that one's to place where it keeps something, once
-// the node that it left has said so, and that one has it deleted there too.
+func (n *node) book() *places.Book { return n.Book.(*places.Book) }
+
+// parts has the last of the home go from the node, which it went from to the other.
+func (n *node) parts(home, to string, last int64) {
+	n.Helper()
+	must(n.T, errors.Join(n.rows.Follows(home, n.self, to, last), n.rows.Move(home, store.Removed), n.rows.Remove(home)))
+}
+
+// goes has the home be the node to's by a transfer, as the two write that down, and by its
+// claim.
+func goes(t *testing.T, home string, from, to *node) {
+	t.Helper()
+	trust(t, from, to)
+	last := from.lastOf(home)
+	from.claims(home, last, to.self)
+	must(t, errors.Join(from.rows.Move(home, store.Moving), from.book().Passes(t.Context(), home, to.self, last)))
+	to.has(home)
+	must(t, errors.Join(to.rows.Move(home, store.Moving), to.book().Takes(t.Context(), home, from.self, last)))
+	to.claims(home, last+1, "")
+	must(t, to.rows.Move(home, store.Closed))
+	from.parts(home, to.self, last)
+}
+
+// taken has the home be the node to's since it took it over from the other, which knows of
+// nothing yet.
+func taken(t *testing.T, home string, from, to *node) (last int64) {
+	t.Helper()
+	trust(t, from, to)
+	last = from.lastOf(home)
+	to.has(home)
+	to.claims(home, last+1, "")
+	must(t, to.book().Takes(t.Context(), home, from.self, 0))
+	return last
+}
+
+// A home that went to another node is that one's to place where it keeps something from the
+// moment that it asks, by what the node that it left has signed. That one may be gone by
+// then, and says nothing of the home any more. The next has it deleted there too.
 func TestAHomeThatWentToAnotherNodeKeepsItsDisks(t *testing.T) {
 	t.Parallel()
 	a, k := remote(t)
 	b := begins(t, "b", 0)
-	trust(t, a, b)
 	trust(t, b, k)
-	b.sees()
 	goes(t, home, a, b)
-	asks := b.opened(home)
-	asks.is("before it is handed on", asks.place(question{node: k.self}), unavailable, nil)
-	// The node that keeps it is away for a while, and nobody waits for that.
-	k.ends()
 	a.settle(t.Context())
-	a.settle(t.Context())
-	if lines(a.log.String(), "does not know yet that a home is another node's") != 1 || a.credential(home, k).Home == "" {
-		t.Errorf("it is given up, or that is not said once\n%s", a.log)
-	}
-	// By the next cyfr-hostd as well.
-	a.ends()
-	a.opens()
-	k.opens()
 	before := k.credential(home, k)
-	a.settle(t.Context())
-	if is := k.credential(home, k); is.By != b.self || is.Epoch <= before.Epoch || is.Live {
-		t.Errorf("it is written down as %+v, after %+v", is, before)
-	}
-	if got := a.credential(home, k); got.Home != "" {
-		t.Errorf("it is owed still: %+v", got)
+	if before.By != a.self {
+		t.Fatalf("it is written down as %+v before anybody asked", before)
 	}
 	b.sees()
+	asks := b.opened(home)
 	asks.is("where its disk is", asks.place(question{node: k.self}), placed, k)
-	if !k.isKept(home) {
-		t.Error("what it keeps went")
+	now := k.credential(home, k)
+	if now.By != b.self || now.Epoch <= before.Epoch || !now.Live || now.Opening != b.lastOf(home) || !k.isKept(home) {
+		t.Errorf("it is written down as %+v, after %+v, and kept: %v", now, before, k.isKept(home))
 	}
 	// Nothing that the node it left says is heeded any more, of any epoch.
-	now := k.credential(home, k)
-	for _, kind := range []string{asksRevoke, asksForget, asksHandoff, asksProvision} {
-		text, err := a.says(k.self, kind, home, ask{Once: "x", Epoch: now.Epoch + 5, To: a.self, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+	for _, kind := range []string{asksRevoke, asksForget, asksProvision} {
+		text, err := a.says(k.self, kind, home, ask{Once: "x", Epoch: now.Epoch + 5, Handovers: [][]byte{signs(t, a, home, b.self, 3)}, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
 		must(t, err)
-		if is, err := a.sent(k, text); err != nil || kind != asksRevoke && kind != asksHandoff && is.Is != others || k.credential(home, k) != now || k.knows(home) == "" {
+		if is, err := a.sent(k, text); err != nil || is.Is != others || k.credential(home, k) != now || k.knows(home) == "" {
 			t.Errorf("%s: it is answered %+v, %v", kind, is, err)
 		}
 	}
@@ -570,18 +576,44 @@ func TestAHomeThatWentToAnotherNodeKeepsItsDisks(t *testing.T) {
 	b.over(asks.opening)
 	b.settle(t.Context())
 	defer k.passes()()
-	must(t, a.Forget(t.Context(), home))
-	if !k.isKept(home) {
-		t.Error("the node it left deleted it")
-	}
 	must(t, b.Forget(t.Context(), home))
-	if k.isKept(home) {
+	if k.isKept(home) || b.credential(home, k).Home != "" {
 		t.Error("it is kept still")
 	}
 }
 
-// Two moves in a row, of which the node that keeps the disks hears late and in the wrong
-// order: it is told whose the home is, by its claim, and not whose it was.
+// The node that a home came to says at once whose it is by now, wherever it keeps something:
+// what it was known by there before ends with that, and what the node before signs or says is
+// old by then. One that is away hears it when it is back.
+func TestANodeSaysWhoseAHomeIsThatCameToIt(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	a.sees()
+	asks := a.opened(home)
+	asks.is("it is open", asks.place(question{node: k.self}), placed, k)
+	k.ends()
+	goes(t, home, a, b)
+	b.settle(t.Context())
+	if is := b.credential(home, k); !is.Live {
+		t.Errorf("it is given up: %+v", is)
+	}
+	b.ends()
+	b.opens()
+	k.opens()
+	b.settle(t.Context())
+	if is := k.credential(home, k); is.By != b.self || is.Live || k.knows(home) != "" || !k.isKept(home) || is.Opening != b.lastOf(home) {
+		t.Errorf("it is %+v there, known by %q", is, k.knows(home))
+	}
+	if is := b.credential(home, k); is.Live || is.Home == "" {
+		t.Errorf("it is told again, or is forgotten: %+v", is)
+	}
+}
+
+// Two moves in a row, of which the node that keeps the disks heard nothing: it follows what
+// each node signed to the last. What the one between had to say is of no use to it any more,
+// and nor is it to the first once the home is back there.
 func TestAHomeThatWentOnIsTheLastNodesInTheEnd(t *testing.T) {
 	t.Parallel()
 	a, k := remote(t)
@@ -590,66 +622,221 @@ func TestAHomeThatWentOnIsTheLastNodesInTheEnd(t *testing.T) {
 	trust(t, c, k)
 	goes(t, home, a, b)
 	goes(t, home, b, c)
-	b.settle(t.Context())
-	if is := k.credential(home, k); is.By != a.self {
-		t.Errorf("it is %+v by the word of one that it was not", is)
-	}
-	a.settle(t.Context())
+	c.settle(t.Context())
 	if is := k.credential(home, k); is.By != c.self {
 		t.Errorf("it is %+v", is)
 	}
-	// It is not asked at every turn, and is once it is time.
 	b.settle(t.Context())
-	if b.credential(home, k).Home == "" {
-		t.Error("it is asked again at once")
-	}
-	b.clock.goes(handsAgain)
-	b.settle(t.Context())
-	if is := k.credential(home, k); is.By != c.self || b.credential(home, k).Home != "" {
-		t.Errorf("it is %+v, or is owed still", is)
-	}
-	// It comes back, and is the first one's again.
-	trust(t, a, k)
+	old, err := c.Book.Handovers(t.Context(), home)
+	must(t, err)
+	// It comes back, and is the first one's again, wherever that was heard.
 	goes(t, home, c, a)
-	c.settle(t.Context())
+	a.settle(t.Context())
+	is := k.credential(home, k)
+	if is.By != a.self {
+		t.Errorf("it is %+v", is)
+	}
+	for _, one := range []*node{b, c} {
+		for _, kind := range []string{asksForget, asksRevoke, asksProvision} {
+			text, err := one.says(k.self, kind, home, ask{Once: "x", Epoch: 99, Opening: 99, Handovers: old, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: gib, Processors: 1})
+			must(t, err)
+			if got, err := one.sent(k, text); err != nil || got.Is != others || k.credential(home, k) != is || !k.isKept(home) {
+				t.Errorf("%s by %s, with what was signed before it came back: %+v, %v", kind, one.name, got, err)
+			}
+		}
+	}
 	a.sees()
 	asks := a.opened(home)
 	asks.is("it is back", asks.place(question{node: k.self}), placed, k)
-	a.settle(t.Context())
-	if k.knows(home) == "" {
-		t.Error("a home that is back is handed on again")
+}
+
+// A node that was away while a home went to another and came back goes by what it heard last:
+// it takes the word of the one between, by what was signed for that one then. That ends as
+// the node that has the home reaches it, and does not begin where its operator says that the
+// one between is trusted no more.
+func TestANodeThatWasAwayGoesByWhatItHeardLast(t *testing.T) {
+	t.Parallel()
+	for what, trusted := range map[string]bool{"the one between is trusted": true, "it is trusted no more": false} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			a, k := remote(t)
+			b := begins(t, "b", 0)
+			trust(t, b, k)
+			k.ends()
+			goes(t, home, a, b)
+			old, err := b.Book.Handovers(t.Context(), home)
+			must(t, err)
+			goes(t, home, b, a)
+			k.opens()
+			if !trusted {
+				must(t, k.Untrust(t.Context(), b.self))
+			}
+			before := k.credential(home, k)
+			says := func() (reply, error) {
+				text, err := b.says(k.self, asksRevoke, home, ask{Once: "x", Epoch: 50, Opening: 4, Handovers: old})
+				must(t, err)
+				return b.sent(k, text)
+			}
+			is, err := says()
+			if now := k.credential(home, k); trusted && (err != nil || is.Is != done || now.By != b.self) || !trusted && (err == nil || now != before) {
+				t.Errorf("it is answered %+v, %v, and is %+v there", is, err, now)
+			}
+			a.settle(t.Context())
+			now := k.credential(home, k)
+			if now.By != a.self || now.Opening != a.lastOf(home) || !k.isKept(home) {
+				t.Errorf("once the node that has the home has reached it, it is %+v", now)
+			}
+			if is, err := says(); err == nil && is.Is != others || k.credential(home, k) != now {
+				t.Errorf("after that it is answered %+v, %v", is, err)
+			}
+		})
 	}
 }
 
-// A home went to another node, and is this one's again since that was lost: a transfer that
-// once was says nothing. What it keeps at a third is this one's to have deleted as it removes
-// the home, and is handed to nobody meanwhile.
+// A home went to another node, and is this one's again since that was lost. That one signed
+// nothing: what the home keeps at a third is this one's only where it had not heard of the
+// other, or once its operator says so. Until then the home is not gone, and it is said why.
 func TestAHomeThatWasTakenBackIsRemovedWhereverItKeepsSomething(t *testing.T) {
+	t.Parallel()
+	for what, heard := range map[string]bool{"it was placed there meanwhile": true, "it was not": false} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			a, k := remote(t)
+			b := begins(t, "b", 0)
+			trust(t, b, k)
+			goes(t, home, a, b)
+			if heard {
+				b.settle(t.Context())
+			}
+			taken(t, home, b, a)
+			must(t, a.rows.Delete(home))
+			defer k.passes()()
+			err := a.Forget(t.Context(), home)
+			if heard {
+				if err == nil || !strings.Contains(err.Error(), k.self) || !strings.Contains(err.Error(), "node rebind "+home+" "+a.self) || !k.isKept(home) {
+					t.Fatalf("it is gone, or nobody is told what to do: %v", err)
+				}
+				must(t, k.Rebind(t.Context(), home, a.self))
+				err = a.Forget(t.Context(), home)
+			}
+			if err != nil || k.isKept(home) {
+				t.Errorf("it is kept still: %v", err)
+			}
+		})
+	}
+}
+
+// The node that a home was taken over from is back, and signs it over then. Whoever took it
+// over knew from the storage where it keeps something, and has it deleted there with no
+// operator's word. Before that the removal says which node keeps it.
+func TestAHomeThatWasTakenOverIsRemovedWhereverItKeepsSomething(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	last := taken(t, home, a, b)
+	if is := b.credential(home, k); is.Home == "" {
+		t.Error("it is not known there where the home keeps something")
+	}
+	must(t, b.rows.Delete(home))
+	defer k.passes()()
+	if err := b.Forget(t.Context(), home); err == nil || !strings.Contains(err.Error(), k.self) || !strings.Contains(err.Error(), "node rebind") || !k.isKept(home) {
+		t.Errorf("before the first is back: %v", err)
+	}
+	must(t, a.book().Passes(t.Context(), home, b.self, last))
+	a.parts(home, b.self, last)
+	must(t, b.Forget(t.Context(), home))
+	if k.isKept(home) {
+		t.Error("it is kept still")
+	}
+}
+
+// What the nodes before signed is not to be had for now, or was never signed: no place is
+// given where the home is known by another's word, and that is said. It is once it is there.
+func TestNoHomeIsPlacedByAnothersWordWithoutWhatThatOneSigned(t *testing.T) {
 	t.Parallel()
 	a, k := remote(t)
 	b := begins(t, "b", 0)
 	trust(t, b, k)
 	goes(t, home, a, b)
-	a.settle(t.Context())
-	must(t, k.Rebind(t.Context(), home, a.self))
-	a.has(home)
-	a.owns(home, a.self)
+	b.sees()
+	asks := b.opened(home)
+	was := k.credential(home, k)
+	bucket := bucketOf(t)
+	bucket.Breaks(func(r *http.Request) int {
+		if strings.Contains(r.URL.Path, "/places/") {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	asks.is("the storage does not say", asks.place(question{node: k.self}), unavailable, nil)
+	if err := b.Forget(t.Context(), home); err == nil {
+		t.Error("it is removed all the same")
+	}
+	if k.credential(home, k) != was || !k.isKept(home) || !strings.Contains(b.log.String(), "what that one signed is not to be had") {
+		t.Errorf("it is %+v there; it wrote down\n%s", k.credential(home, k), b.log)
+	}
+	bucket.Breaks(nil)
+	asks.is("it does", asks.place(question{node: k.self}), placed, k)
+}
+
+// Whoever has the home next is to know each node at which it may keep something. So that
+// stands beside its claim before anything of it is there, and where it cannot nothing is.
+func TestWhereAHomeIsPlacedStandsBesideItsClaimBefore(t *testing.T) {
+	t.Parallel()
+	a, k := pair(t, 2)
+	a.claims(home, 1, "")
 	a.sees()
 	asks := a.opened(home)
-	asks.is("it is back", asks.place(question{node: k.self}), placed, k)
-	a.over(asks.opening)
-	a.settle(t.Context())
-	// As it is while it is removed.
+	bucket := bucketOf(t)
+	page := "group/places/" + home
+	var written atomic.Bool
+	bucket.Breaks(func(r *http.Request) int {
+		if !written.Load() && r.Method == http.MethodPut && strings.HasSuffix(r.URL.Path, page) {
+			return http.StatusServiceUnavailable
+		}
+		return 0
+	})
+	asks.is("it is not written down", asks.place(question{node: k[0].self}), unavailable, nil)
+	if k[0].credential(home, k[0]) != (store.Credential{}) || a.credential(home, k[0]) != (store.Credential{}) || k[0].knows(home) != "" {
+		t.Error("something is there all the same")
+	}
+	written.Store(true)
+	var writes atomic.Int64
+	bucket.Sees(func(key string, _ []byte) {
+		if key == page {
+			if is := k[0].credential(home, k[0]); writes.Add(1) == 1 && is.Home != "" {
+				t.Errorf("it is there first: %+v", is)
+			}
+		}
+	})
+	for range 2 {
+		asks.is("it is", asks.place(question{node: k[0].self}), placed, k[0])
+	}
+	if many := writes.Load(); many != 1 {
+		t.Errorf("it is written %d times", many)
+	}
+	// Once another has the home by its claim nothing more is written by this one, and it is
+	// placed on no other node.
+	b := begins(t, "b", 0)
+	taken(t, home, a, b)
+	writes.Store(0)
+	asks.is("on another, once the home is another's", asks.place(question{node: k[1].self}), unavailable, nil)
+	if writes.Load() != 0 || k[1].credential(home, k[1]) != (store.Credential{}) {
+		t.Error("it is written down, or something is there")
+	}
+	if nodes := b.credential(home, k[0]); nodes.Home == "" {
+		t.Error("the other does not know of the first")
+	}
+}
+
+// hostd.db was put back to before the home was placed there: it keeps something there all the
+// same, by what stands beside its claim, and is not gone before that is.
+func TestAHomeWhoseNodeForgotWhereItKeepsSomethingIsRemovedThere(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	must(t, a.rows.Forgot(home, k.self, a.self))
 	must(t, a.rows.Delete(home))
-	a.settle(t.Context())
-	if is := k.credential(home, k); is.By != a.self || a.credential(home, k).Home == "" {
-		t.Fatalf("it is handed on: %+v", is)
-	}
-	k.ends()
-	if err := a.Forget(t.Context(), home); err == nil || !strings.Contains(err.Error(), k.self) {
-		t.Errorf("the node does not answer, and is not named: %v", err)
-	}
-	k.opens()
 	defer k.passes()()
 	must(t, a.Forget(t.Context(), home))
 	if k.isKept(home) {
@@ -657,34 +844,92 @@ func TestAHomeThatWasTakenBackIsRemovedWhereverItKeepsSomething(t *testing.T) {
 	}
 }
 
-// Whose a home is by now is not known: no node is told anything of it before it is.
-func TestNoHomeIsHandedOnWithoutItsClaim(t *testing.T) {
+// The node that keeps a disk of the home has the last of a standby still to take away. It
+// says so for as long, and nobody takes that for more: the home is placed there once it is
+// done, by what was signed.
+func TestANodeThatIsStillToForgetAHomeIsAskedAgain(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	k.has(home)
+	must(t, k.rows.Move(home, store.Removed))
+	goes(t, home, a, b)
+	b.settle(t.Context())
+	b.sees()
+	asks := b.opened(home)
+	asks.is("while it is", asks.place(question{node: k.self}), unavailable, nil)
+	if err := b.Forget(t.Context(), home); err == nil || !strings.Contains(err.Error(), "it has the home itself") {
+		t.Errorf("it is removed: %v", err)
+	}
+	must(t, k.rows.Remove(home))
+	b.settle(t.Context())
+	asks.is("once it is", asks.place(question{node: k.self}), placed, k)
+	if is := k.credential(home, k); is.By != b.self || !k.isKept(home) {
+		t.Errorf("it is %+v there", is)
+	}
+}
+
+// A node that stood by for a home, or was to have it, and never kept anything of it, is as
+// any other to whoever has the home since.
+func TestAHomeIsPlacedWhereItOnceWasToCome(t *testing.T) {
+	t.Parallel()
+	a, all := pair(t, 1)
+	k := all[0]
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	a.claims(home, 1, "")
+	row := store.Home{ID: home, Host: home + ".example", State: store.Standby, UIDCyfrd: 61_000, UIDTeller: 61_001, Folder: "/srv/" + home, Replicated: true}
+	stand := store.Stand{ID: "s1", Home: home, Host: row.Host, Primary: a.self, Node: k.self, State: store.StandbyStanding, Started: 1}
+	must(t, k.rows.StandBy(row, false, nil, stand, a.key.Public()))
+	must(t, errors.Join(k.rows.Move(home, store.Removed), k.rows.Remove(home)))
+	stand.State = store.StandbyCleared
+	must(t, k.rows.MoveStand(stand))
+	goes(t, home, a, b)
+	b.sees()
+	asks := b.opened(home)
+	asks.is("the node that has it now", asks.place(question{node: k.self}), placed, k)
+}
+
+// The node by whose word a home is known where it keeps something is trusted no more there:
+// what it signed counts for nothing any more. Which homes that is of is known, and each is
+// the next node's once the operator says so.
+func TestWhatIsKeptByTheWordOfANodeThatLeftIsForTheOperatorToSay(t *testing.T) {
 	t.Parallel()
 	a, k := remote(t)
 	b := begins(t, "b", 0)
 	trust(t, b, k)
 	goes(t, home, a, b)
-	for what, change := range map[string]func(*claims){
-		"it does not answer": func(c *claims) { c.fails = errors.New("the storage is silent") },
-		"it is nobody's":     func(c *claims) { c.of[home] = "" },
-		"it is this node's":  func(c *claims) { c.of[home] = a.self },
-	} {
-		c := a.claims()
-		c.mu.Lock()
-		change(c)
-		c.mu.Unlock()
-		a.settle(t.Context())
-		if is := k.credential(home, k); is.By != a.self || a.credential(home, k).Home == "" {
-			t.Errorf("%s: it is handed on: %+v", what, is)
-		}
-		c.mu.Lock()
-		c.fails = nil
-		c.mu.Unlock()
+	k.has("bbbbbbbbbbbbbbbb")
+	must(t, k.Untrust(t.Context(), a.self))
+	kept, err := Kept(k.rows, k.locus, k.self, a.self)
+	if must(t, err); !slices.Equal(kept, []string{home, other}) {
+		t.Errorf("it is of %v", kept)
 	}
-	a.owns(home, b.self)
-	a.settle(t.Context())
-	if is := k.credential(home, k); is.By != b.self {
-		t.Errorf("it is not handed on: %+v", is)
+	if kept, err := Kept(k.rows, k.locus, k.self, b.self); err != nil || len(kept) != 0 {
+		t.Errorf("of the other it is of %v, %v", kept, err)
+	}
+	b.sees()
+	asks := b.opened(home)
+	asks.is("before it is said", asks.place(question{node: k.self}), unavailable, nil)
+	if err := b.Forget(t.Context(), home); err == nil || !k.isKept(home) {
+		t.Errorf("it is deleted: %v", err)
+	}
+	must(t, k.Rebind(t.Context(), home, b.self))
+	asks.is("once it is", asks.place(question{node: k.self}), placed, k)
+}
+
+// Of as many nodes as a home has a handover of, what each signed is shown in one question.
+func TestAsManyHandoversAsThereAreFitAQuestion(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	shown := make([][]byte, 0, identity.MostHandovers)
+	for range identity.MostHandovers {
+		shown = append(shown, signs(t, a, home, strings.Repeat("f", 32), 1<<53-1))
+	}
+	text, err := a.says(k.self, asksProvision, home, ask{Once: strings.Repeat("0", 32), Epoch: 1 << 52, Secret: control.Secret(strings.Repeat("0a", 32)), Memory: 1 << 52, Processors: 1 << 10, Opening: 1 << 52, Handovers: shown})
+	if must(t, err); len(text) > mostSaid {
+		t.Errorf("it takes %d bytes, and %d is the most", len(text), mostSaid)
 	}
 }
 
@@ -709,8 +954,9 @@ func TestAHomeThatWentToWhereItsDisksAreHasThem(t *testing.T) {
 	goes(t, home, a, k)
 	mine := k.locus.Admit(store.Home{ID: home})
 	a.settle(t.Context())
-	if k.knows(home) != string(mine.Secret) || !k.isKept(home) || a.credential(home, k).Home != "" {
-		t.Error("it is not known by its own opening, lost what it keeps, or is owed still")
+	k.settle(t.Context())
+	if k.knows(home) != string(mine.Secret) || !k.isKept(home) {
+		t.Error("it is not known by its own opening, or lost what it keeps")
 	}
 }
 

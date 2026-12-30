@@ -93,6 +93,9 @@ func TestAHomeGoesToAnotherDaemonWhateverIsKilled(t *testing.T) {
 		"shipped": {func(r *http.Request, body []byte) bool {
 			return r.Method == http.MethodPut && bytes.Contains(body, []byte(`"offered_to"`))
 		}, "shipped", "preparing", http.StatusServiceUnavailable},
+		"offered": {func(r *http.Request, _ []byte) bool {
+			return r.Method == http.MethodPut && strings.HasPrefix(r.URL.Path, prefix+"places/")
+		}, "handed_off", "preparing", http.StatusServiceUnavailable},
 		"handed over": {puts("handed_off"), "handed_off", "preparing", http.StatusServiceUnavailable},
 		"claimed":     {puts("claimed"), "handed_off", "claimed", http.StatusServiceUnavailable},
 		"routed":      {puts("routed"), "claimed", "routed", http.StatusServiceUnavailable},

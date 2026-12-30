@@ -167,11 +167,14 @@ func (n *node) Trust(id, _, at string) error {
 	return n.do(strings.TrimSpace("trust "+at), id)
 }
 
-func (n *node) Untrust(_ context.Context, id string) error {
+func (n *node) Untrust(_ context.Context, id string) ([]string, error) {
 	if id == unknownNode {
-		return store.ErrMoves
+		return nil, store.ErrMoves
 	}
-	return n.do("untrust", id)
+	if id == handedOver {
+		return []string{one, two}, n.do("untrust", id)
+	}
+	return nil, n.do("untrust", id)
 }
 
 func (n *node) Rebind(_ context.Context, home, node string) error {

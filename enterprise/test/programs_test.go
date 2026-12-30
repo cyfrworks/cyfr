@@ -337,7 +337,6 @@ func (l *locus) Forget(context.Context, store.Home) error {
 	return l.fails
 }
 func (l *locus) Keeps(context.Context, store.Home, bool) (bool, error) { return false, nil }
-func (l *locus) Owned(store.Home) error                                { return nil }
 func (l *locus) Kept(_ context.Context, home store.Home) (string, error) {
 	return "/locus/kept/" + home.ID, nil
 }

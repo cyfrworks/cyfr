@@ -23,6 +23,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/operator"
 	"github.com/cyfrworks/cyfr/enterprise/internal/place"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/route"
 	"github.com/cyfrworks/cyfr/enterprise/internal/standby"
@@ -75,6 +76,8 @@ type hosting struct {
 	// command's, and of a node that started while a restore was under way.
 	root  string
 	group *replica.Group
+	// book is where its homes keep something on other nodes, beside their claims in that.
+	book *places.Book
 	// waits is a node that would have to do with others, and does not: homes were held for a
 	// restore as it started.
 	waits     bool
@@ -102,7 +105,7 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 	}()
 	h.witness = &witness.Witness{Rows: h.rows, Log: says}
 	o.host.Witness = h.witness
-	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says, Whose: h.whose}
+	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says}
 	if locus.Folder == "" {
 		locus.Folder = filepath.Join(o.root, "locus")
 	}
@@ -121,14 +124,21 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 	if err := place.Hold(h.rows, locus); err != nil {
 		return nil, err
 	}
+	if h.group, err = o.stores(ctx, alone, says); err != nil {
+		return nil, err
+	}
+	if h.group != nil {
+		own, err := identity.Load(o.root)
+		if err != nil {
+			return nil, err
+		}
+		h.book = &places.Book{Key: own, Group: h.group, Rows: h.rows, Log: says}
+	}
 	if err := h.joins(o, alone, says); err != nil {
 		return nil, err
 	}
 	// Where homes have no Locus too: they may have had one before.
 	o.host.Locus = locus
-	if h.group, err = o.stores(ctx, alone, says); err != nil {
-		return nil, err
-	}
 	h.made = &route.ACME{Folder: filepath.Join(o.root, "certs"), Directory: o.acme, Email: o.email, Names: h, Log: says}
 	if err := o.finds(alone); err != nil {
 		return nil, err
@@ -180,31 +190,6 @@ func (h *hosting) sweeps(runs bool) error {
 	return nil
 }
 
-// whose fails, by *store.Elses, unless what is kept on this machine under the id of a home
-// of this node's is the home's.
-func (h *hosting) whose(home string) error {
-	own, err := h.Identity()
-	if err != nil {
-		return err
-	}
-	return h.rows.Owns(home, own.ID)
-}
-
-// owner is the node that has the home by its claim, or empty where none does.
-func (h *hosting) owner(ctx context.Context, home string) (string, error) {
-	if h.group == nil {
-		return "", errNoGroup
-	}
-	claim, _, err := h.group.Claim(ctx, home)
-	if err != nil || claim == nil || claim.Retired {
-		return "", err
-	}
-	return claim.Owner, nil
-}
-
-// errNoGroup is of a node that is started with no object storage.
-var errNoGroup = errors.New("this cyfr-hostd is started with no object storage, where a home's claim says whose it is: `cyfr-hostd serve --replica-bucket` names it")
-
 // kvm is what runs virtual machines on a machine that can, and proc where the kernel
 // says what runs: each the machine's, or a test's.
 var kvm, proc = "/dev/kvm", "/proc"
@@ -224,7 +209,7 @@ func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: says, Places: o.places, Host: o.kvmHost, Owner: h.owner}
+	config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: says, Places: o.places, Host: o.kvmHost, Book: h.pages()}
 	if o.kvm != "" {
 		machine := &place.Machine{Locus: h.locus, Memory: o.kvmMemory, Asleep: o.asleep, Device: kvm, Proc: proc}
 		if err := machine.Sees(); err != nil {
@@ -248,6 +233,15 @@ func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
 	return nil
 }
 
+// pages is where the homes keep something, as it stands beside their claims, or nothing on a
+// node that is started with no object storage.
+func (h *hosting) pages() place.Book {
+	if h.book == nil {
+		return nil
+	}
+	return h.book
+}
+
 // Forget has what a home that is removed keeps on other nodes be deleted there, also by a
 // cyfr-hostd that places no home any more, or a command while none serves: it may have
 // been placed before.
@@ -258,7 +252,7 @@ func (h *hosting) Forget(ctx context.Context, home string) error {
 		if err != nil {
 			return err
 		}
-		if pool, err = place.New(place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: h.says}); err != nil {
+		if pool, err = place.New(place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: h.says, Book: h.pages()}); err != nil {
 			return err
 		}
 	}
@@ -339,6 +333,18 @@ func (o *options) finds(alone bool) error {
 	return o.keep()
 }
 
+// Replicate has it stand beside the home's claim too where the home keeps something, which it
+// may have been placed at before it had one.
+func (h *hosting) Replicate(ctx context.Context, id string) error {
+	if err := h.Node.Replicate(ctx, id); err != nil || h.book == nil {
+		return err
+	}
+	if err := h.book.Adds(ctx, id); err != nil {
+		return fmt.Errorf("the home is kept in object storage, and where it keeps something on other nodes is not written down there yet: %w", err)
+	}
+	return nil
+}
+
 // Remove takes the certificate of a home that is gone away with it.
 func (h *hosting) Remove(ctx context.Context, id string) error {
 	if err := h.Node.Remove(ctx, id); err != nil {
@@ -368,10 +374,10 @@ func (h *hosting) moves(says *slog.Logger) error {
 	}
 	own, err := identity.Load(h.root)
 	if err == nil {
-		h.transfers, err = transfer.Start(transfer.Config{Key: own, Homes: h, Rows: h.rows, Witness: h.witness, Group: h.group, Log: says})
+		h.transfers, err = transfer.Start(transfer.Config{Key: own, Homes: h, Rows: h.rows, Book: h.book, Witness: h.witness, Group: h.group, Log: says})
 	}
 	if err == nil {
-		h.standbys, err = standby.Start(standby.Config{Key: own, Homes: h, Rows: h.rows, Witness: h.witness, Group: h.group, Log: says})
+		h.standbys, err = standby.Start(standby.Config{Key: own, Homes: h, Rows: h.rows, Book: h.book, Witness: h.witness, Group: h.group, Log: says})
 	}
 	return err
 }
@@ -408,15 +414,23 @@ func (h *hosting) Nodes() ([]place.Listed, error) {
 	return place.List(h.rows)
 }
 
-// Untrust has no home of the node's be known to the Locus here either.
-func (h *hosting) Untrust(ctx context.Context, id string) error {
+// Untrust has no home of the node's be known to the Locus here either. kept are the homes of
+// which something stays here that is nobody's before the operator says whose: it was there by
+// that node's word, by which nothing is signed over any more.
+func (h *hosting) Untrust(ctx context.Context, id string) (kept []string, err error) {
+	own, err := h.Identity()
+	if err != nil {
+		return nil, err
+	}
 	if h.pool != nil {
-		return h.pool.Untrust(ctx, id)
+		err = h.pool.Untrust(ctx, id)
+	} else if err = place.Untrust(ctx, h.rows, h.pages(), id); err == nil && h.Alone {
+		err = h.sweeps(true)
 	}
-	if err := h.rows.Untrust(id); err != nil || !h.Alone {
-		return err
+	if err != nil {
+		return nil, err
 	}
-	return h.sweeps(true)
+	return place.Kept(h.rows, h.locus, own.ID, id)
 }
 
 func (h *hosting) Rebind(ctx context.Context, home, node string) error {

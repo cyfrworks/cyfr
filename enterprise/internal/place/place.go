@@ -44,6 +44,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/letters"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
+	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
 
@@ -71,21 +72,32 @@ type Rows interface {
 	Nodes() ([]store.Node, error)
 	Trusted(node string) (ed25519.PublicKey, error)
 	Known(home, node string) (c store.Credential, is bool, err error)
-	Untrust(node string) error
+	Emptying
 	Report(store.Node) (written bool, err error)
 	Credentials() ([]store.Credential, error)
 	Draw(home, node, by string, after int64) (epoch int64, err error)
 	Withdraw(home, node string, after int64) (epoch int64, err error)
 	Ended(home, node string) error
-	Heed(c store.Credential, key ed25519.PublicKey) error
+	Heed(c store.Credential, key ed25519.PublicKey, kept bool, shown [][]byte) error
 	Forgot(home, node, by string) error
-	Whose(home, node, by string, kept bool) error
-	Handed(by string) ([]store.Credential, error)
-	Hand(c store.Credential, key ed25519.PublicKey, to string) error
+	Whose(home, node, by string, kept bool, shown [][]byte) error
 	Binding
 	Drain() (store.Drain, error)
 	SetDrain(store.Drain) error
 	NextEpoch(least int64) (int64, error)
+}
+
+// Book is where the homes that are kept in the group's object storage keep something, as it
+// stands beside each one's claim (internal/places).
+type Book interface {
+	// Adds has it stand there that the home may keep something at the nodes from now on,
+	// beside all that is written down here. It is replica.ErrElsewhere for a home that is
+	// not this node's by its claim.
+	Adds(ctx context.Context, home string, nodes ...string) error
+	// Drops has it stand there no more, of nodes that have said that nothing is there.
+	Drops(ctx context.Context, home string, nodes ...string) error
+	// Handovers are what the nodes that had the home before signed.
+	Handovers(ctx context.Context, home string) ([][]byte, error)
 }
 
 // Config is what a node has to do with places.
@@ -96,9 +108,9 @@ type Config struct {
 	Log   *slog.Logger
 	// Places is whether this node's homes may ask for a place.
 	Places bool
-	// Owner is the node that has a home now, by the home's claim, or empty where none does.
-	// It fails where no claim is to be read.
-	Owner func(ctx context.Context, home string) (string, error)
+	// Book is nil on a node that is started with no object storage: none of its homes was
+	// ever another's then, nor will be.
+	Book Book
 	// Gauge measures this machine, or is nil where it runs no virtual machines for the
 	// group. Host is then where homes of other nodes dial its Locus.
 	Gauge Gauge
@@ -127,8 +139,6 @@ type Pool struct {
 	// seats are the homes at the nodes, by both, and openings those that may ask.
 	seats    map[seat]*seated
 	openings []*opening
-	// after is when a node is told again whose a home is by now, where it was told in vain.
-	after map[seat]time.Time
 	// saidOnce is what was written down and is not again before it was otherwise.
 	saidOnce map[string]bool
 	// strangers are the nodes that were written down as not trusted.
@@ -174,7 +184,7 @@ func (p *Pool) begin(home, folder string) (*opening, error) {
 // here on, and nothing is asked of any node before Start. Whether the Locus lets any home
 // in is said before that (Hold).
 func New(config Config) (*Pool, error) {
-	p := &Pool{Config: config, self: config.Key.ID(), owes: make(chan struct{}, 1), fresh: map[string]time.Time{}, seats: map[seat]*seated{}, after: map[seat]time.Time{}, saidOnce: map[string]bool{}, strangers: map[string]bool{}}
+	p := &Pool{Config: config, self: config.Key.ID(), owes: make(chan struct{}, 1), fresh: map[string]time.Time{}, seats: map[seat]*seated{}, saidOnce: map[string]bool{}, strangers: map[string]bool{}}
 	if p.Now == nil {
 		p.Now = time.Now
 	}
@@ -529,7 +539,9 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 		had, secret = false, control.Secret(hex.EncodeToString(drawn[:]))
 		p.forgets(o, node, one)
 		q.Secret = secret
-		is, epoch, err = p.tells(ctx, o.home, node, asksProvision, q, func(after int64) (int64, error) { return p.Rows.Draw(o.home, node, p.self, after) })
+		if err = p.lists(ctx, o.home, node); err == nil {
+			is, epoch, err = p.tells(ctx, o.home, node, asksProvision, q, func(after int64) (int64, error) { return p.Rows.Draw(o.home, node, p.self, after) })
+		}
 	}
 	if err == nil && is.Is == done && (!locusdir.IsHost(is.Host) || !locusdir.IsIdentities(is.Identities)) {
 		err = errors.New("it does not say where or who its Locus is")
@@ -571,26 +583,72 @@ func (p *Pool) gives(ctx context.Context, o *opening, node string, q ask) (*cont
 // of the next thing either.
 type unanswered struct{ error }
 
+// row is the home as it is written down.
+func (p *Pool) row(home string) (is store.Home, err error) {
+	all, err := p.Rows.Homes()
+	i := slices.IndexFunc(all, func(row store.Home) bool { return row.ID == home })
+	if err != nil || i < 0 {
+		return is, errors.Join(store.ErrRemoved, err)
+	}
+	return all[i], nil
+}
+
+// lists has it be known that the home keeps something at the node from now on, to whoever
+// has the home next: before there is anything. Where it was placed there before it is.
+func (p *Pool) lists(ctx context.Context, home, node string) error {
+	if _, is, err := p.Rows.Known(home, node); err != nil || is {
+		return err
+	}
+	row, err := p.row(home)
+	if err != nil || !row.Replicated {
+		return err
+	}
+	if p.Book == nil {
+		return errors.New("the home is kept in object storage, and this cyfr-hostd is started with none")
+	}
+	if err := p.Book.Adds(ctx, home, node); err != nil {
+		return fmt.Errorf("where the home keeps something is not written down beside its claim: %w", err)
+	}
+	return nil
+}
+
 // tells says one thing of the home's credential at the node, by the epoch that is drawn
 // for it, and is what comes of it and which epoch that was. Where the node heard a later
 // one than this one knows of, as from this one before its hostd.db was put back, it is
-// said once more by one later than that.
+// said once more by one later than that. Where it knows the home by another's word it is
+// shown, once, what those have signed that had the home before.
 func (p *Pool) tells(ctx context.Context, home, node, kind string, q ask, draws func(after int64) (int64, error)) (is reply, epoch int64, err error) {
-	for range 2 {
+	row, err := p.row(home)
+	if err != nil && !errors.Is(err, store.ErrRemoved) {
+		return is, 0, err
+	}
+	q.Opening = row.Generation
+	for behinds, shows := 0, p.Book != nil; ; {
 		if q.Epoch, err = draws(is.Epoch); err != nil {
 			return is, 0, err
 		}
 		if is, err = p.asks(ctx, node, kind, home, q); err != nil {
 			return is, 0, unanswered{err}
 		}
-		if is.Is != behind {
-			return is, q.Epoch, nil
+		switch {
+		case is.Is == others && shows:
+			shows = false
+			if q.Handovers, err = p.Book.Handovers(ctx, home); err != nil {
+				return is, 0, fmt.Errorf("the home is known there by another node's word, and what that one signed is not to be had: %w", err)
+			}
+			if len(q.Handovers) > 0 {
+				continue
+			}
+		case is.Is == behind:
+			if is.Epoch <= 0 || is.Epoch >= homesock.Greatest {
+				return is, 0, errors.New("it says that it heard an epoch that there is none of")
+			}
+			if behinds++; behinds < 2 {
+				continue
+			}
 		}
-		if is.Epoch <= 0 || is.Epoch >= homesock.Greatest {
-			return is, 0, errors.New("it says that it heard an epoch that there is none of")
-		}
+		return is, q.Epoch, nil
 	}
-	return is, q.Epoch, nil
 }
 
 // givesHere is a place on this very node, whose Locus the home knows by the credential
@@ -711,8 +769,8 @@ func (p *Pool) settles(ctx context.Context) { again(ctx, p.owes, p.settle) }
 
 // settle has each home of this node's be known at no node where nothing of its opening
 // is: after it has closed, after it has left there, after a node did not say what came
-// of it, and after another cyfr-hostd than this one had it be known. And it has each node
-// where a home was that has gone to another node by now know that one for whose it is.
+// of it, after another cyfr-hostd than this one had it be known, and after it has come here,
+// where it may be known by what the node before had it be.
 func (p *Pool) settle(ctx context.Context) {
 	all, err := p.Rows.Credentials()
 	if err != nil {
@@ -720,16 +778,9 @@ func (p *Pool) settle(ctx context.Context) {
 		return
 	}
 	p.news("credentials")
-	handed, err := p.handed(ctx)
-	if err != nil {
-		// Those of which it is known are told of all the same.
-		p.once("owners", "whose some homes are by now is not to be had, and no node is told of those", "why", letters.Printed(err.Error()))
-	} else {
-		p.news("owners")
-	}
 	owed := map[string][]string{}
 	for _, c := range all {
-		if c.By == p.self && (c.Live || handed[seat{c.Home, c.Node}] != "") {
+		if c.By == p.self && c.Live {
 			owed[c.Node] = append(owed[c.Node], c.Home)
 		}
 	}
@@ -738,20 +789,13 @@ func (p *Pool) settle(ctx context.Context) {
 		waits.Go(func() {
 			var failed error
 			for _, home := range homes {
-				of := seat{home, node}
-				says := "a home that has left a node may be known to its Locus still, and it is told so again"
-				does := func() error { return p.takesBack(ctx, of) }
-				if to := handed[of]; to != "" {
-					says = "a node does not know yet that a home is another node's by now, and it is told so again"
-					does = func() error { return p.hands(ctx, of, to) }
-				}
-				err := does()
+				err := p.takesBack(ctx, seat{home, node})
 				if err == nil {
 					continue
 				}
 				failed = err
 				if ctx.Err() == nil {
-					p.once("owed "+node, says, "home", home, "node", node, "why", letters.Printed(err.Error()))
+					p.once("owed "+node, "a home that has left a node may be known to its Locus still, and it is told so again", "home", home, "node", node, "why", letters.Printed(err.Error()))
 				}
 				// What it says of one home it says of no other.
 				if errors.As(err, new(unanswered)) {
@@ -783,7 +827,9 @@ func (p *Pool) takesBack(ctx context.Context, of seat) error {
 	if err != nil {
 		return err
 	}
-	if came.Is != done {
+	// Where the home is the node's own, or known there by another's word, nothing of it is
+	// known there by this one's.
+	if came.Is != done && came.Is != own && came.Is != others {
 		return errors.New("it answers " + came.Is)
 	}
 	return p.Rows.Ended(of.home, of.node)
@@ -856,6 +902,32 @@ func (p *Pool) seals(ctx context.Context) error {
 	return p.runs.seals(ctx)
 }
 
+// Emptying is where it is written down which nodes are trusted.
+type Emptying interface {
+	Emptied(node string) (homes []string, err error)
+	Untrust(node string) error
+}
+
+// Untrust has the node be trusted no more. Where that one said last that nothing is there it
+// stands beside no home's claim any more that the home keeps something at it: whoever has
+// the home next would ask a machine for that which may be gone. book may be nil.
+func Untrust(ctx context.Context, rows Emptying, book Book, node string) error {
+	homes, err := rows.Emptied(node)
+	if err != nil {
+		return err
+	}
+	for _, home := range homes {
+		if book == nil {
+			break
+		}
+		// Of one that is another's by now that is for the other to say.
+		if err := book.Drops(ctx, home, node); err != nil && !errors.Is(err, replica.ErrElsewhere) {
+			return fmt.Errorf("the node is trusted still, since it is not written down that the home %s keeps nothing there: %w", home, err)
+		}
+	}
+	return rows.Untrust(node)
+}
+
 // Untrust has nothing be heeded any more that the node says, none of its homes be known
 // to the Locus here, and nothing be known of it: trusted again it is as a new one.
 func (p *Pool) Untrust(ctx context.Context, node string) error {
@@ -877,7 +949,7 @@ func (p *Pool) Untrust(ctx context.Context, node string) error {
 
 func (p *Pool) untrusts(ctx context.Context, node string) error {
 	if p.runs == nil {
-		return p.Rows.Untrust(node)
+		return Untrust(ctx, p.Rows, p.Book, node)
 	}
 	gives, err := p.runs.takes(ctx)
 	if err != nil {
@@ -889,7 +961,7 @@ func (p *Pool) untrusts(ctx context.Context, node string) error {
 		return err
 	}
 	// With the node's row each of these is live no more.
-	if err := p.Rows.Untrust(node); err != nil {
+	if err := Untrust(ctx, p.Rows, p.Book, node); err != nil {
 		return err
 	}
 	for _, home := range known {

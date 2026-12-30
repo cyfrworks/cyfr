@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,8 +19,9 @@ import (
 
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
-	"github.com/cyfrworks/cyfr/enterprise/internal/place"
+	"github.com/cyfrworks/cyfr/enterprise/internal/places"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -419,7 +421,7 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			}
 			b.host.Locus = locus
 			b.starts()
-			if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public()); err != nil {
+			if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public(), false, nil); err != nil {
 				t.Fatal(err)
 			}
 			has := func(when string) {
@@ -440,15 +442,6 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			free()
 			keeps(t, a, b, home)
 			has("once it has what the teller keeps")
-			// Which of them is whose is asked again where the home is to have it.
-			if err := b.rows.Forgot(home, b.key.ID(), a.key.ID()); err != nil {
-				t.Fatal(err)
-			}
-			b.stands(bucket, home, SilentFor)
-			b.tries(bucket, home, "with what nobody says is its own", "nothing says whose it is", "node rebind "+home)
-			if err := place.Rebind(t.Context(), b.rows, locus, b.key.ID(), home, a.key.ID()); err != nil {
-				t.Fatal(err)
-			}
 			ends(t, &sides{bucket, a, b, home})
 			has("then")
 			if b.state(home) != store.Open {
@@ -488,7 +481,7 @@ func TestANodeDoesNotStandByWithTheDisksOfAnother(t *testing.T) {
 				c := at(t, bucket)
 				trusts(t, b, c)
 				whose = "by the word of the node " + c.key.ID()
-				if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1}, c.key.Public()); err != nil {
+				if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1}, c.key.Public(), false, nil); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -522,7 +515,7 @@ func TestNoHomeIsPlacedWhereWhatItLeftIsStillToGo(t *testing.T) {
 	a.starts()
 	eventually(t, "it knows", func() bool { return a.stand(home).State == store.StandbyTaken }, a)
 	places := func() error {
-		return a.rows.Heed(store.Credential{Home: home, Node: a.key.ID(), By: b.key.ID(), Epoch: 1, Live: true}, b.key.Public())
+		return a.rows.Heed(store.Credential{Home: home, Node: a.key.ID(), By: b.key.ID(), Epoch: 1, Live: true}, b.key.Public(), false, nil)
 	}
 	for _, when := range []string{"before", "once it has begun"} {
 		if err := places(); !errors.Is(err, store.ErrOwn) {
@@ -553,6 +546,125 @@ func (s stuck) Remove(id string) error {
 		return s.Rows.Remove(id)
 	default:
 		return errors.New("the disk says no")
+	}
+}
+
+// signs is what the page has of the nodes that signed the home over, as a node reads it.
+func (s *side) signs(home string) (from []string) {
+	s.Helper()
+	shown, err := s.book.Handovers(s.Context(), home)
+	if err != nil {
+		s.Fatal(err)
+	}
+	for _, text := range shown {
+		is, err := identity.Says(text)
+		if err != nil {
+			s.Fatal(err)
+		}
+		from = append(from, is.From+" to "+is.To)
+	}
+	return from
+}
+
+// groupAs is the storage as another node has it, by what one has.
+func groupAs(s *side, node string) *replica.Group {
+	its := s.host.Group.(*replica.Group)
+	return &replica.Group{Storage: its.Storage, Prefix: its.Prefix, Node: node, Log: its.Log}
+}
+
+// none is a hostd.db in which nothing is written down.
+type none struct{ places.Rows }
+
+func (none) Credentials() ([]store.Credential, error) { return nil, nil }
+
+// keptAt are the nodes at which the home may keep something, as this one has it.
+func (s *side) keptAt(home string) (nodes []string) {
+	s.Helper()
+	all, err := s.rows.Credentials()
+	if err != nil {
+		s.Fatal(err)
+	}
+	for _, one := range all {
+		if one.Home == home && one.By == s.key.ID() {
+			nodes = append(nodes, one.Node)
+		}
+	}
+	return nodes
+}
+
+// The node that takes a home over knows from the storage where it keeps something, also what
+// came to that since it stands by, and also where the first is gone for good. The first signs
+// the home over once it is back, whenever that is, and whoever has the home by then.
+func TestTheNodeThatTakesAHomeOverKnowsWhereItKeepsSomething(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	c := at(t, bucket)
+	trusts(t, b, c)
+	one, two := strings.Repeat("1", 32), strings.Repeat("2", 32)
+	page := func() string { return string(bucket.Get("group/places/" + home)) }
+	was := page()
+	if was == "" {
+		t.Fatal("nothing stands beside its claim as another node stands by")
+	}
+	// What is written down here alone comes to stand there by itself, and what is added
+	// for a place before that is.
+	if err := a.rows.Inherit(home, a.key.ID(), []string{one}); err != nil {
+		t.Fatal(err)
+	}
+	eventually(t, "it stands there", func() bool { return page() != was }, a)
+	if err := a.book.Adds(t.Context(), home, two); err != nil {
+		t.Fatal(err)
+	}
+	a.stops()
+	b.stands(bucket, home, SilentFor)
+	free := holds(bucket, func(method, key string, _ []byte) bool {
+		return method == http.MethodPut && strings.HasPrefix(key, "places/")
+	})
+	if err := b.Standbys.TakeOver(t.Context(), home); err == nil || !strings.Contains(err.Error(), "where it keeps something") {
+		t.Errorf("it is taken over, and where it keeps something is not known: %v", err)
+	}
+	if b.stand(home).State != store.StandbyTaking {
+		t.Errorf("it is %+v", b.stand(home))
+	}
+	free()
+	eventually(t, "it is taken over", func() bool { return b.stand(home).State == store.StandbyTaken }, b)
+	if got := b.keptAt(home); !slices.Equal(got, []string{one, two}) {
+		t.Errorf("it knows of %v", got)
+	}
+	// What the first was still to add is not written.
+	if err := (&places.Book{Key: a.key, Group: groupAs(b, a.key.ID()), Rows: none{}, Log: slog.New(slog.DiscardHandler)}).Adds(t.Context(), home, strings.Repeat("3", 32)); !errors.Is(err, replica.ErrElsewhere) {
+		t.Errorf("the first adds something: %v", err)
+	}
+	if from := b.signs(home); len(from) != 0 {
+		t.Errorf("it is signed over by %q", from)
+	}
+	// It goes on to a third before the first is back.
+	if err := b.Appoint(t.Context(), home, c.key.ID()); err != nil {
+		t.Fatal(err)
+	}
+	keeps(t, b, c, home)
+	b.stops()
+	c.stands(bucket, home, SilentFor)
+	if err := c.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	a.starts()
+	b.starts()
+	eventually(t, "each knows", func() bool {
+		return a.stand(home).State == store.StandbyTaken && b.stand(home).State == store.StandbyTaken
+	}, a, b)
+	from := c.signs(home)
+	slices.Sort(from)
+	want := []string{a.key.ID() + " to " + b.key.ID(), b.key.ID() + " to " + c.key.ID()}
+	slices.Sort(want)
+	if !slices.Equal(from, want) {
+		t.Errorf("it is signed over by %q", from)
+	}
+	if got := c.keptAt(home); !slices.Equal(got, []string{one, two}) {
+		t.Errorf("the last knows of %v", got)
+	}
+	if err := errors.Join(c.book.Adds(t.Context(), home), a.Node.Remove(t.Context(), home), b.Node.Remove(t.Context(), home)); err != nil {
+		t.Error(err)
 	}
 }
 

@@ -47,7 +47,9 @@ type Node interface {
 	Nodes() ([]place.Listed, error)
 	// Trust has a node be trusted, and be asked at the address where one is said.
 	Trust(id, key, at string) error
-	Untrust(ctx context.Context, id string) error
+	// Untrust is of one that is trusted no more, and kept are the homes of which something
+	// stays here by that one's word, which is nobody's before Rebind.
+	Untrust(ctx context.Context, id string) (kept []string, err error)
 	// Rebind has a home of another node, that keeps something here, be placed here by the
 	// word of the node from now on.
 	Rebind(ctx context.Context, home, node string) error
@@ -317,7 +319,15 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 	case "node trust":
 		return said("trusted "+c.Node+"\n", node.Trust(c.Node, c.Key, c.At)), nil
 	case "node untrust":
-		return said("not trusted any more: "+c.Node+"\n", node.Untrust(ctx, c.Node)), nil
+		kept, err := node.Untrust(ctx, c.Node)
+		if err != nil {
+			return Refusal(err), nil
+		}
+		answer := Answer{Out: "not trusted any more: " + c.Node + "\n"}
+		for _, home := range kept {
+			answer.Err += "cyfr-hostd: what the home " + home + " keeps here stays, and no node has it before `cyfr-hostd node rebind " + home + " NODE` says whose it is\n"
+		}
+		return answer, nil
 	case "node rebind":
 		return said(fmt.Sprintf("rebound: %s is placed here by the word of %s\n", c.Home, c.Node), node.Rebind(ctx, c.Home, c.Node)), []string{c.Home}
 	case "node drain":

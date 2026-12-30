@@ -9,185 +9,273 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
 )
 
 // other is a home that is known here by another node's word, or was.
 const other = "ponmlkjihgfedcba"
 
 // For as long as there is any row of a home here nobody else's word counts for it, also
-// where it is removed and something is left: it is not known here, handed on or bound.
+// where it is removed and something is left: it is not known here, signed over or bound.
 func TestNobodysWordCountsForAHomeThatHasARowHere(t *testing.T) {
 	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
 	trusts(t, s, "one", "two")
-	must(t, heeds(s, other, "one", 1, false))
+	key := signers(t, s, 1)[0]
+	must(t, s.Heed(Credential{Home: other, Node: "here", By: key.ID(), Epoch: 1}, key.Public(), false, nil))
 	row := home(1)
 	row.ID = other
 	must(t, s.Add(row))
+	shown := [][]byte{signed(t, key, other, node("two").ID, 9)}
+	before := boundAt(t, s, other)
 	for _, state := range []State{Closed, Open, Moving, Standby, Removed} {
 		must(t, s.Move(other, state))
 		_, unbound := s.Unbind(other, "here", node("two").ID)
 		for what, err := range map[string]error{
-			"it is known": heeds(s, other, "one", 9, true), "it is handed on": s.Hand(Credential{Home: other, Node: "here", By: node("one").ID, Epoch: 9}, public("one"), node("two").ID),
-			"it is unbound": unbound, "it is rebound": s.Rebind(other, "here", node("two").ID), "it is bound": s.Bind(other, "here", node("two").ID),
+			"it is known":              s.Heed(Credential{Home: other, Node: "here", By: key.ID(), Epoch: 1, Live: true}, key.Public(), true, nil),
+			"it is known by a third's": s.Heed(Credential{Home: other, Node: "here", By: node("two").ID, Epoch: 9, Live: true}, public("two"), true, shown),
+			"it is ended by a third's": s.Heed(Credential{Home: other, Node: "here", By: node("two").ID, Epoch: 9}, public("two"), true, shown),
+			"it is unbound":            unbound, "it is rebound": s.Rebind(other, "here", node("two").ID), "it is bound": s.Bind(other, "here", node("two").ID),
 		} {
 			if !errors.Is(err, ErrOwn) {
 				t.Errorf("%s: %s: %v", state, what, err)
 			}
 		}
-		if _, err := s.Draw(other, node("two").ID, "here", 0); (err == nil) != (state != Removed) {
+		if is := boundAt(t, s, other); is != before {
+			t.Errorf("%s: it is %+v, and was %+v", state, is, before)
+		}
+		// It is had known elsewhere only while it is this node's to have.
+		if _, err := s.Draw(other, node("two").ID, "here", 0); (err == nil) != (state == Closed || state == Open) {
 			t.Errorf("%s: it is had known elsewhere: %v", state, err)
 		}
 		must(t, s.Forgot(other, node("two").ID, "here"))
 	}
 	must(t, s.Remove(other))
-	must(t, heeds(s, other, "one", 9, true))
+	must(t, s.Heed(Credential{Home: other, Node: "here", By: key.ID(), Epoch: 9, Live: true}, key.Public(), true, nil))
+}
+
+// signers are nodes that are trusted here and whose keys the test has.
+func signers(t *testing.T, s *Store, many int) (keys []*identity.Key) {
+	t.Helper()
+	for range many {
+		key, err := identity.Load(t.TempDir())
+		must(t, errors.Join(err, s.Trust(key.ID(), key.Public())))
+		keys = append(keys, key)
+	}
+	return keys
+}
+
+func signed(t *testing.T, by *identity.Key, home, to string, opening int64) []byte {
+	t.Helper()
+	text, err := by.HandsOver(home, to, opening)
+	must(t, err)
+	return text
+}
+
+// Whose word counts here is another's once the one whose it is has signed the home over, to
+// that one or by way of others: each handover is for one home, one node and one opening.
+func TestAHomeIsKnownByTheWordOfWhomItWasSignedOverTo(t *testing.T) {
+	type nodes struct{ a, b, c, d *identity.Key }
+	const last = 5
+	for what, one := range map[string]struct {
+		shown func(n nodes) [][]byte
+		// live is whether it is known here still, by an opening that is not over.
+		live bool
+		// after is an opening of the home at a that was heard of since.
+		after int64
+		is    bool
+	}{
+		"nothing is shown":          {func(nodes) [][]byte { return nil }, false, 0, false},
+		"to the one that asks":      {func(n nodes) [][]byte { return [][]byte{signed(t, n.a, other, n.c.ID(), last)} }, false, 0, true},
+		"while it is known here":    {func(n nodes) [][]byte { return [][]byte{signed(t, n.a, other, n.c.ID(), last)} }, true, 0, true},
+		"of another home":           {func(n nodes) [][]byte { return [][]byte{signed(t, n.a, "abcdefghijklmnop", n.c.ID(), last)} }, false, 0, false},
+		"to another node than asks": {func(n nodes) [][]byte { return [][]byte{signed(t, n.a, other, n.b.ID(), last)} }, false, 0, false},
+		"by one whose it is not":    {func(n nodes) [][]byte { return [][]byte{signed(t, n.b, other, n.c.ID(), last)} }, false, 0, false},
+		"by the one that asks":      {func(n nodes) [][]byte { return [][]byte{signed(t, n.c, other, n.c.ID()[:31]+"0", last)} }, false, 0, false},
+		"by way of another": {func(n nodes) [][]byte {
+			return [][]byte{signed(t, n.a, other, n.b.ID(), last), signed(t, n.b, other, n.c.ID(), 8)}
+		}, false, 0, true},
+		"by way of another, in any order": {func(n nodes) [][]byte {
+			return [][]byte{signed(t, n.b, other, n.c.ID(), 8), signed(t, n.a, other, n.b.ID(), last)}
+		}, false, 0, true},
+		"by way of another that is before": {func(n nodes) [][]byte {
+			return [][]byte{signed(t, n.a, other, n.b.ID(), last), signed(t, n.b, other, n.c.ID(), 3)}
+		}, false, 0, false},
+		"by way of one not trusted": {func(n nodes) [][]byte {
+			return [][]byte{signed(t, n.a, other, n.d.ID(), last), signed(t, n.d, other, n.c.ID(), 8)}
+		}, false, 0, false},
+		"after it came back":          {func(n nodes) [][]byte { return [][]byte{signed(t, n.a, other, n.c.ID(), last)} }, false, 9, false},
+		"after it came back and went": {func(n nodes) [][]byte { return [][]byte{signed(t, n.a, other, n.c.ID(), 9)} }, false, 9, true},
+		"of two by one, the last": {func(n nodes) [][]byte {
+			return [][]byte{signed(t, n.a, other, n.b.ID(), 9), signed(t, n.a, other, n.c.ID(), last)}
+		}, false, 0, false},
+		"in a ring": {func(n nodes) [][]byte {
+			return [][]byte{signed(t, n.a, other, n.b.ID(), last), signed(t, n.b, other, n.a.ID(), last)}
+		}, false, 0, false},
+		"with what is none beside it": {func(n nodes) [][]byte { return [][]byte{nil, []byte("{}"), signed(t, n.a, other, n.c.ID(), last)} }, false, 0, true},
+	} {
+		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+		keys := signers(t, s, 4)
+		n := nodes{keys[0], keys[1], keys[2], keys[3]}
+		must(t, s.Heed(Credential{Home: other, Node: "here", By: n.a.ID(), Epoch: 3, Live: true, Opening: max(last, one.after)}, n.a.Public(), false, nil))
+		if !one.live {
+			must(t, s.Heed(Credential{Home: other, Node: "here", By: n.a.ID(), Epoch: 4}, n.a.Public(), true, nil))
+		}
+		must(t, s.Untrust(n.d.ID()))
+		before, shown := boundAt(t, s, other), one.shown(n)
+		says := Credential{Home: other, Node: "here", By: n.c.ID(), Epoch: 20, Live: true, Opening: 30}
+		whose, err := s.Whose(other, "here", n.c.ID(), true, shown), s.Heed(says, n.c.Public(), true, shown)
+		if (whose == nil) != one.is || (err == nil) != one.is {
+			t.Errorf("%s: %v, and %v", what, whose, err)
+		}
+		if is := boundAt(t, s, other); one.is && is != says || !one.is && (is != before || !errors.As(err, new(*Elses)) || !strings.Contains(err.Error(), "node rebind "+other)) {
+			t.Errorf("%s: it is %+v, by %v", what, is, err)
+		}
+		if one.is {
+			// The one before says nothing of it any more, whatever it shows again.
+			if err := s.Heed(Credential{Home: other, Node: "here", By: n.a.ID(), Epoch: 99}, n.a.Public(), true, shown); !errors.As(err, new(*Elses)) {
+				t.Errorf("%s: the one before is heeded: %v", what, err)
+			}
+		}
+	}
+}
+
+// Of more handovers than a home has at the most none counts.
+func TestNoMoreHandoversAreReadThanAHomeHas(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	keys := signers(t, s, 2)
+	must(t, s.Heed(Credential{Home: other, Node: "here", By: keys[0].ID(), Epoch: 3}, keys[0].Public(), false, nil))
+	shown := make([][]byte, identity.MostHandovers-1)
+	shown = append(shown, signed(t, keys[0], other, keys[1].ID(), 1))
+	must(t, s.Whose(other, "here", keys[1].ID(), true, shown))
+	if err := s.Whose(other, "here", keys[1].ID(), true, append(shown, nil)); !errors.As(err, new(*Elses)) {
+		t.Errorf("one more than that: %v", err)
+	}
+}
+
+// A word that is nobody's any more, since its node is not trusted, holds nothing back where
+// nothing is here by it. Where something is kept it does, before the operator says whose.
+func TestTheWordOfANodeThatIsTrustedNoMoreHoldsBackWhatIsKeptAlone(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	keys := signers(t, s, 2)
+	a, b := keys[0], keys[1]
+	must(t, s.Heed(Credential{Home: other, Node: "here", By: a.ID(), Epoch: 3, Live: true}, a.Public(), false, nil))
+	shown := [][]byte{signed(t, a, other, b.ID(), 1)}
+	if err := s.Whose(other, "here", b.ID(), false, nil); !errors.As(err, new(*Elses)) {
+		t.Errorf("while it is trusted, and nothing is kept: %v", err)
+	}
+	must(t, s.Untrust(a.ID()))
+	for _, shown := range [][][]byte{nil, shown} {
+		if err := s.Whose(other, "here", b.ID(), true, shown); !errors.As(err, new(*Elses)) {
+			t.Errorf("with something kept: %v", err)
+		}
+	}
+	must(t, s.Heed(Credential{Home: other, Node: "here", By: b.ID(), Epoch: 4, Live: true}, b.Public(), false, nil))
+	if err := s.Heed(Credential{Home: other, Node: "here", By: b.ID(), Epoch: 4}, b.Public(), false, nil); !errors.As(err, new(*Behind)) {
+		t.Errorf("no later epoch than before: %v", err)
+	}
 }
 
 // A home that comes has what is here under its id where that is by the word of the node it
-// comes from. Where it is by another's, or by nobody's that is known, the home does not
-// come, and nothing is written.
+// comes from, or was signed over to that one. Where it is by another's, or by nobody's that
+// is known, the home does not come. Nothing is written but that it was signed over: a home
+// that does not come after all leaves whose word counts here as it was.
 func TestAHomeComesToWhatIsHereByItsOwnNodesWordAlone(t *testing.T) {
 	coming := home(1)
 	coming.ID, coming.Replicated = other, true
 	for what, one := range map[string]struct {
-		by   string
-		live bool
-		kept bool
-		// is what is written down once the home is here, or nothing where it is not.
-		is Credential
+		by         string
+		live, kept bool
+		signs      bool
+		comes      bool
+		// epoch is that of what is written down once it is here, or 0 where nothing is.
+		epoch int64
 	}{
-		"nothing is here":                    {"", false, false, Credential{Epoch: 1}},
-		"nobody says whose it is":            {"", false, true, Credential{}},
-		"its own node's":                     {"one", false, true, Credential{Epoch: 5}},
-		"its own node's, and it is known":    {"one", true, true, Credential{Epoch: 5, Live: true}},
-		"another's":                          {"two", false, true, Credential{}},
-		"another has it known, with no disk": {"two", true, false, Credential{}},
-		"another had it known, with no disk": {"two", false, false, Credential{Epoch: 6}},
+		"nothing is here":                     {"", false, false, false, true, 0},
+		"nobody says whose it is":             {"", false, true, false, false, 0},
+		"its own node's":                      {"from", false, true, false, true, 5},
+		"its own node's, and it is known":     {"from", true, true, false, true, 5},
+		"another's":                           {"third", false, true, false, false, 5},
+		"another's that has signed it over":   {"third", false, true, true, true, 6},
+		"another has it known, with no disk":  {"third", true, false, false, false, 5},
+		"another had it known, with no disk":  {"third", false, false, false, false, 5},
+		"another had it, and signed it over":  {"third", false, false, true, true, 6},
+		"one that nobody trusts had it known": {"lost", false, false, false, true, 5},
+		"one that nobody trusts keeps it":     {"lost", false, true, true, false, 5},
 	} {
-		for way, comes := range map[string]func(*Store) error{
-			"transfer": func(s *Store) error {
-				coming, by := coming, transfer("t1", other)
-				coming.State, by.From, by.To = Moving, node("one").ID, "here"
-				return s.Expect(coming, one.kept, by, public("one"))
-			},
-			"standby": func(s *Store) error {
-				coming, by := coming, stand("s1", other)
-				coming.State, by.State, by.Primary, by.Node = Standby, StandbyStanding, node("one").ID, "here"
-				return s.StandBy(coming, one.kept, by, public("one"))
-			},
-		} {
+		for _, way := range []string{"transfer", "standby"} {
 			s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
-			trusts(t, s, "one", "two")
-			if one.by != "" {
-				must(t, heeds(s, other, one.by, 5, one.live))
+			keys := signers(t, s, 3)
+			of := map[string]*identity.Key{"from": keys[0], "third": keys[1], "lost": keys[2]}
+			from := of["from"]
+			var shown [][]byte
+			if by := of[one.by]; by != nil {
+				must(t, s.Heed(Credential{Home: other, Node: "here", By: by.ID(), Epoch: 5, Live: one.live}, by.Public(), false, nil))
+				if one.signs {
+					shown = [][]byte{signed(t, by, other, from.ID(), 4)}
+				}
 			}
+			must(t, s.Untrust(of["lost"].ID()))
 			before := credentials(t, s)
-			err := comes(s)
-			if one.is == (Credential{}) {
+			comes := func() error {
+				row := coming
+				if way == "standby" {
+					by := stand("s1", other)
+					row.State, by.State, by.Primary, by.Node = Standby, StandbyStanding, from.ID(), "here"
+					return s.StandBy(row, one.kept, shown, by, from.Public())
+				}
+				by := transfer("t1", other)
+				row.State, by.From, by.To = Moving, from.ID(), "here"
+				return s.Expect(row, one.kept, shown, by, from.Public())
+			}
+			err := comes()
+			got := credentials(t, s)
+			if !one.comes {
 				is := new(Elses)
 				if !errors.As(err, &is) || (is.By == "") != (one.by == "") || !strings.Contains(err.Error(), "node rebind "+other) {
 					t.Errorf("%s, by a %s: %v", what, way, err)
 				}
-				if got := credentials(t, s); !reflect.DeepEqual(got, before) || len(rows(t, s))+len(transfers(t, s))+len(stands(t, s)) != 0 {
+				if !reflect.DeepEqual(got, before) || len(rows(t, s))+len(transfers(t, s))+len(stands(t, s)) != 0 {
 					t.Errorf("%s, by a %s: something is written: %+v", what, way, got)
 				}
 				continue
 			}
-			want := one.is
-			want.Home, want.Node, want.By = other, "here", node("one").ID
-			if got := credentials(t, s); err != nil || len(got) != 1 || got[0] != want {
-				t.Errorf("%s, by a %s: %v, and it holds %+v", what, way, err, got)
+			must(t, err)
+			if one.epoch == 6 {
+				if len(got) != 1 || got[0] != (Credential{Home: other, Node: "here", By: from.ID(), Epoch: 6, Opening: 4}) {
+					t.Errorf("%s, by a %s: it holds %+v", what, way, got)
+				}
+			} else if !reflect.DeepEqual(got, before) {
+				t.Errorf("%s, by a %s: something is written: %+v", what, way, got)
 			}
-			// It is the home's here from then on, and nobody has to say so again.
-			must(t, s.Owns(other, "here"))
 		}
 	}
 }
 
-// What is kept here is the home's own where the home was made here, or came from the node by
-// whose word it is. What a transfer or a standby that came to nothing says is nothing.
-func TestWhatIsKeptIsAHomesOwnByWhatIsWrittenDown(t *testing.T) {
-	comes := func(from string, state TransferState) func(*Store) error {
-		return func(s *Store) error {
-			by := transfer("t1", other)
-			by.From, by.To, by.State = node(from).ID, "here", state
-			return s.AddTransfer(by)
+// A home that has gone from here is known here by the next node's word from then on, where it
+// was by another's before it came. That is said while its row is here, and never after: whoever
+// has it since may have said something.
+func TestAHomeThatWentIsKnownHereByTheNextNodesWord(t *testing.T) {
+	s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
+	keys := signers(t, s, 2)
+	from, to := keys[0], keys[1]
+	row := home(1)
+	row.ID = other
+	must(t, errors.Join(s.Add(row), s.Follows(other, "here", to.ID(), 7)))
+	if got := credentials(t, s); len(got) != 0 {
+		t.Errorf("one that was never known here by another's word: %+v", got)
+	}
+	must(t, errors.Join(s.Move(other, Removed), s.Remove(other), s.Heed(Credential{Home: other, Node: "here", By: from.ID(), Epoch: 3, Live: true}, from.Public(), false, nil), s.Add(row)))
+	for range 2 {
+		must(t, s.Follows(other, "here", to.ID(), 7))
+		if is := boundAt(t, s, other); is != (Credential{Home: other, Node: "here", By: to.ID(), Epoch: 4, Opening: 7}) {
+			t.Errorf("it is %+v", is)
 		}
 	}
-	stands := func(primary string, state StandbyState) func(*Store) error {
-		return func(s *Store) error {
-			by := stand("s1", other)
-			by.Primary, by.Node, by.State = node(primary).ID, "here", state
-			if state == StandbyTaking {
-				by.Pinned = "v1"
-			}
-			return s.AddStand(by)
-		}
-	}
-	went := func(s *Store) error {
-		by := transfer("t1", other)
-		by.From, by.To, by.State = "here", node("one").ID, TransferAbandoned
-		return s.AddTransfer(by)
-	}
-	for what, one := range map[string]struct {
-		by   string
-		came func(*Store) error
-		own  bool
-	}{
-		"made here":                                   {"", nil, true},
-		"made here, and was to go":                    {"", went, true},
-		"made here, by another's word":                {"one", nil, false},
-		"came, by its node's word":                    {"one", comes("one", TransferDone), true},
-		"is coming, by its node's word":               {"one", comes("one", TransferHandedOff), true},
-		"came, by a third's word":                     {"two", comes("one", TransferDone), false},
-		"came, by nobody's word":                      {"", comes("one", TransferDone), false},
-		"was to come and did not, by its node's":      {"one", comes("one", TransferAbandoned), false},
-		"is stood by for, by its node's word":         {"one", stands("one", StandbyStanding), true},
-		"is taken over, by its node's word":           {"one", stands("one", StandbyTaking), true},
-		"was taken over, by a third's word":           {"two", stands("one", StandbyTaken), false},
-		"was taken over, by nobody's word":            {"", stands("one", StandbyTaken), false},
-		"was stood by for, and is not, by its node's": {"one", stands("one", StandbyCleared), false},
-	} {
-		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
-		trusts(t, s, "one", "two")
-		if one.by != "" {
-			must(t, heeds(s, other, one.by, 3, false))
-		}
-		row := home(1)
-		row.ID = other
-		must(t, s.Add(row))
-		if one.came != nil {
-			must(t, one.came(s))
-		}
-		if err := s.Owns(other, "here"); (err == nil) != one.own || err != nil && !errors.As(err, new(*Elses)) {
-			t.Errorf("%s: %v", what, err)
-		}
-	}
-}
-
-// Of a home that is here its operator says that what is kept is by the word of the node it
-// came from, where that is not written down, and by no other's.
-func TestAnOperatorSaysThatWhatIsKeptCameWithTheHome(t *testing.T) {
-	for what, by := range map[string]string{"a third's word": "two", "nobody's word": ""} {
-		s := open(t, filepath.Join(t.TempDir(), "hostd.db"))
-		trusts(t, s, "one", "two")
-		one, two := node("one").ID, node("two").ID
-		if by != "" {
-			must(t, heeds(s, other, by, 3, false))
-		}
-		row, came := home(1), transfer("t1", other)
-		row.ID, came.From, came.To, came.State = other, one, "here", TransferDone
-		must(t, errors.Join(s.Add(row), s.AddTransfer(came)))
-		for _, err := range []error{s.Bind(other, "here", two), s.Rebind(other, "here", two)} {
-			if !errors.Is(err, ErrOwn) {
-				t.Errorf("%s: a third has it: %v", what, err)
-			}
-		}
-		if by == "" {
-			must(t, s.Bind(other, "here", one))
-		} else {
-			must(t, s.Rebind(other, "here", one))
-		}
-		must(t, s.Owns(other, "here"))
+	must(t, errors.Join(s.Move(other, Removed), s.Remove(other)))
+	was := boundAt(t, s, other)
+	must(t, s.Follows(other, "here", from.ID(), 9))
+	if is := boundAt(t, s, other); is != was {
+		t.Errorf("once its row is gone it is %+v", is)
 	}
 }
