@@ -69,7 +69,7 @@ pub use events::{
     EntryActivated, EntryDeactivated, EntryRemoved,
 };
 pub use manifest::{MANIFEST, MAX_MANIFEST_BYTES, Manifest, Need, Storage};
-pub use registry::{Published, Pulled, Registries, Unpublished};
+pub use registry::{Published, Pulled, Registries, Released};
 pub use scroll::{ActiveScroll, ScrollFile};
 pub use seed::{Filling, SHIPPED, Seed, Shipped};
 pub use sources::{SourceWritten, Sources};

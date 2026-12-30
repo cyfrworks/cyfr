@@ -31,7 +31,7 @@ use crate::ops::{
     RegistrySearchAnswer, RegistrySet, RegistrySetAnswer, SourceHandlers, SourceWrite,
     SourceWriteAnswer, build, entry, registry,
 };
-use crate::registry::{Changed, Published, Stands};
+use crate::registry::{Changed, Published, Stands, published, would_release};
 use crate::rows::{self, CORRUPT, Held, NOT_ACTIVE, NOT_FOUND};
 use crate::scroll::{SCROLL_BOUNDS, ScrollFile};
 use crate::sources::{self, SourceWritten, TREE_BOUNDS};
@@ -74,9 +74,6 @@ const NO_BUILD: Refusal = Refusal::new(
     Reason::new("build_not_found"),
     "There is no such build of this entry.",
 );
-
-const PUBLIC: &str = "Anyone can get this from the registry once it is published, and what they got \
-                      cannot be taken back. Ask again with public to publish it.";
 
 /// The most bytes of a file or a log one answer has: written as JSON, no
 /// text of so many is longer than a frame of the kernel's socket.
@@ -337,6 +334,19 @@ async fn inspect(
     core: Arc<Core>,
     call: Admitted<EntryInspect>,
 ) -> Result<EntryInspectAnswer, Refusal> {
+    // What would be public of a version is read of the version and of what is
+    // chosen for its namespace, and asks no registry.
+    if let Some(release) = &call.args().release {
+        let (entry, registry) = (call.args().entry.clone(), release.registry.clone());
+        let call = Arc::new(call);
+        let would = would_release(&core, &call, &entry, registry).await?;
+        return Ok(EntryInspectAnswer::Release {
+            digest: would.digest.to_string(),
+            entry: would.entry,
+            registry: would.registry,
+            to_sign: would.to_sign,
+        });
+    }
     let of = core.clone();
     let from = call.args().from;
     // With a version, the page is of its own files.
@@ -466,6 +476,17 @@ enum Read {
     Log(prima::RunId, Option<arca::BlobRef>),
 }
 
+impl From<Published> for EntryPublishAnswer {
+    fn from(published: Published) -> Self {
+        Self::Published {
+            digest: published.digest.to_string(),
+            entry: published.entry,
+            registry: published.registry,
+            signed: published.signed,
+        }
+    }
+}
+
 impl EntryHandlers for Compendium {
     fn search(
         &self,
@@ -528,25 +549,20 @@ impl EntryHandlers for Compendium {
     ) -> BoxFuture<'_, Result<EntryPublishAnswer, Refusal>> {
         Box::pin(async move {
             Ok(match self.entries().publish(call).await? {
-                Acted::Done(Published::Not(would)) => EntryPublishAnswer::Unpublished {
-                    digest: would.digest.to_string(),
-                    entry: would.entry,
-                    notice: PUBLIC.to_owned(),
-                    registry: would.registry,
-                    to_sign: would.to_sign,
-                },
-                Acted::Done(Published::Done {
-                    entry,
-                    registry,
-                    digest,
-                }) => EntryPublishAnswer::Published {
-                    digest: digest.to_string(),
-                    entry,
-                    registry,
-                },
+                Acted::Done(published) => published.into(),
                 Acted::Asked(card) => EntryPublishAnswer::Asked { card },
             })
         })
+    }
+
+    fn publish_repeat(
+        &self,
+        call: Repeat<EntryPublish>,
+    ) -> BoxFuture<'_, Result<EntryPublishAnswer, Refusal>> {
+        Box::pin(self.core.store().read(move |tx| {
+            call.read(tx)?;
+            Ok(published(&call)?.into())
+        }))
     }
 
     fn activate(

@@ -46,6 +46,8 @@ function becomes(of: keyof typeof KINDS, seen: boolean): string {
       return "CYFR compares signatures with it and sends it nowhere. Nobody can read it back.";
     case "oauth":
       return "You sign in at the provider. What it allows is used at the addresses you name. The card shows where its tokens come from.";
+    case "registry":
+      return "CYFR sends it to the registry you name and nowhere else. One that only gets entries goes with GET and HEAD. A publishing key, which a registry makes for one namespace, goes with POST and PUT too: tick that below. Nobody can read it back.";
     case "oauth_client":
       return `Everyone in this CYFR connects their accounts at this provider with it. Only an administrator stores one. Give the provider this address to send people back to: ${location.origin}/auth/oauth/callback`;
     default:
@@ -81,6 +83,40 @@ const BECAME: Record<string, string> = {
   shared: "Who it is shared with was changed.",
   erasing: "Erasing has begun.",
 };
+
+/**
+ * What became of a publication that was signed for, where more is so than that it was done or was not: where the version is public, and whether its
+ * signature was put beside it by this call, was not, or is not known; that the registry took it down or has it no more; and, of a call made again whose first is still
+ * at work or was answered nowhere it could be read, that it is not known and where to look. Nothing for an ending that left nothing public.
+ */
+function published({ args }: Asked, outcome: Outcome): [title: string, what: string] | undefined {
+  const where = (of: Record<string, unknown>) => `${of.entry} at ${of.registry}, as ${of.digest}`;
+  if (!("refusal" in outcome)) {
+    const made = isObject(outcome.ok) && isObject(outcome.ok.published) ? outcome.ok.published : undefined;
+    // What this call did: of a signature that stands beside the version from a call before, it says nothing.
+    if (!made) return undefined;
+    return made.signed === true ? ["Published, signed", `${where(made)}. Its signature is public beside it.`] : ["The version is public", `You sent no signature this time. It is ${where(made)}.`];
+  }
+  const { reason, message } = outcome.refusal;
+  const said = `${message} It is ${where(args)}.`;
+  const title = {
+    signature_not_published: "Published, without its signature",
+    signatures_full: "Published, without this signature",
+    signature_unknown: "Published, signature not known",
+    release_not_taken: "The registry took this version down",
+    release_not_there: "The registry has this version no more",
+  }[reason];
+  if (title) return [title, said];
+  const look = `Look whether ${args.registry} has ${args.entry} before you publish it again.`;
+  const unknown: Record<string, string> = {
+    call_in_progress: `Your CYFR is still publishing it. ${look}`,
+    answer_lost: look,
+    release_unknown: `The registry was handed it and gave no clear answer. ${look}`,
+    send_uncertain: `No answer came from the registry. ${look}`,
+    [DONE_ELSEWHERE]: `Another window sent it, and what became of it is said there. ${look}`,
+  };
+  return reason in unknown ? ["Whether this was published is not known", unknown[reason] as string] : undefined;
+}
 
 /** What became of a form: done, waiting for a signature, or closed. */
 export type Filled = { state: "done" | "signing" | "closed" };
@@ -198,6 +234,10 @@ export class Forms {
     const place = el("p", { role: "status" });
     const provider = line({ maxlength: "80", placeholder: "openai.com" });
     const seen = el("input", { type: "checkbox" });
+    /** Whether a registry's is a publishing key: it is sent to put something there, and not to read alone. */
+    const publishes = el("input", { type: "checkbox" });
+    const reads = KINDS.registry[1] ?? "";
+    const puts = `${reads}, POST, PUT`;
     const [id, page, exchange] = [line({ required: "", maxlength: "255" }), line({ required: "", type: "url", maxlength: "512" }), line({ required: "", type: "url", maxlength: "512" })];
     const scopes = line();
     const at = choice([]);
@@ -238,6 +278,7 @@ export class Forms {
       // What is asked for no more is kept nowhere.
       for (const left of rest.querySelectorAll("input")) if (left !== hosts) left.value = "";
       [bundled, seen.checked, methods.value, isTheirs] = [[], false, KINDS[of][1] ?? "", false];
+      ticks();
       offer();
       provider.required = of === "oauth_client";
       this.status.textContent = "";
@@ -247,7 +288,7 @@ export class Forms {
         bundle: () => [more, whose()],
         chat: () => [field("Secret", secret), ...goes()],
         signing: () => [field("Secret", secret)],
-        registry: () => [field("Secret", secret), ...goes()],
+        registry: () => [field("Secret", secret), ...goes(), el("label", { class: "check" }, publishes, el("span", {}, "It is a publishing key"))],
         oauth: () => [field("Provider", at), ...goes(), told("What to ask it for (scopes, with a space between)", scopes, TELLS.scopes)],
         oauth_client: () => [told("Provider", provider, TELLS.client), told("Client ID", id, TELLS.id), field("Secret", secret), told("Its sign-in page", page, TELLS.page), told("Where it trades a code for tokens", exchange, TELLS.exchange)],
       };
@@ -255,7 +296,12 @@ export class Forms {
       if (of === "bundle") another();
       if (of === "oauth" && !held) void this.#providers(at, () => chosen() === "oauth");
     };
-    const shows = (to: Destination) => void ([hosts.value, paths.value, methods.value] = [byWords.shown(to.hosts), byLines.shown(to.paths), byWords.shown(to.methods)]);
+    /** The tick says what the methods say, whoever wrote them: a publishing key is one that is sent with POST and PUT. */
+    const ticks = () => {
+      const sent = destinationOf("", "", methods.value).methods as string[];
+      publishes.checked = ["POST", "PUT"].every((method) => sent.includes(method));
+    };
+    const shows = (to: Destination) => void ([hosts.value, paths.value, methods.value] = [byWords.shown(to.hosts), byLines.shown(to.paths), byWords.shown(to.methods)], ticks());
     /** Has the form say what is so of a credential that is there: all of it but what it holds. */
     const opens = ({ destination, placement: there, client, ...its }: Held) => {
       [name.value, provider.value, seen.checked] = [its.name, its.provider ?? "", its.disclosable];
@@ -268,6 +314,8 @@ export class Forms {
       says();
     };
     seen.addEventListener("change", says);
+    publishes.addEventListener("change", () => void (methods.value = publishes.checked ? puts : reads));
+    methods.addEventListener("input", ticks);
     kind.addEventListener("change", asks);
     hosts.addEventListener("input", offer);
     placement.addEventListener("input", () => {
@@ -463,11 +511,13 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
-  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
+  /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, how a publication ended (`published`), and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
   done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     // Another card is asked for it, which says that something changed since.
     const card = cardOf(outcome);
     if (card !== undefined && this.#confirmations.holds(card)) return;
+    const release = asked?.op === "entry.publish" ? published(asked, outcome) : undefined;
+    if (release) return void this.ask(...release, []);
     if ("refusal" in outcome) {
       // One whose answer was lost may be done. It is not asked for twice: its person starts another. A pairing takes the place of the one that waits, and a token is one more, beside one that nobody holds.
       const isLost = outcome.refusal.class === "uncertain";

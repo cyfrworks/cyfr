@@ -99,7 +99,9 @@ fn expected(kind: CallerKind, decl: &OpDecl) -> Option<(Class, Stage)> {
     if !planes.contains(&plane) {
         Some((Class::NotFound, Stage::Known))
     } else if tables().admits(kind, class) {
-        let signed = decl.fresh.is_some();
+        // Whoever can sign is asked to: a turn's person is asked on a card of
+        // the call's own instead.
+        let signed = decl.fresh.is_some() && plane == Plane::External;
         signed.then_some((Class::ConfirmationRequired, Stage::Fresh))
     } else if kind == CallerKind::Anonymous {
         Some((Class::Unauthenticated, Stage::Who))
@@ -272,14 +274,14 @@ fn the_four_families_keep_to_their_ceiling_and_to_what_a_turns_person_is_asked()
         assert_eq!(at_home, homes, "{name}");
         assert_eq!(decl.scope == ScopeClass::Home, at_home, "{name}");
         assert!(!decl.kernel_only, "{name}");
-        // An address the home did not ask before is signed for, and nothing
-        // else here is.
-        let signed = ["registry.add", "registry.offer"].contains(&&*name);
-        assert_eq!(
-            decl.fresh,
-            signed.then_some(Fresh::RegistryChoice),
-            "{name}"
-        );
+        // An address the home did not ask before is signed for, and so is
+        // what is made public for good. Nothing else here is.
+        let signed = match &*name {
+            "registry.add" | "registry.offer" => Some(Fresh::RegistryChoice),
+            "entry.publish" => Some(Fresh::Publication),
+            _ => None,
+        };
+        assert_eq!(decl.fresh, signed, "{name}");
         // Each is a person's own call or their turn's: no chat calls one,
         // and no run is offered any.
         assert_eq!(decl.caller, CallerClass::Person, "{name}");

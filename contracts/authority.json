@@ -108,6 +108,9 @@
       {"name": "toolserver.create", "kernel_only": false},
       {"name": "toolserver.update", "kernel_only": false}
     ]},
+    {"row": "publication", "guards": "Making a version public in a registry, where anybody can get it and nobody can take it back.", "operations": [
+      {"name": "entry.publish", "kernel_only": false}
+    ]},
     {"row": "question_always_any", "guards": "Granting a standing approval covering any caller.", "operations": [
       {"name": "system.broaden", "kernel_only": true}
     ]},

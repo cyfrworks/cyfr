@@ -22,6 +22,7 @@ use compendium::ops::{
 };
 use compendium::testkit::FakeBuilds;
 use prima::dest::{Destination, HostPattern, Method, PathPrefix, Scheme};
+use prima::digest::Digest;
 use prima::op::{CameTo, TurnApproval};
 use prima::placement::Placement;
 use prima::teller::{CredentialKind, Job};
@@ -41,7 +42,7 @@ use sanctum::{
 use serde_json::value::to_raw_value;
 use serde_json::{Value, json};
 
-use crate::registry::{AT, OF, credential, head, published, takes};
+use crate::registry::{AT, OF, bundle, credential, head, published, signed_by, takes};
 use crate::seed::{EMPTY_WIT, component, release, tincture};
 use crate::support::{Home, entry, me};
 
@@ -343,7 +344,15 @@ impl Turned {
             "entry.deactivate" => answer!(EntryDeactivate, EntryHandlers::deactivate),
             "entry.fork" => answer!(EntryFork, EntryHandlers::fork),
             "entry.inspect" => answer!(EntryInspect, EntryHandlers::inspect),
-            "entry.publish" => answer!(EntryPublish, EntryHandlers::publish),
+            "entry.publish" => {
+                let repeats = |call| -> prima::task::BoxFuture<'static, _> {
+                    Box::pin(async move { EntryHandlers::publish_repeat(&*again, call).await })
+                };
+                let does = |call| -> prima::task::BoxFuture<'static, _> {
+                    Box::pin(async move { EntryHandlers::publish(&*first, call).await })
+                };
+                gate.answer::<EntryPublish>(who, raw, does, repeats).await
+            }
             "entry.pull" => answer!(EntryPull, EntryHandlers::pull),
             "entry.remove" => answer!(EntryRemove, EntryHandlers::remove),
             "registry.add" => answer!(RegistryAdd, RegistryHandlers::add),
@@ -544,9 +553,10 @@ impl Turned {
     /// What the first asking shows its person of a release, which is what is
     /// to be published then.
     async fn publishes(&self, named: &str) -> Value {
-        let shown = self.goes("entry.publish", &json!({ "entry": named })).await;
-        let digest = &shown["unpublished"]["digest"];
-        json!({ "entry": named, "public": true, "digest": digest })
+        let looks = json!({ "entry": named, "release": {} });
+        let shown = self.goes("entry.inspect", &looks).await;
+        let (digest, registry) = (&shown["release"]["digest"], &shown["release"]["registry"]);
+        json!({ "entry": named, "registry": registry, "digest": digest })
     }
 }
 
@@ -2346,9 +2356,6 @@ async fn what_a_person_does_themselves_raises_no_card() {
     }
     home.does("entry.remove", json!({ "entry": "t:local.mine" }))
         .await;
-    let publishes = home.publishes("r:alice.sky:1.0.0").await;
-    drop(takes(home.custody.clone().answers(Ok(head(404, &[]))), 4));
-    home.does("entry.publish", publishes).await;
     drop(shelf.pull(home.custody.clone(), "1.0.0", &shelf.parts("1.0.0")));
     home.does("entry.pull", json!({ "entry": "r:alice.weather:1.0.0" }))
         .await;
@@ -2475,14 +2482,9 @@ async fn nobody_is_asked_about_what_cannot_be_done_or_changes_nothing() {
         ),
         (
             "entry.publish",
-            json!({ "entry": "r:alice.sky:1.0.0", "public": true }),
-            "digest_missing",
-        ),
-        (
-            "entry.publish",
             json!({
                 "entry": "r:alice.sky:1.0.0",
-                "public": true,
+                "registry": AT,
                 "digest": format!("sha256:{}", "0".repeat(64)),
             }),
             "release_changed",
@@ -2671,8 +2673,6 @@ async fn a_card_shows_what_would_be_done() {
     let home = Turned::new().await;
     let publishes = home.publishes("r:alice.sky:1.0.0").await;
     let release = digest(&publishes);
-    let mut signed = publishes.clone();
-    signed["signature"] = "nobody reads this".into();
     let whole = "Always allows";
     let hidden = "src/a\\u{202e}b.rs";
     let cases = [
@@ -2805,19 +2805,6 @@ async fn a_card_shows_what_would_be_done() {
                 ("Registry", AT),
                 ("Version?", "1.0.0"),
                 ("Digest", release.as_str()),
-                ("Credential", "My registry"),
-            ],
-        ),
-        (
-            "entry.publish",
-            signed,
-            "Publish this",
-            vec![
-                ("Entry?", "r:alice.sky"),
-                ("Registry", AT),
-                ("Version?", "1.0.0"),
-                ("Digest", release.as_str()),
-                ("Signature", "17 bytes nobody checked, public beside it"),
                 ("Credential", "My registry"),
             ],
         ),
@@ -3212,6 +3199,45 @@ async fn a_pull_allowed_for_good_is_so_of_that_entry_at_that_registry() {
         .await;
 }
 
+/// Under a key, a turn's release is asked about with its signature, which was
+/// checked before anybody is asked, and another signature is another asking.
+#[tokio::test]
+async fn a_turn_publishes_a_signed_release_under_the_key_its_namespace_is_held_to() {
+    let home = Turned::new().await;
+    compendium::testkit::places(&home.home.compendium, athanor_of(me()), signed_by(7)).await;
+    let looks = json!({ "entry": "r:alice.sky:1.0.0", "release": {} });
+    let shown = home.goes("entry.inspect", &looks).await;
+    let digest = shown["release"]["digest"].as_str().unwrap().to_owned();
+    assert_eq!(shown["release"]["to_sign"], true);
+    let call = |signature: Option<String>| {
+        let mut call = json!({ "entry": "r:alice.sky:1.0.0", "registry": AT, "digest": digest });
+        if let Some(signature) = signature {
+            call["signature"] = signature.into();
+        }
+        call
+    };
+    let of = Digest::parse(&digest).unwrap();
+    for (signature, reason) in [
+        (None, "signature_missing"),
+        (Some(bundle(8, of)), "signature_refused"),
+    ] {
+        assert_eq!(
+            home.refused("entry.publish", &call(signature)).await,
+            reason
+        );
+    }
+    let card = home
+        .asked("entry.publish", &call(Some(bundle(7, of))))
+        .await;
+    let (_, _, facts) = home.shown(card).await;
+    let signed = (
+        "Signature".to_owned(),
+        "Good, and public beside it".to_owned(),
+    );
+    assert!(facts.contains(&signed), "{facts:?}");
+    assert!(home.custody.asked().is_empty());
+}
+
 #[tokio::test]
 async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() {
     let home = Turned::new().await;
@@ -3220,11 +3246,16 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     assert!(home.custody.asked().is_empty());
     let card = home.asked("entry.publish", &publishes).await;
     home.says(card, "allow_once").await.unwrap();
-    // With a signature nobody saw it is another release that is public.
+    // What is put beside a release is its signature. A bundle is taken only
+    // where the namespace is held to a key that it can be checked by: with
+    // none, nobody is even asked.
     let mut signed = publishes.clone();
-    signed["signature"] = "another".into();
-    let other = home.asked("entry.publish", &signed).await;
-    assert_ne!(other, card);
+    signed["signature"] =
+        r#"{"mediaType":"application/vnd.dev.sigstore.bundle.v0.3+json","messageSignature":{"signature":"another"}}"#.into();
+    assert_eq!(
+        home.refused("entry.publish", &signed).await,
+        "signature_unasked"
+    );
     // Nor is it sent with another credential than they were shown.
     home.uses(spare()).await;
     assert_ne!(home.asked("entry.publish", &publishes).await, card);
@@ -3238,6 +3269,21 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     assert_eq!(sent[0], "Head /v2/alice/r/sky/manifests/1.0.0");
     assert_eq!(home.state(card).await, "spent");
     home.asked("entry.publish", &publishes).await;
+    // A turn's call again under its key is not told that it is public: its
+    // person may have been asked instead, and which it was is kept nowhere.
+    let under = |key: &str| {
+        home.calls_under(
+            &home.turn,
+            "entry.publish",
+            publishes.clone(),
+            key.to_owned(),
+        )
+    };
+    assert!(under("kept").await.unwrap()["asked"]["card"].is_string());
+    assert_eq!(
+        under("kept").await.unwrap_err().reason.as_str(),
+        "answer_lost"
+    );
 
     // What takes the release's place meanwhile is not what they allowed.
     let next = home.asked("entry.publish", &publishes).await;
@@ -3250,4 +3296,14 @@ async fn a_turn_publishes_the_release_its_person_was_shown_once_they_said_yes() 
     let refused = home.refused("entry.publish", &publishes).await;
     assert_eq!(refused, "release_changed");
     assert_eq!(home.sent(0).len(), sent.len());
+    // Their person's own call of the same is signed for, and sends nothing
+    // before it is.
+    let before = home.sent(0).len();
+    let publishes = home.publishes("r:alice.sky:1.0.0").await;
+    let unsigned = home.calls(&home.me, "entry.publish", publishes).await;
+    assert_eq!(
+        unsigned.unwrap_err().class,
+        prima::Class::ConfirmationRequired
+    );
+    assert_eq!(home.sent(0).len(), before);
 }

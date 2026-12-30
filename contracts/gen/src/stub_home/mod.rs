@@ -544,10 +544,12 @@ impl StubHome {
         read(family, &op.args, &op.cases, made.args)?;
         admits(&op.caller, caller)?;
         let digest = sha1::hex(format!("{}\n{}", op.name, made.args).as_bytes());
-        if op.fresh.is_some() {
+        // A turn is not asked to sign, which it cannot: its person is asked
+        // about its call on a card of that call's own, each time.
+        if op.fresh.is_some() && caller != Caller::Turn {
             // The card its person signed for this very call lets it on,
-            // whoever makes it: one that cannot sign is told of the card
-            // like anyone.
+            // whoever makes it: a chat, which cannot sign, is told of the
+            // card like anyone.
             let card = card_of(&digest);
             if made.confirmation != Some(card.as_str()) {
                 return Err(Rejection::confirm(card));

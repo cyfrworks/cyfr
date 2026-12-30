@@ -5,20 +5,47 @@
 // what it is built from, and making one.
 
 import { Pictures } from "./blobs.ts";
-import { type View, button, el } from "./dom.ts";
+import { words } from "./catalog.ts";
+import { type Found, type View, button, copyButton, el, sure } from "./dom.ts";
 import { replaced, whole } from "./entry-files.ts";
 import { preview } from "./files.ts";
 import type { Origin } from "./gen/entry.ts";
+import { Refused } from "./kernel.ts";
 import { type Ground, Missing, Page, bytes, facts, part, pill, row, when } from "./parts.ts";
 import { published } from "./published.ts";
 import { type Inspected, fileOf, find, source, write } from "./source.ts";
 import { MANIFEST, starter } from "./starters.ts";
 import { starting } from "./starts.ts";
+import { why } from "./thread.ts";
 
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
+/** What is called local never leaves a home: the namespace of that name, which is all before the last dot of an entry's name, and none that only begins so. */
+const isLocal = (entry: string) => {
+  const name = entry.slice(2).split(":")[0] ?? "";
+  return name.slice(0, name.lastIndexOf(".")) === "local";
+};
+/** Whether a version that came so is its person's to publish. */
+const isMine = (origin: Origin) => origin === "built" || origin === "forked";
+const LOCAL_STAYS = "What is called local never leaves this CYFR. To publish it, make a copy of your own under your namespace below: yourname.thing in the place of local.thing.";
 /** Where a version of an entry came from. */
 const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built here", pulled: "from a registry", forked: "made from another" };
+/** What publishing is refused for, in a publisher's words where a reason is told otherwise to whoever gets an entry, or is in no catalog. */
+const UNPUBLISHED: Record<string, string> = {
+  destination_mismatch: "The credential chosen for this registry is not sent to publish. Store a publishing key under Credentials, as a registry login that is a publishing key, and choose it in Settings, under Registries.",
+  registry_credential_missing: "Publishing needs a publishing key. Make one at the registry, store it under Credentials as a registry login that is a publishing key, and choose it in Settings, under Registries.",
+  // The same call again, where the first is still at work or its answer was kept nowhere: what became of it is the registry's to say.
+  answer_lost: "Whether this was published is not known. Look whether the registry has this version before you publish it again.",
+  call_in_progress: "Your CYFR is still publishing this. Look whether the registry has this version in a minute, before you publish it again.",
+  done_elsewhere: "Another window sent this, and what became of it is said there. Look whether the registry has this version before you publish it again.",
+  signature_missing: "Paste the signature first: this namespace is held to a key here.",
+  signature_refused: "This signature is not by the key the namespace is held to, or not of this digest. Sign the digest shown here with that key.",
+};
+const unpublished = (error: unknown): string => (error instanceof Refused ? (UNPUBLISHED[error.refusal.reason] ?? why(error, "")) : "That could not be published.");
+/** The two lines that sign the release of `digest` with a key of its person's own, outside CYFR: an in-toto statement of the digest, and `cosign` over it. */
+const signs = (digest: string): string =>
+  `printf '%s' '{"_type":"https://in-toto.io/Statement/v1","subject":[{"digest":{"sha256":"${digest.replace(/^sha256:/, "")}"}}],"predicateType":"https://sigstore.dev/cosign/sign/v1","predicate":{}}' > release.json\ncosign attest-blob --key cosign.key --statement release.json --bundle release.sigstore.json --new-bundle-format --use-signing-config=false --tlog-upload=false --yes`;
+
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
 const SWITCHED_OFF = "It is not used until you choose a version again, unless something names one of its versions exactly, and what starts it by itself is paused. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
 /** What goes with an entry that is removed, and with one of which no version was ever stored. */
@@ -184,6 +211,69 @@ export function entry(ground: Ground, named: string): View {
   const written = source(ground, page, named, () => read());
   const input = (fields: object) => fields as Record<string, unknown>;
 
+  /** Where a release that has to be signed says how, and takes its signature. */
+  const signing = el("div", {});
+  /**
+   * A button that publishes a version of its person's own. Its first press sends nothing: the home says where the
+   * release would go and what it hashes to. The second asks for that digest to be published, which its person signs
+   * for on the kernel's card. A namespace that is held to a key here is signed first, outside CYFR: the first press
+   * then shows how, and takes the signature for the next.
+   */
+  function publishes(named: string, version: string): HTMLElement {
+    type Shown = { registry: string; digest: string; signature?: string };
+    /** The release that is being signed, by its digest, and where its signature is pasted. */
+    let waits: { digest: string; field: HTMLTextAreaElement } | undefined;
+    /** Shows how the release of `digest` is signed, with a place for its signature, under what `says` why it is asked for. */
+    const asks = (digest: string, says: string) => {
+      const lines = signs(digest);
+      const field = el("textarea", { rows: "6", class: "source", spellcheck: "false", "aria-label": "Signature", placeholder: "What release.sigstore.json holds" });
+      waits = { digest, field };
+      signing.replaceChildren(
+        el("p", { role: "status" }, says),
+        el("p", {}, "Its digest, which is what you sign: ", el("code", {}, digest)),
+        el("div", { class: "code" }, el("pre", {}, el("code", {}, lines)), copyButton("Copy these lines", () => ground.asks.copy(lines))),
+        el("p", {}, "Paste what release.sigstore.json holds, then press Publish this again."),
+        field,
+      );
+      field.focus();
+    };
+    const look = async (): Promise<Found<Shown>> => {
+      const asked = await kernel.call("entry.inspect", { entry: named, release: {} }).catch((error: unknown) => ({ trouble: unpublished(error) }));
+      if ("trouble" in asked) return asked;
+      if (!("release" in asked)) return { trouble: "That could not be read. Nothing was published." };
+      const { registry, digest, to_sign } = asked.release;
+      const signed = waits?.field.isConnected ? waits : undefined;
+      const pasted = signed?.field.value.trim() ?? "";
+      // What was being signed is no longer what would be public, or is signed no more: the step begins anew, and says what became of what was pasted.
+      if (signed && !to_sign) {
+        return {
+          instead() {
+            waits = undefined;
+            signing.replaceChildren(el("p", { role: "status" }, `This namespace is held to no key here any more, so version ${version} is published without a signature${pasted === "" ? "" : ", and what you pasted is not sent"}. Press Publish this again if that is what you want.`));
+          },
+        };
+      }
+      if (signed && signed.digest !== digest) return { instead: () => asks(digest, `Version ${version} is another release by now${pasted === "" ? "" : ", so what you pasted signs the one before and was taken out"}. Sign this one with the key the namespace is held to, on your own machine:`) };
+      if (to_sign && pasted === "") return { instead: () => asks(digest, `Version ${version} is signed before it is published: this namespace is held to a key here. Sign it with that key, on your own machine:`) };
+      const comes = `Version ${version} goes to ${registry} as ${digest}${to_sign ? ", with your signature beside it" : ", unsigned"}. ${words("entry.publish").sentence} Your CYFR asks you to sign for it, on a card that says the same.`;
+      return { label: "Make it public", seen: { registry, digest, ...(to_sign ? { signature: pasted } : {}) }, comes };
+    };
+    const run = async ({ registry, digest, signature: signed }: Shown) => {
+      page.feedback("");
+      try {
+        const done = await kernel.call("entry.publish", { entry: named, registry, digest, ...(signed === undefined ? {} : { signature: signed }) });
+        if (!("published" in done)) return page.say("That could not be read. Look whether the registry has it before you publish it again.");
+        waits = undefined;
+        signing.replaceChildren();
+        page.feedback(`Version ${version} is public at ${done.published.registry} as ${done.published.digest}${done.published.signed ? ", with its signature beside it." : ". You sent no signature this time."}`);
+      } catch (error) {
+        // It is signed for on the kernel's card, which says what comes of it once that is done.
+        page.say(error instanceof Refused && error.refusal.class === "confirmation_required" ? "Your CYFR asks you to sign for this. It is published once you do." : unpublished(error));
+      }
+    };
+    return sure("Publish this", run, { look, reads: "Reading what would be public…" });
+  }
+
   function drawn(inspected: Inspected, defaults: Record<string, unknown>): HTMLElement[] {
     const { entry, active, offered, follows, origin, described, versions, changes, unused } = inspected;
     const using = active ? at(entry, active) : undefined;
@@ -200,6 +290,7 @@ export function entry(ground: Ground, named: string): View {
       ),
       isScroll(entry) && button("Its files", () => reader.replaceChildren(held(at(entry, version)))),
       version !== active && page.act("entry.activate", { entry: at(entry, version) }, read),
+      isMine(origin) && !isLocal(entry) && publishes(at(entry, version), version),
     ));
     // It was written, and never built.
     const isUnbuilt = versions.length === 0 && origin === undefined;
@@ -209,7 +300,7 @@ export function entry(ground: Ground, named: string): View {
         facts({ version: active ?? "—", newer: offered, follows, where_from: origin && CAME[origin] }),
         offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`),
       ),
-      part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored."))),
+      part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored.")), isLocal(entry) && versions.some(({ origin }) => isMine(origin)) && el("p", { class: "quiet" }, LOCAL_STAYS), signing),
     ];
     if (isScroll(entry)) {
       opened++;

@@ -59,6 +59,7 @@ macro_rules! writes_a_note {
                 resource: None,
                 labels: &[],
                 as_written: &[],
+                whether: &[],
                 summary: "",
                 args_schema: None,
                 title: "Act",

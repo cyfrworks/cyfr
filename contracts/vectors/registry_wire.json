@@ -2662,6 +2662,19 @@
           "refusal": "kind_not_the_paths"
         }
       ]
+    },
+    "signature": {
+      "comment": "A release's signature is a manifest of its own beside the release, pushed by its digest and under no tag, after the release it signs. Its bytes are canonical JSON (RFC 8785) of exactly these members: schemaVersion 2, mediaType manifest_media_type, artifactType artifact_type, a config of config_media_type that is config_bytes, one layer of artifact_type that is the Sigstore bundle as its signer wrote it, of 1 to bundle_max_bytes, and a subject of manifest_media_type that is the release's image manifest by its sha256 and its size. example: the manifest for that bundle and that release, and what it hashes to. The registry does not check the signature: a home that holds the namespace to a key does, as it pulls.",
+      "artifact_type": "application/vnd.dev.sigstore.bundle.v0.3+json",
+      "config_media_type": "application/vnd.oci.empty.v1+json",
+      "config_bytes": "{}",
+      "bundle_max_bytes": 65536,
+      "example": {
+        "bundle": "{\"mediaType\":\"application/vnd.dev.sigstore.bundle.v0.3+json\",\"messageSignature\":{\"signature\":\"MEUCIQDsignatureOfTheReleaseForTheVector\"}}",
+        "release": "{\"schemaVersion\":2}",
+        "manifest": "{\"artifactType\":\"application/vnd.dev.sigstore.bundle.v0.3+json\",\"config\":{\"digest\":\"sha256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\",\"mediaType\":\"application/vnd.oci.empty.v1+json\",\"size\":2},\"layers\":[{\"digest\":\"sha256:79e7b5b53fdb18902df2183fafaf41eb57fef39ec25e671d501bf8a055e75f3d\",\"mediaType\":\"application/vnd.dev.sigstore.bundle.v0.3+json\",\"size\":137}],\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"schemaVersion\":2,\"subject\":{\"digest\":\"sha256:bafebd36189ad3688b7b3915ea55d461e0bfcfbdde11e54b0a123999fb6be50f\",\"mediaType\":\"application/vnd.oci.image.manifest.v1+json\",\"size\":19}}",
+        "digest": "sha256:45abf5f988892d8f617a24d106c69733047b0ba0a1fc396e0821f591376fa127"
+      }
     }
   },
   "refusals": [
