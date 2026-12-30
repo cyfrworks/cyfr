@@ -54,7 +54,7 @@ const (
 type Homes interface {
 	Leaves(ctx context.Context, id string, without bool) (homes.Leaving, error)
 	HandOver(ctx context.Context, id string, without bool, written func() error) error
-	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(store.Home) error) error
+	Expect(ctx context.Context, is homes.Leaving, as store.State, written func(home store.Home, kept bool) error) error
 	Prepare(ctx context.Context, id, transfer string, anew bool) (homes.Recipient, error)
 	Export(ctx context.Context, id, transfer string, to homes.Recipient) (homes.Sealed, error)
 	Import(ctx context.Context, id, transfer string, bundle []byte) (int64, error)
@@ -72,17 +72,18 @@ type Rows interface {
 	Transfers() ([]store.Transfer, error)
 	// Send and Expect are of a node that is trusted by the key as they are written.
 	Send(t store.Transfer, to ed25519.PublicKey) error
-	Expect(home store.Home, t store.Transfer, from ed25519.PublicKey) error
+	Expect(home store.Home, kept bool, t store.Transfer, from ed25519.PublicKey) error
 	// AddTransfer is of one that is over before anything was made by it.
 	AddTransfer(store.Transfer) error
 	MoveTransfer(store.Transfer) error
 	Shift(t store.Transfer, from, to store.State) error
 	Trusted(node string) (ed25519.PublicKey, error)
 	// Credentials say at which nodes a home may keep something, Inherit that one that
-	// came here may at these, and Unbind and Rebind that one which was placed here is
-	// another node's to place from now on.
+	// came here may at these, Owns whether what is kept here is the home's, and Unbind and
+	// Rebind that one which was placed here is another node's to place from now on.
 	Credentials() ([]store.Credential, error)
 	Inherit(home, by string, nodes []string) error
+	Owns(home, node string) error
 	Unbind(home, node, to string) (store.Credential, error)
 	Rebind(home, node, to string) error
 }
@@ -437,12 +438,15 @@ func (e *Transfers) sends(ctx context.Context, t *under, row store.Transfer) err
 			return err
 		}
 		// Where another node had it be placed here before it came, that was that node's
-		// to say, and is whose the home is now. Nothing of it is kept here any more.
-		_, err = e.Rows.Unbind(row.Home, e.self, row.To)
+		// to say, and is whose the home is now. Nothing of it is kept here any more. What
+		// was here by a third's word was never the home's, and is that one's still.
+		if err = e.Rows.Owns(row.Home, e.self); err == nil {
+			_, err = e.Rows.Unbind(row.Home, e.self, row.To)
+		}
 		if err == nil {
 			err = e.Rows.Rebind(row.Home, e.self, row.To)
 		}
-		if err != nil && !errors.Is(err, store.ErrUnknown) {
+		if err != nil && !errors.Is(err, store.ErrUnknown) && !errors.As(err, new(*store.Elses)) {
 			return err
 		}
 		if err := e.box.Delete(ctx, row.ID, kinds...); err != nil {
@@ -749,8 +753,8 @@ func (e *Transfers) begins(id string, there []string) error {
 	if claim == nil || claim.Owner != from || claim.Retired || claim.OfferedTo != "" {
 		return e.declines(row, errors.New("the home's claim does not name the node that sends it"))
 	}
-	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, store.Moving, func(home store.Home) error {
-		return e.Rows.Expect(home, row, key)
+	err = e.Homes.Expect(e.ctx, homes.Leaving{ID: row.Home, Host: row.Host, Bytes: asked.Bytes}, store.Moving, func(home store.Home, kept bool) error {
+		return e.Rows.Expect(home, kept, row, key)
 	})
 	if no := new(homes.Declined); errors.As(err, &no) {
 		return e.declines(row, no)

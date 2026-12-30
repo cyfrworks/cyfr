@@ -258,11 +258,14 @@ func (r *runs) refuses(home, node string, why error) reply {
 // asks. A home that is known by nobody's word keeps nothing here that anybody may have:
 // what is there all the same is for this node's operator to see to.
 func (r *runs) isOthers(home, from string) (bool, error) {
-	c, is, err := r.Rows.Known(home, r.self)
-	if err != nil || is {
-		return c.By != from, err
+	kept, err := r.Locus.KeepsOf(home)
+	if err == nil {
+		err = r.Rows.Whose(home, r.self, from, kept)
 	}
-	return r.Locus.KeepsOf(home)
+	if errors.As(err, new(*store.Elses)) {
+		return true, nil
+	}
+	return false, err
 }
 
 // provisions has the home be known here by the credential. That it is to be is on the
@@ -522,12 +525,14 @@ func (r *runs) bare() (is report, err error) {
 	return is, nil
 }
 
-// owned are the homes that this node has itself.
+// owned are the homes that this node has a row of. Of none is anything given to another node
+// here, nor taken from it: also of one that is removed, until all of it is gone that is to
+// be deleted.
 func (r *runs) owned() (map[string]bool, error) {
 	rows, err := r.Rows.Homes()
 	mine := map[string]bool{}
 	for _, row := range rows {
-		mine[row.ID] = row.State != store.Removed
+		mine[row.ID] = true
 	}
 	return mine, err
 }

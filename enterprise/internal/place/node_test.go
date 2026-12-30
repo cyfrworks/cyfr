@@ -127,6 +127,36 @@ type node struct {
 	ending func() error
 }
 
+// claims are who has each home by its claim, which all nodes of a test read, and why none
+// does.
+type claims struct {
+	mu    sync.Mutex
+	of    map[string]string
+	fails error
+}
+
+var claimed sync.Map // of each test
+
+func (n *node) claims() *claims {
+	of, _ := claimed.LoadOrStore(n.T, &claims{of: map[string]string{}})
+	return of.(*claims)
+}
+
+// owns has the home be the node's by its claim, or nobody's.
+func (n *node) owns(home, node string) {
+	c := n.claims()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.of[home] = node
+}
+
+func (n *node) owner(_ context.Context, home string) (string, error) {
+	c := n.claims()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.of[home], c.fails
+}
+
 // begins is a new node, which runs virtual machines where it has memory for some.
 func begins(t *testing.T, name string, memory int64) *node {
 	t.Helper()
@@ -153,8 +183,8 @@ func (n *node) opens() {
 	n.rows, err = store.New(filepath.Join(n.root, "hostd.db"))
 	must(n.T, err)
 	says := slog.New(slog.NewTextHandler(n.log, nil))
-	n.locus = &locusdir.Locus{At: n.locus.At, Folder: n.locus.Folder, Log: says}
-	config := Config{Key: n.key, Rows: n.rows, Locus: n.locus, Log: says, Places: true, Host: n.name + ".example", Now: n.clock.now}
+	n.locus = &locusdir.Locus{At: n.locus.At, Folder: n.locus.Folder, Log: says, Whose: func(home string) error { return n.rows.Owns(home, n.key.ID()) }}
+	config := Config{Key: n.key, Rows: n.rows, Locus: n.locus, Log: says, Places: true, Host: n.name + ".example", Now: n.clock.now, Owner: n.owner}
 	if n.gauge != nil {
 		config.Gauge = n.gauge
 	}

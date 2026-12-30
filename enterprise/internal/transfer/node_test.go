@@ -26,6 +26,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/hosttest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/identity"
+	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica/replicatest"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
@@ -119,6 +120,9 @@ func (s *side) starts() {
 	}
 	if s.change != nil {
 		s.change(&config, &s.host)
+	}
+	if locus, is := s.host.Locus.(*locusdir.Locus); is {
+		locus.Whose = func(home string) error { return rows.Owns(home, s.key.ID()) }
 	}
 	if s.Node, err = homes.New(s.Context(), config); err != nil {
 		s.Fatal(err)

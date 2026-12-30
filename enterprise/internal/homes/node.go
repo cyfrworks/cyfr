@@ -52,11 +52,11 @@ type Rows interface {
 // Machine is where the homes' folders and processes are.
 type Machine interface {
 	// Make makes all there is of a new home but its row, and Unmake takes it
-	// away with what is in it. What the home's programs keep on this machine is no
-	// part of that, and goes by Erase alone.
+	// away with what is in it. What the home's programs keep on this machine is a part
+	// of that where disks says so and it is the home's: where it is not it stays, and
+	// Unmake is *store.Elses once all else is gone.
 	Make(context.Context, store.Home) error
-	Unmake(context.Context, store.Home) error
-	Erase(context.Context, store.Home) error
+	Unmake(ctx context.Context, home store.Home, disks bool) error
 	// Clear ends what an earlier node left running of the home, which has as
 	// long as any home that drains to end by itself.
 	Clear(context.Context, store.Home) error
@@ -83,8 +83,10 @@ type Machine interface {
 	// Free is how many bytes there is room for at the hosting root, and Programs
 	// whether the home's programs keep something on this machine: for now, or of a
 	// home that is closed for good, once none of them can keep anything more.
+	// Disks fails, by *store.Elses, where what is there is not the home's.
 	Free(root string) (int64, error)
 	Programs(ctx context.Context, home store.Home, closed bool) (bool, error)
+	Disks(store.Home) error
 	// These have the home's teller, while nobody else has it, move what it keeps
 	// from one machine to another: ImportKey makes the key there that it comes
 	// sealed to, Export seals it here, and Import has it there, and is the last
@@ -352,7 +354,7 @@ func (n *Node) Create(ctx context.Context, host string) (string, error) {
 	if err != nil {
 		within, done := context.WithTimeout(context.WithoutCancel(ctx), cleanWithin)
 		defer done()
-		if left := n.discard(within, home, home.told()); left != nil {
+		if left := n.discard(within, home, home.told(), false); left != nil {
 			err = fmt.Errorf("%w; not all that was made of it is gone, and `cyfr-hostd home remove %s` takes it away: %w", err, home.row.ID, left)
 		}
 		return "", err
@@ -413,11 +415,15 @@ func (n *Node) gives(id, host string) (row store.Home, err error) {
 	return row, err
 }
 
-// discard takes away all there is of a home that is removed, as row has it, and
-// its row last. What it had may be another's then.
-func (n *Node) discard(ctx context.Context, home *Home, row store.Home) error {
-	if err := n.Machine.Unmake(ctx, row); err != nil {
-		return err
+// discard takes away all there is of a home that is removed, as row has it, and with it
+// what its programs keep on this machine where disks says so. Its row is last: nobody's
+// word but this node's counts here for the home before, so whatever is kept under its id
+// until then is what was to go, however often that is begun. What it had may be another's
+// afterwards. It is *store.Elses where something stays that is not the home's.
+func (n *Node) discard(ctx context.Context, home *Home, row store.Home, disks bool) error {
+	stays := n.Machine.Unmake(ctx, row, disks)
+	if stays != nil && !errors.As(stays, new(*store.Elses)) {
+		return stays
 	}
 	if err := n.Rows.Remove(home.row.ID); err != nil {
 		return err
@@ -427,7 +433,7 @@ func (n *Node) discard(ctx context.Context, home *Home, row store.Home) error {
 	delete(n.all, home.row.ID)
 	delete(n.given, home.row.UIDCyfrd)
 	delete(n.given, home.row.UIDTeller)
-	return nil
+	return stays
 }
 
 // Enter is a connection to the home at host. A home that is closed is woken

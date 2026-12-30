@@ -143,7 +143,7 @@ func (n *Node) onStandby(ctx context.Context, id string, do func(context.Context
 func (n *Node) Await(ctx context.Context, id, standby string, first, anew bool) (to Recipient, err error) {
 	err = n.onStandby(ctx, id, func(ctx context.Context, home *Home) error {
 		if first {
-			if err := n.Machine.Unmake(ctx, home.here()); err != nil {
+			if err := n.Machine.Unmake(ctx, home.here(), false); err != nil {
 				return err
 			}
 			if err := n.Machine.Make(ctx, home.row); err != nil {
@@ -171,6 +171,16 @@ func (n *Node) Holds(ctx context.Context, id string) (is store.Custody, err erro
 		return err
 	})
 	return is, err
+}
+
+// Disks fails, by *store.Elses, where what is kept on this machine under the home's id is
+// not the home's, which it does not get as it opens here.
+func (n *Node) Disks(id string) error {
+	home, err := n.home(id)
+	if err != nil {
+		return err
+	}
+	return n.Machine.Disks(home.row)
 }
 
 // Opening is whether a home that this node stands by for is being opened, by what

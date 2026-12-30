@@ -98,6 +98,7 @@ func TestAHomeIsTakenOverFromADaemonThatIsKilled(t *testing.T) {
 	does(t, first, "home", "replicate", home)
 	from := knows(t, second, first)
 	left, stays := programsKept(t, first, home), programsKept(t, second, home)
+	does(t, second, "node", "rebind", home, from) // By whose word the home had it there.
 	// It stops at each thing that is said, and each daemon is killed there.
 	for _, kind := range []string{"appoint", "import_key", "current", "bundle"} {
 		bucket.Breaks(func(r *http.Request) int {

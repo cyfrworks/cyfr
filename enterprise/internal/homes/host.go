@@ -66,9 +66,12 @@ type Locus interface {
 	// Kept is the folder of what the programs of a home that is closed keep,
 	// once nothing can change it, or nothing where it has none. Keeps is whether
 	// there is anything in it: now, whatever the home does, or of one that is
-	// closed, once nothing can change it. Forget takes it away.
+	// closed, once nothing can change it. Owned fails, by *store.Elses, where it is not
+	// the home's: no home is given that by Admit, and Forget, which takes away what is,
+	// leaves it.
 	Kept(context.Context, store.Home) (string, error)
 	Keeps(ctx context.Context, home store.Home, closed bool) (bool, error)
+	Owned(store.Home) error
 	Forget(context.Context, store.Home) error
 }
 
@@ -225,20 +228,12 @@ func (h *Host) Recall(ctx context.Context, row store.Home) error {
 	return h.Elsewhere.Forget(ctx, row.ID)
 }
 
-// Erase takes away what the home's programs keep in the node's Locus, once that has
-// ended all it had of the home.
-func (h *Host) Erase(ctx context.Context, row store.Home) error {
-	if h.Locus == nil {
-		return nil
-	}
-	return h.Locus.Forget(ctx, row)
-}
-
-// Unmake takes the home's groups and folders away with what is in them, and what
-// object storage has of it: that first, since what is left of a home is found by its
-// row, and nobody opens one of which something is gone. The node's Locus knows the home
-// no more, and keeps what it has of it on the disk.
-func (h *Host) Unmake(ctx context.Context, row store.Home) error {
+// Unmake takes the home's groups and folders away with what is in them, what object
+// storage has of it, and where disks says so what its programs keep in the node's Locus.
+// Object storage is first: what is left of a home is found by its row, nobody opens one of
+// which something is gone, and one that is not known to be removed there keeps its disks.
+// Where what is kept is not the home's it stays, all else is gone, and it is *store.Elses.
+func (h *Host) Unmake(ctx context.Context, row store.Home, disks bool) error {
 	if err := h.clearGroups(ctx, row.ID, true); err != nil {
 		return err
 	}
@@ -250,10 +245,22 @@ func (h *Host) Unmake(ctx context.Context, row store.Home) error {
 			return err
 		}
 	}
-	if h.Locus != nil {
+	var stays error
+	switch {
+	case h.Locus == nil:
+	case !disks:
 		h.Locus.Dismiss(row)
+	default:
+		if err := h.Locus.Forget(ctx, row); errors.As(err, new(*store.Elses)) {
+			stays = err
+		} else if err != nil {
+			return err
+		}
 	}
-	return os.RemoveAll(row.Folder)
+	if err := os.RemoveAll(row.Folder); err != nil {
+		return err
+	}
+	return stays
 }
 
 // Clear ends what an earlier node left of the home. Its cyfrd has nobody to

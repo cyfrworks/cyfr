@@ -74,6 +74,10 @@ type Locus struct {
 	// Folder is the one the two find each other in, which --locus-dir names.
 	Folder string
 	Log    *slog.Logger
+	// Whose fails, by *store.Elses, unless what is kept here under the id of a home that
+	// this node has is the home's, which is written down. It is asked before the home is
+	// given it, and before it is deleted.
+	Whose func(home string) error
 
 	// ended is when each home's credential was taken away here, for as long as
 	// its Locus may have something of it (over).
@@ -276,6 +280,10 @@ func (l *Locus) Admit(home store.Home) *control.Locus {
 	if l.At == "" {
 		return nil
 	}
+	if err := l.Owned(home); err != nil {
+		l.Log.Error("a home opens without a Locus", "home", home.ID, "why", err)
+		return nil
+	}
 	l.gate.RLock()
 	defer l.gate.RUnlock()
 	if l.shut {
@@ -451,14 +459,34 @@ func (l *Locus) keeps(home store.Home) (bool, error) {
 	return false, nil
 }
 
+// Owned fails, by *store.Elses, where something is kept here under the home's id that is
+// not the home's, or of which nothing says that it is.
+func (l *Locus) Owned(home store.Home) error {
+	kept, err := l.KeepsOf(home.ID)
+	if errors.Is(err, fs.ErrNotExist) || err == nil && !kept {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if l.Whose == nil {
+		return &store.Elses{Home: home.ID}
+	}
+	return l.Whose(home.ID)
+}
+
 // Forget takes away what the programs of a home that is removed kept, and what
 // the Locus knew the home by, once it has ended all it had of it. Whatever is at
-// the home's name goes, and nothing that it may lead to.
+// the home's name goes, and nothing that it may lead to. Where that is not the home's
+// nothing goes, and it is as Owned.
 func (l *Locus) Forget(ctx context.Context, home store.Home) error {
+	if err := l.Owned(home); err != nil {
+		return err
+	}
 	if err := l.over(ctx, home); err != nil {
 		return err
 	}
-	return l.erases(home.ID)
+	return l.Erase(home.ID)
 }
 
 // erases takes away whatever is kept at the home's name.

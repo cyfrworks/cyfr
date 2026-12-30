@@ -99,7 +99,7 @@ func opens(ctx context.Context, o *options, alone bool, says *slog.Logger) (_ *h
 	}()
 	h.witness = &witness.Witness{Rows: h.rows, Log: says}
 	o.host.Witness = h.witness
-	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says}
+	locus := &locusdir.Locus{At: o.locus, Folder: o.locusDir, Log: says, Whose: h.whose}
 	if locus.Folder == "" {
 		locus.Folder = filepath.Join(o.root, "locus")
 	}
@@ -177,6 +177,31 @@ func (h *hosting) sweeps(runs bool) error {
 	return nil
 }
 
+// whose fails, by *store.Elses, unless what is kept on this machine under the id of a home
+// of this node's is the home's.
+func (h *hosting) whose(home string) error {
+	own, err := h.Identity()
+	if err != nil {
+		return err
+	}
+	return h.rows.Owns(home, own.ID)
+}
+
+// owner is the node that has the home by its claim, or empty where none does.
+func (h *hosting) owner(ctx context.Context, home string) (string, error) {
+	if h.group == nil {
+		return "", errNoGroup
+	}
+	claim, _, err := h.group.Claim(ctx, home)
+	if err != nil || claim == nil || claim.Retired {
+		return "", err
+	}
+	return claim.Owner, nil
+}
+
+// errNoGroup is of a node that is started with no object storage.
+var errNoGroup = errors.New("this cyfr-hostd is started with no object storage, where a home's claim says whose it is: `cyfr-hostd serve --replica-bucket` names it")
+
 // kvm is what runs virtual machines on a machine that can, and proc where the kernel
 // says what runs: each the machine's, or a test's.
 var kvm, proc = "/dev/kvm", "/proc"
@@ -192,7 +217,7 @@ func (h *hosting) joins(o *options, alone bool, says *slog.Logger) error {
 	if err != nil {
 		return err
 	}
-	config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: says, Places: o.places, Host: o.kvmHost}
+	config := place.Config{Key: own, Rows: h.rows, Locus: h.locus, Log: says, Places: o.places, Host: o.kvmHost, Owner: h.owner}
 	if o.kvm != "" {
 		machine := &place.Machine{Locus: h.locus, Memory: o.kvmMemory, Asleep: o.asleep, Device: kvm, Proc: proc}
 		if err := machine.Sees(); err != nil {

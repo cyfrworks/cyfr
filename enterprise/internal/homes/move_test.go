@@ -236,7 +236,7 @@ func TestAHomeIsWithdrawnFromThisMachineAlone(t *testing.T) {
 				b.did()
 				return
 			}
-			b.did("row removed", "erase", "unmake", "row gone")
+			b.did("row removed", "unmake, disks too", "row gone")
 			if err := b.node.Depart(b.Context(), "one"); err != nil {
 				t.Error(err)
 			}

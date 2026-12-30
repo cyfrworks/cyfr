@@ -19,6 +19,7 @@ import (
 	"github.com/cyfrworks/cyfr/enterprise/internal/fakehome"
 	"github.com/cyfrworks/cyfr/enterprise/internal/homes"
 	"github.com/cyfrworks/cyfr/enterprise/internal/locusdir"
+	"github.com/cyfrworks/cyfr/enterprise/internal/place"
 	"github.com/cyfrworks/cyfr/enterprise/internal/replica"
 	"github.com/cyfrworks/cyfr/enterprise/internal/store"
 )
@@ -439,10 +440,21 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 			free()
 			keeps(t, a, b, home)
 			has("once it has what the teller keeps")
+			// Which of them is whose is asked again where the home is to have it.
+			if err := b.rows.Forgot(home, b.key.ID(), a.key.ID()); err != nil {
+				t.Fatal(err)
+			}
+			b.tries(bucket, home, "with what nobody says is its own", "nothing says whose it is", "node rebind "+home)
+			if err := place.Rebind(t.Context(), b.rows, locus, b.key.ID(), home, a.key.ID()); err != nil {
+				t.Fatal(err)
+			}
 			ends(t, &sides{bucket, a, b, home})
 			has("then")
 			if b.state(home) != store.Open {
 				return
+			}
+			if b.is().Locus == "" {
+				t.Error("it is taken over, and has no Locus where its people's disks are")
 			}
 			if err := b.Node.Remove(t.Context(), home); err != nil {
 				t.Error(err)
@@ -451,6 +463,95 @@ func TestTheDisksOnTheNodeThatStandsByStay(t *testing.T) {
 				t.Errorf("once the home is removed the disk is there still: %v", err)
 			}
 		})
+	}
+}
+
+// No node stands by for a home with what is kept there by another's word, or by nobody's that
+// is known. The home's own node is told, and what is kept stays.
+func TestANodeDoesNotStandByWithTheDisksOfAnother(t *testing.T) {
+	t.Parallel()
+	for what, by := range map[string]bool{"a third node's": true, "nobody's": false} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			bucket, a, b, home := two(t)
+			b.stops()
+			locus := &locusdir.Locus{At: "second.example", Folder: filepath.Join(b.root, "locus"), Log: slog.New(slog.NewJSONHandler(b.log, nil))}
+			disk := filepath.Join(b.root, "locus", "private", "kept", home, strings.Repeat("0a", 32))
+			if err := errors.Join(locus.Make(), os.MkdirAll(disk, 0o700)); err != nil {
+				t.Fatal(err)
+			}
+			b.host.Locus = locus
+			b.starts()
+			whose := "nothing says whose it is"
+			if by {
+				c := at(t, bucket)
+				trusts(t, b, c)
+				whose = "by the word of the node " + c.key.ID()
+				if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: c.key.ID(), Epoch: 1}, c.key.Public()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := a.Appoint(t.Context(), home, b.key.ID()); err != nil {
+				t.Fatal(err)
+			}
+			eventually(t, "it is over", func() bool { return a.stand(home).State == store.StandbyCleared && len(lettersIn(bucket)) == 0 }, a, b)
+			if why := a.listed(home).Why; !strings.Contains(why, whose) || !strings.Contains(why, "node rebind "+home) {
+				t.Errorf("it is over since %q", why)
+			}
+			b.gone(home)
+			if _, err := os.Lstat(disk); err != nil {
+				t.Errorf("what is kept there: %v", err)
+			}
+		})
+	}
+}
+
+// The first node is back after its home was taken over, and what is left there is removed, of
+// which not all goes at first. Until it has, the home is not placed there.
+func TestNoHomeIsPlacedWhereWhatItLeftIsStillToGo(t *testing.T) {
+	t.Parallel()
+	bucket, a, b, home := pair(t)
+	a.stops()
+	b.stands(bucket, home, SilentFor)
+	if err := b.Standbys.TakeOver(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	free := make(chan struct{})
+	a.change = func(config *homes.Config, _ *Config) { config.Rows = stuck{config.Rows, free} }
+	a.starts()
+	eventually(t, "it knows", func() bool { return a.stand(home).State == store.StandbyTaken }, a)
+	places := func() error {
+		return a.rows.Heed(store.Credential{Home: home, Node: a.key.ID(), By: b.key.ID(), Epoch: 1, Live: true}, b.key.Public())
+	}
+	for _, when := range []string{"before", "once it has begun"} {
+		if err := places(); !errors.Is(err, store.ErrOwn) {
+			t.Errorf("%s: it is placed there: %v", when, err)
+		}
+		if err := a.Node.Remove(t.Context(), home); err == nil || !strings.Contains(err.Error(), "the disk says no") {
+			t.Fatalf("%s: it is removed: %v", when, err)
+		}
+	}
+	close(free)
+	if err := a.Node.Remove(t.Context(), home); err != nil {
+		t.Fatal(err)
+	}
+	if err := places(); err != nil {
+		t.Errorf("all of it is gone, and it is not placed there: %v", err)
+	}
+}
+
+// stuck does not have the row of a home be gone, before it is told to.
+type stuck struct {
+	homes.Rows
+	until chan struct{}
+}
+
+func (s stuck) Remove(id string) error {
+	select {
+	case <-s.until:
+		return s.Rows.Remove(id)
+	default:
+		return errors.New("the disk says no")
 	}
 }
 

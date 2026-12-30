@@ -497,7 +497,7 @@ func TestAHomeThatIsRemovedIsNotKnownAgainByWhatWasSaidBefore(t *testing.T) {
 }
 
 // goes has the home be the node to's by a transfer that is done, as the two write that
-// down.
+// down, and by its claim.
 func goes(t *testing.T, home string, from, to *node) {
 	t.Helper()
 	all, err := from.rows.Homes()
@@ -517,6 +517,7 @@ func goes(t *testing.T, home string, from, to *node) {
 		}
 	}
 	to.has(home)
+	to.owns(home, to.self)
 	must(t, errors.Join(from.rows.AddTransfer(row), to.rows.AddTransfer(row), to.rows.Inherit(home, to.self, at)))
 }
 
@@ -580,7 +581,7 @@ func TestAHomeThatWentToAnotherNodeKeepsItsDisks(t *testing.T) {
 }
 
 // Two moves in a row, of which the node that keeps the disks hears late and in the wrong
-// order: it is the last one's in the end.
+// order: it is told whose the home is, by its claim, and not whose it was.
 func TestAHomeThatWentOnIsTheLastNodesInTheEnd(t *testing.T) {
 	t.Parallel()
 	a, k := remote(t)
@@ -594,15 +595,18 @@ func TestAHomeThatWentOnIsTheLastNodesInTheEnd(t *testing.T) {
 		t.Errorf("it is %+v by the word of one that it was not", is)
 	}
 	a.settle(t.Context())
+	if is := k.credential(home, k); is.By != c.self {
+		t.Errorf("it is %+v", is)
+	}
 	// It is not asked at every turn, and is once it is time.
 	b.settle(t.Context())
-	if is := k.credential(home, k); is.By != b.self {
-		t.Errorf("it is %+v", is)
+	if b.credential(home, k).Home == "" {
+		t.Error("it is asked again at once")
 	}
 	b.clock.goes(handsAgain)
 	b.settle(t.Context())
-	if is := k.credential(home, k); is.By != c.self {
-		t.Errorf("it is %+v", is)
+	if is := k.credential(home, k); is.By != c.self || b.credential(home, k).Home != "" {
+		t.Errorf("it is %+v, or is owed still", is)
 	}
 	// It comes back, and is the first one's again.
 	trust(t, a, k)
@@ -615,6 +619,87 @@ func TestAHomeThatWentOnIsTheLastNodesInTheEnd(t *testing.T) {
 	if k.knows(home) == "" {
 		t.Error("a home that is back is handed on again")
 	}
+}
+
+// A home went to another node, and is this one's again since that was lost: a transfer that
+// once was says nothing. What it keeps at a third is this one's to have deleted as it removes
+// the home, and is handed to nobody meanwhile.
+func TestAHomeThatWasTakenBackIsRemovedWhereverItKeepsSomething(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	goes(t, home, a, b)
+	a.settle(t.Context())
+	must(t, k.Rebind(t.Context(), home, a.self))
+	a.has(home)
+	a.owns(home, a.self)
+	a.sees()
+	asks := a.opened(home)
+	asks.is("it is back", asks.place(question{node: k.self}), placed, k)
+	a.over(asks.opening)
+	a.settle(t.Context())
+	// As it is while it is removed.
+	must(t, a.rows.Delete(home))
+	a.settle(t.Context())
+	if is := k.credential(home, k); is.By != a.self || a.credential(home, k).Home == "" {
+		t.Fatalf("it is handed on: %+v", is)
+	}
+	k.ends()
+	if err := a.Forget(t.Context(), home); err == nil || !strings.Contains(err.Error(), k.self) {
+		t.Errorf("the node does not answer, and is not named: %v", err)
+	}
+	k.opens()
+	defer k.passes()()
+	must(t, a.Forget(t.Context(), home))
+	if k.isKept(home) {
+		t.Error("it is kept still")
+	}
+}
+
+// Whose a home is by now is not known: no node is told anything of it before it is.
+func TestNoHomeIsHandedOnWithoutItsClaim(t *testing.T) {
+	t.Parallel()
+	a, k := remote(t)
+	b := begins(t, "b", 0)
+	trust(t, b, k)
+	goes(t, home, a, b)
+	for what, change := range map[string]func(*claims){
+		"it does not answer": func(c *claims) { c.fails = errors.New("the storage is silent") },
+		"it is nobody's":     func(c *claims) { c.of[home] = "" },
+		"it is this node's":  func(c *claims) { c.of[home] = a.self },
+	} {
+		c := a.claims()
+		c.mu.Lock()
+		change(c)
+		c.mu.Unlock()
+		a.settle(t.Context())
+		if is := k.credential(home, k); is.By != a.self || a.credential(home, k).Home == "" {
+			t.Errorf("%s: it is handed on: %+v", what, is)
+		}
+		c.mu.Lock()
+		c.fails = nil
+		c.mu.Unlock()
+	}
+	a.owns(home, b.self)
+	a.settle(t.Context())
+	if is := k.credential(home, k); is.By != b.self {
+		t.Errorf("it is not handed on: %+v", is)
+	}
+}
+
+// A home is removed at the node that keeps something of it, and not all is gone: it gets no
+// place there before it is, and what is made there since is not deleted with what was.
+func TestAHomeGetsNoPlaceWhereSomethingOfItIsStillToGo(t *testing.T) {
+	t.Parallel()
+	a, k := pair(t, 1)
+	a.sees()
+	asks := a.opened(home)
+	k[0].has(home)
+	must(t, k[0].rows.Move(home, store.Removed))
+	asks.is("before all of it is gone", asks.place(question{node: k[0].self}), unavailable, nil)
+	must(t, k[0].rows.Remove(home))
+	asks.is("once it is", asks.place(question{node: k[0].self}), placed, k[0])
 }
 
 // Where the home goes to the very node that keeps its disks, they are its own.
@@ -651,6 +736,12 @@ func TestAnOperatorSaysWhoseAHomeIsWhereNoNodeCan(t *testing.T) {
 	b.sees()
 	if err := k.Rebind(t.Context(), "aaaaaaaaaaaaaaaa", b.self); !errors.Is(err, store.ErrUnknown) {
 		t.Errorf("a home that was never here: %v", err)
+	}
+	// Something is there that nobody says is anybody's: its operator does.
+	k.keeps("cccccccccccccccc", 1)
+	must(t, k.Rebind(t.Context(), "cccccccccccccccc", b.self))
+	if is := k.credential("cccccccccccccccc", k); is.By != b.self || is.Live || !k.isKept("cccccccccccccccc") {
+		t.Errorf("it is written down as %+v", is)
 	}
 	k.has("bbbbbbbbbbbbbbbb")
 	if err := k.Rebind(t.Context(), "bbbbbbbbbbbbbbbb", b.self); err == nil || !strings.Contains(err.Error(), "own") {

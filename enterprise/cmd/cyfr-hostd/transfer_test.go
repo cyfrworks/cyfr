@@ -109,9 +109,10 @@ func TestAHomeGoesToAnotherDaemonWhateverIsKilled(t *testing.T) {
 			home, _ := creates(t, first, "home.example")
 			does(t, first, "home", "replicate", home)
 			to := knows(t, first, second)
-			knows(t, second, first)
+			from := knows(t, second, first)
 			was, _ := a.ask("home.example")
 			left, stays := programsKept(t, first, home), programsKept(t, second, home)
+			does(t, second, "node", "rebind", home, from) // By whose word the home had it there.
 			bucket.Breaks(func(r *http.Request) int {
 				body, _ := io.ReadAll(r.Body)
 				r.Body = io.NopCloser(bytes.NewReader(body))

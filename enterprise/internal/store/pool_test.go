@@ -7,6 +7,7 @@ import (
 	"errors"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"testing"
 )
 
@@ -320,40 +321,37 @@ func TestWhereAHomeKeepsSomethingGoesWithIt(t *testing.T) {
 			t.Errorf("it holds %+v", c)
 		}
 	}
-	handed := func(what string, to ...string) {
+	handed := func(what string, at ...string) {
 		t.Helper()
 		all, err := s.Handed("here")
 		must(t, err)
 		var got []string
 		for _, one := range all {
-			got = append(got, one.To)
+			got = append(got, one.Node)
 		}
-		if !reflect.DeepEqual(got, to) {
-			t.Errorf("%s: it is handed to %v", what, got)
+		slices.Sort(at)
+		if !slices.Equal(got, at) {
+			t.Errorf("%s: whose it is by now is asked for %v", what, got)
 		}
 	}
-	handed("it is here")
-	t1 := Transfer{ID: "t1", Home: h.ID, Host: h.Host, From: "here", To: "b", State: TransferPreparing}
-	must(t, s.AddTransfer(t1))
-	for _, state := range []TransferState{TransferDraining, TransferShipped, TransferHandedOff} {
-		t1.State = state
-		must(t, errors.Join(s.Move(h.ID, Moving), s.MoveTransfer(t1)))
+	// It is not asked of a home that is here, whatever became of it before.
+	for _, state := range []State{Closed, Open, Barred} {
+		must(t, s.Move(h.ID, state))
 		handed(string(state))
 	}
-	t1.State = TransferClaimed
-	must(t, s.MoveTransfer(t1))
-	handed("claimed", "b", "b")
-	t1.State = TransferDone
-	must(t, errors.Join(s.MoveTransfer(t1), s.Move(h.ID, Removed), s.Remove(h.ID)))
-	handed("done", "b", "b")
+	must(t, s.AddTransfer(Transfer{ID: "t1", Home: h.ID, Host: h.Host, From: "here", To: "b", State: TransferDone}))
+	handed("it went once, and is here")
+	for _, state := range []State{Moving, Standby, Removed} {
+		must(t, s.Move(h.ID, state))
+		handed(string(state), one, two)
+	}
+	must(t, s.Remove(h.ID))
+	handed("gone", one, two)
 	must(t, s.Forgot(h.ID, one, "another"))
-	handed("another forgot it", "b", "b")
+	handed("another forgot it", one, two)
 	must(t, s.Forgot(h.ID, one, "here"))
-	handed("one knows", "b")
-	// It comes back, or was to and did not.
-	must(t, s.AddTransfer(Transfer{ID: "t2", Home: h.ID, Host: h.Host, From: "b", To: "here", State: TransferAbandoned}))
-	handed("it did not come back", "b")
-	must(t, errors.Join(s.AddTransfer(Transfer{ID: "t3", Home: h.ID, Host: h.Host, From: "b", To: "here", State: TransferDone}), s.Add(h)))
+	handed("one knows", two)
+	must(t, s.Add(h))
 	handed("it is back")
 }
 

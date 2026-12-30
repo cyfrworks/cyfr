@@ -327,16 +327,15 @@ func partly(why error) error {
 }
 
 // takesAway has the name of a home that is removed lead nowhere, and takes away
-// all there is of the home as row has it. erases is whether what its programs keep on
-// this machine goes too, which it does while all else of the home is here still.
-func (n *Node) takesAway(ctx context.Context, home *Home, row store.Home, erases bool) error {
+// all there is of the home as row has it, and with disks what its programs keep on this
+// machine.
+func (n *Node) takesAway(ctx context.Context, home *Home, row store.Home, disks bool) error {
 	n.unnames(home)
-	if erases {
-		if err := n.Machine.Erase(ctx, row); err != nil {
-			return partly(err)
-		}
+	err := n.discard(ctx, home, row, disks)
+	if errors.As(err, new(*store.Elses)) {
+		return fmt.Errorf("the home is removed, and not what is kept on this machine: %w", err)
 	}
-	if err := n.discard(ctx, home, row); err != nil {
+	if err != nil {
 		return partly(err)
 	}
 	return nil
