@@ -473,7 +473,7 @@ impl fmt::Display for Subject {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Audience {
     Person(PersonId),
-    /// Whoever sits in the thread at each use.
+    /// Whoever sits in the thread at each use, while its owner does.
     Thread(SharedThreadId),
     /// Everyone the home lets in.
     Everyone,

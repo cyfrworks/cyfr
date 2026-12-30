@@ -334,7 +334,7 @@ These four kinds are the whole set. Every card is persisted as a database row, s
 
 ### 5.4 Shares
 
-A share is a single owner's explicit grant of one resource—a vault entry or a reagent—to a named person, a shared thread's seated members, or everyone on the home, bounded by explicit caps. Shared credentials are strictly attach-only and never disclosed to code. A shared reagent executes as its owner inside the owner's athanor under the owner's approvals. Revoking the owner's standing ends all of their shares. Shares are the sole mechanism for cross-athanor usage; sending a file uses an explicit file-offer snapshot instead.
+A share is a single owner's explicit grant of one resource—a vault entry or a reagent—to a named person, a shared thread's seated members, or everyone on the home, bounded by explicit caps. Shared credentials are strictly attach-only and never disclosed to code. A shared reagent executes as its owner inside the owner's athanor under the owner's approvals. Revoking the owner's standing ends all of their shares, and taking their seat in a thread away ends those with that thread. Shares are the sole mechanism for cross-athanor usage; sending a file uses an explicit file-offer snapshot instead.
 
 ### 5.5 Speaking where others can read
 

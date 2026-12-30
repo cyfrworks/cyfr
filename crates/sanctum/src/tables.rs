@@ -187,6 +187,8 @@ arca::statements! { SanctumTables;
 
     SHARE = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE share_id = :share_id";
     SHARES_OF = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id ORDER BY share_id";
+    LIVE_SHARES_OF = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live'";
+    LIVE_SHARES_WITH = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE athanor_id = :athanor_id AND state = 'live' AND audience_kind = 'thread' AND audience = :shared_thread_id";
     SHARES_TO = query "SELECT share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at FROM sanctum_shares WHERE state = 'live' AND (audience_kind = 'everyone' OR audience = :person_id OR audience IN (SELECT shared_thread_id FROM sanctum_seats WHERE person_id = :person_id)) ORDER BY share_id";
     ADD_SHARE = insert sanctum_shares (share_id, athanor_id, subject_kind, subject, audience_kind, audience, cap_each, cap_all, state, made_at);
     SET_SHARE = update sanctum_shares set "audience_kind = :audience_kind, audience = :audience, cap_each = :cap_each, cap_all = :cap_all, state = :state" where "share_id = :share_id";
@@ -1662,6 +1664,24 @@ impl Rows<'_, '_> {
     /// Every share `athanor` made, whatever its state.
     pub(crate) fn shares_of(&self, athanor: AthanorId) -> Kept<Vec<ShareRow>> {
         self.many(SHARES_OF, Binds(vec![("athanor_id", text(athanor))]))
+    }
+
+    /// Every live share `athanor` made.
+    pub(crate) fn live_shares_of(&self, athanor: AthanorId) -> Kept<Vec<ShareRow>> {
+        self.many(LIVE_SHARES_OF, Binds(vec![("athanor_id", text(athanor))]))
+    }
+
+    /// Those of them that are with `thread`.
+    pub(crate) fn live_shares_with(
+        &self,
+        athanor: AthanorId,
+        thread: SharedThreadId,
+    ) -> Kept<Vec<ShareRow>> {
+        let binds = vec![
+            ("athanor_id", text(athanor)),
+            ("shared_thread_id", text(thread)),
+        ];
+        self.many(LIVE_SHARES_WITH, Binds(binds))
     }
 
     /// Every live share whose audience `person` may be of: with them, with

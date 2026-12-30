@@ -452,6 +452,41 @@ async fn a_home_that_had_frames_keeps_all_that_was_not_of_one() {
     assert_eq!(asked(folder, of_a_frame), Vec::<String>::new());
 }
 
+/// What a share ends by is found by a key as well: somebody's live shares
+/// without those they ended, those with one thread without the others, and the
+/// answers that name a share without anybody else's.
+#[test]
+fn what_a_share_ends_by_is_found_by_key() {
+    let folder = Folder::new();
+    let folder = folder.0.as_path();
+    drop(sanctum(folder));
+    for (name, key) in [
+        ("LIVE_SHARES_OF", "sanctum_shares_by_state"),
+        ("LIVE_SHARES_WITH", "sanctum_shares_by_state"),
+        ("DROP_ANSWERS_BY_SHARE", "sanctum_answers_by_share"),
+    ] {
+        let mut statements = SanctumTables::ALL.iter();
+        let statement = statements.find(|it| it.name == name).unwrap();
+        let mut asked = match &statement.shape {
+            Shape::Query { sql } => (*sql).to_owned(),
+            Shape::Delete { table, condition } => format!("DELETE FROM {table} WHERE {condition}"),
+            _ => panic!("{name} reads or deletes"),
+        };
+        for param in [":athanor_id", ":shared_thread_id", ":share"] {
+            asked = asked.replace(param, "'1'");
+        }
+        let plan = read_by_hand(folder, &format!("EXPLAIN QUERY PLAN {asked}"));
+        let steps: Vec<_> = plan.into_iter().flatten().collect();
+        let steps = steps.iter().filter(|(column, _)| column == "detail");
+        for (_, step) in steps {
+            assert!(
+                step.starts_with("SEARCH") && step.contains(key),
+                "{name}: {step}"
+            );
+        }
+    }
+}
+
 /// However much the home has of others, a batch looks at the rows it deletes
 /// alone: they are found by a key, and so is whatever refers to one of them.
 #[test]

@@ -124,7 +124,7 @@ pub struct Reactions;     // enter(tx, record): what a consumer may touch; purge
 pub struct Vault;         // put, narrow, revoke; answers envelopes to Custody alone
 pub struct Shares;        // create, audience, caps, revoke; enter(tx, person, share) -> SharedUse<'x>
 pub struct Flow;          // clear(tx, said) -> Clearance<'x>: may this be said here, now? (§4.11)
-pub mod cards;            // check(caller, Line) -> Allowed | Asked(CardId) | Refused; registry(&Admitted<O>, entry) -> Allowed; raise; settle; leave; withdraw; forgets
+pub mod cards;            // check(caller, Line) -> Allowed | Asked(CardId) | Refused; stands(tx, &Allowed); registry(&Admitted<O>, entry) -> Allowed; raise; settle; leave; withdraw; forgets
 pub struct Custody;       // send, disclose, mask, verify, exchange, socket (seal is crate-private): the teller's one client
 
 impl Standings {
@@ -323,6 +323,8 @@ A share is one owner's explicit grant of access to a single resource, and is the
 | Reagent | Runs as the owner's instance, inside the owner's athanor, on the owner's approvals, keys, state, and budget | The owner's rights; the decision record logs who triggered it |
 
 - **Audience:** One person, the members currently seated in one shared thread, or everyone admitted to the home. Thread membership is evaluated live on every use.
+- **A thread share needs its owner's seat:** Only someone seated in a thread shares with it, and the share is used only while they sit there. The commit that takes their seat away, by whoever's hand, ends it for good: a thread that closes has no shares left, and neither a new seat nor a pair that reopens brings one back.
+- **Checked again as it is sent:** An allowed request that attaches a shared credential remembers its share. `Cards::stands` reads that very share, its audience, and both seats again in the transaction that records the request as sent, and refuses it where any of them is gone. No other share takes its place, and the use, counted as it was allowed, is not counted twice.
 - **Single owner:** A share never outlives its owner's standing, and only its owner can modify or revoke it. Shared threads cannot own shares.
 - **Vault sharing restrictions:** A vault entry can be shared only when it is not disclosable, is not an OAuth account, and its destination names both allowed HTTP methods and paths. A share never discloses secrets.
 - **Usage caps:** Daily caps apply per person and across all users combined. An omitted cap means unlimited; zero disables use.
@@ -522,6 +524,8 @@ Sanctum handles concurrent revocations, races, and outages according to the foll
 |---|---|
 | Person is denied while their run is open | Next host call is refused; the run settles as `cancelled` |
 | Two members remove each other concurrently | One write commits first; the second sees its seat gone and is refused |
+| Share ends while a request it allowed is not yet sent | The transaction that records it as sent refuses it; the run is told no credential fits |
+| Share ends while a card that names it waits | Answering allows nothing: whoever asked is told no credential fits, and *always allow* leaves no standing answer |
 | Member is removed while their Aqua is writing to the thread | The write checks the seat inside its own transaction and is refused |
 | Last two members leave simultaneously | The first commit leaves one member; the second commit closes the thread |
 | Confirmation arrives after its target record changed | Digest differs; refused, and a fresh card is raised |
