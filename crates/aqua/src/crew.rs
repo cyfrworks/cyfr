@@ -21,7 +21,9 @@ use crate::tables::{
 pub const SOUL: &str = "aqua";
 /// The name of what every one of the crew is told besides.
 pub const RULES: &str = "rules";
-const REAGENT: &str = "r:local.openai:2.1.0";
+/// The one Aqua begins with, at whichever version its person uses: a release
+/// that ships another changes nothing here.
+const REAGENT: &str = "r:local.openai";
 const MODEL: &str = "gpt-5.2";
 
 const AS_SHIPPED: &str = "You are Aqua, the assistant of one person. You answer them, and nobody \

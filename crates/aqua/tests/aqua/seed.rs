@@ -418,7 +418,7 @@ async fn what_a_person_did_not_choose_stays_with_the_release_whatever_else_they_
     assert_eq!(soul, as_shipped(4, "The soul, v2."));
 
     // What they did choose is theirs, and no release takes it back.
-    let model = json!({ "model": { "reagent": "r:local.openrouter:2.1.0", "model": "m-1" } });
+    let model = json!({ "model": { "reagent": "r:local.openrouter", "model": "m-1" } });
     let chosen = changes(&home, json!({ "name": SOUL, "brain": model })).await;
     assert_eq!((chosen.revision, chosen.shipped), (5, false));
     let member = changes(&home, text("Mine.")).await;
@@ -546,7 +546,7 @@ async fn what_nobody_said_of_a_member_s_tools_stays_unsaid() {
     let (home, lease) = place.opens(&Release::of("v1"));
     testing::resident(&home.sanctum, me()).await;
     let model = |model: &str| {
-        let model = json!({ "reagent": "r:local.openrouter:2.1.0", "model": model });
+        let model = json!({ "reagent": "r:local.openrouter", "model": model });
         json!({ "brain": { "model": model } })
     };
     let of_aqua = writes(&home, |rows| Crew::who(rows, None)).await.tools;

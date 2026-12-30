@@ -345,7 +345,7 @@ operations:
           card: { $ref: "#/$defs/CardId" }
     words:
       title: Switch this off
-      sentence: It is not used until you choose a version again. Every version stays.
+      sentence: It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.
       labels: { entry: Entry }
 
   entry.remove:

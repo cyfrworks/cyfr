@@ -169,7 +169,7 @@ export const operations = {
       "labels": {
         "entry": "Entry"
       },
-      "sentence": "It is not used until you choose a version again. Every version stays.",
+      "sentence": "It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.",
       "title": "Switch this off"
     }
   },

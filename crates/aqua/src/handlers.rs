@@ -1022,7 +1022,7 @@ mod tests {
 
     fn a_model() -> crate::ops::crew::Brain {
         crate::ops::crew::Brain::Model(crate::ops::crew::Model {
-            reagent: "r:local.openai:2.1.0".to_owned(),
+            reagent: "r:local.openai".to_owned(),
             model: "m-1".to_owned(),
         })
     }

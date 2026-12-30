@@ -140,7 +140,7 @@ pub mod entry {
             ),
             title: "Switch this off",
             sentence: Some(
-                "It is not used until you choose a version again. Every version stays.",
+                "It is not used until you choose a version again, unless something names one of its versions exactly. Every version stays.",
             ),
         };
         type Args = EntryDeactivateArgs;
