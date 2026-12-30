@@ -105,7 +105,8 @@ pub use outside::Outside;
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
 pub use shares::{
-    lend, let_in, pauses, pauses_from_outside, read_before, resident, resumes, seat, unseat,
+    lend, lends_to, let_in, pauses, pauses_from_outside, read_before, resident, resumes, seat,
+    unseat,
 };
 pub use vault::store;
 
@@ -231,8 +232,6 @@ struct Taken {
     standings: BTreeMap<StandingId, standings::Stood>,
     /// The chats a test tells of, each by the hash of its token.
     tokens: Vec<(Digest, StandingId)>,
-    /// The shares a test made.
-    shares: BTreeMap<ShareId, shares::Lent>,
     /// The credentials a test keeps, each with its owner.
     vault: BTreeMap<EntryId, (PersonId, VaultEntry)>,
 }

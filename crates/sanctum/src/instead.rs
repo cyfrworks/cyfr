@@ -10,7 +10,6 @@ use std::collections::BTreeSet;
 use std::fmt::Display;
 
 use prima::confirm::{Detail, MAX_ITEMS};
-use prima::dest::Scheme;
 use prima::teller::CredentialKind;
 use prima::{Class, Reason, Refusal};
 
@@ -83,10 +82,6 @@ fn known(row: &EntryRow) -> [Was; 12] {
     if !grants::are_scopes(&scopes) {
         scopes = vec![format!("{} things, more than a card names", scopes.len())];
     }
-    let scheme = match to.scheme {
-        Scheme::Https => "https",
-        Scheme::Http => "http",
-    };
     let paths = if is_sent && to.has_every_path() {
         vec!["Every path".to_owned()]
     } else {
@@ -123,7 +118,7 @@ fn known(row: &EntryRow) -> [Was; 12] {
         Was::of(
             "was_port",
             "Until now: scheme and port",
-            is_sent.then(|| format!("{scheme}, {}", to.port)),
+            is_sent.then(|| format!("{}, {}", to.scheme.word(), to.port)),
         ),
         Was::of(
             "was_methods",

@@ -28,8 +28,8 @@ use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
-    Definition, Disclosure, EntryField, Fact, Line, LineKind, Program, ProgramKey, StorageAction,
-    ToolServer, Withdrawal, preview, unshowable,
+    Definition, Disclosure, EntryField, Fact, Lent, Line, LineKind, Program, ProgramKey,
+    StorageAction, ToolServer, Withdrawal, preview, unshowable,
 };
 use crate::channels;
 use crate::custody::Reader;
@@ -46,7 +46,7 @@ use crate::rows::{AnswerRow, CardEvent, CardKind, CardRow, CardState, EntryRow, 
 use crate::shares;
 use crate::standings;
 use crate::tables::{Rows, RowsMut};
-use crate::vault::{NOT_NEXT, VaultEntry, known};
+use crate::vault::{NO_ENTRY, NOT_NEXT, VaultEntry, known};
 
 /// Rises with every change to any card: whoever shows cards looks again.
 pub(crate) const CARDS: Head = Head::new("sanctum.card.raised");
@@ -153,7 +153,7 @@ pub(crate) const NOT_A_LINE: Refusal = Refusal::new(
     Reason::new("line_without_asker"),
     "Only a run or a turn asks this.",
 );
-pub(crate) const NO_CREDENTIAL: Refusal = Refusal::new(
+const NO_CREDENTIAL: Refusal = Refusal::new(
     Class::NotFound,
     Reason::new("no_credential_fits"),
     "No credential here fits this request.",
@@ -983,8 +983,10 @@ pub(crate) fn fresh(
     let defining = defining.map_err(|why| why.at(Stage::Fresh))?;
     let replacing = crate::handlers::replacing(core, &rows, found, decl, asked)?;
     let through = crate::grants::confirming(&rows, found.athanor, decl, asked)?;
-    // No operation is of more than one of the three.
-    let stood = defining.stood.or(replacing.stood).or(through.stood);
+    let lending = crate::handlers::lending(&rows, found, decl, asked)?;
+    // No operation is of more than one of the four.
+    let stood = defining.stood.or(replacing.stood);
+    let stood = stood.or(through.stood).or(lending.stood);
     if let Some(mut row) = named {
         // A signature is good for a while, and for what its card said. One
         // that was not used in it, or that was given for a thing that stands
@@ -1011,6 +1013,9 @@ pub(crate) fn fresh(
             row.state = CardState::Withdrawn;
             close(&rows, &mut row).map_err(read)?;
         }
+        // What it would have its person sign for is not so any more.
+        row.state = CardState::Withdrawn;
+        close(&rows, &mut row).map_err(read)?;
     }
     // A change is signed at the address its caller reached the home at: a
     // session's, or the one a device connected to.
@@ -1029,6 +1034,7 @@ pub(crate) fn fresh(
     also.extend(broadening);
     also.extend(naming);
     also.extend(through.said);
+    also.extend(lending.said);
     let called = crate::handlers::called(&rows, found.athanor, decl, asked).map_err(read)?;
     let asked = Content {
         args: asked,
@@ -1325,7 +1331,8 @@ impl From<StoreError> for Stop {
 /// with them.
 struct Offer {
     entry: EntryRow,
-    share: Option<ShareId>,
+    /// The share it is theirs to use by, and which revision that is at.
+    share: Option<(ShareId, u64)>,
 }
 
 impl Offer {
@@ -1353,7 +1360,7 @@ impl Offer {
     /// How a standing answer names it.
     fn named(&self) -> String {
         match self.share {
-            Some(share) => share.to_string(),
+            Some((share, _)) => share.to_string(),
             None => self.entry.id.to_string(),
         }
     }
@@ -1527,7 +1534,7 @@ fn named(
         let shared = core.judge.offered(rows, belief, found.person)?;
         offers.extend(shared.into_iter().map(|(share, entry)| Offer {
             entry,
-            share: Some(share.id),
+            share: Some((share.id, share.revision)),
         }));
         Ok(offers)
     };
@@ -2030,6 +2037,27 @@ fn attaching(
     })
 }
 
+/// Fails where what `allowed` attaches may be attached no more
+/// (`Cards::stands`).
+pub(crate) fn stands(core: &Core, tx: &WriteTx<'_>, allowed: &Allowed) -> Result<(), Refusal> {
+    let Some(held) = &allowed.credential else {
+        return Ok(());
+    };
+    let of = &held.binding;
+    let same = grants::same(&core.rows(tx), of.entry, of.revision);
+    same.map_err(|why| if why == NO_ENTRY { NO_CREDENTIAL } else { why })?;
+    let Some(Lent {
+        share,
+        revision,
+        by,
+    }) = allowed.lent
+    else {
+        return Ok(());
+    };
+    let is_same = shares::stands(core, tx, by, share)? == Some(revision);
+    is_same.then_some(()).ok_or(NO_CREDENTIAL)
+}
+
 /// Permission for the one call `line`, answered in `way`. A secret's is
 /// written down as disclosed before it is given.
 fn allow(
@@ -2054,8 +2082,13 @@ fn allow(
             // What another shares is used as often as its owner lets it be,
             // and each use is counted in the commit that allows it.
             let lent = offer.share.zip(line.by.person());
-            if let Some((share, person)) = lent {
-                core.judge.count(rows, share, person, shares::day(now))?;
+            let lent = lent.map(|((share, revision), by)| Lent {
+                share,
+                revision,
+                by,
+            });
+            if let Some(Lent { share, by, .. }) = lent {
+                core.judge.count(rows, share, by, shares::day(now))?;
             }
             let attached = attaching(core, rows, line.digest, &offer.entry)?;
             return Ok(Allowed { lent, ..attached });
@@ -2259,7 +2292,11 @@ fn shown(
         about: about
             .map(|it| shortened(&inert(it), MAX_ABOUT_CHARS))
             .collect(),
-        share: best.offer.as_ref().and_then(|offer| offer.share),
+        share: best
+            .offer
+            .as_ref()
+            .and_then(|offer| offer.share)
+            .map(|(share, _)| share),
         bound,
     };
     let for_good = asked_on(catalog, &best.line) != authority::Card::LineOnce;
@@ -2571,8 +2608,11 @@ pub(crate) fn settle(
             // What is shared with its person no more leaves none. Whoever
             // asked is told that there is no such credential as it asks again.
             let share = answers.iter().find_map(|answer| answer.share);
-            let stands = |share| shares::stands(core, tx, found.person, share);
-            if share.map_or(Ok(true), stands)? {
+            let stands = match share {
+                Some(share) => shares::stands(core, tx, found.person, share)?.is_some(),
+                None => true,
+            };
+            if stands {
                 for answer in &answers {
                     rows.put_answer(answer)?;
                 }
@@ -3260,7 +3300,7 @@ mod tests {
             expires_at: None,
             grant: None,
         };
-        let share = shared.then(|| ShareId::mint(1, [1; 10]));
+        let share = shared.then(|| (ShareId::mint(1, [1; 10]), 1));
         Offer { entry, share }
     }
 
@@ -3309,7 +3349,10 @@ mod tests {
             offer("a", None, false, true),
         );
         assert_eq!(own.named(), own.entry.id.to_string());
-        assert_eq!(Some(shared.named()), shared.share.map(|it| it.to_string()));
+        assert_eq!(
+            Some(shared.named()),
+            shared.share.map(|(it, _)| it.to_string())
+        );
         assert_ne!(own.named(), shared.named());
     }
 

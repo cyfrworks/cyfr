@@ -211,7 +211,7 @@ Each athanor keeps at most one active version per entry in `compendium_activatio
 - **Scrolls in use have a common limit.** Activating a scroll is refused (`scrolls_too_large`) where all active scrolls together would pass what one program is given: 8,192 files or 128 MiB (`keeper_protocol.json`, `pack_bounds`). A release that would pass it leaves its version offered.
 - **Each version of a scroll is consented to by itself.** A turn that activates one has its person asked every time, on a card that names the version, its files' digest, and the files in it that hold hooks or scripts or may bring a server ([SECURITY.md](../SECURITY.md) §6.1).
 - Standing answers bind to a manifest digest, so activating another digest ends their coverage. Sanctum acts on `compendium.entry.activated` to enforce this.
-- **A shared entry is never copied.** Its audience runs it as its owner, inside the owner's athanor, using the owner's standing answers: the call arrives with an `AthanorTx` opened by Sanctum for that share.
+- **An entry is its athanor's alone.** What a person shares is a credential ([sanctum.md](sanctum.md) §4.6), and no `AthanorTx` of an athanor is opened for anybody but its person.
 
 ### 4.6 Provenance
 

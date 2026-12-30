@@ -155,7 +155,7 @@ Opus runs eight outbox consumers:
 `Runs::start` accepts `Admitted<RunStart>` and nothing weaker. A single write transaction re-verifies the standing, resolves `compendium::Entries::runnable`, acquires budget holds, and inserts the run and its first attempt. Dispatch occurs only after the transaction commits.
 
 - **Single-person principal.** A run's principal is always one person in their own athanor—using their standing, vault, shares, and standing answers. Its system cards go to that person regardless of what triggered the run.
-- **Initiator tracking.** `started_by` records who initiated the run: the principal, a standing belonging to them, or a share's audience. A shared reagent executes as its owner under the owner's answers.
+- **Initiator tracking.** `started_by` records who initiated the run: the principal, or a standing belonging to them.
 - **Defaults as they were.** The run's row keeps what its person had changed of the entry's defaults, and every host call of the run is held to that, its hosts included. A change made while it runs is of later runs. `run.get` shows it. The run has read what the defaults were written from before it does anything, and so has each child that starts with some.
 - **The same build throughout.** The row keeps the digests of the manifest and the artifact. A host call, and a child that is handed over again, go on only while the entry still holds that build under its name (`Entries::began`).
 - **Origin is informational.** `origin` (`interactive`, `programmatic`, `schedule`, `webhook`) is recorded for auditability and grants no authority.
@@ -202,7 +202,7 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | Import | Host calls (`host_api.json`) | Opus decides | Card when uncovered |
 |---|---|---|---|
 | `http.send` | `egress_pin`, `take_rate` | Manifest egress, rate limit, and private-address policy; resolves and pins address | `Line`: address |
-| `http.send` with `connection` | `attached_fetch` | Same as above, then the attempt and any share it was allowed by, read again in the transaction that records it as sent, then `Custody::send` | `Line`: credential at its address |
+| `http.send` with `connection` | `attached_fetch` | Same as above, then the attempt, the credential, and any share it was allowed by, read again in the transaction that records it as sent, then `Custody::send` | `Line`: credential at its address |
 | `storage.*` | `storage` | Manifest paths and actions; bytes routed through Arca | `Line`: path and act |
 | `secrets.get`, `secrets.token` | `secret_get`, `oauth_token` | Need or provider is declared and disclosable | `Line`: secret, per call |
 | `events.emit` | `push_deltas`, `report_events` | Payload size, emit budget, masking, and sequence numbering | None |

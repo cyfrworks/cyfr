@@ -5,11 +5,11 @@
 //! credentials each is given by that, to whom and where, and everything that
 //! ends it.
 
-use arca::{Access, AthanorGrant, WriteTx};
+use arca::{AthanorGrant, WriteTx};
+use prima::Reason;
 use prima::op::Fresh;
 use prima::task::BoxFuture;
 use prima::teller::{Answer, CredentialKind, Envelope, SessionOwner, TellerRefusal};
-use prima::{Reason, ShareId};
 use sanctum::cards::{
     Allowed, Cards, Defined, Definition, EntryField, Program, ProgramKey, ToolServer,
 };
@@ -951,28 +951,6 @@ async fn what_was_given_is_held_to_its_definition_its_place_and_its_person() {
     let session = Reader::Session(two.session());
     assert_eq!(disclosed(&two.home.sanctum, session).await, []);
 
-    // Whoever visits him by a share is not him.
-    let everyone = json!({ "everyone": {} });
-    let share: ShareId = two.home.lends(him, WEATHER, everyone).await;
-    let sanctum = two.home.sanctum.clone();
-    let session = two.session();
-    let visited = two.home.sanctum.store().write(Lane::Normal, move |tx| {
-        let (used, cards) = (sanctum.shares().enter(tx, other, share)?, sanctum.cards());
-        assert_eq!(used.grant().access(), Access::Share);
-        let (visits, line) = (used.grant(), digest("a request"));
-        Ok::<_, Refusal>([
-            cards
-                .tool_server(tx, visits, &docs(), Method::Post, line)
-                .map(drop),
-            cards
-                .program_session(tx, visits, &coder(), &session)
-                .map(drop),
-            cards.undefine(tx, visits, Defined::ToolServer("docs")),
-        ])
-    });
-    // What anyone is told of a definition that was given nothing.
-    let refused = visited.await.unwrap();
-    assert_eq!(refused, [(); 3].map(|()| Err(not_confirmed())));
     for definition in both() {
         assert_eq!(two.stands(&definition).await, Ok(()));
     }

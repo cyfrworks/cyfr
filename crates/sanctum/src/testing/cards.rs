@@ -54,6 +54,16 @@ impl Asking for Allow {
         })
     }
 
+    /// What a test's script allowed stands.
+    fn stands_still(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        Ok(())
+    }
+
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {
         Ok(())
     }
@@ -234,6 +244,15 @@ impl Asking for Refuse {
 
     fn line(&self, _core: &Core, _tx: &WriteTx<'_>, _line: Line) -> Result<Checked, Refusal> {
         Ok(Checked::Refused(self.why.clone()))
+    }
+
+    fn stands_still(
+        &self,
+        _core: &Core,
+        _tx: &WriteTx<'_>,
+        _allowed: &Allowed,
+    ) -> Result<(), Refusal> {
+        Err(self.why.clone())
     }
 
     fn leave(&self, _core: &Core, _tx: &WriteTx<'_>, _card: CardId) -> Result<(), Refusal> {

@@ -8,7 +8,7 @@
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
-use arca::{Access, AthanorGrant, Head, Tx, WriteTx};
+use arca::{AthanorGrant, Head, Tx, WriteTx};
 use prima::dest::Destination;
 use prima::digest::Digest;
 use prima::teller::Held;
@@ -18,7 +18,7 @@ use crate::Core;
 use crate::deck;
 use crate::grants;
 use crate::live::Live;
-use crate::rows::{AskedGrant, EntryRow, EntryState, Kept, Subject};
+use crate::rows::{AskedGrant, EntryRow, EntryState, Kept};
 use crate::shares::Sharing;
 use crate::tables::{Rows, RowsMut};
 
@@ -161,16 +161,13 @@ impl Vault {
 
     /// The entry, if `owner`'s athanor has it. One that ended is there no
     /// more, and one whose person is still at its provider's page is not
-    /// there yet. Whoever entered by a share finds none.
+    /// there yet.
     pub fn entry<'x>(
         &self,
         tx: &impl Tx<'x>,
         owner: &AthanorGrant<'x>,
         entry: EntryId,
     ) -> Result<Option<VaultEntry>, Refusal> {
-        if owner.access() != Access::Own {
-            return Ok(None);
-        }
         let core = &self.core;
         core.judge.entry(&core.rows(tx), owner.athanor(), entry)
     }
@@ -181,9 +178,6 @@ impl Vault {
         tx: &impl Tx<'x>,
         owner: &AthanorGrant<'x>,
     ) -> Result<Vec<VaultEntry>, Refusal> {
-        if owner.access() != Access::Own {
-            return Ok(Vec::new());
-        }
         let core = &self.core;
         core.judge.entries(&core.rows(tx), owner.athanor())
     }
@@ -198,9 +192,6 @@ impl Vault {
         owner: &AthanorGrant<'x>,
         entry: EntryId,
     ) -> Result<(), Refusal> {
-        if owner.access() != Access::Own {
-            return Err(NO_ENTRY);
-        }
         let core = &self.core;
         core.judge
             .revoke(&core.rows_mut(tx), owner.athanor(), entry)
@@ -298,7 +289,7 @@ impl Keeping for Live {
         // Whoever was shown it stays written, and is masked no more: what
         // they still write is refused (`Kept::disclosed`).
         rows.drop_envelopes(entry)?;
-        self.end_of(rows, athanor, &Subject::Entry(entry))?;
+        self.end_of(rows, athanor, entry)?;
         rows.drop_answers_by_entry(entry)?;
         deck::withdraw_of(rows, entry)?;
         rows.signal(VAULT);

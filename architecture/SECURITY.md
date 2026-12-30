@@ -109,6 +109,7 @@ Core authority and isolation invariants are encoded as unforgeable Rust witness 
 | `WriteTx<'lease>` | Arca's writer thread | Home lease was valid when the transaction started | That external side effects were fenced |
 | `AthanorGrant<'x>` | `sanctum`, inside transaction `'x` | Valid strictly within transaction `'x` (never usable in a sibling transaction) | That Sanctum picked the right athanor |
 | `SeatCheck<'x>` | `sanctum`, inside transaction or snapshot `'x` | Same single-transaction `'x` binding for a live thread seat | That Sanctum actually queried the seat row (verified by Sanctum's own tests) |
+| `EndingCap<'x, D>` | `sanctum::Reactions::left` and `sanctum::SharedThreads::due`, inside transaction `'x` | One thing that one person had begun in one thread is open there, and is due or older than their leaving; it may be ended once | A seat, or read or write access of any other kind |
 | `PurgeCap<'x>` | `sanctum::Reactions::purge`, inside transaction `'x` | Scope is being erased and remaining rows may be deleted | Read or write access of any other kind |
 | `AthanorTx`, `SharedTx` (and read twins) | Transaction given `AthanorGrant` or `SeatCheck` | Every statement accesses rows of exactly one owner | That the chosen owner matches business intent |
 | `SecurityCap` | `Store::open` (once per open) | Holder may access security tables and mint grants/seat checks | Caller authorization |
@@ -522,7 +523,7 @@ All untrusted execution runs inside Locus, completely isolated from `cyfrd` and 
 | Session, device, or channel | At commit | On cancellation signal, plus session expiry for a session-backed `/sync` socket and device-certificate expiry for a device channel (`/device/websocket`); a sessionless external-channel `/sync` socket has no expiry timer *(5 s periodic revocation sweep not built yet)*. What was read by it and still waits is not written, and 1 s is left for a frame that is being written, for being told and for the closing together; past that the connection is cut ([emissary.md](modules/emissary.md) §4.2) |
 | Shared-thread seat, and what its person shares with that thread | At commit (checked on every access) | Streams as above. A canvas presence screen ends with its stream, and a client's right to hand out that thread's asset bytes ends with the last stream covering it; a connection silent for 10 s is not live |
 | Home member | At commit | Streams as above; runs at next host call; turns at next step |
-| Vault entry, share, or standing approval | At commit. A request already allowed by a share is refused where the share ends before it is recorded as sent | In-flight HTTP request finishes; next request re-prompts |
+| Vault entry, share, or standing approval | At commit. A request already allowed is refused where its credential, or the share it was allowed by, ends or changes before it is recorded as sent | In-flight HTTP request finishes; next request re-prompts |
 | Account key revoked in directory | Next directory log poll (within freshness window) | Same |
 | Lost home lease | At lease belief margin, before any successor acquires it | `cyfrd` exits immediately, and its stream to Locus closes with it; Locus ends what it ran within 15 seconds, or as the next opening's hello comes, and stale runs are rejected on their next host call |
 

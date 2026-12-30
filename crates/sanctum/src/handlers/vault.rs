@@ -336,9 +336,10 @@ fn is_no_account(held: Option<&EntryRow>) -> Result<(), Refusal> {
 /// The arguments that are a credential's id, of each operation that shows its
 /// person one before they answer. Whatever else reads like an id is what it
 /// says, and no credential.
-const CREDENTIALS: [(&str, &[&str]); 8] = [
+const CREDENTIALS: [(&str, &[&str]); 9] = [
     ("channel.pair", &["bot", "opened_with", "signed_with"]),
     ("registry.add", &["entry"]),
+    ("share.create", &["subject"]),
     ("system.reenable", &["item"]),
     ("vault.authorize", &["entry"]),
     ("vault.put", &["entry"]),

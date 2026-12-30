@@ -91,6 +91,16 @@ pub enum Scheme {
     Http,
 }
 
+impl Scheme {
+    /// As an address and a destination spell it.
+    pub const fn word(&self) -> &'static str {
+        match self {
+            Self::Https => "https",
+            Self::Http => "http",
+        }
+    }
+}
+
 name_only!(Scheme, Method);
 object_only!(Destination);
 
