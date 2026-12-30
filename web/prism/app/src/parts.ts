@@ -50,6 +50,8 @@ export interface Field {
   optional?: boolean;
   /** It names the thing that the form writes. */
   names?: true;
+  /** What it does, for whoever does not know the word. */
+  about?: string;
   /** What such a thing looks like. */
   like?: string;
 }
@@ -262,7 +264,7 @@ export class Page implements View {
       summary.focus();
     };
     // No form element: a sandboxed page submits none.
-    const filling = el("div", { class: "filling" }, ...made.map(({ label, element }) => el("label", {}, el("span", {}, label), element)));
+    const filling = el("div", { class: "filling" }, ...made.map(({ field, label, element }) => el("label", {}, el("span", {}, label), field.about !== undefined && el("small", {}, field.about), element)));
     const folded = el(
       "details",
       { class: "form" },

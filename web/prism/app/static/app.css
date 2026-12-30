@@ -821,6 +821,7 @@ summary::-webkit-details-marker { display: none; }
 .form-panel label:has(input[type="checkbox"]) { grid-template-columns: auto 1fr; align-items: center; gap: var(--space-2); }
 .form-panel label:has(input[type="checkbox"]) input { grid-column: 1; grid-row: 1; }
 .filling { display: contents; }
+.filling small { font-size: 12px; font-weight: var(--weight-normal); }
 .picker { display: grid; gap: var(--space-1); }
 .picker select[size] { padding: var(--space-1); }
 .form-actions { display: flex; justify-content: end; flex-wrap: wrap; gap: var(--space-2); }

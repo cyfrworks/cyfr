@@ -4,7 +4,7 @@
 // The reagents, tinctures and scrolls a person has: finding one, its versions,
 // what it is built from, and making one.
 
-import type { EntryInspectAnswer } from "./gen/entry.ts";
+import type { EntryInspectAnswer, Origin } from "./gen/entry.ts";
 import { type View, button, el } from "./dom.ts";
 import { Refused } from "./kernel.ts";
 import { type Ground, Page, type There, bytes, facts, part, pill, row, several, when } from "./parts.ts";
@@ -12,6 +12,8 @@ import { type Ground, Page, type There, bytes, facts, part, pill, row, several, 
 type Inspected = Extract<EntryInspectAnswer, { entry: unknown }>["entry"];
 const isTincture = (entry: string) => entry.startsWith("t:");
 const isScroll = (entry: string) => entry.startsWith("s:");
+/** Where a version of an entry came from. */
+const CAME: Record<Origin, string> = { seed: "came with CYFR", built: "built here", pulled: "from a registry", forked: "made from another" };
 /** What switching an entry off comes to, and what choosing a version again does not bring back. */
 const SWITCHED_OFF = "It is not used until you choose a version again. Every approval to activate it is forgotten for good. A version you choose again is kept: newer ones are offered, and no release changes it by itself.";
 const at = (entry: string, version: string) => `${entry.split(":").slice(0, 2).join(":")}:${version}`;
@@ -36,7 +38,7 @@ export function entries(ground: Ground): View {
         el("span", { class: "metadata" },
           pill(isScroll(entry) ? "Scroll" : isTincture(entry) ? "Tincture" : "Reagent"),
           el("span", { class: "numeric" }, active ?? "No active version"),
-          el("span", {}, origin),
+          el("span", {}, CAME[origin]),
           description && el("span", { class: "metadata-detail" }, description),
         ),
         button("Details", () => go({ page: "entries", entry })),
@@ -61,7 +63,7 @@ export function entries(ground: Ground): View {
     el(
       "div",
       { class: "page-columns" },
-      part("Installed entries", el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
+      part("Installed entries", el("p", { class: "quiet" }, "A reagent is a small program that CYFR runs for you. A scroll is a set of instructions that your Aqua and your programs read."), el("div", { class: "acts filter-bar", role: "group", "aria-label": "Filter entries" }, text, kind), found.element),
       part("Toolchains", toolchains.element),
     ),
   );
@@ -96,7 +98,7 @@ export function entry(ground: Ground, named: string): View {
       version,
       el("span", { class: "metadata" },
         version === active && pill("In use"),
-        el("span", {}, origin),
+        el("span", {}, CAME[origin]),
         el("span", { class: "numeric" }, when(stored_at)),
         el("code", { title: digest }, `${digest.slice(0, 19)}…`),
       ),
@@ -106,7 +108,7 @@ export function entry(ground: Ground, named: string): View {
     const parts = [
       part(
         "Active version",
-        facts({ version: active ?? "—", newer: offered, follows, origin }),
+        facts({ version: active ?? "—", newer: offered, follows, where_from: origin && CAME[origin] }),
         offered !== undefined && page.act("entry.activate", { entry: at(entry, offered) }, read, `Use ${offered}`),
       ),
       part("Versions", el("div", { class: "rows" }, ...stored, stored.length === 0 && el("p", { class: "quiet" }, "No versions are stored."))),

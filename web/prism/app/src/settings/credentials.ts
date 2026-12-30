@@ -33,7 +33,7 @@ export function credentials(ground: Ground, page: Page): void {
     const { name, destination, default: first } = answer.entry.entry;
     const form = page.form(
       "vault.update",
-      [{ name: "name", value: name }, { name: "default", kind: "check", value: first }, { name: "hosts", label: "Hosts it may be sent to, of those it may now", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", optional: true, value: destination.paths.join(", ") }],
+      [{ name: "name", value: name }, { name: "default", kind: "check", value: first }, { name: "hosts", label: "Hosts it may be sent to, of those it may now", about: "The servers this secret may go to, by name. Take one out and it is sent there no more.", value: destination.hosts.join(", ") }, { name: "paths", label: "Paths, of those it may now", about: "Where on those servers it may go: every address that begins so, such as /v1. With none named, it may go anywhere on them.", optional: true, value: destination.paths.join(", ") }],
       (filled) => {
         const narrowed = { ...destination, hosts: several(filled.hosts), paths: several(filled.paths ?? "") };
         const isSame = JSON.stringify(narrowed) === JSON.stringify(destination);

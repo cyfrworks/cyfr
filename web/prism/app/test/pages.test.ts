@@ -601,6 +601,30 @@ test("a list refusal stays with that list, and Retry reads it again", async () =
   assert.deepEqual([message.textContent, retry.hidden, installed.classed("row").length], ["", true, 2]);
 });
 
+test("what a page calls a thing by is a person's word for it, or says what the word means", async () => {
+  const listed = { entry: "ent_1", name: "OpenAI", kind: "api_key", hosts: ["api.openai.com"], default: true, disclosable: false, revision: 1, state: "live" };
+  const destination = { hosts: ["api.openai.com"], scheme: "https", port: 443, methods: ["POST"], paths: ["/v1"] };
+  const { ground: on } = await ground({
+    "vault.list": ({ entry }: Json) => (entry ? { entry: { entry: { ...listed, destination } } } : { entries: { entries: [listed], more: false } }),
+    "decision.list": { decisions: { decisions: [{ decision: 1, operation: "message.send", actor: "person", admitted: true, at: 1 }, { decision: 2, operation: "system.settle", actor: "person", admitted: true, at: 1 }] } },
+  });
+  const credentials = await shown(settings(on, "credentials"));
+  credentials.button("Change").click();
+  await settle();
+  const paths = form(credentials, "Change OpenAI").tagged("label").find((label) => label.tagged("span")[0]?.textContent.startsWith("Paths"));
+  assert.match(paths?.tagged("small")[0]?.textContent ?? "", /every address that begins so/);
+
+  const home = await shown(settings(on, "home"));
+  const decided = home.classed("part").find((part) => part.tagged("h2")[0]?.textContent === "Decisions")?.classed("row").map((row) => row.tagged("strong")[0]?.textContent);
+  // What Prism itself never asks for has no word here.
+  assert.deepEqual(decided, [words("message.send").title, "system.settle"]);
+
+  for (const made of [await shown(entries(on)), await shown(entry(on, "r:local.http"))]) {
+    assert.ok(made.textContent.includes("came with CYFR"));
+    assert.doesNotMatch(made.textContent, /\bseed\b/);
+  }
+});
+
 test("each entry is called what it is, and scrolls are found by their kind", async () => {
   const found = ["r:local.http", "s:local.cyfr", "t:local.kanban"].map((entry) => ({ entry, active: "1.0.0", description: "One.", origin: "seed" }));
   const { ground: on, kernel } = await ground({ "entry.search": ({ kind }: Json) => ({ entries: { more: false, entries: found.filter(({ entry }) => !kind || entry[0] === kind[0]) } }) });
