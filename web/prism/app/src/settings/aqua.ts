@@ -203,21 +203,70 @@ export function aqua(ground: Ground, page: Page): void {
     beside.replaceChildren(...ships(one));
     changing.replaceChildren(editor);
   };
-  /** Says of a member who names one version of a reagent that a later one is here, and what to change to go by the one in use, whichever that comes to be. Their choice stays until its person changes it. */
-  const later = ({ name, brain }: Member): Node => {
-    const at = el("p", { class: "quiet", hidden: "" });
-    const [kind, named, version] = "model" in brain ? brain.model.reagent.split(":") : [];
-    if (version === undefined) return at;
+  /** The reagent that `brain` names one version of: its name without that, the latest version that is here, and the one in use. None where it names no version. */
+  const versioned = async (brain: Brain | undefined) => {
+    const [kind, named, version] = brain && "model" in brain ? brain.model.reagent.split(":") : [];
+    if (!brain || !("model" in brain) || version === undefined) return undefined;
     const reagent = `${kind}:${named}`;
-    void kernel.call("entry.inspect", { entry: reagent }).then((answer) => {
-      if (!("entry" in answer)) return;
-      const { active, versions } = answer.entry;
-      // The latest is first, and one that is here no more is told of when it is asked.
-      if (versions.findIndex((it) => it.version === version) < 1) return;
-      const goes = active === undefined ? "" : ` To have them go by the version in use (${active}), press Change and take the version out of the reagent: ${reagent}.`;
-      at.textContent = `${name} thinks by version ${version} of ${reagent}, and by no other. Version ${versions[0]?.version} is here.${goes}`;
-      at.hidden = false;
-    }, () => {});
+    const answer = await kernel.call("entry.inspect", { entry: reagent });
+    if (!("entry" in answer)) return undefined;
+    const { active, versions } = answer.entry;
+    // The latest is first, and one that is here no more is told of when it is asked.
+    const latest = versions.findIndex((it) => it.version === version) > 0 ? versions[0]?.version : undefined;
+    return { reagent, version, latest, active, as: { model: { ...brain.model, reagent } } };
+  };
+  /** Says of a member who names one version of a reagent that a later one is here, and has them go by the one in use, whichever that comes to be, once their person was shown what changes. */
+  const later = ({ name, brain }: Member, again: () => unknown): Node => {
+    const at = el("div", { class: "row-below", hidden: "" });
+    const draws = async () => {
+      const of = await versioned(brain);
+      at.hidden = of?.latest === undefined;
+      if (of?.latest === undefined) return at.replaceChildren();
+      const { reagent, version, latest, active } = of;
+      // Where none is in use, or that very one is, there is nothing to go over to.
+      const isOther = active !== undefined && active !== version;
+      const how = isOther ? "" : " Choose it under Entries first to have them go by it.";
+      return at.replaceChildren(
+        el("p", { class: "quiet" }, `${name} thinks by version ${version} of ${reagent}, and by no other. Version ${latest} is here.${how}`),
+        ...(isOther ? [el("div", { class: "acts" }, button("Use the version in use", shows))] : []),
+      );
+    };
+    /** Shows what would change of them as they are now, and does it once that is pressed. */
+    const shows = async () => {
+      at.inert = true;
+      const found = await page.does(async () => {
+        const one = await look(name);
+        return { one, of: await versioned(one.brain) };
+      }, "What would change could not be read, and nothing was done.");
+      at.inert = false;
+      if (!found) return;
+      const { one, of } = found;
+      if (!of || of.active === undefined || of.active === of.version) {
+        page.say(`${name} or ${brain && "model" in brain ? brain.model.reagent : "that"} was changed since this was shown, and nothing was done.`);
+        return again();
+      }
+      const { revision, release, text, tools, retired } = one;
+      const does = async () => {
+        at.inert = true;
+        // The rest is as its person chose it, and what nobody chose is left out.
+        const answer = await page.does(() =>
+          kernel.call("crew.set", { name, seen: revision, ...(text === undefined ? { release: release.revision } : { text }), ...(tools ? { tools } : {}), ...(retired ? { retired } : {}), brain: of.as }),
+        );
+        at.inert = false;
+        if (!answer) return;
+        if ("changed" in answer) page.say(`${name} was changed elsewhere since this was shown, and nothing was done.`);
+        else page.feedback(`${name} goes by the version in use from your next message on.`);
+        again();
+      };
+      const goes = button("Go by the version in use", does);
+      at.replaceChildren(
+        facts({ "Thinks with now": one.brain && thinksWith(one.brain), "Then": `${thinksWith(of.as)}, at the version in use: ${of.active} now, and whichever you choose later` }),
+        el("p", { class: "quiet" }, "All else of them stays as it is."),
+        el("div", { class: "acts" }, goes, button("Leave it", () => draws().catch(() => at.replaceChildren()))),
+      );
+      goes.focus();
+    };
+    void draws().catch(() => {});
     return at;
   };
   const crew = page.list(
@@ -227,7 +276,9 @@ export function aqua(ground: Ground, page: Page): void {
     },
     (member, again) => {
       const { name, brain, retired, offered } = member;
-      return row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), button("Change", () => change(name, again)), later(member));
+      const made = row(name, el("span", { class: "setting-meta" }, retired && pill("Retired"), offered && pill("New words", "good"), thinksWith(brain)), button("Change", () => change(name, again)));
+      made.append(later(member, again));
+      return made;
     },
     "There is no crew.",
   );

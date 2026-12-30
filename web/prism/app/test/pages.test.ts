@@ -1902,29 +1902,89 @@ async function changesCrew(one: ReturnType<typeof whole>, values: Json) {
   return { sent: kernel.asked("crew.set"), trouble: open.classed("trouble")[0]?.textContent, labels };
 }
 
-test("whoever is asked by one version of a reagent is shown that a later one is here, and goes by it only where their person says so", async () => {
-  const member = (reagent: string) => ({ name: "ada", brain: { model: { reagent, model: "gpt-5.2" } }, retired: false, revision: 3, shipped: false, text: "You count.", tools: [] });
-  const inspected = (reagent: string) => whole("ada", 3, { text: "You count.", brain: member(reagent).brain });
-  const crew = async (reagent: string, held: string[], active?: string) => {
-    const versions = held.map((version) => ({ version, digest: "sha256:0", origin: "seed", stored_at: 1 }));
-    const { ground: on, kernel } = await ground({ "crew.list": { crew: { members: [member(reagent)] } }, "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "ada" ? inspected(reagent) : whole(name, 1, {}, { text: "Be kind." }) } }), "crew.set": { set: { revision: 4 } }, "entry.inspect": { entry: { entry: "r:local.openai", ...(active && { active }), versions } } });
-    return { made: await shown(settings(on, "aqua")), kernel };
+const PINNED = "r:local.openai:2.0.3";
+const thinksBy = (reagent: string) => ({ model: { reagent, model: "gpt-5.2" } });
+/** The crew's page with `one` in it, and `held` the versions of its reagent, the latest first. What `there` has may be changed while it is open. */
+async function crewOf(one: Json, held: string[] = ["2.1.0", "2.0.3"], active: string | undefined = "2.1.0") {
+  const there = { one, active, answer: { set: { revision: 9 } } as Json };
+  const versions = held.map((version) => ({ version, digest: "sha256:0", origin: "seed", stored_at: 1 }));
+  const { ground: on, kernel } = await ground({
+    "crew.list": () => ({ crew: { members: [{ ...CAME, text: "", ...there.one, shipped: false }] } }),
+    "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === one.name ? there.one : whole(name, 1, {}, { text: "Be kind." }) } }),
+    "crew.set": () => there.answer,
+    "entry.inspect": () => ({ entry: { entry: "r:local.openai", ...(there.active && { active: there.active }), versions } }),
+  });
+  const made = await shown(settings(on, "aqua"));
+  const press = async (label: string) => {
+    made.button(label).click();
+    for (let turn = 0; turn < 5; turn++) await settle();
   };
-  const { made, kernel } = await crew("r:local.openai:2.0.3", ["2.1.0", "2.0.3"], "2.1.0");
-  assert.match(made.textContent, /ada thinks by version 2\.0\.3 of r:local\.openai, and by no other\. Version 2\.1\.0 is here\./);
-  assert.match(made.textContent, /To have them go by the version in use \(2\.1\.0\), press Change and take the version out of the reagent: r:local\.openai\./);
-  assert.deepEqual(kernel.asked("crew.set"), []);
-  // What they may use was chosen by nobody, and is not sent as if it was.
-  made.button("Change").click();
-  for (let turn = 0; turn < 3; turn++) await settle();
-  await fill(made, "Change ada", { "For a model: the reagent that asks it": "r:local.openai" });
-  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 3, text: "You count.", brain: { model: { model: "gpt-5.2", reagent: "r:local.openai" } } }]);
-  // Nothing is told to do that would not think, and nothing is said where there is no later one or none is named.
-  const off = (await crew("r:local.openai:2.0.3", ["2.1.0", "2.0.3"])).made;
-  assert.match(off.textContent, /Version 2\.1\.0 is here/);
-  assert.doesNotMatch(off.textContent, /the version in use/);
-  for (const [reagent, held] of [["r:local.openai:2.1.0", ["2.1.0", "2.0.3"]], ["r:local.openai", ["2.1.0", "2.0.3"]], ["r:local.openai:2.0.3", ["2.1.0"]]] as const)
-    assert.doesNotMatch((await crew(reagent, [...held], "2.1.0")).made.textContent, /is here/);
+  return { there, made, kernel, press };
+}
+const [USE, GO] = ["Use the version in use", "Go by the version in use"];
+
+test("whoever is asked by one version of a reagent goes by the one in use once their person saw what changes, and keeps all else as it was chosen", async () => {
+  const aqua = { ...CAME, text: "You are Aqua." };
+  for (const [one, rest] of [
+    // What nobody chose is left out, and stays chosen by nobody.
+    [whole("ada", 3, { text: "You count." }), { text: "You count." }],
+    [whole("ada", 3, { text: "You count.", tools: [], retired: true }), { text: "You count.", tools: [], retired: true }],
+    [whole("aqua", 3, {}, aqua), { release: 1 }],
+    [whole("aqua", 3, { text: "Mine.", tools: ["file.read"] }, aqua), { text: "Mine.", tools: ["file.read"] }],
+  ] as [Json, Json][]) {
+    const { made, kernel, press } = await crewOf({ ...one, brain: thinksBy(PINNED) });
+    assert.match(made.textContent, new RegExp(`${one.name} thinks by version 2\\.0\\.3 of r:local\\.openai, and by no other\\. Version 2\\.1\\.0 is here\\.`));
+    await press(USE);
+    assert.match(made.textContent, /Thinks with nowgpt-5\.2, by r:local\.openai:2\.0\.3Thengpt-5\.2, by r:local\.openai, at the version in use: 2\.1\.0 now, and whichever you choose later/);
+    assert.match(made.textContent, /All else of them stays as it is\./);
+    assert.deepEqual(kernel.asked("crew.set"), []);
+    await press(GO);
+    assert.deepEqual(kernel.asked("crew.set"), [{ name: one.name, seen: 3, ...rest, brain: thinksBy("r:local.openai") }]);
+  }
+});
+
+test("going by the version in use can be left, and is not done to what was changed since it was shown", async () => {
+  const ada = whole("ada", 3, { text: "You count.", brain: thinksBy(PINNED) });
+  const { made, kernel, press, there } = await crewOf(ada);
+  await press(USE);
+  await press("Leave it");
+  assert.match(made.textContent, /Version 2\.1\.0 is here\./);
+  assert.throws(() => made.button(GO));
+  // It is what they are now that is shown and sent, and not what the page was read with.
+  there.one = { ...ada, revision: 4, text: "You count twice.", brain: { model: { reagent: PINNED, model: "gpt-5.2-mini" } } };
+  await press(USE);
+  assert.match(made.textContent, /Thinks with nowgpt-5\.2-mini, by/);
+  there.answer = { changed: { revision: 5 } };
+  await press(GO);
+  assert.deepEqual(kernel.asked("crew.set"), [{ name: "ada", seen: 4, text: "You count twice.", brain: { model: { reagent: "r:local.openai", model: "gpt-5.2-mini" } } }]);
+  assert.match(made.textContent, /ada was changed elsewhere since this was shown, and nothing was done\./);
+  // Someone who names no version by now has nothing to go over to, and neither has one whose reagent was switched off.
+  for (const now of [{ one: { ...ada, brain: thinksBy("r:local.openai") } }, { active: undefined }]) {
+    const { made, kernel, press, there: held } = await crewOf(ada);
+    Object.assign(held, now);
+    await press(USE);
+    assert.match(made.textContent, /was changed since this was shown, and nothing was done\./);
+    assert.throws(() => made.button(GO));
+    assert.throws(() => made.button(USE));
+    assert.deepEqual(kernel.asked("crew.set"), []);
+  }
+});
+
+test("a later version is told of only where one is, and is gone over to only where another one is in use", async () => {
+  const ada = (reagent: string) => whole("ada", 3, { text: "You count.", brain: thinksBy(reagent) });
+  for (const active of [undefined, "2.0.3"]) {
+    const { there, made } = await crewOf(ada(PINNED), ["2.1.0", "2.0.3"], "2.1.0");
+    Object.assign(there, { active });
+    made.button(USE).click();
+    for (let turn = 0; turn < 5; turn++) await settle();
+    assert.match(made.textContent, /Version 2\.1\.0 is here\. Choose it under Entries first to have them go by it\./);
+    assert.throws(() => made.button(USE));
+  }
+  for (const [reagent, held] of [["r:local.openai:2.1.0", ["2.1.0", "2.0.3"]], ["r:local.openai", ["2.1.0", "2.0.3"]], [PINNED, ["2.1.0"]]] as [string, string[]][]) {
+    const { made } = await crewOf(ada(reagent), held);
+    assert.doesNotMatch(made.textContent, /is here/);
+    assert.throws(() => made.button(USE));
+  }
 });
 
 test("what nobody chose of one of the crew is shown as CYFR comes with it, and is chosen by no other change", async () => {
