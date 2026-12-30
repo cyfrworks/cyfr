@@ -7,7 +7,9 @@
 //! and where its person gives any other, and leaves out what the chat is not
 //! to be told. Nothing of that is decided here.
 
-use prima::chat::{Button, ChatVerdict, Outbound, Press};
+use prima::chat::{
+    ALLOWED_IN_CYFR, Button, CardFact, ChatVerdict, MORE_IN_CYFR, Outbound, Press, card_body,
+};
 use prima::{CardId, StandingId};
 use serde::Deserialize;
 
@@ -29,14 +31,6 @@ struct Fact {
     label: String,
     value: String,
     untrusted: bool,
-}
-
-/// The whole of `text` on one line, with nothing in it that is not shown. How
-/// long a card's own texts may be is Sanctum's to hold: what may be allowed from
-/// a chat is shown there whole.
-fn plain(text: &str) -> String {
-    let shown = |c: char| if c.is_control() { ' ' } else { c };
-    text.chars().map(shown).collect()
 }
 
 const fn label(verdict: ChatVerdict) -> &'static str {
@@ -67,14 +61,6 @@ impl Card {
     /// It as `chat` of `channel` is shown it, with a button for each verdict
     /// that may be given from there.
     pub(super) fn shown(&self, channel: StandingId, chat: String) -> Outbound {
-        let mut lines = vec![plain(&self.title)];
-        lines.extend(self.sentence.as_deref().map(plain));
-        for fact in &self.facts {
-            // Somebody else's words, which may say anything.
-            let whose = if fact.untrusted { " (not checked)" } else { "" };
-            let (label, value) = (plain(&fact.label), plain(&fact.value));
-            lines.push(format!("{label}{whose}: {value}"));
-        }
         let may = |verdict: &ChatVerdict| self.verdicts.iter().any(|it| it == verdict.word());
         let buttons: Vec<_> = ChatVerdict::ALL
             .into_iter()
@@ -89,17 +75,21 @@ impl Card {
                 },
             })
             .collect();
-        if !buttons
-            .iter()
-            .any(|it| it.press.verdict == ChatVerdict::AllowOnce)
-        {
-            lines.push("To allow this, open CYFR.".to_owned());
-        } else if self.link.is_some() {
-            lines.push("There is more you can answer in CYFR.".to_owned());
-        }
+        let allows = |it: &Button| it.press.verdict == ChatVerdict::AllowOnce;
+        let below = if !buttons.iter().any(allows) {
+            Some(ALLOWED_IN_CYFR)
+        } else {
+            self.link.as_ref().map(|_| MORE_IN_CYFR)
+        };
+        let facts = self.facts.iter().map(|fact| CardFact {
+            label: &fact.label,
+            value: &fact.value,
+            untrusted: fact.untrusted,
+        });
+        let body = card_body(&self.title, self.sentence.as_deref(), facts, below);
         Outbound {
             chat,
-            body: lines.join("\n"),
+            body,
             buttons,
             link: self.link.clone(),
         }

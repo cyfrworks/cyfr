@@ -721,6 +721,61 @@ async fn what_a_card_is_about_is_told_to_the_chat_it_was_asked_from_alone() {
     assert!(!written_of(&shown).contains(PRIVATE));
 }
 
+/// A card that takes a chat more than one message may arrive there in part, with
+/// its buttons and without what they answer. So its chat is told what is asked
+/// as far as one message holds it, and to go to CYFR for the rest: it says no
+/// from there, and yes from nowhere but CYFR, whatever is pressed.
+#[tokio::test]
+async fn a_card_no_message_holds_whole_is_not_allowed_from_its_chat() {
+    let (home, me) = home_that_asks().await;
+    home.stores(&me, a_key("Telegram bot", "chat", BOT, 1))
+        .await;
+    let (standing, code) = home.pairs(&me).await;
+    let chat = home.redeems(&code).await.unwrap();
+    allows_once(&home.sanctum, standing, true).await;
+    home.begins_by(BegunBy::Standing(standing));
+    let tool = LineKind::Tool {
+        server: "Mail".to_owned(),
+        tool: "send".to_owned(),
+    };
+    // Telegram's hold 4,096 units, and what stands beside this takes a few
+    // hundred.
+    for (number, (letters, fits)) in (1..).zip([(3_500, true), (4_200, false), (9_000, false)]) {
+        let text = format!("{} and the end", "x".repeat(letters));
+        let line = Line {
+            facts: Fact::whole("With", &text),
+            ..asks(&me, number, "code", tool.clone())
+        };
+        let card = asked_card(home.checks(line).await);
+        let hers = home.card(&me, card).await;
+        let with = |shown: &Card| -> String {
+            let with = shown.facts.iter().filter(|fact| fact.label == "With");
+            with.map(|fact| fact.value.as_str()).collect()
+        };
+        assert_eq!(with(&hers), text);
+        assert!(hers.verdicts.contains(&Verdict::AllowOnce));
+
+        let shown = home.card(&chat, card).await;
+        assert_eq!(said(&shown, "Tool"), Some("send"), "{letters}");
+        assert_eq!(shown.link, Some(format!("{ORIGIN}/#{card}")));
+        if fits {
+            assert_eq!(with(&shown), text);
+            assert_eq!(said(&shown, "More"), None);
+            assert_eq!(shown.verdicts, [Verdict::Deny, Verdict::AllowOnce]);
+            answer(home.says(&chat, card, "allow_once").await);
+            continue;
+        }
+        // None of a text is told that would be cut.
+        assert_eq!(with(&shown), "", "{letters}");
+        assert!(said(&shown, "More").is_some_and(|it| it.ends_with("in CYFR.")));
+        assert_eq!(shown.verdicts, [Verdict::Deny], "{letters}");
+        let not_here = at(Class::Forbidden, "verdict_not_allowed_here", Stage::Handler);
+        assert_eq!(why(home.says(&chat, card, "allow_once").await), not_here);
+        assert_eq!(testing::card_state(&home.sanctum, card).await, "open");
+        answer(home.says(&chat, card, "deny").await);
+    }
+}
+
 /// All that is said of `card` where it is shown.
 fn written_of(card: &Card) -> String {
     serde_json::to_string(card).unwrap()

@@ -7,11 +7,13 @@
 use std::fmt;
 use std::time::Duration;
 
-use prima::chat::{BridgeError, BridgeResponse, Button, ChatVerdict, Inbound, Press, Said};
+use prima::chat::{
+    BridgeError, BridgeResponse, Button, ChatVerdict, Inbound, Platform, Press, Said,
+};
 use prima::json::{self, Value, object};
 
-/// The most one message holds.
-pub(crate) const MAX_MESSAGE_CHARS: usize = 2_000;
+/// The most one message holds, with buttons or without.
+pub(crate) const MAX_MESSAGE_CHARS: usize = Platform::Discord.card_room();
 
 /// Shows nothing of what is at an address in a message.
 const NO_PREVIEWS: u64 = 1 << 2;

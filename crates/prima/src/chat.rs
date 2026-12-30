@@ -53,6 +53,68 @@ impl Platform {
     pub fn of(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|it| it.word() == word)
     }
+
+    /// The most that one message of it with buttons below it holds, as the
+    /// platform counts it: Telegram in the units of UTF-16, every other in
+    /// characters.
+    pub const fn card_room(self) -> usize {
+        match self {
+            Self::Telegram => 4_096,
+            Self::Slack => 3_000,
+            Self::Discord => 2_000,
+            Self::WhatsApp => 1_024,
+        }
+    }
+
+    /// Whether one message of it with buttons below it holds all of `text`. A
+    /// card that takes more has its buttons below the last of several, and may
+    /// be there without the others: nobody says yes to it from that chat.
+    pub fn shows_whole(self, text: &str) -> bool {
+        let units = |c: char| match self {
+            Self::Telegram => c.len_utf16(),
+            // Discord is told of what it takes for markup with a character
+            // before it, wherever that may stand.
+            Self::Discord if "\\*_~`|[<#->".contains(c) => 2,
+            Self::Discord | Self::Slack | Self::WhatsApp => 1,
+        };
+        text.chars().map(units).sum::<usize>() <= self.card_room()
+    }
+}
+
+/// What stands below a card in a chat: that its person allows it elsewhere, or
+/// that they may answer more there.
+pub const ALLOWED_IN_CYFR: &str = "To allow this, open CYFR.";
+pub const MORE_IN_CYFR: &str = "There is more you can answer in CYFR.";
+
+/// One fact of a card.
+#[derive(Clone, Copy)]
+pub struct CardFact<'a> {
+    pub label: &'a str,
+    pub value: &'a str,
+    /// Somebody else's words, which may say anything.
+    pub untrusted: bool,
+}
+
+/// A card in the words a chat is told it in, each part of it on a line of its
+/// own and whole: how long its texts may be is for whoever raised it to hold.
+pub fn card_body<'a>(
+    title: &str,
+    sentence: Option<&str>,
+    facts: impl IntoIterator<Item = CardFact<'a>>,
+    below: Option<&str>,
+) -> String {
+    let plain = |text: &str| -> String {
+        let shown = |c: char| if c.is_control() { ' ' } else { c };
+        text.chars().map(shown).collect()
+    };
+    let mut lines = vec![plain(title)];
+    lines.extend(sentence.map(plain));
+    lines.extend(facts.into_iter().map(|fact| {
+        let whose = if fact.untrusted { " (not checked)" } else { "" };
+        format!("{}{whose}: {}", plain(fact.label), plain(fact.value))
+    }));
+    lines.extend(below.map(str::to_owned));
+    lines.join("\n")
 }
 
 /// How a platform's messages arrive.
@@ -622,6 +684,21 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_platform_shows_a_card_whole_where_one_message_holds_it_as_it_counts() {
+        for platform in Platform::ALL {
+            let room = platform.card_room();
+            assert!(platform.shows_whole(&"x".repeat(room)));
+            assert!(!platform.shows_whole(&"x".repeat(room + 1)));
+        }
+        let half = |platform: Platform, c: &str| c.repeat(platform.card_room() / 2);
+        for (platform, c) in [(Platform::Telegram, "🌧"), (Platform::Discord, "*")] {
+            let text = half(platform, c);
+            assert!(platform.shows_whole(&text));
+            assert!(!platform.shows_whole(&format!("{text}x")));
+        }
+    }
 
     const CARD: &str = "card_01a09fee-045b-770b-b745-a62792bb8798";
     const CHANNEL: &str = "std_01a09fee-045b-770b-b745-a62792bb8799";

@@ -181,9 +181,8 @@ prima::lengths_only! {
     Fact { label, value }
 }
 
-/// The most characters of one fact, and the most facts a text is shown in.
+/// The most characters of one fact.
 const PIECE_CHARS: usize = 512;
-const PIECES: usize = 8;
 /// The most facts a list of names is shown in, beside how many they are.
 const NAME_PIECES: usize = 3;
 
@@ -214,22 +213,13 @@ impl Fact {
         let mut left = text.chars();
         let pieces = std::iter::from_fn(|| {
             let piece: String = left.by_ref().take(PIECE_CHARS).collect();
-            (!piece.is_empty()).then(|| Self::written(label, piece))
+            // It is spelled out already.
+            (!piece.is_empty()).then(|| Self {
+                untrusted: true,
+                ..Self::said(label, piece)
+            })
         });
         pieces.collect()
-    }
-
-    /// The same, and how much there is past the first of them.
-    pub fn pieces(label: &str, text: &str) -> Vec<Self> {
-        let mut facts = Self::whole(label, text);
-        let more: usize = facts
-            .drain(PIECES.min(facts.len())..)
-            .map(|piece| piece.value.chars().count())
-            .sum();
-        if more > 0 {
-            facts.push(Self::said("Not shown", format!("{more} more characters")));
-        }
-        facts
     }
 }
 
@@ -270,13 +260,27 @@ impl Fact {
     }
 }
 
-/// `text` with what nobody would see in it spelled out.
+/// `text` with what nobody would see in it spelled out, as `\u{a}` for the end
+/// of a line. Of two texts that differ, no two are spelled alike: each `\` that
+/// stands right before something that is spelled out, or that reads as if it
+/// were, is there twice.
 fn spelled(text: &str) -> String {
+    let is_seen = |c: char| {
+        c.is_alphanumeric() || matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1
+    };
     let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-        let as_it_is =
-            c.is_alphanumeric() || matches!(c, '"' | '\'' | '\\') || c.escape_debug().count() == 1;
-        if as_it_is {
+    let mut slashes = 0;
+    for (at, c) in text.char_indices() {
+        if c == '\\' {
+            slashes += 1;
+            out.push(c);
+            continue;
+        }
+        if !is_seen(c) || text[at..].starts_with("u{") {
+            out.extend(std::iter::repeat_n('\\', slashes));
+        }
+        slashes = 0;
+        if is_seen(c) {
             out.push(c);
         } else {
             out.extend(c.escape_unicode());
@@ -1360,6 +1364,31 @@ impl Asking for Live {
 mod tests {
     use super::*;
 
+    /// What its person says yes to is told from everything it is not, a line that
+    /// ends from the letters that spell one among it.
+    #[test]
+    fn no_two_texts_are_spelled_alike() {
+        let texts = [
+            "a\nb",
+            r"a\u{a}b",
+            r"a\\u{a}b",
+            "a\\\nb",
+            "a\\\\\nb",
+            r"a\nb",
+            r"a\\nb",
+            r"a\b",
+        ];
+        let spelled = texts.map(spelled);
+        assert_eq!(spelled[0], r"a\u{a}b");
+        assert_eq!(spelled[1], r"a\\u{a}b");
+        assert_eq!(spelled[5], texts[5], "what reads as itself stays");
+        let each: std::collections::BTreeSet<_> = spelled.iter().collect();
+        assert_eq!(each.len(), texts.len(), "{spelled:?}");
+        // The pieces of a text are the whole of it, and spelled out once.
+        let whole = Fact::whole("Said", "a\nb");
+        assert_eq!(whole[0].value, spelled[0]);
+    }
+
     #[test]
     fn what_nobody_would_see_is_spelled_out_and_all_of_it_is_accounted_for() {
         assert_eq!(
@@ -1371,16 +1400,13 @@ mod tests {
             spelled("a\u{202e}b\u{200b}\n"),
             "a\\u{202e}b\\u{200b}\\u{a}"
         );
-        let short = Fact::pieces("Said", "ab");
+        let short = Fact::whole("Said", "ab");
         assert_eq!((short.len(), short[0].value.as_str()), (1, "ab"));
-        let long = Fact::pieces("Said", &"x".repeat(PIECE_CHARS * PIECES + 3));
-        assert_eq!(long.len(), PIECES + 1);
-        assert!(long[..PIECES].iter().all(|it| it.untrusted));
-        assert_eq!(long[PIECES].value, "3 more characters");
-        assert!(Fact::pieces("Said", "").is_empty());
-        let whole = Fact::whole("Said", &"é".repeat(PIECE_CHARS * PIECES + 3));
-        assert_eq!(whole.len(), PIECES + 1);
-        assert_eq!(whole[PIECES].value, "ééé");
+        let long = Fact::whole("Said", &"é".repeat(PIECE_CHARS * 20 + 3));
+        assert_eq!(long.len(), 21);
+        assert!(long.iter().all(|it| it.untrusted));
+        assert_eq!(long[20].value, "ééé");
+        assert!(Fact::whole("Said", "").is_empty());
 
         let of = |names: &[String]| -> Vec<_> {
             let facts = Fact::names("Hooks", names).into_iter();

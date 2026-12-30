@@ -3,13 +3,13 @@
 
 //! What Slack says, read as far as this bridge uses it, and what it is told.
 
-use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Outbound, Press, Said};
+use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Outbound, Platform, Press, Said};
 use prima::json::{self, Value, object};
 
 /// The most one message holds before Slack may split it by itself, and the
 /// most the text of one block does.
 pub(crate) const MAX_MESSAGE_CHARS: usize = 4_000;
-pub(crate) const MAX_BLOCK_CHARS: usize = 3_000;
+pub(crate) const MAX_BLOCK_CHARS: usize = Platform::Slack.card_room();
 
 /// What a call answered, or why it was not done. Nothing a failure says is
 /// kept: it may repeat what was asked.

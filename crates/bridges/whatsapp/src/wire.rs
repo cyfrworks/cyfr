@@ -4,12 +4,12 @@
 //! What Meta posts and answers, read as far as this bridge uses it, and what
 //! it is told.
 
-use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Press, Pushed, Said};
+use prima::chat::{BridgeError, BridgeResponse, Button, Inbound, Platform, Press, Pushed, Said};
 use prima::json::{self, Value, object};
 
 /// The most one message holds, and the most one with buttons does.
 pub(crate) const MAX_MESSAGE_CHARS: usize = 4_096;
-pub(crate) const MAX_CARD_CHARS: usize = 1_024;
+pub(crate) const MAX_CARD_CHARS: usize = Platform::WhatsApp.card_room();
 
 /// Meta's own number for a message to someone who wrote more than 24 hours
 /// ago: it takes none but those it approved before.

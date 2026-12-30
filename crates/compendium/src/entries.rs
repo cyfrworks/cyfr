@@ -504,7 +504,7 @@ fn activating(
     }
     if changes_said {
         match &next.changes {
-            Some(changes) => facts.extend(Fact::pieces("Changed defaults", changes)),
+            Some(changes) => facts.extend(Fact::whole("Changed defaults", changes)),
             None => facts.push(Fact::said("Changed defaults", "None")),
         }
     }

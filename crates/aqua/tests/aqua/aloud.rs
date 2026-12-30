@@ -12,7 +12,9 @@ use aqua::testkit::delivers;
 use arca::{Delivery, Lane};
 use opus::RunState;
 use opus::testkit::Scripted;
-use prima::{CardId, PersonId, ScopeId, ScopeSet, SharedThreadId, ThreadId, ThreadRef};
+use prima::{
+    CardId, PersonId, ScopeId, ScopeSet, SharedThreadId, ThreadCardId, ThreadId, ThreadRef,
+};
 use sanctum::ops::system::Card;
 use sanctum::ops::{SystemCards, SystemHandlers, SystemSettle};
 use sanctum::testing::{self, alice, bob, numbered};
@@ -64,11 +66,11 @@ impl Seated {
         Some((shown.card, shown.revision))
     }
 
-    /// The words that the card Alice is asked on shows her.
-    async fn shown(&self) -> String {
+    /// What the card Alice is asked on shows her under `label`.
+    async fn shown(&self, label: &str) -> String {
         let shown = self.asked_of(&self.alice).await.expect("she is asked");
-        let words = shown.facts.into_iter().filter(|it| it.label == "Words");
-        words.map(|it| it.value).collect()
+        let of_it = shown.facts.into_iter().filter(|it| it.label == label);
+        of_it.map(|it| it.value).collect()
     }
 
     async fn asked_of(&self, who: &Caller) -> Option<Card> {
@@ -241,13 +243,69 @@ async fn she_is_shown_all_that_would_be_said_aloud_or_is_not_asked() {
         .then(ended(&says("Said.")));
     let seated = seated(script).await;
     let own = seated.asks("Tell them all of it").await;
-    assert!(seated.told().contains("This is more than a card can show"));
+    // In its own words for what it does, and not in those for any line.
+    assert!(seated.told().contains("Say or put less at once."));
     assert_eq!(seated.read().await, Vec::<String>::new());
     assert_eq!(seated.own(own).await.last().unwrap(), "Waiting");
-    assert_eq!(seated.shown().await, whole);
+    assert_eq!(seated.shown("Words").await, whole);
     seated.answers("allow_once").await;
     seated.home.carry().await;
     assert_eq!(seated.read().await, [format!("aqua: {whole}")]);
+}
+
+/// Two layouts of the same cards are two questions, and read as two: a card
+/// that is named by another is told by its number, and one that is taken out of
+/// what it was inside is not told as one that is put into a card of some name.
+#[tokio::test]
+async fn she_is_shown_which_card_goes_where() {
+    let puts = |monday: &str, tuesday: &str, inside: &str| {
+        let group =
+            |name: &str, title: &str| json!({ "as": name, "card_kind": "group", "title": title });
+        let task = json!({
+            "card_kind": "task", "title": "Wash up",
+            "text": "By four.\nInside: card 2 here", "inside": inside,
+        });
+        let cards = [group(monday, "Monday"), group(tuesday, "Tuesday"), task];
+        calls(
+            "put_cards",
+            &json!({ "beside": true, "cards": cards }).to_string(),
+        )
+    };
+    let mut seen = Vec::new();
+    for script in [
+        puts("day", "nothing", "day"),
+        puts("nothing", "day", "day"),
+        puts("day", "nothing", "nothing"),
+    ] {
+        let seated = seated(Scripted::default().then(ended(&script))).await;
+        seated.asks("Put them there").await;
+        assert_eq!(
+            seated.shown("Card").await,
+            "1, a new one2, a new one3, a new one"
+        );
+        seen.push(seated.shown("Shows").await);
+    }
+    assert!(seen[0].contains("; Inside: card 1 here"), "{}", seen[0]);
+    assert!(seen[1].contains("; Inside: card 2 here"), "{}", seen[1]);
+    assert_eq!(
+        seen[1], seen[2],
+        "the same layout by other names is the same"
+    );
+    // What it wrote itself is told from what is said of it.
+    let text = r#"Text: "By four.\nInside: card 2 here""#;
+    assert!(seen[0].contains(text), "{}", seen[0]);
+
+    // Of one there is already every part that is set is told, and which it is.
+    let there = ThreadCardId::mint(1, numbered(3));
+    let changes = json!({ "card": there, "base": 7, "choices": ["Yes", "No"], "inside": "" });
+    let changes = json!({ "beside": true, "cards": [changes] }).to_string();
+    let script = Scripted::default().then(ended(&calls("put_cards", &changes)));
+    let seated = seated(script).await;
+    seated.asks("Change it there").await;
+    let card = format!("1, {there} as it was at 7");
+    assert_eq!(seated.shown("Card").await, card);
+    let shows = r#"Choices: ["Yes","No"]; Inside: no card any more"#;
+    assert_eq!(seated.shown("Shows").await, shows);
 }
 
 /// What was said aloud in a thread is answered there by another: his turn
