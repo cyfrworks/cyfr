@@ -281,10 +281,14 @@ fn said(thread: SharedThreadId, to: PersonId, files: &[Offered]) -> Result<Diges
     Ok(Digest::of_json(&offer).map_err(|_| CORRUPT)?)
 }
 
-/// What its person is asked about an offer: these files, for those who read
-/// there now.
-fn question(offer: Digest, readers: Revision) -> Digest {
-    Digest::of(format!("{offer} {}", readers.0).as_bytes())
+/// What its person is asked about an offer: these files, chosen from what
+/// `read` names, for those who read there now. With any of it another, so is
+/// the question.
+fn question(offer: Digest, readers: Revision, read: &ScopeSet) -> Result<Digest, StoreError> {
+    let read = write_scopes(read)?;
+    Ok(Digest::of(
+        format!("{offer} {} {read}", readers.0).as_bytes(),
+    ))
 }
 
 /// What a card shows of an offer beside where it goes and who reads there:
@@ -355,7 +359,7 @@ fn cleared<'x>(
         Clearance::Wider(widening) => widening,
     };
     let (question, cards) = (
-        question(said.digest, widening.audience_rev),
+        question(said.digest, widening.audience_rev, &said.read_scopes)?,
         sanctum.cards(),
     );
     let line = Line {
@@ -417,6 +421,8 @@ fn beside<'x>(
     call: &Admitted<FileOffer>,
 ) -> Result<SeatCheck<'x>, Refusal> {
     let (seat, to) = (call.seat(tx, call.args().thread)?, call.args().to);
+    // Who sits there is told by a refusal too.
+    call.drew_on(ScopeId::Shared(seat.thread()));
     if to == seat.person() {
         return Err(TO_YOURSELF);
     }
@@ -677,6 +683,8 @@ impl Files<'_> {
             if whose(&offer) != rows.person() {
                 return Err(NO_OFFER);
             }
+            // How it ended before is told by a refusal too.
+            call.drew_on(rows.scope());
             call.drew_on(tx.athanor(&call.enter(tx)?).scope());
             let stands = offer.stands(tx.now().0, &sitting(&sanctum, tx, &seat)?);
             if stands.goes(state).ok_or_else(|| over(stands))? {

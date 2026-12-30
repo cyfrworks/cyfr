@@ -552,6 +552,13 @@ async fn a_turn_that_has_read_elsewhere_is_asked_about_before_it_offers_anything
     let wider = offer().await.asked();
     assert_ne!(wider, card);
     home.settles(wider, Verdict::AllowOnce).await;
+    // It reads on before it uses that: what was allowed was less.
+    let more = ScopeId::Shared(SharedThreadId::mint(1, [8; 10]));
+    home.turn_reads(home.sender, &ScopeSet::from_iter([more]));
+    let widest = offer().await.asked();
+    assert_ne!(widest, wider);
+    assert_eq!(offer().await.asked(), widest);
+    home.settles(widest, Verdict::AllowOnce).await;
     let made = offer().await.made();
 
     let thread = home.thread;
@@ -562,7 +569,7 @@ async fn a_turn_that_has_read_elsewhere_is_asked_about_before_it_offers_anything
         });
         drawn(&found.await.unwrap().files)
     };
-    let all = ScopeSet::from_iter([own, elsewhere]);
+    let all = ScopeSet::from_iter([own, elsewhere, more]);
     assert_eq!(drew_on(home.sender).await, all);
     assert_eq!(drew_on(home.recipient).await, ScopeSet::new());
 }

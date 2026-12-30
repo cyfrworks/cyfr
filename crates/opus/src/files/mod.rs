@@ -41,7 +41,7 @@ use crate::locus::random;
 use crate::ops::{FileDelete, FileList, FileLook, FileMove, FileRead, FileWrite, FileWriteArgs};
 use crate::tables::{ADD_FILE_TREE, FILE_TREE, TRANSFERS};
 use asks::{Came, Writing, asked};
-use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Stands, Wrote};
+use tree::{CHANGED, Entry, Held, Leaving, Moving, NO_FILE, Stands, Whole, Wrote};
 
 pub(crate) use offers::LostSeats;
 
@@ -63,6 +63,22 @@ const NO_REVISION: Refusal = Refusal::new(
     Class::InvalidArgument,
     Reason::new("folder_has_no_revision"),
     "Only a file is deleted by what was seen of it.",
+);
+
+const NO_WHOLE: Refusal = Refusal::new(
+    Class::InvalidArgument,
+    Reason::new("file_is_no_folder"),
+    "Only a folder is deleted by what was seen of all of it.",
+);
+const WHOLE_IS_A_PERSONS: Refusal = Refusal::new(
+    Class::Forbidden,
+    Reason::new("whole_is_a_persons"),
+    "All of a folder at once is a person's own to look at and to delete by.",
+);
+const FOLDER_CHANGED: Refusal = Refusal::new(
+    Class::Stale,
+    Reason::new("folder_changed"),
+    "What is in this folder changed since. Look at it again.",
 );
 
 const PICTURE_TOO_LARGE: Refusal = Refusal::new(
@@ -220,11 +236,23 @@ fn has_read<O: Operation>(call: &Admitted<O>, drew_on: &ScopeSet) {
     }
 }
 
+/// The same of what is at `path`, or in the way of a file there. Each look a
+/// write takes at its place says it: whether anything is written, and whether
+/// somebody is asked first, tells what was found there.
+fn has_met<O: Operation>(
+    call: &Admitted<O>,
+    rows: &impl ScopedRead,
+    path: &FilePath,
+) -> Result<(), Refusal> {
+    has_read(call, &tree::taken_by(rows, path)?.unwrap_or_default());
+    Ok(())
+}
+
 /// What a write comes to, before anything is stored for it.
 enum Comes {
     /// The file is to have all this, in the place of the revision that was
     /// seen or of whatever is there. The scopes are those that what stays of
-    /// the file drew on. What a turn that writes has read is added as it is
+    /// its bytes drew on. What a turn that writes has read is added as it is
     /// written.
     To(Vec<u8>, Option<u64>, ScopeSet),
     /// Nothing is to be written.
@@ -268,14 +296,23 @@ impl Files<'_> {
         &self,
         call: Admitted<FileList>,
         most: usize,
-    ) -> Result<Vec<Entry>, Refusal> {
+    ) -> Result<(Vec<Entry>, Option<Whole>), Refusal> {
         let folder = FolderPath::parse(&call.args().folder).ok_or(PATH_INVALID)?;
+        if call.args().whole.is_some() && call.execution().is_some() {
+            return Err(WHOLE_IS_A_PERSONS);
+        }
         let listed = self.opus.sanctum.store().read(move |tx| {
             let rows = tx.athanor(&call.enter(tx)?);
             let after = call.args().after.as_deref().unwrap_or_default();
-            let (entries, drew_on) = tree::list(&rows, &folder, after, most)?;
-            has_read(&call, &drew_on);
-            Ok(entries)
+            let entries = tree::list(&rows, &folder, after, most)?;
+            if call.execution().is_some() {
+                has_read(&call, &tree::listed_from(&rows, &folder, &entries)?);
+            }
+            let whole = match call.args().whole {
+                Some(true) => tree::leaves(&rows, &Path::Folder(folder), None)?,
+                _ => None,
+            };
+            Ok((entries, whole))
         });
         listed.await
     }
@@ -368,14 +405,12 @@ impl Files<'_> {
             let (at, named) = (call.clone(), path.clone());
             let found = self.opus.sanctum.store().read(move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &named)?;
                 let there = tree::find(&rows, &named)?;
-                let (may, met) = match &there {
-                    // Whoever writes over whatever is there is told nothing
-                    // of it.
-                    Some(file) => (Ok(()), at.args().seen.map(|_| file.drew_on.clone())),
-                    None => (tree::may_add(&rows, &named), tree::taken_by(&rows, &named)?),
+                let may = match there {
+                    Some(_) => Ok(()),
+                    None => tree::may_add(&rows, &named),
                 };
-                has_read(&at, &met.unwrap_or_default());
                 Ok::<_, Refusal>((athanor(&rows)?, there, may))
             });
             let (own, there, may) = found.await?;
@@ -390,14 +425,14 @@ impl Files<'_> {
                 },
             };
             may?;
-            // How much it has already may be more than there is room for.
-            has_read(call, &stays);
             let charge = tree::charge(&self.opus.blobs, own, whole.len() as u64).await?;
             let to = Digest::of(&whole);
             let (at, says) = (call.clone(), asks.clone());
             let cards = self.opus.sanctum.cards();
             let asking = cards.asks(call, move |tx| {
-                says.about(&tx.athanor(&at.enter(tx)?), seen, to)
+                let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &says.path)?;
+                says.about(&rows, seen, to)
             });
             if let Some(card) = asking.await? {
                 return Ok(Came::Asked(card));
@@ -407,6 +442,7 @@ impl Files<'_> {
             let sanctum = self.opus.sanctum.clone();
             let wrote = self.opus.sanctum.store().write(Lane::Normal, move |tx| {
                 let rows = tx.athanor(&at.enter(tx)?);
+                has_met(&at, &rows, &says.path)?;
                 let about = || says.about(&rows, seen, to);
                 if let Some(card) = asked((&sanctum, tx), &at, about)? {
                     return Ok(Came::Asked(card));
@@ -448,7 +484,7 @@ impl Files<'_> {
             Behind::Writes => {
                 if met(stands.revision, false, args.seen) == Met::Writes {
                     let whole = tree::with(&self.opus.blobs, there, given).await?;
-                    return Ok(Comes::To(whole, Some(stands.revision), stands.drew_on));
+                    return Ok(Comes::To(whole, Some(stands.revision), stands.content));
                 }
                 false
             }
@@ -499,6 +535,12 @@ impl Files<'_> {
         if matches!(path, Path::Folder(_)) && call.args().seen.is_some() {
             return Err(NO_REVISION);
         }
+        if matches!(path, Path::File(_)) && call.args().whole.is_some() {
+            return Err(NO_WHOLE);
+        }
+        if call.args().whole.is_some() && call.execution().is_some() {
+            return Err(WHOLE_IS_A_PERSONS);
+        }
         let (call, mut gone, mut left) = (Arc::new(call), 0, None::<Leaving>);
         loop {
             let (at, path) = (call.clone(), path.clone());
@@ -519,6 +561,14 @@ impl Files<'_> {
                         asks::deleting(&at, path.allowed_with(), &whole)
                     }))
                 };
+                // It is held to what was seen as its first part goes, and so all of it is.
+                if left.is_none()
+                    && let Some(seen) = &at.args().whole
+                    && let Some(whole) = tree::leaves(&rows, &path, None)?
+                    && whole.digest.to_string() != *seen
+                {
+                    return Err(FOLDER_CHANGED);
+                }
                 // What goes on after a part went goes on as the same call.
                 if left.is_none()
                     && let Some(card) = asked((&sanctum, tx), &at, about)?

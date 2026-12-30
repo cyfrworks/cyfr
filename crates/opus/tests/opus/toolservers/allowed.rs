@@ -12,10 +12,10 @@ use opus::testkit::{starts, with_places};
 use opus::{Origin, RunEnd, RunState};
 use prima::CardId;
 use sanctum::ops::{SystemAnswers, SystemForget, SystemHandlers};
-use sanctum::testing::{athanor_kept, card_state};
+use sanctum::testing::athanor_kept;
 
 use super::*;
-use crate::support::{Worker, raised, seed, settles};
+use crate::support::{Worker, seed, settles};
 
 const HTTP: &str = "r:local.http";
 
@@ -52,7 +52,7 @@ impl Home {
     }
 
     /// The person of `who` signs for one more server, by this name.
-    async fn connects_as(&self, who: &Caller, server: &str) {
+    pub(super) async fn connects_as(&self, who: &Caller, server: &str) {
         let args = json!({ "server": server, "at": self.at(URL) });
         let waits = self.create(who, raw(None, &args)).await.unwrap_err();
         let card = waits.card().unwrap();
@@ -78,8 +78,8 @@ impl Home {
         listed["tool"]["declared"].as_str().unwrap().to_owned()
     }
 
-    /// The person of `who` takes back every tool that they allowed for good.
-    async fn forgets(&self, who: &Caller) {
+    /// The person of `who` takes back every answer to a `line` that stands.
+    pub(super) async fn forgets(&self, who: &Caller, line: &str) {
         let (listing, first) = (self.sanctum.clone(), self.sanctum.clone());
         let gate = self.sanctum.gate();
         let listed = gate.answer::<SystemAnswers>(
@@ -90,7 +90,7 @@ impl Home {
         );
         let listed: Value = serde_json::from_str(listed.await.unwrap().get()).unwrap();
         let answers = listed["answers"]["answers"].as_array().unwrap().iter();
-        for answer in answers.filter(|answer| answer["line"] == "tool") {
+        for answer in answers.filter(|answer| answer["line"] == line) {
             let first = first.clone();
             let forgotten = gate.answer::<SystemForget>(
                 who,
@@ -384,7 +384,7 @@ async fn a_use_that_waits_for_a_place_goes_out_by_what_stands_then() {
     let (before, looks) = (home.sent().len(), Cell::new(0));
     let waits = || looks.replace(looks.get() + 1) > 1_000;
     let taken_back = async || {
-        home.forgets(&who).await;
+        home.forgets(&who, "tool").await;
         drop(held.pop());
     };
     let came = home.meanwhile((&another, call()), waits, taken_back).await;
@@ -407,7 +407,7 @@ async fn a_use_that_waits_for_a_token_goes_out_by_what_stands_then() {
     let looked_up = home.hosts.looked_up().len();
     let is_renewed = || home.hosts.looked_up().len() > looked_up;
     let taken_back = async || {
-        home.forgets(&who).await;
+        home.forgets(&who, "tool").await;
         home.renewed_for_an_hour();
     };
     let from = home.custody.asked().len();

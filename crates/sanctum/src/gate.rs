@@ -14,8 +14,8 @@ use arca::{
     WriteTx,
 };
 use prima::digest::Digest;
-use prima::json;
-use prima::op::{Bounded, IdempotencyKey, Misread, Replay, ScopeClass};
+use prima::json::{self, Members};
+use prima::op::{Bounded, Fresh, IdempotencyKey, Misread, Replay, ScopeClass};
 use prima::task::{BoxFuture, Canceller, Token};
 use prima::{
     Actor, AthanorId, CardId, Catalog, Class, EntryId, GateRejection, Generation, Ingress, OpDecl,
@@ -466,8 +466,8 @@ pub(crate) enum Named {
 }
 
 /// A call or a subscription as the Gate met it: what is decided on, and
-/// what is written down of it. It holds the digest of what was asked and
-/// never its text.
+/// what is written down of it. It holds the digest of what was asked, and
+/// its text for no longer than a change that defines something is made.
 #[derive(Clone)]
 pub(crate) struct Met {
     pub(crate) caller: Caller,
@@ -488,6 +488,9 @@ pub(crate) struct Met {
     /// entry says is not recorded.
     pub(crate) recorded: bool,
     pub(crate) confirmation: Option<CardId>,
+    /// The arguments of a change that defines something: what its card said of
+    /// that is asked once more as the change is made. None for any other call.
+    pub(crate) defining: Option<Arc<Members>>,
     /// What the call is counted as. None for one that is not counted: a
     /// subscription, and a read that is not written down.
     pub(crate) tried: Option<Tried>,
@@ -527,6 +530,7 @@ impl Met {
             once: false,
             recorded: true,
             confirmation: None,
+            defining: None,
             tried: None,
         }
     }
@@ -649,7 +653,7 @@ pub(crate) struct Ended {
     pub(crate) refused: Option<Refusal>,
     /// Of what it was answered.
     pub(crate) bytes: usize,
-    /// What the answer was read from.
+    /// What the answer was read from, or the refusal told from.
     pub(crate) read: ScopeSet,
     /// Whether the call got into no transaction: every one it tried refused
     /// it, because the right it stood on had ended.
@@ -750,6 +754,9 @@ pub(crate) struct Admission {
     pub(crate) digest: Digest,
     pub(crate) key: Option<CallKey>,
     pub(crate) confirmation: Option<CardId>,
+    /// The arguments of a change that defines something: what its card said of
+    /// that is asked once more as the change is made. None for any other call.
+    pub(crate) defining: Option<Arc<Members>>,
 }
 
 /// What an owner keeps and finds a call's answer by: the person the caller's
@@ -850,7 +857,7 @@ pub(crate) trait Judge:
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
-        found: &'a Found,
+        basis: &'a Basis,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>>;
 
@@ -1235,6 +1242,7 @@ impl Gate {
                     digest: met.digest,
                     key,
                     confirmation: met.confirmation,
+                    defining: met.defining.clone(),
                 },
                 working,
                 footing: Arc::default(),
@@ -1277,9 +1285,10 @@ impl Gate {
         if O::DECL.fresh.is_some() {
             let read = json::read(raw.args.get().as_bytes()).map_err(|_| malformed())?;
             let asked = Arguments::of(&read).ok_or_else(malformed)?;
-            judge
-                .fresh(&self.core, O::DECL, met, &basis.found, asked)
-                .await?;
+            if O::DECL.fresh == Some(Fresh::ProgramDefinition) {
+                met.defining = Some(Arc::new(asked.0.clone()));
+            }
+            judge.fresh(&self.core, O::DECL, met, &basis, asked).await?;
         }
         Ok((args, reach, basis, actor))
     }
@@ -1336,7 +1345,10 @@ impl Gate {
         let (reach, athanor) = (call.reach, call.admission.basis.found.athanor);
         let answer = first(call).await;
         let outcome = answer.and_then(|answer| as_json(&answer));
-        let read = footing.read(reach, athanor);
+        let read = match &outcome {
+            Ok(_) => footing.read(reach, athanor),
+            Err(_) => footing.drawn(),
+        };
         if let Some(working) = &working {
             let ended = Ended {
                 refused: outcome.as_ref().err().cloned(),
@@ -1349,11 +1361,10 @@ impl Gate {
                 .finish(&self.core, working.record, ended)
                 .await;
         }
-        let refused = |why| GateRejection::from(why).told_from(footing.drawn());
-        Ok(Answered {
-            answer: outcome.map_err(refused)?,
-            read,
-        })
+        match outcome {
+            Ok(answer) => Ok(Answered { answer, read }),
+            Err(why) => Err(GateRejection::from(why).told_from(read)),
+        }
     }
 
     /// Decides one subscription, by what its subject names. It stands until

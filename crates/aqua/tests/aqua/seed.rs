@@ -427,16 +427,17 @@ async fn what_a_person_did_not_choose_stays_with_the_release_whatever_else_they_
     assert_eq!((member.revision, &member.brain), (6, &chosen.brain));
 }
 
-/// Of a turn from before, its thread and what its program calls the session
-/// say which one it was in, and the crew it began with says which program's.
-/// Two threads whose sessions are called alike had one each.
+/// Of a turn from before, its thread, its program and what that calls the
+/// session say which one it was in, and the crew it began with says which
+/// program that was. Two threads whose sessions are called alike had one each,
+/// and so had two programs in one thread.
 #[tokio::test]
-async fn sessions_from_before_are_told_apart_by_their_thread_and_known_by_their_program() {
+async fn sessions_from_before_are_told_apart_by_their_thread_and_their_program() {
     let (place, release) = (Place::new(), Release::of("v1"));
     let (home, lease) = place.opens_with(older(), &release);
     testing::resident(&home.sanctum, me()).await;
     writes(&home, |rows| {
-        for (name, program) in [("ada", "second"), (SOUL, "thinker")] {
+        for (name, program) in [("ada", "second"), (SOUL, "thinker"), (SOUL, "third")] {
             let brain = json!({ "program": { "name": program } });
             let args = json!({ "name": name, "text": "You count.", "brain": brain });
             let args: CrewSetArgs = serde_json::from_value(args).unwrap();
@@ -448,21 +449,23 @@ async fn sessions_from_before_are_told_apart_by_their_thread_and_known_by_their_
     drop(home);
     lease.release().await.unwrap();
     let athanor = athanor_of(me());
-    for (n, member, session) in [
-        (1, "NULL", "'session-1'"),
-        (2, "NULL", "'session-1'"),
-        (3, "'ada'", "'session-1'"),
-        (4, "NULL", "NULL"),
+    for (n, thread, crew, member, session) in [
+        (1, 1, "[1,0,0]", "NULL", "'session-1'"),
+        (2, 2, "[1,0,0]", "NULL", "'session-1'"),
+        (3, 3, "[1,0,1]", "'ada'", "'session-1'"),
+        (4, 4, "[1,0,0]", "NULL", "NULL"),
+        (5, 1, "[2,0,0]", "NULL", "'session-1'"),
+        (6, 1, "[9,0,0]", "NULL", "'session-1'"),
     ] {
         by_hand(
             &place.0,
             &format!(
-                "INSERT INTO aqua_threads (athanor_id, thread_id, kind, at)
-                    VALUES ('{athanor}', 'thr_{n}', 'workspace', 1);
+                "INSERT OR IGNORE INTO aqua_threads (athanor_id, thread_id, kind, at)
+                    VALUES ('{athanor}', 'thr_{thread}', 'workspace', 1);
                 INSERT INTO aqua_turns (athanor_id, turn_id, thread_id, person_id, seq, asked,
                     fence, live, shown, state, at, member, brain_session, crew_revisions)
-                    VALUES ('{athanor}', 'turn_{n}', 'thr_{n}', '{}', 2, 1, 1, 0, 'answered',
-                    '{{}}', 1, {member}, {session}, '[1,0,1]')",
+                    VALUES ('{athanor}', 'turn_{n}', 'thr_{thread}', '{}', 2 * {n}, {n}, 1, 0,
+                    'answered', '{{}}', 1, {member}, {session}, '{crew}')",
                 me()
             ),
         );
@@ -470,14 +473,17 @@ async fn sessions_from_before_are_told_apart_by_their_thread_and_known_by_their_
     let (home, lease) = place.opens(&release);
     drop(home);
     lease.release().await.unwrap();
-    let known = "SELECT brain_program, coalesce(brain_began, '') FROM aqua_turns ORDER BY turn_id";
+    let known = "SELECT coalesce(brain_program, ''), coalesce(brain_began, '') FROM aqua_turns
+        ORDER BY turn_id";
     assert_eq!(
         place.says(known),
         [
-            "thinker|thr_1/session-1",
-            "thinker|thr_2/session-1",
-            "second|thr_3/session-1",
+            "thinker|thr_1/thinker/session-1",
+            "thinker|thr_2/thinker/session-1",
+            "second|thr_3/second/session-1",
             "thinker|",
+            "third|thr_1/third/session-1",
+            "|thr_1//session-1",
         ]
     );
 }
