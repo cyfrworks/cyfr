@@ -78,6 +78,7 @@ pub(crate) struct Asked {
     pub(crate) name: String,
     pub(crate) args: serde_json::Value,
     pub(crate) idem: Option<String>,
+    pub(crate) first_at: Option<arca::WallTime>,
 }
 
 const LOST: Refusal = Refusal::new(
@@ -93,6 +94,7 @@ impl Handlers for Owners {
                 name: call.name.to_string(),
                 args: serde_json::from_str(call.raw.args.get()).unwrap(),
                 idem: call.raw.idem.clone(),
+                first_at: call.raw.first_at,
             });
             let first = self.answering.lock().unwrap().pop_front();
             let aqua = self.aqua.get().and_then(std::sync::Weak::upgrade);
@@ -104,6 +106,16 @@ impl Handlers for Owners {
                 let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
                 return Box::pin(async move {
                     let outcome = writes(sanctum, call).await;
+                    if let Some(first) = first {
+                        first().await;
+                    }
+                    outcome
+                });
+            }
+            if call.name.as_str() == "file.offer" {
+                let (sanctum, _) = self.of.get().expect("a home has its owners").clone();
+                return Box::pin(async move {
+                    let outcome = offers(sanctum, call).await;
                     if let Some(first) = first {
                         first().await;
                     }
@@ -179,6 +191,22 @@ async fn lists(sanctum: &Sanctum, aqua: &Arc<Aqua>, call: Dispatch) -> Outcome {
     let gate = sanctum.gate();
     let listed = gate.answer::<CardList>(&call.caller, call.raw, lists, sanctum::unrepeatable);
     listed.await
+}
+
+/// A file a turn offers to somebody, whom the Gate lets it reach or not.
+async fn offers(sanctum: Arc<Sanctum>, call: Dispatch) -> Outcome {
+    use opus::ops::{FileOffer, FileOfferAnswer};
+    let offers = |_| -> BoxFuture<'static, _> {
+        Box::pin(async {
+            Ok(FileOfferAnswer::Offered {
+                offer: prima::OfferId::mint(1, [9; 10]),
+                expires_at: 1_000,
+            })
+        })
+    };
+    let gate = sanctum.gate();
+    let offered = gate.answer::<FileOffer>(&call.caller, call.raw, offers, sanctum::unrepeatable);
+    offered.await
 }
 
 /// The picture a turn looks at, as whoever keeps its person's files answers.

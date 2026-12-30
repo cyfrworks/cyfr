@@ -10,12 +10,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use aqua_core::{
-    Board, BrainEnd, BrainRequest, CANVAS_APPLY, CallId, CardEdit, CardLink, CardOf, CardsSpec,
-    Decision, Delta, EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Picture, Place,
-    Pointed, ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, TimerId, ToolCall,
-    ToolOutcome, Transcript, TurnEnded, TurnEvent, TurnState, step,
+    Board, BrainEnd, BrainRequest, CallId, CardEdit, CardLink, CardOf, CardsSpec, Decision, Delta,
+    EndReason, Inside, Message, NewMessage, OwnThreadKind, Phase, Picture, Place, Pointed,
+    ScheduleNote, Settlement, StepRecord, StopReason, TURN_ENDED, TimerId, ToolCall, ToolOutcome,
+    Transcript, TurnEnded, TurnEvent, TurnState, step,
 };
-use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WriteTx};
+use arca::{AthanorTx, OutboxRecord, RecordKind, ScopedRead, ScopedTx, Value, WallTime, WriteTx};
 use opus::Opus;
 use prima::digest::Digest;
 use prima::json;
@@ -25,7 +25,7 @@ use prima::{
     ScopeSet, Seq, SharedThreadId, StandingId, ThreadId, ThreadRef, TurnId,
 };
 use sanctum::cards::{Checked, Fact, Line, LineKind};
-use sanctum::{Execution, GoOn, IDEMPOTENCY_RETENTION_MS, Sanctum, TurnClaim, Widening, asking};
+use sanctum::{Execution, GoOn, Sanctum, TurnClaim, Widening, asking};
 
 use crate::aloud::{Aloud, OpenStep};
 use crate::brain;
@@ -35,12 +35,12 @@ use crate::messages::{self, By};
 use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, BeganRow,
-    DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, EVENTS, FIRST_WAITING, HOLD_MESSAGE, LAST_STEP,
-    LAST_TURN, LATEST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER, MessageRow, NAME_TAKEN,
-    NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned, READ_BY_PROGRAMS, READ_IN_SESSION,
-    ReadRow, SAVE_TURN, SESSION_NAMED, SESSION_OVER, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS,
-    STEP_OF_CARD, STEP_OF_RUN, SettledRow, StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer,
-    json as written, maybe,
+    DROP_ALL_SETTLED, DROP_LIVE, DROP_SETTLED, EVENTS, FIRST_WAITING, HAND_OUT, HOLD_MESSAGE,
+    LAST_STEP, LAST_TURN, LATEST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER, MessageRow,
+    NAME_TAKEN, NOTE_CARD, NOTE_PICTURE, NOTE_RUN, PENDING_STEPS, Pinned, READ_BY_PROGRAMS,
+    READ_IN_SESSION, ReadRow, SAVE_TURN, SESSION_NAMED, SESSION_OVER, SET_LIVE, SETTLE_STEP,
+    SETTLED, SETTLED_TURNS, STEP_OF_CARD, STEP_OF_RUN, SettledRow, StepRow, TURN, ThreadKind,
+    TurnRow, UNANSWERED, integer, json as written, maybe,
 };
 use crate::threads::{self, Threads};
 
@@ -183,6 +183,8 @@ pub(crate) struct Open {
     pub(crate) idem: String,
     /// The run that does it, once one was started.
     pub(crate) run: Option<RunId>,
+    /// Whether its call was handed out before this, and so may have been made.
+    pub(crate) handed_out: bool,
     pub(crate) work: Work,
     /// Who of the crew answers. None is the person's Aqua itself.
     pub(crate) member: Option<String>,
@@ -199,6 +201,8 @@ pub(crate) struct Open {
     pub(crate) crew: Pinned,
     /// When the turn began, or was last taken up.
     pub(crate) since: u64,
+    /// When this was written down, and so not done before.
+    pub(crate) at: WallTime,
 }
 
 /// Where a turn is once a step of it has landed.
@@ -277,6 +281,7 @@ pub(crate) fn open(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<Open>,
         seq: step.seq,
         idem: step.idem,
         run: step.run,
+        handed_out: step.handed_out,
         work,
         member: row.member,
         beside: row.state.beside,
@@ -286,6 +291,7 @@ pub(crate) fn open(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<Open>,
             .then(|| usize::try_from(row.unheard).unwrap_or(usize::MAX)),
         crew: row.crew,
         since: row.since,
+        at: step.at,
     }))
 }
 
@@ -790,6 +796,14 @@ impl Turns<'_, '_, '_> {
                 TurnEvent::BrainDone(BrainEnd::Failed(why)) if *why == brain::NOT_KNOWN_TOLD => {
                     turn.posts.retain(|post| *post != of.idem);
                 }
+                TurnEvent::ToolResult {
+                    result: ToolOutcome::Uncertain,
+                    ..
+                } => {
+                    if let Work::Tool(call) = &of.work {
+                        self.unsure(&turn, of.seq, call)?;
+                    }
+                }
                 _ => {}
             }
         }
@@ -836,15 +850,32 @@ impl Turns<'_, '_, '_> {
 
     /// Records each kind of program prompt denial once in the turn's own thread.
     pub(crate) fn program_notice(&self, id: TurnId, body: &str) -> Result<(), Refusal> {
-        let turn = self.turn(id)?;
         let key = format!("{id}:prompt:{}", Digest::of(body.as_bytes()));
+        self.notice(&self.turn(id)?, &key, body)
+    }
+
+    /// Tells the person of `turn` that nobody knows whether its step `seq`,
+    /// which made `call`, was done. The brain is told too, and says of it what
+    /// it likes, or nothing.
+    fn unsure(&self, turn: &TurnRow, seq: u64, call: &ToolCall) -> Result<(), Refusal> {
+        let catalog = self.sanctum.gate().catalog();
+        let decl = OpName::parse(&call.operation).and_then(|name| catalog.operation(&name));
+        let what = decl.map_or("A call of a tool", |decl| decl.title);
+        let body =
+            format!("It is not known whether “{what}” was done. Look before you ask for it again.");
+        self.notice(turn, &format!("{}:{seq}:unsure", turn.id), &body)
+    }
+
+    /// Says `body` in the thread of `turn`, once under `key`. It is the home's
+    /// own words, said as the turn's.
+    fn notice(&self, turn: &TurnRow, key: &str, body: &str) -> Result<(), Refusal> {
         let by = By::Aqua {
             person: turn.person,
             turn: turn.id,
             standing: turn.standing,
             member: turn.member.as_deref(),
             read: &turn.state.read_scopes,
-            key: Some(&key),
+            key: Some(key),
         };
         messages::note(self.rows, ThreadRef::Own(turn.thread), &by, body)?;
         Ok(())
@@ -1087,18 +1118,13 @@ impl Turns<'_, '_, '_> {
         for row in &pending {
             let decision = decided(&turn.state, row).ok_or(NOT_DECIDED)?;
             let repeatable = match &decision {
-                // A run that was started is found again by its key. What was
-                // drawn is known again by its own only for as long as the
-                // Gate keeps it: past that the key is free, and would draw
-                // it once more.
-                Decision::CallTool(call) => {
-                    let age = self.rows.now().0.saturating_sub(row.at.0);
-                    let is_kept = call.operation != CANVAS_APPLY || age < IDEMPOTENCY_RETENTION_MS;
-                    is_kept
-                        && OpName::parse(&call.operation)
-                            .and_then(|name| catalog.operation(&name))
-                            .is_none_or(|decl| decl.replay != Replay::Never)
-                }
+                // What it started is known, and is waited for.
+                Decision::CallTool(_) if row.run.is_some() => true,
+                // One that is known again by its key is made again. The Gate
+                // does not, once it keeps the key no more (`RawCall::first_at`).
+                Decision::CallTool(call) => OpName::parse(&call.operation)
+                    .and_then(|name| catalog.operation(&name))
+                    .is_none_or(|decl| decl.replay != Replay::Never),
                 _ => true,
             };
             steps.push(StepRecord {
@@ -1113,6 +1139,9 @@ impl Turns<'_, '_, '_> {
         for (row, record) in pending.iter().zip(&steps) {
             if !again.contains(&record.decision) {
                 self.settle(turn.id, row.seq, "uncertain")?;
+                if let Decision::CallTool(call) = &record.decision {
+                    self.unsure(&turn, row.seq, call)?;
+                }
             }
         }
         let kept = |decision: &Decision| steps.iter().any(|it| it.decision == *decision);
@@ -1143,6 +1172,15 @@ impl Turns<'_, '_, '_> {
         } else {
             Ok(None)
         }
+    }
+
+    /// Writes down that the call of the step `of` is about to be handed out.
+    /// From here on it may have been made, whatever becomes of who makes it.
+    pub(crate) fn hand_out(&self, of: &Open) -> Result<(), Refusal> {
+        let turn = of.turn.to_string();
+        let step = [("turn", Value::Text(&turn)), ("seq", integer(of.seq))];
+        self.rows.run(HAND_OUT, step)?;
+        Ok(())
     }
 
     /// Writes down the run that does the step `of`, which the turn's end
@@ -1343,9 +1381,13 @@ impl Turns<'_, '_, '_> {
     }
 
     pub(crate) fn turn(&self, id: TurnId) -> Result<TurnRow, Refusal> {
+        self.find(id)?.ok_or(NOT_DECIDED)
+    }
+
+    /// The turn `id` of the person these rows are of, if there is one.
+    pub(crate) fn find(&self, id: TurnId) -> Result<Option<TurnRow>, Refusal> {
         let id = id.to_string();
-        let row = self.rows.one(TURN, [("turn", Value::Text(&id))])?;
-        row.ok_or(NOT_DECIDED)
+        Ok(self.rows.one(TURN, [("turn", Value::Text(&id))])?)
     }
 
     /// Everything `events` do to `turn`: what is decided is written, and

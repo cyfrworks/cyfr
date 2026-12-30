@@ -39,12 +39,13 @@ use opus::{
 use prima::digest::Digest;
 use prima::json::{self, Value, object};
 use prima::model::Tool;
+use prima::op::Replay;
 use prima::task::{Exit, Token};
 use prima::{
     Actor, CardId, Class, OpName, Operation as _, Reason, Refusal, Revision, RunId, ScopeSet,
     SharedThreadId, Stage, ThreadRef,
 };
-use sanctum::{Answered, Caller, Clearance, RawCall, Said, Sanctum, asking};
+use sanctum::{Answered, Caller, Clearance, RawCall, Repeat, Said, Sanctum, asking};
 use tokio::time::sleep;
 
 use crate::aloud::{Aloud, OpenStep};
@@ -71,6 +72,9 @@ const NO_SUCH_TOOL: Refusal = Refusal::new(
     Reason::new("tool_not_found"),
     "There is no such tool.",
 );
+/// What the Gate says of a call that may have been made and of which no row
+/// says what came of it.
+const LOST: Refusal = Repeat::<RunStart>::unanswerable();
 const UNREADABLE: Refusal = Refusal::new(
     Class::Internal,
     Reason::new("answer_unreadable"),
@@ -689,7 +693,10 @@ impl Engine {
             return Ok(Some(Vec::new()));
         };
         let key = brain::describing(&open.idem);
-        let Some(asked) = self.asks(turn, RunStart::NAME, raw, key, token).await? else {
+        let Some(asked) = self
+            .asks(turn, open, RunStart::NAME, raw, key, token)
+            .await?
+        else {
             return Ok(None);
         };
         let Ok(run) = asked.and_then(|answer| started(&answer)) else {
@@ -1112,10 +1119,12 @@ impl Engine {
     }
 
     /// Asks the Gate for `name` under `key`, as the turn, and answers what it
-    /// says. None when `token` was cancelled.
+    /// says. None when `token` was cancelled. The step `open` may have asked for
+    /// it before, and the Gate is told since when.
     async fn asks(
         &self,
         turn: &Arc<Carrying>,
+        open: &Open,
         name: OpName,
         raw: RawCall,
         key: String,
@@ -1124,6 +1133,7 @@ impl Engine {
         let step = Caller::Turn(turn.claim());
         let raw = RawCall {
             idem: Some(key),
+            first_at: Some(open.at),
             ..raw
         };
         let gate = self.sanctum.gate();
@@ -1151,9 +1161,23 @@ impl Engine {
     ) -> Result<Option<Came>, Refusal> {
         let starts = name == RunStart::NAME;
         let key = open.idem.clone();
-        let answer = match self.asks(turn, name, raw, key, token).await? {
+        let decl = self.sanctum.gate().catalog().operation(&name);
+        // One that only reads may be made as often as anyone likes.
+        let does = decl.is_some_and(|decl| decl.replay != Replay::Safe);
+        if does && !open.handed_out {
+            let of = open.clone();
+            let noted = self.write(turn, move |_, _, turns| turns.hand_out(&of));
+            if noted.await?.is_none() {
+                return Ok(None);
+            }
+        }
+        let answer = match self.asks(turn, open, name, raw, key, token).await? {
             None => return Ok(None),
-            Some(Err(why)) => return Ok(Some(Came::Refused(why))),
+            Some(Err(why)) => {
+                let is_lost = does && open.handed_out && says_nothing_of_the_first(&why);
+                let why = if is_lost { LOST } else { why };
+                return Ok(Some(Came::Refused(why)));
+            }
             Some(Ok(answered)) => answered,
         };
         if !starts {
@@ -1513,6 +1537,13 @@ fn refused(call: &CallId, why: Refusal) -> TurnEvent {
 /// was made before whoever makes it now started over.
 fn is_being_made(why: &Refusal) -> bool {
     why.stage == Stage::Once && why.class == Class::Unavailable
+}
+
+/// Whether `why` refused a call before the Gate looked whether the same one was
+/// made before. Who asks may have left the thread it reached since, and is told
+/// of their own turn's call and of nothing that is there.
+fn says_nothing_of_the_first(why: &Refusal) -> bool {
+    !matches!(why.stage, Stage::Once | Stage::Recorded | Stage::Handler)
 }
 
 /// Whether the same thing may well be done a little later.

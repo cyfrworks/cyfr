@@ -17,7 +17,7 @@ use arca::testkit::{Clock, by_hand, clock, opening_in, read_by_hand};
 use arca::{AthanorTx, BlobRef, DomainSpec, Lane, LeaseKeeper};
 use opus::testkit::Scripted;
 use prima::{Class, Refusal, ScopeId};
-use sanctum::testing::{self, AllowGate, NoQuota, Parts, athanor_of, people, person};
+use sanctum::testing::{self, AllowGate, NoQuota, Parts, Rights, athanor_of, people, person};
 use sanctum::{Foundation, Unfollowed};
 use serde_json::json;
 
@@ -29,11 +29,11 @@ fn seed_folder() -> PathBuf {
 }
 
 /// A seed folder of a test's own.
-struct Release(PathBuf);
+pub(super) struct Release(PathBuf);
 
 impl Release {
     /// One of a soul and rules, each of which says `says`.
-    fn of(says: &str) -> Self {
+    pub(super) fn of(says: &str) -> Self {
         static MADE: AtomicU64 = AtomicU64::new(0);
         let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
         let root = std::env::temp_dir().join(format!("cyfr-aqua-seed-{process}-{made}"));
@@ -242,7 +242,7 @@ async fn a_release_whose_transaction_does_not_commit_brings_nothing() {
 
 /// The folder of a home that one release after another opens, gone when its
 /// test is.
-struct Place(PathBuf, Clock);
+pub(super) struct Place(pub(super) PathBuf, Clock, Rights);
 
 impl Drop for Place {
     fn drop(&mut self) {
@@ -251,13 +251,14 @@ impl Drop for Place {
 }
 
 impl Place {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         static MADE: AtomicU64 = AtomicU64::new(0);
         let (process, made) = (std::process::id(), MADE.fetch_add(1, Ordering::Relaxed));
         let folder = Path::new(env!("CARGO_TARGET_TMPDIR"));
         Self(
             folder.join(format!("aqua-follow-{process}-{made}")),
             clock(),
+            Rights::default(),
         )
     }
 
@@ -268,6 +269,16 @@ impl Place {
 
     /// The same, whose tables of Aqua's are those `domain` declares.
     fn opens_with(&self, domain: DomainSpec, release: &Release) -> (Home, LeaseKeeper) {
+        self.opens_of(Parts::default(), domain, release)
+    }
+
+    /// The same, of `parts`.
+    pub(super) fn opens_of(
+        &self,
+        parts: Parts,
+        domain: DomainSpec,
+        release: &Release,
+    ) -> (Home, LeaseKeeper) {
         let mut lease = None;
         let open = |parts: Parts| {
             let mut domains = parts.domains();
@@ -279,10 +290,14 @@ impl Place {
             let opening = opening_in(&self.0, None, &domains, &self.1);
             let opening = opening.unwrap_or_else(|why| panic!("{why:?}"));
             lease = Some(opening.lease);
-            Foundation::new(opening.store, opening.cap).open(parts.ports())
+            let gate = AllowGate {
+                rights: self.2.clone(),
+                ..AllowGate::default()
+            };
+            gate.over(Foundation::new(opening.store, opening.cap), parts)
         };
         let shipped = Some(release.read().unwrap());
-        let home = home_seeded(Scripted::default(), Parts::default(), open, shipped);
+        let home = home_seeded(Scripted::default(), parts, open, shipped);
         (home, lease.unwrap())
     }
 
