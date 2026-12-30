@@ -177,8 +177,12 @@ func (e *Engine) doStop(ctx context.Context, cause string, all bool) (Receipt, e
 			// after the stack's networks are removed and made again, until
 			// the container or Docker Desktop restarts.
 			// A release that changes a network's subnet needs its own teardown.
-			if args, err := e.composeArgsFor(ctx, h, "stop"); err == nil {
-				e.docker.Run(ctx, Call{Args: args, Deadline: StopDeadline})
+			if cs, err := e.observe(ctx); err == nil && len(cs) > 0 {
+				if otherDir, _, err := e.otherWorkingDir(ctx, e.project, e.dir); err == nil && otherDir == "" {
+					if args, err := e.composeArgsFor(ctx, h, "stop"); err == nil {
+						e.docker.Run(ctx, Call{Args: args, Deadline: StopDeadline})
+					}
+				}
 			}
 		}
 	}

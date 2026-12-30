@@ -62,10 +62,10 @@ type fakePause struct {
 }
 
 type fakeContainer struct {
-	Name, Service, State, Health string
-	Image                        string
-	Profiles                     []string
-	Env                          map[string]string
+	Name, Service, State, Health, Dir string
+	Image                             string
+	Profiles                          []string
+	Env                               map[string]string
 	// A join container: its labels, its state volume, and the key it is
 	// waiting for on its standard input.
 	Join             bool
@@ -240,6 +240,9 @@ func (f *fakeDocker) handle(c *fakeCall) fakeAnswer {
 	case "volume":
 		return f.volume(args[1:])
 	case "network":
+		if args[1] == "ls" {
+			return fakeAnswer{}
+		}
 		name := args[len(args)-1]
 		switch args[1] {
 		case "inspect":
@@ -463,10 +466,13 @@ func (f *fakeDocker) run(args []string) fakeAnswer {
 }
 
 func (f *fakeDocker) ps(args []string) fakeAnswer {
-	filter := ""
+	filter, format := "", ""
 	for i, a := range args {
-		if a == "--filter" {
+		switch a {
+		case "--filter":
 			filter = args[i+1]
+		case "--format":
+			format = args[i+1]
 		}
 	}
 	var lines []string
@@ -481,7 +487,12 @@ func (f *fakeDocker) ps(args []string) fakeAnswer {
 		ct := f.st.Containers[n]
 		switch {
 		case filter == "label="+labelProject+"="+f.st.Project && !ct.Join:
-			out, _ := json.Marshal(map[string]string{"name": ct.Name, "service": ct.Service, "state": ct.State})
+			dir := cmp.Or(ct.Dir, f.dir)
+			if format == workingDirFormat {
+				lines = append(lines, dir)
+				continue
+			}
+			out, _ := json.Marshal(map[string]string{"name": ct.Name, "service": ct.Service, "state": ct.State, "dir": dir})
 			lines = append(lines, string(out))
 		case filter == "label="+labelJoinProject+"="+f.st.Project && ct.Join:
 			out, _ := json.Marshal(map[string]string{"name": ct.Name, "join_id": ct.JoinID, "deadline": ct.Deadline, "state": ct.State})
@@ -574,7 +585,7 @@ func (f *fakeDocker) compose(c *fakeCall) fakeAnswer {
 			if name == "" {
 				name = project + "-" + n + "-1"
 			}
-			ct := &fakeContainer{Name: name, Service: n, State: "running", Image: svc.Image, Profiles: svc.Profiles, Env: svc.Environment}
+			ct := &fakeContainer{Name: name, Service: n, State: "running", Dir: f.dir, Image: svc.Image, Profiles: svc.Profiles, Env: svc.Environment}
 			if n == CyfrService {
 				ct.Health = f.st.Health
 			}

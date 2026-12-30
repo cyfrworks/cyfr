@@ -34,7 +34,7 @@ const probeDeadline = 30 * time.Second
 
 // The formats ps reads containers in, one JSON object a line.
 const (
-	psFormat     = `{"name":{{json .Names}},"service":{{json (.Label "` + labelService + `")}},"state":{{json .State}}}`
+	psFormat     = `{"name":{{json .Names}},"service":{{json (.Label "` + labelService + `")}},"state":{{json .State}},"dir":{{json (.Label "` + labelWorkingDir + `")}}}`
 	psJoinFormat = `{"name":{{json .Names}},"join_id":{{json (.Label "` + labelJoinID + `")}},"deadline":{{json (.Label "` + labelJoinDeadline + `")}},"state":{{json .State}}}`
 )
 
@@ -57,7 +57,9 @@ func (c joinContainer) expiry() time.Time {
 	return t
 }
 
-// observe reads every container of the project by its compose label.
+// observe reads every container of this folder's project by its compose label,
+// skipping containers whose working directory names another folder that shares
+// the same Compose project name.
 func (e *Engine) observe(ctx context.Context) ([]Container, error) {
 	res, err := e.docker.Run(ctx, Call{Args: []string{"ps", "-a", "--no-trunc", "--filter", "label=" + labelProject + "=" + e.project, "--format", psFormat}, Deadline: probeDeadline})
 	if err != nil {
@@ -68,9 +70,12 @@ func (e *Engine) observe(ctx context.Context) ([]Container, error) {
 		if line = strings.TrimSpace(line); line == "" {
 			continue
 		}
-		var c struct{ Name, Service, State string }
+		var c struct{ Name, Service, State, Dir string }
 		if err := json.Unmarshal([]byte(line), &c); err != nil {
 			return nil, fmt.Errorf("docker ps answered %q: %w", line, err)
+		}
+		if c.Dir != "" && e.dir != "" && !sameFolder(c.Dir, e.dir) {
+			continue
 		}
 		out = append(out, Container{Service: c.Service, Name: c.Name, State: c.State})
 	}

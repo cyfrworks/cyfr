@@ -656,7 +656,7 @@ func oneCYFR(ctx context.Context, o initOptions, compose []byte) error {
 			return fmt.Errorf("cyfr cannot tell CYFR's folder (%v), so CYFR was not set up", err)
 		}
 	}
-	held, err := access.HeldBy(ctx, cmp.Or(o.project, access.ProjectName(dir)), compose)
+	held, err := access.HeldBy(ctx, dir, cmp.Or(o.project, access.ProjectName(dir)), compose)
 	if err != nil {
 		return fmt.Errorf("%v, so CYFR was not set up in %s", err, dir)
 	}

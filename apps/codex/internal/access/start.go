@@ -47,11 +47,16 @@ func (e *Engine) startHead(ctx, wait context.Context, h Head, j *journal, full b
 		}
 		return started{why: err.Error()}
 	}
-	if err := e.closeServe(); err != nil {
-		return started{why: err.Error(), content: content}
-	}
 	c, err := parseConfig(content)
 	if err != nil {
+		return started{why: err.Error(), content: content}
+	}
+	if held, err := e.heldBy(ctx, e.dir, c.Networks, false); err != nil {
+		return started{why: err.Error(), content: content}
+	} else if held != "" {
+		return started{why: held, content: content}
+	}
+	if err := e.closeServe(); err != nil {
 		return started{why: err.Error(), content: content}
 	}
 	if why := e.removeUnselected(ctx, c, h); why != "" {
@@ -67,7 +72,7 @@ func (e *Engine) startHead(ctx, wait context.Context, h Head, j *journal, full b
 	if why := e.compose(ctx, h, StartDeadline, first...); why != "" {
 		// The start's own failure is said already: a Docker that cannot be
 		// asked adds nothing to it.
-		if held, _ := e.heldBy(ctx, c.Networks); held != "" {
+		if held, _ := e.heldBy(ctx, e.dir, c.Networks, false); held != "" {
 			why = held
 		}
 		return started{why: why, content: content}
