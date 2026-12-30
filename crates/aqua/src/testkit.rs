@@ -105,6 +105,26 @@ impl Record for PictureRow {
     }
 }
 
+/// How a step of a turn stands, by its decision.
+struct OutcomeRow(String, String);
+
+impl Record for OutcomeRow {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Ok(Self(
+            row.text("decision")?.to_owned(),
+            row.text("outcome")?.to_owned(),
+        ))
+    }
+}
+
+/// How each step of `turn` stands, the first first.
+pub fn outcomes(rows: &impl ScopedRead, turn: TurnId) -> Result<Vec<(String, String)>, Refusal> {
+    let id = turn.to_string();
+    let steps: Vec<OutcomeRow> =
+        rows.many(crate::tables::STEPS, [("turn", arca::Value::Text(&id))])?;
+    Ok(steps.into_iter().map(|it| (it.0, it.1)).collect())
+}
+
 /// What each message of `thread` was written from, the oldest first.
 pub fn sources(rows: &impl ScopedRead, thread: ThreadRef) -> Result<Vec<ScopeSet>, Refusal> {
     let mut said = crate::messages::latest(rows, thread, 1_000)?;
