@@ -236,8 +236,8 @@ func (h *Host) Erase(ctx context.Context, row store.Home) error {
 
 // Unmake takes the home's groups and folders away with what is in them, and what
 // object storage has of it: that first, since what is left of a home is found by its
-// row, and nobody opens one of which something is gone. The node's Locus knows the home
-// no more, and keeps what it has of it on the disk.
+// row, and nobody opens one of which something is gone. What the node's Locus has of the
+// home is no part of that: it may be there by the word of the node that has the home.
 func (h *Host) Unmake(ctx context.Context, row store.Home) error {
 	if err := h.clearGroups(ctx, row.ID, true); err != nil {
 		return err
@@ -250,20 +250,18 @@ func (h *Host) Unmake(ctx context.Context, row store.Home) error {
 			return err
 		}
 	}
-	if h.Locus != nil {
-		h.Locus.Dismiss(row)
-	}
 	return os.RemoveAll(row.Folder)
 }
 
 // Clear ends what an earlier node left of the home. Its cyfrd has nobody to
 // hear it any more, and ends by itself within the time any home has to drain;
-// its teller would once it is idle, and has nobody to serve by then.
+// its teller would once it is idle, and has nobody to serve by then. What the node's
+// Locus has of a home that is another node's was not left by this one.
 func (h *Host) Clear(ctx context.Context, row store.Home) error {
 	if err := h.clearGroups(ctx, row.ID, false); err != nil {
 		return err
 	}
-	if h.Locus != nil {
+	if h.Locus != nil && !row.Theirs {
 		h.Locus.Dismiss(row)
 	}
 	return place(row.Folder).forgets()

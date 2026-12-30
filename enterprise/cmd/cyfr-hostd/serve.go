@@ -154,7 +154,9 @@ func (h *hosting) sweeps(runs bool) error {
 	var ids []string
 	all, err := h.rows.Homes()
 	for _, home := range all {
-		ids = append(ids, home.ID)
+		if !home.Theirs {
+			ids = append(ids, home.ID)
+		}
 	}
 	if err == nil && runs {
 		var own operator.Identity

@@ -146,6 +146,19 @@ func (s *side) disk(home string) string {
 	return filepath.Join(s.root, "locus", "private", "kept", home, strings.Repeat("0a", 32), "note")
 }
 
+// secret is what the node's Locus knows a home by that another node has it know.
+var secret = strings.Repeat("0a", 32)
+
+// placed fails unless the node's Locus knows the home by the other node's word, or by it
+// no more.
+func (s *side) placed(when, home string, is bool) {
+	s.Helper()
+	text, err := os.ReadFile(filepath.Join(s.root, "locus", "homes", home+".json"))
+	if err != nil && !errors.Is(err, fs.ErrNotExist) || strings.Contains(string(text), secret) != is {
+		s.Errorf("%s: its Locus knows it by %q, %v", when, text, err)
+	}
+}
+
 // has fails unless the disk of the home on the node is as it was, or is gone.
 func (s *side) has(when, home string, is bool) {
 	s.Helper()
@@ -169,7 +182,7 @@ func disks(t *testing.T) (bucket *replicatest.Bucket, a, b *side, home string) {
 		one.host.Locus = locus
 		one.starts()
 	}
-	if err := b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1}, a.key.Public()); err != nil {
+	if err := errors.Join(b.rows.Heed(store.Credential{Home: home, Node: b.key.ID(), By: a.key.ID(), Epoch: 1, Live: true}, a.key.Public()), b.host.Locus.(*locusdir.Locus).Give(home, secret)); err != nil {
 		t.Fatal(err)
 	}
 	return bucket, a, b, home
@@ -190,12 +203,16 @@ func TestTheDisksOnTheNodeThatAHomeGoesToGoOnWithIt(t *testing.T) {
 	b.comes(id, store.TransferPreparing)
 	eventually(t, "it is made there", func() bool { return b.transfer(id).KID != "" }, b)
 	b.has("once it is made there", home, true)
+	b.again()
+	b.comes(id, store.TransferPreparing)
+	b.placed("while it is open where it was", home, true)
 	free()
 	free = holds(bucket, puts(routed))
 	a.comes(id, store.TransferClaimed)
 	b.comes(id, store.TransferRouted)
 	a.has("before it is known to be open there", home, true)
 	b.has("once it is open", home, true)
+	b.placed("once it is open", home, false)
 	free()
 	arrives(t, bucket, a, b, home, id, was)
 	a.has("once it has gone", home, false)
@@ -235,6 +252,7 @@ func TestTheDisksOfAHomeThatDoesNotComeStayWhereTheyAre(t *testing.T) {
 	b.gone(home)
 	a.has("once it stays", home, true)
 	b.has("once it does not come", home, true)
+	b.placed("once it does not come", home, true)
 	if is := a.is(host); is.Teller.Keyring != was.Teller.Keyring {
 		t.Errorf("it is %+v, and was %+v", is, was)
 	}

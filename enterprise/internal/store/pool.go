@@ -46,7 +46,7 @@ var ErrUnknown = errors.New("the home was never known to this node's Locus by an
 // other node's word.
 var ErrOwn = errors.New("the home is this node's own")
 
-// ErrRemoved is of a home that is this node's no more.
+// ErrRemoved is of a home that is not this node's to have be placed.
 var ErrRemoved = errors.New("the home is not this node's")
 
 // Credentials are all there are, those too that are live no more.
@@ -80,7 +80,7 @@ func (s *Store) Draw(home, node, by string, after int64) (epoch int64, err error
 		if err := isNode(tx, node); err != nil {
 			return err
 		}
-		if own, err := isOwn(tx, home); err != nil || !own {
+		if is, err := isPlaced(tx, home); err != nil || !is {
 			return errors.Join(ErrRemoved, err)
 		}
 		if err := tx.QueryRow("SELECT coalesce((SELECT max(epoch) FROM credentials WHERE home_id = ? AND node_id = ?), 0)", home, node).Scan(&epoch); err != nil {
@@ -287,20 +287,27 @@ func boundTo(tx *sql.Tx, home, node, to string) (was Credential, err error) {
 }
 
 // Known is the credential that a home has, or had, at the node, and whether there ever
-// was one. A home that this node has itself has none that is live by another's word.
+// was one. A home that this node has itself (Home.Theirs) has none that is live by
+// another's word.
 func (s *Store) Known(home, node string) (c Credential, is bool, err error) {
 	c = Credential{Home: home, Node: node}
-	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = home_id AND state <> ?)
-		FROM credentials WHERE home_id = ? AND node_id = ?`, Removed, home, node).Scan(&c.By, &c.Epoch, &c.Live)
+	err = s.db.QueryRow(`SELECT by_node, epoch, live AND NOT EXISTS (SELECT 1 FROM homes WHERE id = credentials.home_id AND NOT `+theirs+`)
+		FROM credentials WHERE home_id = ? AND node_id = ?`, home, node).Scan(&c.By, &c.Epoch, &c.Live)
 	if errors.Is(err, sql.ErrNoRows) {
 		return c, false, nil
 	}
 	return c, err == nil, err
 }
 
-// isOwn is whether this node has the home.
+// isOwn is whether this node has the home (Home.Theirs), or something of it is left that
+// it had.
 func isOwn(tx *sql.Tx, home string) (own bool, err error) {
-	return own, tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ? AND state <> ?)", home, Removed).Scan(&own)
+	return own, tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ? AND NOT "+theirs+")", home).Scan(&own)
+}
+
+// isPlaced is whether the home is one that this node may have be known elsewhere.
+func isPlaced(tx *sql.Tx, home string) (is bool, err error) {
+	return is, tx.QueryRow("SELECT EXISTS (SELECT 1 FROM homes WHERE id = ? AND state <> ? AND NOT "+theirs+")", home, Removed).Scan(&is)
 }
 
 // isNode fails unless the node has a row: its operator trusts it.

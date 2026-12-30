@@ -688,6 +688,83 @@ func TestAHomeThatCameToTheNodeItWasPlacedOnIsItsOwn(t *testing.T) {
 	}
 }
 
+// A node that another's home is to come to, or that stands by for it, runs its virtual
+// machines as before, and ends them as that one says. Once the home is this node's, and for
+// as long as something of it is left where it goes from here, no other has it be here.
+func TestAHomeIsPlacedOnTheNodeThatStandsByForIt(t *testing.T) {
+	t.Parallel()
+	by := store.Stand{ID: strings.Repeat("0", 32), Home: home, Host: home + ".example", State: store.StandbyStanding, Started: 1}
+	moves := store.Transfer{ID: strings.Repeat("0", 32), Home: home, Host: home + ".example", State: store.TransferPreparing, Started: 1}
+	row := store.Home{ID: home, Host: home + ".example", UIDCyfrd: 50_000, UIDTeller: 50_001, Folder: "/srv/" + home, Replicated: true}
+	for what, one := range map[string]struct {
+		comes, then func(a, k *node) error
+	}{
+		"it stands by": {
+			func(a, k *node) error {
+				by, row := by, row
+				by.Primary, by.Node, row.State = a.self, k.self, store.Standby
+				return k.rows.StandBy(row, by, a.key.Public())
+			}, func(a, k *node) error {
+				by := by
+				by.State, by.Pinned = store.StandbyTaking, "v1"
+				return k.rows.MoveStand(by)
+			},
+		},
+		"it is to have it": {
+			func(a, k *node) error {
+				moves, row := moves, row
+				moves.From, moves.To, row.State = a.self, k.self, store.Moving
+				return k.rows.Expect(row, moves, a.key.Public())
+			}, func(a, k *node) error {
+				moves := moves
+				moves.State = store.TransferHandedOff
+				return k.rows.MoveTransfer(moves)
+			},
+		},
+		"it was to have it, and not all is gone": {
+			func(a, k *node) error {
+				moves, row := moves, row
+				moves.From, moves.To, row.State = a.self, k.self, store.Moving
+				return errors.Join(k.rows.Expect(row, moves, a.key.Public()), k.rows.Move(home, store.Removed))
+			}, func(a, k *node) error {
+				// It had it since, and has yet to delete what it kept.
+				moves, row := moves, row
+				moves.State, row.State = store.TransferAbandoned, store.Removed
+				return errors.Join(k.rows.Remove(home), k.rows.MoveTransfer(moves), k.rows.Add(row))
+			},
+		},
+	} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			a, runs := pair(t, 1)
+			k := runs[0]
+			a.sees()
+			asks := a.opened(home)
+			asks.is("before", asks.place(question{}), placed, k)
+			k.keeps(home, 1)
+			must(t, one.comes(a, k))
+			asks.is("more of it", asks.place(question{node: k.self}), placed, k)
+			k.ends()
+			k.opens()
+			a.sees()
+			asks.is("by the next cyfr-hostd", asks.place(question{node: k.self}), placed, k)
+			// What it is known by goes as its own node says, and comes again so.
+			a.over(asks.opening)
+			a.settle(t.Context())
+			if k.knows(home) != "" || a.credential(home, k).Live {
+				t.Error("it has closed, and is known there still")
+			}
+			asks = a.opened(home)
+			asks.is("opened again", asks.place(question{node: k.self}), placed, k)
+			must(t, one.then(a, k))
+			asks.is("once it is that node's", asks.place(question{node: k.self}), unavailable, nil)
+			if !k.isKept(home) {
+				t.Error("what it keeps there went")
+			}
+		})
+	}
+}
+
 // Where hostd.db was put back, this node counts on from what the other one heard.
 func TestANodeThatWasPutBackIsHeededAgain(t *testing.T) {
 	t.Parallel()
