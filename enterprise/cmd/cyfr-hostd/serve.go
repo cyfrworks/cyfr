@@ -429,8 +429,8 @@ func (h *hosting) Withdraw(ctx context.Context, id string) error {
 	return h.made.Forget()
 }
 
-func (h *hosting) Depart(ctx context.Context, id string) error {
-	if err := h.Node.Depart(ctx, id); err != nil {
+func (h *hosting) Depart(ctx context.Context, id string, disks bool) error {
+	if err := h.Node.Depart(ctx, id, disks); err != nil {
 		return err
 	}
 	return h.made.Forget()

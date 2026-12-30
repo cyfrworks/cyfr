@@ -319,7 +319,9 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		}
 		for _, one := range all {
 			if one.ID == c.Transfer {
-				return said(fmt.Sprintf("abandoned %s: %s %s stays here\n", one.ID, one.Home, one.Host), node.Abandon(ctx, one.ID)), []string{one.Home}
+				answer := said(fmt.Sprintf("abandoned %s: %s %s stays here\n", one.ID, one.Home, one.Host), node.Abandon(ctx, one.ID))
+				answer.Err += rests(node)
+				return answer, []string{one.Home}
 			}
 		}
 		return Refusal(transfer.ErrNone), nil
@@ -356,6 +358,7 @@ func Run(ctx context.Context, node Node, database string, c Command) (answer Ans
 		for _, home := range kept {
 			answer.Err += "cyfr-hostd: what the home " + home + " keeps here stays, and no node has it before `cyfr-hostd node rebind " + home + " NODE` says whose it is\n"
 		}
+		answer.Err += rests(node)
 		return answer, nil
 	case "node rebind":
 		return said(fmt.Sprintf("rebound: %s is placed here by the word of %s\n", c.Home, c.Node), node.Rebind(ctx, c.Home, c.Node)), []string{c.Home}

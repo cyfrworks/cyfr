@@ -180,22 +180,33 @@ func (s *Store) Emptied(id string) (homes []string, err error) {
 // that node's word, is live no more: whoever calls this takes away what is here. Where
 // the last it said is that it drains and has nothing, nothing of this node's homes is
 // written down as kept there any more: its machine may be gone.
+//
+// One that is held for a restore goes whatever is under way with it: that is from before, and
+// the operator may have trusted it no more since. What there is of it goes on without that
+// one's word (internal/transfer, internal/standby).
 func (s *Store) Untrust(id string) error {
 	return s.write(func(tx *sql.Tx) error {
+		if err := isNode(tx, id); errors.Is(err, ErrHeld) {
+			return untrusts(tx, id)
+		}
 		if err := isNone(tx, ErrMoves, "SELECT 1 FROM transfers WHERE ? IN (from_node, to_node) AND state NOT IN ('done', 'abandoned')", id); err != nil {
 			return err
 		}
 		if err := isNone(tx, ErrStands, "SELECT 1 FROM standbys WHERE ? IN (primary_node, standby_node) AND state NOT IN ('taken', 'cleared')", id); err != nil {
 			return err
 		}
-		if _, err := tx.Exec("UPDATE credentials SET live = 0 WHERE ? IN (node_id, by_node)", id); err != nil {
-			return err
-		}
-		if _, err := tx.Exec("DELETE FROM credentials WHERE "+emptied, id); err != nil {
-			return err
-		}
-		return one(tx, "node "+id, "DELETE FROM nodes WHERE id = ?", id)
+		return untrusts(tx, id)
 	})
+}
+
+func untrusts(tx *sql.Tx, id string) error {
+	if _, err := tx.Exec("UPDATE credentials SET live = 0 WHERE ? IN (node_id, by_node)", id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec("DELETE FROM credentials WHERE "+emptied, id); err != nil {
+		return err
+	}
+	return one(tx, "node "+id, "DELETE FROM nodes WHERE id = ?", id)
 }
 
 // Report writes down what a node says of itself, in the place of what it said
