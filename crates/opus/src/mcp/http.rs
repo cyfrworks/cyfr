@@ -133,6 +133,17 @@ impl Body {
     }
 }
 
+/// `bytes` without the session's name, gone through once: at each byte the
+/// longest form of the name that begins there is masked. Where two forms of
+/// it overlap, as its own text and its hexadecimal may, that is the one that
+/// begins first, so none of the name stands before a mask.
+fn masked(masks: &Forms, bytes: &[u8]) -> Vec<u8> {
+    let mut stream = masks.stream();
+    let mut masked = stream.push(bytes);
+    masked.extend(stream.finish());
+    masked
+}
+
 /// The answer to the request `id` in a body: the document it is, or the
 /// first event that answers it. The stream is let go of there, whether or
 /// not its server would go on.
@@ -142,7 +153,7 @@ async fn answer(
     masks: Option<Forms>,
 ) -> Result<Result<Value, Fault>, Refusal> {
     let read = |bytes: Vec<u8>| {
-        let masked = masks.as_ref().map(|masks| masks.whole(&bytes));
+        let masked = masks.as_ref().map(|masks| masked(masks, &bytes));
         match message::read(&masked.unwrap_or(bytes))? {
             Message::Answer(of, came) => (of == id).then_some(came),
             Message::Other => None,
