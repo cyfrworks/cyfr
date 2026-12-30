@@ -329,7 +329,7 @@ A share is one owner's explicit grant of access to a single resource, and is the
 - **Vault sharing restrictions:** A vault entry can be shared only when it is not disclosable, is not an OAuth account, and its destination names both allowed HTTP methods and paths. A share never discloses secrets.
 - **Usage caps:** Daily caps apply per person and across all users combined. An omitted cap means unlimited; zero disables use.
 - **Owner visibility:** The owner can view how often each person used the share, but cannot read what it was used for.
-- **The owner's account:** Closing it ends every share its person made. Once it cannot be read for longer than it is believed, nobody uses their shares until it is, whether or not the owner's own work goes on (§4.7).
+- **The owner's account:** Closing it ends every share its person made. Once it was read longer ago than it is believed for, nobody uses their shares until it is read again, whether or not the owner's own work goes on (§4.7). The transaction of each use decides that by the time, so it waits for no poll.
 - **Approval routing:** A shared reagent routes all its authority cards to its owner. The recipient receives only its execution results.
 - **Transaction-scoped entry:** `Shares::enter` reads the share row, its current audience, and its owner's standing inside the active transaction, taking the owner's athanor strictly from that row and never from an argument.
 

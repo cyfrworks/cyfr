@@ -97,7 +97,7 @@ pub use devices::{connected, has_device};
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
-pub use shares::{lend, let_in, pauses, resident, seat, unseat};
+pub use shares::{lend, let_in, pauses, read_before, resident, seat, unseat};
 pub use vault::store;
 
 const REV: StandingRev = StandingRev(Revision(1));

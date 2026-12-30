@@ -442,8 +442,9 @@ async fn a_share_ends_with_its_owners_athanor() {
     assert_eq!(three.home.enters(three.bob, share).await, Err(nothing));
 }
 
-/// What someone shares waits with all else of theirs while their account
-/// cannot be believed, and goes on once it is read again.
+/// What someone shares waits from the moment that their account cannot be
+/// believed any more, whether or not the home has asked for it since, and goes
+/// on once it is read again.
 #[tokio::test]
 async fn a_share_waits_while_its_owners_account_cannot_be_read() {
     let (home, me, bob) = owned().await;
@@ -454,6 +455,7 @@ async fn a_share_waits_while_its_owners_account_cannot_be_read() {
     testing::follow_all(&home.sanctum).await;
     assert!(home.enters(bob, share).await.is_ok());
     home.clock.advance_ms(1);
+    assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
     testing::follow_all(&home.sanctum).await;
     assert_eq!(home.enters(bob, share).await, Err(nothing));
     home.directory.reachable(true);
@@ -462,17 +464,20 @@ async fn a_share_waits_while_its_owners_account_cannot_be_read() {
 }
 
 /// On a home its owner reaches from its own machine alone, what they share waits
-/// the same: it is others who use it. The owner goes on.
+/// the same, though they shared it only once their account was believed no more:
+/// it is others who use it. The owner goes on.
 #[tokio::test]
 async fn a_share_waits_though_its_owner_is_on_the_homes_own_machine() {
     let home = home();
     let me = comes_at(&home, &alice(), "http://127.0.0.1:4000", None).await;
     let bob = PersonId::mint(1, [2; 10]);
     testing::resident(&home.sanctum, bob).await;
-    let share = home.lends(person_of(&me), WEATHER, EVERYONE()).await;
     let nothing = home.nothing(bob).await;
     home.directory.reachable(false);
     home.clock.advance_ms(DAY_MS);
+    testing::follow_all(&home.sanctum).await;
+    let share = home.lends(person_of(&me), WEATHER, EVERYONE()).await;
+    assert_eq!(home.enters(bob, share).await, Err(nothing.clone()));
     testing::follow_all(&home.sanctum).await;
     assert_eq!(home.enters(bob, share).await, Err(nothing));
     let listed = home.share_list(&me, json!({})).await;

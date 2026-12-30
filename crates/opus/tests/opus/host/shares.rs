@@ -65,6 +65,8 @@ enum Meanwhile {
     OwnerCloses,
     /// It cannot be read, and all of theirs waits.
     OwnerWaits,
+    /// It was read too long ago by now, and the home has not asked since.
+    OwnerIsBelievedNoMore,
     SomebodyElseLeaves,
 }
 
@@ -75,6 +77,7 @@ impl Meanwhile {
             Self::OwnerLeaves => testing::unseated(&sanctum, owner).await,
             Self::SomebodyElseLeaves => testing::unseated(&sanctum, other).await,
             Self::OwnerWaits => testing::pauses(&sanctum, owner).await,
+            Self::OwnerIsBelievedNoMore => home.clock.advance_ms(1),
             Self::OwnerCloses => {
                 let account = testing::account(&sanctum, owner).await;
                 let store = home.sanctum.store();
@@ -98,6 +101,7 @@ async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
         Meanwhile::OwnerLeaves,
         Meanwhile::OwnerCloses,
         Meanwhile::OwnerWaits,
+        Meanwhile::OwnerIsBelievedNoMore,
         Meanwhile::SomebodyElseLeaves,
     ] {
         let head = Answer::Head {
@@ -123,6 +127,11 @@ async fn a_request_goes_out_by_the_share_it_was_allowed_by_or_not_at_all() {
         }
         lends(&home, owner, key(1, "A key"), json!({ "thread": thread })).await;
         lends(&home, other, key(2, "Beside"), json!({ "person": home.me })).await;
+
+        if meanwhile == Meanwhile::OwnerIsBelievedNoMore {
+            let all_but_one = sanctum::Freshness::LASTS_MS.end() - 1;
+            testing::read_before(&home.sanctum, owner, all_but_one).await;
+        }
 
         let function = "model:chat/chat@1.0.0#models";
         let run = home.start_as(&browser, None, OPENAI, function, json!({}));

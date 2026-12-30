@@ -110,6 +110,29 @@ impl Freshness {
     }
 }
 
+/// Whose account is believed, as of one transaction.
+#[derive(Clone, Copy)]
+pub(crate) struct Belief {
+    freshness: Freshness,
+    now: u64,
+}
+
+impl Belief {
+    pub(crate) fn of<'x>(core: &Core, tx: &impl Tx<'x>) -> Self {
+        Self {
+            freshness: core.freshness,
+            now: tx.now().0,
+        }
+    }
+
+    /// Whether `person`'s account is: nothing of theirs waits for it to be
+    /// read, and it was read no longer ago than that is good for. It ends with
+    /// the time, whether or not the home has asked the directory since.
+    pub(crate) fn holds(self, person: &PersonRow) -> bool {
+        person.paused == Paused::No && !self.freshness.is_over(person, self.now)
+    }
+}
+
 impl Default for Freshness {
     fn default() -> Self {
         Self {
