@@ -156,6 +156,10 @@ func (e *Transfers) lets(ctx context.Context, t *under, row store.Transfer) erro
 		if node == e.self {
 			return errors.New("the claim of the home names this node still, and nothing of the home is deleted here")
 		}
+		if claim != nil && claim.OfferedTo == e.self {
+			// This node took it, and it did not open. Nobody else may open it by now.
+			return fmt.Errorf("the home is this node's to open by its claim, and is not open here: `cyfr-hostd transfer abandon %s` has it open", row.ID)
+		}
 		is, why, err := e.wonders(ctx, t, node, row.Predecessor+1)
 		if err != nil {
 			return err
@@ -249,7 +253,7 @@ func (e *Transfers) known(ctx context.Context, t *under, row store.Transfer) err
 		return err
 	}
 	if err := e.hands(ctx, t, row); err != nil {
-		return err
+		return fmt.Errorf("%w. `cyfr-hostd transfer abandon %s` has the home stay here", err, row.ID)
 	}
 	is, why, err := e.wonders(ctx, t, claim.OfferedTo, row.Predecessor+1)
 	if err != nil {
