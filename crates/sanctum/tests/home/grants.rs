@@ -872,6 +872,58 @@ async fn what_was_allowed_with_an_account_ends_as_it_is_authorized_again() {
     assert_eq!(answers_kept(&home.sanctum, person).await, 0);
 }
 
+/// Leave that was given for an account and not used yet is for that one,
+/// however often the home renews it. Once its person authorized it again, as
+/// somebody else it may be, or narrowed it, nothing is sent with it by leave
+/// of before, whether or not its token is about to run out.
+#[tokio::test]
+async fn leave_of_before_attaches_no_account_that_is_another_since() {
+    let home = home();
+    let ends = home.now() + 30_000;
+    let me = home.connected(Some(ends)).await;
+    let (vault, pins) = (home.sanctum.vault(), Pins::default());
+    let [one, two, three] = [
+        home.attaches(&me, 1).await,
+        home.attaches(&me, 2).await,
+        home.attaches(&me, 3).await,
+    ];
+    home.tells(tokens("tokens 2", Some(ends + 60 * MINUTE_MS), None));
+    let renewed = vault.renewed(one, &pins).await.unwrap();
+    assert_eq!(home.sends(renewed).await.envelope.0, "tokens 2");
+    // It was allowed as revision 1, and is the same account as revision 2.
+    let still = vault.renewed(two, &pins).await.unwrap();
+    assert_eq!(home.sends(still).await.envelope.0, "tokens 2");
+
+    let refuses = async |allowed| {
+        let grants = home.grants().len();
+        let refused = vault.renewed(allowed, &pins).await.map(drop).unwrap_err();
+        let why = (refused.class, refused.reason.as_str());
+        assert_eq!(why, (Class::Stale, "revision_not_next"));
+        assert_eq!(home.grants().len(), grants);
+    };
+    let state = home.sent(&me, an_account(ACCOUNT, 3)).await;
+    home.tells(tokens("another's tokens", None, None));
+    home.back(&me, &state).await.unwrap();
+    refuses(three).await;
+    let anew = vault.renewed(home.attaches(&me, 4).await, &pins).await;
+    let anew = home.sends(anew.unwrap()).await;
+    assert_eq!(anew.envelope.0, "another's tokens");
+
+    let state = home.sent(&me, an_account(ACCOUNT, 4)).await;
+    home.tells(tokens("tokens 4", Some(home.now() + 30_000), None));
+    let before = home.attaches(&me, 5).await;
+    home.back(&me, &state).await.unwrap();
+    refuses(before).await;
+
+    let before = home.attaches(&me, 6).await;
+    let mut to = an_account(ACCOUNT, 1)["destination"].take();
+    to["paths"] = json!(["/v1"]);
+    home.seals();
+    let narrower = json!({ "entry": ACCOUNT, "destination": to });
+    answer(home.update(&me, narrower).await);
+    refuses(before).await;
+}
+
 /// What the home renews of an account is the one its person authorized.
 /// Authorized again, or narrowed, it is another, and called something else it
 /// is not.
