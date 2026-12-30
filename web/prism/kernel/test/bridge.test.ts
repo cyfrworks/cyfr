@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import type { Card } from "../src/cards.ts";
 import { CREDIT } from "../src/sync.ts";
 import { bridged } from "./bridged.ts";
 import { type FakeElement, type Json, settle } from "./fakes.ts";
@@ -219,14 +220,66 @@ test("an application's call that waits for a card is kept, and made again with t
   assert.equal(confirmations.holds(CARD), true);
 
   // A settled card on the trusted stream repeats the call under the same key.
-  const signed = confirmations.heard({ card: CARD, revision: 0, kind: "fresh_confirmation", state: "settled", title: "Remove device", facts: [], verdicts: ["cancel", "sign"], verdict: "sign" });
+  confirmations.heard({ card: CARD, revision: 0, kind: "fresh_confirmation", state: "settled", title: "Remove device", facts: [], verdicts: ["cancel", "sign"], verdict: "sign" });
+  await settle();
   const again = sent().at(-1) as Json;
   assert.deepEqual([again.op, again.args, again.idem, again.confirmation], ["pairing.remove", { device: "key-1" }, "k1", CARD]);
   home.say({ t: "ret", id: again.id, ok: { removed: { device: "key-1" } } });
-  await signed;
   await settle();
   assert.deepEqual(told, [{ t: "ret", id: 7, ok: { removed: { device: "key-1" } } }]);
   assert.equal(store.getItem("cyfr.waiting"), "{}");
+});
+
+/** The card of the application's call in these tests, and the one that is asked in its place. */
+const [FIRST, NEXT] = ["card_01a09fee-045b-770b-b745-a62792bb8798", "card_01a09fee-045b-770b-b745-a62792bb8799"];
+const waitsFor = (card: string) => ({ refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card } });
+const ends = (card: string, state: Card["state"], verdict?: string) => ({ card, revision: 0, kind: "fresh_confirmation", state, title: "Remove device", facts: [], verdicts: ["cancel", "sign"], ...(verdict ? { verdict } : {}) }) as Card;
+
+test("an application's call that is answered with another card once the first was signed waits for that one, and is answered once", async () => {
+  for (const [ended, verdict] of [["settled", "sign"], ["settled", "cancel"], ["withdrawn", undefined]] as const) {
+    const { says, told, sent, answer, confirmations } = bridged();
+    confirmations.hearing();
+    says({ t: "op", id: 7, op: "pairing.remove", args: { device: "key-1" }, idem: "k1" });
+    await answer(waitsFor(FIRST));
+    confirmations.heard(ends(FIRST, "settled", "sign"));
+    await settle();
+    await answer(waitsFor(NEXT));
+    assert.deepEqual([told, confirmations.holds(FIRST), confirmations.holds(NEXT), confirmations.isAgain(NEXT)], [[], false, true, true]);
+    confirmations.heard(ends(NEXT, ended, verdict));
+    await settle();
+    if (verdict === "sign") {
+      await answer({ ok: { removed: { device: "key-1" } } });
+      assert.deepEqual(told, [{ t: "ret", id: 7, ok: { removed: { device: "key-1" } } }]);
+    } else assert.deepEqual(told, [{ t: "ret", id: 7, ...waitsFor(NEXT) }]);
+    assert.equal(confirmations.holds(NEXT), false);
+    const named = verdict === "sign" ? [undefined, FIRST, NEXT] : [undefined, FIRST];
+    assert.deepEqual(sent().map(({ op, args, idem, confirmation }) => [op, args, idem, confirmation]), named.map((card) => ["pairing.remove", { device: "key-1" }, "k1", card]));
+  }
+});
+
+test("another card that is over before the call it is of is answered is not waited for", async () => {
+  const { says, told, sent, answer, confirmations } = bridged();
+  confirmations.hearing();
+  says({ t: "op", id: 7, op: "pairing.remove", args: { device: "key-1" }, idem: "k1" });
+  await answer(waitsFor(FIRST));
+  confirmations.heard(ends(FIRST, "settled", "sign"));
+  await settle();
+  confirmations.heard(ends(NEXT, "open"));
+  confirmations.heard(ends(NEXT, "expired"));
+  await answer(waitsFor(NEXT));
+  assert.deepEqual([told, sent().length, confirmations.holds(NEXT)], [[{ t: "ret", id: 7, ...waitsFor(NEXT) }], 2, false]);
+});
+
+test("a retired application's call that is answered with another card is kept under neither", async () => {
+  const { bridge, says, answer, sent, confirmations, store } = bridged();
+  confirmations.hearing();
+  says({ t: "op", id: 7, op: "pairing.remove", args: { device: "key-1" }, idem: "k1" });
+  await answer(waitsFor(FIRST));
+  confirmations.heard(ends(FIRST, "settled", "sign"));
+  await settle();
+  bridge.over();
+  await answer(waitsFor(NEXT));
+  assert.deepEqual([store.getItem("cyfr.waiting"), sent().length], ["{}", 2]);
 });
 
 test("the kernel's call for a one-time answer is never repeated, and a keyed application call is", async () => {
@@ -260,7 +313,8 @@ test("a confirmation of the retired application cannot repeat its call", async (
     bridge.over();
     if (!arrived) await answer({ refusal });
     assert.equal(confirmations.holds(card), false);
-    await confirmations.heard({ card, revision: 0, kind: "fresh_confirmation", state: "settled", title: "Remove device", facts: [], verdicts: ["cancel", "sign"], verdict: "sign" });
+    confirmations.heard({ card, revision: 0, kind: "fresh_confirmation", state: "settled", title: "Remove device", facts: [], verdicts: ["cancel", "sign"], verdict: "sign" });
+    await settle();
     assert.deepEqual(sent().map(({ idem }) => idem), ["k1"]);
     assert.deepEqual(told.map((message) => (message as Json).refusal.reason), ["uncertain"]);
   }

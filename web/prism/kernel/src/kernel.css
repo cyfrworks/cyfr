@@ -50,5 +50,6 @@ aside a, main a, button.approve { background: var(--accent); color: light-dark(#
 button.approve { border-color: var(--accent); }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .status { min-height: 1.45em; margin: 8px 0 0; }
+p.changed { font-weight: 600; border-left: 3px solid var(--accent); padding-left: 8px; }
 .answers { justify-content: flex-end; gap: 8px; margin-top: 12px; }
 [hidden] { display: none; }
