@@ -289,9 +289,10 @@ export function entry(ground: Ground, named: string): View {
     add(source);
     async function edit(path: string): Promise<void> {
       const mine = ++opening;
-      const file = await page.does(() => whole(pieceOf(path)), "It changed while it was read. Open it again.");
-      // Another file was asked for since, or the page was left.
-      if (!file || over || mine !== opening) return;
+      // Until another file is asked for, or the page is left: then it is read no further, and nothing is said of it.
+      const isWanted = () => !over && mine === opening;
+      const file = await page.does(() => whole(pieceOf(path), isWanted), "It changed while it was read. Open it again.", (sentence) => void (isWanted() && page.say(sentence)));
+      if (!file || !isWanted()) return;
       const text = file.bytes && textOf(file.bytes, true);
       if (text === undefined) return page.say(file.bytes ? "That file is not text." : "That file is too long to edit here.");
       const editor = page.form("source.write", [{ name: "content", kind: "source", exact: true, label: path, value: text, optional: true }], ({ content = "" }, over = file.revision) => ({ entry, path, at: over, content: { text: content } }), () => (open.replaceChildren(), read()), `Edit ${path}`, undefined, {
