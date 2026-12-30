@@ -8,7 +8,7 @@
 
 import { button, el } from "./dom.ts";
 import type { Published } from "./gen/registry.ts";
-import { type Listing, type Page, empty, metadata, part, pill, row } from "./parts.ts";
+import { type Page, empty, metadata, part, pill, row } from "./parts.ts";
 
 /** What the registries of this person and of this CYFR have, as a part of `page`. `then` follows once an entry was got. */
 export function published(page: Page, then: () => unknown): HTMLElement {
@@ -23,30 +23,31 @@ export function published(page: Page, then: () => unknown): HTMLElement {
     const where = el("select", { "aria-label": "Registry to look in" }, ...known.map((address) => el("option", { value: address }, address)));
     where.value = known[0] ?? "";
     const text = el("input", { type: "search", placeholder: "Search what it has…", "aria-label": "Search what it has" });
-    const found: Listing = list(page, () => ({ registry: where.value, text: text.value.trim() }), then);
-    where.addEventListener("change", () => void found.again());
-    text.addEventListener("keydown", (event) => void (event.key === "Enter" && found.again()));
+    const found = el("div");
+    const look = (words: string) => found.replaceChildren(list(page, where.value, words, then));
+    const search = () => look(text.value.trim());
+    // One that is chosen is looked through from its start: words that were typed go nowhere until they are searched for.
+    where.addEventListener("change", () => look(""));
+    text.addEventListener("keydown", (event) => void (event.key === "Enter" && search()));
+    look("");
     shown.replaceChildren(
-      el("p", { class: "quiet" }, "The registry named here is asked when you open this page, and is sent the words you search for. A credential chosen for it goes along where it may. What you get is kept, and runs once you choose it."),
-      el("div", { class: "acts filter-bar", role: "group", "aria-label": "Search what you can get" }, where, text, button("Search", () => found.again())),
-      found.element,
+      el("p", { class: "quiet" }, "The registry named here is asked when you open this page and when you choose it, and is sent the words you search for. A credential chosen for it goes along where it may. What you get is kept, and runs once you choose it."),
+      el("div", { class: "acts filter-bar", role: "group", "aria-label": "Search what you can get" }, where, text, button("Search", search)),
+      found,
     );
   };
   void read();
   return part("Entries you can get", shown);
 }
 
-/** What the registry that is chosen has. Each further page is of the one the first came from, by the same words. */
-function list(page: Page, chosen: () => { registry: string; text: string }, then: () => unknown): Listing {
-  let asked = chosen();
+/** What `registry` has by the words of `text`. Another search is another list, so that a row, a further page and a second try are all of the one they are shown under. */
+function list(page: Page, registry: string, text: string, then: () => unknown): HTMLElement {
   return page.list(
     async (next) => {
-      const mine = next === undefined ? (asked = chosen()) : asked;
-      const { registry, text } = mine;
       const { published } = await page.ground.kernel.call("registry.search", { registry, ...(text === "" ? {} : { text }), ...(next === undefined ? {} : { from: Number(next) }) });
-      return { items: published.entries.map((one) => ({ ...one, registry })), next: published.next?.toString() };
+      return { items: published.entries, next: published.next?.toString() };
     },
-    ({ entry, description, deprecated, registry }: Published & { registry: string }) =>
+    ({ entry, description, deprecated }: Published) =>
       row(
         el("span", { class: "mono" }, entry),
         metadata(
@@ -59,6 +60,6 @@ function list(page: Page, chosen: () => { registry: string; text: string }, then
           then();
         }, "Get"),
       ),
-    () => (asked.text !== "" ? `Nothing at ${asked.registry} matches.` : `${asked.registry} has no entries yet.`),
-  );
+    text !== "" ? `Nothing at ${registry} matches.` : `${registry} has no entries yet.`,
+  ).element;
 }

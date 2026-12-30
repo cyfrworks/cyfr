@@ -1241,6 +1241,41 @@ test("the registry on the screen is the one that is asked, for a search and each
   assert.equal(/copy|build/i.test(part.textContent), false);
 });
 
+test("words that are typed go to no registry before they are searched for, when another is chosen or one is asked again", async () => {
+  const [MINE, HOMES] = ["https://mine.example", "https://registry.cyfr.run"];
+  const waits: ((answer: unknown) => void)[] = [];
+  const { ground: on, kernel } = await ground({ ...chosen([{ address: MINE }], [], [HOMES]), "registry.search": () => new Promise((resolve) => waits.push(resolve)) });
+  const made = await shown(entries(on));
+  const part = made.classed("part").find((held) => held.tagged("h2")[0]?.textContent === "Entries you can get") as Page;
+  const [where, text] = [part.tagged("select")[0] as Page, part.tagged("input")[0] as Page];
+  const asked = () => kernel.asked("registry.search");
+  const gets = () => part.tagged("button").filter(({ textContent }) => textContent === "Get").length;
+  const answers = async (registry: string, entries: Json[]) => (waits.shift()?.({ published: { registry, entries } }), shown({ element: made } as unknown as View));
+  await answers(MINE, [{ entry: "r:alice.weather:1.0.0", description: "" }]);
+  assert.equal(gets(), 1);
+
+  // Another that is chosen is looked through by no words, and what the first has cannot be got under its name.
+  [where.value, text.value] = [HOMES, "a draft"];
+  where.dispatch("change", {});
+  await settle();
+  assert.deepEqual(asked(), [{ registry: MINE }, { registry: HOMES }]);
+  assert.deepEqual([gets(), text.value], [0, "a draft"]);
+  await answers(HOMES, [{ entry: "r:cyfr.clock:1.0.0", description: "" }]);
+  assert.equal(gets(), 1);
+
+  // What failed is asked again as it was, whatever the field says by then.
+  text.value = "rain";
+  part.button("Search").click();
+  waits.shift()?.(Promise.reject(refusal("registry_unreachable", "No.")));
+  await shown({ element: made } as unknown as View);
+  text.value = "another draft";
+  part.button("Retry").click();
+  await settle();
+  assert.deepEqual(asked().slice(2), [{ registry: HOMES, text: "rain" }, { registry: HOMES, text: "rain" }]);
+  await answers(HOMES, []);
+  assert.ok(part.textContent.includes(`Nothing at ${HOMES} matches.`));
+});
+
 test("a registry that was taken away is told as such where it is searched, and none at all asks nothing", async () => {
   const { ground: on, kernel } = await ground({ ...chosen([], [], ["https://registry.cyfr.run"]), "registry.search": refusal("registry_not_chosen", "No.") });
   const made = await shown(entries(on));

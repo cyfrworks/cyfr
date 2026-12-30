@@ -192,7 +192,7 @@ export class Page implements View {
   }
 
   /** A list whose rows may ask for it to be read again. `load` reads a piece at a time, each from the `next` of the one before. */
-  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string | (() => string)): Listing {
+  list<Item>(load: (next?: string) => Promise<{ items: Item[]; next?: string | undefined }>, row: (item: Item, again: () => unknown) => HTMLElement, none: string): Listing {
     const empty = (sentence: string, state = "empty") => el("p", { class: state, role: "status" }, sentence);
     const rows = el("div", { class: "rows" }, empty("Loading…", "loading"));
     const more = button("More", () => read(from), { class: "more" });
@@ -211,7 +211,7 @@ export class Page implements View {
         if (mine !== reading) return;
         if (next === undefined) rows.replaceChildren();
         rows.append(...page.items.map((item) => row(item, () => read())));
-        if (rows.children.length === 0) rows.append(empty(typeof none === "string" ? none : none()));
+        if (rows.children.length === 0) rows.append(empty(none));
         from = page.next;
         retry.hidden = true;
         more.hidden = from === undefined;
