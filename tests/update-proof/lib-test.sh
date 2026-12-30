@@ -290,7 +290,7 @@ red "a lookalike line does not excuse missing settings" "CYFR_LINK" settings_sta
 echo 'services: {}' >"$S/compose"
 echo 'a certificate' >"$S/roots"
 keys=$(echo keys | sha256sum | cut -d ' ' -f 1)
-all='"home","teller","certificate-roots","homes","scaffold",".env","compose"'
+all='"home","teller","certificate-roots","homes","scaffold",".env","compose","Caddyfile"'
 record() { # PARTS COMPLETE TAKEN_BY
   printf '{"version":"1.0.0","parts":[%s],"complete":%s,"taken_by":"%s"}\n' "$1" "$2" "$3" >"$S/snap/snapshot.json"
 }
@@ -314,6 +314,7 @@ PY
   cp "$S/env" "$S/snap/.env"
   cp "$S/compose" "$S/snap/compose"
   cp "$S/roots" "$S/snap/certificate-roots"
+  echo ':80 {}' >"$S/snap/Caddyfile"
   record "$all" true update
   chmod -R go= "$S/snap"
 }

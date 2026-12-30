@@ -1559,6 +1559,27 @@
           "expect": "refused",
           "why": "registry a number"
         }
+      ],
+      "refuses": [
+        "credentials_unavailable",
+        "local_stays_home",
+        "pulls_open",
+        "registry_address_refused",
+        "registry_answer_unknown",
+        "registry_changed",
+        "registry_credential_gone",
+        "registry_credential_missing",
+        "registry_digest_wrong",
+        "registry_has_none",
+        "registry_image_invalid",
+        "registry_missing",
+        "registry_not_chosen",
+        "registry_refused",
+        "registry_took_down",
+        "registry_unavailable",
+        "registry_unreachable",
+        "signature_missing",
+        "signature_refused"
       ]
     },
     "entry.remove": {

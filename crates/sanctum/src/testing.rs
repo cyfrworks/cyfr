@@ -24,6 +24,7 @@ use prima::digest::Digest;
 use prima::identity::grammar::Home;
 use prima::limits::CapacityCeiling;
 use prima::net::FRAMING_HEADERS;
+use prima::op::CameTo;
 use prima::task::{BoxFuture, Canceller, Computing, Exit, Tasks, Token, Work};
 use prima::teller::{
     Answer, Binding, CredentialKind, End, Envelope, Exchange, Flow, Frame, FrameKind, GrantCode,
@@ -71,6 +72,7 @@ mod conformance;
 mod consumers;
 mod devices;
 mod flow;
+mod outside;
 mod rates;
 mod reactions;
 pub mod recipient;
@@ -98,6 +100,7 @@ pub use conformance::{CODE, Decision, Made, card_state, decisions, last_decision
 pub use devices::{connected, has_device};
 
 pub use consumers::{entry_changed, sealed, shown_to, work_ended};
+pub use outside::Outside;
 pub use rates::unhurried;
 pub use seats::{closes, known, sits};
 pub use shares::{lend, let_in, pauses, read_before, resident, seat, unseat};
@@ -741,9 +744,9 @@ impl Judge for Allow {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
-        self.decisions.keep(core, met, ended);
+        self.decisions.keep(core, met, ended.map(drop));
         Box::pin(async {})
     }
 
@@ -927,9 +930,9 @@ impl Judge for Refuse {
         &'a self,
         core: &'a Arc<Core>,
         met: &'a Met,
-        ended: Result<(), &'a Refusal>,
+        ended: Result<Option<CameTo>, &'a Refusal>,
     ) -> BoxFuture<'a, ()> {
-        self.decisions.keep(core, met, ended);
+        self.decisions.keep(core, met, ended.map(drop));
         Box::pin(async {})
     }
 

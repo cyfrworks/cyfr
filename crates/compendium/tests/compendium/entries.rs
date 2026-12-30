@@ -20,7 +20,7 @@ use prima::json::Document;
 use prima::limits::CapacityCeiling;
 use prima::task::BoxFuture;
 use prima::{AthanorId, Class, Refusal};
-use sanctum::testing::{athanor_of, people, person};
+use sanctum::testing::{Outside, athanor_of, people, person};
 use serde_json::json;
 use tokio::sync::oneshot::{Receiver, Sender, channel};
 
@@ -774,7 +774,13 @@ async fn what_a_version_says_of_itself_is_charged_with_what_it_is() {
     let forks = async |ceiling: u64, into: &str| {
         let builds = Arc::new(FakeBuilds::default());
         let quota = Arc::new(At(ceiling));
-        let held = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+        let held = Compendium::new(
+            home.sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let args = EntryForkArgs {
             entry: entry("r:local.kept"),
             into: entry(into),
@@ -845,7 +851,13 @@ async fn what_is_changed_of_an_entrys_defaults_is_charged() {
     let activates = async |name: &str, changes: serde_json::Value| {
         let builds = Arc::new(FakeBuilds::default());
         let quota = Arc::new(At(100_000));
-        let held = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+        let held = Compendium::new(
+            home.sanctum.clone(),
+            builds,
+            Arc::new(Outside::default()),
+            quota,
+            Vec::new(),
+        );
         let changes = Document::parse(&changes.to_string()).unwrap();
         let args = EntryActivateArgs {
             entry: entry(&format!("r:local.{name}:1.0.0")),
@@ -893,7 +905,13 @@ async fn writes_behind(
     let ((came, comes), (go, goes)) = (channel(), channel());
     let quota = Arc::new(Waits(Mutex::new(Some((came, goes)))));
     let builds = Arc::new(FakeBuilds::default());
-    let behind = Compendium::new(home.sanctum.clone(), builds, quota, Vec::new());
+    let behind = Compendium::new(
+        home.sanctum.clone(),
+        builds,
+        Arc::new(Outside::default()),
+        quota,
+        Vec::new(),
+    );
     let args = SourceWriteArgs {
         entry: entry("r:local.mine"),
         at,
