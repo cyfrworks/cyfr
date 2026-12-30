@@ -101,7 +101,7 @@ Opus registers its tables with `arca::domain!` under the `opus_` prefix, with mi
 
 | Table | Holds |
 |---|---|
-| `opus_runs` | Entry version, manifest digest, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, outcome |
+| `opus_runs` | Entry version, manifest digest, what its person had changed of the defaults, function, origin, principal, `started_by`, parent, root, state (including any card it waits on), `read_scopes`, outcome |
 | `opus_attempts` | `(run, generation)`, member, state, credential-holder flag, uncertain posts |
 | `opus_run_events` | `(run, seq)`: the run's masked, bounded event stream |
 | `opus_holds` | Budget holds owned by an open attempt or session |
@@ -152,6 +152,7 @@ Opus runs eight outbox consumers:
 
 - **Single-person principal.** A run's principal is always one person in their own athanor—using their standing, vault, shares, and standing answers. Its system cards go to that person regardless of what triggered the run.
 - **Initiator tracking.** `started_by` records who initiated the run: the principal, a standing belonging to them, or a share's audience. A shared reagent executes as its owner under the owner's answers.
+- **Defaults as they were.** The run's row keeps what its person had changed of the entry's defaults, and every host call of the run is held to that, its hosts included. A change made while it runs is of later runs. `run.get` shows it.
 - **Origin is informational.** `origin` (`interactive`, `programmatic`, `schedule`, `webhook`) is recorded for auditability and grants no authority.
 - **Shared-thread questions.** A question asked beside a shared thread executes as a run in the asker's own athanor.
 
@@ -200,6 +201,8 @@ Every import in `wit/host.wit` arrives as a host call on an open attempt, over t
 | `invoke.tool` | `tool_call` | Tool declared; admitted on the `run` plane | The tool's own |
 | `clock.sleep` | none | Enforced by the runner itself, one active sleep at a time | None |
 | lifecycle | `attach`, `renew`, `fetch_artifact`, `complete`, `fail`, `runner_exited`, `record_denial` | Fence and generation | None |
+
+**What a guest is given besides.** A runner calls a function with the call document that the assignment's digest is of: `function`, `args`, and `defaults` where the version has any. The guest finds those defaults in its environment as `CYFR_DEFAULTS`, one JSON object. The environment holds nothing else, and none of it is ever a secret: a credential is attached to a request or asked for by `secrets`, and reaches a run in no other way.
 
 Any call outside the manifest's declarations is refused without prompting and recorded.
 
