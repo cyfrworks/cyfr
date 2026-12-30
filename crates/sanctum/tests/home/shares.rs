@@ -249,7 +249,7 @@ async fn a_share_is_signed_for_and_made_once() {
         [
             ("Shared with", &*someone),
             ("Uses a day", "2 for each person, 5 in all"),
-            ("What", "OpenAI"),
+            ("What", "“OpenAI”"),
             ("Sent to", "https://api.example.com:443"),
             ("With the methods", "POST"),
             ("Under the paths", "/v1"),
@@ -397,7 +397,7 @@ async fn a_share_is_asked_about_as_it_is_now() {
     Does::Renames.to(&home, &me).await;
     let anew = asked(home.share_call(&me, raw(args)).await);
     assert_ne!(anew, card);
-    home.shows(&me, anew, &["Another"]).await;
+    home.shows(&me, anew, &["“Another”"]).await;
     let waiting = home.waiting(&me).await;
     assert_eq!(waiting.iter().map(|it| it.card).collect::<Vec<_>>(), [anew]);
 }
@@ -462,7 +462,7 @@ async fn whom_a_share_is_with_is_changed_from_what_it_was() {
     let to = |audience: Value| json!({ "share": share, "audience": audience });
     let signed = async |args: &Value| {
         let card = asked(home.audience_call(&me, raw(args.clone())).await);
-        home.shows(&me, card, &["OpenAI", "/v1"]).await;
+        home.shows(&me, card, &["“OpenAI”", "/v1"]).await;
         answer(home.signs(&me, &alice(), card).await);
         card
     };
@@ -507,7 +507,7 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
     let with_them = json!({ "thread": thread });
     let args = json!({ "subject": KEY, "audience": with_them });
     let card = asked(home.share_call(&me, raw(args)).await);
-    home.shows(&me, card, &["OpenAI", &group]).await;
+    home.shows(&me, card, &["“OpenAI”", &group]).await;
 
     let share = home.lends_key(owner, KEY, json!({ "person": bob })).await;
     let mut before = end(bob);
@@ -522,7 +522,7 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
             let fact = shown.facts.iter().find(|it| it.label == label);
             fact.map(|it| it.value.clone())
         };
-        assert_eq!(says("What").as_deref(), Some("OpenAI"));
+        assert_eq!(says("What").as_deref(), Some("“OpenAI”"));
         assert_eq!(says("Shared with"), Some(now.clone()));
         assert_eq!(says("Shared until now with"), Some(before));
         let limits = "No limit, for each person and in all";
@@ -568,21 +568,21 @@ async fn what_reads_alike_is_told_apart_as_where_it_was_chosen() {
         home.update(&me, json!({ "entry": KEY, "name": "Café" }))
             .await,
     );
-    assert_eq!(what(KEY).await, "Café");
+    assert_eq!(what(KEY).await, "“Café”");
     let spare = lendable("Cafe\u{301}\u{200b}", SPARE, 1);
     testing::store(&home.sanctum, owner, CredentialKind::ApiKey, spare).await;
-    assert_eq!(what(KEY).await, "Café (1 of 2)");
-    assert_eq!(what(SPARE).await, "Café (2 of 2)");
+    assert_eq!(what(KEY).await, "“Café” (1 of 2)");
+    assert_eq!(what(SPARE).await, "“Café” (2 of 2)");
     // As it is where whom one is shared with changes.
     let share = home.lends_key(owner, SPARE, json!({ "person": bob })).await;
     let args = json!({ "share": share, "audience": EVERYONE() });
     let changed = home.audience_call(&me, raw(args)).await;
-    assert_eq!(fact(&home, &me, changed, "What").await, "Café (2 of 2)");
+    assert_eq!(fact(&home, &me, changed, "What").await, "“Café” (2 of 2)");
     // One that somebody called so themselves is another than the one that
     // was given that number.
     let named = lendable("Café (2 of 2)", NAMED, 1);
     testing::store(&home.sanctum, owner, CredentialKind::ApiKey, named).await;
-    let says = "Café (2 of 2)";
+    let says = "“Café (2 of 2)”";
     assert_eq!(what(NAMED).await, says);
     let share = home.lends_key(owner, NAMED, json!({ "person": bob })).await;
     let args = json!({ "share": share, "audience": EVERYONE() });
@@ -590,7 +590,7 @@ async fn what_reads_alike_is_told_apart_as_where_it_was_chosen() {
     assert_eq!(fact(&home, &me, changed, "What").await, says);
     // One that was thrown away is nothing to tell it from.
     answer(home.revoke(&me, KEY).await);
-    assert_eq!(what(SPARE).await, "Café");
+    assert_eq!(what(SPARE).await, "“Café”");
 
     let (one, other) = (home.group(&me, &[bob]).await, home.group(&me, &[bob]).await);
     let mut said = Vec::new();

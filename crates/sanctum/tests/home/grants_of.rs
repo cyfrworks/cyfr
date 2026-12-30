@@ -499,19 +499,19 @@ async fn what_is_signed_for_is_given_its_credentials() {
     let mut expected = vec![
         json!({
             "caller": "Tool server docs", "line": "credential", "verdict": "allow",
-            "about": "Use OpenAI at api.example.com",
+            "about": "Use “OpenAI” at api.example.com",
         }),
         json!({
             "caller": "Program coder", "line": "secret", "verdict": "allow",
-            "about": "Show api_key of OpenAI",
+            "about": "Show api_key of “OpenAI”",
         }),
         json!({
             "caller": "Program coder", "line": "secret", "verdict": "allow",
-            "about": "Show token of Tokens",
+            "about": "Show token of “Tokens”",
         }),
         json!({
             "caller": "Program thinker", "line": "credential", "verdict": "allow",
-            "about": "Use OpenAI at api.example.com",
+            "about": "Use “OpenAI” at api.example.com",
         }),
     ];
     let mut answers = two.answers().await;
@@ -1071,8 +1071,8 @@ async fn a_replacement_names_whatever_has_it_and_gives_it_the_new_one() {
     let at = "Goes on only where the new one may be sent";
     let stops = "Stops until you set it up again";
     let (server, coder_) = (
-        "Tool server docs: Use OpenAI at api.example.com",
-        "Program coder: Show api_key of OpenAI",
+        "Tool server docs: Use “OpenAI” at api.example.com",
+        "Program coder: Show api_key of “OpenAI”",
     );
     for (put, says, stands) in [
         // The program that has it for its environment is shown it anywhere.
@@ -1158,9 +1158,9 @@ async fn a_program_goes_on_in_each_way_its_card_said() {
         let said = facts.iter().find(|fact| fact.label == label);
         said.map(|fact| fact.value.as_str())
     };
-    let sent = "Program coder: Use OpenAI at api.example.com";
+    let sent = "Program coder: Use “OpenAI” at api.example.com";
     assert_eq!(says("Goes on with the new one"), Some(sent));
-    let shown = "Program coder: Show api_key of OpenAI";
+    let shown = "Program coder: Show api_key of “OpenAI”";
     assert_eq!(says("Stops until you set it up again"), Some(shown));
     answer(two.home.signs(&two.bob, &bob(), card).await);
     two.home.seals();

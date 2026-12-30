@@ -23,9 +23,9 @@ const TAIL: usize = 4;
 /// How many of those who sit somewhere one line names before it counts the
 /// rest.
 const FEW: usize = 3;
-/// The most of a title that is said, and compared, with a sign where it goes on:
+/// The most of a title or a name that is said between marks, and compared, with a sign where it goes on:
 /// as much as somebody may write, some of which takes more once it is composed.
-const MOST_TITLE_CHARS: usize = 120;
+const MOST_QUOTED_CHARS: usize = 120;
 
 /// `words` as whoever reads them sees them: a letter looks the same however its
 /// accent is spelled.
@@ -91,12 +91,26 @@ fn whom(id: &str, name: Option<&str>, alike: &[String]) -> String {
     }
 }
 
-/// A title as it stands between marks, with none of them in it, so that whatever
-/// somebody wrote there is taken for no person, and as far as a card has room
-/// for it. None where nothing of it is seen.
-fn as_title(text: &str) -> Option<String> {
-    let title = shortened(&composed(&titled(text)?), MOST_TITLE_CHARS);
-    Some(title.replace(['“', '”', '„', '‟', '"'], "'"))
+/// `text` as it stands between marks, with none of them in it, so that whatever
+/// somebody wrote there is taken for no words of this home's, and as far as a
+/// card has room for it. None where nothing of it is seen.
+fn within_marks(text: &str) -> Option<String> {
+    let text = shortened(&composed(&titled(text)?), MOST_QUOTED_CHARS);
+    Some(text.replace(['“', '”', '„', '‟', '"'], "'"))
+}
+
+/// What a credential is called whose name nobody sees.
+const NO_NAME: &str = "No name";
+
+/// The `name` of a credential as a card says it by itself.
+pub(crate) fn name(name: &str) -> String {
+    titled(name).map_or_else(|| NO_NAME.to_owned(), |name| composed(&name))
+}
+
+/// The same among other words: whatever it is, it is taken for none of them, nor
+/// for where the credential goes.
+pub(crate) fn quoted(name: &str) -> String {
+    within_marks(name).map_or_else(|| NO_NAME.to_owned(), |name| format!("“{name}”"))
 }
 
 /// What a thread is called whose others are `all`, the first of them called
@@ -158,7 +172,12 @@ fn sits(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) -> Kept<Optio
     let others = rows.seats(id)?.into_iter().map(|seat| seat.person);
     let others: Vec<_> = others.filter(|other| *other != reader).collect();
     let few = others.iter().take(FEW).copied().collect();
-    Ok(Some((row.kind, as_title(&row.title), few, others.len())))
+    Ok(Some((
+        row.kind,
+        within_marks(&row.title),
+        few,
+        others.len(),
+    )))
 }
 
 /// What the thread `id` is called to `reader`, who sits there. Those of theirs
@@ -197,12 +216,11 @@ pub(crate) fn thread(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) 
 }
 
 /// What each of `credentials`, an id and a name, is called where one is chosen
-/// to be shared: by its name, with a number where another reads alike. Where it
-/// may be sent is said beside that.
+/// to be shared: by its name between marks, with a number behind them where
+/// another reads alike. Where it may be sent is said beside that.
 fn lendable(credentials: &[(String, String)]) -> BTreeMap<String, String> {
-    let name = |name: &str| titled(name).unwrap_or_else(|| "No name".to_owned());
     let choices = credentials.iter();
-    let choices = choices.map(|(id, it)| (id.clone(), name(it)));
+    let choices = choices.map(|(id, name)| (id.clone(), quoted(name)));
     apart(&choices.collect::<Vec<_>>())
 }
 
@@ -255,7 +273,7 @@ mod tests {
                 _ => ThreadKind::Group,
             };
             let all = case["seated"].as_u64().unwrap() as usize - 1;
-            let title = case["title"].as_str().and_then(as_title);
+            let title = case["title"].as_str().and_then(within_marks);
             let says = sitting(kind, &few, all, title.as_deref());
             assert_eq!(says, text(&case["says"]), "{case}");
         }

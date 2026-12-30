@@ -254,7 +254,7 @@ fn kinds() -> Vec<Kind> {
             ],
             line: "credential",
             caller: REAGENT,
-            about: "Use OpenAI at api.example.com",
+            about: "Use “OpenAI” at api.example.com",
         },
         Kind {
             made: storage(StorageAction::Write, "data/notes/a.txt", "data/"),
@@ -279,7 +279,7 @@ fn kinds() -> Vec<Kind> {
             ],
             line: "secret",
             caller: REAGENT,
-            about: "Show api_key of OpenAI",
+            about: "Show api_key of “OpenAI”",
         },
         Kind {
             made: drops(),

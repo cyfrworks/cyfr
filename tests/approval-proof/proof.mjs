@@ -74,12 +74,12 @@ try {
   const other = await alice.runs("allow_always");
   assert.ok(facts(other.card, "Credential").includes("OpenAI Work"));
   assert.deepEqual(facts(other.card, "Not used, and would fit"), ["OpenAI Home, A key of my own"]);
-  assert.deepEqual(facts(other.card, "Always allows"), [`Use OpenAI Work at ${HOST}`]);
+  assert.deepEqual(facts(other.card, "Always allows"), [`Use “OpenAI Work” at ${HOST}`]);
   assert.deepEqual(called(), ["work"]);
   step("default: the credential its person says is used first is the one the next card names, and the one that is sent");
 
   // allow_always
-  const kept = [{ about: `Use OpenAI Work at ${HOST}`, caller: REAGENT, line: "credential", verdict: "allow" }];
+  const kept = [{ about: `Use “OpenAI Work” at ${HOST}`, caller: REAGENT, line: "credential", verdict: "allow" }];
   assert.deepEqual(await standing(), kept);
   await alice.runs();
   assert.deepEqual(called(), ["work"]);

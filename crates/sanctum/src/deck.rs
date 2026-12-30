@@ -27,6 +27,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::Core;
 use crate::authority::{self, LineName, StandingKind};
+use crate::called::{self, quoted};
 use crate::cards::{
     Allowed, Also, Arguments, Attachable, Checked, Confirmed, Content, Defined, Defining,
     Definition, Disclosure, EntryField, Fact, Lent, Line, LineKind, Program, ProgramKey,
@@ -717,7 +718,7 @@ fn details(preview: &Preview, labels: &[&(String, String)], are_filled: bool) ->
         // The title of a thread is what somebody wrote who sits there.
         let is_whom = crate::handlers::says_whom(&preview.operation, name);
         Some(values.map(move |value| system::Fact {
-            untrusted: is_whom && crate::called::has_title(&value),
+            untrusted: is_whom && called::has_title(&value),
             ..fact(label, value)
         }))
     });
@@ -1719,7 +1720,7 @@ fn named(
             let hosts = hosts.join(", ");
             let way = |offer: Offer| Way {
                 line: credential_line(&offer.named(), &where_to),
-                about: vec![format!("Use {} at {hosts}", offer.entry.name)],
+                about: vec![format!("Use {} at {hosts}", quoted(&offer.entry.name))],
                 offer: Some(offer),
             };
             let offers = ranked(offers()?, need, fits);
@@ -1766,7 +1767,7 @@ fn named(
             };
             let way = |offer: Offer| Way {
                 line: secret_line(offer.entry.id, field, addresses),
-                about: vec![format!("Show {field} of {}", offer.entry.name)],
+                about: vec![format!("Show {field} of {}", quoted(&offer.entry.name))],
                 offer: Some(offer),
             };
             let offers = ranked(offers()?, need, fits);
@@ -1844,7 +1845,7 @@ fn named(
             let said = serde_json::to_string(&(on, address, credential)).map_err(|_| UNSHOWN)?;
             // Before what may be long, of which the end is cut off.
             let with = registry.as_ref().map(|_| match &offer {
-                Some(offer) => format!(" with the credential {}", offer.entry.name),
+                Some(offer) => format!(" with the credential {}", quoted(&offer.entry.name)),
                 None => " without a credential".to_owned(),
             });
             let with = with.unwrap_or_default();
@@ -2436,10 +2437,12 @@ fn shown(
             None => "Credential",
             Some(_) => "Credential shared with you",
         };
-        facts.push(fact(label, &inert(&offer.entry.name), false));
+        facts.push(fact(label, &called::name(&offer.entry.name), false));
     }
     let others = others.iter().filter_map(|way| way.offer.as_ref());
-    let others: Vec<_> = others.map(|offer| inert(&offer.entry.name)).collect();
+    let others: Vec<_> = others
+        .map(|offer| called::name(&offer.entry.name))
+        .collect();
     if !others.is_empty() {
         let others = shortened(&others.join(", "), MAX_VALUE_CHARS);
         facts.push(fact("Not used, and would fit", &others, false));
@@ -3151,7 +3154,7 @@ pub(crate) fn define(
             let host = grants::target(&it.url, Method::Post).map_or("", |target| target.host);
             given.push(Given {
                 line: attached_line(it.entry, &it.url),
-                about: format!("Use {} at {host}", entry.name),
+                about: format!("Use {} at {host}", quoted(&entry.name)),
                 entry,
             });
         }
@@ -3166,7 +3169,7 @@ pub(crate) fn define(
                 }
                 given.push(Given {
                     line: secret_line(entry.id, field, &[]),
-                    about: format!("Show {field} of {}", entry.name),
+                    about: format!("Show {field} of {}", quoted(&entry.name)),
                     entry,
                 });
             }
@@ -3185,7 +3188,7 @@ pub(crate) fn define(
                 let host = grants::target(&key.url, Method::Post).map_or("", |it| it.host);
                 given.push(Given {
                     line,
-                    about: format!("Use {} at {host}", entry.name),
+                    about: format!("Use {} at {host}", quoted(&entry.name)),
                     entry,
                 });
             }

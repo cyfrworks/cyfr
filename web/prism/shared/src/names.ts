@@ -62,11 +62,15 @@ const UNSEEN = /[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}\u2800]/gu;
 /** A title somebody wrote, as it is compared and shown everywhere: on one line, and nothing in it that nobody sees. None where nothing is left. */
 export const titled = (title: string | undefined): string | undefined => (title === undefined ? undefined : asRead(title.replace(/[\s\u2028\u2029]/g, " ").replace(UNSEEN, "")) || undefined);
 
-/** The most characters of a title that are said, and compared, with a sign where it goes on: a card of the home's has room for no more. */
-const MOST_TITLE = 120;
-const shortened = (title: string): string => {
-  const all = [...title];
-  return all.length <= MOST_TITLE ? title : `${all.slice(0, MOST_TITLE - 1).join("")}…`;
+/** The most characters of what somebody wrote that are said between marks, and compared, with a sign where it goes on: a card of the home's has room for no more. */
+const MOST_QUOTED = 120;
+/** `text` between marks, with none of them in it: whatever somebody wrote there is taken for no other words. None where nothing of it is seen. */
+const quoted = (text: string | undefined): string | undefined => {
+  const seen = titled(text);
+  if (seen === undefined) return undefined;
+  const all = [...seen];
+  const said = all.length <= MOST_QUOTED ? seen : `${all.slice(0, MOST_QUOTED - 1).join("")}…`;
+  return `“${said.replace(/[“”„‟"]/g, "'")}”`;
 };
 
 /** When something was begun, as the id it was given then says: an id is a UUIDv7, whose first 48 bits are that time. */
@@ -87,10 +91,8 @@ export function sharedThreads(threads: readonly Sits[], name: (person: string) =
   const these = threads.map(({ thread, kind, title, others = [], seated = 1 }) => {
     const who = among(others, seated - 1, name);
     const sits = kind === "pair" ? `With ${who ?? "one person"} alone` : `Group with ${who ?? "nobody else"}`;
-    // The marks around a title are in none.
-    const seen = titled(title);
-    const called = seen === undefined ? undefined : shortened(seen).replace(/[“”„‟"]/g, "'");
-    return { thread, words: called === undefined ? sits : `${sits}: “${called}”` };
+    const called = quoted(title);
+    return { thread, words: called === undefined ? sits : `${sits}: ${called}` };
   });
   told(these, ({ thread }) => `, begun ${begun(thread)}`);
   return these.map(({ thread, words }) => [thread, words]);
@@ -117,5 +119,5 @@ export function apart(choices: readonly Choice[], own: readonly string[]): reado
   return read.map(([of, words]) => [of, shown.get(of) ?? words]);
 }
 
-/** `credentials`, each by its id and its name, to choose one to share from: by its name, with a number where another reads alike. */
-export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, titled(name) ?? "No name"]), []);
+/** `credentials`, each by its id and its name, to choose one to share from: by its name between marks, with a number behind them where another reads alike. */
+export const lendable = (credentials: readonly Choice[]): readonly Choice[] => apart(credentials.map(([entry, name]) => [entry, quoted(name) ?? "No name"]), []);

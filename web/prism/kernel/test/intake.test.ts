@@ -941,9 +941,9 @@ test("the share form offers what can be shared and with whom by what each is cal
   assert.equal(dialog.open, false);
   await opensShare(home);
   // Only a key that no code sees can be shared, and two of one name are told apart. Nobody shares with themself.
-  assert.deepEqual(words("What"), [["", "Choose one"], [fixtureId("ent", 1), "OpenAI (1 of 2), sent to api.openai.com"], [fixtureId("ent", 2), "OpenAI (2 of 2), sent to api.openai.com"]]);
+  assert.deepEqual(words("What"), [["", "Choose one"], [fixtureId("ent", 1), "“OpenAI” (1 of 2), sent to api.openai.com"], [fixtureId("ent", 2), "“OpenAI” (2 of 2), sent to api.openai.com"]]);
   // One that the home would refuse as it is stands beside them with what it lacks, and what it never shares is not there.
-  assert.deepEqual(dialog.querySelectorAll("li").map((one) => one.textContent), ["Wide, sent to api.openai.com"]);
+  assert.deepEqual(dialog.querySelectorAll("li").map((one) => one.textContent), ["“Wide”, sent to api.openai.com"]);
   assert.match(dialog.textContent, /Name a path below \/ for it under Credentials first, such as \/v1\./);
   assert.doesNotMatch(dialog.textContent, /Seen|Bot/);
   assert.deepEqual(words("With"), [["person", "One person"], ["thread", "The members of a shared thread"], ["everyone", "Everyone in this CYFR"]]);
@@ -1056,6 +1056,26 @@ test("what the share form says is read once more as it is sent: what is gone or 
   assert.equal(shared(), 1);
 });
 
+test("a group is chosen as it is called, for everybody who sits there: who they are beyond those named is the home's card's to hold", async () => {
+  const { forms, dialog, home, submit, field, said } = forms_();
+  const seats = [2, 3, 4, 5].map((nth) => fixtureId("usr", nth));
+  const everyone = { "shared_thread.everyone": { everyone: { more: false, people: [ME, ...seats, fixtureId("usr", 6)].map((person, nth) => ({ person, name: `p${nth}` })) } } };
+  const group = (...others: (string | undefined)[]) => ({ ...everyone, ...threadsOf({ ...sits(1, { others, seated: 5 }), thread: LENT_IN }) });
+  void forms.share();
+  await opensShare(home, group(...seats));
+  field("What").value = LENT;
+  field("With").value = "thread";
+  field("With").dispatch("change");
+  field("Which thread").value = LENT_IN;
+  assert.match(field("Which thread").elements[1]?.textContent ?? "", /and 1 more$/);
+  assert.match(dialog.textContent, /Everybody who sits there can use it, named here or not/);
+  // The fourth of them is another by now. The thread is called as it was, and is what is asked for.
+  submit();
+  await opensShare(home, group(...seats.slice(0, 3), fixtureId("usr", 6)));
+  assert.equal(said(), "");
+  assert.deepEqual(home.sent.at(-1)?.args, { subject: LENT, audience: { thread: LENT_IN } });
+});
+
 test("the share form says what is missing where there is nothing to choose, and what could not be read", async () => {
   const { forms, dialog, home, field, labels } = forms_();
   const none = { entries: { entries: [], more: false } };
@@ -1068,7 +1088,7 @@ test("the share form says what is missing where there is nothing to choose, and 
   // With nothing but what has to be narrowed there is nothing to send, and it says what to do.
   void forms.share();
   await opensShare(home, { "vault.list": { entries: { more: false, entries: [{ entry: LENT, name: "Wide", kind: "api_key", hosts: ["a.example"], state: "live", shareable: "narrowed" }] } } });
-  assert.match(dialog.textContent, /^ShareNothing you have can be shared as it is\. .*Name a path below \/.*Wide, sent to a\.example/);
+  assert.match(dialog.textContent, /^ShareNothing you have can be shared as it is\. .*Name a path below \/.*“Wide”, sent to a\.example/);
   assert.deepEqual([labels(), dialog.querySelectorAll("button").map((made) => made.textContent)], [[], ["Close"]]);
   // Somebody alone here shares with nobody yet, and sits in no thread.
   void forms.share();

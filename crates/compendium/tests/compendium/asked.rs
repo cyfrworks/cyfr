@@ -2299,7 +2299,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("Credential", "My registry"),
                 (
                     whole,
-                    "Get this with the credential My registry: r:alice.weather at https://203.0.113.7:5000",
+                    "Get this with the credential “My registry”: r:alice.weather at https://203.0.113.7:5000",
                 ),
             ],
         ),
@@ -2314,7 +2314,7 @@ async fn a_card_shows_what_would_be_done() {
                 ("Credential", "The other one"),
                 (
                     whole,
-                    "Get this with the credential The other one: r:alice.weather at https://203.0.113.8",
+                    "Get this with the credential “The other one”: r:alice.weather at https://203.0.113.8",
                 ),
             ],
         ),

@@ -331,7 +331,8 @@ export class Forms {
    * thread's members, or everyone here. Each is chosen by what it is called.
    * All of it is read once more as the form is sent: where what was chosen is
    * gone, or is called something else by now, nothing is sent, and its person
-   * looks again.
+   * looks again. It is read as it is called: whoever sits in a thread and is not
+   * named may be another, and the home's own card is signed for all who do.
    */
   async share(called?: AbortSignal): Promise<Filled> {
     const before = this.#open;
@@ -348,7 +349,7 @@ export class Forms {
       const of = audience.value;
       this.status.textContent = "";
       if (of === "person") who.replaceChildren(held?.person.length ? field("Who", person) : el("p", {}, "Nobody else is here yet."));
-      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Whoever joins a group later can use it too, and reads what you call it then.")] : [el("p", {}, "You sit in no shared thread.")]));
+      else if (of === "thread") who.replaceChildren(...(held?.thread.length ? [field("Which thread", thread), el("p", {}, "Everybody who sits there can use it, named here or not, and so can whoever joins a group later. They read what you call it.")] : [el("p", {}, "You sit in no shared thread.")]));
       else who.replaceChildren();
     };
     const shows = (now: Shareable) => {

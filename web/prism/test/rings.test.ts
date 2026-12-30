@@ -334,8 +334,8 @@ test("a share is made in the kernel's form, with the audience its person chose, 
   const [what, , who] = form.querySelectorAll("select") as [FakeElement, FakeElement, FakeElement];
   // The one is offered by its name, as is whoever else is here. The other is shown with what it lacks, and the home refuses it before anybody signs.
   const offered = new Map(what.elements.map((option) => [option.getAttribute("value"), option.textContent]));
-  assert.deepEqual([offered.get(subject), offered.has(unbounded), who.elements[1]?.textContent], ["Lent, sent to lent.example", false, "@bob"]);
-  assert.match(form.textContent, /Name a path below \/ .*Wide, sent to wide\.example/);
+  assert.deepEqual([offered.get(subject), offered.has(unbounded), who.elements[1]?.textContent], ["“Lent”, sent to lent.example", false, "@bob"]);
+  assert.match(form.textContent, /Name a path below \/ .*“Wide”, sent to wide\.example/);
   const refused = await first.confirmations.call("share.create", { subject: unbounded, audience: { person: OTHER_PERSON } });
   assert.equal("refusal" in refused && refused.refusal.reason, "credential_unbounded");
   what.value = subject;

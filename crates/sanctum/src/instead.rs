@@ -13,6 +13,7 @@ use prima::confirm::{Detail, MAX_ITEMS};
 use prima::teller::CredentialKind;
 use prima::{Class, Reason, Refusal};
 
+use crate::called;
 use crate::cards::Also;
 use crate::deck::{self, Goes, Stands, inert};
 use crate::grants;
@@ -225,7 +226,7 @@ pub(crate) fn instead(
     }
     // What is shown leaves out what nobody would see: it is held to as kept.
     let kept: Vec<_> = was.iter().map(|it| (it.name, it.items.clone())).collect();
-    let of = format!("{}. {fate}", inert(&held.name));
+    let of = format!("{}. {fate}", called::name(&held.name));
     let mut shown = vec![Also::says("was_called", "Takes the place of", of)];
     shown.extend(was.into_iter().map(Was::shown));
     Stands::of(shown, &(held.id, &held.name, kept))
