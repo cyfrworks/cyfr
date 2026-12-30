@@ -30,18 +30,19 @@ use prima::teller::{
 };
 use prima::{
     AthanorId, CardId, Catalog, Class, EntryId, EntryRef, GateRejection, Generation, Ingress, Mark,
-    OpDecl, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet, SessionId,
-    ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
+    OpDecl, OpName, Operation, PersonId, Reason, Refusal, Revision, RunId, ScopeId, ScopeSet,
+    SessionId, ShareId, SharedThreadId, Stage, StandingId, StreamDecl, TurnId,
 };
 
 use crate::cards::{
-    Allowed, Also, Arguments, Attachable, Called, Checked, Confirmed, Disclosure, Line, LineKind,
-    preview, unshowable,
+    Allowed, Arguments, Attachable, Called, Checked, Confirmed, Content, Defining, Definition,
+    Disclosure, Line, LineKind, preview, unshowable,
 };
 use crate::custody::{
     Attempt, Begun, Body, Courier, Exchanged, GrantStep, Granted, Kept, NOT_ITS_ANSWER, Raw,
     Reader, Renewal, Reply, Rest, SOCKET_OVER, Said,
 };
+use crate::deck;
 use crate::events::StandingChange;
 use crate::gate::{
     Admission, Basis, Caller, Ended, Execution, Footing, Found, Going, IDEMPOTENCY_RETENTION_MS,
@@ -51,8 +52,8 @@ use crate::gate::{
 use crate::live::Live;
 use crate::people::Freshness;
 use crate::ports::{
-    Chats, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers, Logged, Place,
-    Ports, Subscribe, ToolFacts, ToolProxy,
+    Chats, Definitions, DirectoryTransport, Dispatch, EntryFacts, ExecutionFences, Handlers,
+    Logged, Place, Ports, Subscribe, ToolFacts, ToolProxy,
 };
 use crate::rows::{AthanorState, StandingState};
 use crate::source::{Items, Source};
@@ -411,6 +412,13 @@ struct Raised {
     state: Signing,
 }
 
+impl Raised {
+    /// Whether it was raised for the very call `met`.
+    fn is_for(&self, person: PersonId, met: &Met) -> bool {
+        self.person == person && self.named == met.named && self.digest == met.digest
+    }
+}
+
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Signing {
     Open,
@@ -441,33 +449,29 @@ impl Signatures {
     }
 
     /// Whether `met` is the very call its card was signed for, used or not.
-    /// One that is not signed yet is asked for again by the same card, and
-    /// any other call by a card of its own.
+    fn lets_on(&self, person: PersonId, met: &Met) -> bool {
+        lock(&self.0).iter().any(|it| {
+            it.is_for(person, met) && Some(it.card) == met.confirmation && it.state != Signing::Open
+        })
+    }
+
+    /// A call that is not signed for yet is asked for again by the same card,
+    /// and any other by a card of its own.
     fn hold(
         &self,
         person: PersonId,
         decl: &'static OpDecl,
         met: &Met,
-        asked: Arguments<'_>,
-        also: Vec<Also>,
+        asked: Content<'_>,
     ) -> Result<(), GateRejection> {
         let mut cards = lock(&self.0);
-        let same =
-            |it: &&Raised| it.person == person && it.named == met.named && it.digest == met.digest;
-        let mut waiting = cards.iter().filter(same);
-        if let Some(named) = met.confirmation
-            && waiting
-                .clone()
-                .any(|it| it.card == named && it.state != Signing::Open)
-        {
-            return Ok(());
-        }
-        if let Some(open) = waiting.find(|it| it.state == Signing::Open) {
+        let waits = |it: &&Raised| it.is_for(person, met) && it.state == Signing::Open;
+        if let Some(open) = cards.iter().find(waits) {
             return Err(GateRejection::confirm(open.card));
         }
         let home = Home::parse(HOME).expect("a test's home is one");
-        let preview = preview(home, ATHANOR.to_owned(), decl, asked, &Called::new(), also)
-            .map_err(|why| unshowable(&why))?;
+        let preview =
+            preview(home, ATHANOR.to_owned(), decl, asked).map_err(|why| unshowable(&why))?;
         let card = CardId::mint(1, numbered(cards.len() as u64));
         cards.push(Raised {
             card,
@@ -671,18 +675,33 @@ impl Judge for Allow {
         core: &'a Arc<Core>,
         decl: &'static OpDecl,
         met: &'a Met,
-        found: &'a Found,
+        basis: &'a Basis,
         asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
-        let signed = match &self.signatures {
-            None => Ok(()),
+        let Some(signatures) = &self.signatures else {
+            return Box::pin(async { Ok(()) });
+        };
+        Box::pin(async move {
+            let found = &basis.found;
+            // The very call that was signed for goes on, as in a home.
+            if signatures.lets_on(found.person, met) {
+                return Ok(());
+            }
             // A card shows what a home's own does: what its owner makes of
             // the arguments beside them.
-            Some(signatures) => crate::handlers::shown_too(core, found, decl, asked)
-                .map_err(GateRejection::from)
-                .and_then(|also| signatures.hold(found.person, decl, met, asked, also)),
-        };
-        Box::pin(async { signed })
+            let also = crate::handlers::shown_too(core, found, decl, asked)?;
+            let (held, basis, members) = (core.clone(), basis.clone(), asked.0.clone());
+            let first = core
+                .store
+                .read(move |tx| deck::defining(&held, tx, &basis, decl, Arguments(&members)));
+            let asked = Content {
+                args: asked,
+                called: &Called::new(),
+                first: first.await?.first,
+                also,
+            };
+            signatures.hold(found.person, decl, met, asked)
+        })
     }
 
     fn open(
@@ -865,7 +884,7 @@ impl Judge for Refuse {
         _core: &'a Arc<Core>,
         _decl: &'static OpDecl,
         _met: &'a Met,
-        _found: &'a Found,
+        _basis: &'a Basis,
         _asked: Arguments<'a>,
     ) -> BoxFuture<'a, Result<(), GateRejection>> {
         Box::pin(async { Err(self.why.clone().into()) })
@@ -1337,6 +1356,9 @@ pub struct Parts {
     pub fences: Arc<dyn ExecutionFences>,
     pub entries: Arc<dyn EntryFacts>,
     pub tools: Arc<dyn ToolProxy>,
+    /// Every change shows its arguments alone, until a test gives its
+    /// crate's.
+    pub definitions: Arc<dyn Definitions>,
     pub directory: Arc<dyn DirectoryTransport>,
     /// The usual, until a test says another.
     pub freshness: Freshness,
@@ -1360,6 +1382,7 @@ impl Default for Parts {
             fences: Arc::new(Fences::default()),
             entries: Arc::new(Nothing),
             tools: Arc::new(Nothing),
+            definitions: Arc::new(Nothing),
             directory: Arc::new(Nothing),
             freshness: Freshness::default(),
             custody: FakeCustody::default().custody(),
@@ -1392,6 +1415,7 @@ impl Parts {
             fences: self.fences,
             entries: self.entries,
             tools: self.tools,
+            definitions: self.definitions,
             handlers: self.handlers,
             directory: self.directory,
             freshness: self.freshness,
@@ -1446,6 +1470,18 @@ impl ToolProxy for Nothing {
         _tool: &str,
     ) -> Result<Option<ToolFacts>, Refusal> {
         Ok(None)
+    }
+}
+
+impl Definitions for Nothing {
+    fn shows(
+        &self,
+        _rows: &arca::AthanorRead<'_, '_>,
+        _operation: &OpName,
+        _args: &str,
+        _lost: &dyn Fn(&Definition) -> Result<Vec<EntryId>, Refusal>,
+    ) -> Result<Defining, Refusal> {
+        Ok(Defining::default())
     }
 }
 

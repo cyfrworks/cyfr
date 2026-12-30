@@ -162,7 +162,7 @@ Every authenticated refusal is recorded in SQLite, of an unrecorded read too (30
 
 **Whoever the home does not know takes none of its storage.** Their refusals, and their tries at signing in, at a code, at a token, and at a delivery, are counted in memory alone, whether or not the home has room. A wrong pairing code also adds to the five that end that pairing, in the row the pairing has. Of each kind of try the home counts at most 4,096 strangers at once. Past that, whoever tried least is forgotten: nobody is kept out by how many others there are, and more than that many together are held to no limit each.
 
-**What a restart forgets.** The rates of the present minute, for people and strangers alike, and the hour's budgets are in memory, so a home that opens again counts from nothing. A home that closes writes down what it only counted, and tries for five seconds where that fails. One that still could not says so in its log. It loses that count since the last hour, as one that is killed does, and never a decision about what was taken away.
+**What a restart forgets.** The rates of the present minute, for people and strangers alike, and the hour's budgets are in memory, so a home that opens again counts from nothing. A home that closes writes down what it only counted, with what was still on its way, and has five seconds for it. One that could not says so in its log. It loses that count since the last hour, as one that is killed does, and never a decision about what was taken away.
 
 **Re-verification at commit.** Admission and execution happen at distinct times. `Admitted::enter` re-reads the caller's standing revision inside the write transaction and fails if it changed. For external effects (outbound HTTP, starting a run), the module commits an intent row under the same check before executing the side effect.
 
@@ -281,6 +281,8 @@ A fresh confirmation is an account-key signature over the digest of the stored c
 | Erasing an archived athanor or its disk storage | Irreversible data destruction |
 
 This table is immutable across all homes—no setting disables any row. Each catalog operation declares its row via the `fresh` field; modifying `fresh` requires amending this table.
+
+**A change of a program or tool server shows what it adds.** *(Not built yet for a program, whose card shows what it is given and nothing of what it was.)* What is allowed anew stands first on the card, each part whole and apart from the next, and is never counted in place of being shown. What leaving something out allows is said too, and how each part that changes stood until now. A credential the person took back, or changed since, is given again only by a card that says so. It gives the credential that stood there as it was raised, and none that was entered or authorized in its place since. What the card said, and that, is checked again in the transaction that makes the change, and where either is so no more nothing is changed. The card is for the revision it was made from and for no other thing of that name: removing the thing withdraws what waits to be signed for it and ends what was signed and not used ([sanctum.md](modules/sanctum.md) §4.10, [opus.md](modules/opus.md) §4.9).
 
 ## 7. What a turn has read, and who may hear it
 

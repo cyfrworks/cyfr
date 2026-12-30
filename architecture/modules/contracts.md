@@ -200,7 +200,7 @@ Every catalog file enforces eight structural invariants:
 1. Every name has the form `family.action`, is lowercase and globally unique, and carries the same meaning for every caller.
 2. Each family belongs to exactly one crate. Only that crate's owner modifies its catalog file.
 3. Every object schema is closed (`additionalProperties: false`), and every string, list, and number declares explicit bounds.
-4. An omitted optional argument leaves the current value unchanged. `null` is rejected unless the schema explicitly defines what clearing it means.
+4. An omitted optional argument leaves the current value unchanged, unless the operation replaces a whole definition. There it means what it means for a new one, and the family has a read, `<family>.inspect`, on the `external` plane alone. It answers the definition in the `$defs` the change takes, with the `revision` that goes back as `seen` and that nothing else of its person's ever had, and names a credential by its entry. *(Not built yet for `program`, `schedule`, and `feed`.)* `null` is rejected unless the schema explicitly defines what clearing it means.
 5. An operation returns one of its declared answer variants. Refusals are never modeled as answer variants.
 6. `words` holds every user-facing sentence for the operation, both inside and outside system cards. Surfaces add no copy of their own.
 7. Any destructive operation names its target: it declares a `resource`, and the argument that holds it is required.

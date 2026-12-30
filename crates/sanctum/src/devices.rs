@@ -14,6 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use arca::{Head, Lane, WallTime, WriteTx};
 use ed25519_dalek::SigningKey;
+use prima::confirm::Detail;
 use prima::device::Id;
 use prima::device::cert::{Certificate, Held, Terms};
 use prima::device::proof::{Binding, Challenge, NONCE_BYTES, Proof, Purpose};
@@ -589,7 +590,7 @@ pub(crate) fn confirming(
     let named = name.map(|value| Also {
         name: "name",
         label: "Name",
-        value,
+        value: Detail::Text(value),
     });
     Ok(named.into_iter().collect())
 }
