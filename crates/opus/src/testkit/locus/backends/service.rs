@@ -1937,7 +1937,7 @@ impl Service {
         // told of it reads no more.
         let is_over = running.stage >= Stage::Ended;
         if is_over && !running.output.is_past(reading.past(after)) {
-            reading.ended = Some(running.ended);
+            reading.ended = Some(running.ended.clone());
         }
         Some(Ok(reading))
     }
@@ -2102,7 +2102,7 @@ fn mapped(reading: &Reading<Vec<u8>>, read: impl Fn(&[u8]) -> String) -> Reading
         entries: entries.collect(),
         dropped: reading.dropped,
         refused_hosts: reading.refused_hosts.clone(),
-        ended: reading.ended,
+        ended: reading.ended.clone(),
     }
 }
 
