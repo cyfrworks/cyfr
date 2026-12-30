@@ -262,7 +262,9 @@ export class Page implements View {
       const isUnderWay = before !== undefined && before.ended === undefined;
       if (isUnderWay) before.tells.add(tell);
       send.disabled = isLive || isUnderWay;
-      late.textContent = isLive || !before ? "" : isUnderWay ? "What you sent before you closed this is not answered yet. It can be sent again once it is." : `What you sent before you closed this: ${before.ended}`;
+      // What was said here stays until this form is sent again or closed.
+      if (isLive) late.textContent = "";
+      else if (before) late.textContent = isUnderWay ? "What you sent before you closed this is not answered yet. It can be sent again once it is." : `What you sent before you closed this: ${before.ended}`;
       if (!isUnderWay && folded.open && folded.isConnected) sent.delete(key);
       return folded.isConnected;
     };
@@ -349,6 +351,7 @@ export class Page implements View {
       attempt++;
       isLive = filling.inert = false;
       stands();
+      late.textContent = "";
       tell();
     };
     const close = () => {
