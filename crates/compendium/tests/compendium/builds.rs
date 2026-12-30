@@ -1443,6 +1443,7 @@ impl Live {
             from: None,
             functions: None,
             log: None,
+            webhook: None,
         };
         let call = self.admits::<EntryInspect>(args).await;
         let answer = EntryHandlers::inspect(&*self.compendium, call).await;
