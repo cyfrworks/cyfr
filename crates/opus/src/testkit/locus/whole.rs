@@ -193,7 +193,7 @@ impl FakeLocus {
         lock(&self.0.plays).insert(reagent.to_owned(), play);
     }
 
-    /// The service its homes' programs run on. A brain or a browser of one
+    /// The service its homes' programs run on. A brain of one
     /// is played with `testkit::programs`.
     pub fn backends(&self) -> &FakeBackends {
         &self.0.backends

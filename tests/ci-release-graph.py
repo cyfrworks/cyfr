@@ -251,6 +251,10 @@ echo "version=$declared" >> "$GITHUB_OUTPUT"
 # release.json for GoReleaser to publish as the release's notes.
 NOTE_CHECK_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release-note.md"'
 NOTE_WRITE_RUN = 'scripts/ci/release-note.sh "$GITHUB_REF_NAME" "$GITHUB_SHA" "$RUNNER_TEMP/release/notes.md"'
+PRISM_KERNEL_RUN = (
+    'python3 -I scripts/ci/release-prism-kernel.py "$REGISTRY/cyfr@$(cat "$RUNNER_TEMP/merged/cyfr/digest")" '
+    '"$RUNNER_TEMP/release/prism-kernel.js"'
+)
 
 # The images. The home's and Locus's are built from the tree, and the
 # hosting machine's on the home's, given the hosting program as a build
@@ -286,8 +290,9 @@ IS_PUSHED = {
     "run": 'scripts/ci/scanned-is-pushed.sh "$SCANNED" "$PUSHED" "$DIGEST"\nmkdir -p digest\necho "$DIGEST" > "digest/$ARCH"\n'
            'echo "- $ARCH: \\`$PUSHED@$DIGEST\\`" >> "$GITHUB_STEP_SUMMARY"\n'}
 BOOTS = {"env": {"IMAGE": "${{ matrix.image }}", "LOADED": LOADED}, "run": 'scripts/ci/image-boots.sh "$IMAGE" "$LOADED"'}
-BROWSER = {"if": IS_LOCUS + " && matrix.arch == 'arm64'", "env": {"LOADED": LOADED},
-           "run": 'python3 tests/locus-backends-image/browser.py --first-start "$LOADED"'}
+
+NAMESAKES = {"if": IS_LOCUS, "env": {"LOADED": LOADED},
+             "run": 'python3 tests/locus-backends-image/kept_home.py --namesakes "$LOADED"'}
 
 
 # What a later job reads is there for as long as GitHub lets a run's failed
@@ -321,6 +326,7 @@ NAME_RUN = 'scripts/ci/tag-image.sh "$IMAGE" "$GITHUB_REF_NAME" "$(cat merged/di
 # Both signatures run through scripts/ci/retry.sh: a keyless signing is
 # safe to repeat, and a transparency log too slow to answer fails one run.
 SCAFFOLD_GLOB = "cyfr-scaffold.tar.gz"
+PRISM_KERNEL_GLOB = "{{ .Env.RELEASE_MANIFEST_DIR }}/prism-kernel.js"
 SCAFFOLD_RUN = """set -euo pipefail
 cyfr=$(cat "$RUNNER_TEMP/merged/cyfr/digest")
 locus=$(cat "$RUNNER_TEMP/merged/cyfr-locus/digest")
@@ -375,7 +381,7 @@ JOBS = {
         {"id": "apt-key", "if": IS_LOCUS, "run": APT_KEY_RUN},
         build(file="${{ matrix.file }}", **{
             "build-args": "${{ " + IS_LOCUS + " && format('APT_REFRESH={0}', steps.apt-key.outputs.key) || '' }}"}),
-        SCAN, IS_PUSHED, BOOTS, BROWSER, HAND_ON,
+        SCAN, IS_PUSHED, BOOTS, NAMESAKES, HAND_ON,
     ], "${{ matrix.runner }}", strategy={"matrix": {
         "image": list(IMAGES), "arch": ARCHES, "include": MACHINES + [{"image": i, "file": f} for i, f in IMAGES.items()]}}),
     "hosting": on_a_runner([TAG_JOB, "images"], {"contents": "read", "packages": "write"}, [
@@ -405,7 +411,7 @@ JOBS = {
         {"uses": "sigstore/cosign-installer", "with": {"cosign-release": "v3.1.7"}},
         *[artifact_down(f"merged-{image}", "${{ runner.temp }}/merged/" + image) for image in ("cyfr", ENTERPRISE, "cyfr-locus")],
         {"run": SCAFFOLD_RUN}, {"run": MANIFEST_RUN}, {"run": VALIDATE_RUN}, MAY_RELEASE, {"run": SIGN_RUN}, {"run": NOTE_WRITE_RUN},
-        GORELEASER_STEP,
+        {"run": PRISM_KERNEL_RUN}, GORELEASER_STEP,
         {"uses": "actions/attest-build-provenance", "with": {"subject-path": "apps/codex/dist/checksums.txt"}},
         {"id": "hash", "env": {"ARTIFACTS": "${{ steps.goreleaser.outputs.artifacts }}"}, "run": HASH_RUN},
     ], when=FOR_A_TAG, outputs={"hashes": "${{ steps.hash.outputs.hashes }}"}),
@@ -897,6 +903,7 @@ ATTACHED = [
     "../../scripts/install.sh",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json",
     "{{ .Env.RELEASE_MANIFEST_DIR }}/release.json.sigstore.json",
+    PRISM_KERNEL_GLOB,
 ]
 # GoReleaser refuses a dirty tree, so what the job writes into the
 # checkout before it runs is ignored by git.
@@ -930,8 +937,8 @@ def check_goreleaser(config):
     # The scaffold names the images a CYFR runs, and is fetched by its
     # checksum: it is in the signed checksums.
     summed = [e.get("glob") for e in (config.get("checksum") or {}).get("extra_files") or []]
-    if summed != [SCAFFOLD_GLOB]:
-        return f".goreleaser.yml's checksums sum {summed}, not exactly {SCAFFOLD_GLOB}"
+    if summed != [SCAFFOLD_GLOB, PRISM_KERNEL_GLOB]:
+        return f".goreleaser.yml's checksums sum {summed}, not the scaffold and browser kernel"
     # A release has nothing for Homebrew, whose tap this workflow holds no
     # token of.
     for key in ("homebrew_casks", "brews"):
@@ -2620,7 +2627,8 @@ MUTANTS = [
     ("an APT_REFRESH step after the build", move_step("images", KEY, None)),
     ("an exit before the APT_REFRESH key", replace_in_step("images", KEY, "apt_key=", "exit 0\napt_key=")),
     ("the APT_REFRESH key overwritten after it", replace_in_step("images", KEY, '"$GITHUB_OUTPUT"', '"$GITHUB_OUTPUT"\necho "key=2026-01-01" >> "$GITHUB_OUTPUT"')),
-    ("the browser unproved on arm64", remove_step("images", "browser.py")),
+    ("whose programs run in Locus unproved", remove_step("images", "kept_home.py")),
+    ("whose programs run in Locus proved on arm64 alone", put_on("images", "kept_home.py", if_=IS_LOCUS + " && matrix.arch == 'arm64'")),
     # The hosting machine's image.
     ("the hosting machine's image beside the home's", needs_dropped("hosting", "images")),
     ("the hosting machine's image on the home's of another release",
@@ -2741,7 +2749,7 @@ CI_BUILD_MUTANTS = [
     ("the older home's image made with a plain docker build", built_otherwise(
         "suites.yml", "update-old-home", run="docker build -t cyfr:old .")),
     ("the arm64 Locus image made with docker buildx build", built_otherwise(
-        "locus-arm64.yml", "pinned-programs", run="docker buildx build --load -f Dockerfile.locus -t cyfr-locus:ci .")),
+        "locus-arm64.yml", "image", run="docker buildx build --load -f Dockerfile.locus -t cyfr-locus:ci .")),
     ("another action that builds an image", lambda workflows, actions: actions.update(
         planted={"runs": {"using": "composite", "steps": [{"uses": "docker/build-push-action@v7"}]}})),
     ("the action's key the UTC date", action_key(lambda s: s.update(run=s["run"].replace("$(scripts/apt-key.sh)", "$(date -u +%F)")))),
@@ -2868,6 +2876,7 @@ def attach(change):
 
 GORELEASER_MUTANTS = [
     ("the scaffold not summed", lambda c: c["checksum"].pop("extra_files")),
+    ("the browser kernel not summed", lambda c: c["checksum"]["extra_files"].pop()),
     ("a file more summed", lambda c: c["checksum"]["extra_files"].append({"glob": "dist/other"})),
     ("the changelog disabled", lambda c: c.update(changelog={"disable": True})),
     ("the changelog disabled by a template", lambda c: c.update(changelog={"disable": "{{ true }}"})),

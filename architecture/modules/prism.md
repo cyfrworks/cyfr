@@ -6,7 +6,7 @@
 
 ## 1. Purpose and non-goals
 
-Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
+Prism is CYFR's client: one TypeScript application and canvas renderer, run by one of two trusted hosts. The native host is a Tauri 2 program for macOS, Windows, Linux, iOS, and Android *(no release ships it; platform key stores, lock watch, user presence, mobile targets, embedded documents, plugins, packaging, and updates are Not built yet)*. The browser host is a small document a home serves at its own origin, so a person joins a shared thread from a link with nothing installed. Both hosts run the same application bundle, the application serves one home at a time, and it reaches that home only through its host.
 
 | Layer | What it is | Holds | Trusts |
 |---|---|---|---|
@@ -17,7 +17,7 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 **Owns**
 
-- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update.
+- **The native host (`apps/prism/`):** `/sync` and `system.cards` for every enrolled home, the switcher between them, the `cyfr-device/v1` channel, the device key and its user-presence check, secret sealing, asset reads, the system surface, packaging, and update *(state machines, device challenge/proof helpers, and shell window/command boundaries are built; platform key stores, lock watch, user presence, the client `/device/websocket` and unlock-ticket flow, live transport wiring, embedded documents, mobile targets, packaging, and updater are Not built yet)*.
 - **The browser host (`web/prism/kernel/`):** the session cookie's origin, `/sync`, the system surface as a top-layer dialog, secret sealing, asset reads, and the passkey redirect.
 - **The application (`web/prism/app/`):** every page a person works in, and the client-side renderer of a thread's canvas: 2D board, structured surfaces, and 3D viewport.
 - **The `HostBridge` seam** between them (§3.1).
@@ -36,45 +36,47 @@ Everything a model, a reagent, or another person contributes to a thread reaches
 
 | Property | Value |
 |---|---|
-| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` |
+| Native binary | `prism` (shipped as the CYFR app), Tauri 2: desktop `.dmg`, `.msi`, `.deb`/`.rpm`; mobile `.ipa`, `.aab`/`.apk` *(packaging, mobile targets, and shipping: Not built yet; `bundle.active` is `false` and handheld builds are refused at compile time)* |
 | Native source | `apps/prism/`, its own Cargo workspace and lockfile, outside the home's |
 | Web source | `web/prism/kernel/`, `web/prism/app/` |
-| Browser delivery | Static, content-hashed assets embedded in `cyfrd`: `/_k/<hash>.js` (kernel), `/_app/<hash>/*` (application), served immutable |
-| Native delivery | The same `app/` build and the kernel's system document, embedded in the signed binary. A home never supplies code to a native client. |
+| Browser delivery | `cyfrd` loads and verifies `/_k/<hash>.js` (kernel) and `/_app/<hash>/*` (application) at startup, then serves them as immutable assets |
+| Native delivery | The same `app/` build and the kernel's system document, embedded in the signed binary *(Not built yet — `apps/prism/shell/documents/` holds empty placeholders)*. A home never supplies code to a native client. |
 | Rendering engines | WebKitGTK (Linux), `WKWebView` (macOS, iOS), WebView2 (Windows), Android System WebView on Android 12 (API 31) or later; Chromium, Firefox, and WebKit browsers for the browser host |
 | Enforced budgets | `app/` first load ≤ 300 kB gzip and its lazy 3D chunk ≤ 800 kB gzip (**Default**) |
 | Application framework | **Default:** Preact with signals; **override:** any framework, as nothing outside `app/` depends on it |
 
 ```
 apps/prism/
-  host/        prism-host   Rust library. /sync, homes, device channel, sign-in, key holder and presence
-                            traits, intake sealing, presentation ledger, asset broker, bridge router.
+  host/        prism-host   Rust library. /sync, homes, device-proof helpers, sign-in, key holder and presence
+                            traits, intake sealing, presentation ledger, asset broker, bridge router
+                            (client /device/websocket and unlock-ticket flow: Not built yet).
                             No Tauri type, no window.
-  shell/       prism        The Tauri 2 program: windows, capability files, commands, updater, sidecar.
-                            gen/apple, gen/android.
-  platform/    prism-platform   Key stores, user presence, and the handheld system surface:
-                            Rust with Swift (iOS, macOS) and Kotlin (Android).
+  shell/       prism        The Tauri 2 program: desktop windows, capability files, commands (starts with
+                            refusing stubs in `absent::parts()`; updater, sidecar, and mobile
+                            gen/apple, gen/android are Not built yet).
+  platform/    prism-platform   (Not built yet) Key stores, user presence, and the handheld system
+                            surface: Rust with Swift (iOS, macOS) and Kotlin (Android).
 web/prism/
-  kernel/      Zero runtime dependencies. Two entries: browser.ts (the kernel document) and
-               system.ts (the system document a native host shows).
+  kernel/      Zero runtime dependencies. Browser entry: main.ts (the kernel document);
+               system.ts (the native system document) is Not built yet.
   app/         The application. src/gen/ (generated client), src/canvas/ (renderer), test/.
 ```
 
 | Package | May depend on | Never depends on |
 |---|---|---|
 | `prism-host` | `prima` (codecs and pure rules), its own generated files, the I/O and crypto crates on its reviewed list | Any other home crate; Tauri; any windowing or WebView crate |
-| `prism-platform` | `prism-host`'s traits; OS frameworks | `prima` directly; the application |
-| `prism` (shell) | `prism-host`, `prism-platform`, Tauri, and these first-party plugins at exact versions: `updater`, `deep-link`, `single-instance`, `opener`, `dialog` | Any other plugin; any plugin permission granted to a WebView (§5.2) |
+| `prism-platform` *(Not built yet)* | `prism-host`'s traits; OS frameworks | `prima` directly; the application |
+| `prism` (shell) | `prism-host`, Tauri, and *(Not built yet)* `prism-platform` plus these first-party plugins at exact versions: `updater`, `deep-link`, `single-instance`, `opener`, `dialog` | Any other plugin; any plugin permission granted to a WebView (§5.2) |
 | `kernel/` | Its own files and `kernel/src/gen/` | Any npm package at runtime; `app/` |
 | `app/` | npm packages on its pinned list; `app/src/gen/` | `kernel/`; any Tauri API outside `src/host/tauri.ts`; any browser network or storage API |
 
-`prism-host` forbids `unsafe`; `prism-platform` confines it to the OS key-store and view bindings. The pure device codecs (`cyfr-device/v1`, certificates, proofs, unlock) live in `prima`, so Sanctum and the host read one implementation.
+`prism-host` forbids `unsafe`; `prism-platform` *(Not built yet)* confines it to the OS key-store and view bindings. The pure device codecs (`cyfr-device/v1`, certificates, proofs, unlock) live in `prima`, so Sanctum and the host read one implementation.
 
 **Workspace rules for `apps/prism/`.** The workspace stands apart because Tauri's dependency tree, mobile targets, and platform code have no place in `cyfrd`'s lockfile or layer check. It is held to its own contract:
 
 - **One edge into the home's workspace.** `prism-host` depends on `prima` by path and on nothing else there. The edge is an entry of the workspace check's roster ([ARCHITECTURE.md](../ARCHITECTURE.md) §2.2), and a change to `prima` runs this workspace's tests.
 - **Locked and reviewed.** `Cargo.lock` is committed and every build passes `--locked`. `deny.toml` admits crates.io alone, no git source, the home workspace's license list, and no open advisory. The lint table and `rust-version` equal the home workspace's; the workspace check compares them.
-- **Platform code.** Gradle runs with dependency verification and a lockfile. The Swift targets use no third-party package.
+- **Platform code** *(Not built yet)*. Gradle runs with dependency verification and a lockfile. The Swift targets use no third-party package.
 - **The web side.** `package-lock.json` is committed and builds run `npm ci`. `app/`'s runtime dependency list and its build inventory (§5.3) change only by review.
 - **Generated files.** `contracts-gen` writes `apps/prism/host/src/gen/` (the `kernel_only` list, the `door: http` list, the catalog digest). The lane classifier sorts each fragment by its owning family ([VERIFICATION.md](../VERIFICATION.md) §6.1).
 
@@ -167,7 +169,7 @@ No message carries HTML for a host to render, a credential, a card's content, or
 
 ### 3.2 The system port: native host ↔ system document
 
-The native host renders nothing itself. It shows the kernel's system document (`system.ts`) in a surface the application cannot reach (§4.5) and speaks to it over a private port, pinned by `contracts/vectors/system_port.json`:
+The native host renders nothing itself. It shows the kernel's system document (`system.ts`, *(Not built yet)*) in a surface the application cannot reach (§4.5) and speaks to it over a private port, pinned by `contracts/vectors/system_port.json`:
 
 ```ts
 type Showing  = { token: string; seq: number; home: HomeFace | null };  // token: 32 random bytes, base64url, one use
@@ -243,19 +245,19 @@ A `submit` that is not its page's shape, names another page than the one present
 
 1. `GET /` (or `/login`, `/setup`, `/invite`) returns the kernel document: static markup, one script, no user data.
 2. The kernel opens `/sync` and sends `hello`. With a session the home answers `ready`; without one it answers `revoke {reason: "no_session"}` and the kernel shows sign-in.
-3. Sign-in runs on the account pages. Only the kernel reads the return fragment and exchanges it for an `HttpOnly`, `SameSite=Strict`, host-only cookie.
+3. Sign-in runs on the account pages. Only the kernel reads the return fragment, at `/login` alone, and exchanges it for an `HttpOnly`, `SameSite=Strict`, host-only cookie. A tab that left with a setup token or an invitation code and comes back with nothing signed, as when its person took longer to get an `@name` than a request lasts, offers the same door again: the tab keeps the word, through a reload too, until that door is handed it or `/` is opened. The word it kept is offered once the home has said that nobody is signed in, since a browser may bring back a tab's storage as it was before the word was used. A page the browser brings back from its memory loads again.
 4. Once `ready` agrees (§4.4), the kernel subscribes to `system.cards`, loads `/_app/<app>/` into its sandboxed frame, and transfers the port. A later `ready` naming a new `app` hash reloads the frame once nothing is presented.
 
-**Native host.** One app holds one account, for every home it enrolls. Nothing below happens while the app is signed out (§4.2).
+**Native host.** *(Live native boot is Not built yet: `prism-host` holds the sign-in state machine, `cyfr-device-proof/v1` challenge/proof helpers, and per-home `/sync` and session state, while the client flow for `/device/websocket` and redeeming an unlock ticket at `POST /auth/device/complete`, live `Transport` wiring, and the embedded bundle are Not built yet.)* One app holds one account, for every home it enrolls. Nothing below happens while the app is signed out (§4.2).
 
 1. **Account.** With no account, or signed out, the host shows sign-in on the system surface and runs §4.2. It goes on only once that ends signed in.
-2. **A home.** The host reads `data-account-directory` from the home's `GET /login` without running script and refuses a home whose directory is not the account's. It dials `/device/websocket`: a first `hello` brings the key, its `holder_kind`, and any setup token or invitation code, the device signs the home's sign-in request, and admission issues its certificate. Later connections present the certificate and a proof.
-3. **A session.** Over the device channel the host calls `session.unlock`, posts the one-use ticket to `POST /auth/device/complete` itself, and keeps the resulting session in process memory. It dials `/sync` under that session with the home's exact `Origin`. The session lasts while the channel is held and refreshed, and lapses within 60 s of the key becoming unavailable (§4.9).
+2. **A home** *(client `/device/websocket` flow: Not built yet; `prism-host` provides `cyfr-device-proof/v1` challenge/proof helpers)*. The host reads `data-account-directory` from the home's `GET /login` without running script and refuses a home whose directory is not the account's. It dials `/device/websocket`: a first `hello` brings the key, its `holder_kind`, and any setup token or invitation code, the device signs the home's sign-in request, and admission issues its certificate. Later connections present the certificate and a proof.
+3. **A session** *(client `session.unlock` and `POST /auth/device/complete` redemption: Not built yet)*. Over the device channel the host calls `session.unlock`, posts the one-use ticket to `POST /auth/device/complete` itself, and keeps the resulting session in process memory. It dials `/sync` under that session with the home's exact `Origin`. The session lasts while the channel is held and refreshed, and lapses within 60 s of the key becoming unavailable (§4.9).
 4. **The application.** Steps 2 and 3 run for every enrolled home, and each home's `/sync` and `system.cards` stay up whichever home is shown. The host creates the `main` WebView for one of them, the home last shown, loads the embedded bundle, sends `home`, and enables the bridge once that home's `ready` agrees (§4.12).
 
 ### 4.2 Native account sign-in
 
-`cyfr-native-sign-in/v1`, pinned by `native_sign_in.json`, is the one protocol between the native host and the account pages. The account's passkey is used only in the operating system's own browser context, never in a WebView of the app.
+`cyfr-native-sign-in/v1`, pinned by `native_sign_in.json`, is the one protocol between the native host and the account pages. The account's passkey is used only in the operating system's own browser context, never in a WebView of the app. *(The host state machine is built in `prism-host`; `/account/device` in `web/account/`, live key-holder and network wiring, and OS browser/return-link delivery are Not built yet.)*
 
 ```text
  host                                  account pages (system browser)             account log
@@ -296,10 +298,10 @@ No pending key outlives its attempt except while its directory is unreachable, n
 
 ### 4.3 Return links
 
-A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input.
+A return link brings the person back from the system browser. It is delivered by the operating system, which any other program may imitate or intercept, so it carries nothing that is usable without what the host already holds, and the host treats it as untrusted input. *(`prism-host` parses return links; platform scheme registration, `deep-link`/`single-instance` plugins, and OS browser session delivery below are Not built yet.)*
 
-- **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for two paths alone: `/account/…` (§4.2) and `/oauth` (§4.8). Invitations and threads open through the app's claimed `https` links.
-- **Parsing.** The host parses a link in Rust, accepts only those two shapes with their exact parameter names and lengths, and never hands a link to the application.
+- **The scheme** is the reverse-domain private-use scheme `run.cyfr.app` (RFC 8252 §7.1), registered by each package. It is used for three paths alone: `/account/done` and `/account/none` (§4.2), and `/oauth` (§4.8). Invitations and threads open through the app's claimed `https` links.
+- **Parsing.** The host parses a link in Rust, accepts only those three paths with their exact parameter names and lengths, and never hands a link to the application.
 
 | Platform | Opened in | An existing process | A cold start | Cancellation |
 |---|---|---|---|---|
@@ -341,9 +343,9 @@ The system surface is where CYFR itself asks the person something: every system 
 | Host | Container | While it is open |
 |---|---|---|
 | Browser | A single `<dialog>` in the kernel document, opened with `showModal()`: the browser's top layer | The application frame is `inert`, which also removes it from the accessibility tree |
-| Desktop (macOS, Windows, Linux) | A second operating-system window with the WebView `system`, owned by and modal to the main window, loading the system document under its own capability | The main window is disabled: it takes no pointer, key, or accessibility focus |
-| iOS | A host view controller presented full screen over the app, non-dismissible, holding a separate `WKWebView` with the system document, with `accessibilityViewIsModal` | The main WebView's user interaction is off and its accessibility elements are hidden |
-| Android | A host full-screen dialog holding a separate `WebView` with the system document | The main WebView is not focusable and is hidden from accessibility with its descendants |
+| Desktop (macOS, Windows, Linux) | A second operating-system window with the WebView `system`, owned by and modal to the main window, loading the system document under its own capability *(system document is Not built yet; `system.html` is a placeholder)* | The main window is disabled: it takes no pointer, key, or accessibility focus |
+| iOS *(Not built yet)* | A host view controller presented full screen over the app, non-dismissible, holding a separate `WKWebView` with the system document, with `accessibilityViewIsModal` | The main WebView's user interaction is off and its accessibility elements are hidden |
+| Android *(Not built yet)* | A host full-screen dialog holding a separate `WebView` with the system document | The main WebView is not focusable and is hidden from accessibility with its descendants |
 
 **Rules common to every container:**
 
@@ -353,7 +355,7 @@ The system surface is where CYFR itself asks the person something: every system 
 - **No decision logic.** Cards show one at a time in stream order with only the verdicts their record offers this surface. The application learns `sys_state` and never a card's content.
 - **One thing at a time.** Nothing opens over what is presented. A host request from the application meanwhile is refused (`card_open`, `form_open`, or `question_open`).
 
-**Android** requires API 31. The surface's window hides non-system overlay windows (`setHideOverlayWindows`), so no other app draws over a card. Two backstops remain for anything the system still lets through: a touch delivered while the window is fully obscured is filtered, and one flagged as partially obscured is dropped by the host. A secret page adds `FLAG_SECURE`.
+**Android** *(Not built yet)* requires API 31. The surface's window hides non-system overlay windows (`setHideOverlayWindows`), so no other app draws over a card. Two backstops remain for anything the system still lets through: a touch delivered while the window is fully obscured is filtered, and one flagged as partially obscured is dropped by the host. A secret page adds `FLAG_SECURE`.
 
 The card kinds and who may settle each come from [sanctum.md](sanctum.md) §4.10. Sanctum enforces the surface ceiling whatever a client sends.
 
@@ -413,7 +415,7 @@ An `oauth` entry, an account its person signed in to, is never sealed by a host:
 
 ### 4.8 Connecting a provider account
 
-A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider.
+A provider grant (`vault.authorize`) keeps one shape on both hosts. The provider's registered redirect is always the home's own `https://<home>/auth/oauth/callback`: a native client adds no redirect at any provider *(native return-link delivery and live shell provider handling in `apps/prism/shell` are Not built yet)*.
 
 ```text
  host ─ vault.authorize {…, returns} ─► Sanctum ─ begin ─► Teller keeps the PKCE verifier
@@ -439,16 +441,16 @@ The account pages take no part in a grant. Return delivery on each platform is �
 
 ### 4.9 The device key and fresh confirmations
 
-A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for a signature, and no platform key store signs with it.
+A native client holds one Ed25519 device key for its account, as `device.json` and the account log define it. **Hardware seals the seed at rest; signing is software.** The seed is opened into host memory for a signature, and no platform key store signs with it. *(`prism-host` defines and consumes the `Holder`, `LockWatch`, `Presence`, and `Transport` traits and enforces fail-closed lock-state checks, delegating seed erasure to `Holder::lock`; platform key stores, OS lock watchers, OS user-presence prompts in `prism-platform`, live network/session transport, and memory page locking are Not built yet, and `apps/prism/shell` starts with refusing stubs and a no-op `Holder::lock` in `absent::parts()`.)*
 
-| Platform | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
+| Platform *(Not built yet)* | How the seed is kept at rest | `holder_kind` the home is told | Without the hardware |
 |---|---|---|---|
 | iOS, macOS | Encrypted to a non-exportable Secure Enclave key, this device only | `chip` | — |
 | Android | Encrypted under a non-exportable Keystore key. The host reads the key's reported security level. | `chip` for StrongBox or a trusted execution environment | A key the system reports as software-level is refused: the device is not enrolled |
 | Windows | Encrypted to a non-exportable TPM 2.0 key of the signed-in user | `chip` | Protected by the user's own data-protection key: `software` |
 | Linux | Sealed in the TPM under a six-digit PIN the chip checks and rate-limits | `chip` | Encrypted under a generated six-word passphrase stretched with Argon2id: `software`. Nothing hardware protects it; its strength is the passphrase's. |
 
-**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` therefore watches the device's state itself, and `prism-host` holds the key to it:
+**The host owns the lock.** No platform's key store is trusted to refuse while the screen is locked: a Windows data-protection key, for one, opens for its user whether or not the session is locked. `prism-platform` *(Not built yet)* therefore watches the device's state itself, and `prism-host` holds the key to it:
 
 | Platform | What the host watches |
 |---|---|
@@ -466,7 +468,7 @@ pub trait LockWatch: Send + Sync {
 ```
 
 - **Fail closed.** The holder unseals and signs only while the state is `Unlocked`, read at the call. `Unknown` counts as locked, and a watch that cannot be registered leaves the holder locked with a direct error.
-- **On lock or suspend** the host overwrites any open seed, cancels every renewal and reconnect proof it had scheduled, and cancels every pending decision and presence prompt (§4.6). No signature is produced until the state is `Unlocked` again.
+- **On lock or suspend** `prism-host` calls `Holder::lock` to overwrite any open seed *(no-op in `apps/prism/shell`'s stub until a platform `Holder` is built)*, cancels every renewal and reconnect proof it had scheduled, and cancels every pending decision and presence prompt (§4.6). No signature is produced until the state is `Unlocked` again.
 - **Where the platform also refuses**—a Secure Enclave or Keystore key bound to the unlocked device—that is a second wall, not the rule.
 
 **How long the seed is open.**
@@ -520,7 +522,7 @@ pub trait Presence: Send + Sync {
 
 A browser session alone signs nothing.
 
-**What can and cannot be erased.** `prism-host` overwrites the seed, the session, a PIN, and a secret's plaintext when done, and locks their pages in memory where the system allows. It cannot promise the same for copies it does not own: a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, and swap on a system that refuses page locking.
+**What can and cannot be erased.** `prism-host` zeroizes the form and secret buffers it owns (typed secret fields, unlock PIN/passphrase inputs, recovery codes, OAuth codes, and sealing plaintext) on drop and delegates seed erasure to `Holder::lock` on lock or suspend. Production seed and session custody and erasure belong to the platform `Holder` and `Transport` implementations *(Not built yet — `apps/prism/shell` supplies a no-op `Holder::lock` and stub `Transport` in `absent::parts()`)*, and memory page locking is *(Not built yet)*. Even where built, the host cannot promise erasure for copies it does not own: a secret's characters inside the system WebView and the keyboard that typed them, the WebView's own message buffers, the platform key store's working memory, and swap.
 
 ### 4.10 Host actions
 
@@ -568,10 +570,10 @@ The application implements the workspace on the generated client: the thread lis
 
 **One generation, one home.** A native client enrolls several homes and shows one. Each showing is a **generation** of the `main` WebView, and a generation serves the home it was created for and no other, as a browser page serves its origin.
 
-- **The host keeps every home live.** `prism-host` holds each enrolled home's device channel, session, `/sync`, and `system.cards` whichever home is shown. A card of any home is presented on the system surface when it arrives, under that home's own line (§4.5).
+- **The host keeps every home live.** `prism-host` holds each enrolled home's `/sync` state machine, session ID, and `system.cards` state whichever home is shown, along with `cyfr-device-proof/v1` challenge/proof helpers (`apps/prism/host/src/proof.rs`) and a `/sync` and HTTP-door `Transport` trait; the client flow for `/device/websocket` and redeeming an unlock ticket at `POST /auth/device/complete`, and live `Transport` wiring (`apps/prism/shell` starts with stub `Transport` in `absent::parts()`), are *(Not built yet)*. A card of any home is presented on the system surface when it arrives, under that home's own line (§4.5).
 - **The host owns the switcher.** It is the `homes` page of the system surface, also opened from the desktop app's own menu and by the application's `host {act: "homes"}`. It lists each home's name, origin, connection state, and waiting cards, and no application code draws or reads it. No third WebView exists for it.
-- **Switching destroys before it creates.** The host closes the bridge, ends the realm's streams and waiting requests, empties its byte cache and grants, and destroys the `main` WebView with its data store and its web content process. Only when those are gone does it raise the generation, create the next `main` WebView under the same label and capability, and open its bridge to the new home. Nothing of one generation—a handle, a buffer, a channel payload, storage, or a process—exists in the next.
-- **Android switches by restarting.** One process has one WebView profile and one renderer there, so a new WebView alone would not be a new realm. A switch takes the wipe-and-restart path of §4.15: the process ends and the next one starts on the chosen home. Every home's connection is made again, unattended, as at any start.
+- **Switching destroys before it creates.** The host closes the bridge, ends the realm's streams and waiting requests, empties its byte cache and grants, and asks the platform to destroy the non-persistent `main` WebView window. On desktop, `apps/prism/shell` waits for window destruction (`WindowEvent::Destroyed`) before raising the generation and creating the next `main` WebView under the same label and capability; independent verification of underlying web-content process termination (`tests/prism-app-proof`), live transport, and the embedded application bundle are *(Not built yet)*.
+- **Android switches by restarting** *(Not built yet — mobile builds are refused at compile time)*. One process has one WebView profile and one renderer there, so a new WebView alone would not be a new realm. A switch takes the wipe-and-restart path of §4.15: the process ends and the next one starts on the chosen home. Every home's connection is made again, unattended, as at any start.
 - **A draft for each home.** What the person has typed and not sent would otherwise end with the realm. The application hands it to the host as `draft`; the host keeps the newest for that home, in memory alone, and gives it back in the first `home` message of that home's next generation and to no other. It is dropped when the home is removed, at sign-out, and when the process ends, an Android switch included.
 - **One renderer.** There is one WebGL2 context and one allocation ledger at a time, on every device.
 - **How long a switch takes** is measured on the reference devices and recorded with the release (§6.4); no figure is promised here.
@@ -711,7 +713,9 @@ The renderer holds on every engine in §2:
 
 ### 4.15 Packaging, update, storage, and local homes
 
-| Platform | Package and signing | Update |
+*(Native packaging, signing, the updater, the `cyfr` CLI sidecar, and Android storage handling below are Not built yet; `tauri.conf.json` sets `bundle.active` to `false` and no release ships the native client.)*
+
+| Platform *(Not built yet)* | Package and signing | Update |
 |---|---|---|
 | macOS | Developer ID-signed, notarized `.dmg` | The host's updater, verifying the release signature against a key in the binary |
 | Windows | Authenticode-signed `.msi` | The host's updater, the same check |
@@ -723,19 +727,19 @@ The renderer holds on every engine in §2:
 - **Homes.** The list of homes is a host page, and the switcher (§4.12). Adding one takes an address or an invitation link; removing one ends its realm if it is shown and drops its certificate, its draft, and this device's admission there. Signing out of the account hides every home until the same account signs in again and confirms it.
 - **A home on this computer.** Desktop packages carry the `cyfr` CLI as a sidecar. Only the host runs it, with a fixed argument list, to start a local home and read the address and one-use setup link it prints; the device's first `hello` there brings the setup token. A handheld carries no sidecar.
 
-**The application's storage.** The application keeps nothing between launches or between generations, and each platform is held to that in its own way. On a desktop and on iOS the store below is made new for each generation and destroyed with it:
+**The application's storage.** The application keeps nothing between launches or between generations, and each platform is held to that in its own way. On a desktop and on iOS *(Not built yet)* the store below is made new for each generation and destroyed with it:
 
 | Host | How |
 |---|---|
 | Browser | The frame's origin is opaque: it has no cookies and no storage |
-| macOS, iOS | A non-persistent website data store |
+| macOS, iOS *(iOS: Not built yet)* | A non-persistent website data store |
 | Windows | An in-private WebView2 profile |
 | Linux | An ephemeral WebKitGTK session |
-| Android | Below: the system WebView has no non-persistent mode |
+| Android *(Not built yet)* | Below: the system WebView has no non-persistent mode |
 
 On every host the build also refuses an application bundle that names a storage API.
 
-**Android.** One process has one WebView profile, shared by every WebView in it, and a profile that is in use cannot be deleted from under its WebViews. The host is held to what that allows:
+**Android** *(Not built yet — mobile builds are refused at compile time)*. One process has one WebView profile, shared by every WebView in it, and a profile that is in use cannot be deleted from under its WebViews. The host is held to what that allows:
 
 - **Turned off.** For the main WebView: DOM storage, the database API, cookies, and the HTTP cache. Service workers are refused through the service-worker controller. The platform's autofill is excluded for the main WebView and the system WebView with all their descendants (`IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS`), so it neither saves nor offers what is typed. No WebView setting is relied on for saved form data: Android has ignored that setting since API 26.
 - **The system WebView** lives in the same process and profile. It is served from an origin of its own, uses no storage API, and has the same features off, so the application and the system document share no stored state.
@@ -751,16 +755,16 @@ On every host the build also refuses an application bundle that names a storage 
 |---|---|
 | **Malicious canvas payload** (model output, a hostile member's edit, a crafted asset) | It is data. No node kind runs code, loads an address, compiles a shader, or takes a secret; assets are verified by the host and parsed under preflight. It can draw a look-alike only inside the canvas region, where no press reaches a host command. **Stated limit:** a parser flaw in an engine or decoder is contained only by the next row. |
 | **Compromised npm package in the application** (either host) | Reads what the session may read and draws inside the application's surface. It cannot settle a card, read a secret, the session, a certificate, or the device key, open a socket, or reach the system surface. **Stated limits:** in the home its realm serves it can call any operation that is not `kernel_only`, unprompted; runs and turns keep their read-scope card. A package that shipped in the bundle runs in every home's realm in turn, and can send out what it reads where an engine leaves peer connections open (§5.4); both are limits of [SECURITY.md](../SECURITY.md) §1.3. |
-| **A hostile home** (a hub whose operator skips its own inspector and serves a crafted asset that takes over the engine's renderer) | It takes over the realm of that home alone. That realm holds two commands bound to its own home (§5.2), no other home's session, bytes, draft, or storage, and nothing that names another home. Showing another home destroys it, process included, before the next exists. It cannot reach another home's workspace, post there as the person, or start a turn there. |
-| **Compromised main WebView** (engine exploit, native) | Holds exactly the two bridge commands of §5.2, bound to the one home of its generation. Its effective permissions grant no file, shell, HTTP, clipboard-read, window, or updater access, and `kernel_only` is enforced in Rust. **Stated limit:** escaping the engine's sandbox is the next row. |
-| **Compromised native host process** | Out of containment: it holds the session and can open the device key while the device is unlocked ([SECURITY.md](../SECURITY.md) §1.3). The key's removal at the account ends it. |
-| **Spoofed system card** | A look-alike is confined to the application's surface and settles nothing. Real cards appear only in the system surface, which the application cannot position, cover, or script, under the host's own line saying which home asks. |
-| **Clickjacking and tap-jacking** | The application is inert while the surface is open, and a verdict needs a fresh activation after the guard (§4.6). Android hides overlays and drops obscured touches. The kernel document sends `frame-ancestors 'none'`. |
-| **Credential theft** | Browser: the cookie is `HttpOnly`, `SameSite=Strict`, host-only, and `/sync` verifies `Origin`. Native: the session is in host memory, the key seed is sealed at rest as §4.9 states for each platform, and the host itself refuses to open it while the device is locked. Neither is ever serialized toward a WebView. |
-| **Hostile or intercepted return link** | It carries nothing usable without the host's own attempt or session. Sign-in completes only on the account's verified log and the person's confirmation; a grant completes only under the session that asked, with Teller's verifier (§4.2, §4.8). |
-| **A device enrolled by trickery** | The account page enrolls a key only after the person confirms the device name and code and uses their passkey; the host connects nothing until the person confirms the account it found, and adopts no key without a verified listing in that account's log. |
+| **A hostile home** (a hub whose operator skips its own inspector and serves a crafted asset that takes over the engine's renderer) | It takes over the realm of that home alone. In the browser host each page serves its own origin; in `apps/prism/shell` the `main` WebView holds two commands bound to its own home (§5.2) and is destroyed with its non-persistent data store before the next home opens *(embedding the application bundle, live network transport, and Android process-restart cleanup are Not built yet)*. |
+| **Compromised main WebView** (engine exploit, native) | `apps/prism/shell` enforces the two bridge commands of §5.2, capability files granting no file, shell, HTTP, clipboard-read, window, or updater access, and `kernel_only` checks in Rust (`shell_boundary.rs`); packaged native releases and embedded documents are *(Not built yet)*. **Stated limit:** escaping the engine's sandbox is the next row. |
+| **Compromised native host process** | Out of containment: it holds the session and can open the device key while the device is unlocked ([SECURITY.md](../SECURITY.md) §1.3; platform key stores and live transport are *(Not built yet)*). The key's removal at the account ends it. |
+| **Spoofed system card** | A look-alike is confined to the application's surface and settles nothing. Real cards appear only in the system surface, which the application cannot position, cover, or script, under the host's own line saying which home asks *(browser host active; native system document and handheld surface are Not built yet)*. |
+| **Clickjacking and tap-jacking** | The application is inert while the surface is open, and a verdict needs a fresh activation after the guard (§4.6; implemented in the browser kernel and `prism-host`). Android overlay hiding and obscured-touch filtering are *(Not built yet — mobile builds are refused at compile time)*. The kernel document sends `frame-ancestors 'none'`. |
+| **Credential theft** | Browser: the cookie is `HttpOnly`, `SameSite=Strict`, host-only, and `/sync` verifies `Origin`. Native: `prism-host` enforces fail-closed lock-state checks and never serializes credentials toward a WebView, while platform key stores, lock watchers, and live session transport are *(Not built yet — `apps/prism/shell` starts with refusing stubs in `absent::parts()`)*. |
+| **Hostile or intercepted return link** | `prism-host` parses return links and enforces attempt/session matching, verified-log reconciliation, and confirmation rules (§4.2, §4.8); OS return-link delivery, `/account/device`, and live transport wiring are *(Not built yet)*. |
+| **A device enrolled by trickery** | `prism-host` enforces verified-log adoption and account confirmation before connecting; `/account/device` enrollment on `web/account/` and live key-holder/transport wiring are *(Not built yet)*. |
 | **Client and home on different catalogs** | Nothing is sent before the digests agree (§4.4). |
-| **Tampered update or bundle** | The host's updater verifies the release signature; the application bundle is embedded in the signed binary, or content-hashed in `cyfrd`. |
+| **Tampered update or bundle** | The authenticated image digest covers the browser assets, and signed `checksums.txt` lets an operator verify the served kernel. `cyfrd` checks the loaded assets' hashes at startup to detect damaged or mixed files. The native host's signature-verifying updater and signed binary bundle embedding are *(Not built yet — `apps/prism/shell` links no updater and `bundle.active` is `false`)*. |
 
 ### 5.2 Native command boundary
 
@@ -775,7 +779,7 @@ The main WebView reaches two application commands and the system WebView five. T
 | `main` (application) | `bridge_post`, `bridge_listen` | Denied: every other application command, every `core:` permission, every plugin command |
 | `system` (desktop system document) | `system_listen`, `system_verdict`, `system_submit`, `system_answer`, `system_closed` | Denied likewise |
 
-No capability includes `core:default`. The updater, opener, dialog, deep-link, and single-instance plugins are called from Rust and granted to no WebView.
+No capability includes `core:default`. The updater, opener, dialog, deep-link, and single-instance plugins *(Not built yet)* are called from Rust and granted to no WebView when added.
 
 **3. The framework's channel transport is a second inventory, pinned apart.** `bridge_listen` and `system_listen` each hand the host a Tauri `ipc::Channel`. Tauri delivers a small channel message by running it into the WebView, and a large one—every asset—by having the WebView fetch it through an internal transport command of its own, which Tauri dispatches outside the permission tables. That command is not an application command and no capability grants it. It is held to this:
 
@@ -796,9 +800,9 @@ No capability includes `core:default`. The updater, opener, dialog, deep-link, a
 
 **5. A generation is one home's.** The `main` label and its capability file are static, and the WebView behind them is replaced whole for each home shown (§4.12). A call from an earlier generation cannot arrive, because that WebView is destroyed before the next is created, and is refused by its generation if it does.
 
-**6. The system document has one identity and one lifetime.** The host creates the system WebView when the first presentation is queued and destroys it when none remains. Its order of life is fixed: created, `system_listen` once, then presentations. Nothing but the embedded `system.html` loads there. Both WebViews refuse every navigation away from their embedded document and every new window, and the application's policy forbids frames, which matters because Tauri cannot tell a frame's call from its window's on Linux and Android.
+**6. The system document has one identity and one lifetime.** The host creates the system WebView when the first presentation is queued and destroys it when none remains. Its order of life is fixed: created, `system_listen` once, then presentations. Nothing but the embedded `system.html` loads there *(currently an empty placeholder; `system.ts` is Not built yet)*. Both WebViews refuse every navigation away from their embedded document and every new window, and the application's policy forbids frames, which matters because Tauri cannot tell a frame's call from its window's on Linux and Android.
 
-**On a handheld** the system WebView is not Tauri's. `prism-platform` creates it with one script message handler and no Tauri IPC, and the main WebView has no handler of that name. The handler's first message is the registration; every later one needs a token.
+**On a handheld** *(Not built yet)*, the system WebView is not Tauri's. `prism-platform` creates it with one script message handler and no Tauri IPC, and the main WebView has no handler of that name. The handler's first message is the registration; every later one needs a token.
 
 **Package verification *(Not built yet)*.** `tests/prism-app-proof` *(Not built yet)* inspects both inventories in the built, signed program:
 
@@ -926,7 +930,7 @@ A platform ships the native client only while all five rows hold for it. Each ro
 | Browser host | `/sync` frame vectors, recorded `system.cards` payloads, and a stub home (`web/prism/kernel/test/stub-home.ts`) |
 | `prism-host` | The same vectors, an in-process stub home, `FakeHolder` (every `HolderState`, either `HolderKind`), and `FakePresence` (each `PresenceKind` and `PresenceError`), and a scripted `LockWatch` |
 | `prism` shell | `prism-host` with a scripted bridge; a fake system port replaying `system_port.json` |
-| `prism-platform` | `prism-host`'s `Holder` and `Presence` traits, proven per platform by §6.2 |
+| `prism-platform` *(Not built yet)* | `prism-host`'s `Holder` and `Presence` traits, proven per platform by §6.2 |
 | `web/account/` | `native_sign_in.json` |
 | Emissary, Sanctum, Teller | `sync_wire.json` with `catalog` and `release`, `catalog_digest.json`, `oauth_return.json`, the device vectors, card record types, and `system.settle` in `contracts/catalog` |
 

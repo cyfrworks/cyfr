@@ -80,7 +80,10 @@
 // private address the deployment does not name (for a role that is not
 // private). The guard makes the pair, sets both ends' addresses, the
 // space's default route and the route's rules, and serves the space's
-// names on its sockets by asking the island's resolver; it answers
+// names on its sockets: those of a reach of hosts are its hosts, which the
+// guard answers with their admitted addresses, and every other is NXDOMAIN;
+// a reach of none has no name; and those of any other reach are asked of the
+// island's resolver. It answers
 // `admitted` only once all of that is in, and `refused` with a reason,
 // having made nothing that stays, otherwise. A `change` replaces a
 // machine's route's reach in one step, answered `changed` once the new

@@ -210,9 +210,9 @@ $defs:
     maxLength: 40
     x-rust: prima::EntryId
     examples: [ent_01a09fee-07cc-791f-a598-e7f90608c9e2]
-  # At its terminal alone, as a server of tools, as what your Aqua thinks
-  # with, or as the browser your Aqua uses.
-  Way: { type: string, enum: [terminal, mcp, brain, browser] }
+  # At its terminal alone, as a server of tools, or as what your Aqua thinks
+  # with.
+  Way: { type: string, enum: [terminal, mcp, brain] }
   # For a shell. No credential goes here: whatever else the program starts
   # can read it. Whoever adds a program signs for it, so what it runs and is
   # given is short enough to be shown to them.
@@ -305,9 +305,11 @@ $defs:
   Program:
     type: object
     additionalProperties: false
-    required: [program, way, revision, command, folder, environment, keys, hosts, sessions, ended]
+    required: [program, revision, command, folder, environment, keys, hosts, sessions, ended]
     properties:
       program: { $ref: "#/$defs/Name" }
+      # Without it, it can no longer be used: it is neither opened nor changed,
+      # and is there to be removed.
       way: { $ref: "#/$defs/Way" }
       revision: { $ref: "#/$defs/Revision" }
       command: { $ref: "#/$defs/Command" }
