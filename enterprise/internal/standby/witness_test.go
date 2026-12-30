@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net/http"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -30,7 +31,7 @@ import (
 // reduces takes something away in the home on this node, which has its witness know.
 func (s *side) reduces() {
 	s.Helper()
-	visit, err := s.Enter(s.Context(), host)
+	visit, err := s.Enter(s.Context(), host, netip.IPv6Loopback())
 	if err != nil {
 		s.Fatal(err)
 	}

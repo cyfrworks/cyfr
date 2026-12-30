@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"maps"
 	"net"
+	"net/netip"
 	"path/filepath"
 	"slices"
 	"sync"
@@ -193,6 +194,9 @@ type Node struct {
 	Config
 	// A place for each home that has a process.
 	places chan struct{}
+	// clients are whose the connections to its homes are, those that wait for a
+	// home to open among them.
+	clients *Clients
 
 	// ending is over as the node stops, and with it all that an operator has
 	// it do: work is that, which the node has ended with.
@@ -220,6 +224,7 @@ func New(ctx context.Context, config Config) (*Node, error) {
 	n := &Node{
 		Config: config, places: make(chan struct{}, config.MostOpen), making: make(chan struct{}, 1),
 		all: map[string]*Home{}, byHost: map[string]*Home{}, given: map[int]bool{},
+		clients: NewClients(MostOfAClient),
 	}
 	n.ending, n.end = context.WithCancel(context.Background())
 	rows, err := n.Rows.Homes()
@@ -427,21 +432,30 @@ func (n *Node) discard(ctx context.Context, home *Home, row store.Home) error {
 	return nil
 }
 
-// Enter is a connection to the home at host. A home that is closed is woken
-// for it, and one that drains is waited for and woken again.
+// Enter is a connection of the client's to the home at host. A home that is
+// closed is woken for it, and one that drains is waited for and woken again.
 // It is ErrUnknown where there is none, and a *Refused where it is not to be
 // reached now, which has the home's id beside it.
-func (n *Node) Enter(ctx context.Context, host string) (Visit, error) {
+func (n *Node) Enter(ctx context.Context, host string, client netip.Addr) (Visit, error) {
 	n.mu.RLock()
 	home := n.byHost[host]
 	n.mu.RUnlock()
 	if home == nil {
 		return Visit{}, ErrUnknown
 	}
-	visit, err := home.enter(ctx)
+	if !n.clients.Takes(client) {
+		return Visit{Home: home.row.ID}, &Refused{"the client has as many connections to the node as one may", soon}
+	}
+	visit, err := home.enter(ctx, client)
 	if err != nil {
+		n.clients.Leaves(client)
 		return Visit{Home: home.row.ID}, err
 	}
+	left := visit.Leave
+	visit.Leave = sync.OnceFunc(func() {
+		left()
+		n.clients.Leaves(client)
+	})
 	return visit, nil
 }
 

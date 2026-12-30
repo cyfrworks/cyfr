@@ -29,7 +29,7 @@ import (
 
 // Homes are the homes requests go to.
 type Homes interface {
-	Enter(ctx context.Context, host string) (homes.Visit, error)
+	Enter(ctx context.Context, host string, client netip.Addr) (homes.Visit, error)
 }
 
 // maxAnswerHead is the most bytes of an answer's head that a home has kept
@@ -42,6 +42,10 @@ const keepsToTLS = "max-age=63072000; includeSubDomains"
 
 // strictTransport is the header that says it.
 const strictTransport = "Strict-Transport-Security"
+
+// leftWithin is how long what is left of a request may take once the request
+// is answered.
+const leftWithin = 10 * time.Second
 
 // Seen is what came that was for no home, which is counted and of which
 // nothing else is kept: what was asked for is written down nowhere.
@@ -89,9 +93,9 @@ func NewServer(homes Homes, log *slog.Logger, certificates Certificates, seen *S
 // Serve serves the listener until the server is closed.
 func Serve(server *http.Server, listener net.Listener) error {
 	if server.TLSConfig != nil {
-		return server.ServeTLS(listener, "", "")
+		return server.ServeTLS(bounds(listener, mostConnections, homes.NewClients(homes.MostOfAClient)), "", "")
 	}
-	return server.Serve(listener)
+	return server.Serve(bounds(listener, mostConnections, nil))
 }
 
 // silent is where what net/http writes by itself goes.
@@ -136,6 +140,9 @@ func passageOf(ctx context.Context) *passage { return ctx.Value(passageKey{}).(*
 func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 	began := time.Now()
 	through := &passage{host: request.Host, answer: w.Header()}
+	// What is left of a request that is answered is read before the next one,
+	// and is nobody's by then: whoever sends it has this long.
+	defer func() { _ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(leftWithin)) }()
 	// A home that ends in the middle of an answer ends this one too, by a
 	// panic that net/http knows.
 	defer func() {
@@ -152,7 +159,7 @@ func (r *router) ServeHTTP(w http.ResponseWriter, request *http.Request) {
 		through.status = refuse(w, homes.ErrUnknown)
 		return
 	}
-	visit, err := r.homes.Enter(request.Context(), hostname(request.Host))
+	visit, err := r.homes.Enter(request.Context(), hostname(request.Host), client(request))
 	through.visit = visit
 	if err != nil {
 		if errors.Is(err, homes.ErrUnknown) {
@@ -253,7 +260,7 @@ func rewrite(p *httputil.ProxyRequest) {
 	p.Out.Trailer = nil
 	p.Out.Header.Set("X-Forwarded-Host", p.In.Host)
 	p.Out.Header.Set("X-Forwarded-Proto", "https")
-	p.Out.Header.Set("X-Forwarded-For", client(p.In))
+	p.Out.Header.Set("X-Forwarded-For", client(p.In).String())
 }
 
 // forwards is whether a header says what a proxy saw.
@@ -280,18 +287,23 @@ func target(in *http.Request) *url.URL {
 // last it names, since those before are what it was told itself. Where it
 // names none, it is the proxy's own. By TLS there is no proxy, and it is
 // that of whoever connected.
-func client(in *http.Request) string {
+func client(in *http.Request) netip.Addr {
 	if in.TLS == nil {
 		named := strings.Join(in.Header.Values("X-Forwarded-For"), ",")
 		last := strings.TrimSpace(named[strings.LastIndex(named, ",")+1:])
 		if at, err := netip.ParseAddr(last); err == nil {
-			return at.Unmap().WithZone("").String()
+			return at.Unmap().WithZone("")
 		}
 	}
-	if at, err := netip.ParseAddrPort(in.RemoteAddr); err == nil {
-		return at.Addr().Unmap().WithZone("").String()
+	return address(in.RemoteAddr)
+}
+
+// address is where the other end of a connection is.
+func address(remote string) netip.Addr {
+	if at, err := netip.ParseAddrPort(remote); err == nil {
+		return at.Addr().Unmap().WithZone("")
 	}
-	return "127.0.0.1"
+	return netip.AddrFrom4([4]byte{127, 0, 0, 1})
 }
 
 // dial is the connection the request has to its home already.

@@ -200,7 +200,7 @@ func TestAHomeThatHasToBeFetchedHasLongerToOpen(t *testing.T) {
 			b := with(t, []store.Home{{ID: "one", Host: host, State: store.Closed, Replicated: one.replicated}}, slow)
 			b.machine.lacks = one.lacks
 			began := time.Now()
-			_, err := b.node.Enter(b.Context(), host)
+			_, err := b.node.Enter(b.Context(), host, someone)
 			if waited := time.Since(began); err == nil || waited != WakeWithin || strings.Contains(err.Error(), "on its way") != one.opens {
 				t.Errorf("%+v: after %s it is %v", one, waited, err)
 			}

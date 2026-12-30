@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/netip"
 	"sync"
 	"syscall"
 	"time"
@@ -133,12 +134,13 @@ type life struct {
 	// open any more, whatever it says, and gone whether over is closed and
 	// its end is not written down yet.
 	told, late, gone bool
-	// visits are the connections it has through this node. rests is whether
-	// the last it said is that it is idle, and since when it may have been
-	// quiet.
-	visits int
-	rests  bool
-	since  time.Time
+	// visits are the connections it has through this node, and clients whose
+	// they are. rests is whether the last it said is that it is idle, and since
+	// when it may have been quiet.
+	visits  int
+	clients *Clients
+	rests   bool
+	since   time.Time
 	// teller is how a teller of it ended last that failed, or nil.
 	teller error
 
@@ -160,7 +162,7 @@ type Visit struct {
 	Leave func()
 }
 
-func (h *Home) enter(ctx context.Context) (Visit, error) {
+func (h *Home) enter(ctx context.Context, client netip.Addr) (Visit, error) {
 	for wakes := 0; ; {
 		h.mu.Lock()
 		state, now := h.state, h.life
@@ -187,7 +189,7 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 		case now != nil && now.gone:
 			refused = errUnwritten
 		case state == store.Open:
-			refused = now.visit()
+			refused = now.visit(client)
 		case state == store.Closed:
 			if refused = h.shut(); refused == nil && wakes == 2 {
 				// It opens, and is gone before anybody is in.
@@ -212,15 +214,15 @@ func (h *Home) enter(ctx context.Context) (Visit, error) {
 		// which is nobody's to speak to before it is open.
 		conn, err := now.process.Dial(ctx)
 		if err == nil && h.isOpen(now) {
-			return Visit{Home: h.row.ID, Conn: conn, Over: now.over, Leave: sync.OnceFunc(func() {
+			return Visit{Home: h.row.ID, Conn: conn, Over: now.over, Leave: func() {
 				_ = conn.Close()
-				h.leave(now)
-			})}, nil
+				h.leave(now, client)
+			}}, nil
 		}
 		if err == nil {
 			_ = conn.Close()
 		}
-		h.leave(now)
+		h.leave(now, client)
 		// Nothing was asked of it yet, so it may be asked anew.
 		if err := now.ends(ctx); err != nil {
 			return Visit{}, err
@@ -285,19 +287,23 @@ func (l *life) ends(ctx context.Context) error {
 	}
 }
 
-// visit has a place for one more connection to the home, which is open. It
-// is called with mu.
-func (l *life) visit() *Refused {
+// visit has a place for one more connection of the client's to the home, which
+// is open. It is called with mu.
+func (l *life) visit(client netip.Addr) *Refused {
 	if l.visits == mostVisits {
 		return &Refused{"the home has as many connections as it takes", soon}
+	}
+	if !l.clients.Takes(client) {
+		return &Refused{"the client has as many connections to the home as one may", soon}
 	}
 	l.visits++
 	return nil
 }
 
-func (h *Home) leave(now *life) {
+func (h *Home) leave(now *life, client netip.Addr) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	now.clients.Leaves(client)
 	now.visits--
 	if now.visits == 0 {
 		now.since = time.Now()
@@ -358,6 +364,7 @@ func (h *Home) begin(takeover string) {
 		opened: make(chan struct{}), dismissed: make(chan struct{}), over: make(chan struct{}),
 		stirred: make(chan struct{}, 1), waited: time.Now().Add(h.node.WakeWithin),
 		fetches: h.replicated && h.node.Machine.Lacks(h.row), takeover: takeover,
+		clients: NewClients(mostVisitsOfAClient),
 	}
 	go h.live(h.life)
 }
@@ -470,7 +477,7 @@ func (h *Home) reopen(ctx context.Context) (Visit, error) {
 	if err := h.release(); err != nil {
 		return Visit{}, err
 	}
-	visit, err := h.enter(ctx)
+	visit, err := h.enter(ctx, itself)
 	if err == nil {
 		return visit, nil
 	}

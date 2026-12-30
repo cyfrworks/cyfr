@@ -15,6 +15,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -352,12 +353,17 @@ func TestWhatWasAskedBeforeADrainIsAnswered(t *testing.T) {
 
 // socket is a WebSocket to a home, upgraded.
 func (n node) socket(host string) (*net.TCPConn, *bufio.Reader, error) {
+	return n.socketOf("192.0.2.1", host)
+}
+
+// socketOf is socket, of whom the proxy says is that client.
+func (n node) socketOf(client, host string) (*net.TCPConn, *bufio.Reader, error) {
 	conn, err := net.Dial("tcp", n.Address)
 	if err != nil {
 		return nil, nil, err
 	}
 	_ = conn.SetDeadline(time.Now().Add(30 * time.Second))
-	_, err = fmt.Fprintf(conn, "GET /sync HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", host)
+	_, err = fmt.Fprintf(conn, "GET /sync HTTP/1.1\r\nHost: %s\r\nX-Forwarded-For: %s\r\nConnection: Upgrade\r\nUpgrade: websocket\r\n\r\n", host, client)
 	if err != nil {
 		return nil, nil, errors.Join(err, conn.Close())
 	}
@@ -871,7 +877,7 @@ func TestAHomeThatRefusedIsItsOperatorsForTheNextNodeToo(t *testing.T) {
 	for _, home := range n.Homes {
 		n.unplant(home)
 		var refused *homes.Refused
-		if _, err := next.Enter(t.Context(), home.Host); !errors.As(err, &refused) || refused.After != time.Minute {
+		if _, err := next.Enter(t.Context(), home.Host, netip.IPv6Loopback()); !errors.As(err, &refused) || refused.After != time.Minute {
 			t.Errorf("%s: whoever asks is told %v", home.Host, err)
 		}
 		if err := next.Open(t.Context(), home.ID); err != nil {
@@ -1077,9 +1083,9 @@ func TestAHomeIsNeverGivenAConnectionItCloses(t *testing.T) {
 	answered, refused := make(chan struct{}, many), make(chan struct{}, many)
 	hold := make(chan struct{})
 	var all sync.WaitGroup
-	for range many {
+	for i := range many {
 		all.Go(func() {
-			conn, _, err := n.socket(home.Host)
+			conn, _, err := n.socketOf(fmt.Sprintf("198.51.100.%d", i%100), home.Host)
 			if err != nil {
 				if !strings.Contains(err.Error(), "it answered 503") {
 					t.Error(err)
@@ -1102,6 +1108,34 @@ func TestAHomeIsNeverGivenAConnectionItCloses(t *testing.T) {
 		got, _, err := n.Ask(http.MethodGet, home.Host, "/", nil)
 		return err == nil && got.StatusCode == http.StatusOK
 	})
+}
+
+// Whoever has all the connections one client may have to a home keeps nobody
+// else out of it, nor out of any other home.
+func TestOneClientLeavesAHomeToEverybodyElse(t *testing.T) {
+	n := start(t, 2, nil)
+	refused := 0
+	for range control.MaxPeerConnections {
+		conn, _, err := n.socketOf("192.0.2.1", n.Homes[0].Host)
+		if err != nil {
+			refused++
+			continue
+		}
+		defer conn.Close()
+	}
+	if refused == 0 || refused == control.MaxPeerConnections {
+		t.Errorf("%d of its connections are refused", refused)
+	}
+	for _, one := range []struct{ client, host string }{
+		{"192.0.2.2", n.Homes[0].Host}, {"192.0.2.2", n.Homes[1].Host}, {"192.0.2.1", n.Homes[1].Host},
+	} {
+		conn, _, err := n.socketOf(one.client, one.host)
+		if err != nil {
+			t.Errorf("%s at %s: %v", one.client, one.host, err)
+			continue
+		}
+		conn.Close()
+	}
 }
 
 func TestANodeThatStopsLeavesNothing(t *testing.T) {

@@ -45,7 +45,7 @@ type raw struct {
 	seen *Seen
 }
 
-func (r *raw) Enter(ctx context.Context, name string) (homes.Visit, error) {
+func (r *raw) Enter(ctx context.Context, name string, _ netip.Addr) (homes.Visit, error) {
 	if r.err != nil {
 		return homes.Visit{Home: "abcdefghijklmnop"}, r.err
 	}
@@ -177,7 +177,7 @@ func TestTheClientIsWhoTheProxySaysItIs(t *testing.T) {
 		{"the proxy is on a network", "[::ffff:10.0.0.2]:9", nil, "10.0.0.2"},
 	} {
 		got := client(&http.Request{RemoteAddr: one.remote, Header: http.Header{"X-Forwarded-For": one.named}})
-		if _, err := netip.ParseAddr(got); got != one.client || err != nil {
+		if got != netip.MustParseAddr(one.client) {
 			t.Errorf("%s: %s", one.why, got)
 		}
 	}

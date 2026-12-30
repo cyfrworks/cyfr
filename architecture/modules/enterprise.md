@@ -221,6 +221,12 @@ The wake latency budget is 150 ms at p95, measured from the first byte of a requ
 
 - `cyfr-hostd` selects the target home by hostname and forwards the raw byte stream to `http.sock`. WebSocket upgrades pass through unchanged and count as open connections.
 - It strips every inbound `Forwarded` and `X-Forwarded-*` header (and request trailers), then sets the forwarded host, scheme (`https`), and client address (`X-Forwarded-For`, using the last valid IP from the local reverse proxy on loopback, falling back to the peer address) itself. A home trusts those headers from `http.sock` alone (using `X-Forwarded-For` exclusively for rate limiting, per [SECURITY.md](../SECURITY.md) §8.1 and [emissary.md](emissary.md) §4.1); nothing else is rewritten.
+- **Bounds.** A client is an IPv4 address or an IPv6 `/64`, as a home counts it: the one that `X-Forwarded-For` above names, or in `terminate` mode whoever connected.
+  - One opening of a home is given 496 connections at once, of which one client has at most 124.
+  - One client has at most 512 at a node, whichever homes they are for, with those that wait for a home to open among them.
+  - The listener has 8,192 connections at once, and the rest wait to be accepted. In `terminate` mode it closes any that one client has past its 512, before the TLS handshake.
+  - A request past a home's or a client's bound is answered `503` with `Retry-After`. What is left of an answered request's body has 10 s to arrive before its connection is closed.
+  - An operator's proxy that names no client has all of them counted as one.
 - Requests for an unknown hostname and requests for a removed home's hostname both return `421`.
 - Request and response bodies stream directly; body size limits are enforced by the home.
 - Access logs record only the home ID, HTTP status class, byte counts, and duration—never a path, query string, header, or body. A query can carry a credential: a provider returns a grant's `state` and `code` on `/auth/oauth/callback` ([prism.md](prism.md) §4.8).
@@ -485,6 +491,7 @@ The following isolation and fail-closed invariants hold across every hosting nod
 | Rule | Enforced by |
 |---|---|
 | Fail closed on routing | Unknown hostnames, `barred` homes, and capacity-exceeded nodes are refused; nothing falls through to a default home. |
+| No client keeps others out | Connections are counted for each client, at a home and at the node, below what each has in all; the listener has a bound of its own (§4.3). |
 | No ambient authority to a home | The home description and listeners arrive strictly as file descriptors; the child environment is empty. |
 | The keyring belongs to Teller | `teller/` and `incoming/` are owned by `uid_teller`; neither `cyfrd` nor `cyfr-hostd` ever opens a file in them, including during transfers and on a standby (Teller seals its own export). |
 | The bucket's key is the operator's | In a file of root's alone, read by `cyfr-hostd`, and in no description, log, or kept setting. A home reaches only its own prefix, by a socket only its own user is answered at. |
