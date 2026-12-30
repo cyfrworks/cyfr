@@ -35,7 +35,7 @@ use crate::messages::{self, By};
 use crate::ops::crew::Brain as Thinks;
 use crate::tables::{
     ADD_LIVE, ADD_SETTLED, ADD_STEP, ADD_TURN, ANSWERED, Author, BEING_CALLED, DROP_ALL_SETTLED,
-    DROP_LIVE, DROP_SETTLED, EVENTS, FIRST_WAITING, HOLD_MESSAGE, LAST_STEP, LAST_TURN,
+    DROP_LIVE, DROP_SETTLED, EVENTS, FIRST_WAITING, HAND_OUT, HOLD_MESSAGE, LAST_STEP, LAST_TURN,
     LATEST_TURN, LIVE_TURN, LIVE_TURNS, MESSAGES_AFTER, MessageRow, NOTE_CARD, NOTE_PICTURE,
     NOTE_RUN, PENDING_STEPS, Pinned, SAVE_TURN, SET_LIVE, SETTLE_STEP, SETTLED, SETTLED_TURNS,
     STEP_OF_CARD, STEP_OF_RUN, SettledRow, StepRow, TURN, ThreadKind, TurnRow, UNANSWERED, integer,
@@ -132,6 +132,8 @@ pub(crate) struct Open {
     pub(crate) idem: String,
     /// The run that does it, once one was started.
     pub(crate) run: Option<RunId>,
+    /// Whether its call was handed out before this, and so may have been made.
+    pub(crate) handed_out: bool,
     pub(crate) work: Work,
     /// Who of the crew answers. None is the person's Aqua itself.
     pub(crate) member: Option<String>,
@@ -228,6 +230,7 @@ pub(crate) fn open(rows: &impl ScopedRead, turn: TurnId) -> Result<Option<Open>,
         seq: step.seq,
         idem: step.idem,
         run: step.run,
+        handed_out: step.handed_out,
         work,
         member: row.member,
         beside: row.state.beside,
@@ -1125,6 +1128,15 @@ impl Turns<'_, '_, '_> {
         } else {
             Ok(None)
         }
+    }
+
+    /// Writes down that the call of the step `of` is about to be handed out.
+    /// From here on it may have been made, whatever becomes of who makes it.
+    pub(crate) fn hand_out(&self, of: &Open) -> Result<(), Refusal> {
+        let turn = of.turn.to_string();
+        let step = [("turn", Value::Text(&turn)), ("seq", integer(of.seq))];
+        self.rows.run(HAND_OUT, step)?;
+        Ok(())
     }
 
     /// Writes down the run that does the step `of`, which the turn's end
