@@ -509,6 +509,7 @@ pub(super) mod tests {
             ended: has_ended.then_some(Ended {
                 exit_code: Some(0),
                 ended_by: None,
+                errors: None,
             }),
         };
         let no = Err(Some(Over::UNATTESTED));
