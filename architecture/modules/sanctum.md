@@ -364,7 +364,7 @@ Sanctum owns vault metadata, sealed envelopes, and intake coordination, delegati
 | `vault.providers` | The providers the home has a client at, which is where an account can be connected | None | No |
 | `vault.authorize` | Takes `returns` (`browser` or `native`) beside the entry it connects, and answers `authorizing {entry, url, expires_at}`. Starts a provider grant, which the callback completes to create or update an OAuth entry (below) | `exchange` | `credential_entry` |
 | `vault.update` | Renames an entry, sets a default, or **narrows** what it is bound to: its destination, or whether code may see it, which it only turns off | `rewrap` when narrowing | No |
-| `vault.revoke` | Ends the entry, its shares, all standing answers naming it, and every card that waits for leave to use it, a borrower's among them | None | No (`reduces_authority`) |
+| `vault.revoke` | Ends the entry, its shares, all standing answers naming it, and every card that waits for leave to use it, a borrower's among them. Nobody answered those no: whoever asked asks again, and is told that no credential fits | None | No (`reduces_authority`) |
 | `vault.list` | Returns vault entry metadata, and of one entry all of it: a client's ID and addresses and an account's scopes too; no plaintext read-back operation exists | None | No |
 
 `vault.intake`, `vault.put`, and `vault.authorize` are `kernel_only`: only a trusted host's own code calls them, from its secret page ([Prism](prism.md) §4.7).
