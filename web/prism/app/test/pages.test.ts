@@ -1489,6 +1489,60 @@ test("no late answer opens a form over what is typed in another", async () => {
   }
 });
 
+test("an editor holds still while a button of its own is on its way, and closes with nothing that was typed in it", async () => {
+  const mine = { text: "Mine.", brain: { program: { name: "claude", model: "opus" } } };
+  const release = { ...CAME, text: "You are Aqua." };
+  for (const label of ["Take these words", "Put all of it back as CYFR comes with it"]) {
+    for (const [draft, how] of [["haiku", "set"], ["haiku", "changed"], ["haiku", "refused"], [undefined, "set"]] as const) {
+      const on_ = `${label}, ${draft}, ${how}`;
+      let held = whole("aqua", 2, mine, release);
+      let answers: ((answer: unknown) => void) | undefined;
+      const { ground: on, kernel } = await ground({
+        "crew.list": { crew: { members: [{ ...CAME, ...held, shipped: false }] } },
+        "crew.inspect": ({ name }: Json) => ({ crew: { crew: name === "aqua" ? held : whole(name, 1, {}, { text: "Be kind." }) } }),
+        "crew.set": () => new Promise((resolve) => (answers = resolve)),
+      });
+      const made = await shown(settings(on, "aqua"));
+      made.button("Change").click();
+      for (let turn = 0; turn < 3; turn++) await settle();
+      const model = () => form(made, "Change aqua")?.tagged("label").find((one) => one.tagged("span")[0]?.textContent === "Which model")?.tagged("input")[0];
+      const types = (text: string) => (model()?.selects(0, model()?.value.length), model()?.types(text));
+      if (draft) types(draft);
+      made.button(label).click();
+      if (label.startsWith("Put")) made.button(`${label}: press again`).click();
+      await settle();
+      // Nothing is typed, sent or pressed while that is on its way.
+      types("sonnet");
+      assert.equal(model()?.value, draft ?? "opus", on_);
+      for (const other of ["Change aqua", "Take these words"]) made.classed("setting-detail")[0]?.button(other).click();
+      await settle();
+      assert.equal(kernel.asked("crew.set").length, 1, on_);
+
+      if (how === "set") held = whole("aqua", 3, label.startsWith("Take") ? { brain: mine.brain } : {}, release);
+      if (how === "changed") held = whole("aqua", 3, { ...mine, text: "Another." }, release);
+      answers?.(how === "set" ? { set: { revision: 3 } } : how === "changed" ? { changed: { revision: 3 } } : refusal("unavailable", "Not just now."));
+      for (let turn = 0; turn < 8; turn++) await settle();
+      if (!draft) {
+        assert.equal(form(made, "Change aqua"), undefined, on_);
+        continue;
+      }
+      // The draft is there, can be typed on, and is saved over what is there by now.
+      assert.equal(model()?.value, draft, on_);
+      if (how === "set") assert.match(made.classed("feedback").map((one) => one.textContent).join(), /What you filled in for aqua is still here, and is not saved/, on_);
+      types("sonnet");
+      assert.equal(model()?.value, "sonnet", on_);
+      if (how !== "set") continue;
+      made.classed("setting-detail")[0]?.button("Change aqua").click();
+      await settle();
+      answers?.({ changed: { revision: 3 } });
+      for (let turn = 0; turn < 8; turn++) await settle();
+      made.button("Save mine over it").click();
+      await settle();
+      assert.deepEqual(kernel.asked("crew.set").at(-1), { name: "aqua", seen: 3, release: 1, brain: { program: { name: "claude", model: "sonnet" } } }, on_);
+    }
+  }
+});
+
 test("a crew member who was changed elsewhere is not saved over unseen: what was typed stays, and what is there now is shown", async () => {
   const labels = words("crew.set").labels as { text: string; tools: string };
   const at = (revision: number, text: string) => whole("Ada", revision, { text });

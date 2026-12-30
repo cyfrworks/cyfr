@@ -59,8 +59,14 @@ export class Page {
   selects(from: number, to = from): void {
     [this.selectionStart, this.selectionEnd] = [from, to];
   }
+  /** Whether nobody can press or type here: it, or what it is in, is inert. */
+  get #isStill(): boolean {
+    for (let one: Page | undefined = this; one; one = one.parentElement) if (one.inert) return true;
+    return false;
+  }
   /** A person puts `text` where the caret is, over what is selected. */
   types(text: string): void {
+    if (this.#isStill) return;
     const how = { inputType: text === "" ? "deleteContentBackward" : "insertText" };
     this.dispatch("beforeinput", how);
     const [from, to] = [this.selectionStart, this.selectionEnd];
@@ -224,10 +230,12 @@ export class Page {
     this.#listeners.set(type, [...(this.#listeners.get(type) ?? []), run]);
   }
   dispatch(type: string, more: object = {}): void {
-    for (const run of this.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
+    // What is filled in is heard of by all it is in.
+    const heard = type === "input" || type === "change";
+    for (let one: Page | undefined = this; one; one = heard ? one.parentElement : undefined) for (const run of one.#listeners.get(type) ?? []) run({ type, target: this, preventDefault() {}, stopPropagation() {}, ...more });
   }
   click(): void {
-    if (this.disabled) return;
+    if (this.disabled || this.#isStill) return;
     this.dispatch("click");
     // A browser opens and closes what is folded once its summary was heard.
     if (this.tagName === "summary" && this.parentElement) this.parentElement.open = !this.parentElement.open;

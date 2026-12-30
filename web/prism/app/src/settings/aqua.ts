@@ -119,9 +119,9 @@ export function aqua(ground: Ground, page: Page): void {
     const isMember = name !== RULES;
     const text = one.text ?? release.text ?? "";
     const tools = (one.tools ?? release.tools ?? []).join(", ");
+    /** What was asked for here is through. Another may be open in its place by now, with what was typed in it. */
     const done = () => {
-      // Another may be open there by now, with what was typed in it.
-      if (form.isConnected) changing.replaceChildren();
+      if (editor.isConnected) changing.replaceChildren();
       again();
     };
     const form = page.form(
@@ -156,29 +156,51 @@ export function aqua(ground: Ground, page: Page): void {
       { of: () => name, over: { there: () => there(name, one) } },
     );
     form.setAttribute("open", "");
-    /** What CYFR has for it, beside what its person chose as `now` has it, with the way back. */
-    const ships = (now: Whole): Node[] => {
-      const { revision, release, text, tools, brain } = now;
-      if (release.text === undefined || (text === undefined && tools === undefined && brain === undefined)) return [];
-      /** Has the words that are shown here, and what is `kept` beside them. Where others came since, those are shown in their place and nothing is done. What is typed meanwhile, here or in another form, stays. */
-      const take = async (kept: { tools?: string[]; brain?: Brain }) => {
-        const answer = await page.does(() => kernel.call("crew.set", { name, seen: revision, release: release.revision, ...kept }));
-        if (!answer) return;
-        if (!("changed" in answer)) return done();
-        const since = await page.does(() => look(name), "What it is now could not be read.");
-        if (since && shown.isConnected) shown.replaceWith(...ships(since));
-        if (since) page.say(`${name} or the words CYFR comes with changed since this was shown, and nothing was done.`);
-      };
-      const shown = el("section", { class: "ships" },
-        ...(text === undefined ? [] : [el("h3", {}, now.offered ? "A release has brought new words" : "The words CYFR comes with"), el("pre", {}, release.text)]),
-        el("div", { class: "acts" },
-          text !== undefined && button("Take these words", () => take({ ...(tools ? { tools } : {}), ...(brain ? { brain } : {}) })),
-          (tools !== undefined || brain !== undefined) && sure("Put all of it back as CYFR comes with it", () => take({})),
-        ),
-      );
-      return [shown];
+    const beside = el("div", {});
+    const editor = el("div", {}, form, beside);
+    /** Whether anything was filled in since it was opened: nobody but its person drops that. */
+    let isDraft = false;
+    for (const typed of ["input", "change"]) form.addEventListener(typed, () => void (isDraft = true));
+    /** What every button beside the form does. The editor holds still until `run` says whether it was done. That closes it, but where something is filled in: that stays, to be saved over what is there now. */
+    const does = async (run: () => Promise<boolean>) => {
+      editor.inert = true;
+      const isDone = await run();
+      if (isDone && !(isDraft && editor.isConnected)) return done();
+      if (isDone) {
+        again();
+        if (await shows()) page.feedback(`That is done. What you filled in for ${name} is still here, and is not saved.`);
+      }
+      editor.inert = false;
     };
-    changing.replaceChildren(form, ...ships(one));
+    /** What CYFR has for it, beside what its person chose as `now` has it, with the way back. */
+    const ships = ({ revision, release, text, tools, brain, offered }: Whole): Node[] => {
+      if (release.text === undefined || (text === undefined && tools === undefined && brain === undefined)) return [];
+      /** Has the words that are shown here, and what is `kept` beside them. Where others came since, those are shown in their place and nothing is done. */
+      const take = (kept: { tools?: string[]; brain?: Brain }) =>
+        does(async () => {
+          const answer = await page.does(() => kernel.call("crew.set", { name, seen: revision, release: release.revision, ...kept }));
+          if (answer && !("changed" in answer)) return true;
+          if (answer && (await shows())) page.say(`${name} or the words CYFR comes with changed since this was shown, and nothing was done.`);
+          return false;
+        });
+      return [
+        el("section", { class: "ships" },
+          ...(text === undefined ? [] : [el("h3", {}, offered ? "A release has brought new words" : "The words CYFR comes with"), el("pre", {}, release.text)]),
+          el("div", { class: "acts" },
+            text !== undefined && button("Take these words", () => take({ ...(tools ? { tools } : {}), ...(brain ? { brain } : {}) })),
+            (tools !== undefined || brain !== undefined) && sure("Put all of it back as CYFR comes with it", () => take({})),
+          ),
+        ),
+      ];
+    };
+    /** Shows that as it is by now, and says whether it could be read. */
+    const shows = async (): Promise<boolean> => {
+      const now = await page.does(() => look(name), "What it is now could not be read.");
+      if (now) beside.replaceChildren(...ships(now));
+      return now !== undefined;
+    };
+    beside.replaceChildren(...ships(one));
+    changing.replaceChildren(editor);
   };
   const crew = page.list(
     async (after) => {
