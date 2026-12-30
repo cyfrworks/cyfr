@@ -695,3 +695,33 @@ fn the_same_files_for_other_readers_or_from_more_are_another_question() {
         assert_ne!(another, asked);
     }
 }
+
+/// A person's file is from nothing beside a folder that a run named which had
+/// read elsewhere, whether that sorts before it or after: what they allowed for
+/// good of their own holds for it.
+#[tokio::test]
+async fn a_file_beside_a_folder_named_from_elsewhere_is_offered_as_its_persons_own() {
+    for theirs in ["alpha", "zulu"] {
+        let home = live_home().await;
+        let me = home.sender;
+        let caller = home.turn_beside(me, Some(home.thread));
+        let read = [
+            ScopeId::Athanor(athanor_of(me)),
+            ScopeId::Shared(SharedThreadId::mint(1, [9; 10])),
+        ];
+        let offer = async |name: &str| {
+            let call = home.offering(&caller, &[name]).await;
+            home.files().offer(call).await.unwrap()
+        };
+        home.puts(me, "data/notes/personal/base.txt", TEN).await;
+        let card = offer("notes/personal/base.txt").await.asked();
+        home.settles(card, Verdict::AllowAlways).await;
+        offer("notes/personal/base.txt").await.made();
+        let draft = format!("data/notes/{theirs}/draft.txt");
+        home.puts_from(me, &draft, TEN, ScopeSet::from_iter(read))
+            .await;
+        home.puts(me, "data/notes/mine.txt", TEN).await;
+        home.deletes(me, &draft).await;
+        offer("notes/mine.txt").await.made();
+    }
+}

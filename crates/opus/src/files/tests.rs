@@ -482,6 +482,43 @@ async fn a_folder_draws_on_what_its_name_was_chosen_from_for_as_long_as_it_is_th
     home.puts(me, "data/mine/c.txt", TEN).await;
     home.deletes(me, "data/mine/a said.txt").await;
     assert_eq!(lists(&home, "data/").await, clean);
+
+    // Nor does what a folder in it is called, wherever that sorts, and though
+    // nothing is in it but by folders of its own. Below that folder it does,
+    // also once what is above it is called otherwise.
+    for theirs in ["alpha", "zulu"] {
+        let home = made(&format!("data/notes/{theirs}/a.txt")).await;
+        // `notes` is its person's own, who puts the other into it.
+        let notes = format!("data/notes/{theirs}/");
+        moves(&home, &mine, &notes, &format!("data/{theirs}/")).await;
+        home.puts(me, "data/notes/kilo/b.txt", TEN).await;
+        moves(&home, &mine, &format!("data/{theirs}/"), &notes).await;
+        home.puts(me, "data/notes/mine.txt", TEN).await;
+        home.puts(me, "data/notes/mike/c.txt", TEN).await;
+        home.puts(me, &format!("{notes}deep/d.txt"), TEN).await;
+        home.deletes(me, &format!("{notes}a.txt")).await;
+        moves(&home, &mine, "data/notes/", "data/ours/").await;
+        for (folder, read) in [
+            (format!("data/ours/{theirs}/deep/"), &told),
+            ("data/ours/mike/".to_owned(), &clean),
+            ("data/ours/kilo/".to_owned(), &clean),
+            ("data/ours/".to_owned(), &told),
+        ] {
+            assert_eq!(lists(&home, &folder).await, *read, "{theirs}: {folder}");
+        }
+        moves(
+            &home,
+            &mine,
+            &format!("data/ours/{theirs}/"),
+            "data/ours/other/",
+        )
+        .await;
+        assert_eq!(
+            lists(&home, "data/").await,
+            clean,
+            "{theirs}: nothing is called so"
+        );
+    }
 }
 
 /// A folder is called what it is by all that is in it, and not by the file

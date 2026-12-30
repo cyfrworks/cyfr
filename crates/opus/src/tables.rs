@@ -73,7 +73,8 @@ arca::domain! {
         opus_feeds (name, binding) from source_scopes,
         opus_files (digest) from source_scopes,
         // What the last of a path is called is from `name_scopes` as well, which
-        // a file keeps by itself where its whole folder is moved.
+        // a file keeps by itself where its whole folder is moved. This is a list
+        // for each folder.
         opus_files (path, folder) from folder_scopes,
         opus_file_offers (name, digest) from source_scopes,
         opus_file_receipts (name, folder, digest) from source_scopes,
@@ -550,7 +551,8 @@ arca::statements! { OpusTables;
     // The next folder that has a file of its own, up to where a folder ends.
     NEXT_FOLDER = query "SELECT f.folder FROM own_opus_files f
         WHERE f.folder > :after AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
-    // One in `:folder`, which ends at `:end`: directly in it, where one is.
+    // Of one in `:folder`, which ends at `:end`, however deep: all in it say the
+    // same of that folder and of those it is in.
     FOLDER_NAMED = query "SELECT f.folder_scopes FROM own_opus_files f
         WHERE f.folder >= :folder AND f.folder < :end ORDER BY f.folder, f.path LIMIT 1";
     // What the files between two paths were written and named from.
@@ -575,15 +577,12 @@ arca::statements! { OpusTables;
     SET_READ_FOR = update opus_files set "source_scopes = :source_scopes" where "path = :path";
     MOVE_FILE = update opus_files
         set "path = :to, folder = :folder, placed = :placed, name_scopes = :name_scopes, folder_scopes = :folder_scopes" where "path = :path";
-    // Everything in the folder `:from`, which ends at `:end`. Each keeps what
-    // the folders it is in were named from, and has beside that what this one
-    // is now, a list without its brackets. One that is there twice is one.
+    // Everything in the folder `:from`, which ends at `:end`. Of the folders on
+    // the way to it and of itself each says `:was`, and `:now` from here on, as
+    // its path begins with `:from` and then with `:to`.
     MOVE_FOLDER = update opus_files
         set "path = :to || substr(path, length(:from) + 1), folder = :to || substr(folder, length(:from) + 1), placed = :placed,
-            folder_scopes = CASE
-                WHEN instr(folder_scopes, :named_from) > 0 THEN folder_scopes
-                WHEN folder_scopes = '[]' THEN '[' || :named_from || ']'
-                ELSE substr(folder_scopes, 1, length(folder_scopes) - 1) || ',' || :named_from || ']' END"
+            folder_scopes = :now || substr(folder_scopes, length(:was) + 1)"
         where "path > :from AND path < :end";
     DROP_FILE = delete opus_files where "path = :path";
 

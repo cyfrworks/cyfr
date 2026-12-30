@@ -88,10 +88,8 @@ pub(crate) struct Held {
     content: ScopeSet,
     /// What its name was chosen from, which stays with that.
     named: ScopeSet,
-    /// And what the names of the folders it is in were, which stays for as long
-    /// as it is in them. Every file in a folder says so of that folder, so none
-    /// that goes takes it along.
-    folder: ScopeSet,
+    /// And what the names of the folders it is in were.
+    folders: Folders,
     holder: String,
 }
 
@@ -103,12 +101,12 @@ struct FileRow {
     written_at: u64,
     content: ScopeSet,
     named: ScopeSet,
-    folder: ScopeSet,
+    folders: Folders,
 }
 
 impl FileRow {
     fn drew_on(&self) -> ScopeSet {
-        together([&self.content, &self.named, &self.folder])
+        together([&self.content, &self.named, &self.folders.all()])
     }
 }
 
@@ -120,8 +118,8 @@ fn together<const N: usize>(some: [&ScopeSet; N]) -> ScopeSet {
 
 /// What some files that `row` is of were written and named from.
 fn told_from(row: &Row<'_>) -> Result<ScopeSet, StoreError> {
-    let mut all = ScopeSet::new();
-    for of in ["source_scopes", "name_scopes", "folder_scopes"] {
+    let mut all = Folders::parse(row.text("folder_scopes")?)?.all();
+    for of in ["source_scopes", "name_scopes"] {
         all.absorb(&read_scopes(row.text(of)?)?);
     }
     Ok(all)
@@ -137,7 +135,7 @@ impl Record for FileRow {
             written_at: natural(row, "written_at")?,
             content: read_scopes(row.text("source_scopes")?)?,
             named: read_scopes(row.text("name_scopes")?)?,
-            folder: read_scopes(row.text("folder_scopes")?)?,
+            folders: Folders::parse(row.text("folder_scopes")?)?,
         })
     }
 }
@@ -157,7 +155,7 @@ pub(crate) fn find(rows: &impl ScopedRead, path: &FilePath) -> Result<Option<Hel
         drew_on: row.drew_on(),
         content: row.content,
         named: row.named,
-        folder: row.folder,
+        folders: row.folders,
         holder: row.holder,
     }))
 }
@@ -209,35 +207,72 @@ fn among(rows: &impl ScopedRead, from: &str, end: &str) -> Result<Option<ScopeSe
     Ok(is_there.then_some(all))
 }
 
-/// What the folders were named from that some file is in.
-struct Folders(ScopeSet);
+/// What each folder on a path was named from, the outermost first, but for
+/// `data/`. Every file in a folder says the same of that one and of those it is
+/// in, so none that goes takes it along, and says it of no other folder.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct Folders(Vec<ScopeSet>);
 
-impl Record for Folders {
-    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
-        read_scopes(row.text("folder_scopes")?).map(Self)
+impl Folders {
+    /// A list of scopes for each, which ends its line.
+    fn parse(text: &str) -> Result<Self, StoreError> {
+        text.lines()
+            .map(read_scopes)
+            .collect::<Result<_, _>>()
+            .map(Self)
+    }
+
+    fn text(&self) -> Result<String, StoreError> {
+        let lines = self.0.iter().map(|named| Ok(write_scopes(named)? + "\n"));
+        lines.collect()
+    }
+
+    fn all(&self) -> ScopeSet {
+        let mut all = ScopeSet::new();
+        self.0.iter().for_each(|named| all.absorb(named));
+        all
+    }
+
+    /// Of the `most` outermost.
+    fn outer(mut self, most: usize) -> Result<Self, StoreError> {
+        let has_all = self.0.len() >= most;
+        self.0.truncate(most);
+        has_all.then_some(self).ok_or(CORRUPT)
     }
 }
 
-/// What the folders are called so from that something comes to be in at
-/// `path`, put there by somebody who had read what `drew_on` names. One that is
-/// there has its name already, and all in it say from what. Any other gets its
-/// name by this.
+impl Record for Folders {
+    fn read(row: &Row<'_>) -> Result<Self, StoreError> {
+        Self::parse(row.text("folder_scopes")?)
+    }
+}
+
+/// What the folders of `path` are called so from as something comes to be
+/// there, put there by somebody who had read what `drew_on` names. One that is
+/// there has its name already, and any other gets it by this.
 fn folders_from(
     rows: &impl ScopedRead,
     path: &FilePath,
     drew_on: &ScopeSet,
-) -> Result<ScopeSet, StoreError> {
-    let mut from = ScopeSet::new();
-    for folder in path.folders() {
-        let end = past(folder);
-        let within = [("folder", Value::Text(folder)), ("end", Value::Text(&end))];
-        if let Some(Folders(named)) = rows.one(FOLDER_NAMED, within)? {
-            from.absorb(&named);
+) -> Result<Folders, StoreError> {
+    let on_path: Vec<&str> = path.folders().collect();
+    let mut from = Folders(Vec::new());
+    for (below, folder) in on_path.iter().enumerate() {
+        if let Some(there) = in_folder(rows, folder)? {
+            from = there.outer(on_path.len() - below)?;
             break;
         }
-        from.absorb(drew_on);
     }
+    from.0.resize(on_path.len(), drew_on.clone());
     Ok(from)
+}
+
+/// What some file in `folder`, however deep, says of the folders it is in, or
+/// none where there is no such folder.
+fn in_folder(rows: &impl ScopedRead, folder: &str) -> Result<Option<Folders>, StoreError> {
+    let end = past(folder);
+    let within = [("folder", Value::Text(folder)), ("end", Value::Text(&end))];
+    rows.one(FOLDER_NAMED, within)
 }
 
 /// What everything in `folder` drew on, by which the folder is there and is
@@ -635,7 +670,7 @@ pub(crate) fn write(
     Ok(Wrote::Written(Stands {
         revision,
         size: blob.size,
-        drew_on: together([&from, &file.named, &file.folder]),
+        drew_on: together([&from, &file.named, &file.folders.all()]),
     }))
 }
 
@@ -652,8 +687,8 @@ pub(crate) fn add(
     // It keeps this name wherever it is moved, and no other file has it.
     let holder = HolderId(format!("file:{revision}"));
     let digest = blob.digest.to_string();
-    let folder = folders_from(rows, path, drew_on)?;
-    let (sources, folders) = (write_scopes(drew_on)?, write_scopes(&folder)?);
+    let folders = folders_from(rows, path, drew_on)?;
+    let (sources, named) = (write_scopes(drew_on)?, folders.text()?);
     let row = [
         ("path", Value::Text(path.as_str())),
         ("folder", Value::Text(path.folder())),
@@ -665,14 +700,14 @@ pub(crate) fn add(
         ("written_at", stored(rows.now().0)),
         ("source_scopes", Value::Text(&sources)),
         ("name_scopes", Value::Text(&sources)),
-        ("folder_scopes", Value::Text(&folders)),
+        ("folder_scopes", Value::Text(&named)),
     ];
     rows.run(ADD_FILE, row)?;
     rows.publish_blob(staged.blob, holder, staged.charge)?;
     Ok(Wrote::Written(Stands {
         revision,
         size: blob.size,
-        drew_on: together([drew_on, &folder]),
+        drew_on: together([drew_on, &folders.all()]),
     }))
 }
 
@@ -867,8 +902,8 @@ impl Moving {
     /// was chosen from that, and so was what a folder is called that comes to
     /// be by it. A file that keeps its name in another folder keeps what that
     /// was chosen from as well, and one that is called something else in the
-    /// folder it is in what that folder was. All that goes with a folder keeps
-    /// what the folders in it were.
+    /// folder it is in what that folder was. So does a folder, and all in it
+    /// keeps what it and the folders in it were called so from.
     pub(crate) fn moves(
         self,
         rows: &AthanorTx<'_, '_>,
@@ -883,7 +918,7 @@ impl Moving {
                     named.absorb(&file.named);
                 }
                 let named = write_scopes(&named)?;
-                let folders = write_scopes(&folders_from(rows, to, drew_on)?)?;
+                let folders = folders_from(rows, to, drew_on)?.text()?;
                 let moved = [
                     ("to", Value::Text(to.as_str())),
                     ("folder", Value::Text(to.folder())),
@@ -895,17 +930,24 @@ impl Moving {
                 rows.run(MOVE_FILE, moved)?;
             }
             Way::Folder(folder, to) => {
-                let mut from = drew_on.clone();
-                if let Some(at) = to.as_file() {
-                    from.absorb(&folders_from(rows, &at, drew_on)?);
+                let (Some(from), Some(at)) = (folder.as_file(), to.as_file()) else {
+                    return Err(CORRUPT.into());
+                };
+                let was = in_folder(rows, folder.as_str())?.ok_or(NO_FILE)?;
+                let was = was.outer(from.folders().count() + 1)?;
+                let mut now = folders_from(rows, &at, drew_on)?;
+                let mut named = drew_on.clone();
+                if from.name() == at.name() {
+                    was.0.last().into_iter().for_each(|it| named.absorb(it));
                 }
-                let (end, from) = (folder.end(), write_scopes(&from)?);
-                let from = from.trim_matches(['[', ']']);
+                now.0.push(named);
+                let (end, was, now) = (folder.end(), was.text()?, now.text()?);
                 let moved = [
                     ("to", Value::Text(to.as_str())),
                     ("from", Value::Text(folder.as_str())),
                     ("end", Value::Text(&end)),
-                    ("named_from", Value::Text(from)),
+                    ("was", Value::Text(&was)),
+                    ("now", Value::Text(&now)),
                     placed,
                 ];
                 rows.run(MOVE_FOLDER, moved)?;
@@ -1143,7 +1185,7 @@ mod tests {
                     ("written_at", stored(0)),
                     ("source_scopes", Value::Text(&sources)),
                     ("name_scopes", Value::Text("[]")),
-                    ("folder_scopes", Value::Text("[]")),
+                    ("folder_scopes", Value::Text("[]\n")),
                 ];
                 rows.run(ADD_FILE, row)?;
             }
