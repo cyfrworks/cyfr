@@ -1452,6 +1452,7 @@ mod tests {
                 entry: &EntryRef::parse("r:local.http:2.0.4").unwrap(),
                 manifest: Digest::of(b"its manifest"),
                 function: "api#fetch",
+                input: &json::read(b"{}").unwrap(),
                 origin: Origin::Interactive,
                 person: me,
                 standing: None,
