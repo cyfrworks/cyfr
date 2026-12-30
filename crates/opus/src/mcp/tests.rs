@@ -10,7 +10,7 @@ use std::sync::atomic::AtomicU64;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use prima::json::{self, Document, Members, Value};
+use prima::json::{self, Document, Members, Unreadable, Value};
 use prima::task::BoxFuture;
 use prima::testkit::{text, vectors};
 use prima::{Class, Reason, Refusal};
@@ -173,6 +173,7 @@ fn what_is_no_one_answer_is_none() {
         r#"{"jsonrpc":"2.0","id":1}"#,
         r#"{"jsonrpc":"2.0","id":1,"result":{},"error":{"code":1}}"#,
         r#"{"jsonrpc":"2.0","id":1,"method":7,"result":{}}"#,
+        r#"{"jsonrpc":"2.0","id":1,"method":null,"result":{}}"#,
         r#"[{"jsonrpc":"2.0","id":1,"result":{}}]"#,
         r#"{"jsonrpc":"2.0","id":1,"id":2,"result":{}}"#,
         "",
@@ -193,6 +194,46 @@ fn what_is_no_one_answer_is_none() {
             "{bytes}"
         );
     }
+    // What is not read still tells whose answer it is, wherever that stands.
+    let many = format!("[{}]", vec!["0"; message::MAX_VALUES].join(","));
+    let deep = format!("{}{}", "[".repeat(200), "]".repeat(200));
+    for (what, why, says) in [
+        (&*many, Unreadable::TooMany, message::TOO_LONG),
+        (&*deep, Unreadable::TooDeep, message::TOO_LONG),
+        ("1e999", Unreadable::Number, message::NO_ANSWER),
+        (
+            r#"{"a":1,"a":2}"#,
+            Unreadable::Duplicate,
+            message::NO_ANSWER,
+        ),
+    ] {
+        let read = |text: String| message::read(text.as_bytes());
+        for answer in [
+            format!(r#"{{"jsonrpc":"2.0","id":7,"result":{what}}}"#),
+            format!(r#"{{"result":{what},"id":7,"jsonrpc":"2.0"}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":7,"error":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.\u0030","id":7,"re\u0073ult":null,"x":{what}}}"#),
+        ] {
+            assert_eq!(read(answer), Some(Message::Unread(7, why)));
+        }
+        assert_eq!(message::unread(why), says);
+        for other in [
+            format!(r#"{{"jsonrpc":"2.0","id":7,"method":"m","params":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":"7","result":{what}}}"#),
+            format!(r#"{{"id":7,"result":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":7,"x":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":7,"result":{what},"error":null}}"#),
+            format!(r#"{{"jsonrpc":"2.0","id":7,"method":null,"result":{what}}}"#),
+            format!(r#"{{"jsonrpc":"2.\u0031","id":7,"result":{what}}}"#),
+            format!(r#"{{"jsonrpc":2.0,"id":7,"result":{what}}}"#),
+        ] {
+            assert_eq!(read(other), None, "{why}");
+        }
+    }
+    // The same few that are read are answers however they are written.
+    let escaped = br#"{"jsonrpc":"2.\u0030","id":7,"re\u0073ult":null}"#;
+    let read = message::read(escaped);
+    assert_eq!(read, Some(Message::Answer(7, Ok(Value::Null))));
     let oddly = r#"{"jsonrpc":"2.0","id":1,"error":{"code":"x"}}"#;
     let Some(Message::Answer(1, Err(fault))) = message::read(oddly.as_bytes()) else {
         panic!("an error is one however it is written");
@@ -709,6 +750,11 @@ fn stream(asked: &Asked) -> Vec<String> {
         format!(
             "data: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"method\":\"sampling/createMessage\"}}\n\n"
         ),
+        // One of so many values that it is not read, and is no answer.
+        format!(
+            "data: {{\"jsonrpc\":\"2.0\",\"id\":{id},\"x\":[{}]}}\n\n",
+            vec!["0"; message::MAX_VALUES].join(",")
+        ),
         answer(9_999.into(), 1),
         answer(id.clone(), 2),
         answer(id.clone(), 3),
@@ -719,7 +765,10 @@ fn stream(asked: &Asked) -> Vec<String> {
 async fn an_answer_is_read_out_of_a_stream_that_never_ends() {
     let (used, _) = uses(|asked| {
         let whole = stream(asked).concat().into_bytes();
-        let pieces = whole.chunks(7).map(|piece| Ok(piece.to_vec())).collect();
+        let pieces = whole
+            .chunks(7_001)
+            .map(|piece| Ok(piece.to_vec()))
+            .collect();
         Ok(Response {
             pieces,
             ends: false,
@@ -765,7 +814,7 @@ async fn what_became_of_a_tool_whose_answer_is_lost_is_not_known() {
         ),
         (
             Box::new(|asked| {
-                let others = stream(asked)[..4].concat();
+                let others = stream(asked)[..5].concat();
                 Ok(response(200, "text/event-stream", &others))
             }),
             "tool_server_answer_unknown",
@@ -788,6 +837,26 @@ async fn what_became_of_a_tool_whose_answer_is_lost_is_not_known() {
                     pieces: std::iter::repeat_with(mib).take(9).collect(),
                     ..response(200, JSON, "")
                 })
+            }),
+            "tool_server_answer_too_long",
+        ),
+        // One its own transport ends for that, before the last of it is here.
+        (
+            Box::new(|_| {
+                Ok(Response {
+                    pieces: [Ok(b"{".to_vec()), Err(sanctum::ANSWER_TOO_LARGE)].into(),
+                    ..response(200, JSON, "")
+                })
+            }),
+            "tool_server_answer_too_long",
+        ),
+        // And one of more values than are read, in few bytes.
+        (
+            Box::new(|asked| {
+                let id = asked.body["id"].clone();
+                let much = vec!["0"; message::MAX_VALUES].join(",");
+                let answer = format!(r#"{{"jsonrpc":"2.0","id":{id},"result":[{much}]}}"#);
+                Ok(response(200, JSON, &answer))
             }),
             "tool_server_answer_too_long",
         ),
