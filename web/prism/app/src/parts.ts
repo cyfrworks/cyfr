@@ -259,7 +259,7 @@ export class Page implements View {
   /** What looks whether a call was handed back, for each this page says it of. */
   readonly #hands: (() => void)[] = [];
   /** The lists that were ever made for this page. */
-  readonly #lists: { element: HTMLElement; again(): void }[] = [];
+  readonly #lists: Listing[] = [];
   /** Which opening of what was handed back is waited for: the last one, until the line is gone. */
   readonly #opening = turns();
   readonly #trouble = el("p", { class: "trouble", role: "alert" });
@@ -640,7 +640,7 @@ export class Page implements View {
 
   anew(): boolean {
     const there = this.#lists.filter(({ element }) => element.isConnected);
-    for (const { again } of there) again();
+    for (const { again } of there) void again();
     return there.length > 0;
   }
 
@@ -703,13 +703,10 @@ export class Page implements View {
     };
     const message = el("span", { role: "status" });
     const actions = el("div", { class: "list-actions" }, el("div", { class: "list-error" }, message, retry), more);
-    // What was typed in a row is its person's: such a list is read anew by nobody else.
-    let isTyped = false;
-    for (const typed of ["input", "change"]) rows.addEventListener(typed, () => void (isTyped = true));
-    const element = el("div", { class: "listing" }, rows, actions);
-    this.#lists.push({ element, again: () => void (isTyped || read()) });
+    const made = { element: el("div", { class: "listing" }, rows, actions), again: () => read() };
+    this.#lists.push(made);
     void read();
-    return { element, again: () => ((isTyped = false), read()) };
+    return made;
   }
 }
 

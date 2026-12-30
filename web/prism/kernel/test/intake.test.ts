@@ -2,7 +2,7 @@
 // Copyright 2026 CYFR Works Inc.
 
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import { mock, test } from "node:test";
 
 import { fromBase64Url, toBase64Url, utf8 } from "../src/bytes.ts";
@@ -1071,6 +1071,29 @@ test("a publishing key has the host of its registry filled in where this CYFR us
   types(late.field("Secret"), KEY);
   await late.answer(standing([], ["https://registry.accounts.example"]));
   assert.equal(late.field("Hosts it may be sent to").value, "");
+});
+
+test("every operation that is signed for has a word for each way it is answered, said as its person comes back", async () => {
+  const catalog = new URL("../../../../contracts/catalog/", import.meta.url);
+  let signed = 0;
+  for (const file of readdirSync(catalog).filter((name) => name.endsWith(".yaml"))) {
+    // Each operation of the file, from its name on.
+    for (const block of readFileSync(new URL(file, catalog), "utf8").split(/^(?=  [a-z_]+\.[a-z_]+:$)/m)) {
+      const op = /^  ([a-z_]+\.[a-z_]+):$/m.exec(block)?.[1];
+      if (op === undefined || !/^    fresh: /m.test(block)) continue;
+      const { operations } = JSON.parse(readFileSync(new URL(`../../../../contracts/generated/conformance/${op.split(".")[0]}.json`, import.meta.url), "utf8"));
+      signed++;
+      for (const answer of Object.keys(operations[op].answers)) {
+        // A card is asked of a turn's call, and nobody's own.
+        if (answer === "asked") continue;
+        const { forms, dialog } = forms_();
+        forms.done({ op, args: { name: "a name", label: "a label", provider: "p.example" }, idem: "k" }, { ok: { [answer]: { url: "https://p.example/x", code: "c", token: "t", entry: "r:a.b:1.0.0", registry: "https://r.example", digest: "sha256:x" } } }, "Its title");
+        const said = dialog.querySelectorAll("h2, p").map(({ textContent }) => textContent).filter(Boolean);
+        assert.ok((dialog as unknown as { open: boolean }).open && said.length >= 2, `${op} says nothing of ${answer}`);
+      }
+    }
+  }
+  assert.ok(signed >= 20, `${signed} operations that are signed for`);
 });
 
 test("a card that this tab could not keep is the end of what was typed for it, and why is said", async () => {

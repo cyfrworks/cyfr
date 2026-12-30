@@ -6376,12 +6376,12 @@ test("the Settings sections toggle controls its panel and returns focus after Es
   assert.deepEqual([toggle.getAttribute("aria-expanded"), navigation.getAttribute("data-expanded"), document.activeElement], ["false", null, toggle]);
 });
 
-test("a list is read anew where it stands with all that was typed beside it, and one that something was typed in stays as it is", async () => {
+test("a list is read anew where it stands, and what was typed beside it stays", async () => {
   let names = ["one"];
   const { ground: on } = await ground();
   const made = new Lists(on, "Lists");
   let asked = 0;
-  const outer = made.list(async () => (asked++, { items: names }), (name) => el("div", { class: "row" }, name, el("input", {})), "None.");
+  const outer = made.list(async () => (asked++, { items: names }), (name) => el("div", { class: "row" }, name), "None.");
   const beside = el("input", {}) as unknown as Page;
   made.add(outer.element, beside as unknown as HTMLElement);
   const shows = await shown({ element: made.element });
@@ -6394,13 +6394,6 @@ test("a list is read anew where it stands with all that was typed beside it, and
   beside.dispatch("input");
   names = ["one", "two"];
   assert.deepEqual([await read(), beside.value, beside.isConnected], [[true, 2, "one,two"], "typed", true]);
-  const inside = shows.classed("row")[0]?.tagged("input")[0] as Page;
-  inside.dispatch("input");
-  names = [];
-  assert.deepEqual([await read(), inside.isConnected], [[true, 2, "one,two"], true]);
-  // Asked for by its own page, as after a change, it is read all the same.
-  await outer.again();
-  assert.deepEqual(await read(), [true, 4, ""]);
 });
 
 test("an entry that was got by its name says at the top of the page which version came, and leads to it", async () => {

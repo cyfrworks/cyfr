@@ -18,6 +18,8 @@ import "./gathered.ts";
 
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
 const CARD = "card_01a09fee-045b-770b-b745-a62792bb8798";
+/** The one that is asked in the place of that. */
+const OTHER_CARD = CARD.replace("8798", "8799");
 const line = { card: CARD, revision: 1, kind: "line", state: "open", title: "Send your key?", facts: [], verdicts: ["deny", "allow_once"] };
 
 // Close any ports still held by a test fixture after its assertions finish.
@@ -592,28 +594,67 @@ async function comesBack(kept: Json, session = SESSION) {
   return { ...kernel, said, calls: () => calledBy(kernel.home) };
 }
 
-test("the application is told once what its person signed for was answered, as the kernel says how it ended: what it read as it was loaded may be of before", async () => {
-  const cases: [from: string | undefined, outcome: Json, says: boolean[]][] = [
-    ["app1", { ok: { removed: {} } }, [true]],
+test("the application is told once that what its person signed for is done, and of no other ending: another card, one that is not known, and one that is still at work", async () => {
+  const cases: [from: string | undefined, outcome: Json, isDone: boolean, isHanded: boolean, says: string[]][] = [
+    ["app1", { ok: { removed: {} } }, true, false, ["Remove this device", "It was removed."]],
     // What the kernel asked for itself, as a credential that is stored, is on the application's pages too.
-    [undefined, { ok: { removed: {} } }, [true]],
-    ["app1", { refusal: { class: "uncertain", reason: "answer_lost", message: "No answer came.", stage: "surface" } }, [true]],
-    // One the home refused changed nothing.
-    ["app1", { refusal: { class: "conflict", reason: "changed", message: "It was changed.", stage: "handler" } }, []],
+    [undefined, { ok: { removed: {} } }, true, false, ["Remove this device", "It was removed."]],
+    ["app1", { refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: OTHER_CARD } }, false, false, []],
+    ["app1", { refusal: { class: "uncertain", reason: "answer_lost", message: "What was asked may or may not have happened.", stage: "once" } }, false, false, ["That may have been done", "What was asked may or may not have happened."]],
+    ["app1", { refusal: { class: "conflict", reason: "confirmation_used", message: "Used.", stage: "handler" } }, false, false, ["This was done in another window."]],
+    // One that is made again while the first is at work was not refused: it is not handed back to be sent once more.
+    ["app1", { refusal: { class: "unavailable", reason: "call_in_progress", message: "This is still being done. Ask again in a moment.", stage: "once" } }, false, false, ["Your CYFR is still doing this", "How it ends is not said here. Look whether it is there before you do it again."]],
+    ["app1", { refusal: { class: "conflict", reason: "changed", message: "It was changed.", stage: "handler" } }, false, true, ["That was not done", "It was changed."]],
   ];
-  for (const [from, outcome, says] of cases) {
+  for (const [from, outcome, isDone, isHanded, says] of cases) {
     const back = await comesBack(from === undefined ? {} : { from });
     const app = application(back);
-    const told = () => app.messages.filter(({ t, signed }) => t === "home" && signed).map(({ signed }) => signed);
+    const told = (what: string) => app.messages.filter((message) => message.t === "home" && message[what]).length;
     back.home.say({ t: "ret", id: back.calls()[0]?.id, ok: {} });
     await settle();
-    assert.deepEqual([told(), back.form.open], [[], false], "nothing is said before it is answered");
+    // The call is held: the application has read its page by now, and nothing is said yet.
+    assert.deepEqual([told("signed"), back.form.open, back.status.textContent], [0, false, "Doing what you signed for…"]);
     back.home.say({ t: "ret", id: back.calls()[1]?.id, ...outcome });
-    await until(() => back.form.open);
+    for (let turn = 0; turn < 6; turn++) await settle();
+    const what = JSON.stringify([from, outcome]);
+    assert.deepEqual([told("signed"), back.said().filter(Boolean), back.status.textContent], [isDone ? 1 : 0, says, ""], what);
+    back.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
     await settle();
-    assert.deepEqual(told(), says, JSON.stringify([from, outcome]));
+    assert.equal(told("refused"), isHanded ? 1 : 0, what);
     back.end();
   }
+});
+
+test("while what was signed for is at work the kernel says so, over the page once it takes a moment and in its bar for as long as it does, until it says how it ended", async () => {
+  const WORKS = ["Your CYFR is doing what you signed for", "How it ended is said here. You can close this and go on."];
+  const begins = async () => {
+    const back = await comesBack({ from: "app1" });
+    application(back);
+    back.home.say({ t: "ret", id: back.calls()[0]?.id, ok: {} });
+    await settle();
+    back.clock.advance(299);
+    assert.equal(back.form.open, false, "what is done at once is said once");
+    back.clock.advance(1);
+    assert.deepEqual([back.said(), back.form.getAttribute("aria-busy"), back.status.textContent], [WORKS, "true", "Doing what you signed for…"]);
+    return { ...back, ends: async (outcome: Json) => (back.home.say({ t: "ret", id: back.calls()[1]?.id, ...outcome }), await settle(), await settle()) };
+  };
+  const done = await begins();
+  await done.ends({ ok: { removed: {} } });
+  assert.deepEqual([done.said(), done.form.getAttribute("aria-busy") ?? null, done.status.textContent], [["Remove this device", "It was removed."], null, ""]);
+  done.end();
+  // Closed by its person, it is still said in the bar, over a lost connection too, and how it ended is said all the same.
+  const closed = await begins();
+  closed.form.querySelectorAll("button").find((made) => made.textContent === "Close")?.click();
+  await settle();
+  assert.deepEqual([closed.form.open, closed.status.textContent], [false, "Doing what you signed for…"]);
+  await closed.ends({ ok: { removed: {} } });
+  assert.deepEqual([closed.said(), closed.status.textContent], [["Remove this device", "It was removed."], ""]);
+  closed.end();
+  // Where another card is asked for it, that is what is said: nothing stands there as if it were at work.
+  const anew = await begins();
+  await anew.ends({ refusal: { class: "confirmation_required", reason: "confirmation_required", message: "Confirm this change first.", stage: "fresh", card: OTHER_CARD } });
+  assert.deepEqual([anew.form.open, anew.status.textContent], [false, ""]);
+  anew.end();
 });
 
 test("whoever comes back from signing for a publication is on the page of that entry: the application that asked for it is told it once, and no other", async () => {
@@ -637,7 +678,7 @@ test("whoever comes back from signing for a publication is on the page of that e
   assert.equal([...mine.kernel.store.held].some(([key, value]) => key === "cyfr.page" && value !== "entries"), false, "the tab keeps the page alone");
   mine.kernel.end();
   // Asked for by another application, from another page, or a call that publishes nothing: the page is said, and no entry.
-  for (const [other, page] of [[{ ...kept, from: "app2" }, "entries"], [{ ...kept, from: undefined }, "entries"], [kept, "settings"], [{ ...kept, op: "entry.remove", args: { entry: "r:alice.weather" } }, "entries"]] as const) {
+  for (const [other, page] of [[{ ...kept, from: "app2" }, "entries"], [{ ...kept, from: undefined }, "entries"], [kept, "settings.registries"], [{ ...kept, op: "entry.remove", args: { entry: "r:alice.weather" } }, "entries"]] as const) {
     const said = await back(other, page);
     assert.deepEqual(said.told, [page, undefined], JSON.stringify(other));
     said.kernel.end();
@@ -1544,7 +1585,7 @@ test("the application is taken down before the form for a secret is drawn, and i
     const kernel = await document_();
     kernel.home.greet();
     const app = application(kernel);
-    app.send({ t: "page", page: "settings" });
+    app.send({ t: "page", page: "settings.shares" });
     app.send({ t: "host", id: 1, act: "secret_form" });
     await until(() => kernel.form.open);
     assert.equal(kernel.form.querySelectorAll("h2")[0]?.textContent, "Add a credential");
@@ -1565,10 +1606,10 @@ test("the application is taken down before the form for a secret is drawn, and i
     }
     // The form is over: the application is loaded anew, and told the page its person was on in its first word alone.
     await until(() => !kernel.form.open && kernel.frames().length === 1);
-    assert.deepEqual([kernel.fetched().length, secret.value, kernel.store.getItem("cyfr.page")], [2, "", "settings"]);
+    assert.deepEqual([kernel.fetched().length, secret.value, kernel.store.getItem("cyfr.page")], [2, "", "settings.shares"]);
     const anew = application(kernel);
     await until(() => anew.messages.length >= 2);
-    assert.deepEqual(anew.messages.map(({ t, page }) => [t, page]), [["home", "settings"], ["sys_state", undefined]]);
+    assert.deepEqual(anew.messages.map(({ t, page }) => [t, page]), [["home", "settings.shares"], ["sys_state", undefined]]);
     kernel.end();
   }
 });

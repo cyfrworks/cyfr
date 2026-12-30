@@ -74,6 +74,8 @@ const HANDOFF = "cyfr.handoff";
 export const elsewhere = () => refused("conflict", "other_tab", "This was started in another tab. Sign it there, or cancel it here.");
 /** Why what was signed is not used: its call was made in another session, is no longer kept, and is never made. */
 const SESSION_CHANGED = () => refused("conflict", "session_changed", "You signed in again since you asked for this, so it was not done. Ask for it again.");
+/** Why the home answers nothing yet to a call that is made again: the first is still at work. */
+export const AT_WORK = "call_in_progress";
 /** Why the home takes no answer for a card that is over, however it ended: its words say how. */
 export const OVER = "card_settled";
 /** What a window says whose call another window of its person's carried out, under the one signature there was. */

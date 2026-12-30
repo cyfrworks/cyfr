@@ -8,7 +8,7 @@
 // where its person has to sign.
 
 import type { Guard } from "./cards.ts";
-import { type Asked, type Confirmations, DONE_ELSEWHERE, NOT_KEPT, OVER, cardOf } from "./confirm.ts";
+import { AT_WORK, type Asked, type Confirmations, DONE_ELSEWHERE, NOT_KEPT, OVER, cardOf } from "./confirm.ts";
 import { el, trapFocus } from "./dom.ts";
 import { type Credential, type Destination, type Held, destinationOf, documentOf, newEntry, readIntake, sealedPut, tradedAt, unfit } from "./intake.ts";
 import { isPlaced, misplaced, placeAt, placementOf } from "./placement.ts";
@@ -85,6 +85,8 @@ const BECAME: Record<string, string> = {
   reenabled: "It is in use again.",
   shared: "Who it is shared with was changed.",
   erasing: "Erasing has begun.",
+  registries: "It is used from now on.",
+  defaults: "Everyone here can use it from now on.",
 };
 
 /**
@@ -112,7 +114,7 @@ function published({ args }: Asked, outcome: Outcome): [title: string, what: str
   if (title) return [title, said];
   const look = `Look whether ${args.registry} has ${args.entry} before you publish it again.`;
   const unknown: Record<string, string> = {
-    call_in_progress: `Your CYFR is still publishing it. ${look}`,
+    [AT_WORK]: `Your CYFR is still publishing it. ${look}`,
     answer_lost: look,
     release_unknown: `The registry was handed it and gave no clear answer. ${look}`,
     send_uncertain: `No answer came from the registry. ${look}`,
@@ -202,6 +204,8 @@ export class Forms {
   readonly guard: Guard;
   /** The form that is open, and who waits to hear how it ends. What a form began is finished only while it is this one. */
   #open: { form: HTMLFormElement; resolve(filled: Filled): void } | undefined;
+  /** The one that says that something is at work. */
+  #works: HTMLFormElement | undefined;
 
   readonly #host: Host;
 
@@ -553,6 +557,18 @@ export class Forms {
     return this.ask("This CYFR", `${location.origin}. Another of yours is at its own address.`, [], undefined, called);
   }
 
+  /** Says that what was signed for is being done, until something else is said here or it is at rest (`rests`). */
+  works(): void {
+    void this.ask("Your CYFR is doing what you signed for", "How it ended is said here. You can close this and go on.", []);
+    this.#works = this.#open?.form;
+    this.dialog.setAttribute("aria-busy", "true");
+  }
+
+  /** What was signed for is at work no longer, and nothing is said of how it ended. */
+  rests(): void {
+    if (this.#works !== undefined && this.#open?.form === this.#works) this.end();
+  }
+
   /** Says what became of a call that was made again once its card was signed, unless another card is asked for it: what it gave where it gives something to pass on, how a publication ended (`published`), and otherwise what its answer says became of what its card was called (`signed`). Of an answer it knows no word for, it says nothing. */
   done(asked: Asked | undefined, outcome: Outcome, signed?: string): void {
     // Another card is asked for it, which says that something changed since.
@@ -567,6 +583,8 @@ export class Forms {
       const anew = { "channel.create": () => void this.pair(), "channel.pair": () => void this.pair(), "vault.authorize": () => void this.secret(undefined, asked?.args.revision === 1 ? undefined : String(asked?.args.entry)) }[asked?.op ?? ""];
       // What became of it elsewhere is said as it is, and nothing beside it says that it was not done.
       if (outcome.refusal.reason === OVER || outcome.refusal.reason === DONE_ELSEWHERE) return void this.ask(outcome.refusal.message, "", []);
+      // Nor is one that is still at work: whoever does it again would have it twice.
+      if (outcome.refusal.reason === AT_WORK) return void this.ask("Your CYFR is still doing this", "How it ends is not said here. Look whether it is there before you do it again.", []);
       return void this.ask(isLost ? "That may have been done" : "That was not done", outcome.refusal.message, first, undefined, undefined, isLost && anew ? ["Start again", anew] : undefined);
     }
     const [given = {}] = isObject(outcome.ok) ? Object.values(outcome.ok).filter(isObject) : [];
@@ -669,6 +687,7 @@ export class Forms {
     this.guard.arm();
     this.#open?.resolve({ state });
     this.#open = undefined;
+    this.dialog.removeAttribute("aria-busy");
     for (const field of this.dialog.querySelectorAll<HTMLInputElement | HTMLTextAreaElement>("input, textarea")) field.value = "";
     this.dialog.replaceChildren();
     if (shut && this.dialog.open) this.dialog.close();

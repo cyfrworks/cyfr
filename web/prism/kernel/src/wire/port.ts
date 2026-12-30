@@ -52,7 +52,10 @@ export type ToHost =
   | { t: "host"; id: number; act: "pick"; arg: { accept: string[]; many: boolean } };
 
 /** The application's pages, each by its name. A host holds the one its person is on, and never anything of what the page shows. */
-export const PAGES = ["thread", "entries", "automation", "files", "settings"] as const;
+export const PAGES = [
+  "thread", "entries", "automation", "files",
+  "settings.appearance", "settings.credentials", "settings.shares", "settings.chats", "settings.devices", "settings.aqua", "settings.servers", "settings.registries", "settings.usage", "settings.people", "settings.home",
+] as const;
 export type Page = (typeof PAGES)[number];
 
 /** What a person saves: a file of their own, or one attached to a message. */

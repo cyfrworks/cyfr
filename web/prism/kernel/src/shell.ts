@@ -10,7 +10,7 @@ import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
 import { type Guard, SystemLayer } from "./cards.ts";
-import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
+import { AT_WORK, Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
@@ -59,11 +59,14 @@ const DEAD = {
   setup: ["setup_closed", "This setup link opens nothing. Ask for a new one."],
   invite: ["not_admitted", "This invitation let nobody in. It was used, taken back or ran out, or this account may not come in. Ask whoever sent it for a new one."],
 } as const;
+/** What the bar says while what was signed for is at work, and how long that takes before a dialog says it too. */
+const WORKS = "Doing what you signed for…";
+const WORKS_MS = 300;
 /** What is said where a sign-in did not come to an end for a reason that passes: the link is as good as it was. */
 const AGAIN = "That did not sign you in. Try again.";
 /** Whether `outcome` is the home's own no to a call that was signed for: from where it reads a call on, or before that for being too busy or closing. Not what the kernel says itself: that it could not keep the call, that its answer did not read, or that another window did it. Nor that it may have been done, or that another card is asked for it. */
 const isRefused = (outcome: Outcome): boolean =>
-  "refusal" in outcome && (outcome.refusal.stage !== "surface" || [UNREAD, CLOSING].includes(outcome.refusal.reason)) && !["uncertain", "confirmation_required"].includes(outcome.refusal.class);
+  "refusal" in outcome && (outcome.refusal.stage !== "surface" || [UNREAD, CLOSING].includes(outcome.refusal.reason)) && !["uncertain", "confirmation_required"].includes(outcome.refusal.class) && outcome.refusal.reason !== AT_WORK;
 /** That a link's page cannot say whether its link is still good: nobody who is not signed in is told what a word is worth. */
 const CHECKED = "Whether it is still good is checked once you are signed in.";
 /** What the page says while nobody is signed in, under what its button is called: what a link does, or who lets people into this CYFR and what to do without a place in it. */
@@ -180,6 +183,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   let signed = "";
   /** What its person signed to publish, until the application that asked for it is on a page: it opens on that entry, which its person left to sign. */
   let published: { entry: string; from: string } | undefined;
+  /** What says over the page that something signed for is at work, while it is. */
+  let working: unknown;
   /** The card its person signed, once, on the account's pages. */
   let handoff: Extract<Handoff, { kind: "confirm" }> | undefined;
   /** The link this tab kept the word of, until the home says whether somebody is signed in: a tab's storage may come back from a browser's memory with a word that was used since. */
@@ -201,6 +206,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
         session++;
         handed = published = undefined;
+        works(false);
         reading++;
         browser.clock.cancel(again);
         soon = 0;
@@ -232,7 +238,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signOut.disabled = !is;
         shown?.assets.connected(is);
         if (!is) shown?.tell(home());
-        status.textContent = is ? notice : "Reconnecting…";
+        status.textContent = is ? (working === undefined ? notice : WORKS) : "Reconnecting…";
         if (is) notice = unsigned = "";
       },
       post: (path, body, headers) => browser.post(path, body, { headers }),
@@ -383,20 +389,31 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       const { card, revision } = handoff;
       const began = session;
       handoff = undefined;
+      if (confirmations.holds(card)) works(true);
       void confirmations.signed(card, revision, signed).then(({ asked, title, from, outcome }) => {
         if (began !== session) return;
-        if ("refusal" in outcome && isRefused(outcome)) {
+        works(false);
+        if ("refusal" in outcome) {
           // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
-          if (asked && from !== undefined) handed = { from, refused: { op: asked.op, args: asked.args, why: outcome.refusal.message } };
+          if (asked && from !== undefined && isRefused(outcome)) handed = { from, refused: { op: asked.op, args: asked.args, why: outcome.refusal.message } };
         } else if (asked) {
-          // It may have changed what the application read as it was loaded meanwhile, whoever asked for it.
+          // It is done, and may have changed what the application read as it was loaded meanwhile, whoever asked for it.
           shown?.tell({ ...home(), signed: true });
         }
         forms.done(asked, outcome, title);
+        forms.rests();
         hand();
         layer.raise();
       });
     }
+  }
+
+  /** Has the bar say that what was signed for is at work, and a dialog over the page too once that takes a moment, or neither any more. */
+  function works(is: boolean): void {
+    if (working !== undefined) browser.clock.cancel(working);
+    if (status.textContent === WORKS) status.textContent = "";
+    working = is ? browser.clock.after(WORKS_MS, () => void (asked() || forms.works())) : undefined;
+    if (is) status.textContent = WORKS;
   }
 
   /** Reads the cards that wait, on the lane that needs no credit. */

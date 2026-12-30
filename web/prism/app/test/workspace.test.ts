@@ -113,10 +113,39 @@ test("whoever comes back from signing for a publication is on the page of the en
   assert.equal(await opens({ page: "entries", entry: 7 }), "Entries");
 });
 
+test("whoever left a section of the settings to sign is back in it, and the host is told each by its name", async () => {
+  for (const [section, title] of [["registries", "Registries"], ["shares", "Shares"], ["credentials", "Credentials"]] as const) {
+    const on = await opened(1200, {}, undefined, undefined, { page: `settings.${section}` });
+    assert.equal(on.heading(), title);
+    assert.deepEqual(on.posted.filter(({ t }) => t === "page").map(({ page }) => page), [`settings.${section}`]);
+    await on.press("Devices");
+    assert.equal(on.posted.findLast(({ t }) => t === "page")?.page, "settings.devices");
+  }
+  // One there is none of is no page: it opens as it ever does.
+  assert.equal((await opened(1200, {}, undefined, undefined, { page: "settings.security" })).heading(), "Today");
+});
+
+test("what somebody pressed on a page is answered there, though the page is told meanwhile to read anew", async () => {
+  const at = "https://registry.cyfr.run";
+  let answers: (value: unknown) => void = () => {};
+  const on = await opened(1200, {
+    "entry.pull": () => new Promise((resolve) => (answers = resolve)),
+    "registry.inspect": { registries: { revision: 1, registries: [], namespaces: [], defaults: { revision: 1, registries: [at], namespaces: [] } } },
+    "registry.search": { published: { registry: at, entries: [{ entry: "r:alice.weather:1.0.0", description: "Weather" }] } },
+  }, undefined, undefined, { page: "entries" });
+  await on.press("Get");
+  const looked = on.asked("entry.search").length;
+  on.home("live", { signed: true });
+  await on.turns();
+  assert.equal(on.asked("entry.search").length, looked + 1, "its list is read anew where it stands");
+  answers({ pulled: { entry: "r:alice.weather:1.0.0", registry: at, digest: "", signed: false } });
+  await on.turns();
+  assert.ok(on.body.textContent.includes("You have r:alice.weather 1.0.0 now."));
+});
+
 test("the page a person is on is read anew once what they signed for was answered, and nothing they typed there meanwhile is lost for it", async () => {
   let entries: Json[] = [];
-  const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings" });
-  await on.press("Credentials");
+  const on = await opened(1200, { "vault.list": () => ({ entries: { entries, more: false } }) }, undefined, undefined, { page: "settings.credentials" });
   assert.ok(on.body.textContent.includes("You stored none."));
   entries = [{ entry: `ent_${THREAD.slice(4)}`, name: "cyfr.run key", kind: "registry", state: "live", hosts: ["registry.example"] }];
   on.home("live", { signed: true });
@@ -140,7 +169,7 @@ test("the page a person is on is read anew once what they signed for was answere
   await signs();
   assert.deepEqual([draft.isConnected, draft.value, listed()], [true, "my-draft", before + 1]);
   // A page that is no list and holds what was typed says that it is as before.
-  const BEFORE = "What you signed for is done. This page still shows what was there before: open it again to see what is there now.";
+  const BEFORE = "This page may still show what was there before you signed. Open it again to see what is there now.";
   assert.equal(on.body.textContent.includes(BEFORE), false);
   await on.press("Settings");
   const kept = await types("Registries", 0);

@@ -8,6 +8,7 @@
 // one channel (`host/tauri.ts`). The messages are the same on both.
 
 import type { Refusal, Saved } from "./kernel.ts";
+import { SECTIONS } from "./places.ts";
 
 /** This realm's home, as its host knows it. */
 export interface Home {
@@ -44,7 +45,7 @@ export type FromApp = { epoch: number; msg: ToHost };
 export type FromHost = { epoch: number; msg: ToApp } | { t: "home"; home: Home; draft?: string; page?: Page; entry?: string; signed?: true; refused?: { op: string; args: Record<string, unknown>; why?: string } } | { t: "sys_state"; open: boolean; waiting: number };
 
 /** The pages a host is told of, each by its name: which one its person is on, and nothing of what it shows. */
-export const PAGES = ["thread", "entries", "automation", "files", "settings"] as const;
+export const PAGES = ["thread", "entries", "automation", "files", ...SECTIONS.map((section) => `settings.${section}` as const)] as const;
 export type Page = (typeof PAGES)[number];
 
 /** The most a draft is, as UTF-8. */
