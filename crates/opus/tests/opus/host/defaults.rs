@@ -123,14 +123,15 @@ async fn a_changed_address_that_no_credential_is_for_is_named() {
     };
     let (home, mut worker) = home(vec![none(), none()], FakeCustody::default()).await;
     home.holds_reagent("asks", addressed()).await;
-    let mut said = Vec::new();
+    let (mut said, mut moved) = (Vec::new(), Vec::new());
     for host in ["api.openai.com", "example.com"] {
         home.changes(
             "r:local.asks:1.0.0",
             json!({ "at": format!("https://{host}/v1") }),
         )
         .await;
-        let (_, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
+        let (run, _, mut runner) = attached(&home, &mut worker, ASKS, "api#go").await;
+        moved.push(home.moved(run).await);
         let refused = runner
             .call(Callback::AttachedFetch, &asking(1, CALL_ONE, host))
             .await;
@@ -139,6 +140,7 @@ async fn a_changed_address_that_no_credential_is_for_is_named() {
         said.push(fields.contains("It goes to example.com because you changed at:"));
     }
     assert_eq!(said, [false, true]);
+    assert_eq!(moved, [vec![], vec!["at".to_owned()]]);
     assert!(home.custody.asked().is_empty());
 }
 

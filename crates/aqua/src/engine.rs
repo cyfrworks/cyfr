@@ -100,8 +100,8 @@ struct Ran {
     end: RunEnd,
     /// What it drew on.
     read: ScopeSet,
-    /// What its person had changed of its reagent's defaults, as JSON.
-    changes: Option<String>,
+    /// The defaults its person changed that have its key go somewhere else.
+    moved: Vec<String>,
 }
 
 impl Ran {
@@ -110,7 +110,7 @@ impl Ran {
         Self {
             end: RunEnd::Uncertain,
             read: ScopeSet::new(),
-            changes: None,
+            moved: Vec::new(),
         }
     }
 }
@@ -1065,16 +1065,23 @@ impl Engine {
             for head in &mut heads {
                 head.borrow_and_update();
             }
-            let seen = self.read(turn, move |engine, rows| engine.opus.runs().get(rows, run));
+            let seen = self.read(turn, move |engine, rows| {
+                let runs = engine.opus.runs();
+                let Some(view) = runs.get(rows, run)? else {
+                    return Ok(None);
+                };
+                let moved = runs.moved(rows, run)?;
+                Ok(Some((view, moved)))
+            });
             match seen.await? {
                 None => return Ok(None),
                 Some(None) => return Ok(Some(Ran::unknown())),
-                Some(Some(view)) => {
+                Some(Some((view, moved))) => {
                     if let RunState::Ended(end) = view.state {
                         return Ok(Some(Ran {
                             end,
                             read: view.read_scopes,
-                            changes: view.changes,
+                            moved,
                         }));
                     }
                 }
@@ -1285,22 +1292,14 @@ struct Thinking {
 
 /// Has a model that no key fits be told from one whose person had it asked
 /// somewhere else: what they changed is named, and how to undo it.
-fn named(why: &mut Refusal, changes: &str) {
+fn named(why: &mut Refusal, moved: &[String]) {
     const MOST: usize = 4;
     const CHARS: usize = 64;
-    if why.reason != Reason::new(NO_KEY) {
+    if why.reason != Reason::new(NO_KEY) || moved.is_empty() {
         return;
     }
-    let changes = json::read(changes.as_bytes()).ok();
-    let changes = changes.as_ref().and_then(Value::as_object);
-    let name = |name: &str| -> String { name.escape_debug().take(CHARS).collect() };
-    let names: Vec<_> = changes
-        .into_iter()
-        .flat_map(|it| it.names().take(MOST).map(name))
-        .collect();
-    if names.is_empty() {
-        return;
-    }
+    let name = |name: &String| -> String { name.escape_debug().take(CHARS).collect() };
+    let names: Vec<_> = moved.iter().take(MOST).map(name).collect();
     why.reason = Reason::new("model_key_elsewhere");
     why.message = format!(
         "No key fits where this model is asked. You changed {}: add a key for that address, or \
@@ -1447,14 +1446,12 @@ fn said(work: &Work, came: Came) -> Vec<TurnEvent> {
 /// its turn has read that.
 fn brain_said(came: Came) -> Vec<TurnEvent> {
     let why = match came {
-        Came::Ran(Ran { end, read, changes }) => match end.returned() {
+        Came::Ran(Ran { end, read, moved }) => match end.returned() {
             Ok(answer) => {
                 let mut said = vec![TurnEvent::BrainDrew(read)];
                 said.extend(heard(&json::write(&answer)));
-                if let (Some(changes), Some(TurnEvent::BrainDone(BrainEnd::Failed(why)))) =
-                    (&changes, said.last_mut())
-                {
-                    named(why, changes);
+                if let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last_mut() {
+                    named(why, &moved);
                 }
                 return said;
             }
@@ -1560,7 +1557,7 @@ mod tests {
         let said = brain_said(Came::Ran(Ran {
             end: RunEnd::Completed(answer),
             read: lent.clone(),
-            changes: None,
+            moved: Vec::new(),
         }));
         assert_eq!(said[0], TurnEvent::BrainDrew(lent));
         let ends = TurnEvent::BrainDone(BrainEnd::Said("Hello.".to_owned()));
@@ -1575,13 +1572,13 @@ mod tests {
 
     #[test]
     fn a_model_no_key_fits_names_what_its_person_changed() {
-        let said = |kind: &str, changes: Option<&str>| {
+        let said = |kind: &str, moved: &[&str]| {
             let answer =
                 format!(r#"{{"err":{{"kind":"{kind}","message":"No.","provider":null}}}}"#);
             let said = brain_said(Came::Ran(Ran {
                 end: RunEnd::Completed(json::read(answer.as_bytes()).unwrap()),
                 read: ScopeSet::new(),
-                changes: changes.map(str::to_owned),
+                moved: moved.iter().map(|it| (*it).to_owned()).collect(),
             }));
             let Some(TurnEvent::BrainDone(BrainEnd::Failed(why))) = said.last() else {
                 panic!("{said:?}")
@@ -1591,7 +1588,7 @@ mod tests {
                 why.message.clone().into_owned(),
             )
         };
-        let changed = Some(r#"{"base_url":"https://gw.example"}"#);
+        let changed = &["base_url"][..];
         let (reason, message) = said("secret-denied", changed);
         assert_eq!(reason, "model_key_elsewhere");
         assert_eq!(
@@ -1599,7 +1596,7 @@ mod tests {
             "No key fits where this model is asked. You changed base_url: add a key for that \
              address, or undo the change on the reagent's page under Entries."
         );
-        assert_eq!(said("secret-denied", None).0, NO_KEY);
+        assert_eq!(said("secret-denied", &[]).0, NO_KEY);
         assert_eq!(said("overloaded", changed).0, "model_unavailable");
     }
 }

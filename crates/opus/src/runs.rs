@@ -299,6 +299,27 @@ impl Runs<'_> {
         }
     }
 
+    /// The defaults that `id`'s person had changed as it began, by name, which
+    /// have a credential of its go somewhere else than it ships with. None of
+    /// a run whose entry was made anew since.
+    pub fn moved(&self, rows: &impl ScopedRead, id: RunId) -> Result<Vec<String>, Refusal> {
+        let run = match &self.opus.engine {
+            Engine::Locus => rows::run(rows, id)?.filter(|run| run.changes.is_some()),
+            #[cfg(feature = "testkit")]
+            Engine::Scripted(_) => None,
+        };
+        let Some(run) = run else {
+            return Ok(Vec::new());
+        };
+        let runnable = match run.runnable(&self.opus.compendium.entries(), rows) {
+            Ok(runnable) => runnable,
+            Err(why) if undecided(&why) => return Err(why),
+            Err(_) => return Ok(Vec::new()),
+        };
+        let moved = runnable.moved.into_iter().filter(|it| !it.needs.is_empty());
+        Ok(moved.map(|it| it.default).collect())
+    }
+
     /// What it said after `after`, in order.
     pub fn events(
         &self,

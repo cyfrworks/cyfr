@@ -452,6 +452,16 @@ impl Home {
         read.await.unwrap()
     }
 
+    /// The changed defaults that have a credential of `run`'s go elsewhere.
+    pub async fn moved(&self, run: RunId) -> Vec<String> {
+        let (opus, athanor) = (self.opus.clone(), self.athanor);
+        let read = self.sanctum.store().read(move |tx| {
+            let grant = arca::testkit::athanor(tx, athanor);
+            opus.runs().moved(&tx.athanor(&grant), run)
+        });
+        read.await.unwrap()
+    }
+
     /// Every event the run has said.
     pub async fn events(&self, run: RunId) -> Vec<Value> {
         let (opus, athanor) = (self.opus.clone(), self.athanor);
