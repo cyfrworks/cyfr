@@ -10,7 +10,7 @@ use prima::digest::Digest;
 use prima::task::BoxFuture;
 use prima::{
     AthanorId, Class, EntryId, OpDecl, OpName, Operation as _, PersonId, Reason, Refusal, ScopeId,
-    ShareId, Stage,
+    ShareId, SharedThreadId, Stage,
 };
 
 use super::read;
@@ -117,8 +117,9 @@ impl Lending<'_> {
     /// beside that: whom it was with, how often it may be used, and where it
     /// goes. It holds for all of that, as its person reads it, and for what is
     /// lent as they named, entered and narrowed it, at the revision of its
-    /// share, and since they sit in the thread it is lent to. Fails for what is
-    /// lent to nobody however it is signed.
+    /// share, for everybody who sits in a thread it is or was lent to, named or
+    /// not, and since they sit there themselves. Fails for what is lent to
+    /// nobody however it is signed.
     fn shown(
         &self,
         rows: &Rows<'_, '_>,
@@ -155,8 +156,13 @@ impl Lending<'_> {
             said.push(Also::says("joins", "Whoever joins later", JOINS));
         }
         said.extend(goes(&row.destination));
+        let sit = [Some(self.audience), self.by.map(|it| it.audience)].map(|of| match of {
+            Some(Audience::Thread(thread)) => seated(rows, thread),
+            _ => Ok(Vec::new()),
+        });
+        let [now, before] = sit;
         let kept = (deck::bound(&row)?, &row.name, revision, since);
-        let stands = Stands::of(said, &(kept, &what, &with))?;
+        let stands = Stands::of(said, &(kept, &what, &with, now?, before?))?;
         let lent = if self.by.is_some() {
             "share"
         } else {
@@ -166,6 +172,12 @@ impl Lending<'_> {
         let called = called.map(|(arg, words)| (arg, Says::Name(words)));
         Ok((called.into(), stands))
     }
+}
+
+/// Everybody who sits in `thread`, by their ids and in the order of them.
+fn seated(rows: &Rows<'_, '_>, thread: SharedThreadId) -> Kept<Vec<PersonId>> {
+    let seats = rows.seats(thread)?.into_iter();
+    Ok(seats.map(|seat| seat.person).collect())
 }
 
 /// What a confirmation names whom something is shared with by, and whom it was.

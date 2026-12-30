@@ -192,25 +192,27 @@ pub(crate) fn thread(rows: &Rows<'_, '_>, id: SharedThreadId, reader: PersonId) 
     Ok(shown.unwrap_or(words))
 }
 
-/// What the credential `entry` is called to whose it is. Of those they may
-/// share that have the same name and go to the same hosts, each has its number:
-/// where it goes stands beside it.
+/// What each credential that can be shared is called where one is chosen, of
+/// its id, its name and the hosts it may be sent to.
+fn lendable(credentials: &[(String, String, Vec<String>)]) -> BTreeMap<String, String> {
+    let choices = credentials.iter().map(|(id, name, hosts)| {
+        let name = titled(name).unwrap_or_else(|| "No name".to_owned());
+        (id.clone(), format!("{name}, sent to {}", hosts.join(", ")))
+    });
+    apart(&choices.collect::<Vec<_>>())
+}
+
+/// What the credential `entry`, which can be shared, is called to whose it is:
+/// the very words they chose it by.
 pub(crate) fn credential(rows: &Rows<'_, '_>, entry: &EntryRow) -> Kept<String> {
-    let name =
-        |row: &EntryRow| titled(&row.name).map_or_else(|| "No name".to_owned(), |it| composed(&it));
-    let words = |row: &EntryRow| {
-        let hosts = row.destination.hosts.iter().map(ToString::to_string);
-        let hosts: Vec<_> = hosts.collect();
-        format!("{}, sent to {}", name(row), hosts.join(", "))
-    };
     let entries = rows.entries(entry.athanor)?.into_iter();
     let entries = entries.filter(|row| shareable(row).is_some());
-    let choices: Vec<_> = entries
-        .map(|row| (row.id.to_string(), words(&row)))
-        .collect();
-    let shown = apart(&choices).remove(&entry.id.to_string());
-    let number = shown.and_then(|it| it.strip_prefix(&*words(entry)).map(str::to_owned));
-    Ok(name(entry) + &number.unwrap_or_default())
+    let credentials = entries.map(|row| {
+        let hosts = row.destination.hosts.iter().map(ToString::to_string);
+        (row.id.to_string(), row.name, hosts.collect())
+    });
+    let mut shown = lendable(&credentials.collect::<Vec<_>>());
+    Ok(shown.remove(&entry.id.to_string()).unwrap_or_default())
 }
 
 #[cfg(test)]
@@ -257,17 +259,26 @@ mod tests {
             let says = sitting(kind, &few, all, title.as_deref());
             assert_eq!(says, text(&case["says"]), "{case}");
         }
+        let pairs = |of: &Value| -> Vec<(String, String)> {
+            let pairs = of.as_array().unwrap().iter();
+            let pair = |it: &Value| (text(&it[0]).to_owned(), text(&it[1]).to_owned());
+            pairs.map(pair).collect()
+        };
+        for case in vectors.cases("credentials") {
+            let all = case["all"].as_array().unwrap().iter().map(|it| {
+                let hosts = it[2].as_array().unwrap().iter();
+                let hosts = hosts.map(|host| text(host).to_owned()).collect();
+                (text(&it[0]).to_owned(), text(&it[1]).to_owned(), hosts)
+            });
+            let shown = pairs(&case["shown"]).into_iter().collect();
+            assert_eq!(lendable(&all.collect::<Vec<_>>()), shown, "{case}");
+        }
         for case in vectors.cases("choices") {
-            let pairs = |of: &Value| -> Vec<(String, String)> {
-                let pairs = of.as_array().unwrap().iter();
-                let pair = |it: &Value| (text(&it[0]).to_owned(), text(&it[1]).to_owned());
-                pairs.map(pair).collect()
-            };
             let shown = pairs(&case["shown"]).into_iter().collect();
             assert_eq!(apart(&pairs(&case["all"])), shown, "{case}");
         }
         vectors.assert_sections(
-            &["choices", "people", "threads"],
+            &["choices", "credentials", "people", "threads"],
             &["refused", "titles", "unseen"],
         );
     }

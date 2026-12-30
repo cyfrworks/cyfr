@@ -88,6 +88,15 @@ export function sharedThreads(threads: readonly Sits[], name: (person: string) =
   return these.map(({ thread, words }) => [thread, words]);
 }
 
+/** A credential that can be shared, as its home lists it. */
+export interface Lendable {
+  entry: string;
+  name: string;
+  hosts: readonly string[];
+}
+/** `credentials` to choose one to share from: each by its name and where it may be sent. */
+export const lendable = (credentials: readonly Lendable[]): Choice[] => credentials.map(({ entry, name, hosts }) => [entry, `${titled(name) ?? "No name"}, sent to ${hosts.join(", ")}`]);
+
 /** `choices` as they are shown beside what a picker says of itself, `own`, of which no two read alike: what still would is numbered, in an order that does not change with the list's. */
 export function apart(choices: readonly Choice[], own: readonly string[]): readonly Choice[] {
   const read = choices.map(([of, words]): Choice => [of, asRead(words)]);

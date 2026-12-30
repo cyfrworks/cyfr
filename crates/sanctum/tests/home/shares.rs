@@ -22,6 +22,7 @@ use super::*;
 const DAY_MS: u64 = 86_400_000;
 /// Another key of whoever keeps `KEY`.
 const SPARE: &str = "ent_01a09fee-045b-770b-b745-a62792bb87a7";
+const NAMED: &str = "ent_01a09fee-045b-770b-b745-a62792bb87a8";
 const EVERYONE: fn() -> Value = || json!({ "everyone": {} });
 
 /// A credential that may be shared.
@@ -247,7 +248,7 @@ async fn a_share_is_signed_for_and_made_once() {
         [
             ("Shared with", &*someone),
             ("Uses a day", "2 for each person, 5 in all"),
-            ("What", "OpenAI"),
+            ("What", "OpenAI, sent to api.example.com"),
             ("Sent to", "https://api.example.com:443"),
             ("With the methods", "POST"),
             ("Under the paths", "/v1"),
@@ -395,7 +396,8 @@ async fn a_share_is_asked_about_as_it_is_now() {
     Does::Renames.to(&home, &me).await;
     let anew = asked(home.share_call(&me, raw(args)).await);
     assert_ne!(anew, card);
-    home.shows(&me, anew, &["Another"]).await;
+    home.shows(&me, anew, &["Another, sent to api.example.com"])
+        .await;
     let waiting = home.waiting(&me).await;
     assert_eq!(waiting.iter().map(|it| it.card).collect::<Vec<_>>(), [anew]);
 }
@@ -460,7 +462,8 @@ async fn whom_a_share_is_with_is_changed_from_what_it_was() {
     let to = |audience: Value| json!({ "share": share, "audience": audience });
     let signed = async |args: &Value| {
         let card = asked(home.audience_call(&me, raw(args.clone())).await);
-        home.shows(&me, card, &["OpenAI", "/v1"]).await;
+        home.shows(&me, card, &["OpenAI, sent to api.example.com", "/v1"])
+            .await;
         answer(home.signs(&me, &alice(), card).await);
         card
     };
@@ -505,7 +508,8 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
     let with_them = json!({ "thread": thread });
     let args = json!({ "subject": KEY, "audience": with_them });
     let card = asked(home.share_call(&me, raw(args)).await);
-    home.shows(&me, card, &["OpenAI", &group]).await;
+    home.shows(&me, card, &["OpenAI, sent to api.example.com", &group])
+        .await;
 
     let share = home.lends_key(owner, KEY, json!({ "person": bob })).await;
     let mut before = end(bob);
@@ -520,7 +524,10 @@ async fn a_share_is_signed_for_by_the_names_of_what_it_is_and_whom_it_is_with() 
             let fact = shown.facts.iter().find(|it| it.label == label);
             fact.map(|it| it.value.clone())
         };
-        assert_eq!(says("What").as_deref(), Some("OpenAI"));
+        assert_eq!(
+            says("What").as_deref(),
+            Some("OpenAI, sent to api.example.com")
+        );
         assert_eq!(says("Shared with"), Some(now.clone()));
         assert_eq!(says("Shared until now with"), Some(before));
         let limits = "No limit, for each person and in all";
@@ -566,19 +573,32 @@ async fn what_reads_alike_is_told_apart_as_where_it_was_chosen() {
         home.update(&me, json!({ "entry": KEY, "name": "Café" }))
             .await,
     );
-    assert_eq!(what(KEY).await, "Café");
+    assert_eq!(what(KEY).await, "Café, sent to api.example.com");
     let spare = lendable("Cafe\u{301}\u{200b}", SPARE, 1);
     testing::store(&home.sanctum, owner, CredentialKind::ApiKey, spare).await;
-    assert_eq!(what(KEY).await, "Café (1 of 2)");
-    assert_eq!(what(SPARE).await, "Café (2 of 2)");
+    assert_eq!(what(KEY).await, "Café, sent to api.example.com (1 of 2)");
+    assert_eq!(what(SPARE).await, "Café, sent to api.example.com (2 of 2)");
     // As it is where whom one is shared with changes.
     let share = home.lends_key(owner, SPARE, json!({ "person": bob })).await;
     let args = json!({ "share": share, "audience": EVERYONE() });
     let changed = home.audience_call(&me, raw(args)).await;
-    assert_eq!(fact(&home, &me, changed, "What").await, "Café (2 of 2)");
+    assert_eq!(
+        fact(&home, &me, changed, "What").await,
+        "Café, sent to api.example.com (2 of 2)"
+    );
+    // One that somebody called so themselves is another than the one that
+    // was given that number.
+    let named = lendable("Café (2 of 2)", NAMED, 1);
+    testing::store(&home.sanctum, owner, CredentialKind::ApiKey, named).await;
+    let says = "Café (2 of 2), sent to api.example.com";
+    assert_eq!(what(NAMED).await, says);
+    let share = home.lends_key(owner, NAMED, json!({ "person": bob })).await;
+    let args = json!({ "share": share, "audience": EVERYONE() });
+    let changed = home.audience_call(&me, raw(args)).await;
+    assert_eq!(fact(&home, &me, changed, "What").await, says);
     // One that was thrown away is nothing to tell it from.
     answer(home.revoke(&me, KEY).await);
-    assert_eq!(what(SPARE).await, "Café");
+    assert_eq!(what(SPARE).await, "Café, sent to api.example.com");
 
     let (one, other) = (home.group(&me, &[bob]).await, home.group(&me, &[bob]).await);
     let mut said = Vec::new();
@@ -645,6 +665,76 @@ async fn a_card_holds_for_whom_it_names_and_for_nobody_else() {
     home.shows(&me, anew, &["@second"]).await;
     let none = json!({ "yours": [], "offered": [], "more": false });
     assert_eq!(home.share_list(&me, json!({})).await["shares"], none);
+}
+
+/// Everybody in a group is of what is signed, also whom the card has no room to
+/// name, and whoever has the name of somebody who sat there: of the group it is
+/// shared with, and of the one it was.
+#[tokio::test(start_paused = true)]
+async fn a_card_holds_for_everybody_in_a_group_named_or_not() {
+    let (home, me, _) = keeping().await;
+    let owner = person_of(&me);
+    let mut others = Vec::new();
+    for number in 2001..=2005 {
+        others.push(testing::neighbour(&home.sanctum, number).await);
+    }
+    others.sort();
+    let thread = home.group(&me, &others[..4]).await;
+    let with_them = json!({ "thread": thread });
+    let was_theirs = home.lends_key(owner, KEY, with_them.clone()).await;
+    let shares = json!({ "subject": KEY, "audience": with_them });
+    let moves = json!({ "share": was_theirs, "audience": EVERYONE() });
+    let says = async |card| {
+        let facts = home.card(&me, card).await.facts;
+        serde_json::to_string(&facts).unwrap()
+    };
+    // The fourth, whom no card names, for another and back.
+    let (mut left, mut came) = (others[3], others[4]);
+    for is_signed in [false, true] {
+        let shared = asked(home.share_call(&me, raw(shares.clone())).await);
+        let moved = asked(home.audience_call(&me, raw(moves.clone())).await);
+        let said = says(shared).await;
+        if is_signed {
+            for card in [shared, moved] {
+                answer(home.signs(&me, &alice(), card).await);
+            }
+        }
+        let peer = testing::by_device(others[0]);
+        answer(home.removes(&peer, thread, left).await);
+        answer(home.adds(&peer, thread, came).await);
+        let anew = asked(home.share_call(&me, with(shared, shares.clone())).await);
+        assert_ne!(anew, shared, "signed {is_signed}");
+        assert_eq!(says(anew).await, said, "it reads as before");
+        let anew = asked(home.audience_call(&me, with(moved, moves.clone())).await);
+        assert_ne!(anew, moved, "signed {is_signed}");
+        (left, came) = (came, left);
+    }
+
+    // One whose name went to whoever took their seat.
+    let [one, two] = [3001, 3002].map(|number| testing::neighbour(&home.sanctum, number));
+    let (one, two) = (one.await, two.await);
+    for person in [one, two] {
+        testing::comes(&home.sanctum, person).await;
+    }
+    home.directory.names("neighbour-3001.dir.test", "sam");
+    testing::reads_names(&home.sanctum).await;
+    home.clock.advance_ms(DAY_MS - 1_000);
+    let me = home.alice().await;
+    let thread = home.group(&me, &[one]).await;
+    let args = json!({ "subject": KEY, "audience": { "thread": thread } });
+    let card = asked(home.share_call(&me, raw(args.clone())).await);
+    home.shows(&me, card, &["Group with @sam: “Studio”"]).await;
+    answer(home.signs(&me, &alice(), card).await);
+    let peer = testing::by_device(one);
+    answer(home.adds(&peer, thread, two).await);
+    answer(home.removes(&peer, thread, one).await);
+    home.directory.names("neighbour-3001.dir.test", "old");
+    home.directory.names("neighbour-3002.dir.test", "sam");
+    home.clock.advance_ms(1_001);
+    testing::reads_names(&home.sanctum).await;
+    let anew = asked(home.share_call(&me, with(card, args)).await);
+    assert_ne!(anew, card);
+    home.shows(&me, anew, &["Group with @sam: “Studio”"]).await;
 }
 
 /// The name of whoever was removed is an administrator's to read, and the owner

@@ -8,7 +8,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { type Choice, type Names, apart, called, sharedThreads, titled } from "../../shared/src/names.ts";
+import { type Choice, type Names, apart, called, lendable, sharedThreads, titled } from "../../shared/src/names.ts";
 
 interface Case {
   why: string;
@@ -22,6 +22,7 @@ const vectors = JSON.parse(readFileSync(new URL("../../../../contracts/vectors/n
   people: (Case & { person: string; says: string })[];
   threads: (Case & { kind: "group" | "pair"; others: string[]; seated: number; title?: string; says: string })[];
   choices: { why: string; all: Choice[]; shown: Choice[] }[];
+  credentials: { why: string; all: [entry: string, name: string, hosts: string[]][]; shown: Choice[] }[];
 };
 const names = ({ everyone }: Case): Names => new Map(everyone.map(([id, name]) => [id, name ?? undefined]));
 
@@ -41,6 +42,7 @@ test("a title has nothing in it that nobody sees, which is what a home takes out
 
 test("what reads alike is told apart as on a card of the home's", () => {
   for (const { why, all, shown } of vectors.choices) assert.deepEqual(apart(all, []), shown, why);
+  for (const { why, all, shown } of vectors.credentials) assert.deepEqual(apart(lendable(all.map(([entry, name, hosts]) => ({ entry, name, hosts }))), []), shown, why);
 });
 
 test("people and threads are called as a card of the home's calls them", () => {
