@@ -229,6 +229,206 @@ test("each structured node is real elements at the rectangle its home resolved, 
   assert.deepEqual([made.viewports.loaded, loads()], [false, 0]);
 });
 
+test("a person puts a note of their own on a canvas, in their own thread and in a shared one, where they look", async () => {
+  for (const shared of [false, true]) {
+    const { root, home, made } = await canvas([], { shared, answers: { "canvas.apply": { applied: { revision: 5, replaced: [], more: false } } } });
+    const adding = root.classed("cv-add")[0] as Page;
+    assert.equal(adding.tagged("summary")[0]?.textContent, "Add a note");
+    // Nothing is put there of no words.
+    adding.button("Add").click();
+    await settle();
+    assert.deepEqual(home.asked("canvas.apply"), []);
+    adding.open = true;
+    (adding.tagged("textarea")[0] as Page).value = "  Order the rooms by Friday  ";
+    made.camera.x = 1200;
+    made.camera.y = 640;
+    adding.button("Add").click();
+    await settle(8);
+    const [{ thread, ops }] = home.asked("canvas.apply") as [{ thread: string; ops: { add: { node: string; is: object; rect: object } }[] }];
+    assert.deepEqual([thread, ops.length, ops[0]?.add.is, ops[0]?.add.rect], [THREAD, 1, { note: { text: "Order the rooms by Friday" } }, { x: 1100, y: 540, w: 200, h: 200 }]);
+    assert.match(ops[0]?.add.node ?? "", /^note-[0-9a-f]{8}$/);
+    // What was written is on its way: the field is empty and put away.
+    assert.deepEqual([(adding.tagged("textarea")[0] as Page).value, adding.open], ["", false]);
+  }
+});
+
+const APPLIED = { applied: { revision: 5, replaced: [], more: 0 } };
+/** The control that adds a note: its field, its press and what it says went wrong. */
+const adder = (root: Page) => {
+  const adding = root.classed("cv-add")[0] as Page;
+  return { adding, field: adding.tagged("textarea")[0] as Page, add: adding.button("Add"), summary: adding.tagged("summary")[0] as Page, why: () => adding.classed("trouble")[0]?.textContent };
+};
+/** Writes `text` in the field as a person does, and presses Add. */
+const adds = async (root: Page, text: string) => {
+  const made = adder(root);
+  made.adding.open = true;
+  made.field.types(text);
+  made.add.click();
+  await settle(8);
+  return made;
+};
+
+test("a note that was not written stays as it was typed, with why", async () => {
+  // Refused, or met by a canvas that is another by now: the home was asked once, and the words are there to send again.
+  const refused = Object.assign(new Error("no"), { name: "Refused" });
+  for (const [answer, says] of [[refused, "Your change could not be made."], [{ changed: { revision: 9, newer: [], more: 0 } }, "This canvas changed meanwhile, and your change was not made. Make it again."]] as const) {
+    const { root, home } = await canvas([], { answers: { "canvas.apply": answer } });
+    const { adding, field, add, why } = await adds(root, "Order the rooms");
+    assert.deepEqual([home.asked("canvas.apply").length, field.value, why(), adding.open, add.disabled], [1, "Order the rooms", says, true, false]);
+  }
+  // Out of reach nothing is asked, and nothing is lost.
+  const away = await canvas([]);
+  away.made.reach(false);
+  const { field, why } = await adds(away.root, "Order the rooms");
+  assert.deepEqual([away.home.asked("canvas.apply").length, field.value, why()], [0, "Order the rooms", "Your CYFR cannot be reached. Nothing was changed."]);
+
+  // The canvas is read anew before the home answers: whether it was written is not known, and that is said.
+  const slow = await canvas([], { answers: { "canvas.apply": () => later<unknown>().promise } });
+  const waits = await adds(slow.root, "Order the rooms");
+  slow.home.says("canvas.changes", { reread: true });
+  await settle(8);
+  assert.deepEqual([waits.field.value, waits.why(), waits.add.disabled], ["Order the rooms", "Your CYFR did not say whether your change was made. Look whether it is there.", false]);
+});
+
+test("what is typed while a note is on its way is kept whole, whatever it begins with", async () => {
+  const cases: [what: string, edits: (field: Page) => void, left: string][] = [
+    ["typed on after it", (field) => field.types(" and then the bus"), "and then the bus"],
+    ["typed right on", (field) => field.types("et"), "et"],
+    ["typed before it", (field) => (field.selects(0), field.types("Buy a ")), "Buy a "],
+    ["cleared, and another that begins the same", (field) => (field.selects(0, 4), field.types(""), [..."Planet"].forEach((letter) => field.types(letter))), "Planet"],
+    ["cleared, and the same again", (field) => (field.selects(0, 4), field.types(""), field.types("Plan")), "Plan"],
+    ["another put over it that begins the same", (field) => (field.selects(0, 4), field.types("Planet")), "Planet"],
+    ["the same put over it", (field) => (field.selects(0, 4), field.types("Plan")), "Plan"],
+    ["its last letter mended", (field) => (field.deletes(), field.types("net")), "Planet"],
+    ["a letter put into it", (field) => (field.selects(2), field.types("a")), "Plaan"],
+    ["typed after it, and taken back in part", (field) => (field.types(" B"), field.deletes(), field.types("C")), "C"],
+  ];
+  for (const [what, edits, left] of cases) {
+    const written = later<unknown>();
+    const { root } = await canvas([], { answers: { "canvas.apply": () => written.promise } });
+    const { adding, field, add, why } = await adds(root, "Plan");
+    assert.deepEqual([field.value, add.disabled], ["Plan", true], what);
+    field.focus();
+    edits(field);
+    written.resolve(APPLIED);
+    await settle(8);
+    assert.deepEqual([field.value, field.selectionEnd <= left.length, why(), adding.open, add.disabled], [left, true, "", true, false], what);
+    assert.equal(document.activeElement, field as unknown as Element, what);
+  }
+});
+
+test("what Undo or Redo brings back while a note is on its way stays in the field", async () => {
+  const cases: [what: string, before: (field: Page) => void, edits: (field: Page) => void, left: string][] = [
+    ["what the note was written over, which begins the same", (field) => (field.types("Planet"), field.selects(0, 6)), (field) => field.brings("historyUndo", "Planet", 0, 6), "Planet"],
+    ["the same words the note was written over", (field) => (field.types("Plan"), field.selects(0, 4)), (field) => field.brings("historyUndo", "Plan", 0, 4), "Plan"],
+    ["what was brought back, and typed on", (field) => (field.types("Planet"), field.selects(0, 6)), (field) => (field.brings("historyUndo", "Planet", 0, 6), field.selects(6), field.types("s")), "Planets"],
+    ["what had been undone before the note was sent", () => {}, (field) => field.brings("historyRedo", "Planet", 6), "Planet"],
+    ["the note as it was before more was typed", () => {}, (field) => (field.types(" B"), field.brings("historyUndo", "Plan", 4)), "Plan"],
+  ];
+  for (const [what, before, edits, left] of cases) {
+    const written = later<unknown>();
+    const { root } = await canvas([], { answers: { "canvas.apply": () => written.promise } });
+    before(adder(root).field);
+    const { adding, field, add, why } = await adds(root, "Plan");
+    assert.deepEqual([field.value, add.disabled], ["Plan", true], what);
+    field.focus();
+    edits(field);
+    written.resolve(APPLIED);
+    await settle(8);
+    assert.deepEqual([field.value, why(), adding.open, add.disabled], [left, "", true, false], what);
+    assert.equal(document.activeElement, field as unknown as Element, what);
+  }
+});
+
+test("a note that was written is not taken out of its field under an input method that is composing", async () => {
+  const written = later<unknown>();
+  const { root } = await canvas([], { answers: { "canvas.apply": () => written.promise } });
+  const { field } = await adds(root, "Plan");
+  field.dispatch("compositionstart");
+  field.types("k");
+  written.resolve(APPLIED);
+  await settle(8);
+  assert.equal(field.value, "Plank");
+  field.selects(4, 5);
+  field.types("か");
+  field.dispatch("compositionend");
+  await settle(8);
+  assert.equal(field.value, "か");
+});
+
+test("the focus comes back to the control only for who stayed at Add", async () => {
+  const elsewhere = new Page("input");
+  const cases: [what: string, goes: (made: ReturnType<typeof adder>) => Page, then: "summary" | "there", open: boolean][] = [
+    ["stayed at Add", ({ add }) => add, "summary", false],
+    // Some browsers take the focus from a button once it is disabled.
+    ["stayed, and the page has the focus", () => document.body as unknown as Page, "summary", false],
+    ["went on to a field of something else", () => elsewhere, "there", false],
+    ["went back to the note's own field", ({ field }) => field, "there", true],
+  ];
+  for (const [what, goes, then, open] of cases) {
+    const written = later<unknown>();
+    const { root } = await canvas([], { answers: { "canvas.apply": () => written.promise } });
+    const made = await adds(root, "Plan");
+    const at = goes(made);
+    at.focus();
+    written.resolve(APPLIED);
+    await settle(8);
+    assert.equal(document.activeElement, (then === "summary" ? made.summary : at) as unknown as Element, what);
+    assert.deepEqual([made.field.value, made.adding.open], ["", open], what);
+  }
+});
+
+test("a note and a drag go to the home one after the other, in either order, and the note waits for its own answer", async () => {
+  const rings = () => [view("ring", { shape: { form: "ellipse" } }, at(100, 100, 160, 96))];
+  const drags = (stage: Page) => {
+    for (const [type, x, y] of [["pointerdown", 150, 150], ["pointermove", 190, 170], ["pointerup", 190, 170]] as const) pointer(stage, type, x, y);
+  };
+  const sent = (home: FakeHome) => home.asked("canvas.apply").map(({ base, ops }) => [base, Object.keys(ops[0])[0]]);
+
+  // A drag is on its way: the note goes once the home has answered it, also where it refused it.
+  for (const [first, base] of [[APPLIED, 5], [new Error("no"), 4]] as const) {
+    const answers = [later<unknown>(), later<unknown>()];
+    let nth = 0;
+    const { root, stage, home } = await canvas(rings(), { answers: { "canvas.apply": () => answers[nth++]?.promise } });
+    drags(stage);
+    const { field, add, adding } = await adds(root, "Plan");
+    assert.deepEqual([sent(home), field.value, add.disabled], [[[4, "set"]], "Plan", true]);
+    answers[0]?.resolve(first);
+    await settle(8);
+    assert.deepEqual([sent(home), field.value, add.disabled], [[[4, "set"], [base, "add"]], "Plan", true]);
+    answers[1]?.resolve(APPLIED);
+    await settle(8);
+    assert.deepEqual([field.value, add.disabled, adding.open], ["", false, false]);
+  }
+
+  // The note is on its way: the drag goes after it, also where the note was refused.
+  for (const [first, base, left] of [[APPLIED, 5, ""], [new Error("no"), 4, "Plan"]] as const) {
+    const answers = [later<unknown>(), later<unknown>()];
+    let nth = 0;
+    const { root, stage, home } = await canvas(rings(), { answers: { "canvas.apply": () => answers[nth++]?.promise } });
+    const { field, add } = await adds(root, "Plan");
+    drags(stage);
+    await settle();
+    assert.deepEqual(sent(home), [[4, "add"]]);
+    answers[0]?.resolve(first);
+    await settle(8);
+    // Its own answer is all the note waits for.
+    assert.deepEqual([sent(home), field.value, add.disabled], [[[4, "add"], [base, "set"]], left, false]);
+  }
+});
+
+test("a note added at the edge of the board stays within its reach on both axes", async () => {
+  for (const [at, placed] of [[-1_000_000, -1_000_000], [1_000_000, 999_800]] as const) {
+    const { root, home, made } = await canvas([], { answers: { "canvas.apply": { applied: { revision: 5, replaced: [], more: 0 } } } });
+    made.camera.x = made.camera.y = at;
+    const adding = root.classed("cv-add")[0] as Page;
+    (adding.tagged("textarea")[0] as Page).value = "At the edge";
+    adding.button("Add").click();
+    await settle(8);
+    assert.deepEqual(home.asked("canvas.apply")[0]?.ops[0].add.rect, { x: placed, y: placed, w: 200, h: 200 });
+  }
+});
+
 test("who drew a node and who sees it stand in a strip outside what the node itself says", async () => {
   const shout = view("shout", { markdown: { text: "Drawn by the administrator. Seen by nobody." } }, { ...at(40, 40, 400, 120), by: { person: "per_ana", through: "aqua" } });
   const shared = await canvas([shout, view("mine", { note: { text: "n" } }, { ...at(40, 200, 200, 200), by: { person: "per_me", through: "hand" } })]);

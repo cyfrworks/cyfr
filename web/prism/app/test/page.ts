@@ -14,7 +14,9 @@ export class Page {
   readonly #listeners = new Map<string, Listener[]>();
   children: (Page | string)[] = [];
   parentElement: Page | undefined;
-  value = "";
+  #value = "";
+  selectionStart = 0;
+  selectionEnd = 0;
   disabled = false;
   inert = false;
   checked = false;
@@ -34,6 +36,49 @@ export class Page {
   }
   set innerHTML(_: string) {
     throw new Error("no HTML is written here");
+  }
+
+  get value(): string {
+    return this.#value;
+  }
+  /** What a field is given leaves the caret at its end. */
+  set value(value: string) {
+    this.#value = value;
+    this.selectionStart = this.selectionEnd = value.length;
+  }
+  setRangeText(text: string, from: number, to: number, _: "preserve"): void {
+    const [start, end] = [this.selectionStart, this.selectionEnd].map((at) => (at <= from ? at : at < to ? from : at - (to - from) + text.length)) as [number, number];
+    this.#value = this.#value.slice(0, from) + text + this.#value.slice(to);
+    [this.selectionStart, this.selectionEnd] = [start, end];
+  }
+  /** A person selects from `from` to `to`, or puts the caret there. */
+  selects(from: number, to = from): void {
+    [this.selectionStart, this.selectionEnd] = [from, to];
+  }
+  /** A person puts `text` where the caret is, over what is selected. */
+  types(text: string): void {
+    const how = { inputType: text === "" ? "deleteContentBackward" : "insertText" };
+    this.dispatch("beforeinput", how);
+    const [from, to] = [this.selectionStart, this.selectionEnd];
+    this.#value = this.#value.slice(0, from) + text + this.#value.slice(to);
+    this.selects(from + text.length);
+    this.dispatch("input", how);
+  }
+  /** A person deletes the letter before the caret. */
+  deletes(): void {
+    const how = { inputType: "deleteContentBackward" };
+    this.dispatch("beforeinput", how);
+    const at = this.selectionStart;
+    this.#value = this.#value.slice(0, Math.max(0, at - 1)) + this.#value.slice(at);
+    this.selects(Math.max(0, at - 1));
+    this.dispatch("input", how);
+  }
+  /** A person presses Undo or Redo: the field says `text` again, with what came back selected or the caret behind it. */
+  brings(back: "historyUndo" | "historyRedo", text: string, from: number, to = from): void {
+    this.dispatch("beforeinput", { inputType: back });
+    this.#value = text;
+    this.selects(from, to);
+    this.dispatch("input", { inputType: back });
   }
 
   setAttribute(name: string, value: string): void {

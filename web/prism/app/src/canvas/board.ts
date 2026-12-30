@@ -10,12 +10,12 @@
 // Whoever chose to walk the canvas as a world has that on the stage instead.
 
 import type { Appearance } from "../appearance.ts";
-import { type View, button, el } from "../dom.ts";
+import { type View, button, el, floating } from "../dom.ts";
 import type { Posture } from "../layout.ts";
 import type { Asks } from "../markdown.ts";
 import { when } from "../parts.ts";
 import { LENSES } from "../themes.ts";
-import { Camera, Gestures, LEGIBLE, type Size, type Under, holds, meets } from "./camera.ts";
+import { Camera, Gestures, LEGIBLE, REACH, type Size, type Under, holds, meets } from "./camera.ts";
 import { Palette } from "./colours.ts";
 import { checked } from "./checked.ts";
 import { type Drawing, ELEMENTS, type Mounted, called, mount, sliderFigure } from "./controls.ts";
@@ -28,6 +28,7 @@ import { POINTED, pointing } from "./pick.ts";
 import { assetInterrupted } from "./port.ts";
 import { type CanvasFit, budgetOf, pixelRatio, preflightAsset, preflightCanvas } from "./preflight.ts";
 import { type Clock, CLOCK, Presence } from "./presence.ts";
+import { Sent } from "./sent.ts";
 import { CanvasStore, type Notice, type Told, labelOf, saidOf } from "./store.ts";
 import type { Acted, CanvasPort, NodeId, NodeView, Op, Part, Pick, Point, Pointing, Placed, Where } from "./types.ts";
 import { kindOf, propsOf } from "./types.ts";
@@ -90,6 +91,9 @@ export interface CanvasView extends View {
 
 /** How far past the view a node is still mounted, in pixels of the screen. */
 const NEAR = 240;
+/** The side of a note a hand adds, in units of the board, and the most letters it says. */
+const NOTE_SIDE = 200;
+const NOTE_CHARS = 2000;
 /** How long a notice stays. */
 const NOTICE_MS = 8000;
 
@@ -175,7 +179,13 @@ export function canvasView(options: CanvasOptions): CanvasView {
   /** What of those a world has no use for: it has no scale, and nobody follows a walk. */
   const flat = [zoomed, looks[4] as HTMLElement];
   const lenses = LENSES.map(({ id, name: called, kind }) => ({ id, press: button(called.split(" ")[0] as string, () => options.appearance?.setLens(id), { title: `${called} (${kind})`, "aria-label": `${called}, ${kind}` }) }));
-  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, flip);
+  /** A note of a person's own hand: their words, put on the board where they look. */
+  const words = el("textarea", { rows: "3", maxlength: String(NOTE_CHARS), "aria-label": "What the note says", placeholder: "Write a note" });
+  const sent = new Sent(words);
+  const unadded = el("p", { class: "trouble", role: "alert" });
+  const add: HTMLButtonElement = button("Add", addNote, { class: "send" });
+  const adding = floating(el("details", { class: "cv-add" }, el("summary", { title: "Puts a note of yours on this canvas" }, "Add a note"), el("div", { class: "form-panel" }, words, unadded, el("div", { class: "form-actions" }, add))));
+  const bar = el("header", { class: "cv-bar" }, status, options.appearance && el("div", { class: "cv-lens", role: "group", "aria-label": "View" }, ...lenses.map(({ press }) => press)), ...looks, adding, flip);
 
   const store = new CanvasStore(port, thread, notice);
   const presence = new Presence(
@@ -354,6 +364,33 @@ export function canvasView(options: CanvasOptions): CanvasView {
     },
     faces: (blob, node_index) => viewports.faces(blob, node_index),
   });
+
+  /**
+   * Puts what was written on the board as a note, in the middle of what is
+   * looked at and within the board's reach. What was typed stays until the
+   * home has written it, and so does anything typed while it was on its way.
+   */
+  async function addNote(): Promise<void> {
+    const text = words.value.trim();
+    if (text === "") return words.focus();
+    const within = (middle: number) => Math.max(-REACH, Math.min(REACH - NOTE_SIDE, Math.round(middle - NOTE_SIDE / 2)));
+    unadded.textContent = "";
+    // Some browsers give a button that is pressed no focus: whoever pressed it is at it all the same.
+    add.focus();
+    add.disabled = true;
+    sent.begin();
+    const unkept = await store.write([{ add: { node: `note-${crypto.randomUUID().slice(0, 8)}`, is: { note: { text } }, rect: { x: within(camera.x), y: within(camera.y), w: NOTE_SIDE, h: NOTE_SIDE } } }]);
+    if (unkept === undefined) await sent.take();
+    add.disabled = false;
+    if (ended) return;
+    if (unkept !== undefined) return void (unadded.textContent = unkept);
+    // Whoever went on to the field writes on in it.
+    const at = document.activeElement;
+    if (words.value.trim() !== "" || at === words) return;
+    adding.open = false;
+    // Whoever stayed at Add stays at the control. A button that is disabled may leave the focus to the page itself.
+    if (at === add || at === document.body) (adding.children[0] as HTMLElement).focus();
+  }
 
   /** Begins the reading again, where it ended and nothing reads it. */
   const again = button("Read it again", () => store.open(), { class: "cv-again", hidden: "" });
@@ -892,7 +929,7 @@ export function canvasView(options: CanvasOptions): CanvasView {
       const ops: Op[] = [...dragging].map(([node, { rect }]) => ({ set: { node, rect } }));
       if (cancelled) for (const node of dragging.keys()) store.hold(node, undefined);
       // Each is written as the node it was when the hand took it.
-      else if (ops.length > 0) store.write(ops, new Map([...dragging].map(([node, { made }]) => [node, made])));
+      else if (ops.length > 0) void store.write(ops, new Map([...dragging].map(([node, { made }]) => [node, made])));
     } else if (ended === "marquee" && marquee) {
       const within = marquee;
       selected = store.inside().flatMap((of) => (of.rect && !of.hidden && meets(of.rect, within) ? [of.node] : [])).slice(0, POINTED);
