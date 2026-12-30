@@ -168,22 +168,29 @@ fn over(core: &Core, rows: &Rows<'_, '_>, now: u64) -> Kept<Vec<u64>> {
 /// writes down what was only counted, when the home starts and every now and
 /// then after, for as long as it is open: the last of it as the home closes.
 pub(crate) async fn sweeps(core: Arc<Core>, token: Token) -> Exit {
-    loop {
-        // A home that is no longer this process's has another that looks.
-        let swept = [
-            sweep(&core).await.map(drop),
-            forget(&core, &token).await.map(drop),
-            lapse(&core, &token).await.map(drop),
-            tally::write(&core, Lane::Audit).await.map(drop),
-        ];
-        for swept in swept {
-            if swept.is_err_and(|why| why == Refusal::from(StoreError::NotOwner)) {
-                return Exit::Done;
+    let looks = async {
+        loop {
+            // A home that is no longer this process's has another that looks.
+            let swept = [
+                sweep(&core).await.map(drop),
+                forget(&core, &token).await.map(drop),
+                lapse(&core, &token).await.map(drop),
+                tally::write(&core, Lane::Audit).await.map(drop),
+            ];
+            for swept in swept {
+                if swept.is_err_and(|why| why == Refusal::from(StoreError::NotOwner)) {
+                    return Exit::Done;
+                }
             }
+            sleep(SWEEP_EVERY).await;
         }
-        if timeout(SWEEP_EVERY, token.cancelled()).await.is_ok() {
-            return closes(&core).await;
-        }
+    };
+    // Whatever it is at then is let go of. What of that waits for the writer
+    // is done all the same, and `closes` waits for what may come to be counted.
+    tokio::select! {
+        biased;
+        () = token.cancelled() => closes(&core).await,
+        done = looks => done,
     }
 }
 

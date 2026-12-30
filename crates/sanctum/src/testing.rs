@@ -1146,6 +1146,13 @@ pub async fn athanor_kept(sanctum: &Sanctum, person: PersonId) -> AthanorId {
     read.await.expect("the person has an athanor")
 }
 
+/// Changes a row in `tx` that is nobody's, in the place of what a call's owner
+/// changes there.
+pub fn changes(sanctum: &Sanctum, tx: &WriteTx<'_>) -> Result<(), Refusal> {
+    sanctum.core.rows_mut(tx).skip_decision()?;
+    Ok(())
+}
+
 /// The home lets `person` in no more from here on in `tx`: all of what the
 /// door ends when it removes someone.
 pub fn departs(sanctum: &Sanctum, tx: &WriteTx<'_>, person: PersonId) -> Result<(), Refusal> {
@@ -1331,12 +1338,17 @@ pub async fn sweeps_tallies(sanctum: &Sanctum) -> Result<usize, Refusal> {
     crate::tally::write(&sanctum.core, Lane::Audit).await
 }
 
-/// Does what an open home does every hour once more and as it closes, and says
-/// how that ended.
-pub async fn sweeps_and_closes(sanctum: &Sanctum) -> Exit {
+/// Does what an open home does every hour until `token` says that it closes,
+/// and then what it does last. It says how that ended.
+pub async fn sweeps_until(sanctum: &Sanctum, token: Token) -> Exit {
+    crate::purge::sweeps(sanctum.core.clone(), token).await
+}
+
+/// The last of that alone.
+pub async fn closes(sanctum: &Sanctum) -> Exit {
     let (closes, token) = Token::new();
     closes.cancel();
-    crate::purge::sweeps(sanctum.core.clone(), token).await
+    sweeps_until(sanctum, token).await
 }
 
 /// What a test's Sanctum is given. Each part does nothing until the test
