@@ -84,11 +84,12 @@ test("names that cannot be read leave the ones there were, and are read again", 
 });
 
 test("what a page says of someone follows the home: a name that comes late, one that is taken back, and whoever is gone, each said anew once", async () => {
-  page();
+  const body = page();
   let here = everyone([mira, { person: ANA }]);
   const { kernel, people: who, later, waits } = await people({ "shared_thread.everyone": () => here });
   let said = 0;
   const [ana, ben] = [who.shows(ANA), who.shows(BEN, (called) => `of ${called}`)];
+  body.append(ana as unknown as Page, ben as unknown as Page);
   who.says({}, () => said++);
   assert.deepEqual([ana.textContent, ben.textContent, said], [someone(ANA), `of ${someone(BEN)}`, 1]);
   // Someone shown has no name: the home is asked again soon, a few times, and then as ever.
@@ -124,4 +125,27 @@ test("what says a name before it hangs in a page hears of the name that comes, a
   here = everyone([mira, { person: BEN, name: "benedict" }]);
   await later();
   assert.deepEqual([first.textContent, second.textContent], ["@ben", "@benedict"]);
+});
+
+test("what a person left is let go of: a label whose page was left before any reading is told of nothing", async () => {
+  const body = page();
+  let here = everyone([mira]);
+  const { people: who, later } = await people({ "shared_thread.everyone": () => here });
+  let told = 0;
+  const view = who.shows(BEN) as unknown as Page;
+  who.says(view, () => told++);
+  body.append(view);
+  // The page is another before the names are read again.
+  view.remove();
+  who.tidy();
+  here = everyone([mira, { person: BEN, name: "ben" }]);
+  await later();
+  assert.deepEqual([told, view.textContent], [1, someone(BEN)]);
+  // So is one that nobody tidied by the time a reading ends.
+  const next = who.shows(BEN) as unknown as Page;
+  body.append(next);
+  next.remove();
+  here = everyone([mira, { person: BEN, name: "benedict" }]);
+  await later();
+  assert.equal(next.textContent, "@ben");
 });

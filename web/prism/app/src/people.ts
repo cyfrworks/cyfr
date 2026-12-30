@@ -40,7 +40,7 @@ export class People {
   /** Whoever a page showed that the home had no name for. */
   readonly #nameless = new Set<string>();
   /** What says a name, each with what it is drawn on. */
-  #says: { on: { isConnected?: boolean }; say: () => void; hung: boolean }[] = [];
+  #says: { on: { isConnected?: boolean }; say: () => void }[] = [];
   #reading: Promise<void> | undefined;
   #soon = 0;
   #calledOff: (() => void) | undefined;
@@ -86,15 +86,23 @@ export class People {
     const same = names.size === this.#names.size && [...names].every(([person, name]) => this.#names.has(person) && this.#names.get(person) === name);
     this.#names = names;
     for (const person of this.#nameless) if (names.get(person) !== undefined) this.#nameless.delete(person);
+    // Whatever was left says nothing, and loads nothing, for a name that changes.
+    this.tidy();
     if (!same) for (const { say } of this.#says) say();
+  }
+
+  /**
+   * Lets go of whatever says a name and hangs in no page, with all it holds.
+   * It is asked for where nothing is made and still to be hung: as a page
+   * took the last one's place, and as a reading ends.
+   */
+  tidy(): void {
+    this.#says = this.#says.filter(({ on }) => on.isConnected !== false);
   }
 
   /** Reads the names again in a while: sooner, a few times, while someone shown has none. */
   #again(): void {
     this.#calledOff?.();
-    // What hung in a page and hangs in none any more says nothing again. What was made and is not hung yet is kept: it hears of every name that comes.
-    this.#says = this.#says.filter((says) => !(says.hung && says.on.isConnected === false));
-    for (const says of this.#says) says.hung ||= says.on.isConnected === true;
     const soon = this.#nameless.size > 0 ? SOON_MS[this.#soon] : undefined;
     if (soon !== undefined) this.#soon++;
     this.#calledOff = this.#later(soon ?? AGAIN_MS, () => void this.refresh());
@@ -102,12 +110,13 @@ export class People {
 
   /**
    * Has `say` put what someone is called on a page, now and whenever names
-   * change, for as long as `on`, which it draws on, is on the page. Whatever
+   * change, for as long as `on`, which it draws on, is on the page: whoever
+   * asks hangs it there before the page is another, and before a reading ends. Whatever
    * shows a name is drawn through this, so that all of them change together
    * and nothing else on the page is touched.
    */
   says(on: { isConnected?: boolean }, say: () => void): void {
-    this.#says.push({ on, say, hung: false });
+    this.#says.push({ on, say });
     say();
   }
 

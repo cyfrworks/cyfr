@@ -417,15 +417,17 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   // What someone titled it, which is never what the other of a pair is called.
   let titled = isToday ? undefined : (kept.listed?.title ?? kept.title);
   const heading = el("h1", {});
-  // A shared one says under its title which it is, whatever it is titled: two people's with whom, and a group that it is one.
+  // A shared one says beside its title which it is, whatever it is titled: two people's with whom, and a group that it is one. Whom a pair is with is never cut short: the title gives way first.
   const isPair = kept.with !== undefined || kept.kind === "pair";
-  const kind = !isPair && kept.kind !== "group" ? undefined : el("p", { class: "quiet with" });
+  const whom = el("span", { class: "person" });
+  const kind = !isPair && kept.kind !== "group" ? undefined : el("p", { class: isPair ? "quiet with pair" : "quiet with" });
   function head(): void {
     const other = kept.with === undefined ? undefined : people.name(kept.with);
     const called = isToday ? "Today" : (titled ?? other ?? "Shared thread");
     heading.textContent = called;
     if (!isToday) heading.setAttribute("title", called);
-    if (kind) kind.textContent = isPair ? (other === undefined ? "Two people" : `Two people · With ${other}`) : "Group";
+    whom.textContent = other ?? "";
+    if (kind) kind.replaceChildren(...(isPair ? (other === undefined ? ["Two people"] : ["With ", whom]) : ["Group"]));
   }
   people.says(heading, head);
   const presence = el("div", { class: "seated", hidden: "" });

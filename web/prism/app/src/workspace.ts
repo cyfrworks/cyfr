@@ -116,6 +116,8 @@ export function workspace(transport: Transport): void {
     document.body.setAttribute("data-page", place.page);
     shown = view(place);
     main.replaceChildren(shown.element);
+    // What the page that was left said of anyone is let go of, with the page.
+    people.tidy();
     for (const { place: { page }, element } of pages) mark(element, page === place.page);
     threads.show(place);
     main.scrollTop = 0;
