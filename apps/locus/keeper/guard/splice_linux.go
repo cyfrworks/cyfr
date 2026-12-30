@@ -437,7 +437,7 @@ func (s *splice) joined(c *spliced, server *net.TCPConn) bool {
 // then the one it serves: it must be the first's. Nothing the client sends
 // after its first is passed before the server's answer says which it is.
 //
-// moves is told whatever passes.
+// moves is told of whatever goes out to either.
 //
 // Once one side has ended, the other has halfClosed for all it still sends,
 // whether it says nothing or is not read.
@@ -445,14 +445,15 @@ func relay(client, server *net.TCPConn, hello clientHello, halfClosed time.Durat
 	deadline := time.Now().Add(answerTimeout)
 	_ = client.SetDeadline(deadline)
 	_ = server.SetDeadline(deadline)
-	if _, err := server.Write(hello.records); err != nil {
+	toServer, toClient := moved{server, moves}, moved{client, moves}
+	if _, err := toServer.Write(hello.records); err != nil {
 		return err
 	}
 	answer, again, err := readServerHello(server)
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	if _, werr := client.Write(answer); werr != nil || err != nil {
+	if _, werr := toClient.Write(answer); werr != nil || err != nil {
 		return werr
 	}
 	_ = client.SetWriteDeadline(time.Time{})
@@ -475,7 +476,7 @@ func relay(client, server *net.TCPConn, hello clientHello, halfClosed time.Durat
 	go func() {
 		sides <- func() error {
 			if again {
-				second, err := passToSecondHello(server, client)
+				second, err := passToSecondHello(toServer, client)
 				if errors.Is(err, io.EOF) {
 					return server.CloseWrite()
 				}
@@ -485,7 +486,7 @@ func relay(client, server *net.TCPConn, hello clientHello, halfClosed time.Durat
 				if second.name != hello.name {
 					return errors.New("a second ClientHello for another name")
 				}
-				if _, err := server.Write(second.records); err != nil {
+				if _, err := toServer.Write(second.records); err != nil {
 					return err
 				}
 			}
@@ -510,15 +511,18 @@ func relay(client, server *net.TCPConn, hello clientHello, halfClosed time.Durat
 	return <-sides
 }
 
-// moving reads a connection and tells moves of each read.
-type moving struct {
-	from  io.Reader
+// moved is a connection written to, which tells moves of each write that some
+// bytes of went out.
+type moved struct {
+	to    io.Writer
 	moves func()
 }
 
-func (m moving) Read(b []byte) (int, error) {
-	n, err := m.from.Read(b)
-	m.moves()
+func (m moved) Write(b []byte) (int, error) {
+	n, err := m.to.Write(b)
+	if n > 0 {
+		m.moves()
+	}
 	return n, err
 }
 
@@ -526,7 +530,7 @@ func (m moving) Read(b []byte) (int, error) {
 // copies through a buffer of its own: a TCP connection's own copy goes
 // through a kernel pipe that may hold 1 MiB of what is not read.
 func pass(to, from *net.TCPConn, moves func()) error {
-	if _, err := io.CopyBuffer(struct{ io.Writer }{to}, moving{from, moves}, make([]byte, copyBuffer)); err != nil {
+	if _, err := io.CopyBuffer(moved{to, moves}, struct{ io.Reader }{from}, make([]byte, copyBuffer)); err != nil {
 		return err
 	}
 	return to.CloseWrite()
