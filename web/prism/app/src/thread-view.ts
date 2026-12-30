@@ -579,11 +579,17 @@ function manage(ground: Ground, kept: Kept, thread: string, title: string, prese
   const update = (change: { title?: string; archived?: boolean; aqua_listens?: boolean }) => (shared ? kernel.call("shared_thread.update", { thread, ...change }) : kernel.call("thread.update", { thread, ...change }));
   const rename = button("Rename", () => name.value.trim() !== "" && does(() => update({ title: name.value.trim() }), () => kept.changed({ title: name.value.trim() })));
   let archived = kept.archived === true;
-  const putAway = button("", () => does(() => update({ archived: !archived }), () => {
-    archived = !archived;
-    kept.changed({ archived });
-    stands();
-  }));
+  const putAway = button("", async () => {
+    const away = !archived;
+    // It holds still until that is answered: a second press is of what is shown then.
+    putAway.disabled = true;
+    await does(() => update({ archived: away }), () => {
+      archived = away;
+      stands();
+      kept.changed({ archived });
+    });
+    putAway.disabled = false;
+  });
   const stands = () => void (putAway.textContent = archived ? "Bring back" : "Put away");
   stands();
   const seats = el("div", { class: "rows" });

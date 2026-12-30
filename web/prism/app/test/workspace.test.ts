@@ -400,6 +400,24 @@ test("a thread that was put away is called by its title, brought back where it i
   }
 });
 
+test("a second press while a thread is being brought back asks for nothing, and leaves its person in it", async () => {
+  const answered = later<unknown>();
+  const attic = { thread: SHARED, kind: "group", title: "Attic", seated: 1, others: [], archived: true, aqua_listens: false };
+  const { body, press, heading, asked, turns } = await opened(1200, { "shared_thread.list": { threads: { threads: [attic], more: false } }, "shared_thread.update": answered.promise });
+  const list = body.classed("threads")[0] as Page;
+  await press("Show those put away", list);
+  await press("Attic", list);
+  const manage = body.classed("manage")[0] as Page;
+  const back = manage.button("Bring back");
+  back.click();
+  back.click();
+  await turns();
+  assert.deepEqual([back.disabled, back.textContent], [true, "Bring back"]);
+  answered.resolve({ updated: { thread: SHARED } });
+  await turns();
+  assert.deepEqual([asked("shared_thread.update"), heading(), back.textContent, back.disabled], [[{ thread: SHARED, archived: false }], "Attic", "Put away", false]);
+});
+
 test("a shared thread that is open and not read yet is in the list with no part of its id, and is called by its title once it was read", async () => {
   page();
   const sits = { thread: SHARED, kind: "group", title: "Attic", seated: 1, others: [], archived: true, aqua_listens: true };
