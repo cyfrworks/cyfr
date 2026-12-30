@@ -10,14 +10,14 @@ import { Assets } from "./assets.ts";
 import { Bar } from "./bar.ts";
 import { fromBase64Url } from "./bytes.ts";
 import { type Guard, SystemLayer } from "./cards.ts";
-import { Confirmations, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
+import { Confirmations, DONE_ELSEWHERE, type Door, type Handoff, type Link, type Store } from "./confirm.ts";
 import { el } from "./dom.ts";
 import { Forms } from "./forms.ts";
 import { CATALOG_DIGEST } from "./gen/catalog_digest.ts";
 import { showOwn } from "./own.ts";
-import { type Clock, type Dial, type Posted, type Ready, Sync } from "./sync.ts";
+import { type Clock, type Dial, type Outcome, type Posted, type Ready, Sync } from "./sync.ts";
 import { account } from "../../shared/src/names.ts";
-import { type Fault, type FromHost, PAGES, type Page, isObject } from "./wire/port.ts";
+import { type Fault, type FromHost, PAGES, type Page, type Refused, isObject } from "./wire/port.ts";
 
 /** What a door answered, with its status and its headers. */
 type Answered = Posted & { status: number; headers: { get(name: string): string | null } };
@@ -55,6 +55,10 @@ export interface Browser {
 /** The path each door is posted to. */
 const DOORS = { sign_in: "/auth/sign-in", setup: "/auth/setup", invite: "/auth/invite" };
 const REFUSED = "This link was not accepted.";
+/** How near the end of a card that was set aside is said with the count of them. */
+const SOON_TO_END_MS = 60 * 60_000;
+/** Whether `outcome` is the home's no to a call that was signed for: not that it may have been done, that another card is asked for it, or that another window did it. */
+const isRefused = (outcome: Outcome): boolean => "refusal" in outcome && !["uncertain", "confirmation_required"].includes(outcome.refusal.class) && outcome.refusal.reason !== DONE_ELSEWHERE;
 /** What each link's page says it does, under what its button is called. */
 const OPENS = {
   setup: ["Set up this CYFR", "Whoever signs in with this link becomes an administrator of this CYFR."],
@@ -119,6 +123,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   const signOut = el("button", { type: "button" }, "Sign out");
   const security = el("button", { type: "button" }, "Security");
   const signedIn = el("span", { class: "own", hidden: "" }, security, signOut);
+  /** The cards its person set aside, counted: pressed, they are asked again. */
+  const aside = browser.guard.button("", () => layer.resume(), { class: "aside", hidden: "" }, "nothing");
   /** What a link's page says of itself while nobody is signed in, with the way on: the same as the button in the bar. */
   const outside = el("section", { class: "outside" });
   const on = el("button", { type: "button", class: "approve" });
@@ -151,6 +157,8 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   /** Which session this is, from 1. What a session began is not finished in the next, nor after it. */
   let session = 1;
   /** The account that stands on the kernel's line, and how often the home was asked for it. */
+  /** A call of an application's that was signed for and then refused, until that application is told of it. */
+  let handed: { from: string; refused: Refused } | undefined;
   let stands: string | undefined;
   /** What the line says of them now: nothing before it was written first. */
   let said: string | undefined;
@@ -179,6 +187,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
         signedIn.hidden = true;
         unload(reason === "mismatch" ? "catalog_mismatch" : "epoch_over");
         session++;
+        handed = undefined;
         reading++;
         browser.clock.cancel(again);
         soon = 0;
@@ -228,6 +237,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     sign: (card) => confirmations.sign(card),
     isAgain: ({ card }) => confirmations.isAgain(card),
     shown: () => void (fits(), signedIn.hidden || who()),
+    later(count, until) {
+      // What was set aside is counted in the bar, with when the first of it runs out where that is soon: setting a card aside stops no deadline.
+      const soon = until !== undefined && until - Date.now() < SOON_TO_END_MS ? `${count === 1 ? "," : ", one"} until ${new Date(until).toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit" })}` : "";
+      [aside.hidden, aside.textContent] = [count === 0, `${count} waiting${soon}`];
+    },
     state(open, waiting) {
       shown?.tell({ t: "sys_state", open, waiting });
       if (open) return;
@@ -313,6 +327,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     again = browser.clock.after(SOON_MS[soon++] ?? AGAIN_MS, () => void who());
   }
 
+  /** Hands the refused call there is to the application it came from, where that is the one shown, and keeps nothing of it. Another application is told nothing of it. */
+  function hand(): void {
+    if (!handed || !shown) return;
+    if (shown.hash === handed.from) shown.tell({ ...home(), refused: handed.refused });
+    handed = undefined;
+  }
+
   function ready(told: Ready): void {
     signIn.hidden = true;
     outside.replaceChildren();
@@ -333,8 +354,13 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
       const { card, revision } = handoff;
       const began = session;
       handoff = undefined;
-      void confirmations.signed(card, revision, signed).then(({ asked, title, outcome }) => {
+      void confirmations.signed(card, revision, signed).then(({ asked, title, from, outcome }) => {
         if (began !== session) return;
+        // What the home refused once it was signed for is the application's to fill in again, where it asked for it: the call goes back to it, once.
+        if (asked && from !== undefined && isRefused(outcome)) {
+          handed = { from, refused: { op: asked.op, args: asked.args } };
+          hand();
+        }
         forms.done(asked, outcome, title);
         layer.raise();
       });
@@ -415,7 +441,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
-    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep });
+    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep, app: wanted });
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
@@ -436,7 +462,10 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     bridge.enable();
     assets.connected(true);
     // Its home is the first thing it hears.
-    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}) });
+    // Its home is the first thing it hears, with what the kernel held for it: a call of its that was refused once signed for is among that, and is another application's never.
+    const refused = handed?.from === wanted ? handed.refused : undefined;
+    handed = undefined;
+    shown.tell({ ...home(), ...(draft ? { draft } : {}), ...(place ? { page: place } : {}), ...(refused ? { refused } : {}) });
     shown.tell({ t: "sys_state", open: false, waiting: 0 });
   }
 
@@ -520,7 +549,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
   };
   looks();
   whose();
-  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element), stage, forms.dialog, layer.dialog);
+  document.body.append(el("header", {}, el("strong", {}, "CYFR"), status, signIn, signedIn, bar.element, aside), stage, forms.dialog, layer.dialog);
   const left = confirmations.returned();
   const { page } = browser;
   if (page === "/setup" || page === "/invite") {

@@ -66,10 +66,12 @@ export type ToApp =
 export type Home = { origin: string; name: string; epoch: number; activation: string; state: "live" | "lost" };
 
 /** The host to the application. */
+/** A call of the application's own that its person signed for and the home then refused: handed back to it once, so that what was filled in for it need not be typed again. */
+export type Refused = { op: string; args: Record<string, unknown> };
 export type FromHost =
   | { epoch: number; msg: ToApp }
   /** Whenever anything of the home changes. A draft it held comes with the first alone, and so does the page its person was on. */
-  | { t: "home"; home: Home; draft?: string; page?: Page }
+  | { t: "home"; home: Home; draft?: string; page?: Page; refused?: Refused }
   /** That the host is asking, and how many cards wait: never what one says. */
   | { t: "sys_state"; open: boolean; waiting: number };
 

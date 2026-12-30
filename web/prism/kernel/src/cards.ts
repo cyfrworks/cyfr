@@ -315,6 +315,8 @@ export interface Answers {
   guard: Guard;
   /** A card is shown, now: who is signed in is read anew for it. */
   shown(): void;
+  /** How many cards its person set aside, and the soonest any of them runs out, where one does. */
+  later(count: number, until: number | undefined): void;
 }
 
 export class SystemLayer {
@@ -326,6 +328,8 @@ export class SystemLayer {
   readonly #waiting = new Map<string, Card>();
   readonly #answers: Answers;
   #shown: Card | undefined;
+  /** The cards its person set aside, for as long as this page lives: each waits, and none is shown until they are taken up again. */
+  readonly #aside = new Set<string>();
   /** What the shown card is made of, its safe answer the first of its buttons. */
   #made: HTMLElement[] = [];
   /** How far down the shown card its reader is. */
@@ -348,8 +352,21 @@ export class SystemLayer {
     trapFocus(this.dialog, () => [...this.dialog.querySelectorAll("button")]);
   }
 
+  /** Whether a card is asked now: one that waits and was not set aside. */
   get open(): boolean {
-    return this.#waiting.size > 0;
+    return this.#first() !== undefined;
+  }
+
+  /** The card that is asked: the first that waits and was not set aside. */
+  #first(): Card | undefined {
+    for (const card of this.#waiting.values()) if (!this.#aside.has(card.card)) return card;
+    return undefined;
+  }
+
+  /** Takes up again every card that was set aside, the first of them first. */
+  resume(): void {
+    this.#aside.clear();
+    this.#draw();
   }
 
   /** One item of the stream: a card to show, or the end of one. */
@@ -406,8 +423,12 @@ export class SystemLayer {
   }
 
   #draw(): void {
-    const [first] = this.#waiting.values();
+    // A card that is over is set aside no more.
+    for (const card of [...this.#aside]) if (!this.#waiting.has(card)) this.#aside.delete(card);
+    const first = this.#first();
     this.#answers.state(first !== undefined, this.#waiting.size);
+    const until = [...this.#aside].flatMap((card) => this.#waiting.get(card)?.deadline ?? []);
+    this.#answers.later(this.#aside.size, until.length > 0 ? Math.min(...until) : undefined);
     if (!first) {
       this.#shown = undefined;
       if (this.dialog.open) this.dialog.close();
@@ -419,6 +440,12 @@ export class SystemLayer {
 
     const status = el("p", { class: "status", role: "status" });
     const offered = [...first.verdicts].sort((a, b) => Number(safe(b)) - Number(safe(a)));
+    // Setting it aside answers nothing and stops no deadline: the card waits, out of the way, until it is taken up again or this page is loaded anew. It is said as a no is: once the card has stood, whoever is signed in.
+    const later = this.#answers.guard.button("Later", () => {
+      if (this.#busy || this.#shown !== first) return;
+      this.#aside.add(first.card);
+      this.#draw();
+    }, { class: "safe" }, "guard");
     // What approves waits until its person can see who is signed in. What says no does not.
     const buttons = offered.map((verdict) => this.#answers.guard.button(words[verdict], () => void this.#answer(first, verdict, status), { class: safe(verdict) ? "safe" : "approve" }, safe(verdict) ? "guard" : "all"));
     const facts = first.facts.flatMap((fact) => [el("dt", {}, fact.label), el("dd", fact.untrusted ? { class: "untrusted" } : {}, fact.value)]);
@@ -431,7 +458,7 @@ export class SystemLayer {
       el("dl", {}, ...facts),
       ...(first.payload ? [el("pre", { class: "untrusted" }, first.payload)] : []),
       status,
-      el("div", { class: "answers" }, ...buttons),
+      el("div", { class: "answers" }, ...buttons, later),
       this.notice,
     ];
     // A card longer than its window is read from its beginning.
