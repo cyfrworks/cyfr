@@ -20,7 +20,7 @@ import { CATALOG_DIGEST } from "../src/gen/catalog_digest.ts";
 import { canonical } from "../src/jcs.ts";
 import { CallArgumentsError, callProblem } from "../../test/call-arguments.ts";
 import { messageSendHasWords } from "../../app/src/gen/message.ts";
-import { ME, reads } from "./stub-roster.ts";
+import { ME, OTHER_PERSON, reads } from "./stub-roster.ts";
 import { curve, open } from "./teller.ts";
 
 type Json = Record<string, any>;
@@ -59,6 +59,8 @@ export interface StubHome {
   probes: { url: string; cookie: boolean; status?: number }[];
   /** Has something happen in a thread, today's where none is named: said by whomever, a card placed, a turn. */
   say(data: Json, thread?: string): void;
+  /** Has somebody else begin a shared thread with this person in it, or change one: its title, or who sits there. */
+  shares(thread: Json): void;
   /** Raises a card of any kind as Sanctum would, and resolves to what its person answered. */
   raise(card: Json): Promise<string>;
   /** The word of an invitation's link, which lets one person in. */
@@ -296,10 +298,16 @@ export async function stubHome(options: Options): Promise<StubHome> {
     publish("cards.changes", ++cardsSeq, { item: { refresh: false, data: { id: of, kind: "reset", revision: cardsSeq, at: new Date().toISOString() } } }, of);
   }
 
-  /** One mark of both lists, as a home has it: another one with every change of either. */
-  const listsMark = () => `sha256:${createHash("sha256").update(JSON.stringify([threads, sharedThreads])).digest("hex")}`;
+  /** How far the person has seen each thread, and those with something after that which is not theirs. What an Aqua is at work on is none yet. */
+  const seen = new Map<string, number>();
+  const unread = () => [...journals.keys()].filter((of) => journalOf(of).some(({ seq, data }) => seq > (seen.get(of) ?? 0) && !(turn && of === thread) && ((data.message && data.message.author.person !== ME) || data.turn?.state === "failed")));
+
+  /** One mark of all the lists, as a home has it: another one with every change of either. */
+  const listsMark = () => `sha256:${createHash("sha256").update(JSON.stringify([threads, sharedThreads, unread()])).digest("hex")}`;
+  let marked = "";
   function listsChanged(): void {
-    publish("thread.changes", ++listsSeq, { item: { refresh: false, data: { mark: listsMark() } } });
+    const mark = listsMark();
+    if (mark !== marked) publish("thread.changes", ++listsSeq, { item: { refresh: false, data: { mark: (marked = mark) } } });
   }
 
   function say(data: Json, of = thread): number {
@@ -308,6 +316,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
     const placed = data.card ? { card: put(of, data.card) } : data;
     journal.push({ seq, data: placed });
     publish("thread.events", seq, placed, of);
+    listsChanged();
     return seq;
   }
 
@@ -504,6 +513,13 @@ export async function stubHome(options: Options): Promise<StubHome> {
       }
       case "thread.list":
         return { ok: { threads: { threads: threads.filter(({ archived }) => archived === (args.archived ?? false)) } } };
+      case "thread.unread":
+        return { ok: { unread: { threads: unread(), more: false } } };
+      case "thread.seen":
+        if (!knows(args.thread)) return { refusal: refusal("not_found", "no_such_thread", "There is no such thread.", "handler") };
+        seen.set(args.thread, Math.max(seen.get(args.thread) ?? 0, Math.min(args.seq, journalOf(args.thread).length)));
+        listsChanged();
+        return { ok: { seen: {} } };
       case "thread.create": {
         const made = { id: id("thr"), kind: args.member ? "crew" : "workspace", title: args.title, archived: false, at: Date.now(), ...(args.member ? { member: args.member } : {}) };
         threads.splice(1, 0, made);
@@ -630,7 +646,7 @@ export async function stubHome(options: Options): Promise<StubHome> {
           } else if (frame.stream === "thread.changes") {
             reading.credit = frame.credit ?? 0;
             readings.add(reading);
-            deliver(reading, ++listsSeq, { item: { refresh: true, data: { mark: listsMark() } } });
+            deliver(reading, ++listsSeq, { item: { refresh: true, data: { mark: (marked = listsMark()) } } });
             deliver(reading, ++listsSeq, { snapshot: { at: Date.now(), revision: 0 } });
           } else {
             socket.send({ t: "end", id: frame.id, reason: "refused" });
@@ -821,6 +837,12 @@ document.getElementById("sign").onclick = () => {
       return blob;
     },
     say: (data, of) => void say(data, of),
+    shares(thread) {
+      const held = sharedThreads.find((other) => other.thread === thread.thread);
+      if (held) Object.assign(held, thread);
+      else sharedThreads.push({ kind: "group", seated: 2, others: [OTHER_PERSON], archived: false, aqua_listens: false, ...thread });
+      listsChanged();
+    },
     raise: (card) => raise(card).verdict,
     invite() {
       const code = toBase64Url(randomBytes(32));

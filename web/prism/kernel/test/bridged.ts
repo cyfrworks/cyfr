@@ -70,6 +70,7 @@ export function bridged({ agreed = true, malformedCalls = [] as string[] } = {})
     },
     draft: (draft) => void drafts.push(draft),
     page() {},
+    unread() {},
   });
   if (agreed) {
     bridge.raise(1);

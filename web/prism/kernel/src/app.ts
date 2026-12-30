@@ -34,6 +34,8 @@ export interface Between {
   draft(draft: string): void;
   /** Holds which page of the application its person is on. */
   page(page: Page): void;
+  /** Whether something is there that its person has not seen. */
+  unread(unread: boolean): void;
 }
 
 /** What is open under a number of the application's: a call, a stream by the socket's number for it, or an `asset` or a `host`, which can be called off. */
@@ -108,6 +110,8 @@ export class Bridge {
         return void this.#on.draft(message.draft);
       case "page":
         return void this.#on.page(message.page);
+      case "unread":
+        return void this.#on.unread(message.unread);
       case "unsub":
       case "credit":
       case "cancel":

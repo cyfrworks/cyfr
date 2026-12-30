@@ -32,7 +32,8 @@ use crate::ops::{
     MessageAttachmentAnswer, MessageHandlers, MessageSend, MessageSendAnswer, NoteAdd,
     NoteAddAnswer, NoteHandlers, NoteList, NoteListAnswer, NoteRemove, NoteRemoveAnswer,
     ThreadChanges, ThreadCreate, ThreadCreateAnswer, ThreadEvents, ThreadHandlers, ThreadList,
-    ThreadListAnswer, ThreadStop, ThreadStopAnswer, ThreadUpdate, ThreadUpdateAnswer,
+    ThreadListAnswer, ThreadSeen, ThreadSeenAnswer, ThreadStop, ThreadStopAnswer, ThreadUnread,
+    ThreadUnreadAnswer, ThreadUpdate, ThreadUpdateAnswer,
 };
 use crate::tables::{CardRow, MessageRow, StandsRow, ThreadKind, ThreadRow, json as written};
 use crate::threads::{self, NewThread, ThreadChange, Threads};
@@ -367,6 +368,40 @@ impl ThreadHandlers for Aqua {
             });
             stopped.await
         })
+    }
+
+    fn unread(
+        &self,
+        call: Admitted<ThreadUnread>,
+    ) -> BoxFuture<'_, Result<ThreadUnreadAnswer, Refusal>> {
+        Box::pin(self.engine.store().read(move |tx| {
+            let rows = tx.athanor(&call.enter(tx)?);
+            let seats = call.seats(tx)?;
+            let shared = seats.iter().map(|seat| (seat.thread(), tx.shared(seat)));
+            let mut threads = lists::unread(call.person(), &rows, shared)?;
+            let more = threads.len() > threads::UNREAD;
+            threads.truncate(threads::UNREAD);
+            Ok(ThreadUnreadAnswer::Unread { more, threads })
+        }))
+    }
+
+    fn seen(&self, call: Admitted<ThreadSeen>) -> BoxFuture<'_, Result<ThreadSeenAnswer, Refusal>> {
+        Box::pin(self.engine.store().write(Lane::Normal, move |tx| {
+            let args = call.args();
+            let rows = tx.athanor(&call.enter(tx)?);
+            let last = match args.thread {
+                // They sit there now, or have seen nothing of it.
+                at @ ThreadRef::Shared(thread) => {
+                    threads::head(&tx.shared(&call.seat(tx, thread)?), at)?
+                }
+                at @ ThreadRef::Own(thread) => {
+                    Threads::get(&rows, thread)?;
+                    threads::head(&rows, at)?
+                }
+            };
+            lists::sees(&rows, args.thread, Seq(args.seq), last)?;
+            Ok(ThreadSeenAnswer::Seen {})
+        }))
     }
 
     fn changes(

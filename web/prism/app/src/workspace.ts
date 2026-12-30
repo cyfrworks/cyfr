@@ -101,9 +101,11 @@ export function workspace(transport: Transport): void {
     "aria-expanded": "false",
   });
   listed.replaceChildren(symbol("list"), "All threads");
+  threads.marks(listed);
   const pages = PAGES.map(([label, picture, place]) => {
     const element = button(label, () => go(place, true), { title: label });
     element.replaceChildren(symbol(picture), label);
+    if (place.page === "thread") threads.marks(element);
     return { place, element };
   });
   const rail = el("nav", { class: "rail", "aria-label": "Pages" }, ...pages.map(({ element }) => element));
@@ -163,6 +165,9 @@ export function workspace(transport: Transport): void {
           void threads.read();
         },
         stale: () => void threads.look(),
+        sees(place) {
+          if (threadHere !== undefined) threads.sees(threadHere, place);
+        },
         asked(thread) {
           if (threads.today === thread) return;
           threads.begun(thread);

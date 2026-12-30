@@ -17,11 +17,22 @@ export interface ThreadListArgs {
 }
 export type ThreadListAnswer = { threads: { next?: ThreadId; threads: Array<Thread> } };
 
+/** Say how far you have seen a thread. */
+export interface ThreadSeenArgs {
+  seq: number;
+  thread: ThreadRef;
+}
+export type ThreadSeenAnswer = { seen: Record<string, never> };
+
 /** Stop what your Aqua is doing in a thread of yours. */
 export interface ThreadStopArgs {
   thread: ThreadId;
 }
 export type ThreadStopAnswer = { idle: Record<string, never> } | { stopped: { turn: TurnId } };
+
+/** In which of your threads there is something you have not seen. */
+export type ThreadUnreadArgs = Record<string, never>;
+export type ThreadUnreadAnswer = { unread: { more: boolean; threads: Array<ThreadRef> } };
 
 /** Rename a thread of yours, or put it away. */
 export interface ThreadUpdateArgs {
@@ -31,7 +42,7 @@ export interface ThreadUpdateArgs {
 }
 export type ThreadUpdateAnswer = { updated: { thread: Thread } };
 
-/** That your threads, or those you share, are not as they were. */
+/** That your threads, those you share, or what is unread there are not as they were. */
 export type ThreadChangesSubject = Record<string, never>;
 
 /** What is said and done in a thread, in order. */
@@ -119,7 +130,9 @@ export type Unanswered = "key_missing" | "key_elsewhere" | "key_refused" | "mode
 export interface Operations {
   "thread.create": { args: ThreadCreateArgs; answer: ThreadCreateAnswer };
   "thread.list": { args: ThreadListArgs; answer: ThreadListAnswer };
+  "thread.seen": { args: ThreadSeenArgs; answer: ThreadSeenAnswer };
   "thread.stop": { args: ThreadStopArgs; answer: ThreadStopAnswer };
+  "thread.unread": { args: ThreadUnreadArgs; answer: ThreadUnreadAnswer };
   "thread.update": { args: ThreadUpdateArgs; answer: ThreadUpdateAnswer };
 }
 
@@ -149,6 +162,16 @@ export const operations = {
       "title": "Threads"
     }
   },
+  "thread.seen": {
+    "replay": "safe",
+    "words": {
+      "labels": {
+        "seq": "Up to",
+        "thread": "Thread"
+      },
+      "title": "Mark as seen"
+    }
+  },
   "thread.stop": {
     "replay": "safe",
     "words": {
@@ -156,6 +179,13 @@ export const operations = {
         "thread": "Thread"
       },
       "title": "Stop"
+    }
+  },
+  "thread.unread": {
+    "replay": "safe",
+    "words": {
+      "labels": {},
+      "title": "Unread threads"
     }
   },
   "thread.update": {

@@ -50,6 +50,8 @@ export interface Kept extends Stands {
   stale?(): void;
   /** Something was asked here of the person's Aqua alone, and is said in `thread`, today's. */
   asked?(thread: string): void;
+  /** All of it up to `place` is in its person's view, in the window they are at. */
+  sees?(place: number): void;
   /** Its person left it, or who sits in it is another. */
   changed(change: { gone?: true }): void;
 }
@@ -205,6 +207,12 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
 
   /** The newest that was drawn while the messages were in sight. */
   let read = 0;
+  /** Tells how far its person has seen it: to its end, where that is in their view and they are at this window. */
+  function sees(): void {
+    if (over || isAway() || thread.last === 0 || document.visibilityState === "hidden" || !document.hasFocus()) return;
+    if (said.scrollHeight - said.scrollTop - said.clientHeight < 48) kept.sees?.(thread.last);
+  }
+
   /** Says at the way back to the messages what goes on there while they are out of sight. */
   function tellNews(): void {
     const { items, turn } = thread.state;
@@ -225,6 +233,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   function looked(): void {
     tellNews();
     tellStopped();
+    sees();
   }
 
   function shows(pane: "talk" | "board"): void {
@@ -411,6 +420,7 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
     tellNews();
     // The newest line stays visible when the turn notice takes up room.
     if (follows && (isNew || noticeChanged)) said.scrollTop = said.scrollHeight;
+    sees();
   }
 
   /** Follows the thread where `asked` is answered, and that of what was asked before no more. */
@@ -627,6 +637,9 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
   draw(thread.state);
   if (known) draws(known);
   addEventListener("resize", looked);
+  addEventListener("focus", sees);
+  document.addEventListener("visibilitychange", sees);
+  said.addEventListener("scroll", sees);
   // What the canvas says of who drew, used or spoke is said anew with their names.
   people.says(element, () => canvas?.named());
   return {
@@ -656,6 +669,8 @@ export function threadView(ground: Ground, kept: Kept, named?: string, live = tr
       over = true;
       desk.closes();
       removeEventListener("resize", looked);
+      removeEventListener("focus", sees);
+      document.removeEventListener("visibilitychange", sees);
       tools?.reach(false, false);
       thread.end();
       elsewhere?.thread.end();

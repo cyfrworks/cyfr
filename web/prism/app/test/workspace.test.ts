@@ -18,7 +18,7 @@ import { workspace } from "../src/workspace.ts";
 import { ME, OTHER_PERSON, reads } from "../../kernel/test/stub-roster.ts";
 import { FakeKernel, refusal } from "./home.ts";
 import { later } from "./canvas.ts";
-import { type Page, happens, page, settle } from "./page.ts";
+import { type Page, comesToFront, happens, page, settle } from "./page.ts";
 
 type Json = Record<string, any>;
 const THREAD = "thr_01a09fee-045b-770b-b745-a62792bb8798";
@@ -54,6 +54,8 @@ async function opened(width = 1200, answers: Record<string, unknown> = {}, draft
     "shared_thread.create": { created: { thread: SHARED } },
     "shared_thread.list": { threads: { threads: [], more: false } },
     "canvas.read": { canvas: { revision: 0, nodes: [], assets: [] } },
+    "thread.unread": { unread: { threads: [], more: false } },
+    "thread.seen": { seen: {} },
   };
   async function answer(under: number, { t, id, op, args, draft, thread, blob, act, stream }: Json): Promise<void> {
     if (t === "host") return says({ t: "ret", id, ok: act === "pick" && "pick" in answers ? await answers.pick : { state: "closed" } });
@@ -1545,7 +1547,7 @@ test("reading on in one's own threads ends no reading of the shared ones, and ea
   const garden = { thread: SHARED, kind: "group", title: "Garden", seated: 1, others: [], archived: false, aqua_listens: false };
   const held = later<unknown>();
   const older = { threads: { threads: [work(1)], next: name(1) } };
-  const kernel = new FakeKernel({ "thread.list": ({ before }: Json) => (before === name(1) ? { threads: { threads: [] } } : before ? older : { threads: { threads: [work(2)], next: name(2) } }), "shared_thread.list": held.promise });
+  const kernel = new FakeKernel({ "thread.unread": { unread: { threads: [], more: false } }, "thread.list": ({ before }: Json) => (before === name(1) ? { threads: { threads: [] } } : before ? older : { threads: { threads: [work(2)], next: name(2) } }), "shared_thread.list": held.promise });
   page();
   const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as), go() {} } as unknown as Ground, () => {});
   const list = threads.element as unknown as Page;
@@ -1641,6 +1643,79 @@ test("changes that come while the list is being read have it read once more, and
   assert.match(list.textContent, /Too much is open\./);
 });
 
+test("what others said is marked in the strip and at the tab until it is in view in the window its person is at, and the home is told so once in ten seconds, and as they leave", async (t) => {
+  t.mock.timers.enable({ apis: ["Date", "setTimeout"], now: day * 86_400_000 + 40_000_000 });
+  let unread: string[] = [];
+  const old = THREAD.replace("8798", "8777");
+  const at = await opened(1200, { ...inGarden(), "thread.unread": () => ({ unread: { threads: unread, more: false } }) });
+  const { open } = composer(at);
+  const list = at.body.classed("threads")[0] as Page;
+  const marked = () => [...list.classed("thread-link"), ...list.classed("thread-history")].filter((link) => link.classed("news").length === 1 && link.getAttribute("aria-description")?.startsWith("Unread")).map((link) => link.classed("thread-title")[0]?.textContent ?? link.textContent);
+  const tab = () => at.posted.filter((message) => message.t === "unread").map((message) => message.unread);
+  const told = () => at.asked("thread.seen");
+  const says = (seq: number, of = SHARED) => at.says({ t: "ev", id: at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === of)?.id, seq: String(seq), data: { message: { id: fixtureId("msg", seq), body: "Hello", at: Date.now(), author: { person: OTHER_PERSON } } } });
+  const hears = async (threads: string[]) => ((unread = threads), at.moves());
+  assert.deepEqual([marked(), tab()], [[], []]);
+  // One that is not shown is marked at the way to it.
+  await hears([SHARED, old]);
+  assert.deepEqual([marked(), tab()], [["Garden", "Show those put away"], [true]]);
+  await hears([SHARED]);
+
+  // Opened behind another window it is not seen yet, and is once its person is back at this one.
+  comesToFront(false);
+  await open("Garden");
+  says(1);
+  assert.deepEqual([marked(), told()], [["Garden"], []]);
+  comesToFront(true);
+  await at.turns();
+  assert.deepEqual([marked(), told(), tab()], [[], [{ thread: SHARED, seq: 1 }], [true, false]]);
+  await hears([]);
+
+  // What comes while they look at it is never marked. The home is told of the last of it, and not of each.
+  for (const seq of [2, 3, 4]) {
+    says(seq);
+    await hears([SHARED]);
+    assert.deepEqual([marked(), told().length], [[], 1]);
+  }
+  t.mock.timers.tick(10_000);
+  await at.turns();
+  assert.deepEqual(told().slice(1), [{ thread: SHARED, seq: 4 }]);
+  // As they leave it is told what was not told yet, and what comes after that is unread.
+  await hears([]);
+  says(5);
+  await hears([SHARED]);
+  await open("Move the blog");
+  assert.deepEqual([told().slice(2), marked()], [[{ thread: SHARED, seq: 5 }], []]);
+  await hears([SHARED]);
+  assert.deepEqual([told().length, marked(), tab()], [3, ["Garden"], [true, false, true]]);
+  // Nothing is told of a thread in which nothing was unread.
+  await hears([]);
+  await open("Garden");
+  says(6);
+  t.mock.timers.tick(20_000);
+  await at.turns();
+  assert.equal(told().length, 3);
+});
+
+test("messages that are out of sight behind the canvas, or above which their person reads, are not seen", async () => {
+  const at = await opened(1200, { ...inGarden(), "thread.unread": { unread: { threads: [SHARED], more: false } } });
+  const { open } = composer(at);
+  const says = (seq: number) => at.says({ t: "ev", id: at.reading().findLast(({ stream, args }) => stream === "thread.events" && args.thread === SHARED)?.id, seq: String(seq), data: { message: { id: fixtureId("msg", seq), body: "Hello", at: 1, author: { person: OTHER_PERSON } } } });
+  await open("Garden");
+  await at.press("Hide messages");
+  says(1);
+  await at.turns();
+  assert.deepEqual(at.asked("thread.seen"), []);
+  const said = at.body.classed("said")[0] as Page;
+  Object.assign(said, { scrollHeight: 900, scrollTop: 0, clientHeight: 300 });
+  await at.press("Show messages");
+  assert.deepEqual(at.asked("thread.seen"), []);
+  Object.assign(said, { scrollTop: 600 });
+  said.dispatch("scroll");
+  await at.turns();
+  assert.deepEqual(at.asked("thread.seen"), [{ thread: SHARED, seq: 1 }]);
+});
+
 test("a person's own threads are listed though those they share cannot be read", async () => {
   const { body } = await opened(1200, { "shared_thread.list": undefined });
   const list = body.classed("threads")[0] as Page;
@@ -1690,7 +1765,7 @@ test("the shared threads of a list that was read again since say nothing over th
   for (const late of ["shared_thread.list", "thread.list"]) {
     const waits: ((refusal: Error) => void)[] = [];
     page();
-    const kernel = new FakeKernel({ "thread.list": { threads: { threads: [] } }, "shared_thread.list": { threads: { threads: [], more: false } } });
+    const kernel = new FakeKernel({ "thread.unread": { unread: { threads: [], more: false } }, "thread.list": { threads: { threads: [] } }, "shared_thread.list": { threads: { threads: [], more: false } } });
     const settled = kernel.answers[late];
     kernel.answers[late] = () => new Promise((_, no) => void waits.push(no));
     const threads = new Threads({ kernel: kernel.as, people: new People(kernel.as) } as unknown as Ground, () => {});

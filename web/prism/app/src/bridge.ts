@@ -31,6 +31,7 @@ export type ToHost =
   | { t: "cancel"; id: number }
   | { t: "draft"; draft: string }
   | { t: "page"; page: Page }
+  | { t: "unread"; unread: boolean }
   | { t: "host"; id: number; act: "secret_form"; arg?: string }
   | { t: "host"; id: number; act: "pair_form" | "share_form" | "security" | "homes" }
   | { t: "host"; id: number; act: "open_link" | "copy"; arg: string }
@@ -150,6 +151,11 @@ export class HostBridge {
   /** Tells the host which page its person is on. The newest replaces the one before. */
   page(page: Page): void {
     this.post({ t: "page", page });
+  }
+
+  /** Tells the host whether something is unread. */
+  unread(unread: boolean): void {
+    this.post({ t: "unread", unread });
   }
 
   #hear(message: unknown): void {

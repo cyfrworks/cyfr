@@ -122,6 +122,11 @@ export class Thread {
     return this.state.turn?.state === "working" || this.state.turn?.state === "waiting";
   }
 
+  /** The place of the last thing that happened in it. */
+  get last(): number {
+    return Math.max(this.state.items.at(-1)?.place ?? 0, this.#changes.at(-1)?.place ?? 0);
+  }
+
   /** This is the thread that was meant where none was named. */
   adopt(thread: string): void {
     if (this.state.thread || this.#ended) return;

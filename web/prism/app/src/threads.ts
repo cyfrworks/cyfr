@@ -47,8 +47,16 @@ export interface Stands {
   /** Of the one that is open: whether it is known who answers there. */
   answers?: Answers;
 }
-/** The list is read in two parts. */
-type Part = "own" | "shared";
+/** The list is read in three parts. */
+type Part = "own" | "shared" | "unread";
+/** How long it is at the least until the home is told again how far a thread was seen: each time is a record there. */
+const SEEN_MS = 10_000;
+/** What is known of how far one was seen: the place its person saw last, the one the home was told, and when. */
+interface Seen {
+  place: number;
+  told: number;
+  at: number;
+}
 /** What a person changes of a thread. */
 export type Change = { title?: string; archived?: boolean; aqua_listens?: boolean };
 
@@ -121,6 +129,15 @@ export async function sharedChoices(ground: Ground, all = false): Promise<() => 
   return () => sharedThreads(threads, (person) => ground.people.name(person));
 }
 
+/** Marks `way`, a button to what is unread, or takes the mark away. Whoever does not see it is told in words, with what else is said `besides`. */
+function marks(way: HTMLElement, is: boolean, besides?: string): void {
+  way.querySelector(".news")?.remove();
+  if (is) way.append(el("span", { class: "news" }));
+  const says = [is && "Unread", besides].filter(Boolean).join(", ");
+  if (says) way.setAttribute("aria-description", says);
+  else way.removeAttribute("aria-description");
+}
+
 export class Threads {
   readonly element = el("nav", { class: "threads", id: "thread-list", "aria-label": "Threads" });
   readonly #ground: Ground;
@@ -166,7 +183,17 @@ export class Threads {
   #hearing: { again: boolean } | undefined;
   readonly #stopped = el("div", {});
   /** The last reading of each part of the list. */
-  readonly #readings = { own: 0, shared: 0 };
+  readonly #readings = { own: 0, shared: 0, unread: 0 };
+  /** Those in which something is that their person has not seen, as the home last said, and whether there are more than it named. */
+  #unread = { threads: new Set<string>(), more: false };
+  /** Whether there are any, as the host was told last. */
+  #isAny = false;
+  /** Where that is said as well, while the list is out of sight. */
+  readonly #ways: HTMLElement[] = [];
+  /** How far those were seen that were open here. */
+  readonly #seen = new Map<string, Seen>();
+  /** What tells the home of the one that is open once it may be told again. */
+  #tells: ReturnType<typeof setTimeout> | undefined;
   /** The parts that could not be read. */
   readonly #missing = new Map<Part, { says: string; again: () => unknown }>();
   readonly #groups = el("div", { class: "thread-groups" });
@@ -182,11 +209,15 @@ export class Threads {
     ground.people.says(this.element, () => this.#draw());
   }
 
+  /** `way` leads to the list: it is marked for as long as anything is unread. */
+  marks(way: HTMLElement): void {
+    this.#ways.push(way);
+  }
+
   /** Lists those that were put away, or those that are in use. */
   #turn(archived: boolean): void {
     if (archived !== this.#archived) this.#own = [];
     this.#archived = archived;
-    this.#put.textContent = archived ? "Show those in use" : "Show those put away";
   }
 
   /** Today's thread, once something was said in it. */
@@ -250,6 +281,7 @@ export class Threads {
     // Whatever was still being read is of before too.
     this.#readings.own++;
     this.#readings.shared++;
+    this.#readings.unread++;
     this.#old = new Set(this.#said.keys());
     this.#changed();
   }
@@ -305,7 +337,7 @@ export class Threads {
   /** Reads the list, as far as it is shown: the person's own, and those they share. */
   async read(): Promise<void> {
     this.#under = { mark: this.#mark };
-    await Promise.all([this.#readOwn(), this.#readShared()]);
+    await Promise.all([this.#readOwn(), this.#readShared(), this.#readUnread()]);
   }
 
   /** The person's own, from the newest as far as they are listed, or `on` from where the list ended. */
@@ -339,6 +371,53 @@ export class Threads {
     }, "The threads you share could not be read.", () => this.#readShared());
   }
 
+  #readUnread(): Promise<void> {
+    return this.#part("unread", this.#ground.kernel.call("thread.unread", {}), ({ unread: { threads, more } }) => {
+      this.#unread = { threads: new Set(threads), more };
+      for (const thread of threads) this.#tell(thread);
+    }, "What is unread could not be read.", () => this.#readUnread());
+  }
+
+  /** Its person has `thread` before them, up to `place`. */
+  sees(thread: string, place: number): void {
+    const seen = this.#seen.get(thread) ?? { place: 0, told: 0, at: 0 };
+    if (place <= seen.place) return;
+    this.#seen.set(thread, { ...seen, place });
+    this.#tell(thread);
+    if (this.#unread.threads.has(thread)) this.#draw();
+  }
+
+  /** Whether something is in `thread` that its person has not seen, for all that is known here. */
+  #isNews(thread: string): boolean {
+    const seen = this.#seen.get(thread);
+    return this.#unread.threads.has(thread) && (seen === undefined || seen.place <= seen.told);
+  }
+
+  /**
+   * Tells the home how far `thread` was seen, where something was unread there: once in a while for the one that is
+   * open, and at once for one that was left. The home tells every other page of this person's.
+   */
+  #tell(thread: string): void {
+    const seen = this.#seen.get(thread);
+    if (!seen || seen.place <= seen.told || !this.#unread.threads.has(thread)) return;
+    const wait = thread === this.#here ? seen.at + SEEN_MS - Date.now() : 0;
+    if (wait > 0) {
+      clearTimeout(this.#tells);
+      this.#tells = setTimeout(() => this.#tell(thread), wait);
+      (this.#tells as { unref?(): void }).unref?.();
+      return;
+    }
+    const { place, told } = seen;
+    this.#seen.set(thread, { place, told: place, at: Date.now() });
+    this.#unread.threads.delete(thread);
+    this.#ground.kernel.call("thread.seen", { thread, seq: place }).catch(() => {
+      // It is told with the next thing that is seen there, or read.
+      const now = this.#seen.get(thread);
+      if (now?.told === place) this.#seen.set(thread, { ...now, told });
+    });
+    this.#draw();
+  }
+
   /**
    * One part of the list that was asked for. What it says counts whatever
    * becomes of the other, and only a later reading of the same part takes its
@@ -370,7 +449,9 @@ export class Threads {
 
   /** Shows which thread is open. */
   show(place: Place): void {
+    const left = this.#here;
     this.#here = place.page === "thread" ? (place.thread ?? "today") : undefined;
+    if (left !== undefined && left !== this.#here) this.#tell(left);
     void this.look();
     this.#draw();
   }
@@ -449,13 +530,14 @@ export class Threads {
       const made = button(label, () => go(place), {
         class: pair ? "thread-link pair" : "thread-link",
         title: seat !== undefined && (!pair || seat !== label) ? `${label} · With ${seat}` : label,
-        "aria-description": seat ? (pair ? `With ${seat} alone` : `With ${seat}`) : undefined,
         "aria-current": current ? "page" : undefined,
       });
       // Of what it says, the title alone is cut short: whom a pair is with always stands.
       // A group says who sits there whatever it is titled, a name among it: only a pair nobody titled, which is called by the other one, says them once.
       const beside = seat !== undefined && (!pair || seat !== label);
+      const thread = place.thread ?? today;
       made.replaceChildren(symbol(picture), el("span", {}, el("span", { class: "thread-title" }, label), beside && el("small", {}, `With ${seat}`)));
+      marks(made, thread !== undefined && this.#isNews(thread), seat && (pair ? `With ${seat} alone` : `With ${seat}`));
       if (current || this.#focused === undefined) this.#focused = made;
       this.#links.set(place.thread ?? "today", made);
       return made;
@@ -474,6 +556,17 @@ export class Threads {
     const group = (title: string, buttons: HTMLElement[]) => buttons.length > 0 && el("section", { class: "thread-group" }, el("h2", {}, title), ...buttons);
     const of = (kind: Thread["kind"]) => own.filter((thread) => thread.kind === kind);
     const more = this.#next !== undefined && button("Older", () => this.#readOwn(true), { class: "thread-history" });
+    // What is unread in a thread that is not shown is said at the way to it.
+    const hidden = [...this.#unread.threads].filter((id) => this.#isNews(id) && id !== today && !own.some((thread) => thread.id === id) && !sits.includes(id));
+    const isElsewhere = (id: string) => (this.#said.get(id)?.archived ?? false) !== this.#archived;
+    if (more) marks(more, hidden.some((id) => !isElsewhere(id)));
+    this.#put.textContent = this.#archived ? "Show those in use" : "Show those put away";
+    marks(this.#put, hidden.some((id) => isElsewhere(id) || !more));
+    const isAny = this.#unread.more || [...this.#unread.threads].some((id) => this.#isNews(id));
+    if (isAny !== this.#isAny) {
+      this.#ground.kernel.unread((this.#isAny = isAny));
+      for (const way of this.#ways) marks(way, isAny);
+    }
     const called = (id: string) => this.#said.get(id)?.title ?? "No title";
     const groups = [
       group("Your threads", of("workspace").map(({ id }) => open(called(id), { page: "thread", thread: id }, "threads"))),

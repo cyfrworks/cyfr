@@ -18,7 +18,7 @@ use sanctum::{Admitted, CallKey};
 use crate::ops::MessageSend;
 use crate::tables::{
     ADD_ATTACHMENT, ADD_MESSAGE, ATTACHMENT, ATTACHMENTS, AttachmentRow, Author, EVENTS,
-    LAST_MESSAGES, MESSAGE, MessageRow, SENT, integer, json, maybe,
+    LAST_MESSAGES, LISTED, MESSAGE, MessageRow, SENT, integer, json, maybe,
 };
 use crate::threads::{self, NO_THREAD, Threads};
 
@@ -226,6 +226,10 @@ pub(crate) fn add(
     ];
     rows.run(ADD_MESSAGE, row)?;
     rows.signal(EVENTS);
+    // One's own words in one's own thread are news to nobody.
+    if author != Author::Person || matches!(thread, ThreadRef::Shared(_)) {
+        rows.signal(LISTED.within(rows.scope()));
+    }
     Ok(id)
 }
 

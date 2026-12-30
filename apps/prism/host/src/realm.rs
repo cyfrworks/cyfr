@@ -1522,6 +1522,8 @@ impl Homes {
                 self.homes[at].page = Some(page);
                 Vec::new()
             }
+            // A window is called by its home alone.
+            FromApp::Unread(_) => Vec::new(),
             FromApp::Host { id, act } => {
                 let asker = asker(id);
                 self.host(home, asker, act, now, acts);

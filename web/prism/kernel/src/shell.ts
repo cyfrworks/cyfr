@@ -58,6 +58,7 @@ const REFUSED = "This link was not accepted.";
 const TAKEN = "What was open beneath took the keyboard, so it was closed. It opens again when you are done here.";
 /** Where the tab keeps which page of the application its person is on, over a visit to the account's pages too. */
 const PAGE = "cyfr.page";
+const TITLE = "CYFR";
 /** How often the kernel looks whether the application has the keyboard while its person is asked something. */
 const KEYS_MS = 50;
 /** What a home refuses for want of a place, before it reads what is posted. */
@@ -314,6 +315,11 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     } catch {}
   }
 
+  /** The tab's title stands where anyone sees it who looks at the browser: it says that something is unread, and nothing of it. */
+  function titled(unread: boolean): void {
+    document.title = unread ? `• ${TITLE}` : TITLE;
+  }
+
   /** Loads the application the home names, unless its person is asked or fills in something over the one shown. While the home is not there, nothing is asked of it: neither this nor a sign-out. */
   function load(): void {
     if (taken && !layer.open && !forms.dialog.open) {
@@ -325,7 +331,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     unload("epoch_over");
     // What was read for one application is given to no other.
     const assets = new Assets((body, signal) => browser.post("/api/v2/call/canvas.asset", body, { signal }), browser.clock, browser.room);
-    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep });
+    const bridge = new Bridge({ sync, calls: confirmations, forms, bar, assets, host: browser, tell: (...said) => shown?.tell(...said), draft: (said) => void (draft = said), page: keep, unread: titled });
     let spoke = false;
     const heard = (data: unknown) => {
       if (!spoke && status.textContent === BUSY) status.textContent = "";
@@ -358,6 +364,7 @@ export async function boot(browser: Browser): Promise<SystemLayer> {
     shown?.assets.connected(false);
     shown?.unmount();
     shown = undefined;
+    titled(false);
   }
 
   /** Posts to a door of the home's, and again while it is too busy to read what is posted: nothing was done, and nothing is spent. Whatever else it refuses it may have read, and what is good once is spent by it. */

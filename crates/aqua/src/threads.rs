@@ -34,6 +34,8 @@ const NOT_RENAMED: Refusal = Refusal::new(
 
 /// How many threads are listed at once.
 pub(crate) const PAGE: u64 = 50;
+/// How many threads are named at once of those with something unread.
+pub(crate) const UNREAD: usize = 500;
 
 /// The random part of an id.
 pub(crate) fn random() -> Result<[u8; 10], Refusal> {

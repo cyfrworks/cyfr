@@ -10,7 +10,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use arca::{
-    AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, StandingRev, Store, Tx, WallTime, WriteTx,
+    AthanorGrant, EitherRead, Lane, ReadTx, SeatCheck, SharedRead, StandingRev, Store, Tx,
+    WallTime, WriteTx,
 };
 use prima::digest::Digest;
 use prima::json::{self, Members};
@@ -2137,10 +2138,13 @@ impl<S: Stream> Grant<S> {
         self.core.read(tx, &self.basis, self.reach)
     }
 
-    /// The shared threads its person sits in, each as they have it, where
-    /// `read` would open their own athanor: a stream that is of one thread
-    /// says nothing of the others.
-    pub fn sittings<'x>(&self, tx: &ReadTx<'x>) -> Result<Vec<Sitting>, Refusal> {
+    /// The shared threads its person sits in, each as they have it and with
+    /// its rows, where `read` would open their own athanor: a stream that is
+    /// of one thread says nothing of the others.
+    pub fn sittings<'t, 'x>(
+        &self,
+        tx: &'t ReadTx<'x>,
+    ) -> Result<Vec<(Sitting, SharedRead<'t, 'x>)>, Refusal> {
         if self.ends.revoked.is_cancelled() {
             return Err(ENDED);
         }
@@ -2151,7 +2155,8 @@ impl<S: Stream> Grant<S> {
         let rows = self.core.rows(tx);
         let sitting = |seat: &SeatCheck<'x>| {
             let judge = &self.core.judge;
-            judge.how(&rows, seat.thread(), seat.person())
+            let sits = judge.how(&rows, seat.thread(), seat.person())?;
+            Ok((sits, tx.shared(seat)))
         };
         seats.iter().map(sitting).collect()
     }
