@@ -934,8 +934,9 @@ pub(crate) trait Kept: Send + Sync {
     fn attempt(&self, of: EntryId, state: String) -> BoxFuture<'_, Result<Attempt, Refusal>>;
 
     /// What the account `of` is renewed with, as all of it stands at one
-    /// moment.
-    fn renewal(&self, of: EntryId) -> BoxFuture<'_, Result<Renewal, Refusal>>;
+    /// moment, for whoever has leave to use its `revision`. One that is
+    /// another account since is refused.
+    fn renewal(&self, of: EntryId, revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>>;
 }
 
 /// The tokens an account has, and the client it is authorized as at its
@@ -1125,7 +1126,9 @@ pub enum GrantStep {
         address: SocketAddr,
     },
     Refresh {
-        /// The same.
+        /// The revision that whoever asks has leave to use.
+        revision: u64,
+        /// As for a code.
         address: SocketAddr,
     },
 }
@@ -1349,8 +1352,8 @@ impl Custody {
                 let tokens = self.courier.code(generation, attempt, code, address);
                 (tokens.await?, binding)
             }
-            GrantStep::Refresh { address } => {
-                let Renewal { client, account } = kept.renewal(entry).await?;
+            GrantStep::Refresh { revision, address } => {
+                let Renewal { client, account } = kept.renewal(entry, revision).await?;
                 let mut binding = account.binding.clone();
                 binding.revision += 1;
                 let tokens = self.courier.refresh(generation, client, account, address);

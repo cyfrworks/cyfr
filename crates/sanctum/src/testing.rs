@@ -1730,7 +1730,7 @@ impl Kept for FakeKept {
         })
     }
 
-    fn renewal(&self, _of: EntryId) -> BoxFuture<'_, Result<Renewal, Refusal>> {
+    fn renewal(&self, _of: EntryId, _revision: u64) -> BoxFuture<'_, Result<Renewal, Refusal>> {
         Box::pin(async {
             Ok(Renewal {
                 client: self.client.clone(),
