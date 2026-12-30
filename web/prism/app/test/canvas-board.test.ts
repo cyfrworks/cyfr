@@ -929,7 +929,9 @@ test("a ninth scene, and a file past the sixty-fourth, are placeholders that say
   assert.deepEqual([words(many.node("s8"), "cv-scene-note"), words(many.node("s7"), "cv-scene-note"), many.drawing.count("set")], [["This scene is not drawn: This canvas has more than 8 scenes."], [""], 8]);
 
   const files = Array.from({ length: 65 }, (_, nth) => ({ ...picture(64, 64), asset: `p${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}` }));
-  const past = await canvas([view("pic", { image: { asset: "p64", says: "The last one" } }, at(40, 40, 64, 64))], { assets: files });
+  // Each is a file of the canvas because a node names it: the others stand far from what is looked at.
+  const named = (file: Asset, nth: number) => view(`far${nth}`, { image: { asset: file.asset } }, at(90_000 + nth * 100, 40, 64, 64));
+  const past = await canvas([view("pic", { image: { asset: "p64", says: "The last one" } }, at(40, 40, 64, 64)), ...files.slice(0, 64).map(named)], { assets: files });
   await settle(8);
   assert.deepEqual([words(past.node("pic"), "cv-placeholder"), past.home.asked("asset")], [["The last one is not drawn: This canvas has more than 64 files."], []]);
 });
@@ -1551,11 +1553,12 @@ test("a picture whose file the canvas has no room for any more is let go of at o
   const bitmap = async () => ({ close: () => void closed.push(1) }) as ImageBitmap;
   const files = Array.from({ length: 64 }, (_, nth) => ({ ...picture(64, 64), asset: `p${String(nth).padStart(2, "0")}`, blob: `sha256:${String(nth).padStart(64, "0")}` }));
   const last = files[63] as Asset;
-  const { home, node, root } = await canvas([view("pic", { image: { asset: "p63", says: "The last one" } }, at(40, 40, 64, 64))], { assets: files, files: { [last.blob]: png(64, 64).buffer as ArrayBuffer }, bitmap });
+  const named = (file: Asset, nth: number) => view(`far${nth}`, { image: { asset: file.asset } }, at(90_000 + nth * 100, 40, 64, 64));
+  const { home, node, root } = await canvas([view("pic", { image: { asset: "p63", says: "The last one" } }, at(40, 40, 64, 64)), ...files.slice(0, 63).map(named)], { assets: files, files: { [last.blob]: png(64, 64).buffer as ArrayBuffer }, bitmap });
   await settle(8);
   assert.deepEqual([closed.length, root.all.some((element) => element.getAttribute("data-node") === "pic")], [0, false]);
-  // A file whose name comes before all of them makes this one the sixty-fifth.
-  home.says("canvas.changes", batch(5, [view("memo", { note: { text: "n" } }, { changed: 5, ...at(400, 40, 200, 200) })], [], [{ ...picture(64, 64), asset: "a00", blob: `sha256:${"f".repeat(64)}` }]));
+  // A file whose name comes before all of them, named by a node that comes with it, makes this one the sixty-fifth.
+  home.says("canvas.changes", batch(5, [view("first", { image: { asset: "a00" } }, { changed: 5, ...at(90_000, 400, 64, 64) })], [], [{ ...picture(64, 64), asset: "a00", blob: `sha256:${"f".repeat(64)}` }]));
   await settle(8);
   assert.deepEqual([closed.length, words(node("pic"), "cv-placeholder")], [1, ["The last one is not drawn: This canvas has more than 64 files."]]);
 });

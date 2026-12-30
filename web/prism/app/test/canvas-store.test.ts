@@ -532,7 +532,7 @@ test("a change is taken only with assets that are assets: one that is empty, or 
   for (const asset of [good, { ...good, media: "glb", model: facts }, ...wrong]) {
     const { home, store } = opened({ "canvas.read": page(4, [note("a", "a", 4)]) });
     await settle();
-    (home.says as (stream: string, item: unknown) => void)("canvas.changes", { batch: { revision: 5, by: { person: "per_ana", through: "hand" }, at: 1, nodes: [note("a", "changed", 5)], gone: [], assets: [asset] } });
+    (home.says as (stream: string, item: unknown) => void)("canvas.changes", { batch: { revision: 5, by: { person: "per_ana", through: "hand" }, at: 1, nodes: [{ ...note("a", "changed", 5), is: { image: { asset: "plate" } } }], gone: [], assets: [asset] } });
     const taken = !wrong.includes(asset);
     assert.deepEqual([store.standing, store.revision, store.assets().length, store.view("a")?.changed], taken ? ["live", 5, 1, 5] : ["fault", 4, 0, 4], JSON.stringify(asset));
   }
