@@ -4,6 +4,8 @@
 package access
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,5 +53,22 @@ func TestPrivateFilesAreMadeAndKeptPrivate(t *testing.T) {
 	}
 	if now, err := ListOf(env); err != nil || Effective(now) != Effective(list) || !Shut(now) {
 		t.Errorf("after an edit .env is open to %s (%v)", now, err)
+	}
+}
+
+// A file is given a name where nothing is at it, and none that is there is lost.
+func TestAFileIsPlacedOverNoOther(t *testing.T) {
+	dir := t.TempDir()
+	from, to := filepath.Join(dir, "from"), filepath.Join(dir, "to")
+	for i, want := range []error{nil, fs.ErrExist} {
+		if err := os.WriteFile(from, []byte{'a' + byte(i)}, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := PlaceFile(from, to); !errors.Is(err, want) || want == nil && err != nil {
+			t.Fatalf("answered %v, want %v", err, want)
+		}
+		if got, err := os.ReadFile(to); err != nil || string(got) != "a" {
+			t.Errorf("it holds %q (%v)", got, err)
+		}
 	}
 }
